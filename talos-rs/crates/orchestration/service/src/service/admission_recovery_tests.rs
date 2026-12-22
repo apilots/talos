@@ -58,10 +58,8 @@ async fn timeline_recovery_does_not_settle_this_process_admission() {
 async fn unavailable_worker_cannot_serve_projected_timeline_or_active_turn() {
     // Make the actual timeline API unavailable as well as the execution state RPC.
     let config = configured_test_config();
-    let worker = crate::worker::manager::Manager::new(
-        Arc::new(std::sync::RwLock::new(config.clone())),
-        None,
-    );
+    let worker =
+        crate::manager::Manager::new(Arc::new(std::sync::RwLock::new(config.clone())), None);
     let (service, store) = test_application_with_environment(
         TestAgentExecution::fixture(TestAgentExecutionMode::WorkerStateUnavailable),
         Arc::new(TestAgentCoordinator {}),

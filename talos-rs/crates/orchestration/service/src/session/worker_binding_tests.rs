@@ -34,14 +34,12 @@ async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes()
     let coordinator = with_worker_environment(
         Arc::new(NoopAgentCoordinator),
         Arc::new(
-            crate::worker::manager::Manager::new(config.clone(), Some(home.path().into()))
+            crate::manager::Manager::new(config.clone(), Some(home.path().into()))
                 .with_execution_history(history.clone())
-                .with_worktrees(Arc::new(
-                    crate::worker::workspace::WorkerWorktreeService::new(
-                        history,
-                        home.path().into(),
-                    ),
-                )),
+                .with_worktrees(Arc::new(crate::workspace::WorkerWorktreeService::new(
+                    history,
+                    home.path().into(),
+                ))),
         ),
     );
     let storage = talos_store::in_memory_storage_with_max_connections(5)

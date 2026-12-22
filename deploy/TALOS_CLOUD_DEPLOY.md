@@ -117,7 +117,7 @@ shared proxy settings have their own rollout procedures.
   leases and authenticated execution/resource relay.
 - `talos-worker` is the independent execution process and Docker image. It uses
   its owned Computer credential to register with Talos Server; see the
-  [Worker deployment guide](../build/worker/README.md).
+  [runtime deployment guide](../build/runtime/README.md).
 - Desktop and TUI are user-side clients. Desktop may start an embedded Worker;
   that does not introduce another cloud service or deployment product.
 
@@ -264,7 +264,7 @@ configuration-only procedure.
 Install `deploy/docker/talos-server/compose.production.yml` as
 `/opt/talos-server/docker-compose.yml`; the repository basic Compose example
 is a different profile. Keep the production `.env` beside the installed file.
-Install `deploy/docker/talos-worker/chromium-seccomp.json` at
+Install `deploy/docker/talos-server/chromium-seccomp.json` at
 `/opt/talos-server/chromium-seccomp.json` and set
 `TALOS_CHROMIUM_SECCOMP_PROFILE=/opt/talos-server/chromium-seccomp.json`
 in that deployment `.env`. The shared profile and 1 GiB shared memory support
@@ -318,7 +318,7 @@ flows for deployment-file naming changes.
    agent proxy fragment offline. Validate with the installed proxy version.
 3. In a local disposable directory, copy `docker/talos-server/.env.example` to `.env` and
    `docker/talos-server/compose.production.yml` beside it. Copy the shared
-   `docker/talos-worker/chromium-seccomp.json` too and set
+   `docker/talos-server/chromium-seccomp.json` too and set
    `TALOS_CHROMIUM_SECCOMP_PROFILE` to that test copy's absolute path, then run:
 
    ```bash

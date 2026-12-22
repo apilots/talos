@@ -398,15 +398,13 @@ async fn agent_avatar_create_and_update_use_the_definition_worker() {
 
 async fn catalog_worker() -> (
     tempfile::TempDir,
-    crate::worker::TalosWorker,
-    Arc<crate::worker::manager::files::FileService>,
+    crate::runtime::TalosWorker,
+    Arc<crate::manager::files::FileService>,
     TalosService,
     Arc<SqliteStorage>,
 ) {
-    use crate::worker::{
-        manager::files::{FileService, InvocationFiles},
-        TalosWorker, TalosWorkerResources,
-    };
+    use crate::manager::files::{FileService, InvocationFiles};
+    use crate::runtime::{TalosWorker, TalosWorkerResources};
 
     let home = tempfile::tempdir().unwrap();
     let mut config = configured_test_config()

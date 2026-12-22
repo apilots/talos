@@ -127,7 +127,7 @@ def task_roots(task: dict, root: Path = ROOT) -> set[str]:
         roots.update('talos-e2e/scenarios/' + case for case in task['cases'])
         roots.update('talos-e2e/scenarios/' + str(Path(case).parent / 'requirements.json') for case in task['cases'])
         if OWNER_CONTROLS_CASE.removeprefix('talos-e2e/scenarios/') in task['cases']:
-            roots.add('deploy/docker/talos-worker/chromium-seccomp.json')
+            roots.add('deploy/docker/talos-server/chromium-seccomp.json')
     if task['kind'] == 'mcp':
         roots.update({'talos-rs', '.cargo', 'rust-toolchain.toml', 'rust-toolchain',
                       'talos-e2e', 'deploy/install'})

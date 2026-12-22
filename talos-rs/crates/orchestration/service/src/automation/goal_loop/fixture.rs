@@ -1,6 +1,6 @@
 //! Materialize fixture input on the same journal as real Worker admission.
 use super::*;
-use crate::worker::agent::automation::test_support::AutomationWorker;
+use crate::agent::automation::test_support::AutomationWorker;
 
 impl TalosService {
     pub(super) fn automation_worker(&self) -> &AutomationWorker {

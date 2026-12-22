@@ -44,7 +44,7 @@ jobs:
           fi
           echo "base=${base}" >> "${GITHUB_OUTPUT}"
           echo "head=${HEAD_SHA}" >> "${GITHUB_OUTPUT}"
-          if git diff --quiet "$base" "$HEAD_SHA" -- build/server build/connections build/worker .github/workflows/release.yml; then
+          if git diff --quiet "$base" "$HEAD_SHA" -- build/server build/connections build/runtime .github/workflows/release.yml; then
             echo "docker_checks=false" >> "$GITHUB_OUTPUT"
           else
             echo "docker_checks=true" >> "$GITHUB_OUTPUT"

@@ -6,7 +6,6 @@ die() { echo "check-release-version: $*" >&2; exit 1; }
 version_files() {
   cat <<'EOF'
 deploy/docker/talos-server/.env.example
-deploy/docker/talos-worker/.env.example
 deploy/docker/talos-server/docker-compose.yml
 talos-app/desktop/package.json
 talos-app/package.json
@@ -97,8 +96,6 @@ PY
   grep -Fxq "TALOS_SERVER_VERSION=${docker_tag}" deploy/docker/talos-server/.env.example \
     || die "Server Docker default must use ${docker_tag}"
   assert_file_contains "deploy/docker/talos-server/docker-compose.yml" "TALOS_SERVER_VERSION:-${docker_tag}}"
-  grep -Fxq "TALOS_WORKER_VERSION=${docker_tag}" deploy/docker/talos-worker/.env.example \
-    || die "Worker Docker default must use ${docker_tag}"
 }
 
 require_version_commit() {

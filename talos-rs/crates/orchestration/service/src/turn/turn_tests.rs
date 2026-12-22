@@ -162,17 +162,15 @@ async fn test_service_with_storage(
     let coordinator = crate::test_support::with_worker_environment(
         coordinator,
         Arc::new(
-            crate::worker::manager::Manager::new(
+            crate::manager::Manager::new(
                 Arc::new(std::sync::RwLock::new(config.clone())),
                 Some(std::env::temp_dir()),
             )
             .with_execution_history(journal.clone())
-            .with_worktrees(Arc::new(
-                crate::worker::workspace::WorkerWorktreeService::new(
-                    journal.clone(),
-                    config.talos_paths().talos_home.clone(),
-                ),
-            )),
+            .with_worktrees(Arc::new(crate::workspace::WorkerWorktreeService::new(
+                journal.clone(),
+                config.talos_paths().talos_home.clone(),
+            ))),
         ),
     );
     let sessions = Arc::new(crate::session::SessionService::new(

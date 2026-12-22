@@ -9,9 +9,9 @@
 !talos/build/container/**
 !talos/build/plugins/
 !talos/build/plugins/**
-!talos/build/worker/
-!talos/build/worker/browser/
-!talos/build/worker/browser/**
+!talos/build/runtime/
+!talos/build/runtime/browser/
+!talos/build/runtime/browser/**
 !talos/talos-app/
 !talos/talos-app/shared/
 !talos/talos-app/shared/app-icons/

@@ -48,7 +48,7 @@ def prepare(run, cache, names):
         shutil.copyfile(SUITE / "environment.Dockerfile", environment / "Dockerfile")
         shutil.copyfile(SUITE / "docker-compose.yaml", environment / "docker-compose.yaml")
         shutil.copyfile(
-            SUITE.parents[2] / "deploy/docker/talos-worker/chromium-seccomp.json",
+            SUITE.parents[2] / "deploy/docker/talos-server/chromium-seccomp.json",
             environment / "chromium-seccomp.json",
         )
         shutil.copyfile(SUITE / "test.sh", tests / "test.sh")

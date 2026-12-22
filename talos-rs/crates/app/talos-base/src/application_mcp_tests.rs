@@ -9,7 +9,7 @@ use talos_types::{
     PluginUpdateRequest, PluginWarningCode,
 };
 
-use talos_service::worker::manager::plugins::PluginManagerService;
+use talos_service::manager::plugins::PluginManagerService;
 use talos_types::PluginInstallId;
 
 pub(super) async fn disable(plugins: &PluginManagerService, id: &PluginInstallId) {
@@ -130,10 +130,9 @@ fn unreadable_credentials_publish_a_failed_server_status() {
         },
     };
     let runtime = talos_mcp::TalosMcpRuntime::new();
-    let credentials =
-        talos_service::worker::manager::plugins::McpCredentialStore::new(credentials_root);
+    let credentials = talos_service::manager::plugins::McpCredentialStore::new(credentials_root);
 
-    talos_service::worker::prepare_mcp(&runtime, &config, vec![descriptor], &credentials)
+    talos_service::runtime::prepare_mcp(&runtime, &config, vec![descriptor], &credentials)
         .unwrap()
         .publish();
 

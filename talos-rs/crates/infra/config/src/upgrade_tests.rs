@@ -210,7 +210,7 @@ fn upgrade_removes_retired_config_without_changing_worker_identity() {
 
 #[test]
 fn packaged_worker_transport_default_upgrades_existing_identity() {
-    let docker_defaults = read_yaml_file(&repo_root().join("build/worker/runner.yaml")).unwrap();
+    let docker_defaults = read_yaml_file(&repo_root().join("build/runtime/runner.yaml")).unwrap();
     for docker in [false, true] {
         for saved_transport in [None, Some("null"), Some("outbound"), Some("direct")] {
             let dir = tempfile::tempdir().unwrap();

@@ -22,9 +22,9 @@ pub(crate) struct DesktopApplication {
     pub(crate) account: AccountService,
     pub(crate) auth: Arc<dyn AuthService>,
     pub(crate) worker: Arc<Mutex<Option<crate::connections_session::ConnectionsSession>>>,
-    pub(crate) execution: talos_service::worker::TalosWorker,
+    pub(crate) execution: talos_service::runtime::TalosWorker,
     #[cfg(all(test, feature = "relay-client"))]
-    pub(crate) rpc: Arc<talos_service::worker::WorkerRpcHost>,
+    pub(crate) rpc: Arc<talos_service::runtime::WorkerRpcHost>,
     pub(crate) device_name: String,
     pub(crate) worker_failures: tokio::sync::watch::Sender<Option<talos_error::ApiError>>,
     local: Arc<dyn AppServerApplication>,

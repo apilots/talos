@@ -1,5 +1,5 @@
 use super::*;
-use crate::worker::agent::automation::AutomationSkillResolver;
+use crate::agent::automation::AutomationSkillResolver;
 #[path = "fixture.rs"]
 mod fixture;
 use crate::test_support::{DeliveryCommit, TestWorkerEvents};

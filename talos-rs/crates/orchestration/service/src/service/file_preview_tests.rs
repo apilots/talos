@@ -202,17 +202,15 @@ async fn open_test_application(database: &std::path::Path) -> TalosService {
     );
     let config = configured_test_config();
     let environment = Arc::new(
-        crate::worker::manager::Manager::new(
+        crate::manager::Manager::new(
             Arc::new(std::sync::RwLock::new(config.clone())),
             Some(std::env::temp_dir()),
         )
         .with_execution_history(worker.clone())
-        .with_worktrees(Arc::new(
-            crate::worker::workspace::WorkerWorktreeService::new(
-                worker,
-                config.talos_paths().talos_home.clone(),
-            ),
-        )),
+        .with_worktrees(Arc::new(crate::workspace::WorkerWorktreeService::new(
+            worker,
+            config.talos_paths().talos_home.clone(),
+        ))),
     );
     let (service, _) = test_application_with_storage(
         TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),

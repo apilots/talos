@@ -274,7 +274,7 @@ async fn runtime_config_reload_changes_new_session_default_model() {
     let coordinator = crate::test_support::with_worker_environment(
         Arc::new(crate::test_support::NoopAgentCoordinator),
         Arc::new(
-            crate::worker::manager::Manager::new(worker_config.clone(), Some(std::env::temp_dir()))
+            crate::manager::Manager::new(worker_config.clone(), Some(std::env::temp_dir()))
                 .with_execution_history(Arc::new(
                     talos_store::WorkerExecutionStore::open(
                         &tempfile::tempdir().unwrap().path().join("worker.sqlite"),
@@ -326,7 +326,7 @@ async fn requested_session_model_wins_when_provider_is_unchanged() {
     let coordinator = crate::test_support::with_worker_environment(
         Arc::new(crate::test_support::NoopAgentCoordinator),
         Arc::new(
-            crate::worker::manager::Manager::new(worker_config.clone(), Some(std::env::temp_dir()))
+            crate::manager::Manager::new(worker_config.clone(), Some(std::env::temp_dir()))
                 .with_execution_history(Arc::new(
                     talos_store::WorkerExecutionStore::open(
                         &tempfile::tempdir().unwrap().path().join("worker.sqlite"),
@@ -427,7 +427,7 @@ async fn existing_session_keeps_persisted_selection_when_default_changes() {
         "old-default",
     )));
     let home = tempfile::tempdir().unwrap();
-    let worker = crate::worker::manager::Manager::new(config.clone(), Some(home.path().to_owned()))
+    let worker = crate::manager::Manager::new(config.clone(), Some(home.path().to_owned()))
         .with_execution_history(Arc::new(
             talos_store::WorkerExecutionStore::open(&home.path().join("worker.sqlite"))
                 .await
@@ -667,17 +667,15 @@ async fn model_selection_change_preserves_usage() {
         Default::default(),
     )
     .await;
-    let environment = crate::worker::manager::Manager::new(
+    let environment = crate::manager::Manager::new(
         Arc::new(std::sync::RwLock::new(config.clone())),
         Some(std::env::temp_dir()),
     )
     .with_execution_history(journal.clone())
-    .with_worktrees(Arc::new(
-        crate::worker::workspace::WorkerWorktreeService::new(
-            journal,
-            config.talos_paths().talos_home.clone(),
-        ),
-    ));
+    .with_worktrees(Arc::new(crate::workspace::WorkerWorktreeService::new(
+        journal,
+        config.talos_paths().talos_home.clone(),
+    )));
     service.coordinator =
         crate::test_support::with_worker_environment(coordinator, Arc::new(environment));
     service

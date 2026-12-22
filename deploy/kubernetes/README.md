@@ -209,30 +209,6 @@ persists the credential privately in its Home and the ordinary settings
 store retains its reference. Follow the controlled Server restart indicated
 in Settings.
 
-## Deploy a manually registered Worker
-
-Sign in and register a personal Computer using the authenticated Server API.
-Put its exact UUID in `node-id` and its credential in `node.credential` in
-a private working directory. Copy
-[the Worker config](manual-worker/talos.yaml.example) as `talos.yaml`.
-Retain the `${TALOS_WORKER_NODE_ID}` placeholder and use the same CA bundle
-as for the Server endpoint.
-
-```bash
-chmod 0600 node.credential
-"${kube[@]}" create secret generic talos-personal-worker-bootstrap \
-  --from-file=node-id --from-file=node.credential --from-file=ca.crt \
-  --from-file=talos.yaml --dry-run=client -o yaml | "${kube[@]}" apply -f -
-```
-
-Use [the manual Worker base](manual-worker/kustomization.yaml) in an operator
-overlay with `ghcr.io/apilots/talos-worker` pinned by digest, then apply it.
-Wait for the Worker to appear available in the Computer list. For a replacement
-credential, update the Secret and restart the manual Worker deployment.
-Its init container refreshes the credential and CA while preserving the
-existing Home and its configuration. Ordinary Computer removal affects the
-registration. The deployment and Home remain under operator control.
-
 ## Disposable k3d profile
 
 For a single-node k3d cluster, explicitly prepare the node and install the

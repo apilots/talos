@@ -49,14 +49,14 @@ CONTAINER_CASES = client_group_targets('23_browser_container')
 OWNER_CONTROLS_TARGET = 'case:23_browser_container/04_authenticated_worker_owner'
 SERVER_CONTAINER_CASES = CONTAINER_CASES['server'] - {OWNER_CONTROLS_TARGET}
 OWNER_CONTROLS_CASE = 'talos-e2e/scenarios/23_browser_container/04_authenticated_worker_owner.sh'
-OWNER_CONTROLS_FIXTURE = 'talos-e2e/scripts/browser-worker/owner_controls'
+OWNER_CONTROLS_FIXTURE = 'talos-e2e/scripts/browser-runtime/owner_controls'
 OWNER_CONTROLS_INPUTS = (
     'talos-rs/bin/talos-server/', 'talos-rs/bin/app-server/',
     'talos-rs/crates/app/talos-base/src/application_',
     'talos-rs/crates/app/talos-base/src/desktop_', 'talos-rs/crates/app/talos-base/src/agent_',
     'talos-rs/crates/app/talos-base/src/lib.rs', 'talos-rs/crates/app/talos-base/Cargo.toml',
     'talos-rs/crates/app/talos-base/src/dream_memory_maintenance.rs',
-    'talos-rs/crates/orchestration/service/src/worker/', 'talos-rs/crates/infra/auth/',
+    'talos-rs/crates/orchestration/service/src/runtime/', 'talos-rs/crates/infra/auth/',
     'talos-rs/crates/infra/automation/', 'talos-rs/crates/infra/config/src/domains/cloud',
     'talos-rs/crates/infra/config/src/domains/managed_worker',
     'talos-rs/crates/gateway/core/', 'talos-rs/crates/gateway/http/',
@@ -80,12 +80,12 @@ OWNER_CONTROLS_INPUTS = (
     'talos-app/desktop/src/app-server-controller', 'talos-app/desktop/src/desktop-media',
     'talos-app/desktop/src/desktop-ipc', 'talos-app/desktop/src/desktop-server-requests',
     'talos-app/desktop/src/ipc-guard', 'talos-app/desktop/src/preload',
-    'talos-e2e/scripts/browser-worker/fixture.py', 'talos-e2e/scripts/browser-worker/media.py',
+    'talos-e2e/scripts/browser-runtime/fixture.py', 'talos-e2e/scripts/browser-runtime/media.py',
     'talos-e2e/scripts/computer_workspace/desktop-host.ts',
     'talos-e2e/scripts/computer_workspace/vite.config.ts',
     'talos-e2e/scenarios/23_browser_container/requirements.json',
-    'build/server/', 'build/container/', 'build/worker/browser/',
-    'deploy/docker/talos-worker/chromium-seccomp.json',
+    'build/server/', 'build/container/', 'build/runtime/browser/',
+    'deploy/docker/talos-server/chromium-seccomp.json',
 )
 BROWSER_CASES = (WORKSPACE_CASES['webui'] | WORKSPACE_CASES['desktop']
                  | NATIVE_BROWSER_CASES | CONTAINER_CASES['desktop'])
@@ -303,9 +303,9 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
             result.installer = True
         elif path == 'build.sh' or path.startswith('build/scripts/'):
             result.full(rust, frontend)
-        elif path.startswith('build/worker/'):
+        elif path.startswith('build/runtime/'):
             result.targets['desktop'].update(CONTAINER_CASES['desktop'])
-            if path.startswith('build/worker/browser/'):
+            if path.startswith('build/runtime/browser/'):
                 result.targets['server'].update(SERVER_CONTAINER_CASES)
         elif path.startswith(('build/server/', 'build/connections/')):
             result.targets['server'].update(SERVER_TARGETS.values())
@@ -380,7 +380,7 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
                 result.targets['tui'].add(AUTOMATION_TUI_TARGET)
             elif path == 'talos-e2e/scripts/computer_workspace/deletion.py':
                 result.targets['webui'].add(SERVER_TARGETS['registration'])
-            elif path.startswith('talos-e2e/scripts/browser-worker/'):
+            elif path.startswith('talos-e2e/scripts/browser-runtime/'):
                 result.targets['desktop'].update(NATIVE_BROWSER_CASES | CONTAINER_CASES['desktop'])
                 result.targets['server'].update(SERVER_CONTAINER_CASES)
             elif path.startswith('talos-e2e/scenarios/') and any(

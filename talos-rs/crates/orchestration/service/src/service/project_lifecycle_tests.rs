@@ -302,10 +302,10 @@ async fn remote_files() -> (
     let mut config = configured_test_config()
         .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().to_owned()));
     config.apply_derived_paths();
-    let catalog = crate::worker::manager::files::FileService::connect(&config)
+    let catalog = crate::manager::files::FileService::connect(&config)
         .await
         .unwrap();
-    let manager = crate::worker::manager::Manager::new(
+    let manager = crate::manager::Manager::new(
         Arc::new(std::sync::RwLock::new(config.clone())),
         Some(home.path().into()),
     )

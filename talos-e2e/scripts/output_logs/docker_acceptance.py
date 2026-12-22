@@ -19,7 +19,7 @@ import yaml
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
-sys.path.insert(0, str(SCRIPTS / 'browser-worker'))
+sys.path.insert(0, str(SCRIPTS / 'browser-runtime'))
 import fixture as base
 from e2e_net import create_test_server_certificate
 from lifecycle import container_args, docker_create, stop_processes

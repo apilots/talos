@@ -7,13 +7,13 @@ use talos_error::TalosResult;
 use talos_gateway::{Gateway, ServiceGateway};
 use talos_router::{Binding, MatchRule, Router, RouterImpl};
 use talos_service::coordinator::CoordinatorImpl;
-use talos_service::worker::manager::files::FileService;
+use talos_service::manager::files::FileService;
 use talos_service::{TalosService, TimelineEventService};
 use talos_store::node::DatabaseAgentNodeStore;
 use talos_store::project::{ProjectStore, StorageProjectStore};
 use talos_store::session::{DatabaseSessionStore, SessionStore};
 
-use talos_service::worker::{TalosWorker, TalosWorkerResources};
+use talos_service::runtime::{TalosWorker, TalosWorkerResources};
 
 use super::{application_automation, application_storage, TalosApplicationRuntime};
 
@@ -78,7 +78,7 @@ pub(crate) async fn build_application_runtime_with_policy(
     let worker = if let Some(file_service) = &file_service {
         let resources = TalosWorkerResources {
             attachment_reader: file_service.clone(),
-            tool_image_store: talos_service::worker::manager::files::InvocationFiles::for_worker(
+            tool_image_store: talos_service::manager::files::InvocationFiles::for_worker(
                 file_service.clone(),
             ),
             session_owner: None,
@@ -241,7 +241,7 @@ pub(crate) async fn build_application_runtime_with_policy(
                         &session,
                     )
                     .await?;
-                    let files = talos_service::worker::manager::files::InvocationFiles::for_session(
+                    let files = talos_service::manager::files::InvocationFiles::for_session(
                         files,
                         record.user_id.clone(),
                     );
@@ -503,7 +503,7 @@ pub(crate) async fn build_product_runtime(
         stores.node_store,
     ));
     let management = if manage_worker {
-        talos_service::worker::WorkerManagement::open(&config, stores.host_id.clone()).await?
+        talos_service::runtime::WorkerManagement::open(&config, stores.host_id.clone()).await?
     } else {
         None
     };
@@ -512,7 +512,7 @@ pub(crate) async fn build_product_runtime(
         .as_ref()
         .map(|entry| entry.environment.clone())
         .unwrap_or_else(|| {
-            Arc::new(talos_service::worker::manager::Manager::new(
+            Arc::new(talos_service::manager::Manager::new(
                 Arc::new(std::sync::RwLock::new(config.clone())),
                 std::env::var_os("HOME").map(std::path::PathBuf::from),
             ))

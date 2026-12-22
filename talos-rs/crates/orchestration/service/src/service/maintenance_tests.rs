@@ -155,7 +155,7 @@ async fn profile_retention_skips_personal_and_unpublished_workers() {
     );
     let config = configured_test_config();
     let environment = Arc::new(
-        crate::worker::manager::Manager::new(
+        crate::manager::Manager::new(
             Arc::new(std::sync::RwLock::new(config.clone())),
             Some(directory.path().into()),
         )

@@ -2,7 +2,7 @@ use super::*;
 use talos_agent_api::AgentTurnRef;
 
 pub(super) struct TestAutomationSkills;
-impl crate::worker::agent::automation::AutomationSkillResolver for TestAutomationSkills {
+impl crate::agent::automation::AutomationSkillResolver for TestAutomationSkills {
     fn resolve<'a>(
         &'a self,
         _: &'a agent_protocol::AgentContext,

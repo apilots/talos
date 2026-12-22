@@ -1,5 +1,11 @@
+pub mod agent;
+pub mod config;
 pub mod coordinator;
+pub mod execution;
+pub mod manager;
+pub mod runtime;
 pub mod turn_orchestrator;
+pub mod workspace;
 
 mod access;
 mod account;
@@ -16,13 +22,14 @@ mod service;
 mod session;
 mod timeline;
 pub mod turn;
-pub mod worker;
 
 #[cfg(test)]
 mod test_support;
 
 pub use access::Actor;
 pub use account::AccountService;
+#[cfg(test)]
+pub(crate) use agent::message_queue::SessionMessageQueueService;
 pub use agent_node::{
     CreateNodeRequest, GetNodeRequest, ListNodesRequest, ProductNodeAccess,
     RotateCredentialRequest, UpdateNodeRequest,
@@ -46,8 +53,6 @@ pub use timeline::{
 pub use turn_orchestrator::create_agent_harness;
 #[cfg(any(test, feature = "test-support"))]
 pub use turn_orchestrator::test_support as turn_test_support;
-#[cfg(test)]
-pub(crate) use worker::agent::message_queue::SessionMessageQueueService;
 
 pub use service::ManagementHost;
 

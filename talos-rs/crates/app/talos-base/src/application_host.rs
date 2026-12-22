@@ -32,7 +32,7 @@ pub(crate) struct ApplicationHost {
     pub stores: Arc<ApplicationStores>,
     pub auth_service: Arc<dyn talos_auth::AuthService>,
     pub service: Arc<talos_service::TalosService>,
-    pub worker: Option<talos_service::worker::TalosWorker>,
+    pub worker: Option<talos_service::runtime::TalosWorker>,
     pub worker_registration:
         Arc<tokio::sync::Mutex<Option<crate::connections_session::ConnectionsSession>>>,
     pub worker_failures: tokio::sync::watch::Sender<Option<talos_error::ApiError>>,

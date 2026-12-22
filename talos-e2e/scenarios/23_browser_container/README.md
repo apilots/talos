@@ -76,7 +76,7 @@ Build the **current source** Worker image using the standard build context (the
 parent directory must contain this checkout as `talos/`):
 
 ```bash
-docker build -f talos/build/worker/Dockerfile -t talos-worker:browser-e2e .
+docker build -f talos/build/runtime/Dockerfile -t talos-runtime:browser-e2e .
 ```
 
 Alternatively, the release/CI packaged stage copies current Linux Worker and

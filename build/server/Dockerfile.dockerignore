@@ -9,11 +9,10 @@
 !talos/build/
 !talos/build/server/
 !talos/build/server/Dockerfile
-!talos/build/worker/
 !talos/deploy/
 !talos/deploy/docker/
-!talos/deploy/docker/talos-worker/
-!talos/deploy/docker/talos-worker/chromium-seccomp.json
+!talos/deploy/docker/talos-server/
+!talos/deploy/docker/talos-server/chromium-seccomp.json
 !talos/conf/
 !talos/conf/**
 !talos/talos-app/

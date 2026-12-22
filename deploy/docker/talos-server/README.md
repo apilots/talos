@@ -96,10 +96,10 @@ Home storage without a disk quota.
 
 The image includes the embedded Worker's managed Chromium, Browser Use driver,
 official MCP source snapshot and private container desktop resources. These are
-the same runtime inputs as the [standalone Worker](../../../build/worker/README.md#managed-browser-boundary).
+the same runtime inputs as the [runtime image](../../../build/runtime/README.md#managed-browser-boundary).
 Both Compose profiles set 1 GiB private shared memory, the existing Chromium
 seccomp profile and `no-new-privileges`. Their default profile path refers to
-`../talos-worker/chromium-seccomp.json` in this repository. When copying deployment
+`./chromium-seccomp.json` in this repository. When copying deployment
 files elsewhere, copy that profile too and set `TALOS_CHROMIUM_SECCOMP_PROFILE`
 to its absolute deployed path. Do not use privileged mode or disable the sandbox.
 

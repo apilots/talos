@@ -3,9 +3,9 @@ use talos_tools_sandbox::ToolSandboxRequest;
 use talos_types::{SandboxApprovalDecision, UserActionResponse};
 
 use super::ToolRegistry;
+use crate::environment::RipgrepRecovery;
 use crate::invocation::ToolInvocation;
 use crate::spec::{RegisteredToolSpec, ToolSource};
-use crate::worker_environment::RipgrepRecovery;
 use crate::{ToolContext, ToolDispatchOutcome};
 
 pub(super) struct RipgrepDispatch<'a> {

@@ -232,7 +232,7 @@ impl ToolContext {
         self.worker_environment = Some(environment);
     }
 
-    pub(crate) fn tool_search_path(&self) -> crate::worker_environment::ToolSearchPath {
+    pub(crate) fn tool_search_path(&self) -> crate::environment::ToolSearchPath {
         let roots: Vec<_> = self
             .sandbox_environment()
             .into_iter()

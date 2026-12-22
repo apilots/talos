@@ -39,7 +39,7 @@ LABEL org.opencontainers.image.description="Talos Server and Worker runtime depe
 
 COPY --from=browser-supplier /opt/talos/browser /opt/talos/browser
 COPY --from=official-mcps /snapshot /opt/talos/plugins/apilots-mcps
-COPY talos/build/worker/browser /opt/talos/browser
+COPY talos/build/runtime/browser /opt/talos/browser
 COPY talos/talos-rs/crates/action/browser/resources/browser_driver.py /opt/talos/browser/browser_driver.py
 COPY talos/build/container/install-runtime.sh /build/container/install-runtime.sh
 RUN --mount=type=bind,from=preview-download,source=/preview-apt,target=/preview-apt,rw \

@@ -256,7 +256,7 @@ fn build_agent(
         provider: Arc::new(TwoRoundProvider::default()),
     });
     let user_workspace_memory =
-        Arc::new(talos_service::worker::workspace::UserWorkspaceMemoryService::new());
+        Arc::new(talos_service::workspace::UserWorkspaceMemoryService::new());
     let history = Arc::new(FreshWorkerHistory(journal.clone()));
     let definition = talos_agent::AgentDefinitionLoader::load(&config.agent)
         .unwrap()

@@ -108,7 +108,7 @@ def capture(playwright, process, endpoint, base, node_id, report, stage):
     if stage in ('initialize', 'chat', 'goal', 'loop'):
         page.wait_for_function("location.protocol === 'file:' && typeof window.talos?.invoke === 'function'")
         try:
-            sys.path[:0] = [str(ROOT / 'talos-e2e/scripts/browser-worker'), str(ROOT / 'talos-e2e/scripts')]
+            sys.path[:0] = [str(ROOT / 'talos-e2e/scripts/browser-runtime'), str(ROOT / 'talos-e2e/scripts')]
             from managed_talo import ASSISTANT, data, http, managed_resource, wait
             if stage == 'loop':
                 instance = data(http(base + ASSISTANT))['instance']

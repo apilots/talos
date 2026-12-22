@@ -112,7 +112,7 @@ class ChangeScopeTests(unittest.TestCase):
         self.assertIn('talos-app/web', task_roots(task))
         self.assertEqual(result['categories']['desktop']['scenarios']['include'][0]['cases'],
                          ['23_browser_container/01_docker_worker.sh'])
-        helper = impact(['talos-e2e/scripts/browser-worker/server.py'])
+        helper = impact(['talos-e2e/scripts/browser-runtime/server.py'])
         self.assertEqual(helper.targets['server'], SERVER_CONTAINER_CASES)
         self.assertEqual(helper.targets['desktop'],
                          client_group_targets('20_browser_workspace')['desktop'] |
@@ -147,7 +147,7 @@ class ChangeScopeTests(unittest.TestCase):
     def test_managed_talo_full_topology_stays_local(self):
         result = plan([
             'talos-e2e/scenarios/25_managed_talo/05_kubernetes_recovery_desktop.sh',
-            'talos-e2e/scripts/browser-worker/managed_talo.py',
+            'talos-e2e/scripts/browser-runtime/managed_talo.py',
         ])
         hosted = {case for category in result['categories'].values()
                   for task in category['scenarios']['include'] for case in task['cases']}
@@ -167,9 +167,9 @@ class ChangeScopeTests(unittest.TestCase):
             'talos-app/web/src/features/computers/ComputerDesktop.tsx',
             'talos-app/desktop/src/app-server-controller.ts',
             'talos-app/ts-sdk/packages/browser/src/client.ts',
-            'talos-e2e/scripts/browser-worker/owner_controls_issuer.py',
+            'talos-e2e/scripts/browser-runtime/owner_controls_issuer.py',
             'talos-e2e/scripts/computer_workspace/desktop-host.ts',
-            'deploy/docker/talos-worker/chromium-seccomp.json',
+            'deploy/docker/talos-server/chromium-seccomp.json',
         ]
         for path in paths:
             self.assertIn(OWNER_CONTROLS_TARGET, impact([path]).targets['server'], path)
@@ -182,7 +182,7 @@ class ChangeScopeTests(unittest.TestCase):
         self.assertEqual(task['images'], ['server'])
         self.assertEqual(set(task['binaries']), {'server', 'cli', 'worker', 'sandbox', 'app_server'})
         self.assertTrue(task['chrome'] and task['caddy'] and task['node'] and task['docker'])
-        self.assertIn('deploy/docker/talos-worker/chromium-seccomp.json', task_roots(task))
+        self.assertIn('deploy/docker/talos-server/chromium-seccomp.json', task_roots(task))
 
     def test_authenticated_worker_owner_case_ignores_unrelated_changes(self):
         for path in [
@@ -260,9 +260,9 @@ class ChangeScopeTests(unittest.TestCase):
             self.assertEqual(selected.targets['server'], CONTAINER_CASES['server'])
             self.assertEqual(selected.targets['desktop'], {'case:23_browser_container/01_docker_worker'})
             self.assertFalse(selected.rust or selected.frontend or selected.installer)
-        for path in ['build/server/Dockerfile', 'build/worker/browser/desktop/start.sh',
+        for path in ['build/server/Dockerfile', 'build/runtime/browser/desktop/start.sh',
                      'talos-rs/crates/action/plugin/src/manager/mcp.rs',
-                     'talos-rs/crates/orchestration/service/src/worker/browser_host.rs',
+                     'talos-rs/crates/orchestration/service/src/runtime/browser_host.rs',
                      'talos-rs/apps/tui/src/input.rs']:
             self.assertTrue(SERVER_CONTAINER_CASES <= impact([path]).targets['server'], path)
 

@@ -150,7 +150,7 @@ jobs:
           python-version: '3.12'
       - name: Install controlled fixture dependencies
         if: steps.cache.outputs.hit != 'true'
-        run: python -m pip install --disable-pip-version-check grpcio protobuf playwright -r talos-e2e/scripts/browser-worker/requirements.txt
+        run: python -m pip install --disable-pip-version-check grpcio protobuf playwright -r talos-e2e/scripts/browser-runtime/requirements.txt
       - uses: pnpm/action-setup@v6
         if: steps.cache.outputs.hit != 'true' && matrix.node
         with:
@@ -210,6 +210,6 @@ jobs:
           name: e2e-${{ matrix.category }}-${{ strategy.job-index }}-${{ github.run_attempt }}
           path: |
             talos-e2e/reports/
-            output/browser-worker/
+            output/browser-runtime/
           if-no-files-found: warn
           retention-days: 7

@@ -214,7 +214,6 @@ fn maintained_yaml_templates_publish_identical_tool_defaults() {
         "conf/talos-dev.yaml",
         "conf/talos-prod.yaml",
         "deploy/docker/talos-server/talos.yaml.example",
-        "deploy/docker/talos-worker/talos.yaml.example",
     ] {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../..")
