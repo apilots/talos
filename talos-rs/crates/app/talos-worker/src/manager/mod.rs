@@ -19,7 +19,7 @@ pub struct Manager {
     uploads: environment::Uploads,
     files: Option<Arc<files::FileService>>,
     session_owner: Option<talos_run_control::SessionOwner>,
-    store: Option<Arc<talos_agent_store::WorkerExecutionStore>>,
+    store: Option<Arc<talos_store::WorkerExecutionStore>>,
     definitions: Option<crate::manager::definitions::AgentDefinitions>,
     workspace: crate::workspace::Workspace,
     config: Arc<RwLock<Config>>,
@@ -70,7 +70,7 @@ impl Manager {
     #[must_use]
     pub fn with_execution_history(
         mut self,
-        history: Arc<talos_agent_store::WorkerExecutionStore>,
+        history: Arc<talos_store::WorkerExecutionStore>,
     ) -> Self {
         self.store = Some(history);
         self

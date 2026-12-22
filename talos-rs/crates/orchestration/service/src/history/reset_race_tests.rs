@@ -44,7 +44,7 @@ async fn clear_worker_history(store: &DatabaseSessionStore) {
     let journal = store.test_journal().await;
     let context = agent_protocol::AgentSessionContext {
         session_id: "session-1".into(),
-        ..talos_agent_store::test_fixtures::session()
+        ..talos_store::test_fixtures::session()
     };
     let generation = journal
         .worker
@@ -110,11 +110,8 @@ async fn missing_checkpoint_tail_in_the_same_generation_still_fails() {
     let pause = storage.pause_terminal_reads(1);
     let reader = tokio::spawn(async move { history.read("session-1", None, Some(10)).await });
     barrier(&pause).await;
-    talos_agent_store::test_fixtures::truncate_event_log(
-        &store.test_journal().await.worker,
-        "session-1",
-    )
-    .await;
+    talos_store::test_fixtures::truncate_event_log(&store.test_journal().await.worker, "session-1")
+        .await;
     pause.proceed.notify_one();
     assert_eq!(
         reader.await.unwrap().unwrap_err().error_code(),

@@ -67,12 +67,12 @@ async fn insert_session(storage: Arc<SqliteStorage>, owner: &str) {
 }
 
 async fn insert_usage(
-    execution: &talos_agent_store::WorkerExecutionStore,
+    execution: &talos_store::WorkerExecutionStore,
     owner: &str,
     _kind: &str,
     _finalized: &str,
 ) {
-    use talos_agent_store::profile::{ModelCallUsageUpdate, ProfileStore, ProfileUsageUpdate};
+    use talos_store::profile::{ModelCallUsageUpdate, ProfileStore, ProfileUsageUpdate};
     let request = uuid::Uuid::new_v4().to_string();
     execution
         .profile_store()
@@ -105,10 +105,9 @@ async fn only_open_mode_accepts_local_anonymous_aliases() {
     let storage = storage().await;
     insert_session(storage.clone(), "anonymous").await;
     let home = tempfile::tempdir().unwrap();
-    let execution =
-        talos_agent_store::WorkerExecutionStore::open(&home.path().join("worker.sqlite"))
-            .await
-            .unwrap();
+    let execution = talos_store::WorkerExecutionStore::open(&home.path().join("worker.sqlite"))
+        .await
+        .unwrap();
     insert_usage(&execution, "embedded", "turn", "1").await;
     let actor = Actor::auth_disabled();
     let sessions = DatabaseSessionStore::new(storage.clone()).await.unwrap();

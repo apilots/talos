@@ -196,7 +196,7 @@ async fn open_test_application(database: &std::path::Path) -> TalosService {
             .unwrap(),
     );
     let worker = Arc::new(
-        talos_agent_store::WorkerExecutionStore::open(&database.with_extension("worker.sqlite"))
+        talos_store::WorkerExecutionStore::open(&database.with_extension("worker.sqlite"))
             .await
             .unwrap(),
     );

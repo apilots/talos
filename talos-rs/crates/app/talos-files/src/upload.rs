@@ -1,7 +1,7 @@
 use futures_util::StreamExt;
 use opendal::Writer;
-use talos_agent_store::file::{FileReadyUpdate, FileRecord, FileStatus};
 use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_store::file::{FileReadyUpdate, FileRecord, FileStatus};
 use talos_types::{FileUploadRequest, FileUploadResponse};
 
 use talos_auth::Actor;

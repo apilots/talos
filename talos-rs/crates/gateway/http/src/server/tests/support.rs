@@ -9,9 +9,9 @@ use talos_agent_api::{
     AgentToolCall, AgentToolCallArguments, AgentToolCallArgumentsDelta, AgentToolProgress,
     AgentTurnRef, AgentTurnStarted,
 };
-use talos_agent_store::file::DatabaseFileStore;
 use talos_app_protocol::requests::ClientRequestParams;
 use talos_app_server::{AppServerApplication, TalosApplicationAdapter};
+use talos_store::file::DatabaseFileStore;
 use talos_store::session::{DatabaseSessionStore, SessionRecord, SessionStore};
 use talos_types::talos::{SessionSourceProvider, SessionSourceType, TalosToolProgressKind};
 use talos_worker::manager::files::FileService;
@@ -328,7 +328,7 @@ pub(crate) async fn waiting_agent_events(
 
 pub(crate) async fn mock_provider_turn(
     params: talos_agent::SessionTurnParams,
-    worker: Arc<talos_agent_store::WorkerExecutionStore>,
+    worker: Arc<talos_store::WorkerExecutionStore>,
 ) -> TalosResult<talos_agent::SessionTurnResult> {
     let identity = params.context.identity();
     let checkpoint = if params.continuation.is_some() {

@@ -9,7 +9,6 @@ repository.workspace = true
 
 [dependencies]
 talos-store.workspace = true
-talos-agent-store.workspace = true
 talos-agent = { workspace = true }
 talos-agent-api = { workspace = true }
 talos-logging = { workspace = true }
@@ -29,7 +28,6 @@ tracing = { workspace = true }
 tokio = { workspace = true }
 
 [dev-dependencies]
-talos-agent-store = { workspace = true, features = ["test-support"] }
 talos-store = { workspace = true, features = ["test-support"] }
 agent-protocol = { workspace = true }
 tempfile = "3"

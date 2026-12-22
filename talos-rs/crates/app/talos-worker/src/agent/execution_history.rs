@@ -6,8 +6,8 @@ use talos_agent::{
 };
 use talos_agent_api::SessionHistoryTurn;
 use talos_agent_provider_kernel::KernelMemoryProgressStore;
-use talos_agent_store::WorkerExecutionStore;
 use talos_error::TalosError;
+use talos_store::WorkerExecutionStore;
 
 // Local context loading is independent of the RPC page budget. The Kernel
 // applies its configured per-message/tool prompt limits after this bounded read.

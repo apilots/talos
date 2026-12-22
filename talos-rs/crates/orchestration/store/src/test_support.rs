@@ -63,7 +63,7 @@ impl ProjectTestWorkerEvents for DatabaseSessionStore {
         let journal = self.test_journal().await;
         let scope = agent_protocol::AgentSessionContext {
             session_id: session_id.clone(),
-            ..talos_agent_store::test_fixtures::session()
+            ..crate::test_fixtures::session()
         };
         let generation = journal
             .worker
@@ -73,10 +73,7 @@ impl ProjectTestWorkerEvents for DatabaseSessionStore {
             .unwrap_or_default();
         let after_cursor = match batch.after_cursor {
             Some(cursor) => cursor,
-            None => {
-                talos_agent_store::test_fixtures::delivery_cursor(&journal.worker, &session_id)
-                    .await?
-            }
+            None => crate::test_fixtures::delivery_cursor(&journal.worker, &session_id).await?,
         };
         let offset = after_cursor.as_ref().map_or(0, |cursor| cursor.offset);
         let events = batch
@@ -133,13 +130,8 @@ impl ProjectTestWorkerEvents for DatabaseSessionStore {
                 }
             })
             .collect::<Vec<_>>();
-        talos_agent_store::test_fixtures::seed_events(
-            &journal.worker,
-            &session_id,
-            generation,
-            &events,
-        )
-        .await?;
+        crate::test_fixtures::seed_events(&journal.worker, &session_id, generation, &events)
+            .await?;
         // Event offsets belong to the complete Worker journal, not one Session.
         // Read the committed pages instead of inventing offsets for later Sessions.
         let mut committed = Vec::new();
@@ -153,7 +145,7 @@ impl ProjectTestWorkerEvents for DatabaseSessionStore {
                     limit: agent_protocol::MAX_EXECUTION_PAGE_EVENTS,
                 })
                 .await?;
-            talos_agent_store::test_fixtures::acknowledge(&journal.worker, &page).await?;
+            crate::test_fixtures::acknowledge(&journal.worker, &page).await?;
             let more = page.has_more;
             let cursor = page.next_cursor;
             committed.extend(page.events);
@@ -236,17 +228,16 @@ pub fn test_session_record(session_id: &str) -> crate::session::SessionRecord {
 
 /// Isolated real Worker database and JSONL files, created only for journal tests.
 pub struct Journal {
-    pub worker: std::sync::Arc<talos_agent_store::WorkerExecutionStore>,
+    pub worker: std::sync::Arc<crate::WorkerExecutionStore>,
     _dir: tempfile::TempDir,
 }
 
 impl Journal {
     pub(crate) async fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let worker =
-            talos_agent_store::WorkerExecutionStore::open(&dir.path().join("worker.sqlite"))
-                .await
-                .unwrap();
+        let worker = crate::WorkerExecutionStore::open(&dir.path().join("worker.sqlite"))
+            .await
+            .unwrap();
         Self {
             worker: std::sync::Arc::new(worker),
             _dir: dir,
@@ -259,7 +250,7 @@ impl Journal {
         generation: u64,
         mut request: agent_protocol::SessionTimelineRequest,
     ) -> TalosResult<agent_protocol::SessionTimeline> {
-        let scope = talos_agent_store::test_fixtures::session();
+        let scope = crate::test_fixtures::session();
         request.agent_id = scope.agent_id;
         request.session_id = id.into();
         request.generation = generation;

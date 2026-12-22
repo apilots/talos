@@ -1,11 +1,11 @@
-use talos_agent_store::test_fixtures::{checkpoint, command, event, history_supplement, session};
+use talos_store::test_fixtures::{checkpoint, command, event, history_supplement, session};
 
 use super::*;
 use agent_protocol::{AgentExecutionCommand, AgentExecutionSettlement, AgentSessionEventsParams};
 use sqlx::sqlite::SqlitePoolOptions;
 use talos_agent_api::{AgentEventPayload, AgentRunMetrics, AgentTurnRef, AgentTurnStarted};
-use talos_agent_store::WorkerExecutionStore;
 use talos_error::ErrorCode;
+use talos_store::WorkerExecutionStore;
 
 #[tokio::test]
 async fn version_two_upgrade_preserves_waiting_execution_and_command_replay() {

@@ -2,8 +2,8 @@
 //! its authoritative journal before applying tags, cursor and page size.
 use super::FileService;
 use std::{collections::BTreeSet, sync::Arc};
-use talos_agent_store::WorkerExecutionStore;
 use talos_error::{TalosError, TalosResult};
+use talos_store::WorkerExecutionStore;
 
 impl FileService {
     /// Connect before Worker startup. The runtime recovers uploads only after

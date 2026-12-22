@@ -7,7 +7,7 @@ async fn legacy_peer_file_is_invisible_and_preserved() {
     let target = TestFiles::new(|_| {}).await;
     let actor = Actor::regular("file-owner");
     let file = source.upload(&actor, FileScope::Personal).await;
-    let key = talos_agent_store::file::FileOwnerKey {
+    let key = talos_store::file::FileOwnerKey {
         owner_user_id: actor.user_id.clone(),
         file_id: file.file_id.clone(),
     };

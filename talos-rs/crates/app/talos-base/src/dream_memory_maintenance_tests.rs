@@ -9,7 +9,6 @@ use talos_agent_api::{
     AgentMessageStarted, AgentMessageStatus, AgentStopReason, AgentTurnCompleted, AgentTurnRef,
     AgentTurnStarted,
 };
-use talos_agent_store::file::DatabaseFileStore;
 use talos_auth::{AuthService, OpenModeUserService, RequestIdentity};
 use talos_coordinator::CoordinatorImpl;
 use talos_memory::{
@@ -17,6 +16,7 @@ use talos_memory::{
     MemoryAgentId, MemoryTimezone, MemoryUserId,
 };
 use talos_storage::SqliteStorage;
+use talos_store::file::DatabaseFileStore;
 
 use talos_store::project::StorageProjectStore;
 use talos_store::session::{DatabaseSessionStore, SessionRecord};
@@ -811,7 +811,7 @@ async fn seed_worker_turn(
         })
         .await
         .unwrap();
-    talos_agent_store::test_fixtures::acknowledge(&journal, &page)
+    talos_store::test_fixtures::acknowledge(&journal, &page)
         .await
         .unwrap();
 }

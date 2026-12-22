@@ -345,7 +345,7 @@ async fn remote_files() -> (
         Some(home.path().into()),
     )
     .with_execution_history(Arc::new(
-        talos_agent_store::WorkerExecutionStore::open(&config.talos_paths().sqlite_db)
+        talos_store::WorkerExecutionStore::open(&config.talos_paths().sqlite_db)
             .await
             .unwrap(),
     ))

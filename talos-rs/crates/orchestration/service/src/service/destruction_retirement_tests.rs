@@ -210,7 +210,7 @@ async fn clear_retries_failed_worker_transaction_without_rebilling() {
         .unwrap();
     assert!(projected.is_some());
     sqlx::query("CREATE TRIGGER reject_product_clear BEFORE UPDATE OF generation ON execution_sessions WHEN OLD.session_id='clear-commit-failure' AND NEW.generation<>OLD.generation BEGIN SELECT RAISE(FAIL,'product-clear-unavailable'); END")
-        .execute(talos_agent_store::test_fixtures::pool(&fixture.journal)).await.unwrap();
+        .execute(talos_store::test_fixtures::pool(&fixture.journal)).await.unwrap();
     fixture
         .service
         .clear_session(&fixture.actor, &source.identity.session_id)
@@ -253,7 +253,7 @@ async fn clear_retries_failed_worker_transaction_without_rebilling() {
         .unwrap()
         .is_empty());
     sqlx::query("DROP TRIGGER reject_product_clear")
-        .execute(talos_agent_store::test_fixtures::pool(&fixture.journal))
+        .execute(talos_store::test_fixtures::pool(&fixture.journal))
         .await
         .unwrap();
     let cleared = fixture
@@ -304,7 +304,7 @@ async fn failed_clear_then_failed_delete_can_retry_without_exhausting_source_gen
     let source = fixture.finished_source("changed-destruction").await;
     fixture.project(&source).await;
     sqlx::query("CREATE TRIGGER reject_changed_clear BEFORE UPDATE OF generation ON execution_sessions WHEN OLD.session_id='changed-destruction' AND NEW.generation<>OLD.generation BEGIN SELECT RAISE(FAIL,'clear-product-unavailable'); END")
-        .execute(talos_agent_store::test_fixtures::pool(&fixture.journal)).await.unwrap();
+        .execute(talos_store::test_fixtures::pool(&fixture.journal)).await.unwrap();
     fixture
         .service
         .clear_session(&fixture.actor, &source.identity.session_id)
@@ -318,7 +318,7 @@ async fn failed_clear_then_failed_delete_can_retry_without_exhausting_source_gen
         .is_some());
     assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
     sqlx::query("DROP TRIGGER reject_changed_clear")
-        .execute(talos_agent_store::test_fixtures::pool(&fixture.journal))
+        .execute(talos_store::test_fixtures::pool(&fixture.journal))
         .await
         .unwrap();
 

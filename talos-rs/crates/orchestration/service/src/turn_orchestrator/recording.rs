@@ -4,8 +4,8 @@ use agent_protocol::*;
 use std::time::Duration;
 use talos_agent::{AgentEventPipeline, AgentProvider};
 use talos_agent_api::{AgentEvent, AgentEventPayload};
-use talos_agent_store::WorkerExecutionStore;
 use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_store::WorkerExecutionStore;
 use tokio::sync::{mpsc, oneshot};
 
 pub(crate) struct WaitingRunState {

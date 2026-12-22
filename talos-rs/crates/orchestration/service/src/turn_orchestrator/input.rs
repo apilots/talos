@@ -87,7 +87,7 @@ where
                 // Reused or cleared keys reject only this reservation. The
                 // Provider has not received the input, so its Turn can continue.
                 if !error.is_code(talos_error::ErrorCode::IdempotencyConflict)
-                    && !talos_agent_store::WorkerExecutionStore::is_duplicate_admission(&error)
+                    && !talos_store::WorkerExecutionStore::is_duplicate_admission(&error)
                 {
                     permit_failure.send_replace(Some(error.clone()));
                 }

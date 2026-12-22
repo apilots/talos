@@ -2,7 +2,7 @@ use super::*;
 use crate::workspace::fs::worktree::placement::tests::repository;
 use futures_util::StreamExt;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use talos_agent_store::WorkerExecutionStore;
+use talos_store::WorkerExecutionStore;
 use talos_types::WorktreeUpdate;
 
 #[tokio::test]

@@ -16,8 +16,8 @@ use talos_agent_api::{
     ActiveTurnState, AgentEvent, AgentEventPayload, AgentMessageBlockContent, AgentRunMetrics,
     AgentTurnRef,
 };
-use talos_agent_store::{WorkerAutomationStore, WorkerExecutionStore};
 use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_store::{WorkerAutomationStore, WorkerExecutionStore};
 use talos_types::*;
 mod actions;
 mod explicit_dispatch;

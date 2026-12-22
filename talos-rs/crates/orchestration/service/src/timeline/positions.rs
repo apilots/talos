@@ -15,8 +15,7 @@ impl TimelineEventService {
         if self.sessions.is_none() {
             let journal = self.execution_store.test_journal().await;
             let generation = self.history_generation(id).await?.unwrap_or_default();
-            talos_agent_store::test_fixtures::seed_events(&journal.worker, id, generation, &[])
-                .await?;
+            talos_store::test_fixtures::seed_events(&journal.worker, id, generation, &[]).await?;
             let result = journal.timeline(id, generation, request.clone()).await?;
             self.probe.after_query(&request).await;
             return Ok(result);

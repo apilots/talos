@@ -17,7 +17,7 @@ use talos_types::{
 struct TestServices {
     sessions: Arc<SessionService>,
     store: Arc<DatabaseSessionStore>,
-    journal: Arc<talos_agent_store::WorkerExecutionStore>,
+    journal: Arc<talos_store::WorkerExecutionStore>,
     project_id: String,
     _workspace: tempfile::TempDir,
 }

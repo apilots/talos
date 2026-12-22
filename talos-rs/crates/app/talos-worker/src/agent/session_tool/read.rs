@@ -9,8 +9,8 @@ use std::sync::Arc;
 use talos_agent_api::{
     AgentAssistantTextPhase, AgentMessage, AgentMessageBlockContent, AgentMessageRole,
 };
-use talos_agent_store::WorkerExecutionStore;
 use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_store::WorkerExecutionStore;
 use talos_types::{
     AgentTurnRef, AgentUserContent, SessionToolReadItem, SessionToolReadRequest,
     SessionToolReadResult, SessionToolReadRole,

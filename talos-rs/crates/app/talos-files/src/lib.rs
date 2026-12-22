@@ -11,8 +11,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use opendal::Operator;
-use talos_agent_store::file::FileStore;
 use talos_config::FileStorageLimits;
+use talos_store::file::FileStore;
 
 pub use agent_protocol::managed_files::{FileByteStream, FileContent};
 
@@ -23,7 +23,7 @@ pub use agent_protocol::managed_files::{FileByteStream, FileContent};
 pub struct FileService {
     upload_dir: std::path::PathBuf,
     store: Arc<dyn FileStore>,
-    history: std::sync::OnceLock<Arc<talos_agent_store::WorkerExecutionStore>>,
+    history: std::sync::OnceLock<Arc<talos_store::WorkerExecutionStore>>,
     operators: BTreeMap<String, Operator>,
     default_storage_id: String,
     limits: FileStorageLimits,
@@ -42,7 +42,7 @@ impl FileService {
         catalog: &talos_storage::SqliteStorage,
     ) -> talos_error::TalosResult<Arc<Self>> {
         Ok(Arc::new(Self::new(
-            Arc::new(talos_agent_store::file::DatabaseFileStore::new(catalog)),
+            Arc::new(talos_store::file::DatabaseFileStore::new(catalog)),
             storage::build_file_operators(&config.storage.files)?,
             config.storage.files.clone(),
             config.talos_paths().data_dir.join("uploads"),

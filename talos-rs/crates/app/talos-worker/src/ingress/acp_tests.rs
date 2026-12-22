@@ -21,7 +21,7 @@ mod replay;
 
 struct Fixture {
     _home: tempfile::TempDir,
-    journal: Arc<talos_agent_store::WorkerExecutionStore>,
+    journal: Arc<talos_store::WorkerExecutionStore>,
     harness: Arc<dyn AgentHarness>,
     session: AgentSessionContext,
     workspace_base: std::path::PathBuf,
@@ -57,7 +57,7 @@ impl Fixture {
         let log = home.path().join("native.jsonl");
         let provider = setup(home.path(), &log);
         let journal = Arc::new(
-            talos_agent_store::WorkerExecutionStore::open(&home.path().join("worker.sqlite"))
+            talos_store::WorkerExecutionStore::open(&home.path().join("worker.sqlite"))
                 .await
                 .unwrap(),
         );

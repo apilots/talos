@@ -87,8 +87,8 @@ async fn startup_runs_versioned_product_tasks_in_real_migration_order() {
 
 #[tokio::test]
 async fn desktop_upgrade_preserves_local_files_for_embedded_worker() {
-    use talos_agent_store::file::{DatabaseFileStore, FileOwnerKey, FileStore};
     use talos_config::{FileStorageBackendConfig, FsFileStorageConfig};
+    use talos_store::file::{DatabaseFileStore, FileOwnerKey, FileStore};
 
     let temp = tempfile::tempdir().unwrap();
     let paths = TalosPaths::from_home(temp.path().to_path_buf());

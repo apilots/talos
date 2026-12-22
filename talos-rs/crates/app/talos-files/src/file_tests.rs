@@ -7,11 +7,11 @@ use base64::Engine;
 use bytes::Bytes;
 use futures_util::stream;
 use opendal::{services::Fs, Operator};
-use talos_agent_store::file::{DatabaseFileStore, FileStatus, FileStore};
-use talos_agent_store::WorkerExecutionStore;
 use talos_config::{FileStorageConfig, FileStorageLimits};
 use talos_error::ErrorCode;
 use talos_storage::SqliteStorage;
+use talos_store::file::{DatabaseFileStore, FileStatus, FileStore};
+use talos_store::WorkerExecutionStore;
 use talos_types::{
     FileDeleteRequest, FileListRequest, FileReadRequest, FileScope, FileUpdateRequest,
     FileUploadRequest,
@@ -179,7 +179,7 @@ async fn local_files_complete_the_public_lifecycle_without_exposing_storage_deta
 
     let record = files
         .store
-        .get_file_for_owner(&talos_agent_store::file::FileOwnerKey {
+        .get_file_for_owner(&talos_store::file::FileOwnerKey {
             file_id: uploaded.file_id.clone(),
             owner_user_id: actor.user_id.clone(),
         })
@@ -485,7 +485,7 @@ async fn project_file_relation_is_preserved_by_store_writes() {
         .await;
     let record = files
         .store
-        .get_file_for_owner(&talos_agent_store::file::FileOwnerKey {
+        .get_file_for_owner(&talos_store::file::FileOwnerKey {
             file_id: uploaded.file_id,
             owner_user_id: owner.user_id.clone(),
         })
@@ -526,7 +526,7 @@ async fn project_file_relation_is_preserved_by_store_writes() {
 
     let missing_project = files
         .store
-        .create_file(talos_agent_store::file::FileRecord {
+        .create_file(talos_store::file::FileRecord {
             file_id: "file-after-project-delete".to_string(),
             object_key: "file-after-project-delete/content.png".to_string(),
             mime_type: None,
@@ -663,7 +663,7 @@ async fn attachment_reader_rejects_an_oversized_object_before_loading_it() {
     let uploaded = files.upload(&owner, FileScope::Personal).await;
     let record = files
         .store
-        .get_file_for_owner(&talos_agent_store::file::FileOwnerKey {
+        .get_file_for_owner(&talos_store::file::FileOwnerKey {
             file_id: uploaded.file_id.clone(),
             owner_user_id: owner.user_id.clone(),
         })
@@ -837,7 +837,7 @@ async fn failed_object_delete_remains_recoverable() {
             .collect::<Vec<_>>(),
         vec![(
             uploaded.file_id.as_str(),
-            talos_agent_store::file::FileStatus::Deleting
+            talos_store::file::FileStatus::Deleting
         )]
     );
 
@@ -855,7 +855,7 @@ async fn failed_object_delete_remains_recoverable() {
 #[tokio::test]
 async fn recovery_rejects_records_for_unconfigured_storage() {
     let files = TestFiles::new(|_| {}).await;
-    let record = talos_agent_store::file::FileRecord {
+    let record = talos_store::file::FileRecord {
         file_id: "file-unknown-storage".to_string(),
         owner_user_id: "user-1".to_string(),
         project_id: None,
@@ -864,7 +864,7 @@ async fn recovery_rejects_records_for_unconfigured_storage() {
         original_filename: "content.png".to_string(),
         mime_type: None,
         size_bytes: None,
-        status: talos_agent_store::file::FileStatus::Uploading,
+        status: talos_store::file::FileStatus::Uploading,
         tags: Vec::new(),
         metadata: BTreeMap::new(),
         created_at: 1,
@@ -888,7 +888,7 @@ async fn recovery_removes_more_than_one_bounded_batch() {
         let file_id = format!("file-{index:03}");
         files
             .store
-            .create_file(talos_agent_store::file::FileRecord {
+            .create_file(talos_store::file::FileRecord {
                 file_id: file_id.clone(),
                 owner_user_id: "user-1".to_string(),
                 project_id: None,
@@ -897,7 +897,7 @@ async fn recovery_removes_more_than_one_bounded_batch() {
                 original_filename: "content.png".to_string(),
                 mime_type: None,
                 size_bytes: None,
-                status: talos_agent_store::file::FileStatus::Uploading,
+                status: talos_store::file::FileStatus::Uploading,
                 tags: Vec::new(),
                 metadata: BTreeMap::new(),
                 created_at: index,
@@ -1032,8 +1032,8 @@ async fn configured_generated_files_round_trip_through_owned_file_storage() {
 
 #[tokio::test]
 async fn embedded_manager_reopens_existing_project_files_in_place() {
-    use talos_agent_store::file::FileOwnerKey;
     use talos_config::{FileStorageBackendConfig, FsFileStorageConfig};
+    use talos_store::file::FileOwnerKey;
 
     let files = TestFiles::new(|_| {}).await;
     let actor = Actor::regular("owner");

@@ -22,7 +22,7 @@ async fn waiting_interrupt_discards_usage_without_dispatching_the_queue() {
     let profile = journal.profile_store();
     let session = test_session();
     profile
-        .record_turn_usage(talos_agent_store::profile::TurnUsageUpdate {
+        .record_turn_usage(talos_store::profile::TurnUsageUpdate {
             user_id: session.user_id.clone(),
             session_id: session.id.clone(),
             turn_id: "turn-original".to_string(),
@@ -47,7 +47,7 @@ async fn waiting_interrupt_discards_usage_without_dispatching_the_queue() {
         .await
         .unwrap();
     let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM turn_usage WHERE session_id = 's1'")
-        .fetch_one(talos_agent_store::test_fixtures::pool(&journal))
+        .fetch_one(talos_store::test_fixtures::pool(&journal))
         .await
         .unwrap();
     assert_eq!(

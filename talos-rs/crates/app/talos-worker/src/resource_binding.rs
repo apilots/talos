@@ -370,7 +370,7 @@ mod tests {
     async fn registered_children_inherit_only_the_active_accounts_file_binding() {
         let directory = tempfile::tempdir().unwrap();
         let store = Arc::new(
-            talos_agent_store::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+            talos_store::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
                 .await
                 .unwrap(),
         );
@@ -420,7 +420,7 @@ mod tests {
     async fn bound_sources_resolve_their_identity_and_share_evolving_worker_history() {
         let directory = tempfile::tempdir().unwrap();
         let store = Arc::new(
-            talos_agent_store::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+            talos_store::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
                 .await
                 .unwrap(),
         );
@@ -585,7 +585,7 @@ mod tests {
         };
         let home = tempfile::tempdir().unwrap();
         let store = Arc::new(
-            talos_agent_store::WorkerExecutionStore::open(&home.path().join("worker.sqlite"))
+            talos_store::WorkerExecutionStore::open(&home.path().join("worker.sqlite"))
                 .await
                 .unwrap(),
         );

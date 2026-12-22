@@ -154,7 +154,7 @@ async fn reflection_skips_successful_memory_tools_outside_its_recent_window() {
 async fn disabled_reflection_does_not_call_the_model() {
     let directory = tempfile::tempdir().unwrap();
     let history = Arc::new(
-        talos_agent_store::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+        talos_store::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
             .await
             .unwrap(),
     );
@@ -216,7 +216,7 @@ async fn disabled_reflection_does_not_call_the_model() {
 async fn reflect_large_local_turn(successful_memory_tool: bool) {
     let directory = tempfile::tempdir().unwrap();
     let history = Arc::new(
-        talos_agent_store::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+        talos_store::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
             .await
             .unwrap(),
     );

@@ -39,7 +39,7 @@ impl AttachmentReader for EmptyAttachmentReader {
 }
 
 /// This fixture intentionally executes exactly one fresh Turn; it is not a history implementation.
-struct FreshWorkerHistory(Arc<talos_agent_store::WorkerExecutionStore>);
+struct FreshWorkerHistory(Arc<talos_store::WorkerExecutionStore>);
 impl talos_agent::SessionHistoryReader for FreshWorkerHistory {
     fn append_supplement(
         &self,
@@ -246,7 +246,7 @@ impl DreamMemoryFormationStore for NoopMemoryWriter {
 
 fn build_agent(
     config: &TalosConfig,
-    journal: Arc<talos_agent_store::WorkerExecutionStore>,
+    journal: Arc<talos_store::WorkerExecutionStore>,
 ) -> Arc<dyn AgentHarness> {
     let registry = Arc::new(ToolRegistry::new_with_policy(ToolPolicy::allow_list(vec![
         "echo_usage",
@@ -317,7 +317,7 @@ async fn multi_round_usage_persists_the_last_request_context_through_session_get
         talos_config::ReservedOutputPolicy::Fixed { tokens: 32 };
     let (storage, store) = test_session_storage().await;
     let journal = Arc::new(
-        talos_agent_store::WorkerExecutionStore::open(&workspace_root.path().join("worker.sqlite"))
+        talos_store::WorkerExecutionStore::open(&workspace_root.path().join("worker.sqlite"))
             .await
             .unwrap(),
     );

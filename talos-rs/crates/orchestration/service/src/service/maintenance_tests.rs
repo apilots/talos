@@ -159,7 +159,7 @@ async fn profile_retention_uses_local_maintenance_authority_without_granting_use
 async fn profile_retention_skips_personal_and_unpublished_workers() {
     let directory = tempfile::tempdir().unwrap();
     let journal = Arc::new(
-        talos_agent_store::WorkerExecutionStore::open(&directory.path().join("execution.sqlite"))
+        talos_store::WorkerExecutionStore::open(&directory.path().join("execution.sqlite"))
             .await
             .unwrap(),
     );

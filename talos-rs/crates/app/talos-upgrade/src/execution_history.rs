@@ -4,7 +4,7 @@ use std::{borrow::Cow, path::Path};
 
 use sqlx::{migrate::Migrator, sqlite::SqliteConnectOptions, Connection, SqliteConnection};
 use talos_agent_api::AgentEvent;
-use talos_agent_store::TurnLog;
+use talos_store::TurnLog;
 const TURN_LOG_SCHEMA_VERSION: i64 = 8;
 use talos_error::{TalosError, TalosResult};
 

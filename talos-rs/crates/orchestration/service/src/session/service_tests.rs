@@ -276,7 +276,7 @@ async fn runtime_config_reload_changes_new_session_default_model() {
         Arc::new(
             talos_worker::manager::Manager::new(worker_config.clone(), Some(std::env::temp_dir()))
                 .with_execution_history(Arc::new(
-                    talos_agent_store::WorkerExecutionStore::open(
+                    talos_store::WorkerExecutionStore::open(
                         &tempfile::tempdir().unwrap().path().join("worker.sqlite"),
                     )
                     .await
@@ -328,7 +328,7 @@ async fn requested_session_model_wins_when_provider_is_unchanged() {
         Arc::new(
             talos_worker::manager::Manager::new(worker_config.clone(), Some(std::env::temp_dir()))
                 .with_execution_history(Arc::new(
-                    talos_agent_store::WorkerExecutionStore::open(
+                    talos_store::WorkerExecutionStore::open(
                         &tempfile::tempdir().unwrap().path().join("worker.sqlite"),
                     )
                     .await
@@ -429,7 +429,7 @@ async fn existing_session_keeps_persisted_selection_when_default_changes() {
     let home = tempfile::tempdir().unwrap();
     let worker = talos_worker::manager::Manager::new(config.clone(), Some(home.path().to_owned()))
         .with_execution_history(Arc::new(
-            talos_agent_store::WorkerExecutionStore::open(&home.path().join("worker.sqlite"))
+            talos_store::WorkerExecutionStore::open(&home.path().join("worker.sqlite"))
                 .await
                 .unwrap(),
         ));

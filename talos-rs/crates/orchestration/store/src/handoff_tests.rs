@@ -113,7 +113,7 @@ async fn missing_journal_retains_history_without_blocking_another_sessions_notic
     .await
     .unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let worker = talos_agent_store::WorkerExecutionStore::open(&dir.path().join("worker.sqlite"))
+    let worker = crate::WorkerExecutionStore::open(&dir.path().join("worker.sqlite"))
         .await
         .unwrap();
     for _ in 0..2 {

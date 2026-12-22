@@ -14,9 +14,9 @@ use talos_agent_api::{
     AgentMessageRole, AgentMessageStarted, AgentMessageStatus, AgentStopReason, AgentToolCall,
     AgentToolCallArguments, AgentTurnCompleted, AgentTurnFailed, AgentUserContent, AgentUserInput,
 };
-use talos_agent_store::profile::ProfileStore;
 use talos_coordinator::AgentCoordinator;
 use talos_storage::SqliteStorage;
+use talos_store::profile::ProfileStore;
 use talos_store::project::StorageProjectStore;
 use talos_store::session::{DatabaseSessionStore, SessionRecord, SessionStore};
 use talos_types::talos::{SessionSourceProvider, SessionSourceType, StopReason};
@@ -368,9 +368,7 @@ async fn create_test_session_record(service: &TurnService, store: Arc<DatabaseSe
         .expect("session record should be created");
 }
 
-fn worker_journal(
-    execution: &RecordingAgentExecution,
-) -> Arc<talos_agent_store::WorkerExecutionStore> {
+fn worker_journal(execution: &RecordingAgentExecution) -> Arc<talos_store::WorkerExecutionStore> {
     execution.worker_store.lock().unwrap().clone().unwrap()
 }
 

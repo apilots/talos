@@ -27,7 +27,7 @@ use talos_agent::{
     SessionTurnInputSender,
 };
 
-pub(super) struct StoreEventJournal(pub(super) Arc<talos_agent_store::WorkerExecutionStore>);
+pub(super) struct StoreEventJournal(pub(super) Arc<talos_store::WorkerExecutionStore>);
 
 #[async_trait::async_trait]
 impl ExecutionEventJournal for StoreEventJournal {
@@ -53,7 +53,7 @@ impl ExecutionEventJournal for StoreEventJournal {
 }
 
 pub(super) fn event_journal(
-    store: Arc<talos_agent_store::WorkerExecutionStore>,
+    store: Arc<talos_store::WorkerExecutionStore>,
 ) -> Arc<dyn ExecutionEventJournal> {
     Arc::new(StoreEventJournal(store))
 }
@@ -62,7 +62,7 @@ pub(super) fn event_journal(
 pub fn create_agent_harness<P: AgentProvider>(
     agent_id: String,
     provider: P,
-    execution_store: Arc<talos_agent_store::WorkerExecutionStore>,
+    execution_store: Arc<talos_store::WorkerExecutionStore>,
     services: AgentHarnessServices,
 ) -> Arc<dyn AgentHarness> {
     Arc::new(Harness::new(agent_id, provider, execution_store).with_services(services))
@@ -137,7 +137,7 @@ struct HarnessInner<P: AgentProvider> {
     provider: P,
     provider_control: Arc<ActiveRunControl>,
     provider_started: OnceCell<()>,
-    execution_store: Arc<talos_agent_store::WorkerExecutionStore>,
+    execution_store: Arc<talos_store::WorkerExecutionStore>,
     accepting: AtomicBool,
     admission_gate: tokio::sync::Mutex<()>,
     services: AgentHarnessServices,
@@ -163,7 +163,7 @@ where
     pub(crate) fn new(
         agent_id: String,
         provider: P,
-        execution_store: Arc<talos_agent_store::WorkerExecutionStore>,
+        execution_store: Arc<talos_store::WorkerExecutionStore>,
     ) -> Self {
         let capabilities = provider.capabilities().clone();
         Self {

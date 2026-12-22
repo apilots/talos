@@ -28,7 +28,6 @@ use talos_agent_provider_kernel::{
     empty_skill_roots_resolver, FileKernelSessionArtifactStore, KernelAgentProvider,
     KernelAgentProviderParams,
 };
-use talos_agent_store::WorkerExecutionStore;
 use talos_config::{AgentKernelConfig, EffectiveWorkspace, ModelInputKind, ProviderModelConfig};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_llm_provider::{
@@ -43,6 +42,7 @@ use talos_memory::{
     UserWorkspaceMemoryReader, UserWorkspaceMemorySnapshot,
 };
 use talos_service::create_agent_harness;
+use talos_store::WorkerExecutionStore;
 use talos_tools::{AskUserQuestionTool, ToolRegistry};
 use talos_types::{
     ModelInfo, ModelRef, ModelSelection, PendingUserAction, QuestionAnswer, QuestionOption,

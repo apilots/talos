@@ -29,7 +29,7 @@ fn worker_paths() -> &'static Mutex<std::collections::HashMap<usize, std::path::
 
 /// Locate the durable test database for fault injection.
 pub(crate) fn worker_database_path(
-    store: &Arc<talos_agent_store::WorkerExecutionStore>,
+    store: &Arc<talos_store::WorkerExecutionStore>,
 ) -> std::path::PathBuf {
     worker_paths().lock().unwrap()[&(Arc::as_ptr(store) as usize)].clone()
 }
@@ -39,7 +39,7 @@ struct DurableCoordinator<P: talos_agent::AgentProvider> {
     delegate: Arc<dyn AgentCoordinator>,
     harnesses: Mutex<std::collections::HashMap<String, Arc<dyn AgentHarness>>>,
     provider: P,
-    store: Arc<talos_agent_store::WorkerExecutionStore>,
+    store: Arc<talos_store::WorkerExecutionStore>,
     directory: tempfile::TempDir,
     queue: SessionMessageQueueService,
     config: talos_config::Config,
@@ -269,11 +269,11 @@ pub(crate) async fn durable_with_provider_and_fault_and_queue<P: talos_agent::Ag
     worker: WorkerSlot,
 ) -> (
     Arc<dyn AgentCoordinator>,
-    Arc<talos_agent_store::WorkerExecutionStore>,
+    Arc<talos_store::WorkerExecutionStore>,
 ) {
     let directory = tempfile::tempdir().unwrap();
     let store = Arc::new(
-        talos_agent_store::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+        talos_store::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
             .await
             .unwrap(),
     );
@@ -302,7 +302,7 @@ pub(crate) async fn seed_worker_events(
     worker: (&dyn AgentCoordinator, &WorkerSlot),
     sessions: &crate::session::SessionService,
     product: &talos_store::session::DatabaseSessionStore,
-    journal: &talos_agent_store::WorkerExecutionStore,
+    journal: &talos_store::WorkerExecutionStore,
     events: Vec<talos_agent_api::AgentEvent>,
     continuation: Option<talos_agent_api::AgentContinuationRef>,
 ) -> Vec<talos_store::session::AgentEventRecord> {
@@ -338,7 +338,7 @@ pub(crate) async fn seed_worker_events(
 pub(crate) async fn seed_worker_events_with_origin(
     sessions: &crate::session::SessionService,
     _product: &talos_store::session::DatabaseSessionStore,
-    journal: &talos_agent_store::WorkerExecutionStore,
+    journal: &talos_store::WorkerExecutionStore,
     events: Vec<talos_agent_api::AgentEvent>,
     continuation: Option<talos_agent_api::AgentContinuationRef>,
     origin: Option<talos_types::AutomationTurnOrigin>,
@@ -361,10 +361,9 @@ pub(crate) async fn seed_worker_events_with_origin(
     };
     let scope = seed_journal(journal, context, events, continuation, origin).await;
     let mut projected = Vec::new();
-    let mut after =
-        talos_agent_store::test_fixtures::delivery_cursor(journal, &identity.session_id)
-            .await
-            .unwrap();
+    let mut after = talos_store::test_fixtures::delivery_cursor(journal, &identity.session_id)
+        .await
+        .unwrap();
     loop {
         let page = journal
             .read_events(AgentSessionEventsParams {
@@ -375,7 +374,7 @@ pub(crate) async fn seed_worker_events_with_origin(
             .await
             .unwrap();
         let more = page.has_more;
-        talos_agent_store::test_fixtures::acknowledge(journal, &page)
+        talos_store::test_fixtures::acknowledge(journal, &page)
             .await
             .unwrap();
         projected.extend(page.events.into_iter().map(|fact| {
@@ -394,7 +393,7 @@ pub(crate) async fn seed_worker_events_with_origin(
 }
 
 pub(crate) async fn seed_journal(
-    journal: &talos_agent_store::WorkerExecutionStore,
+    journal: &talos_store::WorkerExecutionStore,
     context: impl std::future::Future<Output = AgentContext>,
     events: Vec<talos_agent_api::AgentEvent>,
     continuation: Option<talos_agent_api::AgentContinuationRef>,
@@ -502,7 +501,7 @@ pub(crate) async fn seed_journal(
 pub(crate) async fn seed_running_worker(
     sessions: &crate::session::SessionService,
     product: &talos_store::session::DatabaseSessionStore,
-    journal: &talos_agent_store::WorkerExecutionStore,
+    journal: &talos_store::WorkerExecutionStore,
     identity: talos_agent_api::AgentTurnRef,
     message: talos_agent_api::AgentMessage,
 ) {

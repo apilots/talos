@@ -3,10 +3,10 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
-use talos_agent_store::{
+use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_store::{
     PrimarySessionState, SessionListQuery, SessionPageCursor, SessionScope, WorkerExecutionStore,
 };
-use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_tools::tools::session::{
     session_model_envelope_bytes, MAX_SESSION_RESULT_BYTES, MAX_SESSION_SERIALIZED_BYTES,
 };

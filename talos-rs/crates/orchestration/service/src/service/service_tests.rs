@@ -18,11 +18,11 @@ use talos_agent_api::{
     AgentMessageBlockContent, AgentMessageBlockDeltaContent, AgentMessageBlockStatus,
     AgentMessageRole, AgentMessageStatus, AgentRunMetrics, AgentTurnCompleted, AgentTurnRef,
 };
-use talos_agent_store::file::DatabaseFileStore;
 use talos_auth::{AuthService, RequestIdentity, UserDto, UserService};
 use talos_coordinator::{AgentCoordinator, AgentSelectionParams};
 use talos_error::{TalosError, TalosResult};
 use talos_storage::SqliteStorage;
+use talos_store::file::DatabaseFileStore;
 use talos_store::project::StorageProjectStore;
 use talos_store::session::{DatabaseSessionStore, SessionStore};
 use talos_types::talos::{
@@ -486,7 +486,7 @@ async fn test_application_with_worker(
 ) -> (
     TalosService,
     Arc<DatabaseSessionStore>,
-    Arc<talos_agent_store::WorkerExecutionStore>,
+    Arc<talos_store::WorkerExecutionStore>,
 ) {
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     test_application_with_worker_storage(agent_execution, coordinator, config, None, storage, None)
@@ -503,7 +503,7 @@ async fn test_application_with_worker_storage(
 ) -> (
     TalosService,
     Arc<DatabaseSessionStore>,
-    Arc<talos_agent_store::WorkerExecutionStore>,
+    Arc<talos_store::WorkerExecutionStore>,
 ) {
     run_test_migrations(storage.pool()).await;
     let store = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
@@ -563,7 +563,7 @@ async fn test_application_with_worker_storage(
     let files = Arc::new(
         talos_worker::manager::files::FileService::new(
             Arc::new(DatabaseFileStore::new(&SqliteStorage::from_pool(
-                talos_agent_store::test_fixtures::pool(&journal).clone(),
+                talos_store::test_fixtures::pool(&journal).clone(),
             ))),
             BTreeMap::from([("local".to_string(), file_operator)]),
             talos_config::FileStorageConfig::default(),
@@ -931,7 +931,7 @@ mod mcp_callback_tests;
 async fn seed_worker_fixture(
     service: &TalosService,
     product: &DatabaseSessionStore,
-    journal: &talos_agent_store::WorkerExecutionStore,
+    journal: &talos_store::WorkerExecutionStore,
     events: Vec<talos_agent_api::AgentEvent>,
     continuation: Option<talos_agent_api::AgentContinuationRef>,
 ) {

@@ -42,11 +42,9 @@ async fn interrupted_import(target: &Path, source: &Path) {
         .unwrap();
     assert_eq!(phase, 2);
     db.close().await.unwrap();
-    assert!(
-        talos_agent_store::WorkerExecutionStore::open_current(target)
-            .await
-            .is_err()
-    );
+    assert!(talos_store::WorkerExecutionStore::open_current(target)
+        .await
+        .is_err());
 }
 
 #[tokio::test]
@@ -192,7 +190,7 @@ async fn existing_schema_without_import_proof_preserves_the_legacy_database() {
         .execute(&mut db)
         .await
         .unwrap();
-    sqlx::raw_sql(talos_agent_store::EXECUTION_ACTIVATION)
+    sqlx::raw_sql(talos_store::EXECUTION_ACTIVATION)
         .execute(&mut db)
         .await
         .unwrap();

@@ -27,7 +27,7 @@ async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes()
     }];
     let config = Arc::new(RwLock::new(worker));
     let history = Arc::new(
-        talos_agent_store::WorkerExecutionStore::open(&home.path().join("worker.sqlite"))
+        talos_store::WorkerExecutionStore::open(&home.path().join("worker.sqlite"))
             .await
             .unwrap(),
     );

@@ -121,7 +121,7 @@ pub struct WorkerExecution {
     pub(crate) queue_dispatch: crate::agent::message_queue::Dispatches,
     node_id: String,
     session_gate: session_gate::SessionGate,
-    pub(crate) execution_store: Option<Arc<talos_agent_store::WorkerExecutionStore>>,
+    pub(crate) execution_store: Option<Arc<talos_store::WorkerExecutionStore>>,
     pub(crate) environment: Option<Arc<dyn agent_protocol::WorkerEnvironment>>,
     registration_revoked: Option<Arc<dyn Fn() + Send + Sync>>,
     managed_desktop_admission: Option<ManagedDesktopAdmission>,
@@ -180,7 +180,7 @@ impl WorkerExecution {
         auth: &NodeAuth,
         root: &agent_protocol::AgentSessionContext,
         children: &[agent_protocol::ChildSession],
-    ) -> TalosResult<(Arc<talos_agent_store::WorkerExecutionStore>, Option<String>)> {
+    ) -> TalosResult<(Arc<talos_store::WorkerExecutionStore>, Option<String>)> {
         let lease = self.authorize(auth)?;
 
         self.session_gate.check_owner(root, lease.account())?;
@@ -414,7 +414,7 @@ impl WorkerExecution {
         self,
         agent_id: String,
         queue: crate::agent::message_queue::SessionMessageQueueService,
-        store: Arc<talos_agent_store::WorkerExecutionStore>,
+        store: Arc<talos_store::WorkerExecutionStore>,
         delivery: Arc<dyn Fn(bool) -> TalosResult<()> + Send + Sync>,
     ) -> TalosResult<Arc<dyn AgentHarness>> {
         self.test_automation_harness(agent_id, queue, store, delivery)
@@ -426,7 +426,7 @@ impl WorkerExecution {
         self,
         agent_id: String,
         queue: crate::agent::message_queue::SessionMessageQueueService,
-        store: Arc<talos_agent_store::WorkerExecutionStore>,
+        store: Arc<talos_store::WorkerExecutionStore>,
         delivery: Arc<dyn Fn(bool) -> TalosResult<()> + Send + Sync>,
     ) -> TalosResult<(
         Arc<dyn AgentHarness>,
@@ -457,7 +457,7 @@ impl WorkerExecution {
     #[must_use]
     pub(crate) fn with_execution_store(
         mut self,
-        store: Arc<talos_agent_store::WorkerExecutionStore>,
+        store: Arc<talos_store::WorkerExecutionStore>,
     ) -> Self {
         self.execution_store = Some(store);
         self

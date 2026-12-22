@@ -41,7 +41,7 @@ pub(crate) struct DefinitionFactory {
     pub llm_provider_router: Arc<dyn LlmProviderRouter>,
     pub tool_registry: Arc<ToolRegistry>,
     pub plugin_manager: PluginManagerService,
-    pub execution_store: Arc<talos_agent_store::WorkerExecutionStore>,
+    pub execution_store: Arc<talos_store::WorkerExecutionStore>,
     pub resource_bindings: crate::resource_binding::ResourceBindings,
     pub memory_service: MemoryService,
     pub user_workspace_memory: Arc<UserWorkspaceMemoryService>,

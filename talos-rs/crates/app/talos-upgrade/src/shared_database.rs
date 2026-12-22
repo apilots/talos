@@ -5,8 +5,8 @@ use sqlx::{
     Connection, SqliteConnection,
 };
 use std::path::Path;
-use talos_agent_store::EXECUTION_SCHEMA;
 use talos_error::{TalosError, TalosResult};
+use talos_store::EXECUTION_SCHEMA;
 mod cleanup;
 mod files;
 
@@ -142,7 +142,7 @@ async fn install(db: &mut SqliteConnection, source: Option<&Path>) -> TalosResul
                 .bind(table).bind(old).execute(&mut *tx).await.map_err(database_error)?;
         }
     }
-    sqlx::Executor::execute(&mut *tx, talos_agent_store::EXECUTION_ACTIVATION)
+    sqlx::Executor::execute(&mut *tx, talos_store::EXECUTION_ACTIVATION)
         .await
         .map_err(database_error)?;
     sqlx::query("PRAGMA user_version=2")

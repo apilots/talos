@@ -279,7 +279,7 @@ async fn disconnected_bindings_do_not_block_upgrade_or_change_an_acknowledged_wo
     };
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("execution.db");
-    let worker = talos_agent_store::WorkerExecutionStore::open(&path)
+    let worker = talos_store::WorkerExecutionStore::open(&path)
         .await
         .unwrap();
     let request = agent_protocol::SessionDisplayRequest {
@@ -313,7 +313,7 @@ async fn disconnected_bindings_do_not_block_upgrade_or_change_an_acknowledged_wo
         .unwrap();
     drop(worker);
     // Lose the first reply. Reopening and retrying must not replay over a newer edit.
-    let worker = talos_agent_store::WorkerExecutionStore::open(&path)
+    let worker = talos_store::WorkerExecutionStore::open(&path)
         .await
         .unwrap();
     assert!(worker

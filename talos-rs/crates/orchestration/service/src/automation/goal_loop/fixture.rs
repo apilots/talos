@@ -12,7 +12,7 @@ impl TalosService {
 
 pub(super) struct AutomationStore {
     product: Arc<DatabaseSessionStore>,
-    pub(super) journal: Arc<talos_agent_store::WorkerExecutionStore>,
+    pub(super) journal: Arc<talos_store::WorkerExecutionStore>,
     service: TalosService,
 }
 impl std::ops::Deref for AutomationStore {
@@ -22,7 +22,7 @@ impl std::ops::Deref for AutomationStore {
     }
 }
 impl AutomationStore {
-    pub(super) fn automation_store(&self) -> talos_agent_store::WorkerAutomationStore {
+    pub(super) fn automation_store(&self) -> talos_store::WorkerAutomationStore {
         self.service.automation_worker().store()
     }
     pub(super) async fn active_turn(&self) -> Option<AgentTurnRef> {
@@ -54,7 +54,7 @@ impl AutomationStore {
         Ok(DeliveryCommit {
             events,
             active_turn: None,
-            cursor: talos_agent_store::test_fixtures::delivery_cursor(&self.journal, &id)
+            cursor: talos_store::test_fixtures::delivery_cursor(&self.journal, &id)
                 .await?
                 .unwrap(),
         })

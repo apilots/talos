@@ -7,7 +7,7 @@ use talos_types::{AutomationAction, AutomationTurnOrigin, GoalAction};
 
 fn worker(
     home: &tempfile::TempDir,
-    store: Arc<talos_agent_store::WorkerExecutionStore>,
+    store: Arc<talos_store::WorkerExecutionStore>,
     agent: &str,
 ) -> (Arc<WorkerRpcHost>, FakeProvider) {
     let settings = config(home.path());

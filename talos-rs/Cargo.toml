@@ -51,7 +51,6 @@ members = [
     "crates/agent/provider-antigravity",
     "crates/agent/provider-pi",
     "crates/agent/provider-claude",
-    "crates/agent/store",
     "crates/agent/kernel",
     "crates/agent/provider-kernel",
     "crates/agent/harness",
@@ -195,7 +194,6 @@ agent-pb = { path = "crates/common/agent-pb" }
 agent-client = { path = "crates/common/agent-client" }
 agent-protocol = { path = "crates/common/agent-protocol" }
 talos-agent = { path = "crates/agent/harness" }
-talos-agent-store = { path = "crates/agent/store" }
 talos-agent-provider-acp = { path = "crates/agent/provider-acp" }
 talos-agent-provider-codex = { path = "crates/agent/provider-codex" }
 talos-agent-provider-antigravity = { path = "crates/agent/provider-antigravity" }

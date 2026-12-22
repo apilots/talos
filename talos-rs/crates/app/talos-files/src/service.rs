@@ -2,12 +2,12 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use opendal::Operator;
-use talos_agent_store::file::{
+use talos_config::FileStorageConfig;
+use talos_error::{TalosError, TalosResult};
+use talos_store::file::{
     FileIncompleteCursor, FileListCursor, FileListQuery, FileOwnerKey, FileRecord,
     FileRecordUpdate, FileStatus, FileStore,
 };
-use talos_config::FileStorageConfig;
-use talos_error::{TalosError, TalosResult};
 use talos_types::{
     FileDeleteRequest, FileDeleteResponse, FileInfo, FileListRequest, FileListResponse,
     FileReadRequest, FileReadResponse, FileScope, FileUpdateRequest, FileUpdateResponse,

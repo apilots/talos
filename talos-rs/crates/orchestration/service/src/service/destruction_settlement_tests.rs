@@ -1,7 +1,7 @@
 //! Committed Worker settlements survive Timeline reads and protect destruction.
 use super::*;
 use agent_protocol::{AgentExecutionCommand, AgentExecutionSettlement, AgentSessionEventsParams};
-use talos_agent_store::WorkerExecutionStore;
+use talos_store::WorkerExecutionStore;
 
 #[path = "foreign_worker_ownership_tests.rs"]
 mod foreign_worker_ownership;
@@ -222,7 +222,7 @@ impl Fixture {
             })
             .await
             .unwrap();
-        talos_agent_store::test_fixtures::acknowledge(&self.journal, &page)
+        talos_store::test_fixtures::acknowledge(&self.journal, &page)
             .await
             .unwrap();
         assert_eq!(
@@ -242,7 +242,7 @@ impl Fixture {
             "SELECT COUNT(*), COALESCE(SUM(total_tokens),0) FROM turn_usage WHERE session_id=?",
         )
         .bind(session_id)
-        .fetch_one(talos_agent_store::test_fixtures::pool(&self.journal))
+        .fetch_one(talos_store::test_fixtures::pool(&self.journal))
         .await
         .unwrap()
     }
@@ -312,7 +312,7 @@ async fn owned_destruction_refreshes_a_stale_active_projection_before_rejecting(
             .unwrap();
         assert!(page.has_more);
         let cursor = page.next_cursor.clone();
-        talos_agent_store::test_fixtures::acknowledge(&fixture.journal, &page)
+        talos_store::test_fixtures::acknowledge(&fixture.journal, &page)
             .await
             .unwrap();
         assert_eq!(
@@ -476,13 +476,13 @@ async fn profile_failure_blocks_destruction(delete: bool) {
     let checkpoint = fixture.journal.checkpoint(&source.identity).await.unwrap();
     let source_events = fixture.journal.turn_events(&source.identity).await.unwrap();
     sqlx::query("DELETE FROM turn_usage WHERE session_id='pending-billing'")
-        .execute(talos_agent_store::test_fixtures::pool(&fixture.journal))
+        .execute(talos_store::test_fixtures::pool(&fixture.journal))
         .await
         .unwrap();
     sqlx::query("UPDATE execution_events SET usage_pending=1 WHERE session_id='pending-billing' AND settlement_json IS NOT NULL")
-        .execute(talos_agent_store::test_fixtures::pool(&fixture.journal)).await.unwrap();
+        .execute(talos_store::test_fixtures::pool(&fixture.journal)).await.unwrap();
     sqlx::query("CREATE TRIGGER reject_destruction_profile BEFORE INSERT ON turn_usage BEGIN SELECT RAISE(FAIL,'profile-unavailable'); END")
-        .execute(talos_agent_store::test_fixtures::pool(&fixture.journal)).await.unwrap();
+        .execute(talos_store::test_fixtures::pool(&fixture.journal)).await.unwrap();
 
     fixture
         .destroy(&source.identity.session_id, delete)
@@ -524,7 +524,7 @@ async fn profile_failure_blocks_destruction(delete: bool) {
         1
     );
     sqlx::query("DROP TRIGGER reject_destruction_profile")
-        .execute(talos_agent_store::test_fixtures::pool(&fixture.journal))
+        .execute(talos_store::test_fixtures::pool(&fixture.journal))
         .await
         .unwrap();
 
@@ -641,7 +641,7 @@ async fn policy_changes_do_not_write_server_settings() {
         )
         .await
         .unwrap();
-    let automation = talos_agent_store::WorkerAutomationStore::new(fixture.journal);
+    let automation = talos_store::WorkerAutomationStore::new(fixture.journal);
     let (_, committed, _, _) = automation.binding(id).await.unwrap().unwrap();
     assert_eq!(committed.permission_mode, Some(mode));
     let projected = fixture

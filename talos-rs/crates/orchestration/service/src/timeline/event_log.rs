@@ -125,7 +125,7 @@ impl TimelineEventService {
                 }),
                 agent_protocol::AgentSessionContext {
                     session_id: id.into(),
-                    ..talos_agent_store::test_fixtures::session()
+                    ..talos_store::test_fixtures::session()
                 },
             ));
         }

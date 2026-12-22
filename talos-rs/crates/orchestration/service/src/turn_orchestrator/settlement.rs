@@ -12,7 +12,7 @@ pub(super) async fn settle_waiting(
     pipeline: &AgentEventPipeline,
     pending: AgentPendingInput,
     continuation: &AgentContinuationRef,
-    execution_store: &talos_agent_store::WorkerExecutionStore,
+    execution_store: &talos_store::WorkerExecutionStore,
     session: &AgentSessionContext,
 ) -> AgentResult<AgentRunSettlement> {
     let event = pipeline

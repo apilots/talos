@@ -5,8 +5,8 @@ use std::{
     io::ErrorKind,
     path::{Path, PathBuf},
 };
-use talos_agent_store::WorkerExecutionStore;
 use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_store::WorkerExecutionStore;
 use tokio::fs;
 use uuid::Uuid;
 

@@ -18,7 +18,7 @@ pub(crate) struct RecordingAgentExecution {
     pub(crate) extra_rich_input: Vec<agent_protocol::AgentUserContentKind>,
     // The Worker owns this provider. A strong link back would leak the fixture.
     pub(crate) worker: Mutex<std::sync::Weak<crate::test_worker::WorkerHandle>>,
-    pub(crate) worker_store: Mutex<Option<Arc<talos_agent_store::WorkerExecutionStore>>>,
+    pub(crate) worker_store: Mutex<Option<Arc<talos_store::WorkerExecutionStore>>>,
     pub(crate) stream_requests: Mutex<Vec<AgentRunParams>>,
     pub(crate) stream_request_received: Notify,
     pub(crate) input_delivery_error: Mutex<Option<talos_error::TalosError>>,

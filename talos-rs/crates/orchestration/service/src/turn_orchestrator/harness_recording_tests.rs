@@ -7,8 +7,8 @@ use talos_agent::{
     LocalTerminalObserver, AGENT_PROGRESS_EVENT_CAPACITY,
 };
 use talos_agent_api::{AgentEventPayload, AgentTurnRef};
-use talos_agent_store::WorkerExecutionStore;
 use talos_error::ErrorCode;
+use talos_store::WorkerExecutionStore;
 
 async fn fixture(
     mode: FakeMode,

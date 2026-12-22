@@ -57,11 +57,7 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
     }];
     let memory = talos_worker::workspace::MemoryService::new(
         config.clone(),
-        Arc::new(
-            talos_agent_store::memory::MemoryStore::in_memory()
-                .await
-                .unwrap(),
-        ),
+        Arc::new(talos_store::memory::MemoryStore::in_memory().await.unwrap()),
     )
     .unwrap();
     let plugins = talos_worker::manager::plugins::PluginManagerService::with_manager(
@@ -71,7 +67,7 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
         ),
     );
     let execution_store = Arc::new(
-        talos_agent_store::WorkerExecutionStore::open(&home.path().join("worker.sqlite"))
+        talos_store::WorkerExecutionStore::open(&home.path().join("worker.sqlite"))
             .await
             .unwrap(),
     );

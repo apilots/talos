@@ -54,11 +54,9 @@ async fn fixture() -> (
                     Some(home.path().into()),
                 )
                 .with_execution_history(Arc::new(
-                    talos_agent_store::WorkerExecutionStore::open(
-                        &home.path().join("history.sqlite"),
-                    )
-                    .await
-                    .unwrap(),
+                    talos_store::WorkerExecutionStore::open(&home.path().join("history.sqlite"))
+                        .await
+                        .unwrap(),
                 )),
             ),
         ),

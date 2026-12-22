@@ -339,7 +339,7 @@ pub(crate) async fn with_environment(
 ) -> std::sync::Arc<dyn AgentCoordinator> {
     let directory = tempfile::tempdir().unwrap();
     let store = std::sync::Arc::new(
-        talos_agent_store::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+        talos_store::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
             .await
             .unwrap(),
     );
@@ -451,7 +451,7 @@ pub(crate) fn with_retained_worker_environment(
 
 pub(crate) struct JournalCoordinator {
     pub delegate: NoopAgentCoordinator,
-    pub worker: std::sync::Arc<talos_agent_store::WorkerExecutionStore>,
+    pub worker: std::sync::Arc<talos_store::WorkerExecutionStore>,
     pub probe: std::sync::Arc<counting_storage::JournalProbe>,
 }
 

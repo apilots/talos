@@ -7,8 +7,8 @@ use agent_protocol::{AgentContext, AgentInputParams, NodeAuth, SessionInputOrigi
 use sha2::{Digest, Sha256};
 use std::{sync::Arc, time::Duration};
 use talos_agent_api::ActiveTurnState;
-use talos_agent_store::{PrimarySessionState, WorkerExecutionStore};
 use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_store::{PrimarySessionState, WorkerExecutionStore};
 use talos_types::{
     AgentTurnRef, AgentUserContent, AgentUserInput, SandboxApprovalDecision, SessionHistoryInput,
     SessionMessageAuthor, SessionSendInput, SessionSendRequest, SessionSendResponse,

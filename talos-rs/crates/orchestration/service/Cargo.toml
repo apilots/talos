@@ -13,7 +13,6 @@ test-support = []
 
 [dependencies]
 talos-agent.workspace = true
-talos-agent-store.workspace = true
 talos-memory.workspace = true
 talos-fs.workspace = true
 dashmap = "5.4"
@@ -49,7 +48,6 @@ url = "2"
 uuid = { workspace = true, features = ["v4", "v7"] }
 
 [dev-dependencies]
-talos-agent-store = { workspace = true, features = ["test-support"] }
 talos-agent-kernel.workspace = true
 talos-agent-provider-kernel.workspace = true
 talos-llm-provider.workspace = true

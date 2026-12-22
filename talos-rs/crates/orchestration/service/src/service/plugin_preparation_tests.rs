@@ -53,7 +53,7 @@ async fn publication_conflicts_release_preparations_and_running_turns_allow_retr
         let publication = plugins.try_begin_publication().unwrap();
         let config = configured_test_config();
         let environment_journal = Arc::new(
-            talos_agent_store::WorkerExecutionStore::open(&root.path().join("worker.sqlite"))
+            talos_store::WorkerExecutionStore::open(&root.path().join("worker.sqlite"))
                 .await
                 .unwrap(),
         );
