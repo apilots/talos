@@ -1,14 +1,8 @@
--- Dream Memory Markdown is canonical; the SQLite projection is rebuildable.
-DROP TRIGGER IF EXISTS memory_entries_ai;
-DROP TRIGGER IF EXISTS memory_entries_ad;
-DROP TRIGGER IF EXISTS memory_entries_au;
-DROP TABLE IF EXISTS memory_entries_fts;
-DROP TABLE IF EXISTS memory_sources;
-DROP TABLE IF EXISTS memory_entries;
+-- Derived SQLite FTS5 index for Workspace Markdown memory (clean initial schema).
 
 CREATE TABLE memory_entries (
     row_id INTEGER PRIMARY KEY AUTOINCREMENT,
-    agent_id TEXT NOT NULL,
+    workspace_id TEXT NOT NULL,
     user_id TEXT NOT NULL,
     workspace_root TEXT NOT NULL,
     memory_id TEXT NOT NULL,
@@ -22,7 +16,7 @@ CREATE TABLE memory_entries (
     source_until_seq INTEGER,
     source_path TEXT NOT NULL,
     source_date TEXT NOT NULL,
-    UNIQUE(agent_id, user_id, workspace_root, memory_id)
+    UNIQUE(workspace_id, user_id, workspace_root, memory_id)
 );
 
 CREATE VIRTUAL TABLE memory_entries_fts USING fts5(
@@ -34,18 +28,18 @@ CREATE VIRTUAL TABLE memory_entries_fts USING fts5(
 );
 
 CREATE TABLE memory_sources (
-    agent_id TEXT NOT NULL,
+    workspace_id TEXT NOT NULL,
     user_id TEXT NOT NULL,
     workspace_root TEXT NOT NULL,
     source_path TEXT NOT NULL,
     fingerprint TEXT NOT NULL,
-    PRIMARY KEY(agent_id, user_id, workspace_root, source_path)
+    PRIMARY KEY(workspace_id, user_id, workspace_root, source_path)
 );
 
 CREATE INDEX idx_memory_entries_scope_time
-    ON memory_entries(agent_id, user_id, workspace_root, occurred_at DESC, memory_id);
+    ON memory_entries(workspace_id, user_id, workspace_root, occurred_at DESC, memory_id);
 CREATE INDEX idx_memory_entries_scope_source
-    ON memory_entries(agent_id, user_id, workspace_root, source_path);
+    ON memory_entries(workspace_id, user_id, workspace_root, source_path);
 
 CREATE TRIGGER memory_entries_ai AFTER INSERT ON memory_entries BEGIN
     INSERT INTO memory_entries_fts(rowid, title, body)

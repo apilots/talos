@@ -5,44 +5,9 @@ use talos_storage::SqliteStorage;
 use super::*;
 
 #[tokio::test]
-async fn outbound_migration_preserves_registered_nodes_and_security_constraints() {
-    let storage = crate::sqlite_helpers::sqlite_before_migration(202610110001).await;
-    // Populate the previous schema through SQL; the current Store requires current migrations.
-    sqlx::query("INSERT INTO agent_nodes(node_id, owner_user_id, display_name, mode, endpoint, status, credential_hash, credential_expires_at, lease_token_hash, lease_expires_at, health, created_at, updated_at) VALUES ('existing-node','owner','Existing laptop','remote','https://node.example','enabled',?,300,?,100,'unknown',10,10)")
-        .bind([11u8;32].as_slice()).bind([22u8;32].as_slice()).execute(storage.pool()).await.unwrap();
-    sqlx::query("INSERT INTO agent_nodes(node_id, display_name, mode, status, health, created_at, updated_at) VALUES ('embedded','Embedded Agent','embedded','enabled','unknown',10,10)")
-        .execute(storage.pool()).await.unwrap();
-    let before = NodeRecord {
-        node_type: None,
-        system_info: None,
-        node_id: "existing-node".into(),
-        owner_user_id: Some("owner".into()),
-        display_name: "Existing laptop".into(),
-        mode: NodeMode::Remote,
-        endpoint: Some("https://node.example".into()),
-        status: NodeStatus::Enabled,
-        credential_hash: Some([11; 32]),
-        credential_expires_at: Some(300),
-        lease_token_hash: Some([22; 32]),
-        lease_expires_at: Some(100),
-        last_heartbeat_at: None,
-        health: NodeHealth::Unknown,
-        created_at: 10,
-        updated_at: 10,
-    };
-    crate::migration::run_migrations(storage.pool(), &crate::migration::test_migrations_dir())
-        .await
-        .unwrap();
+async fn outbound_node_creation_and_security_constraints() {
+    let storage = crate::in_memory_storage().await.unwrap();
     let nodes = DatabaseAgentNodeStore::new(&storage);
-    let after = nodes.get("existing-node").await.unwrap().unwrap();
-    assert!(
-        after == before,
-        "migration must preserve the entire registered node"
-    );
-    assert_eq!(
-        nodes.get("embedded").await.unwrap().unwrap().mode,
-        NodeMode::Embedded
-    );
 
     let outbound = |node_id: &str| CreateNodeParams {
         node_id: node_id.into(),
@@ -261,12 +226,9 @@ async fn registration_survives_restart_and_stale_tokens_cannot_change_new_lease(
 
 #[tokio::test]
 async fn only_directory_refresh_can_supersede_legacy_sync_revocation() {
-    let storage = crate::sqlite_helpers::sqlite_before_migration(202612200001).await;
-    sqlx::query("INSERT INTO computer_deletions(node_id,owner_user_id,deleted_at) VALUES('cached','owner',1)")
+    let storage = crate::in_memory_storage().await.unwrap();
+    sqlx::query("INSERT INTO agent_nodes(node_id,owner_user_id,display_name,mode,status,created_at,updated_at,revoked) VALUES('cached','owner','','remote','disabled',0,0,2)")
         .execute(storage.pool())
-        .await
-        .unwrap();
-    crate::migration::run_migrations(storage.pool(), &crate::migration::test_migrations_dir())
         .await
         .unwrap();
     let nodes = DatabaseAgentNodeStore::new(&storage);

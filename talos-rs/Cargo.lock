@@ -7398,23 +7398,16 @@ dependencies = [
 name = "talos-upgrade"
 version = "0.1.24-SNAPSHOT"
 dependencies = [
- "agent-protocol",
- "chrono",
  "semver",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "sqlx",
- "talos-agent",
- "talos-agent-api",
  "talos-config",
  "talos-error",
  "talos-fs",
- "talos-logging",
- "talos-memory",
  "talos-storage",
  "talos-store",
- "talos-types",
  "tempfile",
  "tokio",
  "tracing",

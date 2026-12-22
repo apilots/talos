@@ -18,7 +18,8 @@ use super::types::{
 };
 use crate::sqlite_helpers::{storage_error, with_tx, SqliteRowExt};
 
-static SQLITE_MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./src/memory/migrations/sqlite");
+pub(super) static SQLITE_MIGRATOR: sqlx::migrate::Migrator =
+    sqlx::migrate!("./src/memory/migrations/sqlite");
 
 /// SQLite-backed derived index for canonical daily Markdown memory files.
 #[derive(Clone)]
@@ -481,7 +482,3 @@ impl<'a> SqliteProvenance<'a> {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "store_tests.rs"]
-mod tests;

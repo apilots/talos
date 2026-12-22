@@ -1,7 +1,7 @@
 //! Admit compatible local clients before configuration or database preparation.
-use super::{
-    compare_product_versions, load_state, parse_version, UPGRADE_DIR, UPGRADE_LOCK_FILE,
-    UPGRADE_STATE_FILE,
+use crate::state::{
+    compare_product_versions, load_state, parse_version, write_state, UPGRADE_DIR,
+    UPGRADE_LOCK_FILE, UPGRADE_STATE_FILE,
 };
 use semver::Version;
 use serde::{Deserialize, Serialize};
@@ -83,7 +83,7 @@ impl LocalProduct {
             if &state.product_version != current {
                 state.pending_version = Some(current.clone());
                 state.products.insert(self);
-                super::write_state(&state_path, &state)?;
+                write_state(&state_path, &state)?;
             }
         }
         Ok(ClientAccess::Granted(lease))

@@ -50,10 +50,7 @@ CREATE TRIGGER append_timeline AFTER INSERT ON execution_events BEGIN
 END;
 
 PRAGMA user_version = 1;";
-pub const EXECUTION_SCHEMA: &str = concat!(
-    include_str!("schema.sql"),
-    include_str!("../../../../../../conf/migrations/worker_files.sql"),
-);
+pub const EXECUTION_SCHEMA: &str = concat!(include_str!("schema.sql"), include_str!("files.sql"),);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OpenMode {

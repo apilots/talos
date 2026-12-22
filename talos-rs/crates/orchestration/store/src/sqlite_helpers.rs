@@ -18,32 +18,6 @@ pub(crate) async fn empty_in_memory_sqlite() -> TalosResult<SqliteStorage> {
     SqliteStorage::new_with_max_connections(":memory:", 1).await
 }
 
-/// Opens an in-memory SQLite storage instance and runs all migrations with version `< before_version`.
-#[cfg(test)]
-pub(crate) async fn sqlite_before_migration(before_version: i64) -> SqliteStorage {
-    let storage = empty_in_memory_sqlite().await.unwrap();
-    migrate_before(storage.pool(), before_version).await;
-    storage
-}
-
-/// Prepare a legacy schema without changing the caller's database or pool settings.
-#[cfg(test)]
-pub(crate) async fn migrate_before(pool: &sqlx::SqlitePool, before_version: i64) {
-    let all = sqlx::migrate::Migrator::new(crate::migration::test_migrations_dir())
-        .await
-        .unwrap();
-    let subset = sqlx::migrate::Migrator {
-        migrations: std::borrow::Cow::Owned(
-            all.iter()
-                .filter(|migration| migration.version < before_version)
-                .cloned()
-                .collect(),
-        ),
-        ..sqlx::migrate::Migrator::DEFAULT
-    };
-    subset.run(pool).await.unwrap();
-}
-
 /// Opens a migrated single-connection SQLite `:memory:` storage instance for isolated tests.
 pub(crate) async fn in_memory_sqlite() -> TalosResult<SqliteStorage> {
     in_memory_sqlite_with_max_connections(1).await

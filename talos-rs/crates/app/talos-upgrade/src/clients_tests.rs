@@ -1,5 +1,5 @@
 use super::*;
-use crate::runner::{write_state, UpgradeState};
+use crate::state::{write_state, UpgradeState};
 
 fn setup(version: &str, product: LocalProduct) -> (tempfile::TempDir, TalosPaths) {
     let home = tempfile::tempdir().unwrap();

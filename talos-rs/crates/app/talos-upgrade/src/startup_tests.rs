@@ -1,251 +1,247 @@
 use std::fs;
+use std::path::Path;
 
+use sha2::{Digest, Sha256};
+use sqlx::{
+    sqlite::{SqliteConnectOptions, SqliteJournalMode},
+    Connection, SqliteConnection,
+};
 use talos_config::{Config, TalosPaths, WorkspaceDefinition, DEFAULT_WORKSPACE_ID};
+use talos_error::ErrorCode;
 
 use super::*;
 
-#[tokio::test]
-async fn startup_runs_versioned_product_tasks_in_real_migration_order() {
-    let temp = tempfile::tempdir().expect("temp Talos home");
-    let paths = TalosPaths::from_home(temp.path().to_path_buf());
-    let config = Config::default()
-        .with_runtime_paths(paths.clone())
-        .with_workspace_definition(WorkspaceDefinition::new(
-            DEFAULT_WORKSPACE_ID,
-            "workspace-talos",
-        ));
-    let legacy_user = paths
-        .legacy_workspace_dir_for_agent(&config.agent.name)
-        .join("users/alice");
-    fs::create_dir_all(legacy_user.join("memory")).unwrap();
-    fs::write(
-        legacy_user.join("memory/2026-07-17.md"),
-        "## Legacy memory\n\nUser-authored body.\n",
-    )
-    .unwrap();
-    let migrations =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite");
-    let storage = Arc::new(
-        SqliteStorage::new("sqlite::memory:")
-            .await
-            .expect("connect sqlite"),
-    );
-
-    let error = run_startup_upgrades_for_version(
-        StartupUpgradeParams {
-            product: crate::LocalProduct::Desktop,
-            config: &config,
-            storage: &storage,
-            database_migration_dir: &migrations,
-        },
-        "0.1.7",
-    )
-    .await
-    .expect_err("0.1.7 must not expose the new layout before its task runs");
-    assert!(error.is_code(talos_error::ErrorCode::InvalidRequest));
-    let converted_legacy = fs::read_to_string(legacy_user.join("memory/2026-07-17.md"))
-        .expect("read Dream Memory converted by 0.1.7 task");
-    assert!(converted_legacy.contains("talos:dream-memory"));
-    assert!(!paths.workspace_prefix().join("alice").exists());
-
-    let report = run_startup_upgrades_for_version(
-        StartupUpgradeParams {
-            product: crate::LocalProduct::Desktop,
-            config: &config,
-            storage: &storage,
-            database_migration_dir: &migrations,
-        },
-        "0.1.8-SNAPSHOT",
-    )
-    .await
-    .expect("complete 0.1.8 workspace upgrade during development");
-
-    assert_eq!(
-        (
-            report.database.applied_versions,
-            report.product.previous_version,
-            report.product.current_version,
-            report.product.applied,
-            report.product.skipped,
-        ),
-        (
-            Vec::<i64>::new(),
-            "0.1.7".to_string(),
-            "0.1.8-SNAPSHOT".to_string(),
-            vec!["202608290001_workspace_layout_v1".to_string(),],
-            vec!["202608290002_dream_memory_okf".to_string()],
-        )
-    );
-    let converted = fs::read_to_string(report.workspace_prefix.join("alice/memory/2026-07-17.md"))
-        .expect("read migrated Dream Memory");
-    assert!(converted.contains("talos:dream-memory"));
-    assert!(!paths
-        .legacy_workspace_dir_for_agent(&config.agent.name)
-        .join("users")
-        .exists());
+fn migrations_dir() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite")
 }
 
-#[tokio::test]
-async fn desktop_upgrade_preserves_local_files_for_embedded_worker() {
-    use talos_config::{FileStorageBackendConfig, FsFileStorageConfig};
-    use talos_store::file::{DatabaseFileStore, FileOwnerKey, FileStore};
-
-    let temp = tempfile::tempdir().unwrap();
-    let paths = TalosPaths::from_home(temp.path().to_path_buf());
-    let root = paths.data_dir.join("files");
-    let mut config = Config::default()
+fn test_config(paths: TalosPaths) -> Config {
+    Config::default()
         .with_runtime_paths(paths)
         .with_workspace_definition(WorkspaceDefinition::new(
             DEFAULT_WORKSPACE_ID,
             "workspace-talos",
-        ));
-    config.storage.files.backends.insert(
-        "local".into(),
-        FileStorageBackendConfig::Fs(FsFileStorageConfig { root: root.clone() }),
-    );
-    fs::create_dir_all(&root).unwrap();
-    fs::write(root.join("legacy.txt"), b"history").unwrap();
-    let storage = Arc::new(SqliteStorage::new("sqlite::memory:").await.unwrap());
-    let migrations =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite");
-    let all = sqlx::migrate::Migrator::new(migrations.clone())
-        .await
-        .unwrap();
-    // Start before storage_peer_id existed, when every file was local.
-    let prior = sqlx::migrate::Migrator {
-        migrations: std::borrow::Cow::Owned(
-            all.iter()
-                .filter(|entry| entry.version < 202610120002)
-                .cloned()
-                .collect(),
-        ),
-        ..sqlx::migrate::Migrator::DEFAULT
-    };
-    prior.run(storage.pool()).await.unwrap();
-    sqlx::query(
-        "INSERT INTO files(file_id, owner_user_id, storage_id, object_key, original_filename,
-         mime_type, size_bytes, status, metadata_json, created_at, updated_at)
-         VALUES ('old', 'alice', 'local', 'legacy.txt', 'notes.txt', 'text/plain', 7, 'ready', '{}', 1, 1)",
-    ).execute(storage.pool()).await.unwrap();
+        ))
+}
 
-    run_startup_upgrades(StartupUpgradeParams {
+fn sha256_file(path: &Path) -> [u8; 32] {
+    let bytes = fs::read(path).expect("read file for sha256");
+    Sha256::digest(&bytes).into()
+}
+
+#[tokio::test]
+async fn fresh_startup_initializes_cleanly_and_is_idempotent_in_either_order() {
+    let migrations = migrations_dir();
+
+    for worker_first in [false, true] {
+        let temp = tempfile::tempdir().expect("temp Talos home");
+        let paths = TalosPaths::from_home(temp.path().to_path_buf());
+        fs::create_dir_all(&paths.data_dir).expect("create data dir");
+        let config = test_config(paths.clone());
+
+        if worker_first {
+            prepare_execution_database(&paths.sqlite_db)
+                .await
+                .expect("worker-first prepare_execution_database");
+        }
+
+        let storage = Arc::new(
+            SqliteStorage::new(paths.sqlite_db.to_str().expect("utf8 db path"))
+                .await
+                .expect("connect sqlite storage"),
+        );
+
+        let first = run_startup_upgrades(StartupUpgradeParams {
+            product: LocalProduct::Desktop,
+            config: &config,
+            storage: &storage,
+            database_migration_dir: &migrations,
+        })
+        .await
+        .expect("initial run_startup_upgrades");
+
+        assert_eq!(first.database.applied_versions, vec![1]);
+        assert_eq!(first.database.total_applied_count, 1);
+        assert!(first.product.fresh_install);
+        assert_eq!(first.workspace_prefix, paths.workspace_prefix());
+        assert!(first.workspace_prefix.join("anonymous").is_dir());
+
+        if !worker_first {
+            prepare_execution_database(&paths.sqlite_db)
+                .await
+                .expect("product-first prepare_execution_database");
+        }
+
+        // Verify idempotency on restart.
+        let second = run_startup_upgrades(StartupUpgradeParams {
+            product: LocalProduct::Desktop,
+            config: &config,
+            storage: &storage,
+            database_migration_dir: &migrations,
+        })
+        .await
+        .expect("idempotent run_startup_upgrades");
+
+        assert!(second.database.applied_versions.is_empty());
+        assert_eq!(second.database.total_applied_count, 1);
+        assert!(!second.product.fresh_install);
+
+        prepare_execution_database(&paths.sqlite_db)
+            .await
+            .expect("idempotent prepare_execution_database");
+
+        let user_version: i64 = sqlx::query_scalar("PRAGMA user_version")
+            .fetch_one(storage.pool())
+            .await
+            .expect("read user_version");
+        assert_eq!(user_version, 1);
+
+        let table_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sqlite_master
+             WHERE type = 'table'
+               AND name IN ('execution_sessions', 'sessions', 'files', 'file_tags')",
+        )
+        .fetch_one(storage.pool())
+        .await
+        .expect("inspect initialized tables");
+        assert_eq!(table_count, 4);
+        assert!(!paths.data_dir.join("worker/execution.sqlite").exists());
+    }
+}
+
+#[tokio::test]
+async fn legacy_worker_execution_sqlite_is_rejected_without_modifying_bytes() {
+    let migrations = migrations_dir();
+    let temp = tempfile::tempdir().expect("temp Talos home");
+    let paths = TalosPaths::from_home(temp.path().to_path_buf());
+    let config = test_config(paths.clone());
+
+    let legacy_db = paths.data_dir.join("worker/execution.sqlite");
+    fs::create_dir_all(legacy_db.parent().expect("legacy parent")).expect("create worker dir");
+    let mut conn = SqliteConnection::connect_with(
+        &SqliteConnectOptions::new()
+            .filename(&legacy_db)
+            .create_if_missing(true),
+    )
+    .await
+    .expect("create legacy execution.sqlite");
+    sqlx::raw_sql("CREATE TABLE sessions (session_id TEXT PRIMARY KEY); INSERT INTO sessions VALUES ('kept');")
+        .execute(&mut conn)
+        .await
+        .expect("populate legacy execution.sqlite");
+    conn.close().await.expect("close legacy execution.sqlite");
+
+    let before_hash = sha256_file(&legacy_db);
+
+    let worker_err = prepare_execution_database(&paths.sqlite_db)
+        .await
+        .expect_err("legacy execution.sqlite must fail closed");
+    assert!(worker_err.is_code(ErrorCode::Conflict));
+    assert!(!paths.sqlite_db.exists());
+    assert_eq!(sha256_file(&legacy_db), before_hash);
+
+    let storage = Arc::new(
+        SqliteStorage::new("sqlite::memory:")
+            .await
+            .expect("connect memory storage"),
+    );
+    let startup_err = run_startup_upgrades(StartupUpgradeParams {
         product: LocalProduct::Desktop,
         config: &config,
         storage: &storage,
         database_migration_dir: &migrations,
     })
     .await
-    .unwrap();
-
-    // Embedded FileService opens this same product catalog after startup.
-    let record = DatabaseFileStore::new(&storage)
-        .get_file_for_owner(&FileOwnerKey {
-            file_id: "old".into(),
-            owner_user_id: "alice".into(),
-        })
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(record.storage_id, "local");
-    assert_eq!(record.object_key, "legacy.txt");
-    let FileStorageBackendConfig::Fs(backend) = &config.storage.files.backends[&record.storage_id]
-    else {
-        panic!("expected filesystem backend");
-    };
-    assert_eq!(
-        fs::read(backend.root.join(record.object_key)).unwrap(),
-        b"history"
-    );
+    .expect_err("run_startup_upgrades must reject legacy worker/execution.sqlite");
+    assert!(startup_err.is_code(ErrorCode::Conflict));
+    assert_eq!(sha256_file(&legacy_db), before_hash);
+    assert!(!paths.talos_home.join("upgrades/state.json").exists());
+    assert!(!paths.workspace_prefix().exists());
 }
 
 #[tokio::test]
-async fn server_startup_without_embedded_worker_retires_empty_file_catalog() {
-    let temp = tempfile::tempdir().unwrap();
-    let paths = TalosPaths::from_home(temp.path().to_path_buf());
-    let mut config = Config::default()
-        .with_runtime_paths(paths)
-        .with_workspace_definition(WorkspaceDefinition::new(
-            DEFAULT_WORKSPACE_ID,
-            "workspace-talos",
-        ));
-    config.agent_node.embedded_worker = false;
-    let storage = Arc::new(SqliteStorage::new("sqlite::memory:").await.unwrap());
-    let migrations =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite");
-    for enabled in [false, false, true, false] {
-        config.agent_node.embedded_worker = enabled;
-        run_startup_upgrades(StartupUpgradeParams {
-            product: LocalProduct::Server,
+async fn legacy_talos_db_is_rejected_with_conflict_and_bit_for_bit_unchanged() {
+    let migrations = migrations_dir();
+    let cases = [
+        (
+            "agent_events",
+            "CREATE TABLE agent_events (session_id TEXT NOT NULL, event_json TEXT NOT NULL);
+             INSERT INTO agent_events VALUES ('legacy', '{}');",
+        ),
+        (
+            "old_sqlx_migrations",
+            "CREATE TABLE _sqlx_migrations (
+                 version BIGINT PRIMARY KEY,
+                 description TEXT NOT NULL,
+                 installed_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                 success BOOLEAN NOT NULL,
+                 checksum BLOB NOT NULL,
+                 execution_time BIGINT NOT NULL
+             );
+             INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
+             VALUES (202612200001, 'worker ownership', TRUE, X'deadbeef', 1);",
+        ),
+    ];
+
+    for (label, sql) in cases {
+        let temp = tempfile::tempdir().expect("temp Talos home");
+        let paths = TalosPaths::from_home(temp.path().to_path_buf());
+        fs::create_dir_all(&paths.data_dir).expect("create data dir");
+        let config = test_config(paths.clone());
+
+        let mut conn = SqliteConnection::connect_with(
+            &SqliteConnectOptions::new()
+                .filename(&paths.sqlite_db)
+                .create_if_missing(true)
+                .journal_mode(SqliteJournalMode::Wal),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("create legacy talos.db for {label}: {e}"));
+        sqlx::raw_sql(sql)
+            .execute(&mut conn)
+            .await
+            .unwrap_or_else(|e| panic!("seed legacy talos.db for {label}: {e}"));
+        conn.close().await.expect("close legacy talos.db");
+
+        let before_hash = sha256_file(&paths.sqlite_db);
+
+        let worker_err = prepare_execution_database(&paths.sqlite_db)
+            .await
+            .expect_err("legacy talos.db must fail closed on worker startup");
+        assert!(
+            worker_err.is_code(ErrorCode::Conflict),
+            "expected Conflict for {label}, got {worker_err:?}"
+        );
+        assert_eq!(
+            sha256_file(&paths.sqlite_db),
+            before_hash,
+            "prepare_execution_database modified legacy talos.db bytes for {label}"
+        );
+
+        let storage = Arc::new(
+            SqliteStorage::new(paths.sqlite_db.to_str().expect("utf8 db path"))
+                .await
+                .expect("connect legacy talos.db"),
+        );
+        let startup_err = run_startup_upgrades(StartupUpgradeParams {
+            product: LocalProduct::Desktop,
             config: &config,
             storage: &storage,
             database_migration_dir: &migrations,
         })
         .await
-        .unwrap();
-        let tables: Vec<String> = sqlx::query_scalar(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT IN ('sqlite_sequence','_sqlx_migrations') ORDER BY name",
-        ).fetch_all(storage.pool()).await.unwrap();
-        let mut expected = vec![
-            "agent_bindings",
-            "agent_nodes",
-            "managed_workers",
-            "management_host_identity",
-            "projects",
-            "sessions",
-        ];
-        if enabled {
-            expected.extend(["files", "file_tags"]);
-            expected.sort_unstable();
-        }
-        assert_eq!(tables, expected);
-    }
-}
-
-#[tokio::test]
-async fn shared_home_preserves_worker_facts_in_either_startup_order() {
-    let migrations =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite");
-    for worker_first in [false, true] {
-        let temp = tempfile::tempdir().unwrap();
-        let paths = TalosPaths::from_home(temp.path().to_owned());
-        fs::create_dir_all(&paths.data_dir).unwrap();
-        let path = &paths.sqlite_db;
-        let storage = SqliteStorage::new(path.to_str().unwrap()).await.unwrap();
-        if !worker_first {
-            talos_store::migration::run_migrations(storage.pool(), &migrations)
-                .await
-                .unwrap();
-        }
-        prepare_execution_database(path).await.unwrap();
-        sqlx::raw_sql(
-            "INSERT INTO files VALUES('remote','owner',NULL,NULL,NULL,'peer',
-            'photo','image/png',9,'ready','{}',1,1);
-            INSERT INTO file_tags VALUES('remote','retained');",
-        )
-        .execute(storage.pool())
-        .await
-        .unwrap();
-        sqlx::query("INSERT INTO execution_sessions(session_id,binding_json) VALUES('local','{}')")
-            .execute(storage.pool())
-            .await
-            .unwrap();
-        talos_store::migration::run_migrations(storage.pool(), &migrations)
-            .await
-            .unwrap();
-        prepare_execution_database(path).await.unwrap();
-        let counts: (i64, i64) = sqlx::query_as(
-            "SELECT (SELECT COUNT(*) FROM sessions), (SELECT COUNT(*) FROM execution_sessions)",
-        )
-        .fetch_one(storage.pool())
-        .await
-        .unwrap();
-        assert_eq!(counts, (0, 1));
-        let remote: (String, String) =
-            sqlx::query_as("SELECT storage_peer_id,tag FROM files JOIN file_tags USING(file_id)")
-                .fetch_one(storage.pool())
-                .await
-                .unwrap();
-        assert_eq!(remote, ("peer".into(), "retained".into()));
-        assert!(!paths.data_dir.join("worker/execution.sqlite").exists());
+        .expect_err("legacy talos.db must fail closed on product startup");
+        storage.pool().close().await;
+        assert!(
+            startup_err.is_code(ErrorCode::Conflict),
+            "expected Conflict for {label}, got {startup_err:?}"
+        );
+        assert_eq!(
+            sha256_file(&paths.sqlite_db),
+            before_hash,
+            "run_startup_upgrades modified legacy talos.db bytes for {label}"
+        );
+        assert!(!paths.talos_home.join("upgrades/state.json").exists());
+        assert!(!paths.workspace_prefix().exists());
     }
 }

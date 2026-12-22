@@ -333,52 +333,6 @@ async fn read_only_history_cannot_execute_or_enter_remote_list() {
     );
 }
 
-#[tokio::test]
-async fn migration_preserves_read_only_session_visibility() {
-    use crate::sqlite_helpers::sqlite_before_migration;
-    let storage = sqlite_before_migration(202612200001).await;
-    for (id, architecture) in [
-        ("legacy", "legacy_read_only"),
-        ("replica", "replica_read_only"),
-        ("live", "worker"),
-    ] {
-        sqlx::query("INSERT INTO sessions(session_key,user_id,agent_id,workspace_id,source_type,source_provider,environment_json,conf_json,usage_json,created_at,last_activity,execution_architecture) VALUES (?,'alice','agent','workspace','http','http','null','{}','{}',1,1,?)")
-            .bind(id)
-            .bind(architecture)
-            .execute(storage.pool())
-            .await
-            .unwrap();
-    }
-    crate::migration::run_migrations(storage.pool(), &crate::migration::test_migrations_dir())
-        .await
-        .unwrap();
-    let store = DatabaseSessionStore::new(std::sync::Arc::new(storage))
-        .await
-        .unwrap();
-    for (exclude_read_only, expected) in [(false, 3), (true, 1)] {
-        assert_eq!(
-            store
-                .count_session_records(&SessionQuery {
-                    user_id: Some("alice".into()),
-                    exclude_read_only,
-                    ..Default::default()
-                })
-                .await
-                .unwrap(),
-            expected
-        );
-    }
-    for id in ["legacy", "replica"] {
-        assert!(store.get_session_record(id).await.unwrap().is_some());
-        assert!(store
-            .ensure_worker_execution_session(id)
-            .await
-            .unwrap_err()
-            .is_code(talos_error::ErrorCode::InvalidRequest));
-    }
-    store.ensure_worker_execution_session("live").await.unwrap();
-}
-
 async fn with_projects(node: &str) -> DatabaseSessionStore {
     let storage = talos_store::in_memory_storage_with_max_connections(5)
         .await

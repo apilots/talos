@@ -1,8 +1,5 @@
 use async_trait::async_trait;
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc,
-};
+use std::sync::Arc;
 use talos_error::{TalosError, TalosResult};
 use talos_storage::Storage;
 
@@ -13,15 +10,6 @@ mod record;
 
 #[async_trait]
 pub trait SessionStore: Send + Sync {
-    fn has_pending_handoffs(&self) -> bool;
-    async fn ensure_handoff_available(&self, id: &str) -> TalosResult<()>;
-    async fn deliver_handoffs(
-        &self,
-        owner: &str,
-        node: &str,
-        worker: &dyn agent_protocol::WorkerEnvironment,
-    ) -> TalosResult<()>;
-
     async fn insert_session_record(&self, record: &SessionRecord) -> TalosResult<()>;
 
     async fn project_child_sessions(
@@ -84,7 +72,6 @@ pub trait SessionStore: Send + Sync {
 pub struct DatabaseSessionStore {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) journal: tokio::sync::OnceCell<crate::test_support::Journal>,
-    has_handoffs: AtomicBool,
     pub(crate) storage: Arc<dyn Storage>,
 }
 
@@ -125,17 +112,10 @@ impl DatabaseSessionStore {
     }
 
     pub async fn new(storage: Arc<dyn Storage>) -> TalosResult<Self> {
-        let has_handoffs = storage
-            .exists(
-                "SELECT 1 FROM sqlite_master WHERE name='pending_handoffs'",
-                &[],
-            )
-            .await?;
         Ok(Self {
             storage,
             #[cfg(any(test, feature = "test-support"))]
             journal: Default::default(),
-            has_handoffs: AtomicBool::new(has_handoffs),
         })
     }
 
@@ -148,39 +128,6 @@ impl DatabaseSessionStore {
 
 #[async_trait]
 impl SessionStore for DatabaseSessionStore {
-    async fn ensure_handoff_available(&self, id: &str) -> TalosResult<()> {
-        if self.has_pending_handoffs() {
-            crate::handoff::ensure_available(self.storage.as_ref(), id).await?;
-        }
-        Ok(())
-    }
-    fn has_pending_handoffs(&self) -> bool {
-        self.has_handoffs.load(Ordering::Relaxed)
-    }
-    async fn deliver_handoffs(
-        &self,
-        owner: &str,
-        node: &str,
-        worker: &dyn agent_protocol::WorkerEnvironment,
-    ) -> TalosResult<()> {
-        if self.has_pending_handoffs()
-            && !crate::handoff::deliver(self.storage.as_ref(), owner, node, |batch| {
-                worker.import_handoff(
-                    agent_protocol::WorkerEnvironmentContext {
-                        user_id: owner.into(),
-                        username: None,
-                        workspace_id: None,
-                    },
-                    batch,
-                )
-            })
-            .await?
-        {
-            self.has_handoffs.store(false, Ordering::Relaxed);
-        }
-        Ok(())
-    }
-
     async fn is_personal_agent_conversation(&self, record: &SessionRecord) -> TalosResult<bool> {
         self.storage
             .exists(
@@ -203,7 +150,6 @@ impl SessionStore for DatabaseSessionStore {
     }
 
     async fn ensure_worker_execution_session(&self, session_id: &str) -> TalosResult<()> {
-        self.ensure_handoff_available(session_id).await?;
         let rows = self
             .storage
             .query(
@@ -328,7 +274,6 @@ impl SessionStore for DatabaseSessionStore {
     }
 
     async fn get_session_record(&self, session_id: &str) -> TalosResult<Option<SessionBinding>> {
-        self.ensure_handoff_available(session_id).await?;
         let row = self.fetch_session_row(session_id).await?;
         row.as_ref().map(Self::parse_session_record).transpose()
     }
