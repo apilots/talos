@@ -262,7 +262,7 @@ class ChangeScopeTests(unittest.TestCase):
             self.assertFalse(selected.rust or selected.frontend or selected.installer)
         for path in ['build/server/Dockerfile', 'build/worker/browser/desktop/start.sh',
                      'talos-rs/crates/action/plugin/src/manager/mcp.rs',
-                     'talos-rs/crates/app/talos-worker/src/browser_host.rs',
+                     'talos-rs/crates/orchestration/service/src/worker/browser_host.rs',
                      'talos-rs/apps/tui/src/input.rs']:
             self.assertTrue(SERVER_CONTAINER_CASES <= impact([path]).targets['server'], path)
 

@@ -174,7 +174,7 @@ pub(super) fn combine(
 
 #[cfg(feature = "server")]
 pub(super) async fn shutdown_server(
-    worker: Option<&talos_worker::TalosWorker>,
+    worker: Option<&talos_service::worker::TalosWorker>,
     automation: &Automation,
     service: &talos_service::TalosService,
     lifecycle: &Arc<ServerLifecycle>,

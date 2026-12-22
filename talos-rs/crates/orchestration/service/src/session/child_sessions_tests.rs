@@ -37,7 +37,7 @@ async fn test_services() -> TestServices {
         crate::test_support::with_environment(coordinator, config.clone()).await,
         RecordingProvider::new(executor),
         Arc::default(),
-        talos_worker::agent::message_queue::SessionMessageQueueService::new(10).unwrap(),
+        crate::worker::agent::message_queue::SessionMessageQueueService::new(10).unwrap(),
         config.clone(),
         Default::default(),
     )
@@ -45,13 +45,13 @@ async fn test_services() -> TestServices {
     let coordinator = crate::test_support::with_worker_environment(
         coordinator,
         Arc::new(
-            talos_worker::manager::Manager::new(
+            crate::worker::manager::Manager::new(
                 Arc::new(std::sync::RwLock::new(config.clone())),
                 Some(workspace.path().to_path_buf()),
             )
             .with_execution_history(journal.clone())
             .with_worktrees(Arc::new(
-                talos_worker::workspace::WorkerWorktreeService::new(
+                crate::worker::workspace::WorkerWorktreeService::new(
                     journal.clone(),
                     workspace.path().to_path_buf(),
                 ),

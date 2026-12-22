@@ -24,7 +24,7 @@ pub(crate) struct WorkerEnrollment<'a> {
     pub account: &'a talos_service::AccountService,
     pub auth: &'a std::sync::Arc<dyn talos_auth::AuthService>,
     pub worker: &'a std::sync::Arc<tokio::sync::Mutex<Option<ConnectionsSession>>>,
-    pub execution: &'a talos_worker::TalosWorker,
+    pub execution: &'a talos_service::worker::TalosWorker,
     pub device_name: &'a str,
     pub worker_failures: &'a tokio::sync::watch::Sender<Option<talos_error::ApiError>>,
 }

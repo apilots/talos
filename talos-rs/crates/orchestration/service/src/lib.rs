@@ -16,6 +16,7 @@ mod service;
 mod session;
 mod timeline;
 pub mod turn;
+pub mod worker;
 
 #[cfg(test)]
 mod test_support;
@@ -37,8 +38,6 @@ pub use native_jobs::{
 };
 pub use profile::ProfileUsageRetention;
 pub use service::{FileGateway, McpPersonalCallback, ServiceResult, TalosService};
-#[cfg(test)]
-pub(crate) use talos_worker::agent::message_queue::SessionMessageQueueService;
 pub use timeline::{
     TimelineCursorStatus, TimelineEventService, TimelineEventStream, TimelineSubscribeCommand,
     TimelineSubscription, TimelineSubscriptionCloseReason, TimelineSubscriptionClosed,
@@ -47,6 +46,8 @@ pub use timeline::{
 pub use turn_orchestrator::create_agent_harness;
 #[cfg(any(test, feature = "test-support"))]
 pub use turn_orchestrator::test_support as turn_test_support;
+#[cfg(test)]
+pub(crate) use worker::agent::message_queue::SessionMessageQueueService;
 
 pub use service::ManagementHost;
 

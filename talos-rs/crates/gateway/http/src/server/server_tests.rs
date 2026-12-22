@@ -149,7 +149,7 @@ struct TestStateConfig {
     auth_disabled: bool,
     lifecycle: Arc<ServerLifecycle>,
     config_store: Option<Arc<dyn ConfigStore>>,
-    plugins: Option<talos_worker::manager::plugins::PluginManagerService>,
+    plugins: Option<talos_service::worker::manager::plugins::PluginManagerService>,
     worker_fixture: Option<WorkerFixture>,
     held_turn: Option<Arc<tokio::sync::Notify>>,
     nodes: Option<talos_service::ProductNodeAccess>,
@@ -202,7 +202,7 @@ async fn state_with_journal(
     let config_store = config
         .config_store
         .unwrap_or_else(|| Arc::new(InMemoryLlmConfigStore::new(config.base_config.llm.clone())));
-    let memory = talos_worker::workspace::MemoryService::new(
+    let memory = talos_service::worker::workspace::MemoryService::new(
         config.base_config.clone(),
         Arc::new(talos_store::memory::MemoryStore::in_memory().await.unwrap()),
     )
@@ -210,12 +210,12 @@ async fn state_with_journal(
     memory.rebuild_known_scopes().await.unwrap();
     let reload_hook = test_config_reload_hook(config.base_config.clone());
     let plugins = config.plugins.unwrap_or_else(|| {
-        talos_worker::manager::plugins::PluginManagerService::new(
+        talos_service::worker::manager::plugins::PluginManagerService::new(
             config.base_config.agent.kernel.plugins.clone(),
             config.base_config.agent.kernel.skills.clone(),
         )
     });
-    let config_service = talos_worker::config::ConfigService::new(
+    let config_service = talos_service::worker::config::ConfigService::new(
         config_store,
         plugins.execution_gate(),
         reload_hook,
@@ -282,11 +282,11 @@ async fn state_with_journal(
             .with_runtime_paths(talos_config::TalosPaths::from_home(
                 execution_directory.path().to_owned(),
             ));
-    let queue = talos_worker::agent::message_queue::SessionMessageQueueService::new(
+    let queue = talos_service::worker::agent::message_queue::SessionMessageQueueService::new(
         worker_config.agent.message_queue.max_messages_per_session,
     )
     .unwrap();
-    let queue_harness = talos_worker::WorkerExecution::new(
+    let queue_harness = talos_service::worker::WorkerExecution::new(
         "embedded".into(),
         Arc::new(std::sync::RwLock::new(worker_config)),
         vec![("default".into(), harness.clone())],
@@ -302,10 +302,12 @@ async fn state_with_journal(
         files,
         worker_store: worker_store.clone(),
         queue_harness,
-        worktrees: Arc::new(talos_worker::workspace::WorkerWorktreeService::new(
-            worker_store.clone(),
-            execution_directory.path().to_owned(),
-        )),
+        worktrees: Arc::new(
+            talos_service::worker::workspace::WorkerWorktreeService::new(
+                worker_store.clone(),
+                execution_directory.path().to_owned(),
+            ),
+        ),
         config: config.base_config.clone(),
         memory,
         plugins,
@@ -367,13 +369,13 @@ async fn test_state_with_config(
 
 struct TestAgentCoordinator {
     worker_store: Arc<talos_store::WorkerExecutionStore>,
-    files: Arc<talos_worker::manager::files::FileService>,
+    files: Arc<talos_service::worker::manager::files::FileService>,
     queue_harness: Arc<dyn talos_agent::AgentHarness>,
-    worktrees: Arc<talos_worker::workspace::WorkerWorktreeService>,
+    worktrees: Arc<talos_service::worker::workspace::WorkerWorktreeService>,
     config: talos_types::TalosConfig,
-    memory: talos_worker::workspace::MemoryService,
-    plugins: talos_worker::manager::plugins::PluginManagerService,
-    configuration: talos_worker::config::ConfigService,
+    memory: talos_service::worker::workspace::MemoryService,
+    plugins: talos_service::worker::manager::plugins::PluginManagerService,
+    configuration: talos_service::worker::config::ConfigService,
     harness: Arc<dyn talos_agent::AgentHarness>,
     _execution_directory: tempfile::TempDir,
 }
@@ -393,7 +395,7 @@ impl AgentCoordinator for TestAgentCoordinator {
         _user_id: &str,
     ) -> TalosResult<Arc<dyn talos_service::coordinator::WorkerEnvironment>> {
         Ok(Arc::new(
-            talos_worker::manager::Manager::new(
+            talos_service::worker::manager::Manager::new(
                 Arc::new(std::sync::RwLock::new(self.config.clone())),
                 Some(std::env::temp_dir()),
             )

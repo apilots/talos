@@ -12,7 +12,7 @@ async fn publication_conflicts_release_preparations_and_running_turns_allow_retr
             "---\nname: writer\ndescription: Write.\n---\nWrite.\n",
         )
         .unwrap();
-        let plugins = talos_worker::manager::plugins::PluginManagerService::with_manager(
+        let plugins = crate::worker::manager::plugins::PluginManagerService::with_manager(
             talos_plugin::PluginManager::with_state_store(
                 talos_config::PluginsRuntimeConfig {
                     sources: vec![],
@@ -58,13 +58,13 @@ async fn publication_conflicts_release_preparations_and_running_turns_allow_retr
                 .unwrap(),
         );
         let environment = Arc::new(
-            talos_worker::manager::Manager::new(
+            crate::worker::manager::Manager::new(
                 Arc::new(std::sync::RwLock::new(config.clone())),
                 Some(root.path().to_path_buf()),
             )
             .with_execution_history(environment_journal.clone())
             .with_worktrees(Arc::new(
-                talos_worker::workspace::WorkerWorktreeService::new(
+                crate::worker::workspace::WorkerWorktreeService::new(
                     environment_journal.clone(),
                     config.talos_paths().talos_home.clone(),
                 ),

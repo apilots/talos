@@ -7,6 +7,7 @@ use talos_config::{InMemoryLlmConfigStore, ProviderModelConfig};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_gateway::{Gateway, ServiceGateway};
 use talos_service::coordinator::{AgentCoordinator, CoordinatorImpl, WorkerHarnessFactory};
+use talos_service::worker::config::{ConfigReloadHook, ConfigReloadPlan, ConfigReloadTrigger};
 use talos_service::TimelineEventService;
 use talos_service::{Actor, TalosService};
 use talos_storage::SqliteStorage;
@@ -18,7 +19,6 @@ use talos_types::{
     ConfigGetRequest, ConfigPath, ConfigResponse, ConfigUpdateRequest, ConfigValue,
     SessionPatchRequest, StartTurnRequest, TalosConfig, TurnCommandStatus,
 };
-use talos_worker::config::{ConfigReloadHook, ConfigReloadPlan, ConfigReloadTrigger};
 
 #[derive(Clone)]
 struct RecordingProvider {
@@ -123,18 +123,18 @@ async fn test_worker_coordinator(
     .await
     .unwrap();
     let coordinator = Arc::new(CoordinatorImpl::new(Arc::new(router), store, nodes));
-    let settings = talos_worker::config::ConfigService::new(
+    let settings = talos_service::worker::config::ConfigService::new(
         Arc::new(InMemoryLlmConfigStore::new(config.llm.clone())),
         Arc::new(tokio::sync::RwLock::new(())),
         test_config_reload_hook(config.clone()),
     );
     let environment = Arc::new(
-        talos_worker::manager::Manager::new(
+        talos_service::worker::manager::Manager::new(
             Arc::new(std::sync::RwLock::new(config.clone())),
             Some(std::env::temp_dir()),
         )
         .with_worktrees(Arc::new(
-            talos_worker::workspace::WorkerWorktreeService::new(
+            talos_service::worker::workspace::WorkerWorktreeService::new(
                 journal.clone(),
                 config.talos_paths().talos_home.clone(),
             ),

@@ -56,7 +56,7 @@ OWNER_CONTROLS_INPUTS = (
     'talos-rs/crates/app/talos-base/src/desktop_', 'talos-rs/crates/app/talos-base/src/agent_',
     'talos-rs/crates/app/talos-base/src/lib.rs', 'talos-rs/crates/app/talos-base/Cargo.toml',
     'talos-rs/crates/app/talos-base/src/dream_memory_maintenance.rs',
-    'talos-rs/crates/app/talos-worker/', 'talos-rs/crates/infra/auth/',
+    'talos-rs/crates/orchestration/service/src/worker/', 'talos-rs/crates/infra/auth/',
     'talos-rs/crates/infra/automation/', 'talos-rs/crates/infra/config/src/domains/cloud',
     'talos-rs/crates/infra/config/src/domains/managed_worker',
     'talos-rs/crates/gateway/core/', 'talos-rs/crates/gateway/http/',

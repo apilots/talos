@@ -180,7 +180,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         .expect("memory file operator")
         .finish();
     let file_service = Arc::new(
-        talos_worker::manager::files::FileService::new(
+        talos_service::worker::manager::files::FileService::new(
             file_store,
             BTreeMap::from([("local".to_string(), file_operator)]),
             config.storage.files.clone(),
@@ -217,15 +217,15 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
     // The control plane need not instantiate the Agent that owns this Session.
     config.agent.agents.clear();
     config.agent.kernel.timezone = "Pacific/Honolulu".into();
-    let worker = talos_worker::TalosWorker::build(
+    let worker = talos_service::worker::TalosWorker::build(
         worker_config
             .clone()
             .with_runtime_paths(talos_config::TalosPaths::from_home(
                 runtime_home.path().to_path_buf(),
             )),
-        talos_worker::TalosWorkerResources {
+        talos_service::worker::TalosWorkerResources {
             attachment_reader: file_service.clone(),
-            tool_image_store: talos_worker::manager::files::InvocationFiles::for_worker(
+            tool_image_store: talos_service::worker::manager::files::InvocationFiles::for_worker(
                 file_service.clone(),
             ),
             session_owner: None,
@@ -245,11 +245,10 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
                     &context,
                 )
                 .await?;
-                Ok(talos_worker::TalosWorkerResources {
+                Ok(talos_service::worker::TalosWorkerResources {
                     attachment_reader: files.clone(),
-                    tool_image_store: talos_worker::manager::files::InvocationFiles::for_worker(
-                        files,
-                    ),
+                    tool_image_store:
+                        talos_service::worker::manager::files::InvocationFiles::for_worker(files),
                     session_owner: None,
                 })
             })
@@ -741,7 +740,7 @@ fn candidate_response(title: &str) -> String {
 }
 
 async fn seed_worker_turn(
-    worker: &talos_worker::TalosWorker,
+    worker: &talos_service::worker::TalosWorker,
     _product: &DatabaseSessionStore,
     config: &TalosConfig,
     session_id: &str,
@@ -818,7 +817,7 @@ async fn seed_worker_turn(
 }
 
 async fn dream_state(
-    worker: &talos_worker::TalosWorker,
+    worker: &talos_service::worker::TalosWorker,
     config: &TalosConfig,
     session_id: &str,
     user_id: &str,

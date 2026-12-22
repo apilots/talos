@@ -37,8 +37,7 @@ async-trait = "0.1"
 bytes = { workspace = true }
 
 [dev-dependencies]
-talos-worker = { workspace = true, features = ["test-support"] }
-talos-service = { workspace = true }
+talos-service = { workspace = true, features = ["test-support"] }
 talos-mcp = { workspace = true }
 talos-agent = { workspace = true }
 opendal = { workspace = true, features = ["services-memory"] }

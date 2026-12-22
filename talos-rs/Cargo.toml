@@ -67,7 +67,6 @@ members = [
     # App
     "crates/app/talos-upgrade",
     "crates/app/talos-base",
-    "crates/app/talos-worker",
     "crates/app/talos-files",
     # Apps
     "apps/sdk-embedded",
@@ -211,7 +210,6 @@ talos-sdk = { path = "crates/gateway/sdk" }
 talos-sdk-embedded = { path = "apps/sdk-embedded" }
 talos-base = { path = "crates/app/talos-base", default-features = false }
 talos-files = { path = "crates/app/talos-files" }
-talos-worker = { path = "crates/app/talos-worker" }
 talos-upgrade = { path = "crates/app/talos-upgrade" }
 
 [workspace.lints.rust]

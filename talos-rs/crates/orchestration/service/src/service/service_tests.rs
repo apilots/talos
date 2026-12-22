@@ -562,7 +562,7 @@ async fn test_application_with_worker_storage(
     };
     let file_operator = Operator::new(Memory::default()).unwrap().finish();
     let files = Arc::new(
-        talos_worker::manager::files::FileService::new(
+        crate::worker::manager::files::FileService::new(
             Arc::new(DatabaseFileStore::new(&SqliteStorage::from_pool(
                 talos_store::test_fixtures::pool(&journal).clone(),
             ))),
@@ -577,14 +577,14 @@ async fn test_application_with_worker_storage(
         crate::test_support::with_retained_worker_environment(
             coordinator,
             Arc::new(
-                talos_worker::manager::Manager::new(
+                crate::worker::manager::Manager::new(
                     Arc::new(std::sync::RwLock::new(config.clone())),
                     Some(std::env::temp_dir()),
                 )
                 .with_files(Some(files))
                 .with_execution_history(journal.clone())
                 .with_worktrees(Arc::new(
-                    talos_worker::workspace::WorkerWorktreeService::new(
+                    crate::worker::workspace::WorkerWorktreeService::new(
                         journal.clone(),
                         config.talos_paths().talos_home.clone(),
                     ),

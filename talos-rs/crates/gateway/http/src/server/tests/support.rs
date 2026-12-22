@@ -11,10 +11,10 @@ use talos_agent_api::{
 };
 use talos_app_protocol::requests::ClientRequestParams;
 use talos_app_server::{AppServerApplication, TalosApplicationAdapter};
+use talos_service::worker::manager::files::FileService;
 use talos_store::file::DatabaseFileStore;
 use talos_store::session::{DatabaseSessionStore, SessionRecord, SessionStore};
 use talos_types::talos::{SessionSourceProvider, SessionSourceType, TalosToolProgressKind};
-use talos_worker::manager::files::FileService;
 
 pub(super) fn test_router(state: Arc<HttpApiState>) -> Router {
     HttpServer::product_routes()
@@ -117,7 +117,7 @@ fn rpc_request(
 
 pub(crate) fn test_config_reload_hook(
     config: talos_types::TalosConfig,
-) -> talos_worker::config::ConfigReloadHook {
+) -> talos_service::worker::config::ConfigReloadHook {
     let active = Arc::new(std::sync::RwLock::new(config));
     Arc::new(move |trigger| {
         let mut next = active
@@ -125,21 +125,23 @@ pub(crate) fn test_config_reload_hook(
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone();
         match trigger {
-            talos_worker::config::ConfigReloadTrigger::Llm(llm) => next.llm = *llm,
-            talos_worker::config::ConfigReloadTrigger::WebSearch(web_search) => {
+            talos_service::worker::config::ConfigReloadTrigger::Llm(llm) => next.llm = *llm,
+            talos_service::worker::config::ConfigReloadTrigger::WebSearch(web_search) => {
                 next.agent.kernel.tools.web_search = *web_search;
             }
-            talos_worker::config::ConfigReloadTrigger::AgentProviders(providers) => {
+            talos_service::worker::config::ConfigReloadTrigger::AgentProviders(providers) => {
                 next.agent.providers = providers
             }
-            talos_worker::config::ConfigReloadTrigger::Explicit => {}
+            talos_service::worker::config::ConfigReloadTrigger::Explicit => {}
         }
         let active = active.clone();
-        Ok(talos_worker::config::ConfigReloadPlan::new(move || {
-            *active
-                .write()
-                .unwrap_or_else(|poisoned| poisoned.into_inner()) = next;
-        }))
+        Ok(talos_service::worker::config::ConfigReloadPlan::new(
+            move || {
+                *active
+                    .write()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = next;
+            },
+        ))
     })
 }
 

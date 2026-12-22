@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
 use talos_error::TalosResult;
 
-use talos_worker::agent::message_queue::SessionMessageQueueService;
+use crate::worker::agent::message_queue::SessionMessageQueueService;
 
 /// Select one admission or title-delivery fault; consuming it restores healthy delivery.
 #[derive(Default)]
@@ -18,7 +18,7 @@ pub(crate) enum AdmissionFault {
 }
 
 pub(crate) type WorkerHandle =
-    std::sync::OnceLock<talos_worker::agent::automation::test_support::AutomationWorker>;
+    std::sync::OnceLock<crate::worker::agent::automation::test_support::AutomationWorker>;
 pub(crate) type WorkerSlot = Arc<WorkerHandle>;
 
 fn worker_paths() -> &'static Mutex<std::collections::HashMap<usize, std::path::PathBuf>> {
@@ -117,7 +117,7 @@ impl<P: talos_agent::AgentProvider> DurableCoordinator<P> {
                     }
                     Ok(())
                 });
-                let (client, runtime) = talos_worker::WorkerExecution::new(
+                let (client, runtime) = crate::worker::WorkerExecution::new(
                     "embedded".into(),
                     Arc::new(std::sync::RwLock::new(config)),
                     vec![(agent_id.to_owned(), harness)],

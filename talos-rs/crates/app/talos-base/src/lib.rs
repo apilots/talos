@@ -126,8 +126,8 @@ pub struct EmbeddedProductServer {
 pub struct TalosApplicationRuntime {
     pub(crate) host: Arc<application_host::ApplicationHost>,
     pub(crate) host_id: String,
-    pub(crate) worker: Option<talos_worker::TalosWorker>,
-    pub(crate) worker_rpc: Option<Arc<talos_worker::WorkerRpcHost>>,
+    pub(crate) worker: Option<talos_service::worker::TalosWorker>,
+    pub(crate) worker_rpc: Option<Arc<talos_service::worker::WorkerRpcHost>>,
     pub(crate) resource_stop: tokio_util::sync::CancellationToken,
     _resource_stop_guard: Arc<tokio_util::sync::DropGuard>,
     pub(crate) worker_registration:
@@ -249,7 +249,7 @@ pub fn exit_with_error(context: &str, error: TalosError) -> ! {
 /// Stops local execution and drains product delivery before subscriptions close.
 /// The runtime alone owns final Coordinator and Provider teardown.
 struct ProductDeliveryDrain {
-    worker: talos_worker::TalosWorker,
+    worker: talos_service::worker::TalosWorker,
     service: Arc<TalosService>,
     automation: Automation,
 }
@@ -454,4 +454,4 @@ fn apply_runtime_options(mut config: Config, options: Option<&TalosServerOptions
 #[path = "lib_tests.rs"]
 mod tests;
 
-pub use talos_worker::run_browser_mcp;
+pub use talos_service::worker::run_browser_mcp;

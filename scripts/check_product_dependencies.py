@@ -6,12 +6,13 @@ from pathlib import Path
 
 
 WORKSPACE = Path(__file__).resolve().parents[1] / "talos-rs"
-RETIRED_LIBRARIES = {"talos-control-plane", "agent-client", "agent-pb", "talos-coordinator"}
+RETIRED_LIBRARIES = {"talos-control-plane", "agent-client", "agent-pb", "talos-coordinator",
+                     "talos-worker"}
 SERVER_LIBRARIES = {"talos-control-plane", "talos-relay-server"}
-PERSONAL_PRODUCTS = ("talos-worker", "talos-base", "talos-sdk-embedded", "talos-tui",
+PERSONAL_PRODUCTS = ("talos-service", "talos-base", "talos-sdk-embedded", "talos-tui",
                      "app-server")
 CONNECTIONS_FORBIDDEN = RETIRED_LIBRARIES | {"talos-store", "talos-service",
-                                             "talos-worker", "talos-tools"}
+                                             "talos-tools"}
 ACP_VENDORS = ("codex", "antigravity", "pi", "claude")
 ACP_PROVIDERS = {"talos-agent-provider-acp"} | {
     f"talos-agent-provider-{vendor}" for vendor in ACP_VENDORS
@@ -53,7 +54,7 @@ def main() -> None:
     for package, forbidden in (
         ("talos-app-protocol", {"agent-protocol", "tonic", "talos-memory"}),
         ("talos-sdk", {"agent-protocol", "tonic", "talos-memory"}),
-        ("talos-service", RETIRED_LIBRARIES | {"talos-tools"}),
+        ("talos-service", RETIRED_LIBRARIES),
     ):
         unexpected = dependencies(package) & forbidden
         if unexpected:

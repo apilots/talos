@@ -11,10 +11,10 @@ default = ["relay-client"]
 server = ["dep:talos-channel", "dep:axum-ws", "dep:axum-server"]
 relay-client = ["dep:tower", "dep:tungstenite"]
 acp = ["acp-codex", "acp-antigravity", "acp-pi", "acp-claude"]
-acp-codex = ["talos-worker/acp-codex"]
-acp-antigravity = ["talos-worker/acp-antigravity"]
-acp-pi = ["talos-worker/acp-pi"]
-acp-claude = ["talos-worker/acp-claude"]
+acp-codex = ["talos-service/acp-codex"]
+acp-antigravity = ["talos-service/acp-antigravity"]
+acp-pi = ["talos-service/acp-pi"]
+acp-claude = ["talos-service/acp-claude"]
 
 [dependencies]
 tower = { version = "0.4", features = ["util"], optional = true }
@@ -61,7 +61,6 @@ talos-storage = { workspace = true }
 talos-tools = { workspace = true }
 talos-types = { workspace = true }
 talos-upgrade = { workspace = true }
-talos-worker = { workspace = true }
 
 [dev-dependencies]
 talos-connections.workspace = true
@@ -69,7 +68,7 @@ talos-relay-server.workspace = true
 sqlx.workspace = true
 opendal = { workspace = true, features = ["services-memory"] }
 talos-store = { workspace = true, features = ["test-support"] }
-talos-worker = { workspace = true, features = ["test-support"] }
+talos-service = { workspace = true, features = ["test-support"] }
 tower = { version = "0.4", features = ["util"] }
 tokio = { workspace = true, features = ["test-util"] }
 talos-plugin = { workspace = true }

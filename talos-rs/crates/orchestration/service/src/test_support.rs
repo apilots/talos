@@ -346,13 +346,13 @@ pub(crate) async fn with_environment(
     std::sync::Arc::new(EnvironmentCoordinator {
         delegate,
         environment: std::sync::Arc::new(
-            talos_worker::manager::Manager::new(
+            crate::worker::manager::Manager::new(
                 std::sync::Arc::new(std::sync::RwLock::new(config.clone())),
                 Some(std::env::temp_dir()),
             )
             .with_execution_history(store.clone())
             .with_worktrees(std::sync::Arc::new(
-                talos_worker::workspace::WorkerWorktreeService::new(
+                crate::worker::workspace::WorkerWorktreeService::new(
                     store,
                     config.talos_paths().talos_home.clone(),
                 ),

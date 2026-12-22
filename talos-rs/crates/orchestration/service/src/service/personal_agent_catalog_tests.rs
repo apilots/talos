@@ -398,12 +398,12 @@ async fn agent_avatar_create_and_update_use_the_definition_worker() {
 
 async fn catalog_worker() -> (
     tempfile::TempDir,
-    talos_worker::TalosWorker,
-    Arc<talos_worker::manager::files::FileService>,
+    crate::worker::TalosWorker,
+    Arc<crate::worker::manager::files::FileService>,
     TalosService,
     Arc<SqliteStorage>,
 ) {
-    use talos_worker::{
+    use crate::worker::{
         manager::files::{FileService, InvocationFiles},
         TalosWorker, TalosWorkerResources,
     };

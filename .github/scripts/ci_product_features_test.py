@@ -15,9 +15,9 @@ class ProductFeatureGateTests(unittest.TestCase):
         with patch.dict(os.environ, {'TALOS_TEST_ARCHIVE': '/archive/default.tar.zst'}):
             with patch.object(ci_run, 'run') as run:
                 ci_run.check_product_features(['talos-base'])
-        worker = ('just', 'check', '--locked', '-p', 'talos-worker', '--lib')
+        service = ('just', 'check', '--locked', '-p', 'talos-service', '--lib')
         self.assertEqual([call.args for call in run.call_args_list[:2]], [
-            worker, worker + ('--features', 'acp'),
+            service, service + ('--features', 'acp'),
         ])
         checks = [call.args for call in run.call_args_list[2:6]]
         base = ('just', 'check', '--locked', '-p', 'talos-base', '--no-default-features', '--all-targets')

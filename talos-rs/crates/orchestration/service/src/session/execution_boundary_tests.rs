@@ -49,7 +49,7 @@ async fn fixture() -> (
         crate::test_support::with_worker_environment(
             coordinator.clone(),
             Arc::new(
-                talos_worker::manager::Manager::new(
+                crate::worker::manager::Manager::new(
                     Arc::new(std::sync::RwLock::new(config)),
                     Some(home.path().into()),
                 )
