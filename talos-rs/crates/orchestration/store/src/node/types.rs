@@ -98,7 +98,6 @@ pub enum NodeListScope {
 
 pub struct ListNodesParams {
     pub exclude_node_id: Option<String>,
-    pub include_managed_workers: bool,
     pub scope: NodeListScope,
     pub query: Option<String>,
     pub cursor: Option<String>,
@@ -141,7 +140,6 @@ impl NodeRecord {
             owner_user_id: self.owner_user_id,
             available: self.mode == NodeMode::Embedded && self.status == NodeStatus::Enabled,
             credential_expires_at: self.credential_expires_at,
-            managed_worker_phase: None,
         }
     }
 }

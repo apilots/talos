@@ -22,7 +22,6 @@ use tokio::sync::Mutex;
 use super::types::NodePrincipal;
 use crate::Actor;
 use agent_protocol::NodeAdmissionGates as KeyedGates;
-pub use managed_worker::ensure_managed_worker_access;
 
 const LEASE_SECONDS: i64 = 90;
 
@@ -39,9 +38,6 @@ mod computers;
 mod deletion;
 #[path = "directory_observer.rs"]
 mod directory_observer;
-#[path = "managed_worker.rs"]
-mod managed_worker;
-pub use managed_worker::ManagedDispatch;
 #[path = "enrollment.rs"]
 mod enrollment;
 #[path = "management.rs"]
@@ -58,19 +54,6 @@ pub struct AgentNodeService {
     current: Arc<Mutex<HashMap<String, CurrentRegistration>>>,
     lifecycle: Arc<KeyedGates>,
     admission: Arc<crate::NodeAdmissionGates>,
-    managed: Arc<std::sync::OnceLock<managed_worker::ManagedWorkers>>,
-    managed_runtime_update: Arc<Mutex<bool>>,
-    managed_intent: Arc<KeyedGates>,
-    retry_grants: Arc<std::sync::Mutex<RetryWakeGrants>>,
-}
-
-// A restart discards wake authority. Execution facts stay on the Worker.
-type RetryWakeGrants = HashMap<(String, String), RetryWakeAuthorization>;
-struct RetryWakeAuthorization {
-    pending_nonce: Option<String>,
-    restricted_to: Option<[u8; 32]>,
-    nonce: String,
-    expires_at: i64,
 }
 
 struct CurrentRegistration {
@@ -113,11 +96,11 @@ impl AgentNodeService {
             current: Arc::new(Mutex::new(HashMap::new())),
             lifecycle: Default::default(),
             admission: Default::default(),
-            retry_grants: Default::default(),
-            managed: Default::default(),
-            managed_runtime_update: Default::default(),
-            managed_intent: Default::default(),
         }
+    }
+
+    pub fn admission_gates(&self) -> Arc<crate::NodeAdmissionGates> {
+        self.admission.clone()
     }
 
     /// Serialize registration, renewal and publication with directory mutations
@@ -435,14 +418,6 @@ impl AgentNodeService {
                 "Computer product ownership cannot change",
             ));
         }
-        if params.node_type == talos_types::NodeType::Personal
-            && self.is_managed_worker_node(node_id).await?
-        {
-            return Err(TalosError::new(
-                ErrorCode::PermissionDenied,
-                "Talo product management belongs to its Server",
-            ));
-        }
         let credential_expires_at = node.credential_expires_at.ok_or_else(unauthenticated)?;
         let expires_at = (now_at + LEASE_SECONDS).min(credential_expires_at);
         let token = new_token()?;
@@ -610,7 +585,6 @@ impl AgentNodeService {
         {
             return Err(not_found());
         }
-        self.ensure_managed_node_access(actor, node_id).await?;
         Ok(record)
     }
 }

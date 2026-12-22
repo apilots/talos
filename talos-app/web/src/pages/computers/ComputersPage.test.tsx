@@ -203,22 +203,13 @@ it.each(["loading", "error"])("keeps an unavailable account total unknown during
   expect(screen.queryByText(/找到 \d/)).not.toBeInTheDocument();
 });
 
-it("inspects the control plane and opens a managed Worker in Talo", async () => {
-  const cloud = { ...topologyNodes[0], nodeId: "talo", displayName: "Cloud Talo", managedWorkerPhase: "sleeping" as const, available: false };
-  mocks.managed.mockReturnValue({ status: { isEnabled: true, data: { enabled: true, instance: { nodeId: cloud.nodeId } } } });
-  mocks.read.mockImplementation((id?: string) => ({ data: [cloud, ...topologyNodes].find((node) => node.nodeId === id) }));
+it("inspects the control plane and personal computers", async () => {
   await show();
   expect(screen.getByRole("heading", { name: "Personal computers" })).toBeVisible();
   const control = screen.getByRole("button", { name: "Inspect Talos Control Plane" });
-  expect(screen.getByRole("heading", { name: "Cloud workers" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Inspect Build Worker" })).toBeVisible();
-  expect(screen.getByRole("button", { name: "Inspect Cloud Talo" })).toHaveTextContent(computerResources.en.talo.phase.sleeping);
   fireEvent.click(control);
   expect(screen.getByRole("heading", { name: "Talos Control Plane" })).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "Inspect Cloud Talo" }));
-  expect(screen.getByRole("heading", { name: "Cloud Talo" })).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "Open computer" }));
-  await screen.findByText("Talo opened");
   expect(mocks.select).not.toHaveBeenCalled();
 });
 

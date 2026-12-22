@@ -164,13 +164,6 @@ impl AgentExecutionDriver {
             let identity = events.last().map(|record| record.event.identity.clone());
             self.event_service.publish_committed(events);
             if changed {
-                #[cfg(feature = "control-plane")]
-                if let Some(nodes) = &self.sessions.managed_nodes {
-                    if let Ok(server) = nodes.server() {
-                        server
-                            .end_retry_wake_window(&record.execution_node_id, &session.session_id);
-                    }
-                }
                 if let Err(error) = self
                     .event_service
                     .publish_active_turn(&session.session_id)

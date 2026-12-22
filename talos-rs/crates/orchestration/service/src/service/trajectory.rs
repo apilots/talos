@@ -78,7 +78,7 @@ impl TalosService {
                 "Turn ID is required.",
             ));
         }
-        let _admission = self.acquire_session_worker(actor, &session).await?;
+        self.ensure_session_worker_ready(&session).await?;
         let scope = self.sessions.build_agent_session_context(&session).await?;
         let mut supplement = None;
         let found = self
@@ -216,10 +216,6 @@ impl TalosService {
             Some(&request.payload_id),
         )?;
         self.sessions.ensure_session_source(&session).await?;
-        let _admission = self
-            .nodes
-            .acquire_managed_worker(actor, &session.execution_node_id)
-            .await?;
         let scope = self.sessions.build_agent_session_context(&session).await?;
         let chunk = self
             .sessions

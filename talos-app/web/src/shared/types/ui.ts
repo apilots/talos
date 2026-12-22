@@ -218,7 +218,6 @@ export interface StreamSessionState {
   pendingAutomationInputs?: Record<string, import("@talos/sdk-browser").AutomationInputOrigin>;
   pendingPlacementNotices?: import("@talos/sdk-browser").TimelineEvent[];
   activeMessageId?: string;
-  retryWakeToken?: string;
   reconnectAttempt?: number;
   showReconnectControls?: boolean;
   activeInput?: ChatUserInput;

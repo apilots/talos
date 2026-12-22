@@ -266,14 +266,12 @@ pub struct SessionListEntry {
 #[ts(rename_all = "camelCase")]
 pub enum SessionKind {
     Standard,
-    Talo,
 }
 
 impl SessionKind {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Standard => "standard",
-            Self::Talo => "talo",
         }
     }
 }

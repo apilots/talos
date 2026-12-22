@@ -213,7 +213,6 @@ fn grpc_timeout(headers: &axum_ws::http::HeaderMap) -> Option<std::time::Duratio
 
 #[derive(Clone)]
 pub struct RemoteNodePublisher {
-    wake_hints: talos_store::automation::goal_loop::DatabaseAutomationStore,
     coordinator_id: String,
     coordinator: Arc<CoordinatorImpl>,
     // Live transport handles belong to the existing publication owner; no
@@ -239,11 +238,11 @@ impl RemoteNodePublisher {
                 error,
             )
         })?;
+        let _ = wake_hints;
         Ok(Self {
             coordinator,
             coordinator_id,
             connections: Arc::default(),
-            wake_hints,
         })
     }
 
@@ -318,36 +317,14 @@ impl RemoteNodePublisher {
             let node_id = node_id.clone();
             Box::pin(async move { publisher.unpublish(&node_id).await })
         });
-        let hints = self.wake_hints.clone();
-        let node = auth.node_id.clone();
         if let Err(error) = nodes
             .mark_registration_published(
                 auth,
                 revoke.clone(),
                 Arc::new(move |admission| {
                     let environment = environment.clone();
-                    let hints = hints.clone();
-                    let node = node.clone();
                     Box::pin(async move {
-                        use agent_protocol::RegistrationAdmission;
-                        let hint = environment.set_registration_admission(admission).await?;
-                        if matches!(admission, RegistrationAdmission::SleepManaged { .. }) {
-                            let persisted = hints
-                                .replace_wake_hint(
-                                    &node,
-                                    hint.as_ref().map(|(id, due)| (id.as_str(), *due)),
-                                )
-                                .await;
-                            if let Err(error) = persisted {
-                                if let Err(cleanup) = environment
-                                    .set_registration_admission(RegistrationAdmission::Unblock)
-                                    .await
-                                {
-                                    talos_logging::report_error(&cleanup);
-                                }
-                                return Err(error);
-                            }
-                        }
+                        let _ = environment.set_registration_admission(admission).await?;
                         Ok(())
                     })
                 }),

@@ -28,7 +28,6 @@ members = [
     "crates/infra/auth",
     "crates/infra/automation",
     "crates/infra/system-info",
-    "crates/infra/worker-runtime",
     # Perception
     "crates/perception/channels",
     # Cognition
@@ -99,7 +98,6 @@ talos-file-preview = { path = "crates/common/file-preview" }
 wgpu = { version = "30.0.1", default-features = false, features = ["std", "metal", "vulkan"] }
 sysinfo = { version = "0.39.6", default-features = false, features = ["system", "network"] }
 talos-system-info = { path = "crates/infra/system-info" }
-talos-worker-runtime = { path = "crates/infra/worker-runtime" }
 tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 tokio-util = "0.7"
 tokio-stream = "0.1"

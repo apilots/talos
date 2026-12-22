@@ -8,10 +8,7 @@ impl TalosService {
         id: &str,
         command: QueueCommand,
     ) -> ServiceResult<QueueReply> {
-        let (_activity, session) = self
-            .access
-            .load_session_for_read(actor, id, matches!(command, QueueCommand::List))
-            .await?;
+        let session = self.access.load_session(actor, id).await?;
         if !matches!(command, QueueCommand::List) {
             self.sessions.ensure_execution_supported(id).await?;
         }

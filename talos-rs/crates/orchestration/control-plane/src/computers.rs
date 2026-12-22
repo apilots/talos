@@ -49,7 +49,6 @@ impl AgentNodeService {
             .store
             .list(ListNodesParams {
                 exclude_node_id: excluded.filter(|id| id != "embedded"),
-                include_managed_workers: false,
                 scope,
                 query,
                 cursor: request.cursor,
@@ -80,8 +79,6 @@ impl AgentNodeService {
         if !actor.auth_disabled {
             ensure_management_actor(actor)?;
         }
-        self.ensure_managed_node_access(actor, &request.node_id)
-            .await?;
         let record = self
             .store
             .get(&request.node_id)
@@ -93,14 +90,7 @@ impl AgentNodeService {
         {
             return Err(not_found());
         }
-        let mut node = self.node_info(record).await;
-        if let Some(managed) = self.store.managed_worker_by_node(&node.node_id).await? {
-            node.managed_worker_phase = Some(super::managed_worker::worker_phase(
-                &managed,
-                node.available,
-            ));
-        }
-        Ok(node)
+        Ok(self.node_info(record).await)
     }
 
     /// Changes only the name, preserving concurrent status, endpoint and lease updates.
@@ -130,7 +120,6 @@ impl AgentNodeService {
     ) -> TalosResult<NodeInfo> {
         let _lifecycle = self.lock_lifecycle(&request.node_id).await;
         self.owned_node(actor, &request.node_id).await?;
-        self.reject_managed_node_mutation(&request.node_id).await?;
         let record = self
             .store
             .set_status(SetNodeStatusParams {

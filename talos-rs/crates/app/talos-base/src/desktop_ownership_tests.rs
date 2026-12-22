@@ -123,27 +123,6 @@ async fn offline_desktop_reads_its_own_session_without_falling_back_for_remote_p
 }
 
 #[tokio::test]
-async fn stdio_reports_the_attached_runtime_managed_worker_capability() {
-    use serde_json::json;
-    use talos_app_protocol::requests::ClientRequest;
-    use talos_app_server::AppServerApplication;
-
-    let fixture = DesktopFixture::new().await;
-    let mut host = fixture.host("Desktop");
-    host.config.cloud.agent_base_url = "file:///unavailable-control-plane".into();
-    let actor = Actor::regular("owner")
-        .with_user_type(UserType::Max)
-        .with_access_token("owner");
-    let status = ClientRequest::decode("computer/readManagedWorker", None).unwrap();
-    assert_eq!(
-        host.dispatch(&actor, status).await.unwrap().body,
-        json!({"enabled": false, "instance": null})
-    );
-    fixture.stop.cancel();
-    fixture.server.await.unwrap().unwrap();
-}
-
-#[tokio::test]
 async fn desktop_agent_management_uses_server_dispatch_without_local_alias_rebinding() {
     use axum::{http::HeaderMap, routing::post, Json, Router};
     use serde_json::json;

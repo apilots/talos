@@ -6,7 +6,7 @@ import { useAppStore } from "@/shared/store/app-store";
 import { connectionScope } from "@/shared/store/connection-scope";
 import { getTalosClient, type TalosWebClient } from "./client";
 import { MANAGEMENT_LOOKUP_TIMEOUT_MS } from "./desktop-product-owner";
-import { productQueries, managedWorkerKey } from "./product-queries";
+import { productQueries, sessionDetailKey } from "./product-queries";
 
 afterEach(() => {
   productQueries.clear();
@@ -66,16 +66,14 @@ it.each([
   },
 );
 
-it.each(["list", "read", "readManagedWorker"] as const)(
+it.each(["list", "read"] as const)(
   "bounds Desktop directory %s calls without falling back to the local database",
   async method => {
     vi.useFakeTimers();
     const { http, invoke } = desktopAccount();
     http.mockImplementation(() => new Promise(() => {}));
     const { computers } = getTalosClient();
-    const pending = method === "list" ? computers.list()
-      : method === "read" ? computers.read({ nodeId: "cloud-worker" })
-        : computers.readManagedWorker();
+    const pending = method === "list" ? computers.list() : computers.read({ nodeId: "cloud-worker" });
     const rejected = expect(pending).rejects.toMatchObject({ code: AppProtocol.ErrorCode.Timeout });
     await vi.advanceTimersByTimeAsync(MANAGEMENT_LOOKUP_TIMEOUT_MS);
     await rejected;
@@ -108,11 +106,10 @@ it("propagates authoritative Server directory errors without a local fallback", 
   expect(invoke).not.toHaveBeenCalled();
 });
 
-it("opens the managed desktop through the authenticated Server SDK and keeps the selected local Worker on stdio", async () => {
-  const { http, invoke, scope } = desktopAccount();
-  productQueries.setQueryData(managedWorkerKey(scope), { enabled: true, instance: { nodeId: "talo", conversationSessionId: "managed-chat" } });
-  const grant = await getTalosClient("talo").desktop.open({
-    nodeId: "talo", targetId: "managed", viewerId: "viewer", generation: "1", inputMode: "readOnly", controllerId: null, inputEpoch: null,
+it("opens a remote desktop through the authenticated Server SDK and keeps the selected local Worker on stdio", async () => {
+  const { http, invoke } = desktopAccount();
+  const grant = await getTalosClient("cloud-worker").desktop.open({
+    nodeId: "cloud-worker", targetId: "managed", viewerId: "viewer", generation: "1", inputMode: "readOnly", controllerId: null, inputEpoch: null,
   });
   expect(grant.ticket).toBe("server:one-use");
   expect(http).toHaveBeenCalledWith(DESKTOP_CLOUD_ORIGIN + "/v1/desktop/open", expect.objectContaining({
@@ -125,12 +122,12 @@ it("opens the managed desktop through the authenticated Server SDK and keeps the
 it("prepares an attachment on its Server and uses the issued native grant for presentation and release", async () => {
   const { invoke, prepareCloud } = desktopAccount();
   const scope = connectionScope(useAppStore.getState().connection);
-  useAppStore.getState().selectComputer(scope, "talo");
-  productQueries.setQueryData(managedWorkerKey(scope), { instance: { nodeId: "talo", conversationSessionId: "managed-chat" } });
-  const { files } = await getTalosClient({ sessionId: "managed-chat", readOnly: true });
+  useAppStore.getState().selectComputer(scope, "cloud-worker");
+  productQueries.setQueryData(sessionDetailKey(scope, "cloud-chat"), { session: { id: "cloud-chat", nodeId: "cloud-worker" } });
+  const { files } = await getTalosClient({ sessionId: "cloud-chat", readOnly: true });
   const source = { kind: "file", fileId: "cloud-file" } satisfies AppProtocol.FilePreviewSource;
   const descriptor = await files.preview.prepare({ source });
-  expect(prepareCloud).toHaveBeenCalledWith({ source: { ...source, nodeId: "talo" } }, { credential: { type: "existing_session_token", token: "alice-token" } }, "talo");
+  expect(prepareCloud).toHaveBeenCalledWith({ source: { ...source, nodeId: "cloud-worker" } }, { credential: { type: "existing_session_token", token: "alice-token" } }, "cloud-worker");
   expect(files.preview.resourceUrl(descriptor)).toBe("talos-preview://server-preview/report.pdf");
   await files.preview.close({ previewId: descriptor.previewId });
   expect(invoke).toHaveBeenCalledWith("file/preview/close", { previewId: "server-preview" }, expect.anything());

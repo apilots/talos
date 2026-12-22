@@ -34,12 +34,6 @@ interface GatewayRpcResults {
   "computer/delete": AppProtocol.DeleteComputerResponse;
   "computer/setStatus": AppProtocol.NodeInfo;
   "computer/rotateCredential": AppProtocol.NodeCredential;
-  "computer/readManagedWorker": AppProtocol.ManagedWorkerResponse;
-  "computer/createManagedWorker": AppProtocol.ManagedWorkerResponse;
-  "computer/startManagedWorker": AppProtocol.ManagedWorkerResponse;
-  "computer/stopManagedWorker": AppProtocol.ManagedWorkerResponse;
-  "computer/resetManagedWorker": AppProtocol.ManagedWorkerResponse;
-  "computer/deleteManagedWorker": AppProtocol.ManagedWorkerResponse;
   "profile/read": AppProtocol.ProfileReadResponse;
   "trajectory/capabilities": AppProtocol.TrajectoryCapabilitiesResponse;
   "trajectory/readTurn": AppProtocol.TrajectoryReadTurnResponse;
@@ -209,12 +203,6 @@ export const GATEWAY_HTTP_ROUTES = {
   "computer/delete": ["DELETE", "/v1/computers/{nodeId}", "none"],
   "computer/setStatus": ["PUT", "/v1/computers/{nodeId}/status", "json"],
   "computer/rotateCredential": ["POST", "/v1/computers/{nodeId}/credential", "json"],
-  "computer/readManagedWorker": ["GET", "/v1/computers/managed-worker", "none"],
-  "computer/createManagedWorker": ["POST", "/v1/computers/managed-worker", "emptyObj"],
-  "computer/startManagedWorker": ["POST", "/v1/computers/managed-worker/{instanceId}/start", "jsonRest"],
-  "computer/stopManagedWorker": ["POST", "/v1/computers/managed-worker/{instanceId}/stop", "jsonRest"],
-  "computer/resetManagedWorker": ["POST", "/v1/computers/managed-worker/{instanceId}/reset", "jsonRest"],
-  "computer/deleteManagedWorker": ["POST", "/v1/computers/managed-worker/{instanceId}/delete", "jsonRest"],
   "profile/read": ["GET", "/v1/profile", "query", "computer"],
   "trajectory/capabilities": ["GET", "/v1/trajectory/capabilities", "none"],
   "trajectory/readTurn": ["POST", "/v1/trajectory/turn/read", "json"],
@@ -402,30 +390,6 @@ export abstract class GeneratedGatewayClient {
 
   rotateComputerCredential(request: GatewayRpcMethodMap["computer/rotateCredential"]["params"]) {
     return this.call("computer/rotateCredential", request);
-  }
-
-  readManagedWorker(request: GatewayRpcMethodMap["computer/readManagedWorker"]["params"] = {}) {
-    return this.call("computer/readManagedWorker", request);
-  }
-
-  createManagedWorker(request: GatewayRpcMethodMap["computer/createManagedWorker"]["params"] = {}) {
-    return this.call("computer/createManagedWorker", request);
-  }
-
-  startManagedWorker(request: GatewayRpcMethodMap["computer/startManagedWorker"]["params"]) {
-    return this.call("computer/startManagedWorker", request);
-  }
-
-  stopManagedWorker(request: GatewayRpcMethodMap["computer/stopManagedWorker"]["params"]) {
-    return this.call("computer/stopManagedWorker", request);
-  }
-
-  resetManagedWorker(request: GatewayRpcMethodMap["computer/resetManagedWorker"]["params"]) {
-    return this.call("computer/resetManagedWorker", request);
-  }
-
-  deleteManagedWorker(request: GatewayRpcMethodMap["computer/deleteManagedWorker"]["params"]) {
-    return this.call("computer/deleteManagedWorker", request);
   }
 
   readProfile(request: GatewayRpcMethodMap["profile/read"]["params"] = {}) {
@@ -865,12 +829,6 @@ export function createComputerRpc(call: GatewayGroupCall<"computer">) {
     delete: (request: GatewayRpcMethodMap["computer/delete"]["params"]) => call("computer/delete", request),
     setStatus: (request: GatewayRpcMethodMap["computer/setStatus"]["params"]) => call("computer/setStatus", request),
     rotateCredential: (request: GatewayRpcMethodMap["computer/rotateCredential"]["params"]) => call("computer/rotateCredential", request),
-    readManagedWorker: (request: GatewayRpcMethodMap["computer/readManagedWorker"]["params"] = {}) => call("computer/readManagedWorker", request),
-    createManagedWorker: (request: GatewayRpcMethodMap["computer/createManagedWorker"]["params"] = {}) => call("computer/createManagedWorker", request),
-    startManagedWorker: (request: GatewayRpcMethodMap["computer/startManagedWorker"]["params"]) => call("computer/startManagedWorker", request),
-    stopManagedWorker: (request: GatewayRpcMethodMap["computer/stopManagedWorker"]["params"]) => call("computer/stopManagedWorker", request),
-    resetManagedWorker: (request: GatewayRpcMethodMap["computer/resetManagedWorker"]["params"]) => call("computer/resetManagedWorker", request),
-    deleteManagedWorker: (request: GatewayRpcMethodMap["computer/deleteManagedWorker"]["params"]) => call("computer/deleteManagedWorker", request),
   };
 }
 

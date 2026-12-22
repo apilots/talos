@@ -130,22 +130,6 @@ impl ProductRequestRouter for ServerProductRouter {
         request: axum::extract::Request,
     ) -> ProductRouteFuture<'a> {
         Box::pin(async move {
-            let requested_alias = (computer_id == "talo").then(|| computer_id.clone());
-            let computer_id = if computer_id == "talo" {
-                self.nodes
-                    .read_managed_worker(&actor)
-                    .await?
-                    .instance
-                    .ok_or_else(|| {
-                        TalosError::new(
-                            ErrorCode::ResourceNotFound,
-                            "Managed Worker is unavailable.",
-                        )
-                    })?
-                    .node_id
-            } else {
-                computer_id
-            };
             match self.nodes.node_type(&actor, &computer_id).await? {
                 Some(NodeType::Managed) => {
                     let mut request = request;
@@ -153,7 +137,7 @@ impl ProductRequestRouter for ServerProductRouter {
                         .extensions_mut()
                         .insert(talos_gateway_http::SelectedComputer {
                             computer_id,
-                            requested_alias,
+                            requested_alias: None,
                         });
                     Ok(ProductRoute::Local(request))
                 }

@@ -171,7 +171,6 @@ impl pb::agent_node_management_server::AgentNodeManagement for Gateway {
             owner_user_id: Some(owner.into()),
             available: true,
             credential_expires_at: None,
-            managed_worker_phase: None,
             system_info: None,
         };
         Ok(Response::new(pb::GetNodeResponse {
@@ -658,7 +657,6 @@ fn directory_node(id: &str) -> talos_types::NodeInfo {
         credential_expires_at: None,
         created_at: 3,
         updated_at: 4,
-        managed_worker_phase: None,
         system_info: None,
     }
 }

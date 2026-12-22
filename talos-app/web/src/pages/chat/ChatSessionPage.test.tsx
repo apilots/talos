@@ -6,7 +6,6 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 import "@/shared/i18n/setup";
 import { renderWithQueryClient as render } from "@/shared/test/query-wrapper";
-import { TalosApiError } from "@talos/sdk-browser";
 import { ChatSessionPage } from "./ChatSessionPage";
 import { getChatSessionPageMocks, resetChatSessionPageMocks } from "./ChatSessionPage.test-support";
 
@@ -24,7 +23,7 @@ vi.mock("@/shared/store/app-store", async () => {
 });
 
 const mocks = getChatSessionPageMocks();
-const apiMocks = vi.hoisted(() => ({ node: "embedded", reserved: false, gitWorktree: vi.fn(), list: vi.fn(), files: vi.fn(), draftFiles: vi.fn() }));
+const apiMocks = vi.hoisted(() => ({ node: "embedded", gitWorktree: vi.fn(), list: vi.fn(), files: vi.fn(), draftFiles: vi.fn() }));
 
 vi.mock("@/shared/api/client", () => ({ getTalosClient: (owner?: { sessionId?: string }) => ({
   automation: { commandCatalog: vi.fn().mockResolvedValue({ data: [] }) },
@@ -33,9 +32,7 @@ vi.mock("@/shared/api/client", () => ({ getTalosClient: (owner?: { sessionId?: s
   files: { list: owner?.sessionId === "sess-1" ? apiMocks.files : apiMocks.draftFiles },
 }) }));
 
-function renderSessionPage(reserved = false) {
-  apiMocks.reserved = reserved;
-  if (reserved) mocks.sessionError = new TalosApiError({ code: "resourceNotFound", message: "Not materialized.", localization: null });
+function renderSessionPage() {
   return render(sessionPage());
 }
 
@@ -51,7 +48,6 @@ describe("ChatSessionPage", () => {
     Element.prototype.scrollIntoView = vi.fn();
     resetChatSessionPageMocks();
     apiMocks.node = "embedded";
-    apiMocks.reserved = false;
     apiMocks.list.mockReset().mockResolvedValue({ data: ["goal", "loop"].map((name) => ({ name, scope: "system", enabled: true, read_only: true, path: `/actual-worker/${name}/SKILL.md` })) });
     mocks.setDraft.mockReset();
   });
@@ -61,33 +57,18 @@ describe("ChatSessionPage", () => {
     vi.restoreAllMocks();
   });
 
-  it.each(["standard", "talo"])("checks worktree status only for standard sessions (%s)", async (sessionKind) => {
-    mocks.session = { ...mocks.session as object, sessionKind };
+  it("checks worktree status for standard sessions", async () => {
+    mocks.session = { ...mocks.session as object, sessionKind: "standard" };
     apiMocks.gitWorktree.mockReset().mockResolvedValue({ checkout: null, unavailable: false, worktrees: [] });
     await act(async () => { renderSessionPage(); await Promise.resolve(); });
-    expect(apiMocks.gitWorktree).toHaveBeenCalledTimes(sessionKind === "standard" ? 1 : 0);
+    expect(apiMocks.gitWorktree).toHaveBeenCalledTimes(1);
   });
 
-  it.each([true, false])("only offers model setup for an unconfigured Talo, missing=%s", (missing) => {
-    mocks.session = undefined;
-    mocks.realComposer = true;
-    mocks.draft = "Run tests";
-    mocks.catalogError = new TalosApiError({
-      code: "providerUnavailable", message: "Provider unavailable.",
-      localization: missing ? { type: "modelNotConfigured", provider: "anthropic", model: "missing" } : null,
-    });
-    renderSessionPage(true);
-    if (missing) expect(screen.queryByText("This chat is ready.")).toBeNull();
-    expect(Boolean(screen.queryByRole("button", { name: "Set up a model" }))).toBe(missing);
-    expect(screen.getByRole("button", { name: "Send" }).hasAttribute("disabled")).toBe(missing);
-  });
-
-  it.each(["saved", "unsaved"] as const)("selects attachments for a %s session reached via its Server conversation URL", async (kind) => {
-    if (kind === "unsaved") mocks.session = undefined;
+  it("selects attachments for a saved session reached via its Server conversation URL", async () => {
     mocks.realComposer = true;
     apiMocks.files.mockReset().mockResolvedValue({ data: [], nextCursor: null });
     apiMocks.draftFiles.mockReset().mockResolvedValue({ data: [], nextCursor: null });
-    renderSessionPage(kind === "unsaved");
+    renderSessionPage();
 
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
     fireEvent.click(screen.getByRole("button", { name: "Choose an existing file" }));
@@ -133,46 +114,6 @@ describe("ChatSessionPage", () => {
     expect(mocks.mutateModel).toHaveBeenCalledWith({
       ...modelSelection, modelRef: { provider: "codex", id: "two" },
     }, expect.anything());
-  });
-
-  it("keeps model and project changes local before the session exists", () => {
-    mocks.session = undefined;
-
-    renderSessionPage(true);
-
-    expect(screen.getByTestId("chat-composer").getAttribute("data-disabled")).toBe("false");
-    fireEvent.click(screen.getByRole("button", { name: "Model" }));
-    fireEvent.click(screen.getByRole("button", { name: "Project" }));
-
-    expect(mocks.mutateModel).not.toHaveBeenCalled();
-  });
-
-  it("keeps permission changes local before the session exists", async () => {
-    mocks.session = undefined;
-    mocks.sendTurn.mockResolvedValue(undefined);
-    renderSessionPage(true);
-
-    expect((mocks.composerProps as {
-      permissionMode?: string;
-      permissionModeDisabled?: boolean;
-    })).toMatchObject({
-      permissionMode: null,
-      defaultPermissionMode: "fullAccess",
-      permissionModeDisabled: false,
-    });
-
-    act(() => {
-      (mocks.composerProps as {
-        onPermissionModeChange: (mode: "approveForMe") => void;
-      }).onPermissionModeChange("approveForMe");
-    });
-    expect((mocks.composerProps as { permissionMode?: string }).permissionMode).toBe("approveForMe");
-    expect(mocks.mutatePermissionMode).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(mocks.sendTurn).toHaveBeenCalledWith(expect.objectContaining({
-      userPermissionMode: "approveForMe",
-    })));
   });
 
   it.each([
@@ -335,4 +276,4 @@ describe("ChatSessionPage", () => {
   });
 });
 
-vi.mock("@/features/computers", () => ({ useLocalComputer: () => ({}), TaloConsole: () => null, useManagedWorkerStatus: () => ({ status: { data: { instance: apiMocks.reserved ? { nodeId: "embedded", conversationSessionId: "sess-1", phase: "ready" } : undefined } } }), useComputers: () => ({ selectedId: apiMocks.node, select: vi.fn() }), useProductScope: () => "test-scope", useComputer: () => ({ data: { available: true } }) }));
+vi.mock("@/features/computers", () => ({ useLocalComputer: () => ({}), useComputers: () => ({ selectedId: apiMocks.node, select: vi.fn() }), useProductScope: () => "test-scope", useComputer: () => ({ data: { available: true } }) }));

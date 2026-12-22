@@ -366,7 +366,6 @@ fn extract_text_input(input: &AgentUserInput) -> String {
 
 fn timeline_event(event: AgentEvent) -> TimelineEvent {
     TimelineEvent {
-        retry_wake_token: None,
         event_id: format!("event-{}", event.sequence),
         event_seq: event.sequence as i64,
         persisted_at: event.occurred_at,

@@ -42,7 +42,6 @@ pub(crate) struct TurnService {
 
     pub(crate) message_queue: QueueRoute,
     execution_gate: Arc<NodeAdmissionGates>,
-    nodes: Option<crate::ProductNodeAccess>,
     session_owner: Arc<std::sync::RwLock<Option<talos_run_control::SessionOwner>>>,
     scan_policy: Arc<std::sync::RwLock<SessionScanPolicy>>,
 }
@@ -116,7 +115,6 @@ impl TurnService {
             automation: Default::default(),
 
             execution_gate,
-            nodes: None,
             session_owner: Default::default(),
             scan_policy: Default::default(),
         }
@@ -162,22 +160,6 @@ impl TurnService {
         if policy.scope == agent_protocol::SessionScanScope::Selected {
             policy.selected_session = Some(session_id.to_owned());
         }
-    }
-
-    pub(crate) fn includes_session_in_scan(&self, session_id: &str) -> bool {
-        let policy = self.scan_policy.read().expect("Session scan policy lock");
-        match policy.scope {
-            agent_protocol::SessionScanScope::Disabled => false,
-            agent_protocol::SessionScanScope::Selected => {
-                policy.selected_session.as_deref() == Some(session_id)
-            }
-            agent_protocol::SessionScanScope::All => true,
-        }
-    }
-
-    pub(crate) fn with_managed_workers(mut self, nodes: crate::ProductNodeAccess) -> Self {
-        self.nodes = Some(nodes);
-        self
     }
 
     pub(crate) async fn compact_session(
@@ -481,7 +463,7 @@ impl TurnService {
 
     pub(crate) async fn submit_retry(
         &self,
-        actor: &crate::Actor,
+        _actor: &crate::Actor,
         session: SessionRecord,
         request: TurnRetryParams,
     ) -> TalosResult<StartTurnResponse> {
@@ -492,38 +474,10 @@ impl TurnService {
         let sessions = &self.execution.sessions;
         sessions.ensure_execution_supported(&session.id).await?;
         sessions.ensure_session_source(&session).await?;
-        #[cfg(feature = "control-plane")]
-        let admission = match &self.nodes {
-            Some(nodes)
-                if nodes.managed_worker_enabled()
-                    && session.execution_node_id != "embedded"
-                    && nodes
-                        .is_managed_worker_node(&session.execution_node_id)
-                        .await? =>
-            {
-                nodes
-                    .server()?
-                    .acquire_retry_worker(
-                        actor,
-                        &session.execution_node_id,
-                        &session.id,
-                        &request.retry_of_message_id,
-                        request.retry_wake_token.as_deref(),
-                        (&request.client_message_id, &hash),
-                    )
-                    .await?
-            }
-            _ => None,
-        };
-        #[cfg(not(feature = "control-plane"))]
-        let _ = actor;
         let prepared = Self::prepare_submission(Some((&idempotency_key, hash)));
         if let Some(response) = self.replay_start_turn(&session, &prepared).await? {
             return Ok(response);
         }
-        // submit_turn takes the same node gate in its detached admission task.
-        #[cfg(feature = "control-plane")]
-        drop(admission);
         self.submit_turn(
             session,
             TurnSubmission {

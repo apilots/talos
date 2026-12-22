@@ -9,38 +9,20 @@ export function useSessionBlocks({
   sessionId,
   streamState,
   sessionHistory,
-  managedWorkerPhase,
 }: {
   sessionId: string;
   streamState?: StreamSessionState;
   sessionHistory?: AppProtocol.SessionHistoryResponse;
-  managedWorkerPhase?: AppProtocol.NodeInfo["managedWorkerPhase"];
 }) {
-  const { t } = useTranslation(["chat", "computers"]);
-  let waitingResponseTitle = t("waitingResponseTitle");
-  let waitingResponseDetail = t("waitingResponseDetail");
-  if (managedWorkerPhase) {
-    if (streamState?.activeTurnId) {
-      waitingResponseTitle = t("computers:talo.processing");
-      waitingResponseDetail = t("computers:talo.processingHelp");
-    } else if (managedWorkerPhase === "sleeping" || managedWorkerPhase === "starting") {
-      waitingResponseTitle = t("computers:talo.waking");
-      waitingResponseDetail = t("computers:talo.wakeHelp");
-    } else if (managedWorkerPhase === "waitingForRegistration") {
-      waitingResponseTitle = t("computers:talo.phase.waitingForRegistration");
-      waitingResponseDetail = t("computers:talo.wakeHelp");
-    } else if (managedWorkerPhase === "ready") {
-      waitingResponseTitle = t("computers:talo.phase.ready");
-      waitingResponseDetail = t("computers:talo.dispatchHelp");
-    }
-  }
+  const { t } = useTranslation("chat");
+  const waitingResponseTitle = t("waitingResponseTitle");
+  const waitingResponseDetail = t("waitingResponseDetail");
 
   const history = useMemo(() => buildBlocksFromHistorySnapshot(sessionHistory), [sessionHistory]);
   return useMemo(() => {
     return buildSessionBlocks({
       sessionId,
       streamState,
-      managedWorkerPhase,
       history,
       waitingResponseDetail,
       waitingResponseTitle,
@@ -50,7 +32,6 @@ export function useSessionBlocks({
   }, [
     sessionId,
     streamState,
-    managedWorkerPhase,
     history,
     waitingResponseDetail,
     waitingResponseTitle,
@@ -61,7 +42,6 @@ export function useSessionBlocks({
 export function buildSessionBlocks({
   sessionId,
   streamState,
-  managedWorkerPhase,
   history,
   waitingResponseDetail,
   waitingResponseTitle,
@@ -70,7 +50,6 @@ export function buildSessionBlocks({
 }: {
   sessionId: string;
   streamState?: StreamSessionState;
-  managedWorkerPhase?: AppProtocol.NodeInfo["managedWorkerPhase"];
   history: ReturnType<typeof buildBlocksFromHistorySnapshot>;
   waitingResponseDetail: string;
   waitingResponseTitle: string;
@@ -125,8 +104,7 @@ export function buildSessionBlocks({
       block.kind === "thinking" ||
       block.kind === "tool" ||
       block.kind === "system" ||
-      (block.kind === "timeline" &&
-        (!managedWorkerPhase || block.items.some((item) => item.kind !== "system_notice"))),
+      block.kind === "timeline",
   );
   const shouldShowWaitingPlaceholder =
     Boolean(streamState?.isStreaming) &&

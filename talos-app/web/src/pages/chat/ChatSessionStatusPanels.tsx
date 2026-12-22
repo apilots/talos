@@ -4,25 +4,15 @@ import { useNavigate } from "react-router-dom";
 import { Button } from "@/shared/ui/Button";
 import { Panel } from "@/shared/ui/Panel";
 
-export function ChatSessionMessageActions({
-  onOpenFiles,
-  onOpenSettings,
-  taloMode = false,
-}: {
-  onOpenFiles?: () => void;
-  onOpenSettings?: () => void;
-  taloMode?: boolean;
-} = {}) {
+export function ChatSessionMessageActions() {
   const { t } = useTranslation("chat");
   const navigate = useNavigate();
 
   return (
     <>
-      <Button onClick={onOpenFiles ?? (() => void navigate("/files"))} variant="secondary">{t("openFiles")}</Button>
-      {taloMode ? null : (
-        <Button onClick={() => void navigate("/settings/personalization")} variant="secondary">{t("openMemory")}</Button>
-      )}
-      <Button onClick={onOpenSettings ?? (() => void navigate("/settings"))} variant="secondary">{t("openSettings")}</Button>
+      <Button onClick={() => void navigate("/files")} variant="secondary">{t("openFiles")}</Button>
+      <Button onClick={() => void navigate("/settings/personalization")} variant="secondary">{t("openMemory")}</Button>
+      <Button onClick={() => void navigate("/settings")} variant="secondary">{t("openSettings")}</Button>
     </>
   );
 }

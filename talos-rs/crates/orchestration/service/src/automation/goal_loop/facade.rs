@@ -15,10 +15,7 @@ impl TalosService {
         id: &str,
         action: Action,
     ) -> ServiceResult<WorkerAutomationReply> {
-        let (_activity, session) = self
-            .access
-            .load_session_for_read(actor, id, matches!(action, Action::Snapshot))
-            .await?;
+        let session = self.access.load_session(actor, id).await?;
         self.turns
             .automation_route()?
             .request(&session, action)
@@ -71,8 +68,7 @@ impl TalosService {
         let load = |key: String| {
             let action = Action::List(request.clone());
             async move {
-                let (_activity, session) =
-                    self.access.load_session_for_read(actor, &key, true).await?;
+                let session = self.access.load_session(actor, &key).await?;
                 let page = route
                     .request(&session, action)
                     .await?
@@ -120,29 +116,5 @@ impl TalosService {
             .validate_bindings(&actor.user_id, &session.execution_node_id, &ids)
             .await?;
         Ok(page)
-    }
-
-    /// Wake only managed machines with a due Worker hint.
-    pub async fn wake_managed_automation(&self, now: i64) -> ServiceResult<()> {
-        let route = self.turns.automation_route()?;
-        for id in route.store.due_sessions(now).await? {
-            if !self.turns.includes_session_in_scan(&id) {
-                continue;
-            }
-            let result: ServiceResult<()> = async {
-                let Some(session) = self.sessions.load_binding(&id).await? else {
-                    return Ok(());
-                };
-                self.nodes
-                    .wake_for_managed_dispatch(&session.user_id, &session.execution_node_id)
-                    .await?;
-                Ok(())
-            }
-            .await;
-            if let Err(error) = result {
-                talos_logging::report_error(&error);
-            }
-        }
-        Ok(())
     }
 }

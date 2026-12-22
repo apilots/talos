@@ -20,8 +20,6 @@ interface ChatSessionTimelineProps {
   isCancelling: boolean;
   isReconnecting: boolean;
   renderTurnActions?: ComponentProps<typeof MessageList>["renderTurnActions"];
-  onOpenFiles?: () => void;
-  onOpenSettings?: () => void;
   onRetryResponse: () => Promise<void> | void;
   onRetryStream: () => Promise<void> | void;
   onScroll: (element: HTMLDivElement) => void;
@@ -31,8 +29,6 @@ interface ChatSessionTimelineProps {
   showMessageList: boolean;
   showReconnectControls: boolean;
   streamError?: string;
-  taloMode?: boolean;
-  topClearance?: boolean;
   viewportRef: RefObject<HTMLDivElement | null>;
 }
 
@@ -48,8 +44,6 @@ export function ChatSessionTimeline({
   isCancelling,
   isReconnecting,
   renderTurnActions,
-  onOpenFiles,
-  onOpenSettings,
   onRetryResponse,
   onRetryStream,
   onScroll,
@@ -59,8 +53,6 @@ export function ChatSessionTimeline({
   showMessageList,
   showReconnectControls,
   streamError,
-  taloMode = false,
-  topClearance = false,
   viewportRef,
 }: ChatSessionTimelineProps) {
   const { t } = useTranslation("chat");
@@ -78,7 +70,7 @@ export function ChatSessionTimeline({
       data-history-viewport=""
       ref={viewportRef}
     >
-      <div className={cn(conversationColumn, "space-y-4 pb-2", topClearance ? "pt-20" : "pt-5")} ref={contentRef}>
+      <div className={cn(conversationColumn, "space-y-4 pb-2 pt-5")} ref={contentRef}>
         {hasOlderHistory ? <div className="flex flex-col items-center gap-1 py-2">
           <button type="button" disabled={isLoadingOlderHistory} onClick={onLoadOlderHistory}
             className="rounded-lg px-3 py-2 text-xs text-muted hover:bg-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-60">
@@ -88,7 +80,7 @@ export function ChatSessionTimeline({
         </div> : null}
         {showMessageList ? (
           <MessageList
-            actions={<ChatSessionMessageActions onOpenFiles={onOpenFiles} onOpenSettings={onOpenSettings} taloMode={taloMode} />}
+            actions={<ChatSessionMessageActions />}
             blocks={blocks}
             emptyDetail={t("emptyReadyDetail")}
             emptyTitle={t("emptyReadyTitle")}

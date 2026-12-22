@@ -12,7 +12,6 @@ export type SettingsSection =
   | "personalization"
   | "web-search"
   | "mcp-servers"
-  | "runtime"
   | "server"
   | "contributors";
 
@@ -25,7 +24,6 @@ const settingsSections: SettingsSection[] = [
   "personalization",
   "web-search",
   "mcp-servers",
-  "runtime",
   "server",
   "contributors",
 ];

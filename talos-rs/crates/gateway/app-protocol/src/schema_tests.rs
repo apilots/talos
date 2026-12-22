@@ -58,7 +58,6 @@ fn typescript_fixture_is_current() {
         ("gateway-client.ts", generate_gateway_client_typescript()),
         ("subagents.ts", generate_subagents_typescript()),
         ("user-action.ts", generate_user_action_typescript()),
-        ("worker-runtime.ts", generate_worker_runtime_typescript()),
     ] {
         let actual = std::fs::read_to_string(typescript_fixture_path().with_file_name(name))
             .expect("typescript fixture should be checked in");
@@ -73,43 +72,4 @@ fn schema_fixture_path() -> PathBuf {
 fn typescript_fixture_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../../../talos-app/ts-sdk/packages/core/src/generated/app-protocol.ts")
-}
-
-#[test]
-fn retry_wake_token_is_optional_on_both_wire_types() {
-    use talos_agent_api::{
-        AgentEvent, AgentEventPayload, AgentTurnRef, AgentTurnStarted, TimelineEvent,
-        TimelineEventPayload,
-    };
-    use talos_types::RetryTurnRequest;
-
-    let timeline = TimelineEvent {
-        event_id: "ev_1".into(),
-        event_seq: 1,
-        persisted_at: 1,
-        event: TimelineEventPayload::Agent(AgentEvent {
-            identity: AgentTurnRef::new("session", "turn"),
-            sequence: 1,
-            occurred_at: 1,
-            payload: AgentEventPayload::TurnStarted(AgentTurnStarted {}),
-        }),
-        retry_wake_token: None,
-    };
-    let mut envelope = serde_json::to_value(&timeline).unwrap();
-    assert!(envelope.get("retryWakeToken").is_none());
-    assert_eq!(
-        serde_json::from_value::<TimelineEvent>(envelope.clone()).unwrap(),
-        timeline
-    );
-    let mut retry = serde_json::json!({
-        "sessionId": "session", "clientMessageId": "new", "retryOfMessageId": "original",
-        "input": {"content": [{"type": "text", "text": "hello"}]}
-    });
-    let legacy = serde_json::from_value::<RetryTurnRequest>(retry.clone()).unwrap();
-    assert_eq!(serde_json::to_value(legacy).unwrap(), retry);
-    envelope["retryWakeToken"] = serde_json::json!("opaque");
-    let event = serde_json::from_value::<TimelineEvent>(envelope).unwrap();
-    retry["retryWakeToken"] = serde_json::json!(event.retry_wake_token);
-    let request = serde_json::from_value::<RetryTurnRequest>(retry).unwrap();
-    assert_eq!(request.retry_wake_token.as_deref(), Some("opaque"));
 }

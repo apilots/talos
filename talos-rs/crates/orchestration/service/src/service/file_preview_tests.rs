@@ -337,8 +337,7 @@ async fn worker_worktree_binding_survives_reopen_and_scopes_preview() {
         .access
         .load_session(&actor, session_id)
         .await
-        .unwrap()
-        .1;
+        .unwrap();
     assert_eq!(
         record.project_id.as_deref(),
         Some(project.project_id.as_str())

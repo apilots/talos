@@ -10,7 +10,6 @@ import { describeProjectDirectory, isUnboundProject } from "@/shared/types/domai
 import type { ProjectView } from "@/shared/types/ui";
 import { filterComposerProjects } from "./ChatComposer.utils";
 
-import { ComposerComputerPicker, type ComposerComputerPickerProps } from "./ComposerComputerPicker";
 import { ComposerGitSettings, type ComposerGitSettingsProps } from "./ComposerGitSettings";
 
 interface ComposerProjectContextProps {
@@ -21,7 +20,6 @@ interface ComposerProjectContextProps {
   onProjectChange: (projectId: string) => void;
   projects: ProjectView[];
   showProjectSelector: boolean;
-  computerPicker?: ComposerComputerPickerProps;
   gitSettings?: ComposerGitSettingsProps;
   gitPlacementBusy?: boolean;
 }
@@ -34,7 +32,7 @@ export function ComposerProjectContext({
   onProjectChange,
   projects,
   showProjectSelector,
-  computerPicker, gitSettings, gitPlacementBusy,
+  gitSettings, gitPlacementBusy,
 }: ComposerProjectContextProps) {
   const { t } = useTranslation(["chat", "common"]);
   const [open, setOpen] = useState(false);
@@ -77,7 +75,6 @@ export function ComposerProjectContext({
     <>
       <div className="mx-3 border-t border-border/50">
         <div className="flex flex-wrap items-center gap-1">
-          {computerPicker ? <ComposerComputerPicker {...computerPicker} /> : null}
           {collapsible ? (
             <button
               className="flex min-w-0 max-w-full items-center gap-2 py-2.5 text-[12px] text-muted outline-none transition hover:text-ink focus:outline-none"

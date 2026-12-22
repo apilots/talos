@@ -308,42 +308,40 @@ async fn transient_outage_preserves_classification_and_recovers_after_the_proof_
 }
 
 #[tokio::test]
-async fn managed_worker_access_uses_cloud_role_and_type_and_expires_with_its_proof() {
+async fn admin_access_uses_cloud_role_and_expires_with_its_proof() {
     use crate::{UserRole, UserType};
     let (contexts, client, issuer, server) = issuer().await;
-    let allowed =
-        |identity: &RequestIdentity| identity.role.can_use_managed_worker(identity.user_type);
     for (role, user_type, expected) in [
         (UserRole::User, UserType::Free, false),
         (UserRole::User, UserType::Plus, false),
         (UserRole::User, UserType::Pro, false),
-        (UserRole::User, UserType::Max, true),
+        (UserRole::User, UserType::Max, false),
         (UserRole::Admin, UserType::Free, true),
     ] {
         *issuer.claims.lock().unwrap() = (role, user_type);
         let identity = contexts.verify(&client, "token").await.unwrap();
         assert_eq!((identity.role, identity.user_type), (role, user_type));
-        assert_eq!(contexts.has_verified_user("account-a", allowed), expected);
-        assert!(!contexts.has_verified_user("other-account", allowed));
+        assert_eq!(contexts.has_verified_admin("account-a"), expected);
+        assert!(!contexts.has_verified_admin("other-account"));
         if expected {
             let context = contexts.sessions.lock().unwrap()[&fingerprint("token")].clone();
             context.state.send_modify(|state| {
                 state.as_mut().unwrap().verified_at = Instant::now() - VALIDITY;
             });
-            assert!(!contexts.has_verified_user("account-a", allowed));
+            assert!(!contexts.has_verified_admin("account-a"));
         }
         contexts.invalidate("token");
-        assert!(!contexts.has_verified_user("account-a", allowed));
+        assert!(!contexts.has_verified_admin("account-a"));
     }
     contexts.shutdown().await;
     server.abort();
 }
 
 #[tokio::test]
-async fn cloud_refresh_removes_managed_worker_access_after_account_downgrade() {
+async fn cloud_refresh_removes_admin_access_after_account_downgrade() {
     use crate::{UserRole, UserType};
     let (contexts, client, issuer, server) = issuer().await;
-    *issuer.claims.lock().unwrap() = (UserRole::User, UserType::Max);
+    *issuer.claims.lock().unwrap() = (UserRole::Admin, UserType::Free);
     contexts.verify(&client, "token").await.unwrap();
     let context = contexts.sessions.lock().unwrap()[&fingerprint("token")].clone();
     let mut changes = context.state.subscribe();
@@ -356,10 +354,8 @@ async fn cloud_refresh_removes_managed_worker_access_after_account_downgrade() {
         .unwrap()
         .unwrap();
     let identity = contexts.identity("token").unwrap();
-    assert_eq!(identity.user_type, UserType::Free);
-    assert!(!contexts.has_verified_user("account-a", |identity| {
-        identity.role.can_use_managed_worker(identity.user_type)
-    }));
+    assert_eq!(identity.role, UserRole::User);
+    assert!(!contexts.has_verified_admin("account-a"));
     contexts.shutdown().await;
     server.abort();
 }

@@ -9,14 +9,11 @@ import { useLocation, useNavigate } from "react-router-dom";
 
 import {
   ChatComposer,
-  isModelNotConfigured,
   type ChatComposerProps,
-  type ComposerComputerTarget,
   type ComposerGitDraft,
   generateSessionId,
   restoreComposerRequest,
   createInitialTurnRequest,
-  createTaloConversationTurnRequest,
   startTimelineTurn,
   modelSelectionForRef,
   supportedAttachmentKinds,
@@ -30,7 +27,7 @@ import {
   useComposerGitPlacement,
   useProjectsView,
 } from "@/features/chat";
-import { taloHasConversation, useComputers, useManagedWorkerStatus, useProductScope } from "@/features/computers";
+import { useComputers, useProductScope } from "@/features/computers";
 import { useAppStore } from "@/shared/store/app-store";
 import { resolveProjectView, UNBOUND_PROJECT_ID } from "@/shared/types/domain";
 import type {
@@ -52,22 +49,10 @@ interface HomeLocationState {
 export function ChatHomePage() {
   const computers = useComputers();
   const scope = useProductScope();
-  const { status } = useManagedWorkerStatus();
-  const instance = status.data?.instance;
-  const cloud = taloHasConversation(instance) ? instance : undefined;
-  const cloudAvailable = Boolean(status.isEnabled && !status.error && status.data?.enabled &&
-    (cloud?.phase === "ready" || cloud?.phase === "sleeping"));
-  const [target, setTarget] = useState<ComposerComputerTarget>("local");
   const [gitDrafts, setGitDrafts] = useState<Record<string, ComposerGitDraft | undefined>>({});
-  const nodeId = target === "cloudTalo" ? cloud?.nodeId : computers.selectedId;
+  const nodeId = computers.selectedId;
   const draftKey = JSON.stringify([scope, nodeId, "home"]);
-  const common = { cloudAvailable, draftKey, nodeId, scope, onTargetChange: setTarget };
-  if (target === "cloudTalo") {
-    return <ChatHomeForm key={draftKey} {...common}
-      destination={{ kind: "cloudTalo", sessionId: cloud?.conversationSessionId }}
-      canSend={cloudAvailable} />;
-  }
-  return <LocalChatHomeForm key={draftKey} {...common}
+  return <LocalChatHomeForm key={draftKey} draftKey={draftKey} nodeId={nodeId} scope={scope}
     canSend={Boolean(computers.selected?.available)} gitDraft={gitDrafts[draftKey]}
     onGitDraftChange={(draft) => setGitDrafts((current) => ({ ...current, [draftKey]: draft }))} />;
 }
@@ -77,23 +62,31 @@ interface HomeFormProps extends Pick<ChatComposerProps, "placeholder"> {
   agentRef?: AgentRef;
   onStarted?: (sessionId: string) => void;
   canSend: boolean;
-  cloudAvailable: boolean;
   draftKey: string;
   nodeId?: string;
-  onTargetChange: (target: ComposerComputerTarget) => void;
   scope: string;
 }
 
 type HomeDestination =
-  | { kind: "cloudTalo"; sessionId?: string }
   | { kind: "agent"; sessionId?: string }
   | {
     kind: "local";
     restored?: StartTurnRequest;
     projects: Pick<ChatComposerProps, "projects" | "activeProjectId" | "onProjectChange" | "onCreateProject">;
     git: ReturnType<typeof useComposerGitPlacement>;
-    createRequest: typeof createTaloConversationTurnRequest;
+    createRequest: typeof createInitialTurnRequest;
   };
+
+function createAgentConversationTurnRequest(
+  sessionId: string,
+  text: string,
+  options: Parameters<typeof createInitialTurnRequest>[2] = {},
+): StartTurnRequest {
+  const request = createInitialTurnRequest(sessionId, text, options);
+  delete request.projectId;
+  delete request.currentDirectory;
+  return request;
+}
 
 function LocalChatHomeForm({ gitDraft, onGitDraftChange, ...form }: HomeFormProps & {
   gitDraft?: ComposerGitDraft;
@@ -147,14 +140,14 @@ function LocalChatHomeForm({ gitDraft, onGitDraftChange, ...form }: HomeFormProp
 }
 
 export function ChatHomeForm({
-  canSend, cloudAvailable, destination, draftKey, nodeId, onTargetChange, scope, agentRef, onStarted, initialModelSelection, placeholder,
+  canSend, destination, draftKey, nodeId, scope, agentRef, onStarted, initialModelSelection, placeholder,
 }: HomeFormProps & { destination: HomeDestination }) {
   const local = destination.kind === "local" ? destination : undefined;
-  const cloudSessionId = destination.kind !== "local" ? destination.sessionId : undefined;
-  const createRequest = local?.createRequest ?? createTaloConversationTurnRequest;
+  const agentSessionId = destination.kind === "agent" ? destination.sessionId : undefined;
+  const createRequest = local?.createRequest ?? createAgentConversationTurnRequest;
   const readPending = () => {
     const pending = useAppStore.getState().composerRequests[draftKey];
-    return local || pending?.sessionId === cloudSessionId ? pending : undefined;
+    return local || pending?.sessionId === agentSessionId ? pending : undefined;
   };
   const { t } = useTranslation(["chat", "agents"]);
   const navigate = useNavigate();
@@ -211,11 +204,11 @@ export function ChatHomeForm({
     if (!canSend || !providerReady) return;
     const revision = edits.current;
     const pending = readPending();
-    const sessionId = cloudSessionId ?? pending?.sessionId ?? generateSessionId();
+    const sessionId = agentSessionId ?? pending?.sessionId ?? generateSessionId();
     let request: StartTurnRequest;
     if (pending) request = restoreComposerRequest(pending.body);
     else {
-      const prepared = await prepareAutomationMessage(initialPrompt ?? "", mode, nodeId, destination.kind === "cloudTalo");
+      const prepared = await prepareAutomationMessage(initialPrompt ?? "", mode, nodeId);
       if (ownerRef.current !== admission) return;
       if (prepared.kind === "management") throw automationRequestError("chatRequired");
       request = createRequest(sessionId, prepared.prompt.trim(), {
@@ -240,7 +233,7 @@ export function ChatHomeForm({
     }
     if (ownerRef.current === admission) {
       if (onStarted) onStarted(sessionId);
-      else void navigate(local ? sessionPath(sessionId, request.nodeId) : "/talo");
+      else void navigate(sessionPath(sessionId, request.nodeId));
     }
   }
 
@@ -258,7 +251,6 @@ export function ChatHomeForm({
           initialMode={restoredMode === "goal" || restoredMode === "loop" ? restoredMode : undefined}
           onInputChange={editSubmission}
           nodeId={nodeId}
-          computerPicker={agentRef ? undefined : { target: destination.kind === "cloudTalo" ? "cloudTalo" : "local", cloudAvailable, onChange: onTargetChange }}
           gitReadError={local?.git.errorMessage}
           gitSettings={local?.git.settings ? {
             ...local.git.settings,
@@ -267,8 +259,7 @@ export function ChatHomeForm({
           automationCommands={commands.data?.data}
           activeProjectId={local?.projects.activeProjectId ?? UNBOUND_PROJECT_ID}
           disabled={!canSend}
-          submitDisabled={!providerReady || (destination.kind === "cloudTalo" && catalog.isPending)}
-          modelSetupRequired={destination.kind === "cloudTalo" ? isModelNotConfigured(catalog.error) : undefined}
+          submitDisabled={!providerReady}
           agentProviderPicker={providerPicker}
           draft={draft}
           isStreaming={false}

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use talos_error::TalosResult;
 #[cfg(not(feature = "control-plane"))]
 use talos_error::{ErrorCode, TalosError};
-use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard};
+use tokio::sync::OwnedRwLockWriteGuard;
 
 impl TalosService {
     /// Refresh the embedded Worker's catalog at startup and after deployment changes.
@@ -49,25 +49,20 @@ impl TalosService {
             .await
     }
 
-    /// Managed wake must finish before taking the lifecycle guard. Resolve the
-    /// endpoint under that guard, then keep it through the Worker write and local
-    /// publication so an earlier full snapshot cannot overwrite the update.
+    /// Take the lifecycle guard before resolving the endpoint and keep it
+    /// through the Worker write and local publication so an earlier full
+    /// snapshot cannot overwrite the update.
     pub(super) async fn active_agent_environment(
         &self,
         actor: &Actor,
         node_id: &str,
-    ) -> TalosResult<(
-        Option<OwnedRwLockReadGuard<()>>,
-        OwnedRwLockWriteGuard<()>,
-        Arc<dyn WorkerEnvironment>,
-    )> {
-        let admission = self.nodes.acquire_managed_worker(actor, node_id).await?;
+    ) -> TalosResult<(OwnedRwLockWriteGuard<()>, Arc<dyn WorkerEnvironment>)> {
         let inventory = self.lock_agent_inventory(node_id).await;
         let environment = self
             .access
             .coordinator()
             .worker_environment(node_id, &actor.user_id)
             .await?;
-        Ok((admission, inventory, environment))
+        Ok((inventory, environment))
     }
 }

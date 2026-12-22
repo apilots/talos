@@ -32,27 +32,6 @@ impl TalosService {
                 .ensure_execution_node_type(node, &actor.user_id, talos_types::NodeType::Managed)
                 .await?;
         }
-        let _dispatch = match self
-            .nodes
-            .acquire_running_managed_dispatch(&actor.user_id, node)
-            .await
-        {
-            Ok(dispatch) => dispatch,
-            // A managed owner may be signed out or no longer entitled. Skip it
-            // without granting access or failing maintenance on other Computers.
-            Err(error)
-                if matches!(
-                    error.error_code(),
-                    talos_error::ErrorCode::ServiceUnavailable
-                        | talos_error::ErrorCode::PermissionDenied
-                ) =>
-            {
-                return Ok(None)
-            }
-            Err(error) => return Err(error),
-        };
-        // Background maintenance already passed the owner/entitlement and running
-        // lifecycle fence above. Do not re-authorize it as a synthetic free user.
         let environment = self
             .access
             .coordinator()
@@ -71,9 +50,8 @@ impl TalosService {
         session_id: &str,
     ) -> ServiceResult<SessionInfo> {
         let session = self.access.load_session_binding(actor, session_id).await?;
-        let _activity = self.acquire_session_worker(actor, &session).await?;
+        self.ensure_session_worker_ready(&session).await?;
         let _ownership = self.turns.pin_session(session_id)?;
-        drop(_activity);
         let _execution_guard = self
             .execution_gate
             .for_node(&session.execution_node_id)
@@ -112,20 +90,6 @@ impl TalosService {
                             "Dream Memory Session does not exist.",
                         )
                     })?;
-                let _activity = match self
-                    .nodes
-                    .acquire_running_managed_dispatch(&session.user_id, &session.execution_node_id)
-                    .await
-                {
-                    Ok(activity) => activity,
-                    Err(error) if error.is_code(talos_error::ErrorCode::ServiceUnavailable) => {
-                        return Ok(None)
-                    }
-                    Err(error) => return Err(error),
-                };
-                self.sessions.ensure_execution_supported(session_id).await?;
-                // Independently registered Workers have no managed process lease.
-                // Check the binding again after acquiring the dispatch lease.
                 if let Err(error) = self
                     .sessions
                     .ensure_execution_product_binding(&session)

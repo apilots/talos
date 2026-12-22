@@ -97,10 +97,8 @@ fn profile_retention_request() -> agent_protocol::WorkerProfileRetentionRequest 
 }
 
 #[tokio::test]
-async fn profile_retention_uses_local_maintenance_authority_without_granting_user_access() {
-    let mut config = configured_test_config();
-    config.talos.worker.runtime =
-        Some(serde_json::from_value(serde_json::json!({ "kind": "DockerEngine" })).unwrap());
+async fn profile_retention_runs_only_when_embedded_worker_is_enabled() {
+    let config = configured_test_config();
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     let (service, _) = test_application_with_storage(
         TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
@@ -117,15 +115,6 @@ async fn profile_retention_uses_local_maintenance_authority_without_granting_use
         .register_embedded(true)
         .await
         .unwrap();
-    for actor in [Actor::auth_disabled(), Actor::regular("member-user")] {
-        assert!(service
-            .access
-            .worker_environment(&actor, "embedded")
-            .await
-            .err()
-            .unwrap()
-            .is_code(talos_error::ErrorCode::PermissionDenied));
-    }
     assert_eq!(
         service
             .retain_worker_profile(

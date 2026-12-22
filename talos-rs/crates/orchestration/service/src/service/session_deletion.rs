@@ -22,9 +22,6 @@ impl TalosService {
             self.sessions
                 .ensure_execution_product_binding(&session)
                 .await?;
-            self.nodes
-                .acquire_managed_worker(actor, &session.execution_node_id)
-                .await?;
         }
         let (session, _guards) = tokio::time::timeout(DELETION_PREFLIGHT_TIMEOUT, async {
             let guard = self

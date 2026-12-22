@@ -6,15 +6,11 @@ import type {
   ProfileReadResponse,
   WebSearchToolConfig,
 } from "@talos/sdk-browser";
-import { getServerTalosClient, getTalosClient } from "@/shared/api/client";
+import { getTalosClient } from "@/shared/api/client";
 
 export type AgentProvidersConfigResponse = Extract<ConfigResponse, { type: "agentProviders" }>;
 export type LlmConfigResponse = Extract<ConfigResponse, { type: "llm" }>;
 export type WebSearchConfigResponse = Extract<ConfigResponse, { type: "webSearch" }>;
-
-export function workerRuntimeClient() {
-  return getServerTalosClient().workerRuntime;
-}
 
 function resolveClient(nodeId?: string) {
   return nodeId ? getTalosClient({ nodeId }) : getTalosClient();

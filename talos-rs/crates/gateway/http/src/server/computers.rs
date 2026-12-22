@@ -4,7 +4,6 @@ use super::state::HttpApiState;
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use serde::Deserialize;
 use std::sync::Arc;
 use talos_auth::RequestIdentity;
 
@@ -20,26 +19,6 @@ pub(super) fn routes() -> axum::Router<Arc<HttpApiState>> {
             post(issue_worker_enrollment_handler),
         )
         .route("/v1/computers/local", get(local_computer_handler))
-        .route(
-            "/v1/computers/managed-worker",
-            get(read_managed_worker_handler).post(create_managed_worker_handler),
-        )
-        .route(
-            "/v1/computers/managed-worker/:instance_id/start",
-            post(start_managed_worker_handler),
-        )
-        .route(
-            "/v1/computers/managed-worker/:instance_id/stop",
-            post(stop_managed_worker_handler),
-        )
-        .route(
-            "/v1/computers/managed-worker/:instance_id/reset",
-            post(reset_managed_worker_handler),
-        )
-        .route(
-            "/v1/computers/managed-worker/:instance_id/delete",
-            post(delete_managed_worker_handler),
-        )
         .route(
             "/v1/computers/:node_id",
             get(read_computer_handler).delete(delete_computer_handler),
@@ -93,12 +72,6 @@ gateway_http_handlers! {
     path_json pub(super) rename_computer_handler => rename_computer [node_id];
     path_json pub(super) set_computer_status_handler => set_computer_status [node_id];
     path pub(super) delete_computer_handler => delete_computer [node_id];
-    no_arg read_managed_worker_handler => read_managed_worker;
-    no_arg create_managed_worker_handler => create_managed_worker;
-    path_json_fields start_managed_worker_handler => start_managed_worker [ManagedWorkerActionBody, instance_id, expected_generation];
-    path_json_fields stop_managed_worker_handler => stop_managed_worker [ManagedWorkerActionBody, instance_id, expected_generation];
-    path_json_fields reset_managed_worker_handler => reset_managed_worker [ManagedWorkerActionBody, instance_id, expected_generation];
-    path_json_fields delete_managed_worker_handler => delete_managed_worker [DeleteManagedWorkerBody, instance_id, expected_generation, confirm_data_loss];
 }
 
 pub(super) async fn create_computer_handler(
@@ -135,17 +108,4 @@ pub(super) async fn rotate_computer_credential_handler(
         api_success(response),
     )
         .into_response())
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct ManagedWorkerActionBody {
-    expected_generation: u32,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct DeleteManagedWorkerBody {
-    expected_generation: u32,
-    confirm_data_loss: bool,
 }

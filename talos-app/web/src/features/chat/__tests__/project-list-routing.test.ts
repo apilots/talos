@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { DESKTOP_CLOUD_ORIGIN } from "@talos/sdk-app-server/desktop";
 import { AppProtocol } from "@talos/sdk-browser";
 import { getTalosClient } from "@/shared/api/client";
-import { managedWorkerKey, productQueries } from "@/shared/api/product-queries";
+import { productQueries } from "@/shared/api/product-queries";
 import { useAppStore } from "@/shared/store/app-store";
 import { connectionScope } from "@/shared/store/connection-scope";
 import { listProjects } from "../api";
@@ -64,12 +64,11 @@ it("does not fall back to local project metadata after a directory permission fa
   expect(invoke.mock.calls.map(([method]) => method)).toEqual(["desktop/workerIdentity"]);
 });
 
-it("keeps managed project metadata on its Server and sends the requested Computer ID", async () => {
-  const { http, invoke, scope } = desktopAccount();
-  productQueries.setQueryData(managedWorkerKey(scope), { instance: { nodeId: "managed-node" } });
+it("keeps remote project metadata on its Server and sends the requested Computer ID", async () => {
+  const { http, invoke } = desktopAccount();
   http.mockResolvedValueOnce(Response.json({ status: "success", data: { projects: [] } }));
 
-  await expect(listProjects("managed-node")).resolves.toEqual([]);
-  expect(http).toHaveBeenCalledExactlyOnceWith(DESKTOP_CLOUD_ORIGIN + "/v1/projects?nodeId=managed-node", expect.anything());
-  expect(invoke).not.toHaveBeenCalled();
+  await expect(listProjects("remote-node")).resolves.toEqual([]);
+  expect(http).toHaveBeenCalledExactlyOnceWith(DESKTOP_CLOUD_ORIGIN + "/v1/projects?nodeId=remote-node", expect.anything());
+  expect(invoke.mock.calls.map(([method]) => method)).toEqual(["desktop/workerIdentity"]);
 });

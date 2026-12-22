@@ -5,10 +5,9 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use agent_protocol::{NodeHealth, NodeMode, NodeStatus};
 
 use super::{
-    CreateNodeParams, HeartbeatNodeParams, LeaseCheck, ListNodesParams, ManagedWorkerDeletion,
-    ManagedWorkerRecord, ManagedWorkerWrite, NodeAuthenticationRecord, NodeListScope,
-    NodePageRecord, NodeRecord, RegisterNodeParams, RenameNodeParams, RenewNodeParams,
-    RotateCredentialParams, SetNodeStatusParams, UpdateNodeParams,
+    CreateNodeParams, HeartbeatNodeParams, LeaseCheck, ListNodesParams, NodeAuthenticationRecord,
+    NodeListScope, NodePageRecord, NodeRecord, RegisterNodeParams, RenameNodeParams,
+    RenewNodeParams, RotateCredentialParams, SetNodeStatusParams, UpdateNodeParams,
 };
 use crate::sqlite_helpers::{
     encode_json, finalize_keyset_page, is_unique_violation, sqlite_str_enum, storage_error,
@@ -19,38 +18,6 @@ const NODE_COLUMNS: &str = "node_id, owner_user_id, display_name, mode, endpoint
 
 #[async_trait]
 pub trait AgentNodeStore: Send + Sync {
-    async fn reserve_managed_worker(&self, record: &ManagedWorkerRecord) -> TalosResult<()>;
-    async fn has_managed_workers(&self) -> TalosResult<bool>;
-    async fn managed_worker(&self, owner: &str) -> TalosResult<Option<ManagedWorkerRecord>>;
-    async fn managed_worker_by_node(
-        &self,
-        node_id: &str,
-    ) -> TalosResult<Option<ManagedWorkerRecord>>;
-    async fn managed_worker_by_conversation(
-        &self,
-        session_id: &str,
-    ) -> TalosResult<Option<ManagedWorkerRecord>>;
-    async fn managed_workers_needing_attention(
-        &self,
-        idle_before: i64,
-    ) -> TalosResult<Vec<ManagedWorkerRecord>>;
-    async fn write_managed_worker(
-        &self,
-        record: &ManagedWorkerRecord,
-        expected_generation: u32,
-        write: ManagedWorkerWrite,
-    ) -> TalosResult<()>;
-    async fn record_managed_worker_activity(&self, node_id: &str, now_at: i64) -> TalosResult<()>;
-    async fn finalize_managed_worker_deletion(
-        &self,
-        record: &ManagedWorkerRecord,
-    ) -> TalosResult<()>;
-    async fn managed_worker_deletion(
-        &self,
-        owner: &str,
-        instance_id: &str,
-    ) -> TalosResult<Option<ManagedWorkerDeletion>>;
-
     async fn upsert_embedded(&self, status: NodeStatus, now_at: i64) -> TalosResult<NodeRecord>;
     async fn create(&self, params: CreateNodeParams) -> TalosResult<NodeRecord>;
     async fn get(&self, node_id: &str) -> TalosResult<Option<NodeRecord>>;
@@ -92,183 +59,6 @@ impl DatabaseAgentNodeStore {
 
 #[async_trait]
 impl AgentNodeStore for DatabaseAgentNodeStore {
-    async fn reserve_managed_worker(&self, record: &ManagedWorkerRecord) -> TalosResult<()> {
-        with_write_tx(&self.storage, async |tx| {
-            sqlx::query("INSERT INTO agent_nodes(node_id, owner_user_id, display_name, mode, status, created_at, updated_at) VALUES (?, ?, 'Talo', 'remote', 'disabled', ?, ?)")
-                .bind(&record.node_id)
-                .bind(&record.owner_user_id)
-                .bind(record.operation_at)
-                .bind(record.operation_at)
-                .execute(&mut **tx)
-                .await
-                .map_err(storage_error("reserve Talo Computer"))?;
-            sqlx::query("INSERT INTO managed_workers(instance_id, owner_user_id, node_id, short_id, image, revision, generation, desired, operation, step, home_ready, last_activity_at, operation_at, conversation_session_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-                .bind(&record.instance_id)
-                .bind(&record.owner_user_id)
-                .bind(&record.node_id)
-                .bind(&record.short_id)
-                .bind(&record.image)
-                .bind(record.revision)
-                .bind(record.generation)
-                .bind(record.desired)
-                .bind(record.operation)
-                .bind(record.step)
-                .bind(record.home_ready)
-                .bind(record.last_activity_at)
-                .bind(record.operation_at)
-                .bind(&record.conversation_session_id)
-                .execute(&mut **tx)
-                .await
-                .map_err(storage_error("reserve Talo lifecycle"))?;
-            Ok(())
-        })
-        .await
-    }
-
-    async fn has_managed_workers(&self) -> TalosResult<bool> {
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM managed_workers)")
-            .fetch_one(self.storage.pool())
-            .await
-            .map_err(storage_error("check owned Talo resources"))
-    }
-
-    async fn managed_worker(&self, owner: &str) -> TalosResult<Option<ManagedWorkerRecord>> {
-        sqlx::query_as("SELECT * FROM managed_workers WHERE owner_user_id = ?")
-            .bind(owner)
-            .fetch_optional(self.storage.pool())
-            .await
-            .map_err(storage_error("read Talo lifecycle"))
-    }
-
-    async fn managed_worker_by_node(
-        &self,
-        node_id: &str,
-    ) -> TalosResult<Option<ManagedWorkerRecord>> {
-        sqlx::query_as("SELECT * FROM managed_workers WHERE node_id = ?")
-            .bind(node_id)
-            .fetch_optional(self.storage.pool())
-            .await
-            .map_err(storage_error("read managed Computer lifecycle"))
-    }
-
-    async fn managed_worker_by_conversation(
-        &self,
-        session_id: &str,
-    ) -> TalosResult<Option<ManagedWorkerRecord>> {
-        sqlx::query_as("SELECT * FROM managed_workers WHERE conversation_session_id = ?")
-            .bind(session_id)
-            .fetch_optional(self.storage.pool())
-            .await
-            .map_err(storage_error("read Talo conversation binding"))
-    }
-
-    async fn managed_workers_needing_attention(
-        &self,
-        idle_before: i64,
-    ) -> TalosResult<Vec<ManagedWorkerRecord>> {
-        sqlx::query_as("SELECT * FROM managed_workers WHERE step = 'wait' OR (step <> 'stable' AND error IS NULL) OR (step = 'stable' AND desired = 'running' AND last_activity_at <= ?)")
-            .bind(idle_before)
-            .fetch_all(self.storage.pool())
-            .await
-            .map_err(storage_error("scan Talo lifecycles"))
-    }
-
-    async fn write_managed_worker(
-        &self,
-        record: &ManagedWorkerRecord,
-        expected_generation: u32,
-        write: ManagedWorkerWrite,
-    ) -> TalosResult<()> {
-        with_write_tx(&self.storage, async |tx| {
-            if let ManagedWorkerWrite::Suspend = write {
-                sqlx::query("UPDATE agent_nodes SET status = 'disabled', lease_token_hash = NULL, lease_expires_at = NULL, health = 'unknown', updated_at = ? WHERE node_id = ? AND revoked=0")
-                    .bind(record.operation_at)
-                    .bind(&record.node_id)
-                    .execute(&mut **tx)
-                    .await
-                    .map_err(storage_error("suspend Talo registration"))?;
-            }
-            let affected = sqlx::query("UPDATE managed_workers SET image = ?, revision = ?, generation = ?, desired = ?, operation = ?, step = ?, home_ready = ?, last_activity_at = max(last_activity_at, ?), operation_at = ?, error = ? WHERE instance_id = ? AND generation = ?")
-                .bind(&record.image)
-                .bind(record.revision)
-                .bind(record.generation)
-                .bind(record.desired)
-                .bind(record.operation)
-                .bind(record.step)
-                .bind(record.home_ready)
-                .bind(record.last_activity_at)
-                .bind(record.operation_at)
-                .bind(&record.error)
-                .bind(&record.instance_id)
-                .bind(expected_generation)
-                .execute(&mut **tx)
-                .await
-                .map_err(storage_error("checkpoint Talo lifecycle"))?
-                .rows_affected();
-            if affected != 1 {
-                return Err(TalosError::new(
-                    ErrorCode::Conflict,
-                    "Talo lifecycle changed.",
-                ));
-            }
-            Ok(())
-        })
-        .await
-    }
-
-    async fn record_managed_worker_activity(&self, node_id: &str, now_at: i64) -> TalosResult<()> {
-        let _writer = self.storage.lock_writer().await;
-        sqlx::query("UPDATE managed_workers SET last_activity_at = max(last_activity_at, ?) WHERE node_id = ? AND desired = 'running'")
-            .bind(now_at)
-            .bind(node_id)
-            .execute(self.storage.pool())
-            .await
-            .map_err(storage_error("record Talo activity"))?;
-        Ok(())
-    }
-
-    async fn finalize_managed_worker_deletion(
-        &self,
-        record: &ManagedWorkerRecord,
-    ) -> TalosResult<()> {
-        with_write_tx(&self.storage, async |tx| {
-            let affected = sqlx::query("DELETE FROM managed_workers WHERE instance_id = ? AND generation = ? AND step = 'finalize_delete'")
-                .bind(&record.instance_id)
-                .bind(record.generation)
-                .execute(&mut **tx)
-                .await
-                .map_err(storage_error("release Talo account slot"))?
-                .rows_affected();
-            if affected != 1 {
-                return Err(TalosError::new(
-                    ErrorCode::Conflict,
-                    "Talo lifecycle changed.",
-                ));
-            }
-            super::deletion::delete_registration_in(
-                tx,
-                &record.node_id,
-                &record.owner_user_id,
-                /*expected_lease_token_hash*/ None,
-                Some((&record.instance_id,record.generation)),
-            ).await
-        })
-        .await
-    }
-
-    async fn managed_worker_deletion(
-        &self,
-        owner: &str,
-        instance_id: &str,
-    ) -> TalosResult<Option<ManagedWorkerDeletion>> {
-        sqlx::query_as("SELECT deletion_instance_id AS instance_id, node_id, deletion_generation AS generation FROM agent_nodes WHERE revoked=1 AND deletion_instance_id = ? AND owner_user_id = ?")
-            .bind(instance_id)
-            .bind(owner)
-            .fetch_optional(self.storage.pool())
-            .await
-            .map_err(storage_error("read Talo deletion receipt"))
-    }
-
     async fn deletion_owner(&self, node_id: &str) -> TalosResult<Option<String>> {
         self.read_deletion_owner(node_id).await
     }
@@ -279,14 +69,8 @@ impl AgentNodeStore for DatabaseAgentNodeStore {
         expected_lease_token_hash: Option<[u8; 32]>,
     ) -> TalosResult<()> {
         with_write_tx(&self.storage, async |tx| {
-            super::deletion::delete_registration_in(
-                tx,
-                node_id,
-                owner,
-                expected_lease_token_hash,
-                None,
-            )
-            .await
+            super::deletion::delete_registration_in(tx, node_id, owner, expected_lease_token_hash)
+                .await
         })
         .await
     }
@@ -377,7 +161,7 @@ impl AgentNodeStore for DatabaseAgentNodeStore {
             } => (false, Some(user_id), include_embedded),
             NodeListScope::Embedded => (false, None, true),
         };
-        let filter = "revoked=0 AND (? OR owner_user_id = ? OR (? AND mode = 'embedded')) AND (? IS NULL OR node_id <> ?) AND (? IS NULL OR instr(lower(display_name), lower(?)) > 0) AND (? OR NOT EXISTS (SELECT 1 FROM managed_workers WHERE managed_workers.node_id = agent_nodes.node_id))";
+        let filter = "revoked=0 AND (? OR owner_user_id = ? OR (? AND mode = 'embedded')) AND (? IS NULL OR node_id <> ?) AND (? IS NULL OR instr(lower(display_name), lower(?)) > 0)";
         let mut transaction = self
             .storage
             .pool()
@@ -394,7 +178,6 @@ impl AgentNodeStore for DatabaseAgentNodeStore {
         .bind(params.exclude_node_id.as_deref())
         .bind(params.query.as_deref())
         .bind(params.query.as_deref())
-        .bind(params.include_managed_workers)
         .bind(params.cursor.as_deref())
         .bind(params.cursor.as_deref())
         .bind((limit + 1) as i64)
@@ -410,7 +193,6 @@ impl AgentNodeStore for DatabaseAgentNodeStore {
                 .bind(params.exclude_node_id.as_deref())
                 .bind(params.query.as_deref())
                 .bind(params.query.as_deref())
-                .bind(params.include_managed_workers)
                 .fetch_one(&mut *transaction)
                 .await
                 .map_err(storage_error("count Agent nodes"))?;

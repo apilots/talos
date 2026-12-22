@@ -35,7 +35,6 @@ const ACTIVE_TURN_NOT_FOUND_CODES = [
 export function useChatSession(
   sessionId: string,
   serverMessageCount?: number,
-  managedWorkerPhase?: AppProtocol.NodeInfo["managedWorkerPhase"],
   sendPolicy: AppProtocol.SessionMessageSendPolicy = "queue",
   dynamicInput = true,
 ) {
@@ -54,8 +53,7 @@ export function useChatSession(
   );
   const activeTurn = activeTurnQuery.data?.activeTurn;
   const activeTurnReadError = sessionAvailable && !streamState?.isStreaming ? activeTurnQuery.error : null;
-  // Managed queues sync on timeline open and revision notifications.
-  const pollQueue = managedWorkerPhase == null && sessionAvailable && !streamState?.isStreaming;
+  const pollQueue = sessionAvailable && !streamState?.isStreaming;
   const messageQueue = useSessionMessageQueue(sessionId, pollQueue);
   const {
     contextCompaction,
@@ -85,7 +83,6 @@ export function useChatSession(
   const blocks = useSessionBlocks({
     sessionId,
     streamState,
-    managedWorkerPhase,
     sessionHistory: sessionHistoryQuery.data,
   });
   const inputHistory = useMemo(

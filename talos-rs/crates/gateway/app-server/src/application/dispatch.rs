@@ -3,7 +3,7 @@ use super::*;
 
 talos_app_protocol::gateway_method_policy! {
     app_server_dispatch_policy, standard;
-    no_arg: ComputerReadManagedWorker, ComputerCreateManagedWorker, TrajectoryCapabilities;
+    no_arg: TrajectoryCapabilities;
     reject:
         Initialize, DesktopStreamOpen, DesktopStreamSend, DesktopStreamClose,
         DesktopWorkerIdentity, DesktopWorkerEnroll, TurnStart, EventSubscribe, EventUnsubscribe;

@@ -25,21 +25,16 @@ export function ComputersPage() {
   const [help, setHelp] = useState(false);
   const [inspection, setInspection] = useState<ComputerInspection>();
   const {
-    computers, query, list, managedStatus, managedId, managed, managedNode,
+    computers, query, list,
     controlPlane, controlPlaneHealth, localNode, directoryNodes, nodes, accountTotal, matchedTotal,
     personal, cloud,
   } = useComputerTopology(search);
-  const inspectedId = inspectedComputerId(inspection, computers.scope, nodes, computers.localId, managedId, Boolean(list.error));
+  const inspectedId = inspectedComputerId(inspection, computers.scope, nodes, computers.localId, Boolean(list.error));
   const inspect = (nodeId: string | null) => setInspection({
     scope: computers.scope,
-    target: nodeId === null ? { kind: "controlPlane" }
-      : { kind: nodeId === managedId ? "managed" : "computer", nodeId },
+    target: nodeId === null ? { kind: "controlPlane" } : { kind: "computer", nodeId },
   });
   const open = (id: string) => {
-    if (id === managedId) {
-      void navigate("/talo");
-      return;
-    }
     computers.select(id);
     void navigate("/");
   };
@@ -95,13 +90,6 @@ export function ComputersPage() {
         <p role="alert" className="cmp-notice text-danger">
           {apiErrorMessage(computers.runtime.error)}
         </p>
-      ) : null}
-      {managedStatus.isEnabled && (managedStatus.error || managed.error) ? (
-        <ComputerDirectoryError
-          error={managedStatus.error ?? managed.error}
-          pending={managedStatus.isFetching || managed.isFetching}
-          onRetry={() => void (managedStatus.error ? managedStatus.refetch() : managed.refetch())}
-        />
       ) : null}
       <div className="cmp-tools">
         <div className="cmp-search-area">
@@ -201,8 +189,7 @@ export function ComputersPage() {
             <ComputerInspector
               key={`${computers.scope}:${inspectedId}`}
               nodeId={inspectedId}
-              listedNode={inspectedId === managedId
-                ? managedNode : directoryNodes.find((node) => node.nodeId === inspectedId)}
+              listedNode={directoryNodes.find((node) => node.nodeId === inspectedId)}
               localId={localNode?.nodeId}
               localNode={localNode}
               localRuntime={computers.runtime}

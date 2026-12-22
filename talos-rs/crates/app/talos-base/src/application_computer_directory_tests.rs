@@ -698,34 +698,6 @@ async fn a_directory_snapshot_cannot_discard_a_later_created_computer_credential
 }
 
 #[tokio::test]
-async fn managed_worker_from_control_plane_directory_never_enters_personal_computer_cache() {
-    let fixture = Fixture::start().await;
-    let actor = actor();
-    {
-        let mut directory = fixture.directory.write().unwrap();
-        let mut talo = directory[0].clone();
-        talo.node_id = "talo-managed-node".into();
-        talo.display_name = "Talo".into();
-        talo.managed_worker_phase = Some(talos_types::ManagedWorkerPhase::Ready);
-        directory.push(talo);
-    }
-    fixture.refresh_directory(&actor).await.unwrap();
-    let page = fixture
-        .list_computers(&actor, Default::default())
-        .await
-        .unwrap();
-    assert!(page
-        .data
-        .iter()
-        .all(|node| node.node_id != "talo-managed-node"));
-    assert!(page
-        .data
-        .iter()
-        .all(|node| node.managed_worker_phase.is_none()));
-    fixture.finish().await;
-}
-
-#[tokio::test]
 async fn directory_refresh_retires_own_deleted_registration_without_ui_polling() {
     let fixture = Fixture::start().await;
     let actor = actor();

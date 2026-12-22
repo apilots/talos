@@ -20,6 +20,7 @@ async fn guard_against_legacy_database(conn: &mut sqlx::SqliteConnection) -> Tal
               AND name IN (
                   'agent_events',
                   'worker_event_projection',
+                  'managed_workers',
                   'pending_handoffs',
                   'users',
                   'user_tokens',

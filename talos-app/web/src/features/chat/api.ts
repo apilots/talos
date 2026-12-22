@@ -23,10 +23,6 @@ export function isActiveTurnRunningError(error: unknown) {
   return error instanceof TalosApiError && error.code === ACTIVE_TURN_RUNNING_CODE;
 }
 
-export function isModelNotConfigured(error: unknown) {
-  return error instanceof TalosApiError && error.apiError.localization?.type === "modelNotConfigured";
-}
-
 export function isSessionNotFound(error: unknown) {
   return error instanceof TalosApiError && (error.code === "resourceNotFound" || error.code === "sessionNotFound");
 }
@@ -110,7 +106,7 @@ interface InitialTurnOptions {
 
 type ComposerInputOptions = Omit<InitialTurnOptions, "project" | "gitPlacement">;
 
-export function createTaloConversationTurnRequest(
+function createConversationTurnRequest(
   sessionId: string,
   text: string,
   options: ComposerInputOptions = {},
@@ -136,7 +132,7 @@ export function createInitialTurnRequest(
   options: InitialTurnOptions = {},
 ): StartTurnRequest {
   return {
-    ...createTaloConversationTurnRequest(sessionId, text, options),
+    ...createConversationTurnRequest(sessionId, text, options),
     nodeId: options.nodeId ?? options.project?.nodeId,
     ...(options.gitPlacement ? { gitPlacement: options.gitPlacement } : {}),
     projectId: options.project && !isUnboundProject(options.project.id) ? options.project.id : null,
@@ -156,7 +152,7 @@ export async function createProject(input: string | CreateProjectInput, nodeId?:
 }
 
 export async function readFsDirectory(path?: string | null, nodeId?: string) {
-  return (await (await clientFor(nodeId)).fs.directory.read({ path: path ?? null, wakeIfSleeping: true })).directory;
+  return (await (await clientFor(nodeId)).fs.directory.read({ path: path ?? null })).directory;
 }
 
 export async function createFsDirectory(parent: string, name: string, nodeId?: string) {

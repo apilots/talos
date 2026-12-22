@@ -25,7 +25,7 @@ for (const locale of ["en", "zh-CN"] as const) {
     const onSelect = vi.fn();
     const { container } = await show(locale, {
       local: true, localRuntime, onSelect,
-      node: { ...topologyNodes[0], available: kind !== "ready", managedWorkerPhase: "sleeping" },
+      node: { ...topologyNodes[0], available: kind !== "ready" },
     });
     const button = screen.getByRole("button", { name: `Studio · ${labels.local} · ${labels.localRuntime[kind]}` });
     expect(button).toHaveAttribute("title", button.getAttribute("aria-label"));
@@ -56,10 +56,9 @@ it.each([true, false])("reports Worker availability when Desktop runtime events 
 });
 
 it.each([
-  { available: true, status: "enabled", managedWorkerPhase: null, label: "Online" },
-  { available: false, status: "enabled", managedWorkerPhase: null, label: "Offline" },
-  { available: false, status: "disabled", managedWorkerPhase: null, label: computerResources.en.remoteDisabled },
-  { available: false, status: "enabled", managedWorkerPhase: "sleeping", label: computerResources.en.talo.phase.sleeping },
+  { available: true, status: "enabled", label: "Online" },
+  { available: false, status: "enabled", label: "Offline" },
+  { available: false, status: "disabled", label: computerResources.en.remoteDisabled },
 ] as const)("keeps Server directory status authoritative for non-Desktop rows ($label)", async ({ label, ...state }) => {
   await show("en", { node: { ...topologyNodes[0], ...state }, localRuntime: { kind: "restarting", message: null } });
   expect(screen.getByRole("button", { name: `Studio · ${label}` })).toBeVisible();

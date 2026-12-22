@@ -1,4 +1,4 @@
-//! Authoritative node directory, publication and managed Worker lifecycle.
+//! Authoritative node directory and publication.
 //! Product services and transport adapters compose this library through narrow ports.
 
 pub use agent_protocol::NodeAdmissionGates;
@@ -10,7 +10,6 @@ mod types;
 pub use agent_protocol::{
     CreateNodeRequest, GetNodeRequest, ListNodesRequest, RotateCredentialRequest, UpdateNodeRequest,
 };
-pub use service::ManagedDispatch;
 pub use service::{AgentNodeRevocationHook, AgentNodeService};
 /// The existing transport owner atomically verifies Worker idleness and revokes remote admission.
 pub type AgentNodeDeletionHook = std::sync::Arc<
@@ -38,14 +37,5 @@ pub struct SessionLeaseBinding<'a> {
     pub user_id: &'a str,
 }
 
-/// Product-owned conversation fields needed to resolve a managed node.
-pub struct ManagedConversationBinding<'a> {
-    pub session_id: &'a str,
-    pub project_id: Option<&'a str>,
-    pub node_id: Option<&'a str>,
-}
-
 /// Observes verified directory access without importing a replication implementation.
 pub type NodeDirectoryObserver = std::sync::Arc<dyn Fn(&Actor) + Send + Sync>;
-
-pub use service::ensure_managed_worker_access;

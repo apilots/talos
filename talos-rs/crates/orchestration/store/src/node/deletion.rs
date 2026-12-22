@@ -47,14 +47,11 @@ pub(super) async fn delete_registration_in(
     node_id: &str,
     owner: &str,
     expected_lease_token_hash: Option<[u8; 32]>,
-    managed: Option<(&str, u32)>,
 ) -> TalosResult<()> {
     let affected = sqlx::query(&format!(
-        "UPDATE agent_nodes SET {REVOCATION}, deletion_instance_id=?, deletion_generation=?
+        "UPDATE agent_nodes SET {REVOCATION}, deletion_instance_id=NULL, deletion_generation=NULL
          WHERE node_id = ? AND owner_user_id = ? AND mode = 'remote' AND revoked=0 AND lease_token_hash IS ?",
     ))
-    .bind(managed.map(|(id, _)| id))
-    .bind(managed.map(|(_, generation)| generation))
     .bind(node_id)
     .bind(owner)
     .bind(expected_lease_token_hash.as_ref().map(|hash| hash.as_slice()))

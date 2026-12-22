@@ -423,7 +423,7 @@ async fn product_management_assembly_does_not_open_the_live_worker_namespace() {
 }
 
 #[tokio::test]
-async fn personal_product_assembly_has_no_registration_or_managed_worker_authority() {
+async fn personal_product_assembly_has_no_registration_authority() {
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "personal-no-control-plane");
     config.gateway.auth = false;

@@ -140,7 +140,7 @@ export function useSessionStreaming(
   const retryMutation = useMutation({
     onMutate: () => {
       const stream = useAppStore.getState().streams[sessionId];
-      return { activeMessageId: stream?.activeMessageId, retryWakeToken: stream?.retryWakeToken };
+      return { activeMessageId: stream?.activeMessageId };
     },
     mutationFn: async () => {
       const currentStream = useAppStore.getState().streams[sessionId];
@@ -170,7 +170,6 @@ export function useSessionStreaming(
         sessionId,
         clientMessageId,
         retryOfMessageId,
-        ...(currentStream.retryWakeToken !== undefined && { retryWakeToken: currentStream.retryWakeToken }),
         input: {
           content: [
             ...(input.text.trim() ? [{ type: "text" as const, text: input.text }] : []),
@@ -187,7 +186,6 @@ export function useSessionStreaming(
       const stream = state.streams[sessionId];
       if (source?.activeMessageId && stream?.pendingInput?.phase === "local" && !stream.activeMessageId) {
         state.setStreamMeta(sessionId, { activeMessageId: source.activeMessageId });
-        state.setStreamMeta(sessionId, { retryWakeToken: source.retryWakeToken });
       }
       useAppStore.getState().setPendingInput(sessionId, undefined);
       useAppStore.getState().setStreamError(
@@ -198,7 +196,6 @@ export function useSessionStreaming(
         isStreaming: false,
         connectionState: "idle",
       });
-      // Refreshing Session details after a rejected Retry would wake its sleeping Worker.
       setSessionStatus(sessionId, "error");
     },
   });

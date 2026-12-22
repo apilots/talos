@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { AppProtocol, TalosApiError } from "@talos/sdk-browser";
 import type { TalosWebClient } from "./client";
-import { managedWorkerKey, sessionComputer, type SessionDetail } from "./product-queries";
+import { sessionComputer, type SessionDetail } from "./product-queries";
 import { sessionRouteComputer } from "./session-route";
 import { productComputerRecord } from "./computer-target";
 
@@ -48,14 +48,18 @@ export function withManagementTimeout<T>(
 
 /** Product ownership follows the selected Computer, independently of replication. */
 export function desktopProductOwner(
-  local: TalosWebClient, cloud: TalosWebClient, queries: QueryClient, scope: string, _canUseTalo: boolean, signedIn = _canUseTalo,
-  _controlPlaneEndpoint?: string, localComputer: () => Promise<string | null> = () => Promise.resolve("embedded"), selectedComputer?: string,
+  local: TalosWebClient,
+  cloud: TalosWebClient,
+  queries: QueryClient,
+  scope: string,
+  signedIn: boolean,
+  localComputer: () => Promise<string | null> = () => Promise.resolve("embedded"),
+  selectedComputer?: string,
 ) {
   const forNode = async (nodeId?: string | null): Promise<TalosWebClient> => {
     const computer = nodeId ?? selectedComputer;
     if (!computer || computer === "embedded") return local;
-    const managed = queries.getQueryData<AppProtocol.ManagedWorkerResponse>(managedWorkerKey(scope))?.instance;
-    if (computer !== managed?.nodeId && computer === await localComputer()) return local;
+    if (computer === await localComputer()) return local;
     if (!signedIn) throw new TalosApiError({ code: AppProtocol.ErrorCode.Unauthenticated, message: "Sign in to access another Computer.", localization: null });
     return cloud.forComputer?.(computer) ?? cloud;
   };

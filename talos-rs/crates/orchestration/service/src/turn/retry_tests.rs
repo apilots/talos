@@ -24,7 +24,6 @@ async fn retry_accepts_the_exact_initial_message_of_a_failed_canonical_turn() {
 
     let actor = crate::Actor::regular(test_session().user_id);
     let request = TurnRetryParams {
-        retry_wake_token: None,
         input: test_user_input("retry"),
         client_message_id: "client_message_retry".into(),
         retry_of_message_id: "message-failed".into(),
@@ -77,7 +76,6 @@ async fn retry_rejects_a_completed_canonical_turn() {
                 &crate::Actor::regular(test_session().user_id),
                 test_session(),
                 TurnRetryParams {
-                    retry_wake_token: None,
                     input: test_user_input("retry"),
                     client_message_id: "message-retry".to_string(),
                     retry_of_message_id: source.to_string(),
@@ -111,7 +109,6 @@ async fn retry_uses_worker_terminal_while_product_still_shows_running() {
     )
     .await;
     let retry = || TurnRetryParams {
-        retry_wake_token: None,
         input: test_user_input("retry"),
         client_message_id: "retry-command".into(),
         retry_of_message_id: "initial".into(),

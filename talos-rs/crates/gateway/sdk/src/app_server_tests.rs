@@ -560,7 +560,6 @@ async fn message_queue_change_closes_a_lagged_sdk_subscription() {
 
 fn timeline_event(event_id: &str, event_seq: i64) -> TimelineEvent {
     TimelineEvent {
-        retry_wake_token: None,
         event_id: event_id.to_string(),
         event_seq,
         persisted_at: event_seq,

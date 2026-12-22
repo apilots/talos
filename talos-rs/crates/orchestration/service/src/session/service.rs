@@ -36,7 +36,6 @@ pub(crate) struct SessionService {
     project_store: Arc<dyn ProjectStore>,
     pub(crate) coordinator: Arc<dyn talos_coordinator::AgentCoordinator>,
     ownership: Arc<RwLock<execution_boundary::SessionExecutionOwnership>>,
-    embedded_admin_auth: Option<Arc<dyn talos_auth::AuthService>>,
     pub(crate) managed_nodes: Option<crate::ProductNodeAccess>,
 }
 
@@ -92,21 +91,12 @@ impl SessionService {
             project_store,
             coordinator,
             ownership: Default::default(),
-            embedded_admin_auth: None,
             managed_nodes: None,
         }
     }
 
     pub(crate) fn with_managed_nodes(mut self, nodes: crate::ProductNodeAccess) -> Self {
         self.managed_nodes = Some(nodes);
-        self
-    }
-
-    pub(crate) fn with_embedded_admin_auth(
-        mut self,
-        auth: Arc<dyn talos_auth::AuthService>,
-    ) -> Self {
-        self.embedded_admin_auth = Some(auth);
         self
     }
 
@@ -520,9 +510,6 @@ impl SessionService {
         params: CreateSessionParams,
         tree_identity: SessionTreeIdentity,
     ) -> TalosResult<SessionRecord> {
-        let session_kind = self
-            .authorize_worker(&params.execution_node_id, &params.user_id)
-            .await?;
         let worker = self
             .coordinator
             .worker_environment(&params.execution_node_id, &params.user_id)
@@ -567,7 +554,7 @@ impl SessionService {
         let now = chrono::Utc::now().timestamp_millis();
         let source = params.source;
         let record = SessionRecord {
-            session_kind,
+            session_kind: talos_types::SessionKind::Standard,
             id: session_id,
             agent_id: params.target_agent,
             execution_node_id: params.execution_node_id,

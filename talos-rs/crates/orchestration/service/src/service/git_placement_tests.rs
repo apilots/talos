@@ -92,8 +92,7 @@ async fn git_context_is_scoped_to_the_project_owner_and_uses_the_session_checkou
         .access
         .load_session(&actor, session_id)
         .await
-        .unwrap()
-        .1;
+        .unwrap();
     place(
         &service,
         &session,
@@ -148,7 +147,7 @@ async fn worktree_management_recovers_a_move_and_preserves_the_claim_on_failure(
             )
             .await
             .unwrap();
-        let record = service.access.load_session(&actor, id).await.unwrap().1;
+        let record = service.access.load_session(&actor, id).await.unwrap();
         place(
             &service,
             &record,
@@ -214,12 +213,7 @@ async fn worktree_management_recovers_a_move_and_preserves_the_claim_on_failure(
         .unwrap();
     assert!(!repaired.unavailable);
     assert_eq!(repaired.checkout, Some(moved.clone()));
-    let record = service
-        .access
-        .load_session(&actor, "first")
-        .await
-        .unwrap()
-        .1;
+    let record = service.access.load_session(&actor, "first").await.unwrap();
     assert_eq!(
         service
             .sessions
@@ -267,7 +261,7 @@ async fn admission_keeps_a_removed_checkout_pinned_without_blocking_chat() {
         )
         .await
         .unwrap();
-    let record = service.access.load_session(&actor, id).await.unwrap().1;
+    let record = service.access.load_session(&actor, id).await.unwrap();
     place(
         &service,
         &record,
@@ -277,7 +271,7 @@ async fn admission_keeps_a_removed_checkout_pinned_without_blocking_chat() {
     )
     .await;
     git(&repo, &["worktree", "remove", checkout.to_str().unwrap()]);
-    let reopened = service.access.load_session(&actor, id).await.unwrap().1;
+    let reopened = service.access.load_session(&actor, id).await.unwrap();
     assert!(service
         .sessions
         .resolve_working_directory(&reopened)
@@ -339,8 +333,7 @@ async fn requested_branch_placement_updates_the_session_checkout_on_send() {
         .access
         .load_session(&actor, "typed-branch-placement")
         .await
-        .unwrap()
-        .1;
+        .unwrap();
     assert!(service
         .sessions
         .worker_worktree_snapshot(&record)
@@ -678,8 +671,7 @@ async fn typed_request_rebinds_an_idle_session_to_a_named_checkout_from_selected
         .access
         .load_session(&actor, session_id)
         .await
-        .unwrap()
-        .1;
+        .unwrap();
     place(
         &service,
         &old_session,
@@ -701,8 +693,7 @@ async fn typed_request_rebinds_an_idle_session_to_a_named_checkout_from_selected
         .access
         .load_session(&actor, session_id)
         .await
-        .unwrap()
-        .1;
+        .unwrap();
     let binding = service
         .sessions
         .worker_worktree_binding(&record)

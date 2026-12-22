@@ -193,7 +193,7 @@ impl TalosService {
         let local = self.agent_target(actor, &request.agent_ref).await?;
         self.ensure_agent_definition_management(actor, &local.node_id)
             .await?;
-        let (_admission, _inventory, environment) =
+        let (_inventory, environment) =
             self.active_agent_environment(actor, &local.node_id).await?;
         Self::validate_agent_avatar(environment.as_ref(), actor, &request.avatar).await?;
         let catalog = self.agent_metadata_store()?;
@@ -257,7 +257,7 @@ impl TalosService {
         let local = self.agent_target(actor, &request.agent_ref).await?;
         self.ensure_agent_definition_management(actor, &local.node_id)
             .await?;
-        let (_admission, _inventory, environment) =
+        let (_inventory, environment) =
             self.active_agent_environment(actor, &local.node_id).await?;
         Self::validate_agent_avatar(environment.as_ref(), actor, &request.avatar).await?;
         let catalog = self.agent_metadata_store()?;
@@ -383,7 +383,7 @@ impl TalosService {
         self.ensure_agent_definition_management(actor, &local.node_id)
             .await?;
         let catalog = self.agent_metadata_store()?;
-        let (_admission, _inventory, environment) =
+        let (_inventory, environment) =
             self.active_agent_environment(actor, &local.node_id).await?;
         environment
             .delete_agent_definition(

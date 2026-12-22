@@ -12,18 +12,6 @@ macro_rules! impl_app_server_gateway_client {
                     .await
             }
 
-            async fn read_managed_worker(&mut self) -> TalosResult<talos_types::ManagedWorkerResponse> {
-                self.request_typed("computer/readManagedWorker", Option::<()>::None)
-                    .await
-            }
-
-            async fn create_managed_worker(
-                &mut self,
-            ) -> TalosResult<talos_types::ManagedWorkerResponse> {
-                self.request_typed("computer/createManagedWorker", Option::<()>::None)
-                    .await
-            }
-
             async fn clear_auth_session(
                 &mut self,
                 request: AuthSessionClearRequest,

@@ -141,10 +141,6 @@ impl super::TalosService {
         if let Some(host) = host {
             let mut data = Vec::new();
             for info in page.data {
-                if info.managed_worker_phase.is_some() {
-                    data.push(info);
-                    continue;
-                }
                 match host.computer_info(actor, info).await {
                     Ok(info) => data.push(info),
                     Err(error) if error.is_code(talos_error::ErrorCode::ResourceExpired) => {
@@ -231,9 +227,6 @@ impl super::TalosService {
                 },
             )
             .await?;
-        if info.managed_worker_phase.is_some() {
-            return Ok((node_id, info));
-        }
         let host = self
             .management_host
             .read()
@@ -263,20 +256,6 @@ impl super::TalosService {
         actor: &Actor,
         computer_id: &str,
     ) -> TalosResult<String> {
-        if self.nodes.managed_worker_enabled()
-            && computer_id != "embedded"
-            && self.nodes.is_managed_worker_node(computer_id).await?
-        {
-            self.nodes
-                .read_computer(
-                    actor,
-                    talos_types::GetNodeRequest {
-                        node_id: computer_id.into(),
-                    },
-                )
-                .await?;
-            return Ok(computer_id.into());
-        }
         let host = self
             .management_host
             .read()

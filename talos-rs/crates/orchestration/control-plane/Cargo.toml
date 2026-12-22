@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
-description = "Authoritative Talos node and managed Worker control plane"
+description = "Authoritative Talos node control plane"
 
 [dependencies]
 agent-protocol.workspace = true
@@ -22,7 +22,6 @@ talos-error.workspace = true
 talos-logging.workspace = true
 talos-store = { workspace = true, default-features = false }
 talos-types.workspace = true
-talos-worker-runtime.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 uuid = { workspace = true, features = ["v4"] }

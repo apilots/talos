@@ -52,7 +52,6 @@ impl ProfileUsageRetention {
                 .nodes
                 .list(ListNodesParams {
                     exclude_node_id: None,
-                    include_managed_workers: true,
                     scope: NodeListScope::All,
                     query: None,
                     cursor,

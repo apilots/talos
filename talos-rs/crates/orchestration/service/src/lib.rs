@@ -67,13 +67,6 @@ pub use turn_orchestrator::create_agent_harness;
 #[cfg(any(test, feature = "test-support"))]
 pub use turn_orchestrator::test_support as turn_test_support;
 
-#[cfg(feature = "control-plane")]
-mod worker_runtime_settings;
-#[cfg(feature = "control-plane")]
-pub use worker_runtime_settings::{
-    connect_docker_worker_runtime, connect_kubernetes_worker_runtime,
-};
-
 #[cfg(feature = "product")]
 pub use service::ManagementHost;
 
@@ -85,6 +78,3 @@ mod test_worker;
 
 mod worker_trust;
 pub use worker_trust::read_worker_trusted_ca;
-#[cfg(all(feature = "product", not(feature = "control-plane")))]
-#[path = "worker_runtime_unavailable.rs"]
-mod worker_runtime_unavailable;

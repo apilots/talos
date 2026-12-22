@@ -213,7 +213,7 @@ impl TurnService {
                     .await?;
                 continue;
             }
-            let completion_notice = self.finish_turn(&session, &fact).await?;
+            let completion_notice = Self::finish_turn(&fact);
             if let Some(error) = completion_notice {
                 let created = self
                     .execution
@@ -250,30 +250,14 @@ impl TurnService {
         Ok(())
     }
 
-    async fn finish_turn(
-        &self,
-        session: &SessionRecord,
-        fact: &crate::timeline::delivery::PendingEffect,
-    ) -> TalosResult<Option<TalosError>> {
-        if let Some(nodes) = &self.nodes {
-            if let Err(error) = nodes
-                .record_managed_activity(&session.execution_node_id)
-                .await
-            {
-                self.execution
-                    .report_settlement_warning(fact, error)
-                    .await?;
-            }
-        }
-        let Some(mode) = fact.registration_warning else {
-            return Ok(None);
-        };
-        Ok(Some(TalosError::new(
+    fn finish_turn(fact: &crate::timeline::delivery::PendingEffect) -> Option<TalosError> {
+        let mode = fact.registration_warning?;
+        Some(TalosError::new(
             talos_error::ErrorCode::ToolExecutionFailed,
             match mode {
                 talos_types::AutomationMode::Goal => "No Goal was created in this Turn.",
                 talos_types::AutomationMode::Loop => "No Loop was created in this Turn.",
             },
-        )))
+        ))
     }
 }

@@ -68,24 +68,10 @@ fn kebab_path(wire: &str) -> String {
 
 fn default_param_expr(wire: &str) -> Option<&'static str> {
     match wire {
-        "agent/list"
-        | "auth/logout"
-        | "auth/session/read"
-        | "auth/session/clear"
-        | "computer/list"
-        | "computer/readManagedWorker"
-        | "computer/createManagedWorker"
-        | "config/reload"
-        | "file/list"
-        | "mcp/server/list"
-        | "memory/file/list"
-        | "model/list"
-        | "plugin/source/list"
-        | "profile/read"
-        | "project/list"
-        | "skills/refresh"
-        | "user/current"
-        | "workspace/doc/list"
+        "agent/list" | "auth/logout" | "auth/session/read" | "auth/session/clear"
+        | "computer/list" | "config/reload" | "file/list" | "mcp/server/list"
+        | "memory/file/list" | "model/list" | "plugin/source/list" | "profile/read"
+        | "project/list" | "skills/refresh" | "user/current" | "workspace/doc/list"
         | "workspace/info" => Some("{}"),
         "skills/list" => Some("{ include_disabled: false }"),
         "fs/directory/read" => Some("{ path: null }"),
@@ -119,18 +105,6 @@ fn http_route_spec(
     {
         return Some(("POST", kebab_path(wire), "json", scope));
     }
-    if let Some(op) = wire
-        .strip_prefix("computer/")
-        .and_then(|s| s.strip_suffix("ManagedWorker"))
-        .filter(|op| matches!(*op, "start" | "stop" | "reset" | "delete"))
-    {
-        return Some((
-            "POST",
-            format!("/v1/computers/managed-worker/{{instanceId}}/{op}"),
-            "jsonRest",
-            scope,
-        ));
-    }
     let (verb, path, mode) = match wire {
         "agentProvider/list" => ("GET", "/v1/computers/{nodeId}/agent-providers", "none"),
         "agent/list" => ("GET", "/v1/agents", "query"),
@@ -145,8 +119,6 @@ fn http_route_spec(
         "computer/delete" => ("DELETE", "/v1/computers/{nodeId}", "none"),
         "computer/setStatus" => ("PUT", "/v1/computers/{nodeId}/status", "json"),
         "computer/rotateCredential" => ("POST", "/v1/computers/{nodeId}/credential", "json"),
-        "computer/readManagedWorker" => ("GET", "/v1/computers/managed-worker", "none"),
-        "computer/createManagedWorker" => ("POST", "/v1/computers/managed-worker", "emptyObj"),
         "profile/read" => ("GET", "/v1/profile", "query"),
         "trajectory/capabilities" => ("GET", "/v1/trajectory/capabilities", "none"),
         "trajectory/readTurn" => ("POST", "/v1/trajectory/turn/read", "json"),

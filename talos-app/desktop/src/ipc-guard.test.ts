@@ -17,10 +17,6 @@ describe("desktop IPC guard", () => {
     expect(() => assertDesktopRendererInvoke("computer/create", { displayName: "Laptop", credentialExpiresAt: 2000000000 })).toThrow();
     expect(() => assertDesktopRendererInvoke("computer/rotateCredential", { nodeId: "node-1", expiresAt: 2000000000 })).toThrow();
   });
-  it("keeps the managed Worker lifecycle on the Server SDK", () => {
-    expect(isDesktopRendererMethod("computer/readManagedWorker")).toBe(false);
-    expect(isDesktopRendererMethod("computer/createManagedWorker")).toBe(false);
-  });
   it("only accepts saved project or Session identities for Git checkout inspection", () => {
     expect(() => assertDesktopRendererInvoke("git/checkout/read", {
       source: { kind: "project", projectId: "project-1" },

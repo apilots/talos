@@ -122,7 +122,6 @@ fn central_route(path: &str) -> bool {
         || path == "/v1/agents"
         || path.starts_with("/v1/agents/")
         || path.starts_with("/v1/computers")
-        || path.starts_with("/v1/worker-runtime")
         || path.starts_with("/v1/desktop/")
         || !path.starts_with("/v1/")
 }

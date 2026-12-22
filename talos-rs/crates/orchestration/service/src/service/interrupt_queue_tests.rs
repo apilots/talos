@@ -53,8 +53,7 @@ async fn interrupt_requires_the_current_turn_and_pauses_until_explicit_queue_sta
         .access
         .load_session(&actor, "session-interrupt-queue")
         .await
-        .expect("session should be readable")
-        .1;
+        .expect("session should be readable");
     let reply = service
         .turns
         .queue_command(

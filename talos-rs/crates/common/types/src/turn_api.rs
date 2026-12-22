@@ -91,10 +91,6 @@ pub struct RetryTurnRequest {
     pub input: AgentUserInput,
     pub client_message_id: String,
     pub retry_of_message_id: String,
-    /// Echo the timeline token when retrying on a sleeping Worker.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub retry_wake_token: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]

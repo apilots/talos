@@ -27,7 +27,7 @@ impl TalosService {
             ),
             Request::Unbind { session_id } => (session_id, WorktreeCommand::Unbind),
         };
-        let (_activity, session) = self.access.load_session(actor, &session_id).await?;
+        let session = self.access.load_session(actor, &session_id).await?;
         if session.session_kind != SessionKind::Standard {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
@@ -54,7 +54,7 @@ impl TalosService {
                 (project.execution_node_id, project.directory)
             }
             GitCheckoutSource::Session { session_id } => {
-                let (_activity, session) = self.access.load_session(actor, &session_id).await?;
+                let session = self.access.load_session(actor, &session_id).await?;
                 if session.session_kind != SessionKind::Standard {
                     return Ok(GitCheckoutResponse { checkout: None });
                 }

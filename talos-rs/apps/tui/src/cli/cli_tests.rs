@@ -230,7 +230,6 @@ fn render(payload: AgentEventPayload) -> Result<bool, Box<dyn std::error::Error>
 
 fn timeline_event(payload: AgentEventPayload) -> TimelineEvent {
     TimelineEvent {
-        retry_wake_token: None,
         event_id: "event-1".to_string(),
         event_seq: 1,
         persisted_at: 1,

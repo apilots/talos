@@ -110,10 +110,10 @@ pub(super) async fn start_maintenance(
     loop_scan_enabled: bool,
 ) -> TalosResult<Automation> {
     let timezone = talos_config::parse_timezone(&config.timezone)?;
-    let loop_service = loop_scan_enabled.then(|| Arc::downgrade(&service));
+    let _ = loop_scan_enabled;
     let profile_config = &config.automation.profile_usage_retention;
     let retention = ProfileUsageRetention::new(nodes, service, profile_config.clone());
-    let mut jobs = vec![
+    let jobs = vec![
         AutomationJob::cron_on_start(
             "profile-usage-retention",
             profile_config.cron.clone(),
@@ -141,24 +141,6 @@ pub(super) async fn start_maintenance(
             run_once: true,
         }),
     ];
-    if let Some(service) = loop_service {
-        jobs.push(AutomationJob::cron(
-            "managed-automation-wake",
-            "*/1 * * * * *",
-            timezone,
-            move || {
-                let service = service.clone();
-                async move {
-                    if let Some(service) = service.upgrade() {
-                        service
-                            .wake_managed_automation(chrono::Utc::now().timestamp())
-                            .await?;
-                    }
-                    Ok(())
-                }
-            },
-        ));
-    }
     Automation::start(jobs).await
 }
 

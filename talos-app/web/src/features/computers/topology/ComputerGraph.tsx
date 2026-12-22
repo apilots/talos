@@ -164,7 +164,7 @@ function TopologyCanvas({
             status: `${t(status.label)}${status.remoteDisabled ? ` · ${t("remoteDisabled")}` : ""}`, ready: status.ready,
           },
         });
-        const routeKnown = directoryAvailable || node.managedWorkerPhase != null;
+        const routeKnown = directoryAvailable;
         const linked = routeKnown && status.ready;
         const marker = { type: MarkerType.ArrowClosed, color: linked ? "var(--cmp-edge)" : "var(--cmp-edge-muted)" };
         edges.push({

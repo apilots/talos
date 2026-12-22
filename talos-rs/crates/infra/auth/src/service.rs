@@ -24,11 +24,6 @@ pub trait AuthService: Send + Sync {
         false
     }
 
-    /// Whether an autonomous Talo dispatch has a currently verified Cloud account.
-    fn has_verified_managed_worker_access(&self, _user_id: &str) -> bool {
-        false
-    }
-
     fn invalidate_access_token(&self, _token: &str) {}
 
     /// Explicit account admission; reuses an existing context or verifies remotely.

@@ -22,7 +22,7 @@ import { createTrajectoryClient } from "./trajectory";
 import { createFilePreviewClient } from "./file-preview";
 import { decodeFileContent } from "./file-content";
 import type { DesktopStreamAdapter, FileUploadOptions, HttpAdapter, HttpMethod, HttpRequestOptions, StreamAdapter } from "./adapters";
-import { decodeManagedWorkerResponse, parseTalosJson, parseTimelineEvent } from "./adapters";
+import { parseTalosJson, parseTimelineEvent } from "./adapters";
 import type { FileDownloadResponse, FileUploadData } from "./types";
 
 interface RequestControlOptions {
@@ -158,7 +158,7 @@ export class TalosClient {
     if (mode === "query" || mode === "queryRest") {
       return client.httpRequest(verb, client.urlWithQuery(path, scoped(mode === "queryRest" ? stripPath() : payload)), signal);
     }
-    const body = scoped(mode === "emptyObj" ? {} : mode === "jsonRest" ? stripPath() : payload);
+    const body = scoped(mode === "jsonRest" ? stripPath() : payload);
     return client.jsonRequest(verb, path, body, signal);
   };
 
@@ -182,15 +182,6 @@ export class TalosClient {
     logout: async (): Promise<void> => {
       await this.httpCall("auth/logout", {});
     },
-  };
-
-  /** Server-owned administration. The selected Computer does not scope these calls. */
-  workerRuntime = {
-    read: (): Promise<AppProtocol.WorkerRuntimeSettingsResponse> => this.getJson("/v1/worker-runtime"),
-    validate: (candidate: AppProtocol.WorkerRuntimeCandidate): Promise<null> =>
-      this.jsonRequest("POST", "/v1/worker-runtime/validate", candidate),
-    update: (candidate: AppProtocol.WorkerRuntimeCandidate): Promise<AppProtocol.WorkerRuntimeSettingsResponse> =>
-      this.jsonRequest("PUT", "/v1/worker-runtime", candidate),
   };
 
   user = {
@@ -344,18 +335,6 @@ export class TalosClient {
       this.httpCall("computer/list", request, signal),
     read: (request: GatewayRpcMethodMap["computer/read"]["params"], signal?: AbortSignal) =>
       this.httpCall("computer/read", request, signal),
-    readManagedWorker: (signal?: AbortSignal) =>
-      this.httpCall("computer/readManagedWorker", {}, signal).then(decodeManagedWorkerResponse),
-    createManagedWorker: () =>
-      this.computerRpc.createManagedWorker({}).then(decodeManagedWorkerResponse),
-    startManagedWorker: (request: AppProtocol.ManagedWorkerActionRequest) =>
-      this.computerRpc.startManagedWorker(request).then(decodeManagedWorkerResponse),
-    stopManagedWorker: (request: AppProtocol.ManagedWorkerActionRequest) =>
-      this.computerRpc.stopManagedWorker(request).then(decodeManagedWorkerResponse),
-    resetManagedWorker: (request: AppProtocol.ManagedWorkerActionRequest) =>
-      this.computerRpc.resetManagedWorker(request).then(decodeManagedWorkerResponse),
-    deleteManagedWorker: (request: AppProtocol.DeleteManagedWorkerRequest) =>
-      this.computerRpc.deleteManagedWorker(request).then(decodeManagedWorkerResponse),
   };
 
   private readonly projectRpc = createProjectRpc(this.httpCall);

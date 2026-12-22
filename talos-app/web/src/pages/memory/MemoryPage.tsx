@@ -3,11 +3,12 @@ import { useTranslation } from "react-i18next";
 import { Save, Search } from "lucide-react";
 
 import { useConnectionSettings } from "@/features/connection";
-import { formatMemoryDate, useMemoryPage } from "@/features/memory";
 import {
+  formatMemoryDate,
   MemoryErrorAlert,
   MemoryFileListPanel,
-} from "@/features/memory/components/MemoryFileListPanel";
+  useMemoryPage,
+} from "@/features/memory";
 import { MarkdownRenderer } from "@/widgets/message-list/MarkdownRenderer";
 import { Button } from "@/shared/ui/Button";
 import { Input, Textarea } from "@/shared/ui/Input";

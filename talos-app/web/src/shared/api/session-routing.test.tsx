@@ -9,7 +9,7 @@ import { getSession, listModels, listProjects, listSessions, retryTimelineTurn, 
 import { useAppStore } from "@/shared/store/app-store";
 import { connectionScope } from "@/shared/store/connection-scope";
 import { getTalosClient } from "./client";
-import { managedWorkerKey, productQueries, sessionDetailKey } from "./product-queries";
+import { productQueries, sessionDetailKey } from "./product-queries";
 import { sessionPath, sessionRouteComputer } from "./session-route";
 
 function requestUrl(url: Parameters<typeof fetch>[0] | undefined): string {
@@ -33,7 +33,7 @@ function account(desktop: boolean) {
   const http = vi.fn<typeof fetch>().mockImplementation((_url, init) => {
     const computer = new Headers(init?.headers).get("x-talos-computer");
     return Promise.resolve(Response.json({ status: "success", data: {
-      session: { id: "session", nodeId: computer === "talo" ? "talo" : "embedded", title: `Session on ${computer}` },
+      session: { id: "session", nodeId: "embedded", title: `Session on ${computer}` },
     } }));
   });
   vi.stubGlobal("fetch", http);
@@ -105,26 +105,24 @@ it.each([false, true])("opens and refreshes an explicit deep link before metadat
   expect(http.mock.calls.map(([, init]) => new Headers(init?.headers).get("x-talos-computer"))).toEqual(["computer-a", "computer-a"]);
 });
 
-it.each([false, true])("opens a sleeping Talo once without reopening it on reconnect (Desktop=%s)", async desktop => {
+it.each([false, true])("opens a remote session once without reopening it on reconnect (Desktop=%s)", async desktop => {
   const { scope, http } = account(desktop);
-  productQueries.setQueryData(managedWorkerKey(scope), {
-    instance: { nodeId: "talo", conversationSessionId: "managed", phase: "sleeping" },
+  window.history.replaceState(null, "", sessionPath("remote-session", "computer-a"));
+  productQueries.setQueryData(sessionDetailKey(scope, "remote-session", "computer-a", true), {
+    session: { id: "remote-session", nodeId: "computer-a" },
   });
-  productQueries.setQueryData(sessionDetailKey(scope, "managed", undefined, true), {
-    session: { id: "managed", nodeId: "talo" },
-  });
-  const { result } = renderHook(() => useSessionQuery("managed", true, { includeAgentIdentity: true }), {
+  const { result } = renderHook(() => useSessionQuery("remote-session", true, { includeAgentIdentity: true }), {
     wrapper: ({ children }) => <QueryClientProvider client={productQueries}>{children}</QueryClientProvider>,
   });
   await waitFor(() => expect(result.current.isFetchedAfterMount).toBe(true));
-  expect(result.current.data?.title).toBe("Session on talo");
+  expect(result.current.data?.title).toBe("Session on computer-a");
   act(() => productQueries.getQueryCache().onOnline());
   expect(productQueries.isFetching()).toBe(0);
   expect(http).toHaveBeenCalledOnce();
-  expect(requestUrl(http.mock.calls[0][0])).toContain("/v1/sessions/managed");
-  expect(new Headers(http.mock.calls[0][1]?.headers).get("x-talos-computer")).toBe("talo");
+  expect(requestUrl(http.mock.calls[0][0])).toContain("/v1/sessions/remote-session");
+  expect(new Headers(http.mock.calls[0][1]?.headers).get("x-talos-computer")).toBe("computer-a");
   expect(requestUrl(http.mock.calls[0][0])).not.toContain("passive");
-  await act(async () => { await productQueries.invalidateQueries({ queryKey: sessionDetailKey(scope, "managed", undefined, true) }); });
+  await act(async () => { await productQueries.invalidateQueries({ queryKey: sessionDetailKey(scope, "remote-session", "computer-a", true) }); });
   expect(http).toHaveBeenCalledTimes(2);
   expect(requestUrl(http.mock.calls[1][0])).toContain("passive=true");
   await act(async () => { await result.current.refetch(); });
@@ -132,31 +130,21 @@ it.each([false, true])("opens a sleeping Talo once without reopening it on recon
   expect(requestUrl(http.mock.calls[2][0])).not.toContain("passive");
 });
 
-it.each([false, true])("retries on the managed Computer without loading Session details (Desktop=%s)", async desktop => {
-  const { scope, http, invoke } = account(desktop);
-  productQueries.setQueryData(managedWorkerKey(scope), {
-    instance: { nodeId: "talo", conversationSessionId: "managed", phase: "sleeping" },
-  });
+it.each([false, true])("retries on the routed Computer without loading Session details (Desktop=%s)", async desktop => {
+  const { http, invoke } = account(desktop);
+  window.history.replaceState(null, "", sessionPath("remote-session", "computer-a"));
   http.mockResolvedValueOnce(Response.json({ status: "success", data: { turnId: "retry", messageId: "accepted" } }));
   const request = {
-    sessionId: "managed", retryOfMessageId: "failed", clientMessageId: "client", retryWakeToken: "opaque-token",
+    sessionId: "remote-session", retryOfMessageId: "failed", clientMessageId: "client",
     input: { content: [{ type: "text" as const, text: "Try again" }] },
   };
   await expect(retryTimelineTurn(request)).resolves.toBe("accepted");
-  expect(invoke).not.toHaveBeenCalled();
+  expect(invoke.mock.calls.map(([method]) => String(method))).not.toContain("session/get");
   expect(http).toHaveBeenCalledOnce();
   const [url, init] = http.mock.calls[0];
   expect(requestUrl(url)).toContain("/v1/turns/retry");
-  expect(new Headers(init?.headers).get("x-talos-computer")).toBe("talo");
+  expect(new Headers(init?.headers).get("x-talos-computer")).toBe("computer-a");
   expect(init?.body).toBe(JSON.stringify(request));
-});
-
-it.each([false, true])("uses known Talo ownership while a personal Computer is selected (Desktop=%s)", async desktop => {
-  const { scope, http } = account(desktop);
-  productQueries.setQueryData(managedWorkerKey(scope), { instance: { nodeId: "talo", conversationSessionId: "managed" } });
-  await getSession("managed");
-  await updateSessionPermissionMode("managed", "approveForMe");
-  expect(http.mock.calls.map(([, init]) => new Headers(init?.headers).get("x-talos-computer"))).toEqual(["talo", "talo"]);
 });
 
 it("uses an explicit URL over cached or caller targets without probing another owner", async () => {

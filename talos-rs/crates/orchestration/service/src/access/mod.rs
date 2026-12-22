@@ -3,9 +3,9 @@ mod service;
 mod types;
 
 #[cfg(feature = "product")]
-pub(crate) use service::ResourceAccessService;
+pub(crate) use service::CreateSessionRequest;
 #[cfg(feature = "product")]
-pub(crate) use service::{embedded_access_denied, CreateSessionRequest};
+pub(crate) use service::ResourceAccessService;
 pub use types::Actor;
 
 #[cfg(feature = "product")]

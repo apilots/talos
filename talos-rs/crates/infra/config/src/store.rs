@@ -18,7 +18,6 @@ pub use memory::InMemoryLlmConfigStore;
 mod custom_provider;
 mod host;
 mod native_jobs;
-mod worker_runtime;
 
 const ANTHROPIC_API_KEY_ENV: &str = "TALOS_LLM_ANTHROPIC_API_KEY";
 const OPENAI_API_KEY_ENV: &str = "TALOS_LLM_OPENAI_API_KEY";

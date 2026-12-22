@@ -19,7 +19,6 @@ pub(crate) struct ResourceAccessService {
     coordinator: Arc<dyn AgentCoordinator>,
     sessions: Arc<SessionService>,
     projects: Arc<ProjectService>,
-    restrict_embedded: bool,
     nodes: Option<crate::ProductNodeAccess>,
     node_type: talos_types::NodeType,
 }
@@ -85,14 +84,12 @@ impl ResourceAccessService {
         coordinator: Arc<dyn AgentCoordinator>,
         sessions: Arc<SessionService>,
         projects: Arc<ProjectService>,
-        restrict_embedded: bool,
         nodes: Option<crate::ProductNodeAccess>,
     ) -> Self {
         Self {
             coordinator,
             sessions,
             projects,
-            restrict_embedded,
             nodes,
             node_type: talos_types::NodeType::Managed,
         }
@@ -135,21 +132,7 @@ impl ResourceAccessService {
         actor: &Actor,
         node_id: &str,
     ) -> TalosResult<()> {
-        if self.restrict_embedded
-            && node_id == "embedded"
-            && (actor.auth_disabled || actor.role != talos_auth::UserRole::Admin)
-        {
-            return Err(embedded_access_denied());
-        }
-        self.ensure_managed_node_access(actor, node_id).await
-    }
-
-    async fn ensure_managed_node_access(&self, actor: &Actor, node_id: &str) -> TalosResult<()> {
-        self.ensure_product_node_access(actor, node_id).await?;
-        if let Some(nodes) = &self.nodes {
-            nodes.ensure_managed_node_access(actor, node_id).await?;
-        }
-        Ok(())
+        self.ensure_product_node_access(actor, node_id).await
     }
 
     pub(crate) async fn create_session(
@@ -187,15 +170,10 @@ impl ResourceAccessService {
                     .await?
             }
         };
-        // A sleeping managed Computer cannot participate in placement. Project
-        // authorization and binding compatibility must complete before waking it.
-        let _activity = if let Some(nodes) = &self.nodes {
+        if self.nodes.is_some() {
             let node = preferred.unwrap_or("embedded");
             self.ensure_worker_access(actor, node).await?;
-            nodes.acquire_managed_worker(actor, node).await?
-        } else {
-            None
-        };
+        }
         let execution_node_id = self
             .coordinator
             .select_execution_node(&target_agent, &actor.user_id, preferred)
@@ -311,38 +289,13 @@ impl ResourceAccessService {
         &self,
         actor: &Actor,
         session_id: &str,
-    ) -> TalosResult<(Option<tokio::sync::OwnedRwLockReadGuard<()>>, SessionRecord)> {
-        self.load_session_for_read(actor, session_id, false).await
-    }
-
-    pub(crate) async fn load_session_for_read(
-        &self,
-        actor: &Actor,
-        session_id: &str,
-        passive: bool,
-    ) -> TalosResult<(Option<tokio::sync::OwnedRwLockReadGuard<()>>, SessionRecord)> {
+    ) -> TalosResult<SessionRecord> {
         let record = self.load_session_binding(actor, session_id).await?;
         if !self.sessions.supports_worker_execution(session_id).await? {
-            return Ok((
-                None,
-                self.sessions.resolve_read_only_settings(record).await?,
-            ));
+            return self.sessions.resolve_read_only_settings(record).await;
         }
         self.sessions.ensure_session_source(&record).await?;
-        let admission = match &self.nodes {
-            Some(nodes) if passive => {
-                nodes
-                    .acquire_running_managed_worker(actor, &record.execution_node_id)
-                    .await?
-            }
-            Some(nodes) => {
-                nodes
-                    .acquire_managed_worker(actor, &record.execution_node_id)
-                    .await?
-            }
-            None => None,
-        };
-        Ok((admission, self.sessions.resolve_settings(record).await?))
+        self.sessions.resolve_settings(record).await
     }
 
     pub(crate) async fn load_session_binding(
@@ -397,9 +350,6 @@ impl ResourceAccessService {
         self.sessions
             .ensure_product_history_access(actor, session_id)
             .await?;
-        if record.session_kind == talos_types::SessionKind::Talo {
-            talos_auth::ensure_managed_worker_access(actor)?;
-        }
         Ok(record)
     }
 
@@ -564,33 +514,13 @@ impl ResourceAccessService {
             .await
     }
 
-    async fn acquire_environment(
-        &self,
-        actor: &Actor,
-        node: &str,
-    ) -> TalosResult<(
-        Option<tokio::sync::OwnedRwLockReadGuard<()>>,
-        Arc<dyn agent_protocol::WorkerEnvironment>,
-    )> {
-        self.ensure_worker_access(actor, node).await?;
-        let admission = match &self.nodes {
-            Some(nodes) => nodes.acquire_managed_worker(actor, node).await?,
-            None => None,
-        };
-        let worker = self
-            .coordinator
-            .worker_environment(node, &actor.user_id)
-            .await?;
-        Ok((admission, worker))
-    }
-
     pub(crate) async fn create_project(
         &self,
         actor: &Actor,
         request: talos_types::ProjectCreateRequest,
     ) -> TalosResult<ProjectRecord> {
         let node_id = request.node_id.unwrap_or_else(|| "embedded".to_owned());
-        let (_admission, worker) = self.acquire_environment(actor, &node_id).await?;
+        let worker = self.worker_environment(actor, &node_id).await?;
         let context = crate::access::worker_environment_context(actor);
         let directory = worker
             .validate_project_directory(context.clone(), request.directory)
@@ -607,9 +537,7 @@ impl ResourceAccessService {
         rename: Option<String>,
     ) -> TalosResult<ProjectRecord> {
         self.ensure_project_visibility(actor, &p)?;
-        let (_admission, worker) = self
-            .acquire_environment(actor, &p.execution_node_id)
-            .await?;
+        let worker = self.worker_environment(actor, &p.execution_node_id).await?;
         self.projects
             .details(
                 worker.as_ref(),
@@ -651,7 +579,7 @@ impl ResourceAccessService {
         if removed {
             return self.projects.remove_binding(id).await;
         }
-        let (_admission, worker) = self.acquire_environment(actor, node).await?;
+        let worker = self.worker_environment(actor, node).await?;
         let context = crate::access::worker_environment_context(actor);
         self.projects
             .delete_project(worker.as_ref(), context, project)
@@ -695,7 +623,7 @@ impl ResourceAccessService {
                 "Project not found.",
             ));
         }
-        self.ensure_managed_node_access(actor, &project.execution_node_id)
+        self.ensure_product_node_access(actor, &project.execution_node_id)
             .await?;
         Ok(project)
     }
@@ -721,13 +649,6 @@ impl ResourceAccessService {
             ))
             .await
     }
-}
-
-pub(crate) fn embedded_access_denied() -> TalosError {
-    TalosError::new(
-        talos_error::ErrorCode::PermissionDenied,
-        "The Server's embedded Worker requires an administrator.",
-    )
 }
 
 #[cfg(test)]

@@ -16,7 +16,7 @@ talos_app_protocol::gateway_method_policy! {
         Initialize, DesktopStreamOpen, DesktopStreamSend, DesktopStreamClose,
         DesktopWorkerIdentity, DesktopWorkerEnroll,
         FilePreviewPrepare, FilePreviewRead, FilePreviewClose, ComputerLocal,
-        ComputerReadManagedWorker, ComputerCreateManagedWorker, TrajectoryCapabilities,
+        TrajectoryCapabilities,
         EventUnsubscribe, FileUpload, FileContent, AuthLogout, AuthLoginStatus, AuthSessionClear;
     file: FileList, FileRead, FileUpdate, FileDelete;
     trajectory: TrajectoryReadTurn, TrajectoryReadRequest, TrajectoryReadTool, TrajectoryReadPayload;
@@ -127,10 +127,6 @@ pub use talos_types::{
     PluginStatus, PluginUninstallRequest, PluginUninstallResponse, PluginUpdateConflictPolicy,
     PluginUpdateRequest, PluginUpdateResponse, RenameComputerRequest, RotateCredentialRequest,
     SetComputerStatusRequest, SkillPlugin,
-};
-pub use talos_types::{
-    DeleteManagedWorkerRequest, ManagedWorkerActionRequest, ManagedWorkerDiskQuota,
-    ManagedWorkerInfo, ManagedWorkerOperation, ManagedWorkerPhase, ManagedWorkerResponse,
 };
 pub use talos_types::{
     ExternalPermissionOption, ExternalPermissionOptionKind, ExternalPermissionParams,

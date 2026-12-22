@@ -23,10 +23,6 @@ vi.mock("@/features/chat", async (importOriginal) => {
   const support = await import("./ChatSessionPage.test-support");
   return support.createChatFeatureMock(importOriginal);
 });
-vi.mock("@/features/computers", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/features/computers")>(),
-  useManagedWorkerStatus: () => ({ status: {} }),
-}));
 vi.mock("@/shared/api/client", () => ({
   getTalosClient: () => ({
     computers: { read: api.read },

@@ -42,7 +42,6 @@ impl StorageAgentMetadataStore {
                AND (? OR n.owner_user_id=? OR (? AND n.mode='embedded'))
                AND (?='' OR a.node_id=?)
                AND (?='' OR a.node_id<>?)
-               AND NOT EXISTS (SELECT 1 FROM managed_workers w WHERE w.node_id=a.node_id)
              ORDER BY a.node_id,a.agent_id",
             &[agent,agent,all,owner,embedded,node,node,local_alias,local_alias],
         ).await?;

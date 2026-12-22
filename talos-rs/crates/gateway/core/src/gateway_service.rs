@@ -12,14 +12,6 @@ macro_rules! impl_service_gateway {
         impl crate::Gateway for ServiceGateway {
             $($items)*
 
-            async fn read_managed_worker(&self, actor: &Actor) -> TalosResult<ManagedWorkerResponse> {
-                ServiceGateway::read_managed_worker(self, actor).await
-            }
-
-            async fn create_managed_worker(&self, actor: &Actor) -> TalosResult<ManagedWorkerResponse> {
-                ServiceGateway::create_managed_worker(self, actor).await
-            }
-
             async fn start_turn(
                 &self,
                 actor: &Actor,

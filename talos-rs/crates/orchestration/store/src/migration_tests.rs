@@ -58,7 +58,6 @@ async fn fresh_database_applies_init_migration_and_is_idempotent() {
         "agent_nodes",
         "file_tags",
         "files",
-        "managed_workers",
         "management_host_identity",
         "projects",
         "sessions",
@@ -94,6 +93,7 @@ async fn legacy_tables_are_rejected_without_touching_disk_bytes() {
     let legacy_tables = [
         "agent_events",
         "worker_event_projection",
+        "managed_workers",
         "pending_handoffs",
         "users",
         "user_tokens",

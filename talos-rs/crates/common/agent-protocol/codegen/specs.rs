@@ -485,7 +485,7 @@ pub const STRUCT_SPECS: &[StructSpec] = &[
         ("agent_capabilities", FieldRule::Opt),
     ]),
     StructSpec::new("PreviewMetadata", "talos_types::FilePreviewMetadata", ENV_INV, false, false),
-    StructSpec::new("DirectoryReadParams", "talos_types::FsDirectoryReadRequest", ENV_INV, true, true).extra(&[("wake_if_sleeping", "None"), ("node_id", "None")]).rules(&[("path", FieldRule::OptPath)]),
+    StructSpec::new("DirectoryReadParams", "talos_types::FsDirectoryReadRequest", ENV_INV, true, true).extra(&[("node_id", "None")]).rules(&[("path", FieldRule::OptPath)]),
     StructSpec::new("DirectoryCreateParams", "talos_types::FsDirectoryCreateRequest", ENV_INV, true, true).extra(&[("node_id", "None")]).rules(&[("parent", FieldRule::Path)]),
     StructSpec::new("DirectoryEntry", "talos_types::FsDirectoryEntry", ENV_INV, true, true).rules(&[("path", FieldRule::Path)]),
     StructSpec::new("DirectorySnapshot", "talos_types::FsDirectorySnapshot", ENV_INV, true, true).rules(&[("path", FieldRule::Path), ("parent", FieldRule::OptPath)]),

@@ -11,19 +11,6 @@ use talos_types::*;
 pub struct FileGateway {
     pub(super) limits: talos_config::FileStorageLimits,
     pub(super) access: ResourceAccessService,
-    pub(super) nodes: crate::ProductNodeAccess,
-}
-
-struct WorkerFiles {
-    worker: Arc<dyn WorkerEnvironment>,
-    _admission: Option<tokio::sync::OwnedRwLockReadGuard<()>>,
-}
-
-impl std::ops::Deref for WorkerFiles {
-    type Target = dyn WorkerEnvironment;
-    fn deref(&self) -> &Self::Target {
-        self.worker.as_ref()
-    }
 }
 
 impl FileGateway {
@@ -63,18 +50,8 @@ impl FileGateway {
         Ok(project.unwrap_or_else(|| Self::selected(actor).to_owned()))
     }
 
-    async fn worker(&self, actor: &Actor, node: &str) -> TalosResult<WorkerFiles> {
-        self.access.ensure_worker_access(actor, node).await?;
-        let admission = self.nodes.acquire_managed_worker(actor, node).await?;
-        let worker = self
-            .access
-            .coordinator()
-            .worker_environment(node, &actor.user_id)
-            .await?;
-        Ok(WorkerFiles {
-            worker,
-            _admission: admission,
-        })
+    async fn worker(&self, actor: &Actor, node: &str) -> TalosResult<Arc<dyn WorkerEnvironment>> {
+        self.access.worker_environment(actor, node).await
     }
 
     pub async fn upload(

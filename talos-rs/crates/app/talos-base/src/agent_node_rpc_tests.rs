@@ -67,7 +67,6 @@ async fn rpc_adapter_enforces_user_owner_and_node_lease_boundaries() {
         store,
     ));
     let publisher = RemoteNodePublisher {
-        wake_hints: sessions.automation_store(),
         coordinator_id: uuid::Uuid::new_v4().to_string(),
         connections: Arc::default(),
         coordinator: coordinator.clone(),

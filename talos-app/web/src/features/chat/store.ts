@@ -78,7 +78,6 @@ export function createChatSlice(commit: ChatSliceSetter): ChatSlice {
         blocks: options?.clearNotices ? [] : stream.blocks.filter((block) => block.kind === "notice"),
         turnMetrics: undefined,
         activeMessageId: undefined,
-        retryWakeToken: undefined,
         pendingUserAction: undefined,
         error: undefined,
       })),
@@ -146,7 +145,6 @@ export function createChatSlice(commit: ChatSliceSetter): ChatSlice {
         const turnChanged = meta.activeTurnId && meta.activeTurnId !== stream.activeTurnId;
         // Current metrics belong to one Turn; retained history blocks keep theirs.
         if (turnChanged) next.turnMetrics = undefined;
-        if (turnChanged || next.activeMessageId !== stream.activeMessageId) next.retryWakeToken = undefined;
         if (meta.automationInput || turnChanged) next.blocks = bindUserInputMetadata(next, next.blocks);
         return next;
       }),

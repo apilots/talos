@@ -371,7 +371,7 @@ export function applyStreamEvent(sessionId: string, envelope: TimelineEvent): Se
       state.setSessionStatus(sessionId, "error");
       state.setStreamError(sessionId, event.payload.data.error);
       state.setStreamMeta(sessionId, {
-        isStreaming: false, connectionState: "idle", retryWakeToken: envelope.retryWakeToken,
+        isStreaming: false, connectionState: "idle",
       });
       clearEventAccumulator(sessionId);
       return completed;

@@ -61,7 +61,7 @@ async fn session_binding_roundtrip_excludes_executable_settings() {
         Some("project-1".to_string()),
         Some(PathBuf::from("/repo")),
     );
-    record.session_kind = talos_types::SessionKind::Talo;
+    record.session_kind = talos_types::SessionKind::Standard;
     record.execution_node_id = "laptop-1".to_string();
     record.conf = SessionConf {
         model_selection: Some(ModelSelection {

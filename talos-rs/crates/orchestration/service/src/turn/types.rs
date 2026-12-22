@@ -13,6 +13,5 @@ pub(crate) struct PreparedTurnSubmission {
 pub(crate) struct TurnRetryParams {
     pub input: AgentUserInput,
     pub client_message_id: String,
-    pub retry_wake_token: Option<String>,
     pub retry_of_message_id: String,
 }

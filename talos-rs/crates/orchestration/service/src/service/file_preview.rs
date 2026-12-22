@@ -48,7 +48,6 @@ impl TalosService {
         request: FilePreviewPrepareRequest,
     ) -> TalosResult<FilePreviewDescriptor> {
         let mut target = actor.clone();
-        let mut _admission = None;
         let (source, entry_path, metadata, worker) = match request.source {
             FilePreviewSource::File { file_id, node_id } => {
                 let node =
@@ -69,10 +68,9 @@ impl TalosService {
                 let conversion = if talos_file_preview::needs_document(&metadata)
                     && metadata.size_bytes <= self.files.limits().max_upload_bytes
                 {
-                    let (admission, environment) = self
-                        .active_worker_environment(actor, actor.selected_computer.as_deref())
+                    let environment = self
+                        .worker_environment(actor, actor.selected_computer.as_deref())
                         .await?;
-                    _admission = admission;
                     let context = crate::access::worker_environment_context(actor);
                     let result = environment
                         .preview_resource(
@@ -114,13 +112,12 @@ impl TalosService {
                 )
             }
             FilePreviewSource::SessionPath { session_id, path } => {
-                let (_activity, session) = self.access.load_session(actor, &session_id).await?;
+                let session = self.access.load_session(actor, &session_id).await?;
                 target.selected_computer = Some(session.execution_node_id.clone());
                 let environment = self
                     .access
                     .worker_environment(actor, &session.execution_node_id)
                     .await?;
-                _admission = _activity;
                 let saved = self.sessions.build_agent_session_context(&session).await?;
                 // Validate the saved Workspace even when a checkout overrides its root.
                 let mut context = WorkerEnvironmentContext {
@@ -377,7 +374,7 @@ impl TalosService {
         session_id: &str,
         scope: &SessionPreviewScope,
     ) -> TalosResult<()> {
-        let (_activity, session) = self.access.load_session(actor, session_id).await?;
+        let session = self.access.load_session(actor, session_id).await?;
         if let SessionPreviewScope::Relative(authorized) = scope {
             let current = self.sessions.worker_worktree_snapshot(&session).await?;
             if *authorized != current {

@@ -10,7 +10,7 @@ impl TalosService {
         turn_id: &str,
     ) -> ServiceResult<AgentInterruptOutcome> {
         let session = self.access.load_session_binding(actor, session_id).await?;
-        let _activity = self.acquire_session_worker(actor, &session).await?;
+        self.ensure_session_worker_ready(&session).await?;
         self.turns.interrupt_canonical_turn(&session, turn_id).await
     }
 

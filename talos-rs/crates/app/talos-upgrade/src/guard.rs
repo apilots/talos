@@ -135,6 +135,7 @@ async fn inspect_connection(conn: &mut SqliteConnection) -> TalosResult<Database
              'sync_account_preferences',
              'automation_native_job_controls',
              'resource_revisions',
+             'managed_workers',
              'managed_worker_deletions'
          )
          LIMIT 1",

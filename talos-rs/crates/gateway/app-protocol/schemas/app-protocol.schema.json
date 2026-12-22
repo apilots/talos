@@ -5228,128 +5228,6 @@
           "properties": {
             "method": {
               "enum": [
-                "computer/readManagedWorker"
-              ],
-              "type": "string"
-            },
-            "params": {
-              "anyOf": [
-                {
-                  "$ref": "#/definitions/ManagedWorkerParams"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            }
-          },
-          "required": [
-            "method",
-            "params"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "method": {
-              "enum": [
-                "computer/createManagedWorker"
-              ],
-              "type": "string"
-            },
-            "params": {
-              "anyOf": [
-                {
-                  "$ref": "#/definitions/ManagedWorkerParams"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            }
-          },
-          "required": [
-            "method",
-            "params"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "method": {
-              "enum": [
-                "computer/startManagedWorker"
-              ],
-              "type": "string"
-            },
-            "params": {
-              "$ref": "#/definitions/ManagedWorkerActionRequest"
-            }
-          },
-          "required": [
-            "method",
-            "params"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "method": {
-              "enum": [
-                "computer/stopManagedWorker"
-              ],
-              "type": "string"
-            },
-            "params": {
-              "$ref": "#/definitions/ManagedWorkerActionRequest"
-            }
-          },
-          "required": [
-            "method",
-            "params"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "method": {
-              "enum": [
-                "computer/resetManagedWorker"
-              ],
-              "type": "string"
-            },
-            "params": {
-              "$ref": "#/definitions/ManagedWorkerActionRequest"
-            }
-          },
-          "required": [
-            "method",
-            "params"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "method": {
-              "enum": [
-                "computer/deleteManagedWorker"
-              ],
-              "type": "string"
-            },
-            "params": {
-              "$ref": "#/definitions/DeleteManagedWorkerRequest"
-            }
-          },
-          "required": [
-            "method",
-            "params"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "method": {
-              "enum": [
                 "profile/read"
               ],
               "type": "string"
@@ -8065,29 +7943,6 @@
       ],
       "type": "object"
     },
-    "DeleteManagedWorkerRequest": {
-      "additionalProperties": false,
-      "description": "Destructive action requiring explicit confirmation of permanent Home deletion.",
-      "properties": {
-        "confirmDataLoss": {
-          "type": "boolean"
-        },
-        "expectedGeneration": {
-          "format": "uint32",
-          "minimum": 0.0,
-          "type": "integer"
-        },
-        "instanceId": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "confirmDataLoss",
-        "expectedGeneration",
-        "instanceId"
-      ],
-      "type": "object"
-    },
     "DesktopMediaFrame": {
       "description": "Protected Desktop IPC last mile for the separate Agent media stream.",
       "properties": {
@@ -9448,14 +9303,6 @@
             "string",
             "null"
           ]
-        },
-        "wakeIfSleeping": {
-          "default": null,
-          "description": "Explicit interactive access may wake an automatically sleeping managed Worker.",
-          "type": [
-            "boolean",
-            "null"
-          ]
         }
       },
       "type": "object"
@@ -9576,14 +9423,8 @@
         "computer/create": {
           "$ref": "#/definitions/CreatedNode"
         },
-        "computer/createManagedWorker": {
-          "$ref": "#/definitions/ManagedWorkerResponse"
-        },
         "computer/delete": {
           "$ref": "#/definitions/DeleteComputerResponse"
-        },
-        "computer/deleteManagedWorker": {
-          "$ref": "#/definitions/ManagedWorkerResponse"
         },
         "computer/list": {
           "$ref": "#/definitions/ComputerListResponse"
@@ -9594,26 +9435,14 @@
         "computer/read": {
           "$ref": "#/definitions/NodeInfo"
         },
-        "computer/readManagedWorker": {
-          "$ref": "#/definitions/ManagedWorkerResponse"
-        },
         "computer/rename": {
           "$ref": "#/definitions/NodeInfo"
-        },
-        "computer/resetManagedWorker": {
-          "$ref": "#/definitions/ManagedWorkerResponse"
         },
         "computer/rotateCredential": {
           "$ref": "#/definitions/NodeCredential"
         },
         "computer/setStatus": {
           "$ref": "#/definitions/NodeInfo"
-        },
-        "computer/startManagedWorker": {
-          "$ref": "#/definitions/ManagedWorkerResponse"
-        },
-        "computer/stopManagedWorker": {
-          "$ref": "#/definitions/ManagedWorkerResponse"
         },
         "config/delete": {
           "$ref": "#/definitions/ConfigDeleteResponse"
@@ -9923,19 +9752,13 @@
         "builtinJob/control",
         "builtinJob/list",
         "computer/create",
-        "computer/createManagedWorker",
         "computer/delete",
-        "computer/deleteManagedWorker",
         "computer/list",
         "computer/local",
         "computer/read",
-        "computer/readManagedWorker",
         "computer/rename",
-        "computer/resetManagedWorker",
         "computer/rotateCredential",
         "computer/setStatus",
-        "computer/startManagedWorker",
-        "computer/stopManagedWorker",
         "config/delete",
         "config/get",
         "config/reload",
@@ -11307,162 +11130,6 @@
           "type": "object"
         }
       ]
-    },
-    "ManagedWorkerActionRequest": {
-      "additionalProperties": false,
-      "description": "The caller must act on the instance generation it last observed.",
-      "properties": {
-        "expectedGeneration": {
-          "format": "uint32",
-          "minimum": 0.0,
-          "type": "integer"
-        },
-        "instanceId": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "expectedGeneration",
-        "instanceId"
-      ],
-      "type": "object"
-    },
-    "ManagedWorkerDiskQuota": {
-      "enum": [
-        "unsupported",
-        "enforced"
-      ],
-      "type": "string"
-    },
-    "ManagedWorkerInfo": {
-      "description": "Current lifecycle snapshot. Registration credentials and runtime resource IDs stay private.",
-      "properties": {
-        "conversationSessionId": {
-          "description": "Server-reserved Session identity. The Session itself is created by its first Turn.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "cpuCores": {
-          "format": "uint16",
-          "minimum": 0.0,
-          "type": "integer"
-        },
-        "diskQuota": {
-          "$ref": "#/definitions/ManagedWorkerDiskQuota"
-        },
-        "error": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/ApiError"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "generation": {
-          "format": "uint32",
-          "minimum": 0.0,
-          "type": "integer"
-        },
-        "idleTimeoutSeconds": {
-          "format": "uint32",
-          "minimum": 0.0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "instanceId": {
-          "type": "string"
-        },
-        "memoryBytes": {
-          "format": "uint64",
-          "minimum": 0.0,
-          "type": "integer"
-        },
-        "nodeId": {
-          "type": "string"
-        },
-        "operation": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/ManagedWorkerOperation"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "phase": {
-          "$ref": "#/definitions/ManagedWorkerPhase"
-        }
-      },
-      "required": [
-        "cpuCores",
-        "diskQuota",
-        "generation",
-        "instanceId",
-        "memoryBytes",
-        "nodeId",
-        "phase"
-      ],
-      "type": "object"
-    },
-    "ManagedWorkerOperation": {
-      "enum": [
-        "create",
-        "start",
-        "stop",
-        "reset",
-        "delete"
-      ],
-      "type": "string"
-    },
-    "ManagedWorkerParams": {
-      "additionalProperties": false,
-      "description": "Empty params for account-scoped managed Worker reads and creation.",
-      "type": "object"
-    },
-    "ManagedWorkerPhase": {
-      "enum": [
-        "provisioning",
-        "starting",
-        "waitingForRegistration",
-        "ready",
-        "sleeping",
-        "stopped",
-        "offline",
-        "stopping",
-        "resetting",
-        "deleting",
-        "failed"
-      ],
-      "type": "string"
-    },
-    "ManagedWorkerResponse": {
-      "description": "Deployment capability and the authenticated account's current instance, if any.",
-      "properties": {
-        "enabled": {
-          "type": "boolean"
-        },
-        "instance": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/ManagedWorkerInfo"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "enabled"
-      ],
-      "type": "object"
     },
     "MarketplaceSource": {
       "properties": {
@@ -13656,17 +13323,6 @@
             "integer",
             "null"
           ]
-        },
-        "managedWorkerPhase": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/ManagedWorkerPhase"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Present only for a server-managed Computer."
         },
         "mode": {
           "$ref": "#/definitions/NodeMode"
@@ -16270,13 +15926,6 @@
         "retryOfMessageId": {
           "type": "string"
         },
-        "retryWakeToken": {
-          "description": "Echo the timeline token when retrying on a sleeping Worker.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "sessionId": {
           "type": "string"
         }
@@ -17785,8 +17434,7 @@
     "SessionKind": {
       "description": "Product purpose assigned when a Session is created.",
       "enum": [
-        "standard",
-        "talo"
+        "standard"
       ],
       "type": "string"
     },
@@ -20602,13 +20250,6 @@
         "persistedAt": {
           "format": "int64",
           "type": "integer"
-        },
-        "retryWakeToken": {
-          "description": "Opaque authorization for waking a sleeping Worker to retry this Turn.",
-          "type": [
-            "string",
-            "null"
-          ]
         }
       },
       "required": [
@@ -22097,381 +21738,6 @@
       },
       "type": "object"
     },
-    "WorkerKubeconfigAuthentication": {
-      "oneOf": [
-        {
-          "additionalProperties": false,
-          "properties": {
-            "kind": {
-              "enum": [
-                "inCluster"
-              ],
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "context": {
-              "description": "Omitted or null uses the kubeconfig's current context.",
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "kind": {
-              "enum": [
-                "mounted"
-              ],
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "context": {
-              "description": "Omitted or null uses the kubeconfig's current context.",
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "kind": {
-              "enum": [
-                "pasted"
-              ],
-              "type": "string"
-            },
-            "kubeconfig": {
-              "description": "Omitted or null keeps the Server's saved pasted credential. Write only.",
-              "type": [
-                "string",
-                "null"
-              ]
-            }
-          },
-          "required": [
-            "kind"
-          ],
-          "type": "object"
-        }
-      ]
-    },
-    "WorkerKubeconfigSource": {
-      "enum": [
-        "inCluster",
-        "mounted",
-        "pasted"
-      ],
-      "type": "string"
-    },
-    "WorkerKubernetesSettings": {
-      "properties": {
-        "authenticationSource": {
-          "$ref": "#/definitions/WorkerKubeconfigSource"
-        },
-        "context": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "homeBytes": {
-          "format": "uint64",
-          "minimum": 0.0,
-          "type": "integer"
-        },
-        "homeQuotaEnforced": {
-          "type": "boolean"
-        },
-        "mountedKubeconfigPath": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "namespace": {
-          "type": "string"
-        },
-        "seccompProfile": {
-          "type": "string"
-        },
-        "storageClass": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "authenticationSource",
-        "homeBytes",
-        "homeQuotaEnforced",
-        "namespace",
-        "seccompProfile",
-        "storageClass"
-      ],
-      "type": "object"
-    },
-    "WorkerRuntimeBackend": {
-      "enum": [
-        "dockerEngine",
-        "kubernetes"
-      ],
-      "type": "string"
-    },
-    "WorkerRuntimeCandidate": {
-      "description": "The kind must match the Server deployment.",
-      "oneOf": [
-        {
-          "additionalProperties": false,
-          "properties": {
-            "edits": {
-              "anyOf": [
-                {
-                  "$ref": "#/definitions/WorkerRuntimeEdits"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "default": null
-            },
-            "kind": {
-              "enum": [
-                "dockerEngine"
-              ],
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "authentication": {
-              "$ref": "#/definitions/WorkerKubeconfigAuthentication"
-            },
-            "edits": {
-              "anyOf": [
-                {
-                  "$ref": "#/definitions/WorkerRuntimeEdits"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "default": null
-            },
-            "kind": {
-              "enum": [
-                "kubernetes"
-              ],
-              "type": "string"
-            },
-            "namespace": {
-              "type": "string"
-            },
-            "storageClass": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "authentication",
-            "kind",
-            "namespace",
-            "storageClass"
-          ],
-          "type": "object"
-        }
-      ]
-    },
-    "WorkerRuntimeConnection": {
-      "properties": {
-        "controlPlaneEndpoint": {
-          "type": "string"
-        },
-        "image": {
-          "type": "string"
-        },
-        "trustedCaFile": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "controlPlaneEndpoint",
-        "image"
-      ],
-      "type": "object"
-    },
-    "WorkerRuntimeEdits": {
-      "additionalProperties": false,
-      "description": "Edits to the deployed backend and the shared Server policy.",
-      "properties": {
-        "idleTimeoutSeconds": {
-          "description": "Omitted or null preserves the common idle timeout.",
-          "format": "uint32",
-          "minimum": 0.0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "worker": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/WorkerRuntimeConnection"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Omitted or null preserves the existing connection. A null CA uses system trust."
-        }
-      },
-      "type": "object"
-    },
-    "WorkerRuntimeProfile": {
-      "properties": {
-        "cpuCores": {
-          "format": "uint16",
-          "minimum": 0.0,
-          "type": "integer"
-        },
-        "memoryBytes": {
-          "format": "uint64",
-          "minimum": 0.0,
-          "type": "integer"
-        },
-        "shmBytes": {
-          "format": "uint64",
-          "minimum": 0.0,
-          "type": "integer"
-        },
-        "worker": {
-          "$ref": "#/definitions/WorkerRuntimeConnection"
-        }
-      },
-      "required": [
-        "cpuCores",
-        "memoryBytes",
-        "shmBytes",
-        "worker"
-      ],
-      "type": "object"
-    },
-    "WorkerRuntimeSettingsResponse": {
-      "description": "Effective backend and saved settings. The Server never returns pasted credentials or their references.",
-      "properties": {
-        "activeBackend": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/WorkerRuntimeBackend"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "configuredBackend": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/WorkerRuntimeBackend"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "dockerSocketPath": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "kubernetes": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/WorkerKubernetesSettings"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "profile": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/WorkerRuntimeProfile"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "restartRequired": {
-          "type": "boolean"
-        },
-        "timing": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/WorkerRuntimeTiming"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "restartRequired"
-      ],
-      "type": "object"
-    },
-    "WorkerRuntimeTiming": {
-      "properties": {
-        "idleTimeoutSeconds": {
-          "format": "uint32",
-          "minimum": 0.0,
-          "type": "integer"
-        },
-        "requestWaitSeconds": {
-          "format": "uint32",
-          "minimum": 0.0,
-          "type": "integer"
-        },
-        "startTimeoutSeconds": {
-          "format": "uint32",
-          "minimum": 0.0,
-          "type": "integer"
-        },
-        "wakeCooldownSeconds": {
-          "format": "uint32",
-          "minimum": 0.0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "idleTimeoutSeconds",
-        "requestWaitSeconds",
-        "startTimeoutSeconds",
-        "wakeCooldownSeconds"
-      ],
-      "type": "object"
-    },
     "WorkspaceDocInfo": {
       "properties": {
         "content": {
@@ -22955,9 +22221,6 @@
     "loop_wake_decision": {
       "$ref": "#/definitions/LoopWakeDecision"
     },
-    "managed_worker_response": {
-      "$ref": "#/definitions/ManagedWorkerResponse"
-    },
     "mcp_authentication_response": {
       "$ref": "#/definitions/McpAuthenticationResponse"
     },
@@ -23201,12 +22464,6 @@
     "user_current_response": {
       "$ref": "#/definitions/UserCurrentResponse"
     },
-    "worker_runtime_candidate": {
-      "$ref": "#/definitions/WorkerRuntimeCandidate"
-    },
-    "worker_runtime_settings_response": {
-      "$ref": "#/definitions/WorkerRuntimeSettingsResponse"
-    },
     "workspace_doc_list_response": {
       "$ref": "#/definitions/WorkspaceDocListResponse"
     },
@@ -23297,7 +22554,6 @@
     "loop_status",
     "loop_stop_reason",
     "loop_wake_decision",
-    "managed_worker_response",
     "mcp_authentication_response",
     "mcp_authentication_start_response",
     "mcp_server_list_response",
@@ -23379,8 +22635,6 @@
     "trajectory_readtool_response",
     "trajectory_readturn_response",
     "user_current_response",
-    "worker_runtime_candidate",
-    "worker_runtime_settings_response",
     "workspace_doc_list_response",
     "workspace_doc_read_response",
     "workspace_doc_write_response",

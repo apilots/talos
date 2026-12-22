@@ -173,18 +173,14 @@ impl TalosService {
         user_service: Arc<dyn UserService>,
     ) -> Self {
         let nodes = nodes.into();
-        let restrict_embedded = base_config.talos.worker.runtime.is_some();
-        let sessions = SessionService::new(
-            session_store.clone(),
-            project_store.clone(),
-            coordinator.clone(),
-        )
-        .with_managed_nodes(nodes.clone());
-        let sessions = Arc::new(if restrict_embedded {
-            sessions.with_embedded_admin_auth(auth_service.clone())
-        } else {
-            sessions
-        });
+        let sessions = Arc::new(
+            SessionService::new(
+                session_store.clone(),
+                project_store.clone(),
+                coordinator.clone(),
+            )
+            .with_managed_nodes(nodes.clone()),
+        );
         let mut event_service = event_service;
         Arc::make_mut(&mut event_service).sessions = Some(sessions.clone());
         let execution_gate = nodes.admission_gates();
@@ -197,19 +193,16 @@ impl TalosService {
             ),
             execution_gate.clone(),
         )
-        .with_managed_workers(nodes.clone())
         .shared();
         let access = ResourceAccessService::with_services(
             coordinator.clone(),
             sessions.clone(),
             projects,
-            restrict_embedded,
             Some(nodes.clone()),
         );
         let files = Arc::new(FileGateway {
             limits: base_config.storage.files.limits.clone(),
             access: access.clone(),
-            nodes: nodes.clone(),
         });
         Self {
             agent_metadata: None,
@@ -259,7 +252,7 @@ impl TalosService {
         session_id: &str,
         patch: SessionPatch,
     ) -> ServiceResult<SessionInfo> {
-        let (_activity, session) = self.access.load_session(actor, session_id).await?;
+        let session = self.access.load_session(actor, session_id).await?;
         if patch.is_pin_only() {
             let updated = self.access.patch_session(session, patch).await?;
             return self
@@ -267,7 +260,6 @@ impl TalosService {
                 .await;
         }
         let _ownership = self.turns.pin_session(session_id)?;
-        drop(_activity);
         let _execution_guard = self
             .execution_gate
             .for_node(&session.execution_node_id)
@@ -315,7 +307,6 @@ impl TalosService {
         let node = self
             .connect_selected_computer(actor, request.node_id.as_deref().unwrap_or("embedded"))
             .await?;
-        let _activity = self.nodes.acquire_managed_worker(actor, &node).await?;
         let environment = self.access.worker_environment(actor, &node).await?;
         let response = environment
             .read_profile(
@@ -348,10 +339,7 @@ impl TalosService {
         actor: &Actor,
         request: talos_types::SessionGetRequest,
     ) -> ServiceResult<SessionInfo> {
-        let (_activity, record) = self
-            .access
-            .load_session_for_read(actor, &request.session_id, request.passive)
-            .await?;
+        let record = self.access.load_session(actor, &request.session_id).await?;
         let mut info = self.sessions.session_info(&record).await?;
         if request.include_agent_identity {
             info.agent_id = Some(record.agent_id);
@@ -359,18 +347,11 @@ impl TalosService {
         self.session_for_client(actor, info).await
     }
 
-    async fn acquire_session_worker(
-        &self,
-        actor: &Actor,
-        session: &SessionRecord,
-    ) -> ServiceResult<Option<tokio::sync::OwnedRwLockReadGuard<()>>> {
+    async fn ensure_session_worker_ready(&self, session: &SessionRecord) -> ServiceResult<()> {
         self.sessions
             .ensure_execution_supported(&session.id)
             .await?;
-        self.sessions.ensure_session_source(session).await?;
-        self.nodes
-            .acquire_managed_worker(actor, &session.execution_node_id)
-            .await
+        self.sessions.ensure_session_source(session).await
     }
 
     pub async fn session_activity(
@@ -382,7 +363,7 @@ impl TalosService {
             .access
             .load_session_binding(actor, &params.session_id)
             .await?;
-        let _activity = self.acquire_session_worker(actor, &session).await?;
+        self.ensure_session_worker_ready(&session).await?;
         let environment = self
             .access
             .worker_environment(actor, &session.execution_node_id)
@@ -408,10 +389,7 @@ impl TalosService {
         actor: &Actor,
         request: talos_types::SessionSubagentsRequest,
     ) -> ServiceResult<talos_types::SessionSubagentsResponse> {
-        let (_activity, root) = self
-            .access
-            .load_session_for_read(actor, &request.session_id, true)
-            .await?;
+        let root = self.access.load_session(actor, &request.session_id).await?;
         self.sessions.session_subagents(&root, request).await
     }
 
@@ -420,9 +398,7 @@ impl TalosService {
         actor: &Actor,
         request: talos_types::SessionHistoryRequest,
     ) -> ServiceResult<talos_agent_api::SessionHistoryResponse> {
-        let (_admission, events) = self
-            .history_reader(actor, &request.session_id, request.passive)
-            .await?;
+        let events = self.history_reader(actor, &request.session_id).await?;
         SessionHistoryService::new(events.event_service().clone())
             .read_sorted(
                 &request.session_id,
@@ -438,7 +414,7 @@ impl TalosService {
         actor: &Actor,
         session_id: &str,
     ) -> ServiceResult<talos_agent_api::SessionActiveTurnResponse> {
-        let (_admission, events) = self.history_reader(actor, session_id, true).await?;
+        let events = self.history_reader(actor, session_id).await?;
         events.event_service().read_active_turn(session_id).await
     }
 
@@ -454,25 +430,7 @@ impl TalosService {
         let prepared = self
             .turns
             .prepare_start_turn(&request, idempotency_key.as_deref())?;
-        let conversation_node = self
-            .nodes
-            .managed_conversation_node(
-                actor,
-                crate::agent_node::ManagedConversationBinding {
-                    session_id: &request.session_id,
-                    project_id: request.project_id.as_deref(),
-                    node_id: request.node_id.as_deref(),
-                },
-            )
-            .await?;
-        let managed_conversation = conversation_node.is_some();
-        if managed_conversation && request.git_placement.is_some() {
-            return Err(talos_error::TalosError::new(
-                talos_error::ErrorCode::InvalidRequest,
-                "The Talo conversation does not accept Git placement.",
-            ));
-        }
-        if let Some(node) = conversation_node.or(request.node_id.take()) {
+        if let Some(node) = request.node_id.take() {
             request.node_id = Some(self.connect_selected_computer(actor, &node).await?);
         }
         let session_id = request.session_id.clone();
@@ -488,7 +446,6 @@ impl TalosService {
         let (session, creating_session) = match existing_session {
             Some(session) => (session, false),
             None => {
-                // New bindings validate their Project before waking its actual Computer.
                 let created = self
                     .access
                     .create_session(
@@ -507,7 +464,7 @@ impl TalosService {
                     .await;
                 match created {
                     Err(error)
-                        if (managed_conversation || prepared.command.is_some())
+                        if prepared.command.is_some()
                             && error.is_code(talos_error::ErrorCode::AlreadyExists) =>
                     {
                         let session = self.access.load_session_binding(actor, &session_id).await?;
@@ -521,21 +478,18 @@ impl TalosService {
         let session = if creating_session {
             session
         } else {
-            let computer = self
-                .connect_selected_computer(actor, &session.execution_node_id)
+            self.connect_selected_computer(actor, &session.execution_node_id)
                 .await?;
-            let _admission = self.nodes.acquire_managed_worker(actor, &computer).await?;
             if let Some(reply) = self.turns.replay_start_turn(&session, &prepared).await? {
                 return Ok(reply);
             }
             self.apply_start_turn_patch(session, &request).await?
         };
-        let rollback_session = creating_session && !managed_conversation;
         let result = self
             .turns
             .submit_start_turn(session, request, prepared)
             .await;
-        if let (true, Err(error)) = (rollback_session, &result) {
+        if let (true, Err(error)) = (creating_session, &result) {
             self.rollback_first_turn(&session_id, error).await;
         }
         result
@@ -688,7 +642,6 @@ impl TalosService {
             actor,
             &session_id,
             TurnRetryParams {
-                retry_wake_token: request.retry_wake_token,
                 input: request.input,
                 client_message_id: request.client_message_id,
                 retry_of_message_id: request.retry_of_message_id,
@@ -702,10 +655,8 @@ impl TalosService {
         actor: &Actor,
         session_id: &str,
     ) -> ServiceResult<SessionInfo> {
-        let (activity, session) = self.access.load_session(actor, session_id).await?;
+        let session = self.access.load_session(actor, session_id).await?;
         let ownership = self.turns.pin_session(session_id)?;
-        // Only the session lease spans the Worker operation.
-        drop(activity);
         let operation_id = uuid::Uuid::new_v4().simple().to_string();
         self.turns
             .compact_session(
@@ -723,29 +674,20 @@ impl TalosService {
     ) -> ServiceResult<SessionInfo> {
         // A previous Clear may have committed on Worker before the mapping advanced.
         let session = self.access.load_session_binding(actor, session_id).await?;
-        let _activity = self.acquire_session_worker(actor, &session).await?;
+        self.ensure_session_worker_ready(&session).await?;
         let _ownership = self.turns.pin_session(session_id)?;
-        drop(_activity);
         let _execution_guard = self
             .execution_gate
             .for_node(&session.execution_node_id)
             .write_owned()
             .await;
         let cursor = self.turns.prepare_session_destruction(&session).await?;
-        #[cfg(feature = "control-plane")]
-        let cleared_node = session.execution_node_id.clone();
-        let cleared = self.access.clear_session(session, cursor).await?;
-        #[cfg(feature = "control-plane")]
-        if let Ok(server) = self.nodes.server() {
-            server.invalidate_retry_wake_tokens(&cleared_node, session_id);
-        }
-        Ok(cleared)
+        self.access.clear_session(session, cursor).await
     }
 
     pub async fn close_session(&self, actor: &Actor, session_id: &str) -> ServiceResult<()> {
-        let (_activity, session) = self.access.load_session(actor, session_id).await?;
+        let session = self.access.load_session(actor, session_id).await?;
         let _ownership = self.turns.pin_session(session_id)?;
-        drop(_activity);
         let _execution_guard = self
             .execution_gate
             .for_node(&session.execution_node_id)
@@ -760,12 +702,11 @@ impl TalosService {
         request: SubmitTurnInputRequest,
     ) -> ServiceResult<SubmitTurnInputResponse> {
         let identity = request.identity.clone();
-        let (_activity, session) = self
+        let session = self
             .access
             .load_session(actor, &identity.session_id)
             .await?;
 
-        drop(_activity);
         self.turns.submit_turn_input(session, request).await
     }
 }

@@ -49,8 +49,6 @@ mod application_computer_identity;
 mod application_computer_retirement;
 mod application_desktop;
 mod application_host;
-#[cfg(feature = "server")]
-mod application_managed_worker;
 mod application_management_host;
 mod application_remote_resources;
 mod application_runtime;

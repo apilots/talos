@@ -26,8 +26,6 @@ vi.mock("@/shared/store/app-store", async () => {
 
 const mocks = getChatSessionPageMocks();
 const apiMocks = vi.hoisted(() => ({
-  phase: undefined as AppProtocol.ManagedWorkerPhase | undefined,
-  reserved: undefined as string | undefined,
   list: vi.fn(),
 }));
 
@@ -51,8 +49,6 @@ describe("ChatSessionPage composer", () => {
   beforeEach(() => {
     Element.prototype.scrollIntoView = vi.fn();
     resetChatSessionPageMocks();
-    apiMocks.phase = undefined;
-    apiMocks.reserved = undefined;
     apiMocks.list.mockReset().mockResolvedValue({ data: ["goal", "loop"].map((name) => ({ name, scope: "system", enabled: true, read_only: true, path: `/actual-worker/${name}/SKILL.md` })) });
 
   });
@@ -93,46 +89,6 @@ describe("ChatSessionPage composer", () => {
     await act(() => { release({ data: [{ name: "goal", scope: "system", enabled: true, read_only: true, path: "/actual-worker/goal/SKILL.md" }] });  return Promise.resolve(); });
     expect(await observed).toBe("AbortError");
     expect(mocks.sendTurn).not.toHaveBeenCalled();
-  });
-
-  it.each(["ready", "sleeping"] as const)("sends a Goal from a %s personal Talo deep link through Server admission", async (phase) => {
-    mocks.session = { ...mocks.session as object, nodeId: "personal-talo" };
-    apiMocks.phase = phase;
-    mocks.draft = "Inspect CI";
-    renderSessionPage();
-    const props = mocks.composerProps as { onSend: (attachments: [], mode: "goal") => Promise<void> };
-    await act(async () => { await props.onSend([], "goal"); });
-    expect(mocks.sendTurn).toHaveBeenCalledExactlyOnceWith({ skillSelection: { name: "goal", path: "" } });
-    expect(apiMocks.list).not.toHaveBeenCalled();
-  });
-
-  it.each([true, false])("sends to sleeping Talo before models load (first turn=%s)", async first => {
-    apiMocks.reserved = "sess-1";
-    apiMocks.phase = "sleeping";
-    mocks.session = first ? undefined : { ...mocks.session as object, nodeId: "personal-talo" };
-    mocks.sessionError = first ? sessionMissing() : undefined;
-    mocks.realComposer = true;
-    mocks.catalogPending = true;
-    mocks.draft = "Inspect CI";
-    renderSessionPage();
-    fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(mocks.sendTurn).toHaveBeenCalledOnce());
-    if (first) expect(mocks.sendTurn).toHaveBeenCalledWith(expect.objectContaining({ nodeId: "personal-talo" }));
-  });
-
-  it("starts the exact sleeping conversation reserved by Server on a direct link", async () => {
-    mocks.session = undefined;
-    mocks.sessionError = sessionMissing();
-    apiMocks.reserved = "sess-1";
-    apiMocks.phase = "sleeping";
-    mocks.draft = "5m Check CI";
-    renderSessionPage();
-    const props = mocks.composerProps as { onSend: (attachments: [], mode: "loop") => Promise<void> };
-    await act(async () => { await props.onSend([], "loop"); });
-    expect(mocks.sendTurn).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      nodeId: "personal-talo", skillSelection: { name: "loop", path: "" },
-    }));
-    expect(apiMocks.list).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -185,19 +141,10 @@ describe("ChatSessionPage composer", () => {
   });
 
 });
-function sessionMissing() {
-  return new TalosApiError({ code: AppProtocol.ErrorCode.ResourceNotFound, message: "Session not found.", localization: null });
-}
 
 vi.mock("@/features/computers", () => ({
   useLocalComputer: () => ({}),
-  TaloConsole: () => null,
   useProductScope: () => "test-scope",
-  useComputer: (nodeId?: string) => ({ data: nodeId === "personal-talo"
-    ? { available: apiMocks.phase === "ready", managedWorkerPhase: apiMocks.phase }
-    : nodeId ? { available: true } : undefined }),
+  useComputer: (nodeId?: string) => ({ data: nodeId ? { available: true } : undefined }),
   useComputers: () => ({ selectedId: "embedded" }),
-  useManagedWorkerStatus: () => ({ status: { data: { instance: {
-    phase: apiMocks.phase, nodeId: "personal-talo", conversationSessionId: apiMocks.reserved,
-  } } } }),
 }));

@@ -169,6 +169,11 @@ async fn legacy_talos_db_is_rejected_with_conflict_and_bit_for_bit_unchanged() {
              INSERT INTO agent_events VALUES ('legacy', '{}');",
         ),
         (
+            "managed_workers",
+            "CREATE TABLE managed_workers (instance_id TEXT PRIMARY KEY NOT NULL);
+             INSERT INTO managed_workers VALUES ('legacy');",
+        ),
+        (
             "old_sqlx_migrations",
             "CREATE TABLE _sqlx_migrations (
                  version BIGINT PRIMARY KEY,

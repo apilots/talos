@@ -3,14 +3,14 @@ import { describe, expect, it, vi } from "vitest";
 import { AppProtocol } from "@talos/sdk-browser";
 import type { TalosWebClient } from "./client";
 import { desktopProductOwner, withManagementTimeout } from "./desktop-product-owner";
-import { managedWorkerKey, sessionDetailKey } from "./product-queries";
+import { sessionDetailKey } from "./product-queries";
 
 function fixture(selected?:string,signedIn=true){
  const local={sessions:{get:vi.fn().mockResolvedValue({session:{id:"session",nodeId:"local"}})}};
  const scoped={sessions:{get:vi.fn().mockResolvedValue({session:{id:"session",nodeId:"remote"}})}};
  const cloud={forComputer:vi.fn(()=>scoped)};
  const queries=new QueryClient({defaultOptions:{queries:{retry:false}}});
- const owner=desktopProductOwner(local as unknown as TalosWebClient,cloud as unknown as TalosWebClient,queries,"account",true,signedIn,undefined,()=>Promise.resolve("local"),selected);
+ const owner=desktopProductOwner(local as unknown as TalosWebClient,cloud as unknown as TalosWebClient,queries,"account",signedIn,()=>Promise.resolve("local"),selected);
  return {owner,local,cloud,scoped,queries};
 }
 describe("Computer product ownership",()=>{
@@ -42,12 +42,6 @@ describe("Computer product ownership",()=>{
   f.queries.setQueryData(sessionDetailKey("account","session"),{session:{id:"session",nodeId:"remote"}});
   await f.owner.resolve({sessionId:"session"});
   expect(f.cloud.forComputer).toHaveBeenLastCalledWith("remote");
- });
- it("keeps a known Talo Session on its Server while a personal Computer is selected",async()=>{
-  const f=fixture("remote");
-  f.queries.setQueryData(managedWorkerKey("account"),{instance:{nodeId:"talo",conversationSessionId:"managed"}});
-  await f.owner.resolve({sessionId:"managed"});
-  expect(f.cloud.forComputer).toHaveBeenLastCalledWith("talo");
  });
  it("preserves explicit targets over cached Session metadata",async()=>{
   const f=fixture("other");

@@ -25,9 +25,9 @@ describe("useChatSession automation admission", () => {
     expect(result.current.draft).toBe("");
   });
 
-  it("queues a Talo slash activation for Server normalization even with steering enabled", async () => {
+  it("queues a skill activation for Server normalization even with steering enabled", async () => {
     mocks.activeTurn = { state: "running", identity: { sessionId: "session-1", turnId: "turn-1" } };
-    const { result } = renderHook(() => useChatSession("session-1", 1, "ready", "steer"));
+    const { result } = renderHook(() => useChatSession("session-1", 1, "steer"));
     act(() => result.current.setDraft("/goal Fix CI"));
     await act(async () => result.current.sendTurn({ skillSelection: { name: "goal", path: "" } }));
     expect(mocks.messageQueueAdd).toHaveBeenCalledWith({ content: [

@@ -6,7 +6,6 @@ import { TalosApiError, AppProtocol } from "@talos/sdk-core";
 import { getTalosClient } from "@/shared/api/client";
 import { getDesktopBridge } from "@/shared/api/desktop-client";
 import { withManagementTimeout } from "@/shared/api/desktop-product-owner";
-import { managedWorkerKey } from "@/shared/api/product-queries";
 import { useAppStore } from "@/shared/store/app-store";
 import { connectionScope } from "@/shared/store/connection-scope";
 import { mergeLocalComputer } from "./computer-model";
@@ -54,8 +53,6 @@ function useDirectoryPolling(queryKey: readonly unknown[]) {
 
 export function useComputerList(query = "") {
   const scope = useProductScope();
-  const queryClient = useQueryClient();
-  const managedNodeId = queryClient.getQueryData<AppProtocol.ManagedWorkerResponse>(managedWorkerKey(scope))?.instance?.nodeId;
   const list = useInfiniteQuery({
     ...useDirectoryPolling(["talos", scope, "computers", query]),
     initialPageParam: null as string | null,
@@ -63,31 +60,10 @@ export function useComputerList(query = "") {
       const server = await getTalosClient({ service: "server" });
       return withManagementTimeout((signal) => server.computers.list({ query: query || null, cursor: pageParam, limit: 20 }, signal));
     },
-    select: (data) => {
-      let removed = 0;
-      const pages = data.pages.map((page) => {
-        const filtered = page.data.filter((node) => isStandaloneNode(node, managedNodeId));
-        removed += page.data.length - filtered.length;
-        return filtered.length === page.data.length ? page : { ...page, data: filtered };
-      });
-      if (removed === 0) return data;
-      return {
-        ...data,
-        pages: pages.map((page, index) =>
-          index === 0 ? { ...page, total: Math.max(0, page.total - removed) } : page,
-        ),
-      };
-    },
     getNextPageParam: (page) => page.nextCursor ?? undefined,
   });
   // Directory observations are memory-only and unusable after a failed read.
   return { ...list, data: list.error ? undefined : list.data };
-}
-function isStandaloneNode(
-  node: AppProtocol.NodeInfo | null | undefined,
-  managedNodeId?: string,
-): node is AppProtocol.NodeInfo {
-  return node != null && node.managedWorkerPhase == null && (!managedNodeId || node.nodeId !== managedNodeId);
 }
 
 function isDirectoryMiss(error: unknown) {
@@ -150,8 +126,7 @@ export function useComputers() {
   const nodes = local
     ? [local, ...directoryNodes.filter((node) => node.nodeId !== localId)]
     : directoryNodes;
-  const singleNode = nodes.length === 1 ? nodes[0] : undefined;
-  const singleNodeId = singleNode?.managedWorkerPhase == null ? singleNode?.nodeId : undefined;
+  const singleNodeId = nodes.length === 1 ? nodes[0].nodeId : undefined;
   useEffect(() => {
     if (selectedId === "") return;
     if (selectedId && !(selectedId === "embedded" && localId && localId !== "embedded")) return;
@@ -163,36 +138,20 @@ export function useComputers() {
   }, [list.data, localId, singleNodeId, scope, select, selectedId]);
   const selected = useComputer(selectedId, directoryNodes.find((node) => node.nodeId === selectedId));
   const clear = useAppStore((state) => state.clearComputer);
-  const queryClient = useQueryClient();
-  const managedNodeId = queryClient.getQueryData<AppProtocol.ManagedWorkerResponse>(managedWorkerKey(scope))?.instance?.nodeId;
-  const selectedIsManaged = Boolean(
-    selectedId && ((managedNodeId && selectedId === managedNodeId) || selected.data?.managedWorkerPhase != null),
-  );
   useEffect(() => {
     if (!selectedId) return;
-    if (selectedIsManaged) {
-      if (localId && localId !== selectedId) {
-        select(scope, localId);
-      } else {
-        clear(scope, selectedId);
-      }
-      return;
-    }
     if (!(bridge && identity.isPending) && !list.error && selectedId !== localId && isDirectoryMiss(selected.error)) {
       clear(scope, selectedId);
     }
-  }, [bridge, clear, identity.isPending, list.error, localId, scope, select, selected.error, selectedId, selectedIsManaged]);
-  const selectedNode = selectedIsManaged
-    ? undefined
-    : selectedId === localId && local
-      ? mergeLocalComputer(local, !list.error ? selected.data : undefined)
-      : list.data ? selected.data : undefined;
-  const effectiveSelectedId = selectedIsManaged ? "" : selectedId;
+  }, [bridge, clear, identity.isPending, list.error, localId, scope, selected.error, selectedId]);
+  const selectedNode = selectedId === localId && local
+    ? mergeLocalComputer(local, !list.error ? selected.data : undefined)
+    : list.data ? selected.data : undefined;
   const quickNodes = [...new Map([selectedNode, ...nodes.filter((node) => node.nodeId !== selectedNode?.nodeId)]
-    .filter((node): node is AppProtocol.NodeInfo => isStandaloneNode(node, managedNodeId))
+    .filter((node): node is AppProtocol.NodeInfo => node != null)
     .map((node) => [node.nodeId, node])).values()]
     .sort((a, b) => Number(b.nodeId === localId) - Number(a.nodeId === localId)).slice(0, 3);
-  return { scope, selectedId: effectiveSelectedId, selected: selectedNode, localId, serverWorkerId: webHostId, localNode: local, nodes, quickNodes,
+  return { scope, selectedId, selected: selectedNode, localId, serverWorkerId: webHostId, localNode: local, nodes, quickNodes,
     total: list.data?.pages[0]?.total ?? nodes.length, list, runtime, identity,
     error: list.error ?? selected.error ?? identity.error,
     select: (nodeId: string) => select(scope, nodeId),

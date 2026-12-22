@@ -1,7 +1,6 @@
 //! Resolve execution inputs from the pinned Worker, including embedded execution.
 use super::*;
 use agent_protocol::{AgentSessionContext, WorkerEnvironment, WorkerEnvironmentContext};
-use talos_types::SessionKind;
 
 impl SessionService {
     pub(crate) fn environment_context(
@@ -14,30 +13,11 @@ impl SessionService {
             workspace_id,
         }
     }
-    pub(super) async fn authorize_worker(
-        &self,
-        node_id: &str,
-        user_id: &str,
-    ) -> TalosResult<SessionKind> {
-        if node_id == "embedded"
-            && self
-                .embedded_admin_auth
-                .as_ref()
-                .is_some_and(|auth| !auth.has_verified_admin(user_id))
-        {
-            return Err(crate::access::embedded_access_denied());
-        }
-        if let Some(nodes) = &self.managed_nodes {
-            return nodes.authorize_session_dispatch(user_id, node_id).await;
-        }
-        Ok(SessionKind::Standard)
-    }
     pub(crate) async fn worker_environment(
         &self,
         node_id: &str,
         user_id: &str,
     ) -> TalosResult<Arc<dyn WorkerEnvironment>> {
-        self.authorize_worker(node_id, user_id).await?;
         self.coordinator.worker_environment(node_id, user_id).await
     }
     /// A claimed Session keeps its original filesystem namespace independently of its owner.
@@ -58,8 +38,6 @@ impl SessionService {
             return Err(TalosError::internal("Session is missing its Agent binding"));
         }
         let namespace = self.workspace_user_id(record).await?;
-        self.authorize_worker(&record.execution_node_id, &record.user_id)
-            .await?;
         Ok(AgentSessionContext::from_saved_ids(
             record.agent_id.clone(),
             record.id.clone(),

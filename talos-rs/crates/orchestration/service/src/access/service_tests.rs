@@ -49,7 +49,7 @@ async fn access_service_with_store(
     }
     let projects = Arc::new(crate::project::ProjectService::new(project_store));
     (
-        ResourceAccessService::with_services(coordinator, sessions, projects, false, None),
+        ResourceAccessService::with_services(coordinator, sessions, projects, None),
         storage,
         store,
     )
@@ -113,35 +113,6 @@ async fn regular_actor_cannot_load_another_users_session() {
         .await
         .expect_err("other user session should be hidden");
     assert!(error.is_code(talos_error::ErrorCode::ResourceNotFound));
-}
-
-#[tokio::test]
-async fn retired_talo_history_uses_the_owners_current_cloud_access() {
-    let mut session = record_for("owner", "archive");
-    session.session_kind = talos_types::SessionKind::Talo;
-    session.execution_node_id = "retired-worker".into();
-    let (access, _) = access_service([session]).await;
-    let actor = Actor::regular("owner");
-    assert!(access
-        .load_session(&actor, "archive")
-        .await
-        .unwrap_err()
-        .is_code(talos_error::ErrorCode::PermissionDenied));
-    let actor = actor.with_user_type(talos_auth::UserType::Max);
-    assert_eq!(
-        access
-            .load_history_session(&actor, "archive")
-            .await
-            .unwrap()
-            .id,
-        "archive"
-    );
-    // Cloud access allows the binding, but does not create a remote authority.
-    assert!(access
-        .load_session(&actor, "archive")
-        .await
-        .unwrap_err()
-        .is_code(talos_error::ErrorCode::PermissionDenied));
 }
 
 #[tokio::test]
@@ -231,10 +202,7 @@ async fn read_only_history_is_local_only_even_for_the_same_authenticated_owner()
         .await
         .unwrap();
     let local = Actor::regular("owner");
-    assert_eq!(
-        access.load_session(&local, "old").await.unwrap().1.id,
-        "old"
-    );
+    assert_eq!(access.load_session(&local, "old").await.unwrap().id, "old");
     let remote = local.with_request_origin(talos_auth::ProductRequestOrigin::RemoteProduct);
     assert!(access
         .load_session(&remote, "old")
@@ -266,21 +234,19 @@ async fn read_only_local_session_hydrates_persisted_display_and_falls_back_clean
     }
 
     let local = Actor::regular("owner");
-    let (admission, hydrated) = access
-        .load_session_for_read(&local, "persisted-read-only", false)
+    let hydrated = access
+        .load_session(&local, "persisted-read-only")
         .await
         .expect("persisted read-only local session should hydrate");
-    assert!(admission.is_none());
     let info = access.sessions.session_info(&hydrated).await.unwrap();
     assert_eq!(info.id, "persisted-read-only");
     assert_eq!(info.title, talos_types::DEFAULT_SESSION_TITLE);
     assert_eq!(info.model_selection, expected_selection);
 
-    let (admission, fallback) = access
-        .load_session_for_read(&local, "legacy-read-only", false)
+    let fallback = access
+        .load_session(&local, "legacy-read-only")
         .await
         .expect("read-only local session without display should fall back cleanly");
-    assert!(admission.is_none());
     let fallback_info = access.sessions.session_info(&fallback).await.unwrap();
     assert_eq!(fallback_info.id, "legacy-read-only");
     assert_eq!(fallback_info.title, talos_types::DEFAULT_SESSION_TITLE);
@@ -295,7 +261,7 @@ async fn read_only_local_session_hydrates_persisted_display_and_falls_back_clean
     let remote = local.with_request_origin(talos_auth::ProductRequestOrigin::RemoteProduct);
     for id in ["persisted-read-only", "legacy-read-only"] {
         assert!(access
-            .load_session_for_read(&remote, id, false)
+            .load_session(&remote, id)
             .await
             .unwrap_err()
             .is_code(talos_error::ErrorCode::ResourceNotFound));

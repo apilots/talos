@@ -6,7 +6,6 @@ import {
   Bot, Users,
   Boxes,
   Brush,
-  Cpu,
   ServerCog,
   Settings2,
   Search,
@@ -44,7 +43,6 @@ type SettingsNavigationProps = {
   activeSection: SettingsSection;
   canOpenAccount: boolean;
   canManageConfig: boolean;
-  canManageRuntime: boolean;
 };
 
 const personalNavigation: SettingsNavigationItem[] = [
@@ -63,7 +61,6 @@ const extensionNavigation: SettingsNavigationItem[] = [
 ];
 
 const advancedNavigation: SettingsNavigationItem[] = [
-  { id: "runtime", icon: Cpu },
   { id: "server", icon: ServerCog },
 ];
 
@@ -71,7 +68,7 @@ const aboutNavigation: SettingsNavigationItem[] = [
   { id: "contributors", icon: Award },
 ];
 
-export function SettingsNavigation({ activeSection, canManageConfig, canManageRuntime, canOpenAccount }: SettingsNavigationProps) {
+export function SettingsNavigation({ activeSection, canManageConfig, canOpenAccount }: SettingsNavigationProps) {
   const { t } = useTranslation(["settings", "common"]);
   const [accountOpenError, setAccountOpenError] = useState(false);
   const visiblePersonalNavigation = canManageConfig
@@ -122,7 +119,7 @@ export function SettingsNavigation({ activeSection, canManageConfig, canManageRu
         <NavigationGroup
           activeSection={activeSection}
           canOpenAccount={canOpenAccount}
-          items={advancedNavigation.filter((item) => canManageRuntime || item.id !== "runtime")}
+          items={advancedNavigation}
           label={t("settings:navigation.advanced")}
           onAccountClick={openAccount}
         />

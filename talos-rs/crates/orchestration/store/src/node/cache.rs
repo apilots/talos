@@ -29,7 +29,6 @@ impl DatabaseAgentNodeStore {
             sqlx::query(
                 "DELETE FROM agent_nodes WHERE owner_user_id=? AND mode='remote'
                 AND revoked=0 AND credential_hash IS NULL AND lease_token_hash IS NULL
-                AND NOT EXISTS (SELECT 1 FROM managed_workers w WHERE w.node_id=agent_nodes.node_id)
                 AND node_id NOT IN (SELECT value FROM json_each(?))",
             )
             .bind(owner)
@@ -45,8 +44,7 @@ impl DatabaseAgentNodeStore {
         with_write_tx(&self.storage, async |tx| {
             sqlx::query(
                 "DELETE FROM agent_nodes WHERE node_id=? AND owner_user_id=? AND mode='remote'
-                AND revoked=0 AND credential_hash IS NULL AND lease_token_hash IS NULL
-                AND NOT EXISTS (SELECT 1 FROM managed_workers w WHERE w.node_id=agent_nodes.node_id)",
+                AND revoked=0 AND credential_hash IS NULL AND lease_token_hash IS NULL",
             )
             .bind(id)
             .bind(owner)
@@ -88,8 +86,7 @@ async fn upsert(
     sqlx::query("INSERT INTO agent_nodes(node_id,owner_user_id,display_name,mode,endpoint,status,created_at,updated_at,system_info)
         VALUES (?,?,?,'remote',?,?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET display_name=excluded.display_name,
         endpoint=excluded.endpoint,status=excluded.status,created_at=excluded.created_at,updated_at=excluded.updated_at,system_info=excluded.system_info,revoked=0
-        WHERE agent_nodes.revoked IN (0,2) AND agent_nodes.credential_hash IS NULL AND agent_nodes.lease_token_hash IS NULL
-        AND NOT EXISTS (SELECT 1 FROM managed_workers w WHERE w.node_id=excluded.node_id)")
+        WHERE agent_nodes.revoked IN (0,2) AND agent_nodes.credential_hash IS NULL AND agent_nodes.lease_token_hash IS NULL")
         .bind(&node.node_id).bind(&node.owner_user_id).bind(&node.display_name).bind(&node.endpoint)
         .bind(match node.status {NodeStatus::Enabled=>"enabled",NodeStatus::Disabled=>"disabled"})
         .bind(node.created_at).bind(node.updated_at).bind(report).execute(&mut *tx).await.map_err(storage_error("write the Server Computer cache"))?;

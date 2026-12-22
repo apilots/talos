@@ -136,7 +136,7 @@ CREATE TABLE sessions (
     tree_root_session_id TEXT,
     execution_node_id TEXT NOT NULL DEFAULT 'embedded' CHECK (length(trim(execution_node_id)) > 0),
     workspace_user_id TEXT,
-    session_kind TEXT NOT NULL DEFAULT 'standard' CHECK (session_kind IN ('standard', 'talo')),
+    session_kind TEXT NOT NULL DEFAULT 'standard' CHECK (session_kind IN ('standard')),
     read_only INTEGER NOT NULL DEFAULT 0 CHECK (read_only IN (0, 1))
 );
 
@@ -192,44 +192,6 @@ CREATE TABLE IF NOT EXISTS file_tags (
 );
 
 CREATE INDEX IF NOT EXISTS idx_file_tags_tag_file ON file_tags(tag, file_id);
-
--- Temporary until Phase 4 retires control-plane / managed_workers.
-CREATE TABLE managed_workers (
-    instance_id TEXT PRIMARY KEY NOT NULL,
-    owner_user_id TEXT NOT NULL UNIQUE,
-    node_id TEXT NOT NULL UNIQUE REFERENCES agent_nodes(node_id),
-    short_id TEXT NOT NULL UNIQUE CHECK (length(short_id) = 8),
-    image TEXT NOT NULL,
-    revision INTEGER NOT NULL CHECK (revision > 0),
-    generation INTEGER NOT NULL CHECK (generation > 0),
-    desired TEXT NOT NULL CHECK (desired IN ('running', 'idle_sleep', 'manual_stop', 'deleting')),
-    operation TEXT CHECK (operation IN ('create', 'start', 'wake', 'sleep', 'stop', 'reset', 'delete')),
-    step TEXT NOT NULL CHECK (
-        step IN (
-            'provision',
-            'ensure',
-            'start',
-            'wait',
-            'stop',
-            'remove_for_reset',
-            'remove_for_delete',
-            'remove_home',
-            'recover_credential',
-            'finalize_delete',
-            'stable'
-        )
-    ),
-    home_ready INTEGER NOT NULL CHECK (home_ready IN (0, 1)),
-    last_activity_at INTEGER NOT NULL,
-    operation_at INTEGER NOT NULL,
-    error TEXT CHECK (error IS NULL OR json_valid(error)),
-    conversation_session_id TEXT,
-    wake_session_id TEXT REFERENCES sessions(session_key) ON DELETE SET NULL,
-    wake_due_at INTEGER
-);
-
-CREATE UNIQUE INDEX managed_workers_conversation_session_idx
-    ON managed_workers(conversation_session_id);
 
 CREATE TRIGGER protect_revoked_computer BEFORE UPDATE ON agent_nodes
 WHEN OLD.revoked <> 0 AND (

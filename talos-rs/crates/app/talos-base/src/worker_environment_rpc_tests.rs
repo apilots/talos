@@ -350,7 +350,6 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
         .await
         .unwrap();
     let params = FsDirectoryReadRequest {
-        wake_if_sleeping: None,
         node_id: None,
         path: Some(home.path().into()),
     };
@@ -373,7 +372,6 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
             .read_directory(
                 context.clone(),
                 FsDirectoryReadRequest {
-                    wake_if_sleeping: None,
                     node_id: None,
                     path: Some(home.path().into())
                 }

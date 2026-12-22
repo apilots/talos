@@ -28,7 +28,6 @@ fn created() -> CreatedNode {
             owner_user_id: Some("alice".into()),
             available: false,
             credential_expires_at: Some(3600),
-            managed_worker_phase: None,
             system_info: None,
         },
         credential: NodeCredential {

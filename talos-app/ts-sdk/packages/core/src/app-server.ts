@@ -21,7 +21,7 @@ import {
   invokeGatewayRpc,
   type GatewayRpcCall,
 } from "./generated/gateway-client";
-import { decodeManagedWorkerResponse, type FileUploadOptions } from "./adapters";
+import type { FileUploadOptions } from "./adapters";
 import type { FileDownloadResponse, FileUploadData } from "./types";
 
 export type AppServerEventHandler = (
@@ -234,21 +234,7 @@ export class AppServerClient extends GeneratedGatewayClient {
   agentProviders = createAgentProviderRpc(this.call);
   agents = createAgentRpc(this.call);
 
-  computers = {
-    ...createComputerRpc(this.call),
-    readManagedWorker: () =>
-      super.readManagedWorker({}).then(decodeManagedWorkerResponse),
-    createManagedWorker: () =>
-      super.createManagedWorker({}).then(decodeManagedWorkerResponse),
-    startManagedWorker: (params: AppProtocol.ManagedWorkerActionRequest) =>
-      super.startManagedWorker(params).then(decodeManagedWorkerResponse),
-    stopManagedWorker: (params: AppProtocol.ManagedWorkerActionRequest) =>
-      super.stopManagedWorker(params).then(decodeManagedWorkerResponse),
-    resetManagedWorker: (params: AppProtocol.ManagedWorkerActionRequest) =>
-      super.resetManagedWorker(params).then(decodeManagedWorkerResponse),
-    deleteManagedWorker: (params: AppProtocol.DeleteManagedWorkerRequest) =>
-      super.deleteManagedWorker(params).then(decodeManagedWorkerResponse),
-  };
+  computers = createComputerRpc(this.call);
 
   getProjectById(projectId: string): Promise<AppProtocol.ProjectReadResponse> {
     return this.getProject({ project_id: projectId });

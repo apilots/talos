@@ -83,10 +83,9 @@ export function ComputerInspector({
         {t("common:loading")}
       </p>
     );
-  const phase = node.managedWorkerPhase;
   const status = computerStatus(node, local, localRuntime);
   const personal =
-    Boolean(directoryNode) && !phase && node.mode === "remote" && node.ownerUserId === connection.userId;
+    Boolean(directoryNode) && node.mode === "remote" && node.ownerUserId === connection.userId;
   const canRecover =
     Boolean(getDesktopBridge()) &&
     personal &&
@@ -107,7 +106,7 @@ export function ComputerInspector({
           type="button"
           variant="secondary"
           className={inspectorActionButtonClassName}
-          title={!phase && !node.available ? t("computers:offlineHelp") : t("computers:open")}
+          title={!node.available ? t("computers:offlineHelp") : t("computers:open")}
           onClick={() => onOpen(node.nodeId)}
         >
           <Laptop aria-hidden="true" size={14} className="shrink-0 text-muted" />

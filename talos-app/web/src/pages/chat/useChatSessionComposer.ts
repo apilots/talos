@@ -36,11 +36,10 @@ interface UseChatSessionComposerOptions {
   session?: SessionInfo;
   sessionId: string;
   nodeId?: string;
-  managedTalo: boolean;
   observeSession: boolean;
   canSend: boolean;
   stageOfflineAttachments: boolean;
-  taloConversation?: boolean;
+  agentConversation?: boolean;
   onTurnSubmit?: () => void;
 }
 
@@ -53,11 +52,10 @@ export function useChatSessionComposer({
   session,
   sessionId,
   nodeId,
-  managedTalo,
   observeSession,
   canSend,
   stageOfflineAttachments,
-  taloConversation = false,
+  agentConversation = false,
   onTurnSubmit,
 }: UseChatSessionComposerOptions) {
   const [draftModel, setDraftModel] = useState<ModelRef>();
@@ -91,7 +89,7 @@ export function useChatSessionComposer({
     sessionId,
   });
   const { boundProject, selectedProjectId } = useSelectedSessionProject({
-    activeProjectId: taloConversation ? UNBOUND_PROJECT_ID : projectsView.activeProjectId,
+    activeProjectId: agentConversation ? UNBOUND_PROJECT_ID : projectsView.activeProjectId,
     draftProjectId,
     projects: projectsView.projects,
     sessionExists: Boolean(session),
@@ -102,7 +100,7 @@ export function useChatSessionComposer({
     ?? currentModel
     ?? "Unknown";
 
-  const automation = { ...useSessionAutomation(sessionId, Boolean(session) && observeSession, managedTalo), activeTurn: chat.automationTurn };
+  const automation = { ...useSessionAutomation(sessionId, Boolean(session) && observeSession), activeTurn: chat.automationTurn };
   const scope = useProductScope();
   const owner = JSON.stringify([scope, sessionId, session?.nodeId ?? nodeId]);
   const ownerRef = useRef<string | undefined>(owner);
@@ -213,7 +211,7 @@ export function useChatSessionComposer({
     onSend: async (attachments, mode) => {
       if (ownerRef.current !== owner) throw new DOMException("The message could not be sent.", "AbortError");
       const text = chat.draft;
-      const prepared = await prepareAutomationMessage(text, mode, nodeId, managedTalo);
+      const prepared = await prepareAutomationMessage(text, mode, nodeId);
       if (ownerRef.current !== owner) throw new DOMException("The message could not be sent.", "AbortError");
       if (prepared.kind === "management") {
         if (!session) throw automationRequestError("chatRequired");

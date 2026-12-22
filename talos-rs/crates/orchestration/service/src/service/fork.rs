@@ -55,10 +55,6 @@ impl TalosService {
             .await?;
         self.connect_selected_computer(actor, &binding.execution_node_id)
             .await?;
-        let admission = self
-            .nodes
-            .acquire_managed_worker(actor, &binding.execution_node_id)
-            .await?;
         let binding = self.sessions.resolve_settings(binding).await?;
         let _child = self.turns.pin_session(&id)?;
         let (child, cutoff) = self
@@ -72,7 +68,6 @@ impl TalosService {
             )
             .await?;
         self.turns.project_fork_history(&child, cutoff).await?;
-        drop(admission);
         self.get_session(actor, &id).await
     }
 }

@@ -580,7 +580,6 @@ fn to_node_info(node: StoredNode, available: bool) -> NodeInfo {
         owner_user_id: Some(node.owner_user_id),
         available,
         credential_expires_at: node.credential_expires_at,
-        managed_worker_phase: None,
         system_info: node.system_info,
     }
 }

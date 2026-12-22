@@ -3,7 +3,6 @@ use super::*;
 use crate::channel_server::ChannelServer;
 use talos_channel::TelegramChannel;
 use talos_gateway_http::{HttpServer, ServerLifecycle, ServerLifecycleState};
-use talos_service::AgentNodeService;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use webui::resolve_packaged_webui_dir;
@@ -17,7 +16,6 @@ pub struct TalosServerRuntime {
     http_server: HttpServer,
     channel_server: Option<ChannelServer>,
     node_rpc_server: Option<agent_node_rpc::NodeRpcServer>,
-    managed_worker: Option<(AgentNodeService, talos_fs::FileLock)>,
     gateway_url: String,
     shutdown_token: CancellationToken,
     lifecycle: Arc<ServerLifecycle>,
@@ -115,7 +113,6 @@ impl TalosServerRuntime {
             http_server,
             channel_server,
             node_rpc_server,
-            managed_worker,
             gateway_url: _,
             shutdown_token,
             lifecycle,
@@ -144,14 +141,6 @@ impl TalosServerRuntime {
         });
 
         let mut tasks = JoinSet::new();
-        if let Some((nodes, lock)) = managed_worker {
-            let shutdown = shutdown_token.clone();
-            tasks.spawn(async move {
-                let _lock = lock;
-                nodes.run_managed_workers(shutdown).await;
-                Ok(())
-            });
-        }
         let shutdown_token_for_http = shutdown_token.clone();
         tasks.spawn(async move { http_server.run_with_shutdown(shutdown_token_for_http).await });
         if let Some(channel_server) = channel_server {
@@ -239,8 +228,6 @@ pub(super) async fn start_server_after_startup(
         .node_service
         .as_ref()
         .expect("Server product owns the control plane");
-    let managed_worker =
-        application_managed_worker::configure(&config, nodes, runtime.auth_service.clone()).await?;
 
     let node_rpc_server = config
         .agent_node
@@ -325,7 +312,6 @@ pub(super) async fn start_server_after_startup(
         http_server,
         channel_server,
         node_rpc_server,
-        managed_worker,
     })
 }
 

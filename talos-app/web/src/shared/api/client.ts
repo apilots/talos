@@ -4,7 +4,6 @@ import { DESKTOP_CLOUD_ORIGIN } from "@talos/sdk-app-server/desktop";
 import { connectionScope } from "@/shared/store/connection-scope";
 import { bindComputerTarget, deferProductClient } from "./computer-target";
 import { actorCredentialsFromToken, createDesktopTalosClient, getDesktopBridge } from "./desktop-client";
-import { canUseTalo } from "@/shared/types/account";
 import { desktopProductOwner, withManagementTimeout, type ProductTarget } from "./desktop-product-owner";
 import { productQueries, sessionComputer, type SessionDetail } from "./product-queries";
 import { sessionRouteComputer } from "./session-route";
@@ -25,8 +24,7 @@ export type TalosWebClient = {
   builtinJobs: BrowserTalosClient["builtinJobs"];
   computers: Methods<
     BrowserTalosClient["computers"],
-    "local" | "list" | "read" | "rename" | "setStatus" | "delete" |
-    "readManagedWorker" | "createManagedWorker" | "startManagedWorker" | "stopManagedWorker" | "resetManagedWorker" | "deleteManagedWorker"
+    "local" | "list" | "read" | "rename" | "setStatus" | "delete"
   >;
   auth: Methods<BrowserTalosClient["auth"], "logout">;
   user: Methods<BrowserTalosClient["user"], "current">;
@@ -99,9 +97,6 @@ export function getServerTalosClient() {
       read: (request, signal) => signal
         ? directory.read(request, signal)
         : withManagementTimeout(timeout => directory.read(request, timeout)),
-      readManagedWorker: signal => signal
-        ? directory.readManagedWorker(signal)
-        : withManagementTimeout(timeout => directory.readManagedWorker(timeout)),
     };
   }
   return client;
@@ -175,12 +170,19 @@ export function getTalosClient(target?: string | ClientTarget): TalosWebClient |
   });
   const cloud = decorateCloud(sdk);
   if (request?.service === "server") return Promise.resolve(cloud);
-  const routing = desktopProductOwner(local, cloud, productQueries, scope, canUseTalo(state.connection),
-    state.connection.authStatus === "authenticated", state.connection.controlPlaneEndpoint, async () => {
+  const routing = desktopProductOwner(
+    local,
+    cloud,
+    productQueries,
+    scope,
+    state.connection.authStatus === "authenticated",
+    async () => {
       const response = await bridge.invoke<import("@talos/sdk-core").AppProtocol.DesktopWorkerIdentityResponse>("desktop/workerIdentity", null);
       if (response.status === "error") throw new TalosApiError(response.error);
       return response.data.nodeId;
-    }, nodeId ?? undefined);
+    },
+    nodeId ?? undefined,
+  );
   if (request) return routing.resolve({ ...request, nodeId }).then(bind);
   const host = { ...local, sessions: { ...local.sessions, get: (request: Parameters<TalosWebClient["sessions"]["get"]>[0]) => routing.readSession(request.sessionId, request.includeAgentIdentity, request.passive) } };
   const client = nodeId ? bindComputerTarget(deferProductClient(host, () => routing.resolve({ nodeId })), nodeId) : host;

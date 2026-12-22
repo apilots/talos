@@ -16,10 +16,8 @@ export function computerStatus(
     };
   }
   return {
-    label: node.managedWorkerPhase && node.managedWorkerPhase !== "ready"
-      ? `talo.phase.${node.managedWorkerPhase}` as const
-      : node.status === "disabled" ? "remoteDisabled" as const
-        : node.available ? "online" as const : "offline" as const,
+    label: node.status === "disabled" ? "remoteDisabled" as const
+      : node.available ? "online" as const : "offline" as const,
     ready: node.available,
     remoteDisabled: false,
   };

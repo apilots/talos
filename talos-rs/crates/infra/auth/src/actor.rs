@@ -70,10 +70,6 @@ impl Actor {
             .is_none_or(|selected| selected == node)
     }
 
-    pub fn can_use_managed_worker(&self) -> bool {
-        !self.auth_disabled && self.role.can_use_managed_worker(self.user_type)
-    }
-
     pub fn with_auth_disabled(mut self, auth_disabled: bool) -> Self {
         self.auth_disabled = auth_disabled;
         self

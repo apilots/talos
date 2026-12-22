@@ -10,7 +10,6 @@ talos_app_protocol::gateway_method_policy! {
         Initialize, DesktopStreamOpen, DesktopStreamSend, DesktopStreamClose,
         DesktopWorkerIdentity, DesktopWorkerEnroll,
         FilePreviewPrepare, FilePreviewRead, FilePreviewClose, ComputerLocal,
-        ComputerReadManagedWorker, ComputerCreateManagedWorker,
         TrajectoryCapabilities, TurnStart, EventUnsubscribe, FileUpload, FileContent,
         AuthLogout, AuthLoginStart, AuthLoginStatus, AuthSessionClear, UserCurrent;
     control_plane:
@@ -26,26 +25,6 @@ macro_rules! impl_embedded_gateway_client {
 
             async fn local_computer(&mut self) -> TalosResult<talos_types::LocalComputerResponse> {
                 self.runtime.service.local_computer(&self.actor).await
-            }
-
-            async fn read_managed_worker(
-                &mut self,
-            ) -> TalosResult<talos_types::ManagedWorkerResponse> {
-                if let Some(remote) = &self.remote {
-                    return remote.lock().await.read_managed_worker().await;
-                }
-
-                self.gateway().read_managed_worker(&self.actor).await
-            }
-
-            async fn create_managed_worker(
-                &mut self,
-            ) -> TalosResult<talos_types::ManagedWorkerResponse> {
-                if let Some(remote) = &self.remote {
-                    return remote.lock().await.create_managed_worker().await;
-                }
-
-                self.gateway().create_managed_worker(&self.actor).await
             }
 
             async fn clear_auth_session(

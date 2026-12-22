@@ -138,7 +138,6 @@ impl AgentNodeService {
             .store
             .list(ListNodesParams {
                 exclude_node_id: None,
-                include_managed_workers: actor.can_use_managed_worker(),
                 scope,
                 query: None,
                 cursor: request.cursor,
@@ -170,7 +169,6 @@ impl AgentNodeService {
         }
         let _lifecycle = self.lock_lifecycle(&request.node_id).await;
         let old = self.owned_node(actor, &request.node_id).await?;
-        self.reject_managed_node_mutation(&request.node_id).await?;
         let revoked = old.endpoint != request.endpoint || request.status == NodeStatus::Disabled;
         let record = self
             .store
@@ -198,7 +196,6 @@ impl AgentNodeService {
     ) -> TalosResult<NodeCredential> {
         let _lifecycle = self.lock_lifecycle(&request.node_id).await;
         self.owned_node(actor, &request.node_id).await?;
-        self.reject_managed_node_mutation(&request.node_id).await?;
         validate_expiry(request.expires_at, now())?;
         let token = new_token()?;
         self.store

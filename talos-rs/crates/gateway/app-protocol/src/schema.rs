@@ -25,7 +25,6 @@ use error_codes::{export_app_server_error_code, export_error_code_runtime_enum};
 mod typescript;
 pub use automation::generate_typescript as generate_automation_typescript;
 use typescript::export;
-pub use typescript::generate_worker_runtime_typescript;
 
 use crate::errors::AppServerErrorBody;
 use crate::jsonrpc::JsonRpcMessage;
@@ -49,10 +48,7 @@ pub struct AppProtocolSchemaRoot {
     pub server_notification: ServerNotification,
     pub server_request: ServerRequest,
     pub error: AppServerErrorBody,
-    pub worker_runtime_candidate: talos_types::WorkerRuntimeCandidate,
-    pub worker_runtime_settings_response: talos_types::WorkerRuntimeSettingsResponse,
     pub delete_computer_response: talos_types::DeleteComputerResponse,
-    pub managed_worker_response: talos_types::ManagedWorkerResponse,
     pub local_computer_response: talos_types::LocalComputerResponse,
     pub computer_list_response: talos_types::ComputerListResponse,
     pub desktop_worker_identity_response: talos_types::DesktopWorkerIdentityResponse,
@@ -386,17 +382,8 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_types::ListNodesRequest>());
     output.push_str(&export::<talos_types::UpdateNodeRequest>());
     output.push_str(&export::<talos_types::RotateCredentialRequest>());
-    output.push_str("export type * from \"./worker-runtime\";\n\n");
     output.push_str(&export::<talos_types::LocalComputerResponse>());
     output.push_str(&export::<talos_types::ComputerListRequest>());
-    output.push_str(&export::<crate::requests::ManagedWorkerParams>());
-    output.push_str(&export::<talos_types::ManagedWorkerResponse>());
-    output.push_str(&export::<talos_types::ManagedWorkerInfo>());
-    output.push_str(&export::<talos_types::ManagedWorkerPhase>());
-    output.push_str(&export::<talos_types::ManagedWorkerOperation>());
-    output.push_str(&export::<talos_types::ManagedWorkerDiskQuota>());
-    output.push_str(&export::<talos_types::ManagedWorkerActionRequest>());
-    output.push_str(&export::<talos_types::DeleteManagedWorkerRequest>());
     output.push_str(&export::<talos_types::ComputerListResponse>());
     output.push_str(&export::<talos_types::RenameComputerRequest>());
     output.push_str(&export::<talos_types::DeleteComputerRequest>());

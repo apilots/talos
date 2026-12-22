@@ -11,10 +11,14 @@ import { MemoryPage } from "./MemoryPage";
 const useMemoryPageMock = vi.fn<typeof buildMemoryState>();
 const useConnectionSettingsMock = vi.fn<() => { connection: import("@/features/connection/store").ConnectionState }>();
 
-vi.mock("@/features/memory", () => ({
-  formatMemoryDate: () => "Apr 21, 2026",
-  useMemoryPage: () => useMemoryPageMock(),
-}));
+vi.mock("@/features/memory", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/features/memory")>();
+  return {
+    ...actual,
+    formatMemoryDate: () => "Apr 21, 2026",
+    useMemoryPage: () => useMemoryPageMock(),
+  };
+});
 
 vi.mock("@/features/connection", () => ({
   useConnectionSettings: () => useConnectionSettingsMock(),
