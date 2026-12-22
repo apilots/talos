@@ -36,7 +36,7 @@ async fn read(
     actor: SelectedActor,
     Path(agent_id): Path<String>,
     Query(query): Query<ReadQuery>,
-) -> Result<JsonResponse<PersonalAgentInfo>, ApiError> {
+) -> Result<JsonResponse<AgentInfo>, ApiError> {
     let request = AgentReadRequest {
         agent_ref: AgentRef {
             node_id: query.node_id,

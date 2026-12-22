@@ -2,8 +2,8 @@ use super::*;
 use crate::runtime::host::tests::UnusedFiles;
 use talos_config::{Config, TalosPaths};
 
-#[path = "harness_personal_session_tests.rs"]
-mod personal_sessions;
+#[path = "harness_agent_session_tests.rs"]
+mod agent_sessions;
 
 #[path = "definitions_acp_tests.rs"]
 mod acp;
@@ -338,11 +338,7 @@ async fn admit(harness: &dyn AgentHarness, params: AgentRunParams) {
 async fn bound_definition_and_canonical_history_survive_edit_restart_and_removal() {
     let home = tempfile::tempdir().unwrap();
     let worker = build_worker(home.path()).await;
-    std::fs::write(
-        home.path().join(".env"),
-        "PERSONAL_AGENT_TEST_VALUE=expanded\n",
-    )
-    .unwrap();
+    std::fs::write(home.path().join(".env"), "AGENT_TEST_VALUE=expanded\n").unwrap();
     let first = worker
         .agent_definitions()
         .create(context(), create())
@@ -374,7 +370,7 @@ async fn bound_definition_and_canonical_history_survive_edit_restart_and_removal
             AgentDefinitionUpdateParams {
                 agent_id: first.agent_id.clone(),
                 expected_definition_revision: first.definition_revision,
-                name: "${PERSONAL_AGENT_TEST_VALUE}".into(),
+                name: "${AGENT_TEST_VALUE}".into(),
                 enabled: true,
                 description: "Changed".into(),
             },

@@ -70,12 +70,12 @@ mod timeline_access;
 #[path = "trajectory.rs"]
 mod trajectory;
 
+#[path = "agent_catalog.rs"]
+mod agent_catalog;
 #[path = "agent_inventory.rs"]
 mod agent_inventory;
-#[path = "personal_agent_catalog.rs"]
-mod personal_agent_catalog;
-#[path = "personal_agents.rs"]
-mod personal_agents;
+#[path = "agents.rs"]
+mod agents;
 
 #[derive(Clone)]
 pub struct TalosService {

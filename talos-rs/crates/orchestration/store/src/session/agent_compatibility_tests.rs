@@ -4,7 +4,7 @@ use agent_protocol::AgentDefinitionObservation;
 use talos_types::{AgentProviderKind, AgentRef};
 
 #[tokio::test]
-async fn personal_conversation_identity_uses_exact_durable_binding_after_retirement() {
+async fn agent_conversation_identity_uses_exact_durable_binding_after_retirement() {
     let sessions = store().await;
     sessions.storage.execute("INSERT INTO agent_nodes(node_id,display_name,mode,created_at,updated_at) VALUES('embedded','Embedded','embedded',0,0)", &[]).await.unwrap();
     let catalog = SqliteAgentStore::new(sessions.storage.clone());
@@ -13,10 +13,7 @@ async fn personal_conversation_identity_uses_exact_durable_binding_after_retirem
         agent_id: "agent-a".into(),
     };
     let mut session = record("personal-session", "user-1", None, None);
-    assert!(!sessions
-        .is_personal_agent_conversation(&session)
-        .await
-        .unwrap());
+    assert!(!sessions.is_agent_conversation(&session).await.unwrap());
 
     catalog
         .observe(
@@ -24,7 +21,7 @@ async fn personal_conversation_identity_uses_exact_durable_binding_after_retirem
             &[AgentDefinitionObservation {
                 agent_id: target.agent_id.clone(),
                 conversation_session_id: Some(session.id.clone()),
-                name: "Personal Agent".into(),
+                name: "Agent".into(),
                 enabled: true,
                 provider_kind: AgentProviderKind::Kernel,
                 provider_available: true,
@@ -34,10 +31,7 @@ async fn personal_conversation_identity_uses_exact_durable_binding_after_retirem
         )
         .await
         .unwrap();
-    assert!(sessions
-        .is_personal_agent_conversation(&session)
-        .await
-        .unwrap());
+    assert!(sessions.is_agent_conversation(&session).await.unwrap());
 
     // A different Session, Worker or routed Agent must retain the ordinary legacy wire shape.
     for (node, agent, id) in [
@@ -48,10 +42,7 @@ async fn personal_conversation_identity_uses_exact_durable_binding_after_retirem
         session.execution_node_id = node.into();
         session.agent_id = agent.into();
         session.id = id.into();
-        assert!(!sessions
-            .is_personal_agent_conversation(&session)
-            .await
-            .unwrap());
+        assert!(!sessions.is_agent_conversation(&session).await.unwrap());
     }
 
     session = record("personal-session", "user-1", None, None);
@@ -59,10 +50,7 @@ async fn personal_conversation_identity_uses_exact_durable_binding_after_retirem
     let reloaded = SqliteSessionStore::new(sessions.storage.clone())
         .await
         .unwrap();
-    assert!(reloaded
-        .is_personal_agent_conversation(&session)
-        .await
-        .unwrap());
+    assert!(reloaded.is_agent_conversation(&session).await.unwrap());
 }
 
 #[tokio::test]
@@ -87,8 +75,5 @@ async fn custom_static_route_keeps_ordinary_session_identity() {
         )
         .await
         .unwrap();
-    assert!(!sessions
-        .is_personal_agent_conversation(&session)
-        .await
-        .unwrap());
+    assert!(!sessions.is_agent_conversation(&session).await.unwrap());
 }

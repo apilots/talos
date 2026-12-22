@@ -56,8 +56,8 @@ pub trait SessionStore: Send + Sync {
         pinned: Option<bool>,
     ) -> TalosResult<Option<bool>>;
 
-    /// Identify a Personal Agent conversation from durable observations, including retired Agents.
-    async fn is_personal_agent_conversation(&self, _record: &SessionRecord) -> TalosResult<bool> {
+    /// Identify an Agent conversation from durable observations, including retired Agents.
+    async fn is_agent_conversation(&self, _record: &SessionRecord) -> TalosResult<bool> {
         Ok(false)
     }
 
@@ -154,7 +154,7 @@ impl SqliteSessionStore {
 
 #[async_trait]
 impl SessionStore for SqliteSessionStore {
-    async fn is_personal_agent_conversation(&self, record: &SessionRecord) -> TalosResult<bool> {
+    async fn is_agent_conversation(&self, record: &SessionRecord) -> TalosResult<bool> {
         self.storage
             .exists(
                 "SELECT 1 FROM agents WHERE pending=0 AND node_id=? AND agent_id=? AND conversation_session_id=? LIMIT 1",

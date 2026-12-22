@@ -64,7 +64,7 @@ it("returns an empty page without querying /v1/agents when All Computers has 0 c
 it("recovers the selected definition after its Worker reconnects without remounting", async () => {
   vi.useFakeTimers();
   const ref = { nodeId: "worker-b", agentId: "reviewer" };
-  const agent: AppProtocol.PersonalAgentInfo = {
+  const agent: AppProtocol.AgentInfo = {
     summary: { agentRef: ref, activity: null, conversationSessionId: "fixed-session", name: "Reviewer", enabled: true, providerKind: "kernel", definitionRevision: 1, system: false, metadata: null, available: true },
     definition: { agentId: ref.agentId, conversationSessionId: "fixed-session", name: "Reviewer", enabled: true, description: "", providerKind: "kernel", definitionRevision: 1, system: false },
   };

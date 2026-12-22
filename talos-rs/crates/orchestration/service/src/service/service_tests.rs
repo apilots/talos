@@ -50,8 +50,8 @@ pub(super) enum TestAgentExecutionMode {
     ClearFailsOnSecondCall(Arc<std::sync::atomic::AtomicUsize>),
 }
 
-#[path = "personal_agent_catalog_tests.rs"]
-mod personal_agent_catalog_tests;
+#[path = "agent_catalog_tests.rs"]
+mod agent_catalog_tests;
 
 #[path = "session_compatibility_tests.rs"]
 mod compatibility_tests;

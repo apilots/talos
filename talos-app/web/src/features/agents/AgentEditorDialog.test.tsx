@@ -28,7 +28,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
-const source: AppProtocol.PersonalAgentInfo = {
+const source: AppProtocol.AgentInfo = {
   summary: { agentRef: { nodeId: "worker", agentId: "source" }, name: "Reviewer", enabled: true,
     providerKind: "kernel", available: true, definitionRevision: 3, conversationSessionId: "s1", system: false, activity: null, metadata: null },
   definition: { agentId: "source", name: "Reviewer", enabled: true, description: "", providerKind: "kernel", definitionRevision: 3, conversationSessionId: "s1", system: false },
@@ -70,7 +70,7 @@ it("uses Worker availability for Provider options and clears the old model when 
 });
 
 it("edits the default model without changing the bound Provider", async () => {
-  const original: AppProtocol.PersonalAgentInfo = {
+  const original: AppProtocol.AgentInfo = {
     ...source, summary: { ...source.summary, providerKind: "codex" }, definition: { ...source.definition, providerKind: "codex" },
   };
   const selection = { modelRef: { provider: "fixture", id: "a" }, reasoningEffort: null, agentOptions: {} };
@@ -97,7 +97,7 @@ it("edits the default model without changing the bound Provider", async () => {
 it("edits an unavailable Provider definition without changing its binding", async () => {
   api.agentProviders.list.mockResolvedValue({ data: [{ providerKind: "kernel", available: true }, { providerKind: "codex", available: false }] });
   api.workspaceDocs.get.mockResolvedValue({ doc: { content: "# Identity", version_token: "v1" } });
-  const original: AppProtocol.PersonalAgentInfo = {
+  const original: AppProtocol.AgentInfo = {
     ...source, summary: { ...source.summary, providerKind: "codex", available: false }, definition: { ...source.definition, providerKind: "codex" },
   };
   api.agents.update.mockResolvedValue(original);

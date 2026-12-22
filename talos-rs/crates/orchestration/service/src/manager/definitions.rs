@@ -1,4 +1,4 @@
-//! Durable personal Agent definitions and publication through existing Worker owners.
+//! Durable Agent definitions and publication through existing Worker owners.
 use crate::config::ConfigReloadPlan;
 use agent_protocol::*;
 use std::collections::HashMap;

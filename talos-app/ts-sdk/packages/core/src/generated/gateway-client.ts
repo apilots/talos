@@ -9,9 +9,9 @@ export interface GatewayRpcTransport {
 interface GatewayRpcResults {
   "agentProvider/list": AppProtocol.AgentProviderListResponse;
   "agent/list": AppProtocol.AgentListResponse;
-  "agent/read": AppProtocol.PersonalAgentInfo;
-  "agent/create": AppProtocol.PersonalAgentInfo;
-  "agent/update": AppProtocol.PersonalAgentInfo;
+  "agent/read": AppProtocol.AgentInfo;
+  "agent/create": AppProtocol.AgentInfo;
+  "agent/update": AppProtocol.AgentInfo;
   "agent/delete": AppProtocol.AgentDeleteResponse;
   "automation/read": AppProtocol.SessionAutomationSnapshot;
   "automation/execute": AppProtocol.AutomationControlResult;

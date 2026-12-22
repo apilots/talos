@@ -859,6 +859,22 @@
       ],
       "type": "object"
     },
+    "AgentInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "definition": {
+          "$ref": "#/definitions/AgentDefinitionInfo"
+        },
+        "summary": {
+          "$ref": "#/definitions/AgentSummary"
+        }
+      },
+      "required": [
+        "definition",
+        "summary"
+      ],
+      "type": "object"
+    },
     "AgentInterruptOutcome": {
       "description": "Observable result of exact Turn cancellation and cleanup settlement.",
       "oneOf": [
@@ -9361,7 +9377,7 @@
       "description": "Index each JSON-RPC result by wire method, including alias and null results.",
       "properties": {
         "agent/create": {
-          "$ref": "#/definitions/PersonalAgentInfo"
+          "$ref": "#/definitions/AgentInfo"
         },
         "agent/delete": {
           "$ref": "#/definitions/AgentDeleteResponse"
@@ -9370,10 +9386,10 @@
           "$ref": "#/definitions/AgentListResponse"
         },
         "agent/read": {
-          "$ref": "#/definitions/PersonalAgentInfo"
+          "$ref": "#/definitions/AgentInfo"
         },
         "agent/update": {
-          "$ref": "#/definitions/PersonalAgentInfo"
+          "$ref": "#/definitions/AgentInfo"
         },
         "agentProvider/list": {
           "$ref": "#/definitions/AgentProviderListResponse"
@@ -13668,22 +13684,6 @@
         "callId",
         "params",
         "state"
-      ],
-      "type": "object"
-    },
-    "PersonalAgentInfo": {
-      "additionalProperties": false,
-      "properties": {
-        "definition": {
-          "$ref": "#/definitions/AgentDefinitionInfo"
-        },
-        "summary": {
-          "$ref": "#/definitions/AgentSummary"
-        }
-      },
-      "required": [
-        "definition",
-        "summary"
       ],
       "type": "object"
     },
@@ -21996,6 +21996,9 @@
     "agent_delete_response": {
       "$ref": "#/definitions/AgentDeleteResponse"
     },
+    "agent_info": {
+      "$ref": "#/definitions/AgentInfo"
+    },
     "agent_list_response": {
       "$ref": "#/definitions/AgentListResponse"
     },
@@ -22281,9 +22284,6 @@
     "pending_user_action": {
       "$ref": "#/definitions/PendingUserAction"
     },
-    "personal_agent_info": {
-      "$ref": "#/definitions/PersonalAgentInfo"
-    },
     "plugin_disable_response": {
       "$ref": "#/definitions/PluginDisableResponse"
     },
@@ -22479,6 +22479,7 @@
   },
   "required": [
     "agent_delete_response",
+    "agent_info",
     "agent_list_response",
     "agent_provider_list_response",
     "auth_logout_response",
@@ -22574,7 +22575,6 @@
     "node_credential",
     "node_info",
     "pending_user_action",
-    "personal_agent_info",
     "plugin_disable_response",
     "plugin_enable_response",
     "plugin_install_response",

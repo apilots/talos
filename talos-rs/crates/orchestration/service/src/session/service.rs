@@ -465,14 +465,10 @@ impl SessionService {
     ) -> TalosResult<SessionPatch> {
         if let Some(OptionalCurrentDirectoryPatch::Set { path }) = patch.current_directory.as_ref()
         {
-            if self
-                .session_store
-                .is_personal_agent_conversation(record)
-                .await?
-            {
+            if self.session_store.is_agent_conversation(record).await? {
                 return Err(TalosError::new(
                     talos_error::ErrorCode::InvalidRequest,
-                    "Personal Agent conversations do not bind a project directory.",
+                    "Agent conversations do not bind a project directory.",
                 ));
             }
             patch.current_directory = self

@@ -43,7 +43,7 @@ fn declarations() -> Vec<(String, String)> {
         talos_types::ExternalPermissionOptionKind,
         talos_types::ExternalPermissionResponse,
         talos_types::AgentSummary,
-        talos_types::PersonalAgentInfo,
+        talos_types::AgentInfo,
         talos_types::AgentListRequest,
         talos_types::AgentListResponse,
         talos_types::AgentReadRequest,

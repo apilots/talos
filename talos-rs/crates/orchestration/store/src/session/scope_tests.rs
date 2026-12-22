@@ -7,8 +7,8 @@ use talos_storage::Storage;
 use talos_types::talos::{SessionSourceProvider, SessionSourceType};
 use talos_types::{ModelRef, ModelSelection, SessionConf};
 
-#[path = "personal_agent_compatibility_tests.rs"]
-mod personal_agent_compatibility_tests;
+#[path = "agent_compatibility_tests.rs"]
+mod agent_compatibility_tests;
 
 fn record(
     id: &str,

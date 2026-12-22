@@ -97,7 +97,7 @@ impl<P: AgentProvider> AgentHarness for Harness<P> {
         session: AgentSessionContext,
     ) -> AgentFuture<'_, AgentResult<Option<SessionExecutionState>>> {
         Box::pin(async move {
-            if self.unadmitted_personal_child(&session)
+            if self.unadmitted_agent_child(&session)
                 && self.saved_session(&session).await?.is_none()
             {
                 return Ok(None);

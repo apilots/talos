@@ -112,7 +112,7 @@ async fn history_reads_session_input_provenance_from_the_worker() {
 }
 
 #[tokio::test]
-async fn send_session_message_succeeds_for_personal_agent_scoped_workspace_and_preserves_auth() {
+async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_auth() {
     use talos_router::Router;
     use talos_store::node::NodeStore;
     use talos_types::{
@@ -234,7 +234,7 @@ async fn send_session_message_succeeds_for_personal_agent_scoped_workspace_and_p
                 },
                 name: "Personal Helper".into(),
                 enabled: true,
-                description: "Personal agent".into(),
+                description: "Custom agent".into(),
                 provider_kind: AgentProviderKind::Kernel,
                 avatar: AgentAvatar::Preset {
                     shape: AgentAvatarShape::Orbit,
@@ -247,7 +247,7 @@ async fn send_session_message_succeeds_for_personal_agent_scoped_workspace_and_p
         .unwrap();
     let session_id = created.definition.conversation_session_id.unwrap();
 
-    let mut initial = start_turn_request(&session_id, "hello personal agent");
+    let mut initial = start_turn_request(&session_id, "hello agent");
     initial.agent_id = Some(agent_id.into());
     initial.node_id = Some("embedded".into());
     service

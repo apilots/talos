@@ -22,8 +22,8 @@ mod shutdown_tests;
 #[path = "desktop_cloud_grant_tests.rs"]
 mod cloud_grant_tests;
 
-#[path = "personal_agent_retry_tests.rs"]
-mod personal_agent_retry_tests;
+#[path = "agent_retry_tests.rs"]
+mod agent_retry_tests;
 
 static TEMP_DIR_COUNTER: AtomicUsize = AtomicUsize::new(0);
 

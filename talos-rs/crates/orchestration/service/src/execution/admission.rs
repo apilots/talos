@@ -178,7 +178,7 @@ impl ExecutionEngine {
                             .get_or_insert(error.clone());
                     }
                     match harness.read_session_execution_state(session.clone()).await {
-                        // A Personal Agent child rejected at its first budget check has no
+                        // An Agent child rejected at its first budget check has no
                         // journal row. Restore the reservation without inventing a cursor.
                         Ok(None) if error.is_code(ErrorCode::SessionBudgetExceeded) => {
                             reservation.rollback();

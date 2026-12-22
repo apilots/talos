@@ -8,9 +8,9 @@ macro_rules! gateway_api_manifest {
         $cb! {
             (AgentProviderList, "agentProvider/list", list_agent_providers, $crate::__reexports::talos_types::GetNodeRequest, $crate::__reexports::talos_types::AgentProviderListResponse, [], obj, normal, none);
             (AgentList, "agent/list", list_agents, $crate::__reexports::talos_types::AgentListRequest, $crate::__reexports::talos_types::AgentListResponse, [], obj, normal, none);
-            (AgentRead, "agent/read", read_agent, $crate::__reexports::talos_types::AgentReadRequest, $crate::__reexports::talos_types::PersonalAgentInfo, [], obj, normal, none);
-            (AgentCreate, "agent/create", create_agent, $crate::__reexports::talos_types::AgentCreateRequest, $crate::__reexports::talos_types::PersonalAgentInfo, [], obj, normal, none);
-            (AgentUpdate, "agent/update", update_agent, $crate::__reexports::talos_types::AgentUpdateRequest, $crate::__reexports::talos_types::PersonalAgentInfo, [], obj, normal, none);
+            (AgentRead, "agent/read", read_agent, $crate::__reexports::talos_types::AgentReadRequest, $crate::__reexports::talos_types::AgentInfo, [], obj, normal, none);
+            (AgentCreate, "agent/create", create_agent, $crate::__reexports::talos_types::AgentCreateRequest, $crate::__reexports::talos_types::AgentInfo, [], obj, normal, none);
+            (AgentUpdate, "agent/update", update_agent, $crate::__reexports::talos_types::AgentUpdateRequest, $crate::__reexports::talos_types::AgentInfo, [], obj, normal, none);
             (AgentDelete, "agent/delete", delete_agent, $crate::__reexports::talos_types::AgentDeleteRequest, $crate::__reexports::talos_types::AgentDeleteResponse, [], obj, normal, none);
             (AutomationRead, "automation/read", session_automation, $crate::__reexports::talos_types::SessionAutomationReadRequest, $crate::__reexports::talos_types::SessionAutomationSnapshot, [], obj, normal, none);
             (AutomationExecute, "automation/execute", execute_automation, $crate::__reexports::talos_types::AutomationRequest, $crate::__reexports::talos_types::AutomationControlResult, [], obj, normal, none);

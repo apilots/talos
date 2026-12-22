@@ -24,8 +24,8 @@ fn cursor_compares_the_local_alias_with_remote_computers() {
         metadata: None,
         available: true,
     };
-    let local = personal_agent_catalog::public_node_id("embedded", Some("z-local"));
-    let page = personal_agent_catalog::catalog_page(
+    let local = agent_catalog::public_node_id("embedded", Some("z-local"));
+    let page = agent_catalog::catalog_page(
         vec![
             (10, agent(local)),
             (10, agent("remote")),

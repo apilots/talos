@@ -27,7 +27,7 @@ async fn personal_conversation_rejects_directory_writes_before_persistence() {
             &[agent_protocol::AgentDefinitionObservation {
                 agent_id: original.agent_id.clone(),
                 conversation_session_id: Some(session_id.into()),
-                name: "Personal Agent".into(),
+                name: "Agent".into(),
                 enabled: true,
                 provider_kind: talos_types::AgentProviderKind::Kernel,
                 provider_available: true,

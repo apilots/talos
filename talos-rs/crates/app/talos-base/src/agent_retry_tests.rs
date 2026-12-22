@@ -145,7 +145,7 @@ async fn management_retries_confirm_commits_without_overwriting_stale_changes() 
 }
 
 #[tokio::test]
-async fn deleted_personal_agent_keeps_history_until_owner_deletes_the_session() {
+async fn deleted_agent_keeps_history_until_owner_deletes_the_session() {
     use talos_service::Actor;
     use talos_store::session::SessionStore;
     use talos_types::*;
@@ -258,7 +258,7 @@ async fn deleted_personal_agent_keeps_history_until_owner_deletes_the_session() 
         }
     })
     .await
-    .expect("Worker did not finish the personal Agent turn");
+    .expect("Worker did not finish the Agent turn");
     let scope = journal.session_scope(session_id).await.unwrap().unwrap();
     assert_eq!(scope.agent_id, target.agent_id);
     let history = || {

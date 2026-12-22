@@ -162,7 +162,7 @@ impl TalosService {
         &self,
         actor: &Actor,
         request: AgentReadRequest,
-    ) -> TalosResult<PersonalAgentInfo> {
+    ) -> TalosResult<AgentInfo> {
         let local = self.agent_target(actor, &request.agent_ref).await?;
         self.ensure_agent_definition_management(actor, &local.node_id)
             .await?;
@@ -193,7 +193,7 @@ impl TalosService {
         &self,
         actor: &Actor,
         request: AgentCreateRequest,
-    ) -> TalosResult<PersonalAgentInfo> {
+    ) -> TalosResult<AgentInfo> {
         let local = self.agent_target(actor, &request.agent_ref).await?;
         self.ensure_agent_definition_management(actor, &local.node_id)
             .await?;
@@ -261,7 +261,7 @@ impl TalosService {
         &self,
         actor: &Actor,
         request: AgentUpdateRequest,
-    ) -> TalosResult<PersonalAgentInfo> {
+    ) -> TalosResult<AgentInfo> {
         let local = self.agent_target(actor, &request.agent_ref).await?;
         self.ensure_agent_definition_management(actor, &local.node_id)
             .await?;
@@ -421,11 +421,11 @@ fn agent_info(
     target: AgentRef,
     definition: AgentDefinitionInfo,
     mut metadata: Option<AgentMetadata>,
-) -> PersonalAgentInfo {
+) -> AgentInfo {
     if let Some(metadata) = &mut metadata {
         metadata.agent_ref = target.clone();
     }
-    PersonalAgentInfo {
+    AgentInfo {
         summary: AgentSummary {
             activity: None,
             conversation_session_id: definition.conversation_session_id.clone(),

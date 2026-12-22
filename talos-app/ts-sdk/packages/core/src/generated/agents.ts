@@ -94,7 +94,7 @@ export type ExternalPermissionResponse = { "type": "selectedOption", optionId: s
 
 export type AgentSummary = { activity: AgentActivity | null, conversationSessionId: string | null, agentRef: AgentRef, name: string, enabled: boolean, providerKind: AgentProviderKind, definitionRevision: number, system: boolean, metadata: AgentMetadata | null, available: boolean, };
 
-export type PersonalAgentInfo = { summary: AgentSummary, definition: AgentDefinitionInfo, };
+export type AgentInfo = { summary: AgentSummary, definition: AgentDefinitionInfo, };
 
 export type AgentListRequest = {
 /**

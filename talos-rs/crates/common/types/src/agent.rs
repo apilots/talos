@@ -1,4 +1,4 @@
-//! Personal Agent management contracts. Executable definitions remain Worker-owned.
+//! Agent management contracts. Executable definitions remain Worker-owned.
 //!
 //! Callers must authorize the exact Computer. Agent identifiers are immutable and retained
 //! across retries. Definition writes commit at the Worker before optional metadata writes;
@@ -166,7 +166,7 @@ pub struct AgentSummary {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]
-pub struct PersonalAgentInfo {
+pub struct AgentInfo {
     pub summary: AgentSummary,
     pub definition: AgentDefinitionInfo,
 }

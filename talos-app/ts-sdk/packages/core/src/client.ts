@@ -394,7 +394,7 @@ export class TalosClient {
           root.forComputer(computerId).agents.list(request, signal),
       }, options);
     },
-    read: ({ agentRef }: AppProtocol.AgentReadRequest): Promise<AppProtocol.PersonalAgentInfo> =>
+    read: ({ agentRef }: AppProtocol.AgentReadRequest): Promise<AppProtocol.AgentInfo> =>
       this.getQueryJson(`/v1/agents/${encodeURIComponent(agentRef.agentId)}`, {
         nodeId: agentRef.nodeId,
       }),

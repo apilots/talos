@@ -140,7 +140,7 @@ function DetailsDialog({ children, onClose, title, trigger }: { children: React.
   const restore = useDialogFocusReturn(trigger);
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}><DialogContent aria-describedby={undefined} className="max-h-[90vh] max-w-sm overflow-auto" onCloseAutoFocus={restore}><DialogTitle className="sr-only">{title}</DialogTitle>{children}</DialogContent></Dialog>;
 }
-function DeleteDialog({ agent, onClose, onDeleted, fallback }: { agent: AppProtocol.PersonalAgentInfo; onClose: () => void; onDeleted: () => void; fallback: RefObject<HTMLButtonElement | null> }) {
+function DeleteDialog({ agent, onClose, onDeleted, fallback }: { agent: AppProtocol.AgentInfo; onClose: () => void; onDeleted: () => void; fallback: RefObject<HTMLButtonElement | null> }) {
   const { t } = useTranslation("agents");
   const scope = useProductScope();
   const cache = useQueryClient();

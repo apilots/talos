@@ -43,7 +43,7 @@ impl<P: AgentProvider> Harness<P> {
         {
             return Err(talos_error::TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
-                "Personal Agent requires its fixed conversation.",
+                "Agent requires its fixed conversation.",
             ));
         }
         bind_session(session, &config, &definition)
@@ -76,7 +76,7 @@ impl<P: AgentProvider> Harness<P> {
         &self,
         context: &mut AgentContext,
     ) -> talos_error::TalosResult<()> {
-        let personal_agent = self.inner.services.binding.as_ref().is_some_and(|binding| {
+        let bound_agent = self.inner.services.binding.as_ref().is_some_and(|binding| {
             binding
                 .definition
                 .read()
@@ -89,7 +89,7 @@ impl<P: AgentProvider> Harness<P> {
                 parent,
                 tree_root_session_id,
                 ..
-            } if personal_agent => {
+            } if bound_agent => {
                 // Service owns tree identity; children inherit the admitted parent's binding.
                 if context.session.session_id == *tree_root_session_id
                     || context.session.session_id == parent.session_id
@@ -132,7 +132,7 @@ impl<P: AgentProvider> Harness<P> {
         {
             return Err(talos_error::TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
-                "Personal Agent conversations do not bind a project directory.",
+                "Agent conversations do not bind a project directory.",
             ));
         }
         let Some(binding) = &self.inner.services.binding else {
@@ -147,7 +147,7 @@ impl<P: AgentProvider> Harness<P> {
         context.model = Some(context.model_selection.resolve_in_catalog(catalog)?);
         Ok(())
     }
-    pub(super) fn unadmitted_personal_child(&self, session: &AgentSessionContext) -> bool {
+    pub(super) fn unadmitted_agent_child(&self, session: &AgentSessionContext) -> bool {
         self.inner.services.binding.as_ref().is_some_and(|binding| {
             binding
                 .definition
@@ -187,7 +187,7 @@ impl<P: AgentProvider> Harness<P> {
         if definition.conversation_session_id.is_some() && !definition.enabled {
             return Err(talos_error::TalosError::new(
                 talos_error::ErrorCode::Conflict,
-                "This Personal Agent is disabled.",
+                "This Agent is disabled.",
             ));
         }
         Ok(Some(definition))

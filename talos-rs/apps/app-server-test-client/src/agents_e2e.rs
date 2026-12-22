@@ -14,11 +14,11 @@ pub(crate) async fn run(binary: &str) -> Result<()> {
         .stderr(Stdio::inherit())
         .kill_on_drop(true)
         .spawn()
-        .context("spawn personal Agent app-server")?;
+        .context("spawn Agent app-server")?;
     let mut input = child.stdin.take().context("app-server stdin")?;
     let mut output = BufReader::new(child.stdout.take().context("app-server stdout")?);
     request(&mut input, &mut output, 1, "initialize", json!({
-        "client_info": {"name":"personal-agents-e2e", "version":env!("CARGO_PKG_VERSION"), "kind":"sdk"},
+        "client_info": {"name":"agents-e2e", "version":env!("CARGO_PKG_VERSION"), "kind":"sdk"},
         "capabilities": {"protocol_version":talos_app_protocol::version::ProtocolVersion::CURRENT,
             "supports_server_requests":false, "supports_event_replay":true}
     })).await?;

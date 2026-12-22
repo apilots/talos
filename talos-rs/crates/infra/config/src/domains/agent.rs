@@ -201,7 +201,7 @@ pub enum AgentWorkspaceScope {
     /// Existing Agents use the complete user workspace root.
     #[default]
     User,
-    /// Personal Agents use a dedicated immutable Agent-id child root.
+    /// Scoped Agents use a dedicated immutable Agent-id child root.
     Agent,
 }
 

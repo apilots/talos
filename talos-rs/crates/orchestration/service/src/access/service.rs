@@ -183,7 +183,7 @@ impl ResourceAccessService {
                 {
                     return Err(TalosError::new(
                         talos_error::ErrorCode::InvalidRequest,
-                        "Personal Agent requires its fixed conversation without a project binding.",
+                        "Agent requires its fixed conversation without a project binding.",
                     ));
                 }
             }

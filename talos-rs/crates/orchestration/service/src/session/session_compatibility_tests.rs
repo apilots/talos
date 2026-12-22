@@ -36,7 +36,7 @@ async fn session_projection_preserves_ordinary_wire_and_retired_personal_identit
             &[AgentDefinitionObservation {
                 agent_id: target.agent_id.clone(),
                 conversation_session_id: Some(session.id.clone()),
-                name: "Personal Agent".into(),
+                name: "Agent".into(),
                 enabled: true,
                 provider_kind: AgentProviderKind::Kernel,
                 provider_available: true,
