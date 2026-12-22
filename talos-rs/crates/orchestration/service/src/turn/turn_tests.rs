@@ -573,3 +573,72 @@ fn selecting_an_agent_preserves_the_main_request_fingerprint() {
     request.agent_id = Some("reviewer".into());
     assert_ne!(designer, start_turn_hash(&request).unwrap());
 }
+
+#[tokio::test]
+async fn back_to_back_turn_start_succeeds_immediately_after_terminal_event() {
+    let execution = Arc::new(RecordingAgentExecution::default());
+    *execution.turn_errors_remaining.lock().unwrap() = 1;
+    let (service, timeline, store, _queue) = test_service(execution.clone()).await;
+    create_test_session_record(&service, store).await;
+    let mut live = timeline.subscribe_live_events();
+
+    async fn wait_terminal(
+        live: &mut crate::timeline::TimelineEventStream,
+        turn_id: &str,
+    ) -> CanonicalAgentEventPayload {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let event = live.recv().await.unwrap();
+                if let Some(agent) = event.event.agent_event() {
+                    if agent.identity.turn_id == turn_id && agent.payload.is_terminal() {
+                        return agent.payload.clone();
+                    }
+                }
+            }
+        })
+        .await
+        .expect("terminal event must arrive")
+    }
+
+    // 1. Failing turn followed immediately by next start on TurnFailed.
+    let first = submit_test_start(
+        &service,
+        test_session(),
+        crate::test_support::start_turn_request("s1", "turn-1"),
+        None,
+    )
+    .await
+    .unwrap();
+    let payload = wait_terminal(&mut live, &first.turn_id).await;
+    assert!(matches!(payload, CanonicalAgentEventPayload::TurnFailed(_)));
+
+    let second = submit_test_start(
+        &service,
+        test_session(),
+        crate::test_support::start_turn_request("s1", "turn-2"),
+        None,
+    )
+    .await
+    .expect("immediate TurnStart after TurnFailed must not fail with ActiveTurnRunning");
+    let payload = wait_terminal(&mut live, &second.turn_id).await;
+    assert!(matches!(
+        payload,
+        CanonicalAgentEventPayload::TurnCompleted(_)
+    ));
+
+    // 2. Completed turn followed immediately by next start on TurnCompleted.
+    let third = submit_test_start(
+        &service,
+        test_session(),
+        crate::test_support::start_turn_request("s1", "turn-3"),
+        None,
+    )
+    .await
+    .expect("immediate TurnStart after TurnCompleted must not fail with ActiveTurnRunning");
+    let payload = wait_terminal(&mut live, &third.turn_id).await;
+    assert!(matches!(
+        payload,
+        CanonicalAgentEventPayload::TurnCompleted(_)
+    ));
+    service.drain_execution_delivery().await;
+}

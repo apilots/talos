@@ -53,7 +53,7 @@ Linux AMD64/ARM64 and Apple silicon Macs are supported. See the [installation gu
 
 ## Quick start
 
-Use Rust, Cargo, `protoc`, Python 3.11+, Node.js 24 and the pnpm version pinned
+Use Rust, Cargo, Python 3.11+, Node.js 24 and the pnpm version pinned
 in [package.json](talos-app/package.json). Bootstrap the repository tools and
 frontend dependencies.
 

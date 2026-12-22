@@ -153,7 +153,7 @@ async fn test_worker_coordinator(
         }
     });
     coordinator
-        .register_worker(
+        .register_node(
             "embedded".into(),
             harness_factory,
             environment,

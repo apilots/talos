@@ -830,3 +830,61 @@ async fn nested_project_keeps_its_directory_and_protects_the_linked_checkout() {
         .is_code(ErrorCode::Conflict));
     assert!(nested.is_dir());
 }
+
+#[tokio::test]
+async fn nested_project_allows_concurrent_nested_sessions_in_same_linked_checkout() {
+    use crate::agent::execution_history::tests::scope;
+    use talos_agent_api::{AgentEvent, AgentEventPayload, AgentTurnStarted};
+
+    let f = Fixture::new().await;
+    let root = f.home.join("linked");
+    git(
+        &f.repository,
+        &["worktree", "add", "--detach", root.to_str().unwrap()],
+    )
+    .await
+    .unwrap();
+    let nested_a = root.join("workspace-a");
+    let nested_b = root.join("workspace-b");
+    tokio::fs::create_dir(&nested_a).await.unwrap();
+    tokio::fs::create_dir(&nested_b).await.unwrap();
+    let mut config = talos_config::Config::default();
+    crate::runtime::test_support::configure_model(&mut config);
+    let mut params = crate::runtime::test_support::run_params(&config, scope(), "message");
+    params.context.project_id = Some("project".into());
+    params.context.working_directory = Some(nested_a.clone());
+    f.owner
+        .prepare_admission(&params.context, AgentProviderKind::Kernel)
+        .await
+        .unwrap();
+    let event = AgentEvent {
+        identity: params.context.identity(),
+        sequence: 1,
+        occurred_at: 1,
+        payload: AgentEventPayload::TurnStarted(AgentTurnStarted {}),
+    };
+    f.owner
+        .store
+        .admit(
+            &scope(),
+            &agent_protocol::AgentExecutionCommand::Run {
+                params: Box::new(params),
+            },
+            vec![event],
+            &agent_protocol::AgentRunCheckpoint {
+                last_sequence: 1,
+                messages: vec![],
+                metrics: Default::default(),
+            },
+        )
+        .await
+        .unwrap();
+
+    let mut second = crate::runtime::test_support::run_params(&config, scope(), "message-2");
+    second.context.session.session_id = "session-2".into();
+    second.context.working_directory = Some(nested_b);
+    f.owner
+        .prepare_admission(&second.context, AgentProviderKind::Kernel)
+        .await
+        .expect("a second nested session in a linked checkout must not conflict");
+}

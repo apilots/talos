@@ -26,6 +26,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   && rm -rf /var/lib/apt/lists/*
 
 COPY talos/talos-rs ./talos/talos-rs
+COPY talos/conf/migrations ./talos/conf/migrations
 
 RUN --mount=type=cache,id=talos-connections-target-${TARGETPLATFORM},target=/workspace/talos/talos-rs/target \
     --mount=type=cache,id=talos-connections-cargo-registry,target=/usr/local/cargo/registry \

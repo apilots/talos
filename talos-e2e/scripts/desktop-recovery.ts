@@ -170,9 +170,11 @@ try {
   const computerId = await waitForOwnedComputer(controller, options);
   const local = await controller.invoke<AppProtocol.LocalComputerResponse>("computer/local", null, options);
   assert.equal(local.nodeId, computerId);
-  const retiredApi = await fetch(`http://127.0.0.1:${httpPort}/v1/sync/status`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
+  const httpOrigin = `http://127.0.0.1:${httpPort}`;
+  const connectionsOrigin = `http://127.0.0.1:${connectionsPort}`;
+  const headers = { Authorization: `Bearer ${token}` };
+  assert((await fetch(`${httpOrigin}/v1/user`, { headers })).ok);
+  const retiredApi = await fetch(`${httpOrigin}/v1/sync/status`, { headers });
   assert.equal(retiredApi.status, 404);
   console.log("CASE desktop_enrollment_from_legacy_config PASS");
   const turn = { sessionId: params.sessionId, input: { content: [{ type: "text", text: "before restart" }] }, modelSelection: null, userPermissionMode: "fullAccess", projectId: null, currentDirectory: null, clientRequestId: randomUUID() };
@@ -196,13 +198,11 @@ try {
   await controller.invoke("user/current", {}, options);
   assert.deepEqual(await controller.invoke("desktop/workerIdentity", null), identity);
   assert.equal(await waitForOwnedComputer(controller, options), computerId);
-  const httpOrigin = `http://127.0.0.1:${httpPort}`;
-  const headers = { Authorization: `Bearer ${token}` };
   await waitFor(async () => {
-    const response = await fetch(`${httpOrigin}/v1/computers/${computerId}`, { headers });
+    const response = await fetch(`${connectionsOrigin}/v1/computers/${computerId}`, { headers });
     return (await response.json()).data?.available === true;
   });
-  const registered = await fetch(`${httpOrigin}/v1/computers/${computerId}`, { headers });
+  const registered = await fetch(`${connectionsOrigin}/v1/computers/${computerId}`, { headers });
   const registeredWorker = (await registered.json()).data as AppProtocol.NodeInfo;
   assert.equal(registeredWorker.systemInfo?.architecture, identity.systemInfo.architecture);
   assert.equal(registeredWorker.systemInfo?.workerVersion, identity.systemInfo.workerVersion);

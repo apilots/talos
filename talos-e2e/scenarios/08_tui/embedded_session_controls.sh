@@ -209,7 +209,7 @@ if [[ ! -d "${session_dir}" ]]; then
 fi
 initial_message_count="$(session_message_count "${session_id}")"
 initial_model_selection="$(session_model_selection "${session_id}")"
-if [[ "$(json_get "${initial_model_selection}" "provider")" == "" || "$(json_get "${initial_model_selection}" "modelId")" == "" ]]; then
+if [[ "$(json_get "${initial_model_selection}" "provider")" == "" || "$(json_get "${initial_model_selection}" "id")" == "" ]]; then
   dump_failure_context
   echo "CASE embedded_tui_session_controls_initial_turn FAIL missing_model_selection=${initial_model_selection}"
   exit 1

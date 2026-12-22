@@ -357,9 +357,10 @@ fn jsonrpc_product_scope_survives_round_trip_independently_of_credentials() {
 }
 
 #[test]
-fn agent_management_preserves_public_identity_outside_product_scope() {
+fn agent_management_binds_computer_target_from_alias() {
     let agent_ref = json!({"nodeId":"personal-computer", "agentId":"reviewer"});
     for (method, params) in [
+        ("agentProvider/list", json!({"nodeId":"personal-computer"})),
         ("agent/list", json!({"nodeId":"personal-computer"})),
         ("agent/read", json!({"agentRef":agent_ref})),
         (
@@ -376,12 +377,16 @@ fn agent_management_preserves_public_identity_outside_product_scope() {
         ),
     ] {
         let mut request = ClientRequest::decode(method, Some(params)).unwrap().params;
-        assert_eq!(request.computer_target(), None, "{method}");
-        let before = request.clone();
+        assert_eq!(
+            request.computer_target(),
+            Some("personal-computer"),
+            "{method}"
+        );
+        assert!(request.bind_computer_target("other").is_err(), "{method}");
         request
             .bind_computer_target_from_alias("embedded", Some("personal-computer"))
             .unwrap();
-        assert_eq!(request, before, "{method}");
+        assert_eq!(request.computer_target(), Some("embedded"), "{method}");
     }
 }
 

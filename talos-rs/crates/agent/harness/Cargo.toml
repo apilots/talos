@@ -6,9 +6,6 @@ authors.workspace = true
 license.workspace = true
 description = "Talos Agent Harness and Provider SPI"
 
-[features]
-test-support = []
-
 [dependencies]
 async-trait.workspace = true
 talos-fs = { workspace = true }

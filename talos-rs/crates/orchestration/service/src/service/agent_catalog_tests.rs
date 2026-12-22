@@ -94,20 +94,28 @@ async fn offline_catalog_source_blocks_global_reads_but_not_another_computer() {
         }
     }
     let online_node = expected_online.unwrap();
-    for node_id in ["embedded", online_node.as_str()] {
-        let providers = service
-            .list_agent_providers(
-                &actor,
-                GetNodeRequest {
-                    node_id: node_id.into(),
-                },
-            )
-            .await
-            .unwrap();
-        assert!(providers.data.iter().any(|provider| {
-            provider.provider_kind == AgentProviderKind::Kernel && provider.available
-        }));
-    }
+    let providers = service
+        .list_agent_providers(
+            &actor,
+            GetNodeRequest {
+                node_id: "embedded".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(providers.data.iter().any(|provider| {
+        provider.provider_kind == AgentProviderKind::Kernel && provider.available
+    }));
+    let remote_providers = service
+        .list_agent_providers(
+            &actor,
+            GetNodeRequest {
+                node_id: online_node.clone(),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(remote_providers.is_code(talos_error::ErrorCode::PermissionDenied));
 
     let other = Actor::regular("user-2").with_access_token("user-2");
     let other_account = service

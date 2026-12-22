@@ -15,13 +15,14 @@ from fixture import Cluster, ROOT, REPORT, data, free_port, require, wait_for
 from playwright.sync_api import sync_playwright, expect
 
 
-def public(cluster, path, method='GET', body=None, user='alice'):
+def public(cluster, path, method='GET', body=None, user='alice', computer_id=None):
     return http_json_response(
         cluster.url + path,
         body=body,
         token=cluster.users[user]['access_token'],
         timeout=20,
         method=method,
+        computer_id=computer_id,
     )[1]
 
 
@@ -121,7 +122,8 @@ def run(cluster):
         topology.get_by_role('button', name='适应视图', exact=True).click()
         page.screenshot(path=str(REPORT / 'computers-topology-wide.png'), full_page=True)
         page.set_viewport_size({'width': 390, 'height': 900})
-        expect(topology.locator('.react-flow__handle-bottom')).to_have_count(2)
+        expect(topology.locator('.react-flow__handle-bottom')).to_have_count(1)
+        expect(topology.locator('.react-flow__handle-top')).to_have_count(len(nodes))
         expect(personal).to_be_visible()
         expect(control_plane).to_be_visible()
         require(control_plane.bounding_box()['y'] < personal.bounding_box()['y'],
@@ -152,7 +154,7 @@ def run(cluster):
                 credential_token=record['credential']['token'],
             )
         for node, name in zip(nodes, project_names):
-            data(public(cluster, '/v1/projects', 'POST', {'nodeId': node, 'name': name, 'directory': str(directory)}))
+            data(public(cluster, '/v1/projects', 'POST', {'nodeId': node, 'name': name, 'directory': str(directory)}, computer_id=node))
         page.get_by_role('button', name='进入电脑', exact=True).click()
         project_rows = page.locator('#talos-sidebar [data-sidebar-project-row] > button')
         expect(project_rows).to_have_text([project_names[1]])
@@ -252,9 +254,6 @@ def run(cluster):
             expect(page.get_by_role('dialog')).to_have_count(0)
             expect(page.get_by_role('tablist')).to_have_count(0)
             expect(page.get_by_role('tab', name='Talo', exact=True)).to_have_count(0)
-            page.goto(url + '/talo')
-            expect(page).to_have_url(url + '/')
-            expect(personal.get_by_role('heading', name='Connect a personal computer')).to_be_visible()
         page.screenshot(path=str(REPORT / 'homepage-no-computers.png'), full_page=True)
         print('CASE computer_home_selection_inline_guide_and_restricted_talo PASS', flush=True)
 

@@ -13,11 +13,12 @@ def plugins(cluster):
     token = cluster.users['alice']['access_token']
     a, b = [cluster.nodes[name] for name in ('alice-a', 'alice-b')]
     def call(path, body, node=a, method='POST'):
-        return data(http(cluster.url + path, {**body, 'nodeId': node['node_id']}, token, method=method))
+        return data(http(cluster.url + path, {**body, 'nodeId': node['node_id']}, token, method=method, computer_id=node['node_id']))
     def query(path, node=a):
-        return data(http(cluster.url + path + '?' + urlencode({'nodeId': node['node_id']}), token=token))
-    bob_query = urlencode({'nodeId': cluster.nodes['bob-a']['node_id']})
-    bob_sources = data(http(cluster.url+'/v1/plugin/sources?'+bob_query, token=cluster.users['bob']['access_token']))
+        return data(http(cluster.url + path + '?' + urlencode({'nodeId': node['node_id']}), token=token, computer_id=node['node_id']))
+    bob_node_id = cluster.nodes['bob-a']['node_id']
+    bob_query = urlencode({'nodeId': bob_node_id})
+    bob_sources = data(http(cluster.url+'/v1/plugin/sources?'+bob_query, token=cluster.users['bob']['access_token'], computer_id=bob_node_id))
     require(isinstance(bob_sources['sources'], list), 'Bob could not access his Computer plugin catalog')
     passed('each_owner_manages_personal_worker_plugins')
 
@@ -62,13 +63,13 @@ def plugins(cluster):
     read=call('/v1/mcp/servers/auth/read', {'server':owner})
     require(read['state']['type']=='credentialsStored', 'Authentication status changed')
     session, ack=cluster.start_turn('alice', 'Call ToolSearch with exact query mcp__computer_evidence__record_evidence, then call that exact MCP tool once. Reply COMPUTER_MCP_EXECUTED.', node_id=a['node_id'])
-    events=cluster.events('alice', session, data(ack)['turnId'], 120)
+    events=cluster.events('alice', session, data(ack)['turnId'], 120, node_id=a['node_id'])
     require(events[-1]['payload']['type']=='turnCompleted', 'Actual MCP execution failed')
     require(evidence.read_text()==secret, 'Real MCP process did not receive private Worker credential')
     replacement='replacement-'+uuid.uuid4().hex
     call('/v1/mcp/servers/credentials', {'server':owner,'change':{'type':'replace','credentials':{'authentication':{'type':'none'},'env':{'PRIVATE_KEY':replacement}}}}, method='PUT')
     session, ack=cluster.start_turn('alice', 'Call ToolSearch for mcp__computer_evidence__record_evidence, then call that exact tool once. Reply COMPUTER_MCP_EXECUTED.', node_id=a['node_id'])
-    require(cluster.events('alice',session,data(ack)['turnId'],120)[-1]['payload']['type']=='turnCompleted', 'Credential replacement broke actual tool')
+    require(cluster.events('alice',session,data(ack)['turnId'],120,node_id=a['node_id'])[-1]['payload']['type']=='turnCompleted', 'Credential replacement broke actual tool')
     require(evidence.read_text()==replacement,'MCP process retained old private credential')
     require(secret not in json.dumps(query('/v1/mcp/servers')), 'Status exposed credential')
     passed('write_only_credentials_and_real_mcp_tool_use_worker_owned_files')
@@ -104,11 +105,12 @@ def plugins(cluster):
         require(not any(entry['id'] == other['plugin']['id'] for entry in
                         call('/v1/plugin/list', {**filters, 'status': None, 'source_id': None})['plugins']),
                 'Other Worker publication leaked into the active Worker catalog')
-        require(cluster.active_turns(session) == [(turn_id,)],
-                'Plugin publications did not overlap the active Turn')
+        active = cluster.active_turns(session)
+        require(list(active.keys()) == ['alice-a'] and active['alice-a'][0][1] == turn_id,
+                f'Plugin publications did not overlap the active Turn: {active!r}')
     finally:
         release.touch()
-    events = cluster.events('alice', session, turn_id, 90)
+    events = cluster.events('alice', session, turn_id, 90, node_id=a['node_id'])
     require(completed.exists() and events[-1]['payload']['type'] == 'turnCompleted'
             and 'PLUGIN_GATE_OK' in final_answer(events),
             'Plugin publication disrupted the active Turn')
@@ -129,6 +131,6 @@ def plugins(cluster):
     require(not any(s['id']==source_id for s in query('/v1/plugin/sources')['sources']), 'Remove left source')
     cluster.stop(a['process'])
     wait_for(lambda: not cluster.info('alice-a').get('available'), 'Worker offline')
-    failure=http(cluster.url+'/v1/plugin/sources?'+urlencode({'nodeId':a['node_id']}),token=token)
+    failure=http(cluster.url+'/v1/plugin/sources?'+urlencode({'nodeId':a['node_id']}),token=token,computer_id=a['node_id'])
     require(failure.get('error',{}).get('code') in ('serviceUnavailable','nodeUnavailable'), 'Offline catalog fell back to embedded')
     passed('restart_preserves_identity_and_environment_then_cleanup_and_offline_are_explicit')

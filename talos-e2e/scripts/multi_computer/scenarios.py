@@ -8,6 +8,14 @@ import uuid
 from fixture import Cluster, data, http_status, require, wait_for
 
 
+def passed(case):
+    print(f"CASE {case} PASS", flush=True)
+
+
+def final_answer(events):
+    return Cluster.extract_final_text(events)
+
+
 def _assert_connections_has_no_business_tables(cluster):
     rows = cluster.connections_query(
         "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"

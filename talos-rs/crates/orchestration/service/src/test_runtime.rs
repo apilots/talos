@@ -129,12 +129,12 @@ impl<P: talos_agent::AgentProvider> AgentCoordinator for DurableCoordinator<P> {
             .select_execution_node(agent_id, user_id, preferred)
             .await
     }
-    async fn worker_environment(
+    async fn node_environment(
         &self,
         node_id: &str,
         user_id: &str,
     ) -> TalosResult<Arc<dyn NodeEnvironment>> {
-        self.delegate.worker_environment(node_id, user_id).await
+        self.delegate.node_environment(node_id, user_id).await
     }
     async fn session_harness(
         &self,

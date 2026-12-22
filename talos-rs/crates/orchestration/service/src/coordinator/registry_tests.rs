@@ -10,7 +10,7 @@ async fn registry_rejects_empty_worker_id() {
     let registry = HarnessRegistry::new();
 
     let error = registry
-        .register_worker(
+        .register_node(
             String::new(),
             harness_factory(Arc::new(TestHarness)),
             None,
@@ -27,7 +27,7 @@ async fn registry_rejects_empty_deployment_agent_id() {
     let registry = HarnessRegistry::new();
 
     let error = registry
-        .register_worker(
+        .register_node(
             "embedded".into(),
             harness_factory(Arc::new(TestHarness)),
             None,
@@ -46,7 +46,7 @@ async fn deployment_refresh_keeps_the_registered_worker_endpoint() {
     let registry = HarnessRegistry::new();
     let harness: Arc<dyn AgentHarness> = Arc::new(TestHarness);
     registry
-        .register_worker(
+        .register_node(
             "embedded".into(),
             harness_factory(harness.clone()),
             None,

@@ -97,7 +97,6 @@ pub(super) async fn auth_middleware(
 
 fn is_public_route(path: &str) -> bool {
     path == "/health"
-        || path == "/talos/product/connect"
         || path == "/v1/mcp/oauth/callback"
         || path == "/v1/desktop/stream"
         || is_cloud_login_route(path)

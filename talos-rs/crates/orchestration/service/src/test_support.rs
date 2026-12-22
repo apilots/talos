@@ -387,13 +387,13 @@ impl_delegate_agent_coordinator!(EnvironmentCoordinator {
         self.delegate.read_session_execution_state(context).await
     }
 
-    async fn worker_environment(
+    async fn node_environment(
         &self,
         node_id: &str,
         user_id: &str,
     ) -> TalosResult<std::sync::Arc<dyn agent_protocol::NodeEnvironment>> {
         if self.embedded_owner.is_some() && node_id != "embedded" {
-            return self.delegate.worker_environment(node_id, user_id).await;
+            return self.delegate.node_environment(node_id, user_id).await;
         }
         Ok(self.environment.clone())
     }

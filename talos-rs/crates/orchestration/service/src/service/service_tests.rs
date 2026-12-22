@@ -351,12 +351,12 @@ crate::test_support::impl_delegate_agent_coordinator!(WorkerStateFaultCoordinato
         self.delegate.read_session_events(params).await
     }
 
-    async fn worker_environment(
+    async fn node_environment(
         &self,
         node_id: &str,
         user_id: &str,
     ) -> TalosResult<Arc<dyn agent_protocol::NodeEnvironment>> {
-        self.delegate.worker_environment(node_id, user_id).await
+        self.delegate.node_environment(node_id, user_id).await
     }
 
 

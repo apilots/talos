@@ -18,7 +18,7 @@ impl SessionService {
         node_id: &str,
         user_id: &str,
     ) -> TalosResult<Arc<dyn NodeEnvironment>> {
-        self.coordinator.worker_environment(node_id, user_id).await
+        self.coordinator.node_environment(node_id, user_id).await
     }
     /// A claimed Session keeps its original filesystem namespace independently of its owner.
     pub(crate) async fn workspace_user_id(&self, record: &SessionRecord) -> TalosResult<String> {

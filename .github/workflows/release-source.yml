@@ -43,7 +43,7 @@ jobs:
         run: |
           echo "TMPDIR=${RUNNER_TEMP}" >> "${GITHUB_ENV}"
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends bubblewrap protobuf-compiler ripgrep
+          sudo apt-get install -y --no-install-recommends bubblewrap ripgrep
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           bwrap --unshare-user --uid 0 --gid 0 --ro-bind / / true
       - uses: pnpm/action-setup@v4

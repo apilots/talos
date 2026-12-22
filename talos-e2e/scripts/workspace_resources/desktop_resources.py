@@ -62,7 +62,7 @@ def exercise(page, token, destination, markdown, endpoint, *, disconnect_directo
     sidebar_focus(page, 'desktop')
     require(page.evaluate('typeof window.talos?.invoke') == 'function', 'Production preload bridge is missing')
     require(page.evaluate('typeof window.require') == 'undefined', 'Product renderer gained Node integration')
-    identity = data(page.evaluate('async () => window.talos.workerIdentity()'))
+    identity = data(page.evaluate('async () => window.talos.invoke("desktop/workerIdentity", null)'))
     node_id = identity['nodeId']
     local = page.locator('[data-computer-id=' + json.dumps(node_id) + '][aria-pressed=true]')
     expect(local).to_be_visible(timeout=45_000)
@@ -198,7 +198,7 @@ def exercise(page, token, destination, markdown, endpoint, *, disconnect_directo
 
 def exercise_computer_directory(page, token, node_id, disconnect_directory):
     # Read existing production Desktop observations, never host probes or fixtures.
-    identity = data(page.evaluate('async () => window.talos.workerIdentity()'))
+    identity = data(page.evaluate('async () => window.talos.invoke("desktop/workerIdentity", null)'))
     require(identity['nodeId'] == node_id, 'Desktop local identity changed before directory acceptance')
     system_info = identity.get('systemInfo')
     require(isinstance(system_info, dict), 'Production Desktop identity omitted systemInfo; rebuild app-server')
@@ -207,7 +207,7 @@ def exercise_computer_directory(page, token, node_id, disconnect_directory):
     platform = system_info.get('osVersion') or {'macOs': 'macOS', 'linux': 'Linux'}[system_info['os']]
 
     def verify_local_observations():
-        current = data(page.evaluate('async () => window.talos.workerIdentity()'))
+        current = data(page.evaluate('async () => window.talos.invoke("desktop/workerIdentity", null)'))
         require(current['nodeId'] == node_id, 'Directory availability changed the native Desktop identity')
         require(current.get('systemInfo') == system_info, 'Directory availability changed native Desktop systemInfo')
         local_row = table.locator('tbody tr').filter(has=page.get_by_text(node_id, exact=True))
@@ -225,7 +225,7 @@ def exercise_computer_directory(page, token, node_id, disconnect_directory):
             'Logical CPUs': str(system_info['logicalCpuCount']), 'Memory': memory,
             'Mainboard': system_info.get('boardModel') or 'N/A',
             'Graphics': ', '.join(system_info['graphics']) or 'N/A',
-            'Worker version': system_info['workerVersion'], 'Node ID': node_id,
+            'Talos version': system_info['workerVersion'], 'Node ID': node_id,
         }
         for label, value in rows.items():
             row = inspector.locator('dl > div').filter(has=page.locator('dt').filter(has_text=re.compile('^' + re.escape(label) + '$')))

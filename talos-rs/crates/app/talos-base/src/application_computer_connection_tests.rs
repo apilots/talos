@@ -502,7 +502,7 @@ async fn connection_admission_uses_server_authority_and_rejects_foreign_computer
     assert!(fixture
         .runtime
         .coordinator
-        .worker_environment("deleted", "account")
+        .node_environment("deleted", "account")
         .await
         .is_err());
     fixture.finish().await;
@@ -525,7 +525,7 @@ async fn slow_directory_check_does_not_block_another_computer_or_logout() {
     assert!(fixture
         .runtime
         .coordinator
-        .worker_environment("fast", "account")
+        .node_environment("fast", "account")
         .await
         .is_err());
     let actor = actor();
@@ -545,7 +545,7 @@ async fn slow_directory_check_does_not_block_another_computer_or_logout() {
     assert!(fixture
         .runtime
         .coordinator
-        .worker_environment("status-slow", "account")
+        .node_environment("status-slow", "account")
         .await
         .is_err());
     fixture.finish().await;
@@ -571,7 +571,7 @@ async fn shutdown_rejects_a_late_directory_check_without_local_publication() {
     assert!(fixture
         .runtime
         .coordinator
-        .worker_environment("status-slow", "account")
+        .node_environment("status-slow", "account")
         .await
         .is_err());
     fixture.finish().await;

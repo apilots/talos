@@ -126,7 +126,7 @@ pub(crate) async fn build_application_runtime_with_policy(
                 )
             });
         coordinator
-            .register_worker(
+            .register_node(
                 "embedded".into(),
                 harness_factory,
                 environment,
@@ -515,7 +515,7 @@ pub(crate) async fn build_product_runtime(
             .harness(agent)
     });
     coordinator
-        .register_worker("embedded".into(), factory, environment, vec![])
+        .register_node("embedded".into(), factory, environment, vec![])
         .await?;
     let cloud = Arc::new(CloudAuthService::new(config.cloud.api_base_url.clone()));
     let auth_service: Arc<dyn AuthService> = cloud.clone();

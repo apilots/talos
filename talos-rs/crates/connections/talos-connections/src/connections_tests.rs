@@ -386,12 +386,17 @@ async fn handle_mock_http(
                 head.callback_origin.as_deref(),
                 Some("https://cloud.example.test")
             );
+            let state = if matches!(label, "alice" | "bob") {
+                format!("oauth-state-{label}")
+            } else {
+                "oauth-state-1".to_owned()
+            };
             let started = McpAuthenticationStartResponse {
                 server: McpDefinitionRef::Plugin {
                     install_id: PluginInstallId("test-plugin".into()),
                 },
-                attempt_id: "attempt-1".into(),
-                authorization_url: "https://idp.test/auth?state=oauth-state-1".into(),
+                attempt_id: format!("attempt-{label}"),
+                authorization_url: format!("https://idp.test/auth?state={state}"),
                 expires_at: chrono::Utc::now().timestamp() + 300,
             };
             (
@@ -541,7 +546,6 @@ async fn computer_directory_lifecycle_unique_names_and_strict_owner_isolation() 
         preview_base_url: None,
         callback_origin: None,
         cloud_auth_url: None,
-        auth_disabled: false,
     })
     .await;
     let alice_comp = h.create_computer("alice-token", "MacBook").await;
@@ -753,7 +757,6 @@ async fn two_computers_relay_http_preview_oauth_and_offline_isolation() {
         preview_base_url: Some("https://preview.example.test/".into()),
         callback_origin: Some("https://cloud.example.test".into()),
         cloud_auth_url: None,
-        auth_disabled: false,
     })
     .await;
     let comp_a = h.create_computer("alice-token", "Studio-A").await;
@@ -945,7 +948,6 @@ async fn remote_desktop_websocket_routes_by_ticket_over_relay_media_stream() {
         preview_base_url: None,
         callback_origin: None,
         cloud_auth_url: None,
-        auth_disabled: false,
     })
     .await;
     let comp_a = h.create_computer("alice-token", "Desktop-A").await;
@@ -1045,4 +1047,195 @@ async fn remote_desktop_websocket_routes_by_ticket_over_relay_media_stream() {
     .await
     .unwrap();
     assert!(closed);
+}
+
+#[tokio::test]
+async fn computer_reports_offline_until_wss_relay_reconnects_after_disconnect_or_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("connections.db");
+    let storage = SqliteStorage::new(db_path.to_str().unwrap()).await.unwrap();
+    run_migrations(storage.pool()).await.unwrap();
+
+    let server_v1 = ConnectionsServer::new(
+        ConnectionsStore::new(storage.pool().clone()),
+        Arc::new(TestAuthService),
+        ConnectionsConfig::default(),
+    );
+    let shutdown_v1 = CancellationToken::new();
+    let listener_v1 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr_v1 = listener_v1.local_addr().unwrap();
+    let router_v1 = server_v1.router(shutdown_v1.clone());
+    let stop_v1 = shutdown_v1.clone();
+    let task_v1 = tokio::spawn(async move {
+        axum::serve(listener_v1, router_v1)
+            .with_graceful_shutdown(stop_v1.cancelled_owned())
+            .await
+            .unwrap();
+    });
+    let h1 = TestHarness {
+        addr: addr_v1,
+        base_url: format!("http://{addr_v1}"),
+        client: reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap(),
+        shutdown: shutdown_v1.clone(),
+    };
+
+    let comp = h1.create_computer("alice-token", "Workstation").await;
+    let node_id = comp.node.node_id.clone();
+
+    // Register + heartbeat over HTTP without a WSS Relay socket -> must still be offline.
+    let lease = h1
+        .register_computer(&node_id, &comp.credential.token, Some(sample_system_info()))
+        .await;
+    let (hs, _) = h1
+        .conn_post(
+            PATH_CONNECTION_HEARTBEAT,
+            &node_id,
+            &lease.lease_token,
+            Some(&ConnectionHeartbeatRequest {
+                health: NodeHealth::Healthy,
+            }),
+        )
+        .await;
+    assert_eq!(hs, StatusCode::OK);
+
+    let (_, b_no_ws) = h1
+        .call::<()>(
+            Method::GET,
+            &format!("/v1/computers/{node_id}"),
+            Some("alice-token"),
+            None,
+            None,
+        )
+        .await;
+    assert!(!decode_success::<NodeInfo>(&b_no_ws).available);
+
+    // Connect WSS Relay -> becomes online.
+    let host = h1
+        .connect_host(
+            "ws1",
+            ConnectionAuth {
+                node_id: node_id.clone(),
+                token: lease.lease_token.clone(),
+            },
+        )
+        .await;
+    let (_, b_online) = h1
+        .call::<()>(
+            Method::GET,
+            &format!("/v1/computers/{node_id}"),
+            Some("alice-token"),
+            None,
+            None,
+        )
+        .await;
+    assert!(decode_success::<NodeInfo>(&b_online).available);
+
+    // Disconnect WSS Relay -> immediately reports offline even while DB lease/heartbeat are fresh.
+    host.disconnect.cancel();
+    let _ = host.task.await;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            if !server_v1.directory().is_online(&node_id).await {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let (_, b_list) = h1
+        .call::<()>(
+            Method::GET,
+            "/v1/computers",
+            Some("alice-token"),
+            None,
+            None,
+        )
+        .await;
+    let listed: talos_types::ComputerListResponse = decode_success(&b_list);
+    assert!(!listed.data[0].available);
+
+    // Simulate process restart against the same SQLite store (still holding fresh lease & heartbeat).
+    shutdown_v1.cancel();
+    task_v1.await.unwrap();
+    let server_v2 = ConnectionsServer::new(
+        ConnectionsStore::new(storage.pool().clone()),
+        Arc::new(TestAuthService),
+        ConnectionsConfig::default(),
+    );
+    let shutdown_v2 = CancellationToken::new();
+    let listener_v2 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr_v2 = listener_v2.local_addr().unwrap();
+    let router_v2 = server_v2.router(shutdown_v2.clone());
+    let stop_v2 = shutdown_v2.clone();
+    let task_v2 = tokio::spawn(async move {
+        axum::serve(listener_v2, router_v2)
+            .with_graceful_shutdown(stop_v2.cancelled_owned())
+            .await
+            .unwrap();
+    });
+    let h2 = TestHarness {
+        addr: addr_v2,
+        base_url: format!("http://{addr_v2}"),
+        client: reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap(),
+        shutdown: shutdown_v2.clone(),
+    };
+
+    let (_, b_restart_get) = h2
+        .call::<()>(
+            Method::GET,
+            &format!("/v1/computers/{node_id}"),
+            Some("alice-token"),
+            None,
+            None,
+        )
+        .await;
+    assert!(!decode_success::<NodeInfo>(&b_restart_get).available);
+    let (_, b_restart_list) = h2
+        .call::<()>(
+            Method::GET,
+            "/v1/computers",
+            Some("alice-token"),
+            None,
+            None,
+        )
+        .await;
+    assert!(
+        !decode_success::<talos_types::ComputerListResponse>(&b_restart_list).data[0].available
+    );
+
+    // Re-register + reconnect WSS Relay -> available becomes true again.
+    let lease2 = h2
+        .register_computer(&node_id, &comp.credential.token, Some(sample_system_info()))
+        .await;
+    let host2 = h2
+        .connect_host(
+            "ws2",
+            ConnectionAuth {
+                node_id: node_id.clone(),
+                token: lease2.lease_token,
+            },
+        )
+        .await;
+    let (_, b_reconnected) = h2
+        .call::<()>(
+            Method::GET,
+            &format!("/v1/computers/{node_id}"),
+            Some("alice-token"),
+            None,
+            None,
+        )
+        .await;
+    assert!(decode_success::<NodeInfo>(&b_reconnected).available);
+
+    host2.disconnect.cancel();
+    let _ = host2.task.await;
+    shutdown_v2.cancel();
+    task_v2.await.unwrap();
 }

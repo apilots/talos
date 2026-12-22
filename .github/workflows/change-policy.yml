@@ -118,7 +118,7 @@ jobs:
           --base "${{ steps.range.outputs.base }}"
           --head "${{ steps.range.outputs.head }}"
 
-      - name: Validate Server and Worker Compose examples without starting containers
+      - name: Validate Server Compose examples without starting containers
         if: ${{ steps.range.outputs.server_checks == 'true' }}
         run: bash deploy/tests/compose_examples_check.sh
 

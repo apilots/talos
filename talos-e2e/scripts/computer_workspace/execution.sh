@@ -3,8 +3,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
 source "${SCRIPT_DIR}/../common.sh"
-for command in cargo curl openssl protoc python3 lsof; do require_command "${command}"; done
-python3 -c 'import grpc, yaml; from google.protobuf import descriptor_pool'
+for command in cargo curl openssl python3 lsof; do require_command "${command}"; done
+python3 -c 'import yaml'
 if ! has_real_llm_key; then
   echo 'CASE outbound_preflight FAIL real model provider key required in .env' >&2
   exit 1

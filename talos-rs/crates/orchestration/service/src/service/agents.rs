@@ -29,24 +29,7 @@ impl TalosService {
                 "Computer was not found.",
             ));
         }
-        let environment = if self.node_type == NodeType::Personal || node_id == "embedded" {
-            self.access.worker_environment(actor, &node_id).await?
-        } else {
-            // Remote inventory is an owner-scoped directory read, not a product
-            // execution request. Personal Computer execution still requires Relay.
-            self.nodes
-                .read_computer(
-                    actor,
-                    GetNodeRequest {
-                        node_id: node_id.clone(),
-                    },
-                )
-                .await?;
-            self.access
-                .coordinator()
-                .worker_environment(&node_id, &actor.user_id)
-                .await?
-        };
+        let environment = self.access.worker_environment(actor, &node_id).await?;
         environment
             .list_agent_providers(crate::access::worker_environment_context(actor))
             .await
@@ -60,7 +43,7 @@ impl TalosService {
         let node_id = self.agent_management_node(actor, node).await?;
         self.access
             .coordinator()
-            .worker_environment(&node_id, &actor.user_id)
+            .node_environment(&node_id, &actor.user_id)
             .await
     }
 
@@ -122,6 +105,14 @@ impl TalosService {
             agent_id: target.agent_id.clone(),
         })
     }
+    async fn public_agent_ref(&self, actor: &Actor, target: &AgentRef) -> TalosResult<AgentRef> {
+        let alias = self.local_computer(actor).await?.node_id;
+        Ok(AgentRef {
+            node_id: super::agent_catalog::public_node_id(&target.node_id, alias.as_deref())
+                .to_owned(),
+            agent_id: target.agent_id.clone(),
+        })
+    }
     pub(super) async fn ensure_agent_definition_management(
         &self,
         actor: &Actor,
@@ -170,7 +161,7 @@ impl TalosService {
         let environment = self
             .access
             .coordinator()
-            .worker_environment(&local.node_id, &actor.user_id)
+            .node_environment(&local.node_id, &actor.user_id)
             .await?;
         let definition = environment
             .read_agent_definition(
@@ -185,7 +176,8 @@ impl TalosService {
             .await?
             .map(|value| Self::decode_presentation(&local, value))
             .transpose()?;
-        Ok(agent_info(request.agent_ref, definition, metadata))
+        let public_ref = self.public_agent_ref(actor, &local).await?;
+        Ok(agent_info(public_ref, definition, metadata))
     }
     /// Returns the confirmed Worker definition and user presentation.
     /// Retry uncertain creates with the same immutable Agent ID.
@@ -221,7 +213,8 @@ impl TalosService {
                 && record.avatar == request.avatar
                 && record.model_selection == request.model_selection
             {
-                return Ok(agent_info(request.agent_ref, definition, Some(record)));
+                let public_ref = self.public_agent_ref(actor, &local).await?;
+                return Ok(agent_info(public_ref, definition, Some(record)));
             }
             return Err(TalosError::new(
                 ErrorCode::Conflict,
@@ -254,7 +247,8 @@ impl TalosService {
             )
             .await?;
         let metadata = Some(Self::decode_presentation(&local, saved)?);
-        Ok(agent_info(request.agent_ref, definition, metadata))
+        let public_ref = self.public_agent_ref(actor, &local).await?;
+        Ok(agent_info(public_ref, definition, metadata))
     }
     /// Returns the confirmed Worker definition and user presentation.
     pub async fn update_agent(
@@ -296,7 +290,8 @@ impl TalosService {
                     && definition.enabled == request.enabled
                     && definition.description == request.description
                 {
-                    return Ok(agent_info(request.agent_ref, definition, Some(record)));
+                    let public_ref = self.public_agent_ref(actor, &local).await?;
+                    return Ok(agent_info(public_ref, definition, Some(record)));
                 }
             }
             return Err(TalosError::new(
@@ -334,7 +329,8 @@ impl TalosService {
             )
             .await?;
         let metadata = Some(Self::decode_presentation(&local, saved)?);
-        Ok(agent_info(request.agent_ref, definition, metadata))
+        let public_ref = self.public_agent_ref(actor, &local).await?;
+        Ok(agent_info(public_ref, definition, metadata))
     }
 
     pub(super) fn decode_presentation(
@@ -380,8 +376,9 @@ impl TalosService {
             )
             .await?;
         catalog.retire_definition(&local).await?;
+        let public_ref = self.public_agent_ref(actor, &local).await?;
         Ok(AgentDeleteResponse {
-            agent_ref: request.agent_ref,
+            agent_ref: public_ref,
         })
     }
     /// Keep an uncertain write reserved until the target Worker confirms it.

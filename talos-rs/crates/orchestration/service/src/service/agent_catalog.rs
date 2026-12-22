@@ -107,7 +107,7 @@ impl TalosService {
             let environment = self
                 .access
                 .coordinator()
-                .worker_environment(&id, &actor.user_id)
+                .node_environment(&id, &actor.user_id)
                 .await?;
             // Routing uses the internal binding. The merge and its cursor use the
             // same Computer ID that clients receive in each Agent reference.

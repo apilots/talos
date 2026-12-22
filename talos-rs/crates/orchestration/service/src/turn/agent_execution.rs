@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::coordinator::AgentCoordinator;
@@ -19,10 +20,16 @@ mod timeline_writer;
 
 #[derive(Clone)]
 struct ActiveTimelineStream {
+    execution_id: u64,
     admitted_through: u64,
     identity: AgentTurnRef,
     session: agent_protocol::AgentSessionContext,
     terminal_commit_tx: watch::Sender<bool>,
+}
+
+pub(super) fn next_execution_id() -> u64 {
+    static NEXT_EXECUTION_ID: AtomicU64 = AtomicU64::new(1);
+    NEXT_EXECUTION_ID.fetch_add(1, Ordering::Relaxed)
 }
 
 #[derive(Clone)]
@@ -404,13 +411,28 @@ impl AgentExecutionDriver {
         Ok(())
     }
 
-    fn remove_live_execution(&self, identity: &AgentTurnRef) {
+    pub(super) fn remove_live_execution(&self, identity: &AgentTurnRef) {
         let mut active = self.active.lock().expect("active Timeline stream lock");
         if active
             .get(&identity.session_id)
             .is_some_and(|execution| execution.matches_turn(identity))
         {
             active.remove(&identity.session_id);
+        }
+    }
+
+    fn remove_stream(&self, stream: &ActiveTimelineStream) {
+        let mut active = self.active.lock().expect("active Timeline stream lock");
+        if active
+            .get(&stream.identity.session_id)
+            .is_some_and(|execution| {
+                matches!(
+                    execution,
+                    LiveExecution::Running(current) if current.execution_id == stream.execution_id
+                )
+            })
+        {
+            active.remove(&stream.identity.session_id);
         }
     }
 }

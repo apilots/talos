@@ -30,8 +30,8 @@ impl HarnessRegistry {
         Self::default()
     }
 
-    /// Publish one Worker endpoint and its advertised Agent ids as selection hints.
-    pub(crate) async fn register_worker(
+    /// Publish one Computer endpoint and its advertised Agent ids as selection hints.
+    pub(crate) async fn register_node(
         &self,
         node_id: String,
         harness_factory: HarnessFactory,

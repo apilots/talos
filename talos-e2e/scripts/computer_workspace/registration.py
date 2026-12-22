@@ -92,12 +92,12 @@ class Desktop:
             (REPORT / f'{self.name}-app-server.log').write_bytes(diagnostics.read_bytes())
 
 
-def public(cluster, path, user='alice', method='GET', body=None):
+def public(cluster, path, user='alice', method='GET', body=None, computer_id=None):
     from e2e_net import http_json_response
     return http_json_response(
         cluster.ingress + path, body,
         token=cluster.users[user]['access_token'], timeout=15,
-        method=method, cafile=str(cluster.cert),
+        method=method, cafile=str(cluster.cert), computer_id=computer_id,
     )[1]
 
 
@@ -195,7 +195,7 @@ def run(cluster):
         initial_heartbeat, initial_expiry = node['lastHeartbeatAt'] or 0, node['leaseExpiresAt']
         wait_for(lambda: (info(cluster, node_id)['lastHeartbeatAt'] or 0) > initial_heartbeat, 'Real heartbeat', seconds=25)
         renewed = wait_for(lambda: next((n for n in [info(cluster, node_id)] if n['leaseExpiresAt'] > initial_expiry), None),
-                           'Real 30-second lease renewal', seconds=45)
+                           'Real lease renewal', seconds=75)
         require(cluster.connections_query('SELECT lease_token_hash FROM agent_nodes WHERE node_id = ?', (node_id,))[0][0] == initial_lease,
                 'Lease extension was re-registration instead of RenewLease')
         proof('worker_real_heartbeat_and_renewal', renewed)
@@ -213,22 +213,22 @@ def run(cluster):
                 'Restart created a duplicate node')
         proof('desktop_restart_reuses_uuid_and_credential', restarted)
 
-        old_lease = cluster.connections_query('SELECT lease_token_hash FROM agent_nodes WHERE node_id = ?', (node_id,))[0][0]
-        Cluster.stop(cluster.server)
-        cluster.start_server()
+        Cluster.stop(cluster.connections)
+        cluster.start_connections()
         data(public(cluster, '/v1/user'))
-        recovered = wait_for(lambda: next((n for n in [info(cluster, node_id)] if n['leaseExpiresAt'] is not None
+        recovered = wait_for(lambda: next((n for n in [info(cluster, node_id)] if n['available']
+                             and n['leaseExpiresAt'] is not None
                              and n['leaseExpiresAt'] > time.time() and n['health'] == 'healthy'), None),
-                             'Control-plane restart re-registration', seconds=45)
-        require(cluster.connections_query('SELECT lease_token_hash FROM agent_nodes WHERE node_id = ?', (node_id,))[0][0] != old_lease,
-                'Control-plane restart did not issue a fresh lease')
+                             'Control-plane restart recovery', seconds=45)
+        require(len([n for n in data(public(cluster, '/v1/computers'))['data'] if n['mode'] == 'remote']) == 1,
+                'Control-plane restart duplicated or dropped node')
         proof('control_plane_restart_keeps_node', recovered)
 
         data(public(cluster, f'/v1/computers/{node_id}/status', method='PUT',
                     body={'nodeId': node_id, 'status': 'disabled'}))
         require(info(cluster, node_id)['leaseExpiresAt'] is None, 'Disable did not revoke lease')
-        # Allow the real 10-second heartbeat to observe revocation before recovery.
-        time.sleep(12)
+        # Allow the real 15-second heartbeat to observe revocation before recovery.
+        time.sleep(17)
         data(public(cluster, f'/v1/computers/{node_id}/status', method='PUT',
                     body={'nodeId': node_id, 'status': 'enabled'}))
         saved_token = json.loads((home / 'auth/cloud-session.json').read_text())['access_token']

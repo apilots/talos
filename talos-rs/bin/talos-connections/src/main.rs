@@ -85,7 +85,6 @@ async fn run() -> TalosResult<()> {
             preview_base_url: config.storage.files.preview_base_url.clone(),
             callback_origin,
             cloud_auth_url,
-            auth_disabled: false,
         },
     )
     .with_user_service(user_service)

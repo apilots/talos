@@ -92,7 +92,7 @@ async fn offline_desktop_reads_its_own_session_without_falling_back_for_remote_p
 }
 
 #[tokio::test]
-async fn desktop_agent_management_uses_server_dispatch_without_local_alias_rebinding() {
+async fn desktop_agent_management_forwards_remote_computer_scope_and_rejects_mismatch() {
     use axum::{http::HeaderMap, routing::post, Json, Router};
     use serde_json::json;
     use talos_app_protocol::requests::ClientRequest;
@@ -103,7 +103,7 @@ async fn desktop_agent_management_uses_server_dispatch_without_local_alias_rebin
         post(
             |headers: HeaderMap, Json(params): Json<serde_json::Value>| async move {
                 assert_eq!(headers["authorization"], "Bearer owner");
-                assert!(!headers.contains_key("x-talos-computer"));
+                assert_eq!(headers["x-talos-computer"], "personal-computer");
                 Json(talos_types::ApiResponse::success(params))
             },
         ),
@@ -117,6 +117,7 @@ async fn desktop_agent_management_uses_server_dispatch_without_local_alias_rebin
     let actor = Actor::regular("owner").with_access_token("owner");
     let agent_ref = json!({"nodeId":"personal-computer", "agentId":"reviewer"});
     for (method, params) in [
+        ("agentProvider/list", json!({"nodeId":"personal-computer"})),
         ("agent/list", json!({"nodeId":"personal-computer"})),
         ("agent/read", json!({"agentRef":agent_ref})),
         (
@@ -132,9 +133,14 @@ async fn desktop_agent_management_uses_server_dispatch_without_local_alias_rebin
             json!({"agentRef":agent_ref,"expectedDefinitionRevision":2}),
         ),
     ] {
-        let mut request = ClientRequest::decode(method, Some(params)).unwrap();
-        // A selected execution product does not own Agent metadata or identity.
-        request.computer_id = Some("embedded".into());
+        let mut mismatch = ClientRequest::decode(method, Some(params.clone())).unwrap();
+        mismatch.computer_id = Some("embedded".into());
+        assert!(matches!(
+            host.dispatch(&actor, mismatch).await,
+            Err(error) if error.code == ErrorCode::PermissionDenied
+        ));
+
+        let request = ClientRequest::decode(method, Some(params)).unwrap();
         let expected = serde_json::to_value(&request.params).unwrap();
         assert_eq!(host.dispatch(&actor, request).await.unwrap().body, expected);
     }

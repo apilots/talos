@@ -84,14 +84,14 @@ class Viewer:
         self.socket.close()
 
 def media(url,node,container,http,data,wait,report,execute=None):
-    def state():return data(http(url+'/v1/browser',{'nodeId':node,'operation':{'kind':'read'}}))
+    def state():return data(http(url+'/v1/browser',{'nodeId':node,'operation':{'kind':'read'}},computer_id=node))
     def operate(kind,**values):
-        return data(http(url+'/v1/browser',{'nodeId':node,'operation':{'kind':kind,'expectedRevision':state()['control']['revision'],**values}}))
+        return data(http(url+'/v1/browser',{'nodeId':node,'operation':{'kind':kind,'expectedRevision':state()['control']['revision'],**values}},computer_id=node))
     def grant(viewer,snapshot=None,control=False):
         snapshot=snapshot or state();owner=snapshot['control']['owner']
         return data(http(url+'/v1/desktop/open',{'nodeId':node,'targetId':'managed','viewerId':viewer,
             'generation':snapshot['control']['generation'],'inputMode':'control' if control else 'readOnly',
-            'controllerId':owner['controllerId'] if control else None,'inputEpoch':snapshot['control']['epoch'] if control else None}))
+            'controllerId':owner['controllerId'] if control else None,'inputEpoch':snapshot['control']['epoch'] if control else None},computer_id=node))
     viewers=[]
     try:
         try:
@@ -108,7 +108,7 @@ def media(url,node,container,http,data,wait,report,execute=None):
                 except ConnectionClosed:pass
         denied(pending,'invalid-fixture-token')
         denied(pending,'browser-contract-bob')
-        forbidden=http(url+'/v1/desktop/open',{'nodeId':node,'targetId':'managed','viewerId':str(uuid.uuid4()),'generation':state()['control']['generation'],'inputMode':'readOnly','controllerId':None,'inputEpoch':None},token='browser-contract-bob')
+        forbidden=http(url+'/v1/desktop/open',{'nodeId':node,'targetId':'managed','viewerId':str(uuid.uuid4()),'generation':state()['control']['generation'],'inputMode':'readOnly','controllerId':None,'inputEpoch':None},token='browser-contract-bob',computer_id=node)
         assert forbidden['status']=='error','Other account admitted an owned Computer'
         a=Viewer(url,grant(viewer_id));viewers.append(a)
         denied(a.grant,'browser-contract-alice')
@@ -116,7 +116,7 @@ def media(url,node,container,http,data,wait,report,execute=None):
         b=Viewer(url,grant(str(uuid.uuid4())));viewers.append(b)
         b.frame()
         refused=http(url+'/v1/desktop/open',{'nodeId':node,'targetId':'managed','viewerId':str(uuid.uuid4()),
-            'generation':state()['control']['generation'],'inputMode':'readOnly','controllerId':None,'inputEpoch':None})
+            'generation':state()['control']['generation'],'inputMode':'readOnly','controllerId':None,'inputEpoch':None},computer_id=node)
         assert refused.get('error',{}).get('code')=='conflict'
         assert state()['control']['owner']['kind']=='idle'
         handoff=operate('takeControl')
@@ -127,7 +127,7 @@ def media(url,node,container,http,data,wait,report,execute=None):
         current=state();before=current['control'].copy()
         for _ in range(3):
             rejected=http(url+'/v1/desktop/open',{'nodeId':node,'targetId':'managed','viewerId':viewer_id,
-                'generation':before['generation'],'inputMode':'control','controllerId':str(uuid.uuid4()),'inputEpoch':before['epoch']-1})
+                'generation':before['generation'],'inputMode':'control','controllerId':str(uuid.uuid4()),'inputEpoch':before['epoch']-1},computer_id=node)
             assert rejected.get('error',{}).get('code')=='permissionDenied', 'Failed Worker admission leaked an ingress reservation: '+json.dumps(rejected)
             assert state()['control']==before,'Rejected replacement changed the current controller'
         control.frame()  # The same original RFB socket must remain usable.
@@ -164,11 +164,11 @@ def media(url,node,container,http,data,wait,report,execute=None):
 
 
 def pressure_and_expiry(url,node,http,data,wait,report):
-    def state():return data(http(url+'/v1/browser',{'nodeId':node,'operation':{'kind':'read'}}))
+    def state():return data(http(url+'/v1/browser',{'nodeId':node,'operation':{'kind':'read'}},computer_id=node))
     def grant(viewer):
         snapshot=state()
-        return data(http(url+'/v1/desktop/open',{'nodeId':node,'targetId':'managed','viewerId':viewer,'generation':snapshot['control']['generation'],'inputMode':'readOnly','controllerId':None,'inputEpoch':None}))
-    stale=http(url+'/v1/desktop/open',{'nodeId':node,'targetId':'managed','viewerId':str(uuid.uuid4()),'generation':str(uuid.uuid4()),'inputMode':'readOnly','controllerId':None,'inputEpoch':None})
+        return data(http(url+'/v1/desktop/open',{'nodeId':node,'targetId':'managed','viewerId':viewer,'generation':snapshot['control']['generation'],'inputMode':'readOnly','controllerId':None,'inputEpoch':None},computer_id=node))
+    stale=http(url+'/v1/desktop/open',{'nodeId':node,'targetId':'managed','viewerId':str(uuid.uuid4()),'generation':str(uuid.uuid4()),'inputMode':'readOnly','controllerId':None,'inputEpoch':None},computer_id=node)
     assert stale['status']=='error','Stale generation was admitted'
     oversized=Viewer(url,wait(lambda:grant(str(uuid.uuid4())),'Viewer slot after cleanup'))
     oversized.socket.send(b'\0'*65537)

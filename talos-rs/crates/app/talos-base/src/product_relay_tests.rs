@@ -519,32 +519,29 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
     )
     .unwrap();
     let preview_model = talos_types::resolve_default_model_selection(&host.config.llm).unwrap();
-    host.session_store
-        .insert_session_record(&talos_store::session::SessionRecord {
-            id: "personal-html-preview".into(),
-            session_kind: SessionKind::Standard,
-            agent_id: "talos".into(),
-            execution_node_id: "embedded".into(),
-            tree_root_session_id: None,
-            workspace_id: "default".into(),
-            title: "HTML preview".into(),
-            user_id: actor.user_id.clone(),
-            source_type: talos_types::talos::SessionSourceType::System,
-            source_provider: talos_types::talos::SessionSourceProvider::System,
-            environment: None,
-            created_at: 1,
-            last_activity: 1,
-            message_count: 0,
-            latest_turn_seq: 0,
-            usage: Default::default(),
-            conf: talos_types::SessionConf {
+    let _ = host
+        .service
+        .start_turn(
+            &actor,
+            talos_types::talos::SessionSource::http(),
+            StartTurnRequest {
+                agent_id: None,
+                git_placement: None,
+                node_id: Some("embedded".into()),
+                session_id: "personal-html-preview".into(),
+                input: AgentUserInput {
+                    content: vec![AgentUserContent::Text {
+                        text: "preview".into(),
+                    }],
+                },
                 model_selection: Some(preview_model),
-                ..Default::default()
+                user_permission_mode: None,
+                project_id: None,
+                current_directory: Some(preview_dir.path().to_owned()),
+                client_request_id: None,
             },
-            project_id: None,
-            current_directory: Some(preview_dir.path().to_owned()),
-            pinned: false,
-        })
+            None,
+        )
         .await
         .unwrap();
     let html: FilePreviewDescriptor = call(

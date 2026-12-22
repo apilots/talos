@@ -40,6 +40,23 @@ def require(condition, message):
     net_require(condition, message)
 
 
+def require_loopback_listeners(pid, message="Registered Worker opened a non-loopback TCP listener"):
+    listeners = subprocess.run(
+        ["lsof", "-nP", "-a", "-p", str(pid), "-iTCP", "-sTCP:LISTEN", "-Fn"],
+        capture_output=True,
+        text=True,
+    )
+    if listeners.returncode == 1 and not listeners.stdout:
+        return
+    require(listeners.returncode == 0, f"Failed to inspect TCP listeners for pid {pid}: {listeners.stderr}")
+    for line in listeners.stdout.splitlines():
+        if not line.startswith("n"):
+            continue
+        addr = line[1:]
+        host = addr.rsplit(":", 1)[0]
+        require(host in ("127.0.0.1", "[::1]"), f"{message}: {addr}")
+
+
 def wait_for(probe, description, seconds=40):
     return net_wait_for(
         probe,
@@ -147,6 +164,7 @@ class Cluster:
         self.server = None
         self.connections_env = None
         self.server_env = None
+        self._ingress_process = None
         self.model = None
         self._cert = self.root / "tls.crt"
         self._key = self.root / "tls.key"
@@ -291,9 +309,10 @@ class Cluster:
             health.get("cloud_auth_url") == self.cloud_url,
             f"talos-connections advertised unexpected cloud_auth_url: {health}",
         )
-        caddyfile = self.root / "Caddyfile"
-        caddyfile.write_text(
-            f"""{{
+        if self._ingress_process is None or self._ingress_process.poll() is not None:
+            caddyfile = self.root / "Caddyfile"
+            caddyfile.write_text(
+                f"""{{
     admin off
     auto_https off
 }}
@@ -304,13 +323,13 @@ https://127.0.0.1:{self.tls_port} {{
     }}
 }}
 """
-        )
-        caddy_bin = os.environ.get("TALOS_E2E_CADDY_BIN", "caddy")
-        self.start_process(
-            "ingress",
-            [caddy_bin, "run", "--config", str(caddyfile)],
-            caddy_env(self.root),
-        )
+            )
+            caddy_bin = os.environ.get("TALOS_E2E_CADDY_BIN", "caddy")
+            self._ingress_process = self.start_process(
+                "ingress",
+                [caddy_bin, "run", "--config", str(caddyfile)],
+                caddy_env(self.root),
+            )
         wait_for(
             lambda: http_json_response(
                 self.connections_url + "/health",
@@ -707,7 +726,7 @@ https://127.0.0.1:{self.tls_port} {{
             if db_path.is_file():
                 with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as conn:
                     rows = conn.execute(
-                        "SELECT session_key, active_turn_id, active_turn_state FROM sessions WHERE session_key=?",
+                        "SELECT session_key, active_turn_id FROM sessions WHERE session_key=?",
                         (session,),
                     ).fetchall()
                     if rows:

@@ -2,7 +2,6 @@
   "default": {
     "commands": [
       "cargo",
-      "protoc",
       "timeout"
     ],
     "python_modules": [
@@ -15,7 +14,7 @@
   },
   "cases": {
     "session_ownership.sh": {
-      "commands": ["cargo", "protoc", "python3"],
+      "commands": ["cargo", "python3"],
       "binaries": ["app_server"]
     },
     "protocol_e2e.sh": {
@@ -29,7 +28,6 @@
       ],
       "commands": [
         "cargo",
-        "protoc",
         "timeout",
         "node",
         "npx"
@@ -50,7 +48,6 @@
         "cargo",
         "git",
         "node",
-        "protoc",
         "timeout",
         "python3"
       ]
@@ -59,7 +56,6 @@
       "commands": [
         "cargo",
         "openssl",
-        "protoc",
         "node",
         "pnpm"
       ],
@@ -93,7 +89,6 @@
     "running_turn.sh": {
       "commands": [
         "cargo",
-        "protoc",
         "pnpm"
       ],
       "python_modules": [

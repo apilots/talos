@@ -2,7 +2,6 @@
   "default": {
     "commands": [
       "cargo",
-      "protoc",
       "curl",
       "openssl",
       "node",
@@ -10,8 +9,6 @@
     ],
     "python_modules": [
       "yaml",
-      "grpc",
-      "google.protobuf",
       "playwright"
     ],
     "checks": [
@@ -26,7 +23,6 @@
     "02_desktop_resources.sh": {
       "commands": [
         "cargo",
-        "protoc",
         "openssl",
         "node",
         "pnpm"

@@ -131,14 +131,14 @@ def desktop_apps(viewer, container, wait, report):
 
 
 def desktop_home(url, node, container, http, data, wait, report):
-    state = data(http(url+'/v1/browser', {'nodeId':node, 'operation':{'kind':'read'}}))
+    state = data(http(url+'/v1/browser', {'nodeId':node, 'operation':{'kind':'read'}}, computer_id=node))
     viewer_id=str(uuid.uuid4())
     grant = data(http(url+'/v1/desktop/open', {'nodeId':node, 'targetId':'managed',
         'viewerId':viewer_id, 'generation':state['control']['generation'],
-        'inputMode':'readOnly', 'controllerId':None, 'inputEpoch':None}))
+        'inputMode':'readOnly', 'controllerId':None, 'inputEpoch':None}, computer_id=node))
     viewer = Viewer(url, grant)
     viewers=[viewer]
-    def state():return data(http(url+'/v1/browser', {'nodeId':node, 'operation':{'kind':'read'}}))
+    def state():return data(http(url+'/v1/browser', {'nodeId':node, 'operation':{'kind':'read'}}, computer_id=node))
     def inspect(close=False):
         code = '''import asyncio,json,pathlib,re,websockets
 async def run():
@@ -214,10 +214,10 @@ print(json.dumps(result))"""
         except AssertionError as error:
             raise AssertionError(f'Desktop launcher owners did not become ready: {environments}') from error
         snapshot=state()
-        handoff=data(http(url+'/v1/browser',{'nodeId':node,'operation':{'kind':'takeControl','expectedRevision':snapshot['control']['revision']}}))
+        handoff=data(http(url+'/v1/browser',{'nodeId':node,'operation':{'kind':'takeControl','expectedRevision':snapshot['control']['revision']}},computer_id=node))
         control_grant=data(http(url+'/v1/desktop/open',{'nodeId':node,'targetId':'managed','viewerId':viewer_id,
             'generation':handoff['control']['generation'],'inputMode':'control',
-            'controllerId':handoff['control']['owner']['controllerId'],'inputEpoch':handoff['control']['epoch']}))
+            'controllerId':handoff['control']['owner']['controllerId'],'inputEpoch':handoff['control']['epoch']},computer_id=node))
         viewer=Viewer(url,control_grant);viewers.append(viewer)
         wait(lambda:state()['control']['owner']['kind']=='human','Home control handshake')
         # Exercise the actual Openbox shortcut through authenticated RFB input.
@@ -233,7 +233,7 @@ print(json.dumps(result))"""
         viewer.frame()
         current=state()
         data(http(url+'/v1/browser',{'nodeId':node,'operation':{'kind':'releaseControl',
-            'expectedRevision':current['control']['revision'],'controllerId':current['control']['owner']['controllerId']}}))
+            'expectedRevision':current['control']['revision'],'controllerId':current['control']['owner']['controllerId']}},computer_id=node))
         (report/'desktop-home-acceptance.json').write_text(json.dumps({'status':'passed',
             'offlineHome':True,'loopbackHttpHome':before['homeUrl'],'liveClock':True,'zeroWindowsKeepsCdp':True,
             'sameRfbStreamPaintsDesktop':True,'launcherReusesProfileAndProcess':True,'realOpenboxShortcut':True,'realDockPointer':True,'actualLauncherOwnerEnvironments':True,

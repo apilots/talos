@@ -142,7 +142,7 @@ environment = payload.get("environment") or {}
 ok = (
     bool(payload.get("model_selection"))
     and payload.get("current_directory")
-    and environment.get("connectionMode") == "CONNECTION_MODE_EMBEDDED"
+    and environment.get("connection_mode") == "embedded"
 )
 raise SystemExit(0 if ok else 1)
 PY

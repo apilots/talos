@@ -1,4 +1,4 @@
-//! Protected Desktop IPC last mile; Worker media remains a separate outbound gRPC stream.
+//! Protected Desktop IPC last mile; Computer media streams over the outbound Relay socket.
 use base64::Engine;
 use std::{
     collections::HashMap,

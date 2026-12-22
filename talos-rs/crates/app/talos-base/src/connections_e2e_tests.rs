@@ -240,7 +240,7 @@ async fn connections_server_client_and_relay_host_work_end_to_end() {
         .await
         .unwrap();
     assert!(hb.lease_expires_at >= renewed.lease_expires_at);
-    assert!(server.directory().is_online(&node_id).await);
+    assert!(!server.directory().is_online(&node_id).await);
 
     let (lease_tx, leases) = tokio::sync::watch::channel(Some(ConnectionLeaseUpdate {
         auth: lease_auth.clone(),
@@ -313,6 +313,7 @@ async fn connections_server_client_and_relay_host_work_end_to_end() {
     })
     .await
     .unwrap();
+    assert!(server.directory().is_online(&node_id).await);
     assert_eq!(status, StatusCode::OK);
     let ping_data: Value = decode_success(&ping_bytes);
     assert_eq!(ping_data["computer"], node_id);

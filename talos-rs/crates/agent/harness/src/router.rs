@@ -41,7 +41,7 @@ impl AgentRouter {
             Some(Some(harness)) => Ok(harness.clone()),
             Some(None) => Err(TalosError::new(
                 ErrorCode::ProviderUnavailable,
-                "Agent Provider is unavailable on this Worker",
+                "Agent Provider is unavailable on this Computer",
             )),
             None => Err(TalosError::new(
                 ErrorCode::ResourceNotFound,

@@ -1,13 +1,26 @@
 //! One product ingestion path for both live delivery and cursor recovery.
-use super::AgentExecutionDriver;
+use super::{ActiveTimelineStream, AgentExecutionDriver};
 use agent_protocol::{AgentSessionContext, AgentSessionEventsParams};
-use talos_agent_api::AgentEventPayload;
+use talos_agent_api::{AgentEventPayload, AgentTurnRef};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::session::AgentEventRecord;
 
+enum DeliverySettlementMode<'a> {
+    Through(Option<i64>),
+    Progress {
+        identity: &'a AgentTurnRef,
+        admitted_through: u64,
+    },
+    Final {
+        active: &'a ActiveTimelineStream,
+        terminal_finished: bool,
+    },
+}
+
 impl AgentExecutionDriver {
     pub(crate) async fn deliver_events(&self, session: &AgentSessionContext) -> TalosResult<()> {
-        self.deliver_through(session, None).await
+        self.deliver_with_mode(session, DeliverySettlementMode::Through(None))
+            .await
     }
 
     pub(crate) async fn deliver_through(
@@ -15,6 +28,58 @@ impl AgentExecutionDriver {
         session: &AgentSessionContext,
         cutoff: Option<i64>,
     ) -> TalosResult<()> {
+        self.deliver_with_mode(session, DeliverySettlementMode::Through(cutoff))
+            .await
+    }
+
+    pub(super) async fn deliver_progress_events(
+        &self,
+        session: &AgentSessionContext,
+        identity: &AgentTurnRef,
+        admitted_through: u64,
+    ) -> TalosResult<()> {
+        self.deliver_with_mode(
+            session,
+            DeliverySettlementMode::Progress {
+                identity,
+                admitted_through,
+            },
+        )
+        .await
+    }
+
+    pub(super) async fn deliver_final_events(
+        &self,
+        session: &AgentSessionContext,
+        active: &ActiveTimelineStream,
+        terminal_finished: bool,
+    ) -> TalosResult<()> {
+        self.deliver_with_mode(
+            session,
+            DeliverySettlementMode::Final {
+                active,
+                terminal_finished,
+            },
+        )
+        .await
+    }
+
+    fn release_before_publish(&self, active: &ActiveTimelineStream, terminal_finished: bool) {
+        if terminal_finished {
+            active.terminal_commit_tx.send_replace(true);
+        }
+        self.remove_stream(active);
+    }
+
+    async fn deliver_with_mode(
+        &self,
+        session: &AgentSessionContext,
+        mode: DeliverySettlementMode<'_>,
+    ) -> TalosResult<()> {
+        let cutoff = match mode {
+            DeliverySettlementMode::Through(cutoff) => cutoff,
+            DeliverySettlementMode::Progress { .. } | DeliverySettlementMode::Final { .. } => None,
+        };
         let record = self
             .sessions
             .load_binding(&session.session_id)
@@ -52,6 +117,25 @@ impl AgentExecutionDriver {
                 page.next_cursor = last.cursor.clone();
                 page.has_more = page.next_cursor.offset < end;
                 page.active_turn = None;
+            }
+            if let DeliverySettlementMode::Progress {
+                identity,
+                admitted_through,
+            } = mode
+            {
+                if let Some(held_index) = page.events.iter().position(|fact| {
+                    fact.settlement.is_some()
+                        && fact.event.identity == *identity
+                        && fact.event.sequence > admitted_through
+                }) {
+                    if held_index == 0 {
+                        return Ok(());
+                    }
+                    page.events.truncate(held_index);
+                    page.next_cursor = page.events[held_index - 1].cursor.clone();
+                    page.has_more = false;
+                    page.active_turn = None;
+                }
             }
             // A lost Spawn response must replay directory discovery before cursor advance.
             // Resolve identities from the Worker tree, never from untrusted tool content.
@@ -109,6 +193,13 @@ impl AgentExecutionDriver {
             };
             page.validate(&session.session_id, after.as_ref())?;
             if page.events.is_empty() {
+                if let DeliverySettlementMode::Final {
+                    active,
+                    terminal_finished,
+                } = mode
+                {
+                    self.release_before_publish(active, terminal_finished);
+                }
                 return Ok(());
             }
             let progress = match self
@@ -162,6 +253,15 @@ impl AgentExecutionDriver {
             }
             let changed = !events.is_empty();
             let identity = events.last().map(|record| record.event.identity.clone());
+            if !more {
+                if let DeliverySettlementMode::Final {
+                    active,
+                    terminal_finished,
+                } = mode
+                {
+                    self.release_before_publish(active, terminal_finished);
+                }
+            }
             self.event_service.publish_committed(events);
             if changed {
                 if let Err(error) = self

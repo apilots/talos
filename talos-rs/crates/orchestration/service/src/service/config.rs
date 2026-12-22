@@ -16,7 +16,7 @@ impl TalosService {
                 .await?;
             self.access
                 .coordinator()
-                .worker_environment(&node, &actor.user_id)
+                .node_environment(&node, &actor.user_id)
                 .await?
         } else {
             self.worker_environment(actor, node.as_deref()).await?

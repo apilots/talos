@@ -382,7 +382,7 @@ exit "${FIXTURE_STATUS}"
 
     def test_native_installer_checks_build_tools_without_unneeded_yaml_or_bubblewrap(self):
         with patch.object(runner.platform, "system", return_value="Linux"), \
-             patch.object(runner, "executable", side_effect=lambda name: name in {"cargo", "protoc", "curl", "tar", "python3", "ps"}), \
+             patch.object(runner, "executable", side_effect=lambda name: name in {"cargo", "curl", "tar", "python3", "ps"}), \
              patch.object(runner, "probe", return_value=False), \
              contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(runner.preflight(E2E / "scenarios", ["15_tui_install/01_native_install.sh"]), 0)
@@ -398,7 +398,7 @@ exit "${FIXTURE_STATUS}"
                 requirements = runner.requirements(root, case)
                 self.assertEqual(requirements["binaries"], ["server"])
                 self.assertEqual(requirements["python_modules"], ["yaml"])
-                commands = {"cargo", "protoc", "curl"}
+                commands = {"cargo", "curl"}
                 if case == "01_models/custom_providers.sh":
                     commands.update({"git", "node"})
                 self.assertEqual(set(requirements["commands"]), commands)

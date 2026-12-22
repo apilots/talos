@@ -5,6 +5,7 @@ use super::{
     state::HttpApiState,
 };
 use axum::extract::{Extension, State};
+use axum::http::HeaderMap;
 use axum::Json;
 use std::sync::Arc;
 use talos_app_protocol::requests::{ClientRequest, ClientRequestParams};
@@ -14,6 +15,7 @@ use talos_auth::RequestIdentity;
 pub(super) async fn dispatch(
     State(state): State<Arc<HttpApiState>>,
     Extension(identity): Extension<RequestIdentity>,
+    headers: HeaderMap,
     origin: Option<Extension<talos_app_protocol::relay::RelayCallbackOrigin>>,
     scope: Option<Extension<super::product_routing::SelectedComputer>>,
     Json(mut params): Json<ClientRequestParams>,
@@ -34,10 +36,28 @@ pub(super) async fn dispatch(
             )
             .await;
         }
+        (_, ClientRequestParams::TurnStart(request)) => {
+            let actor = selected_actor(&identity, scope.as_deref());
+            let idempotency_key = super::messages::start_turn_idempotency_key(
+                &headers,
+                request.client_request_id.clone(),
+            )?;
+            let ack = state
+                .gateway
+                .start_turn(
+                    &actor,
+                    talos_types::talos::SessionSource::http(),
+                    request,
+                    idempotency_key,
+                )
+                .await
+                .map_err(ApiError::from_talos_error)?;
+            return Ok(api_success(ack).into_response());
+        }
         (_, params) => params,
     };
     let preview = matches!(params, ClientRequestParams::FilePreviewPrepare(_));
-    let desktop_open = matches!(params, ClientRequestParams::DesktopStreamOpen(_));
+    let desktop_open = matches!(params, ClientRequestParams::DesktopOpen(_));
     let method = params.method();
     let adapter = TalosApplicationAdapter::new(
         state.app.clone(),
@@ -55,12 +75,12 @@ pub(super) async fn dispatch(
         .await
         .map_err(|error| ApiError::from_talos_error(error.into()))?;
     let mut response = api_success(response.body).into_response();
-    if preview && origin.is_some() {
+    if preview {
         response.headers_mut().insert(
             "x-talos-product-operation",
             axum::http::HeaderValue::from_static("file-preview-prepare"),
         );
-    } else if desktop_open && origin.is_some() {
+    } else if desktop_open {
         response.headers_mut().insert(
             "x-talos-product-operation",
             axum::http::HeaderValue::from_static("desktop-open"),

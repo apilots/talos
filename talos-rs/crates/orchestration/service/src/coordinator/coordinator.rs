@@ -39,8 +39,8 @@ impl Coordinator {
         }
     }
 
-    /// Register the embedded Worker endpoint and its lightweight Agent deployment hints.
-    pub async fn register_worker(
+    /// Register the embedded Computer endpoint and its lightweight Agent deployment hints.
+    pub async fn register_node(
         &self,
         node_id: String,
         harness_factory: HarnessFactory,
@@ -50,11 +50,11 @@ impl Coordinator {
         if node_id != EMBEDDED_NODE_ID {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
-                "Only the embedded Worker can be registered",
+                "Only the embedded Computer can be registered",
             ));
         }
         self.registry
-            .register_worker(node_id, harness_factory, Some(environment), deployments)
+            .register_node(node_id, harness_factory, Some(environment), deployments)
             .await
     }
 
@@ -125,7 +125,7 @@ impl Coordinator {
         if node_id != EMBEDDED_NODE_ID {
             return Err(TalosError::new(
                 ErrorCode::ResourceNotFound,
-                "Worker node was not found",
+                "Computer node was not found",
             ));
         }
         let node = self
@@ -133,7 +133,7 @@ impl Coordinator {
             .get(EMBEDDED_NODE_ID)
             .await?
             .ok_or_else(|| {
-                TalosError::new(ErrorCode::ResourceNotFound, "Worker node was not found")
+                TalosError::new(ErrorCode::ResourceNotFound, "Computer node was not found")
             })?;
         if node.mode != NodeMode::Embedded || node.status != NodeStatus::Enabled {
             return Err(node_unavailable());
@@ -188,7 +188,7 @@ impl AgentCoordinator for Coordinator {
             .await
     }
 
-    async fn worker_environment(
+    async fn node_environment(
         &self,
         node_id: &str,
         _user_id: &str,
@@ -197,7 +197,7 @@ impl AgentCoordinator for Coordinator {
         self.registry.environment(node_id).await
     }
 
-    async fn refresh_worker_inventory(
+    async fn refresh_node_inventory(
         &self,
         node_id: &str,
         context: agent_protocol::EnvironmentContext,
@@ -378,7 +378,7 @@ mod affinity_tests {
     }
 
     #[tokio::test]
-    async fn embedded_routing_selects_enabled_embedded_worker_and_rejects_remote_nodes() {
+    async fn embedded_routing_selects_enabled_embedded_computer_and_rejects_remote_nodes() {
         let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
         talos_store::migration::run_migrations(
             storage.pool(),
@@ -413,7 +413,7 @@ mod affinity_tests {
             None,
         ));
         assert!(coordinator
-            .register_worker(
+            .register_node(
                 "z-laptop".into(),
                 harness_factory(embedded.clone()),
                 environment.clone(),
@@ -423,7 +423,7 @@ mod affinity_tests {
             .unwrap_err()
             .is_code(ErrorCode::InvalidRequest));
         coordinator
-            .register_worker(
+            .register_node(
                 "embedded".into(),
                 harness_factory(embedded.clone()),
                 environment,
@@ -464,11 +464,11 @@ mod affinity_tests {
             .unwrap_err()
             .is_code(ErrorCode::InvalidRequest));
         assert!(coordinator
-            .worker_environment("embedded", "user-1")
+            .node_environment("embedded", "user-1")
             .await
             .is_ok());
         assert!(coordinator
-            .worker_environment("z-laptop", "user-1")
+            .node_environment("z-laptop", "user-1")
             .await
             .err()
             .unwrap()
@@ -515,7 +515,7 @@ mod affinity_tests {
             .unwrap_err()
             .is_code(ErrorCode::ServiceUnavailable));
         assert!(coordinator
-            .worker_environment("embedded", "user-1")
+            .node_environment("embedded", "user-1")
             .await
             .err()
             .unwrap()

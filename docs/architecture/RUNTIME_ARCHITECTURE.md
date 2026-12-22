@@ -47,11 +47,12 @@ subsystem (`talos-agent-kernel`) is the private execution engine used by
 `KernelAgentProvider`; it is not the universal implementation behind every
 future Agent Provider.
 
-Each Worker host shares one `WorkerExecution` across Library, direct gRPC
-and reverse Connect. It owns the router, admission gates, lease checks and
-execution registry. Each published Agent retains its own Harness. The RPC
-adapter binds wire callbacks and translates errors. Local calls bind resource
-ports directly. Both paths use the same Session ownership and journal.
+Each Computer (`talos-server`, `app-server`, or `talos` TUI) runs one
+in-process `ExecutionEngine` across direct HTTP/SSE, `talos-connections` outbound
+WSS Relay, JSON-RPC stdio, and embedded library calls. It owns the router,
+admission gates, Session ownership, and execution registry, while each published
+Agent retains its own `AgentHarness`. Local and relayed paths share the same
+`talos-store` catalog and execution journal (`SqliteExecutionStore`).
 
 ## Multiple Agents and Agent Provider SPI
 

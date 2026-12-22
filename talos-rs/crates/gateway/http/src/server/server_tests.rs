@@ -420,7 +420,7 @@ impl AgentCoordinator for TestAgentCoordinator {
         Ok(self.queue_harness.clone())
     }
 
-    async fn worker_environment(
+    async fn node_environment(
         &self,
         _node_id: &str,
         _user_id: &str,

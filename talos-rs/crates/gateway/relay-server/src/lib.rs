@@ -36,6 +36,15 @@ impl RelayServer {
             }),
         }
     }
+
+    pub async fn is_connected(&self, computer_id: &str) -> bool {
+        self.inner
+            .connections
+            .read()
+            .await
+            .get(computer_id)
+            .is_some_and(|connection| !connection.cancel.is_cancelled())
+    }
     /// Mount beside the existing product HTTP API. The host actively connects
     /// with its current node lease; no personal host listener is required.
     pub fn routes(&self, shutdown: CancellationToken) -> Router {

@@ -181,3 +181,43 @@ async fn legacy_sqlx_migrations_ledger_is_rejected_without_touching_disk_bytes()
         "legacy database file with _sqlx_migrations was modified on disk"
     );
 }
+
+#[tokio::test]
+async fn run_migrations_validates_checksums_and_applies_pending_migrations() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("migrated.sqlite");
+    let mig_dir = dir.path().join("migrations");
+    std::fs::create_dir_all(&mig_dir).unwrap();
+    std::fs::write(
+        mig_dir.join("0001_initial.sql"),
+        "PRAGMA user_version = 1;\nCREATE TABLE sessions (id TEXT PRIMARY KEY);\n",
+    )
+    .unwrap();
+
+    let pool = open_raw_pool(&db_path, true).await;
+    run_migrations(&pool, &mig_dir).await.unwrap();
+
+    // Add a pending 0002 migration -> must be applied (not short-circuited on version = 1).
+    std::fs::write(
+        mig_dir.join("0002_second.sql"),
+        "PRAGMA user_version = 2;\nCREATE TABLE second_table (id TEXT PRIMARY KEY);\n",
+    )
+    .unwrap();
+    run_migrations(&pool, &mig_dir).await.unwrap();
+    let has_second: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'second_table')",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(has_second);
+
+    // Tamper with 0001 checksum -> SQLx must reject with checksum mismatch.
+    std::fs::write(
+        mig_dir.join("0001_initial.sql"),
+        "PRAGMA user_version = 1;\nCREATE TABLE sessions (id TEXT PRIMARY KEY, extra TEXT);\n",
+    )
+    .unwrap();
+    assert!(run_migrations(&pool, &mig_dir).await.is_err());
+    pool.close().await;
+}

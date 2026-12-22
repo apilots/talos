@@ -2,15 +2,12 @@
   "default": {
     "commands": [
       "cargo",
-      "protoc",
       "curl",
       "openssl",
       "lsof"
     ],
     "python_modules": [
-      "yaml",
-      "grpc",
-      "google.protobuf"
+      "yaml"
     ],
     "checks": [
       "cloud",
@@ -47,7 +44,6 @@
     "01_registration.sh": {
       "commands": [
         "cargo",
-        "protoc",
         "curl",
         "openssl",
         "node",
@@ -73,7 +69,6 @@
     "11_product_ui.sh": {
       "commands": [
         "cargo",
-        "protoc",
         "curl",
         "openssl",
         "node",
@@ -89,7 +84,6 @@
     "13_local_without_cloud.sh": {
       "commands": [
         "cargo",
-        "protoc",
         "python3"
       ],
       "checks": [
@@ -100,9 +94,7 @@
         "Linux"
       ],
       "python_modules": [
-        "yaml",
-        "grpc",
-        "google.protobuf"
+        "yaml"
       ],
       "binaries": [
         "server"

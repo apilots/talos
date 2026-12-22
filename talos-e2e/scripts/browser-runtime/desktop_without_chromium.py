@@ -9,7 +9,7 @@ from media import Viewer
 
 def desktop_without_chromium(url, node, container, http, data, wait, report):
     def state():
-        return data(http(url + '/v1/browser', {'nodeId': node, 'operation': {'kind': 'read'}}))
+        return data(http(url + '/v1/browser', {'nodeId': node, 'operation': {'kind': 'read'}}, computer_id=node))
 
     package = json.loads(subprocess.check_output(
         ['docker', 'exec', container, 'cat', '/opt/talos/browser/runtime.json']))
@@ -20,7 +20,7 @@ def desktop_without_chromium(url, node, container, http, data, wait, report):
     grant = {'nodeId': node, 'targetId': 'managed', 'viewerId': viewer_id,
              'generation': snapshot['control']['generation'], 'inputMode': 'readOnly',
              'controllerId': None, 'inputEpoch': None}
-    viewer = Viewer(url, data(http(url + '/v1/desktop/open', grant)))
+    viewer = Viewer(url, data(http(url + '/v1/desktop/open', grant, computer_id=node)))
     try:
         viewer.frame()
         wait(lambda: state()['targets'][0]['readiness']['status'] == 'unavailable',
@@ -28,10 +28,10 @@ def desktop_without_chromium(url, node, container, http, data, wait, report):
     finally:
         viewer.close()
     handoff = data(http(url + '/v1/browser', {'nodeId': node, 'operation': {
-        'kind': 'takeControl', 'expectedRevision': state()['control']['revision']}}))['control']
+        'kind': 'takeControl', 'expectedRevision': state()['control']['revision']}}, computer_id=node))['control']
     grant.update(generation=handoff['generation'], inputMode='control',
                  controllerId=handoff['owner']['controllerId'], inputEpoch=handoff['epoch'])
-    viewer = Viewer(url, data(http(url + '/v1/desktop/open', grant)))
+    viewer = Viewer(url, data(http(url + '/v1/desktop/open', grant, computer_id=node)))
     try:
         wait(lambda: state()['control']['owner']['kind'] == 'human', 'Desktop control handshake')
         viewer.click(708, 852)

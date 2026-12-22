@@ -210,10 +210,10 @@ walk(root)
         session = session or 'sess_output_logs_' + uuid.uuid4().hex
         text = 'OUTPUT_LOG_TASK=' + json.dumps({'tool': tool, 'args': args})
         payload = base.tool_turn(session, self.node, [{'type': 'text', 'text': text}])
-        ack = base.data(base.http(self.url + '/v1/turns/start', payload))
+        ack = base.data(base.http(self.url + '/v1/turns/start', payload, computer_id=self.node))
         if not wait:
             return session, ack
-        events = base.turn_events(self.url, session, ack['turnId'], timeout=100)
+        events = base.turn_events(self.url, session, ack['turnId'], timeout=100, computer_id=self.node)
         (REPORT / (ack['turnId'] + '-events.json')).write_text(json.dumps(events))
         base.require(events and events[-1]['payload']['type'] == 'turnCompleted', 'Remote Turn failed: ' + str(events[-1] if events else ack))
         base.require('OUTPUT_LOG_ACCEPTANCE_OK' in json.dumps(events), 'Controlled model did not observe tool reply')

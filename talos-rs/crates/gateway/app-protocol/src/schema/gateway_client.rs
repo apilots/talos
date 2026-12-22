@@ -83,9 +83,7 @@ fn http_route_spec(
     wire: &str,
     target: &str,
 ) -> Option<(&'static str, String, &'static str, &'static str)> {
-    let scope = if matches!(wire, "agentProvider/list" | "agent/list")
-        || matches!(target, "opt_node_id" | "req_node_id")
-    {
+    let scope = if matches!(target, "opt_node_id" | "req_node_id") {
         "computer"
     } else {
         "none"

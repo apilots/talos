@@ -7,9 +7,7 @@ The [justfile](../../justfile) runs Rust commands in `talos-rs`.
 
 ## Setup
 
-Put Python 3.11+ and `protoc` on `PATH` for Git hooks and Rust builds.
-Install `protoc` with `brew install protobuf` on macOS or
-`sudo apt-get install protobuf-compiler` on Debian/Ubuntu.
+Put Python 3.11+ on `PATH` for Git hooks.
 
 ```bash
 just install-tools

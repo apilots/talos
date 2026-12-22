@@ -2,7 +2,6 @@
   "default": {
     "commands": [
       "cargo",
-      "protoc",
       "curl"
     ],
     "python_modules": [
@@ -28,7 +27,6 @@
     "plugin_lifecycle.sh": {
       "commands": [
         "cargo",
-        "protoc",
         "git",
         "node"
       ],
@@ -39,8 +37,7 @@
     },
     "exec_unattended.sh": {
       "commands": [
-        "cargo",
-        "protoc"
+        "cargo"
       ],
       "binaries": [
         "cli"
@@ -49,8 +46,7 @@
     },
     "exec_image_evidence.sh": {
       "commands": [
-        "cargo",
-        "protoc"
+        "cargo"
       ],
       "binaries": [
         "cli"

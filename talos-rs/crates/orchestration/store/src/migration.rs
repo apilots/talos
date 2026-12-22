@@ -6,7 +6,7 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 static EMBEDDED_MIGRATOR: sqlx::migrate::Migrator =
     sqlx::migrate!("../../../../conf/migrations/sqlite");
 
-const FORBIDDEN_TABLES: &[&str] = &[
+pub const FORBIDDEN_TABLES: &[&str] = &[
     "execution_sessions",
     "session_display",
     "project_details",
@@ -15,8 +15,13 @@ const FORBIDDEN_TABLES: &[&str] = &[
     "agent_events",
     "worker_event_projection",
     "managed_workers",
+    "managed_worker_deletions",
     "pending_handoffs",
     "handoff_receipts",
+    "dream_jobs",
+    "memory_entries",
+    "automation_native_job_controls",
+    "resource_revisions",
     "users",
     "user_tokens",
     "bindings",
@@ -25,6 +30,20 @@ const FORBIDDEN_TABLES: &[&str] = &[
     "sync_account_preferences",
 ];
 
+pub fn is_known_embedded_version(version: i64) -> bool {
+    EMBEDDED_MIGRATOR
+        .iter()
+        .any(|migration| migration.version == version)
+}
+
+pub fn max_embedded_version() -> i64 {
+    EMBEDDED_MIGRATOR
+        .iter()
+        .map(|migration| migration.version)
+        .max()
+        .unwrap_or(0)
+}
+
 const INCOMPATIBLE_LEGACY_DB_MESSAGE: &str =
     "Incompatible legacy Talos database detected. Back up your data and start with a fresh TALOS_HOME.";
 
@@ -32,7 +51,10 @@ fn incompatible_legacy_db_error() -> TalosError {
     TalosError::new(ErrorCode::Conflict, INCOMPATIBLE_LEGACY_DB_MESSAGE)
 }
 
-async fn guard_against_legacy_database(conn: &mut sqlx::SqliteConnection) -> TalosResult<bool> {
+async fn guard_against_legacy_database(
+    conn: &mut sqlx::SqliteConnection,
+    migrator: &sqlx::migrate::Migrator,
+) -> TalosResult<()> {
     let existing_tables: Vec<String> = sqlx::query_scalar(
         "SELECT name FROM sqlite_master
          WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> '_sqlx_migrations'",
@@ -54,17 +76,20 @@ async fn guard_against_legacy_database(conn: &mut sqlx::SqliteConnection) -> Tal
     .await
     .map_err(apply_migration_error)?;
     if has_ledger {
-        let has_legacy_migration: bool =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM _sqlx_migrations WHERE version <> 1)")
-                .fetch_one(&mut *conn)
-                .await
-                .map_err(apply_migration_error)?;
-        if has_legacy_migration {
+        let versions: Vec<i64> = sqlx::query_scalar("SELECT version FROM _sqlx_migrations")
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(apply_migration_error)?;
+        if versions.into_iter().any(|version| {
+            !migrator
+                .iter()
+                .any(|migration| migration.version == version)
+        }) {
             return Err(incompatible_legacy_db_error());
         }
     }
 
-    Ok(has_ledger)
+    Ok(())
 }
 
 /// Applies the embedded immutable Store schema after Storage connects.
@@ -113,85 +138,17 @@ impl MigratorSource {
 }
 
 async fn run_migrator(pool: SqlitePool, migrator: MigratorSource) -> TalosResult<()> {
-    let mut conn = pool.acquire().await.map_err(apply_migration_error)?;
-
-    // Run read-only legacy DB guard BEFORE any write transaction or DDL.
-    let has_ledger = guard_against_legacy_database(&mut conn).await?;
-
-    if has_ledger {
-        let already_applied: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM _sqlx_migrations WHERE version = 1 AND success = 1)",
-        )
-        .fetch_one(&mut *conn)
-        .await
-        .map_err(apply_migration_error)?;
-        if already_applied {
-            return Ok(());
-        }
+    {
+        let mut conn = pool.acquire().await.map_err(apply_migration_error)?;
+        // Run read-only legacy DB guard BEFORE SQLx acquires a write transaction or modifies DDL.
+        guard_against_legacy_database(&mut conn, migrator.as_ref()).await?;
     }
 
-    sqlx::query("BEGIN IMMEDIATE")
-        .execute(&mut *conn)
+    migrator
+        .as_ref()
+        .run(&pool)
         .await
-        .map_err(apply_migration_error)?;
-    let apply_result = apply_migrations(&mut conn, migrator.as_ref()).await;
-    if let Err(error) = apply_result {
-        let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
-        return Err(error);
-    }
-    if let Err(error) = sqlx::query("COMMIT").execute(&mut *conn).await {
-        let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
-        return Err(apply_migration_error(error));
-    }
-    Ok(())
-}
-
-async fn apply_migrations(
-    conn: &mut sqlx::SqliteConnection,
-    migrator: &sqlx::migrate::Migrator,
-) -> TalosResult<()> {
-    sqlx::query(
-        "CREATE TABLE IF NOT EXISTS _sqlx_migrations (
-            version BIGINT PRIMARY KEY,
-            description TEXT NOT NULL,
-            installed_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            success BOOLEAN NOT NULL,
-            checksum BLOB NOT NULL,
-            execution_time BIGINT NOT NULL
-        )",
-    )
-    .execute(&mut *conn)
-    .await
-    .map_err(apply_migration_error)?;
-    for migration in migrator.iter() {
-        let applied: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM _sqlx_migrations WHERE version = ? AND success = 1)",
-        )
-        .bind(migration.version)
-        .fetch_one(&mut *conn)
-        .await
-        .map_err(apply_migration_error)?;
-        if applied {
-            continue;
-        }
-        let started = std::time::Instant::now();
-        sqlx::Executor::execute(&mut *conn, migration.sql.as_ref())
-            .await
-            .map_err(apply_migration_error)?;
-        let elapsed_ns = i64::try_from(started.elapsed().as_nanos()).unwrap_or(i64::MAX);
-        sqlx::query(
-            "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
-             VALUES (?, ?, 1, ?, ?)",
-        )
-        .bind(migration.version)
-        .bind(migration.description.as_ref())
-        .bind(migration.checksum.as_ref())
-        .bind(elapsed_ns)
-        .execute(&mut *conn)
-        .await
-        .map_err(apply_migration_error)?;
-    }
-    Ok(())
+        .map_err(apply_migration_error)
 }
 
 pub(crate) fn apply_migration_error(

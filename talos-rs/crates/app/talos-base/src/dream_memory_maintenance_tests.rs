@@ -279,7 +279,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         factory_worker.local_harness(&factory_host, agent_id, &coordinator_id)
     });
     coordinator
-        .register_worker(
+        .register_node(
             "embedded".into(),
             harness_factory,
             environment,

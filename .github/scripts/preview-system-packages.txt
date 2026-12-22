@@ -9,7 +9,6 @@ libssl-dev
 openbox
 openssl
 pkg-config
-protobuf-compiler
 ripgrep
 sqlite3
 tmux

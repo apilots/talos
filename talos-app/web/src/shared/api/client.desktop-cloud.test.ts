@@ -172,3 +172,63 @@ it.each([false, true])("keeps Agent management on Server and reads avatars on th
     expect(new Headers(http.mock.calls[0][1]?.headers).get("x-talos-computer")).toBe(agentRef.nodeId);
   }
 });
+
+it("routes synchronous getTalosClient() agents and agentProviders calls on Desktop to the selected remote Computer", async () => {
+  const { http, invoke, scope } = desktopAccount();
+  invoke.mockImplementation((method: string) => Promise.resolve({
+    status: "success",
+    data: method === "desktop/workerIdentity" ? { nodeId: "local-uuid" } : {},
+  }));
+  http.mockImplementation(() => Promise.resolve(Response.json({ status: "success", data: { data: [], nextCursor: null } })));
+  useAppStore.getState().selectComputer(scope, "remote-computer");
+
+  const agentRef = { nodeId: "remote-computer", agentId: "reviewer" };
+  await getTalosClient().agents.list({ nodeId: "remote-computer" });
+  await getTalosClient().agents.read({ agentRef });
+  await getTalosClient().agents.create({
+    agentRef, name: "Reviewer", enabled: true, description: "", providerKind: "kernel",
+    avatar: { type: "preset", shape: "orbit", color: "blue" }, modelSelection: null,
+  });
+  await getTalosClient().agents.update({
+    agentRef, expectedDefinitionRevision: 1, name: "Reviewer", enabled: true, description: "",
+    avatar: { type: "preset", shape: "orbit", color: "blue" }, modelSelection: null,
+  });
+  await getTalosClient().agents.delete({ agentRef, expectedDefinitionRevision: 2 });
+  await getTalosClient().agentProviders.list({ nodeId: "remote-computer" });
+  await getTalosClient("remote-computer").agents.list();
+  await getTalosClient("remote-computer").agentProviders.list({ nodeId: "remote-computer" });
+
+  expect(http.mock.calls.map(([url, init]) => [url, init?.method ?? "GET", new Headers(init?.headers).get("x-talos-computer")])).toEqual([
+    [DESKTOP_CLOUD_ORIGIN + "/v1/agents?nodeId=remote-computer", "GET", "remote-computer"],
+    [DESKTOP_CLOUD_ORIGIN + "/v1/agents/reviewer?nodeId=remote-computer", "GET", "remote-computer"],
+    [DESKTOP_CLOUD_ORIGIN + "/v1/agents", "POST", "remote-computer"],
+    [DESKTOP_CLOUD_ORIGIN + "/v1/agents/reviewer", "PUT", "remote-computer"],
+    [DESKTOP_CLOUD_ORIGIN + "/v1/agents/reviewer", "DELETE", "remote-computer"],
+    [DESKTOP_CLOUD_ORIGIN + "/v1/computers/remote-computer/agent-providers", "GET", "remote-computer"],
+    [DESKTOP_CLOUD_ORIGIN + "/v1/agents?nodeId=remote-computer", "GET", "remote-computer"],
+    [DESKTOP_CLOUD_ORIGIN + "/v1/computers/remote-computer/agent-providers", "GET", "remote-computer"],
+  ]);
+  expect(invoke.mock.calls.map(([method]) => String(method))).toEqual(
+    Array<string>(8).fill("desktop/workerIdentity"),
+  );
+});
+
+it("keeps synchronous getTalosClient() agents and agentProviders calls on local IPC when the local Computer is selected", async () => {
+  const { http, invoke, scope } = desktopAccount();
+  invoke.mockImplementation((method: string) => Promise.resolve({
+    status: "success",
+    data: method === "desktop/workerIdentity" ? { nodeId: "local-uuid" } : { data: [], nextCursor: null },
+  }));
+  useAppStore.getState().selectComputer(scope, "local-uuid");
+
+  await getTalosClient().agents.list({ nodeId: "local-uuid" });
+  await getTalosClient().agentProviders.list({ nodeId: "local-uuid" });
+
+  expect(http).not.toHaveBeenCalled();
+  expect(invoke.mock.calls.map(([method]) => String(method))).toEqual([
+    "desktop/workerIdentity",
+    "agent/list",
+    "desktop/workerIdentity",
+    "agentProvider/list",
+  ]);
+});

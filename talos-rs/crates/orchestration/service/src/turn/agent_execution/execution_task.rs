@@ -47,6 +47,7 @@ impl AgentExecutionDriver {
         let (completion_tx, completion_rx) = oneshot::channel();
         let (terminal_commit_tx, _terminal_commit_rx) = watch::channel(false);
         let active = ActiveTimelineStream {
+            execution_id: super::next_execution_id(),
             admitted_through,
             identity: identity.clone(),
             session,
@@ -80,7 +81,7 @@ impl AgentExecutionDriver {
             let result = match result {
                 Ok(Some(settlement)) => Ok(settlement),
                 Ok(None) => {
-                    driver.remove_live_execution(&identity);
+                    driver.remove_stream(&active);
                     return;
                 }
                 Err(error) => Err(error),
@@ -88,7 +89,7 @@ impl AgentExecutionDriver {
             if matches!(&result, Ok(AgentRunSettlement::Finished { .. })) {
                 active.terminal_commit_tx.send_replace(true);
             }
-            driver.remove_live_execution(&identity);
+            driver.remove_stream(&active);
             // A cancelled receiver no longer owns reporting; committed facts remain intact.
             if let Err(result) = completion_tx.send(result) {
                 match result {

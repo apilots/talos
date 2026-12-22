@@ -94,3 +94,32 @@ it("binds Profile reads to the selected Computer and resolves explicit targets",
   expect(selectedRead).toHaveBeenCalledWith({ nodeId: "worker-b" });
   expect(otherRead).toHaveBeenCalledWith({ nodeId: "worker-c" });
 });
+
+it("defers agents and agentProviders calls to the resolved product client", async () => {
+  const localAgentsList = vi.fn();
+  const localProvidersList = vi.fn();
+  const remoteAgentsList = vi.fn().mockResolvedValue({ data: [], nextCursor: null });
+  const remoteAgentsRead = vi.fn().mockResolvedValue({});
+  const remoteProvidersList = vi.fn().mockResolvedValue({ data: [] });
+  const local = {
+    agents: { list: localAgentsList, read: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
+    agentProviders: { list: localProvidersList },
+  } as unknown as TalosWebClient;
+  const remote = {
+    agents: { list: remoteAgentsList, read: remoteAgentsRead, create: vi.fn(), update: vi.fn(), delete: vi.fn() },
+    agentProviders: { list: remoteProvidersList },
+  } as unknown as TalosWebClient;
+  const resolve = vi.fn().mockResolvedValue(remote);
+  const deferred = deferProductClient(local, resolve);
+
+  await deferred.agents.list({ nodeId: "worker-b" });
+  await deferred.agents.read({ agentRef: { nodeId: "worker-b", agentId: "reviewer" } });
+  await deferred.agentProviders.list({ nodeId: "worker-b" });
+
+  expect(resolve).toHaveBeenCalledTimes(3);
+  expect(localAgentsList).not.toHaveBeenCalled();
+  expect(localProvidersList).not.toHaveBeenCalled();
+  expect(remoteAgentsList).toHaveBeenCalledWith({ nodeId: "worker-b" });
+  expect(remoteAgentsRead).toHaveBeenCalledWith({ agentRef: { nodeId: "worker-b", agentId: "reviewer" } });
+  expect(remoteProvidersList).toHaveBeenCalledWith({ nodeId: "worker-b" });
+});

@@ -491,8 +491,8 @@ where
             &result,
             Ok(AgentRunSettlement::Finished { result: Ok(()), .. })
         );
-        let _ = settlement_tx.send(result);
         self.remove_exact(&identity);
+        let _ = settlement_tx.send(result);
         // A lost Server connection must not suppress a local title or delay the next Turn.
         if completed {
             if let Some(generate) = &self.inner.services.generate_title {

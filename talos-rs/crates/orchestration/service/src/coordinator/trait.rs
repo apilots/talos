@@ -28,7 +28,7 @@ pub trait AgentCoordinator: Send + Sync {
 
     /// Resolve a node's environment after checking trusted actor ownership and availability.
     /// No Session is required. Omitted product targets are resolved by Service before calling.
-    async fn worker_environment(
+    async fn node_environment(
         &self,
         node_id: &str,
         user_id: &str,
@@ -36,21 +36,21 @@ pub trait AgentCoordinator: Send + Sync {
         let _ = (node_id, user_id);
         Err(talos_error::TalosError::new(
             talos_error::ErrorCode::ServiceUnavailable,
-            "Worker environment is unavailable",
+            "Computer node environment is unavailable",
         ))
     }
 
     /// Refresh routing hints and return the current observations from an already
-    /// authorized Worker registration. The inventory owner holds the lifecycle
-    /// guard. Initial publication can precede the Worker's first heartbeat.
-    async fn refresh_worker_inventory(
+    /// authorized Computer registration. The inventory owner holds the lifecycle
+    /// guard. Initial publication can precede the Computer's first heartbeat.
+    async fn refresh_node_inventory(
         &self,
         _node_id: &str,
         _context: agent_protocol::EnvironmentContext,
     ) -> TalosResult<Vec<agent_protocol::AgentDefinitionObservation>> {
         Err(talos_error::TalosError::new(
             talos_error::ErrorCode::ServiceUnavailable,
-            "Worker inventory is unavailable.",
+            "Computer node inventory is unavailable.",
         ))
     }
 

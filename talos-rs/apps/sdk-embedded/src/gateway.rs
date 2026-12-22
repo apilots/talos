@@ -157,6 +157,9 @@ macro_rules! impl_embedded_gateway_client {
     (@policy standard [$($items:tt)*] req_node_id $fn:ident $req:ty => $resp:ty; $($rest:tt)*) => {
         impl_embedded_gateway_client!(@emit req_node [$($items)*] $fn $req => $resp; $($rest)*);
     };
+    (@policy standard [$($items:tt)*] agent_ref_node_id $fn:ident $req:ty => $resp:ty; $($rest:tt)*) => {
+        impl_embedded_gateway_client!(@emit agent_ref_node [$($items)*] $fn $req => $resp; $($rest)*);
+    };
     (@emit delegate [$($items:tt)*] $fn:ident $req:ty => $resp:ty; $($rest:tt)*) => {
         impl_embedded_gateway_client!(@accum [
             $($items)*
@@ -202,6 +205,21 @@ macro_rules! impl_embedded_gateway_client {
                 self.select_computer(&request.node_id)?;
                 if self.remote.is_none() {
                     request.node_id = "embedded".into();
+                }
+                if let Some(remote) = &self.remote {
+                    return remote.lock().await.$fn(request).await;
+                }
+                self.gateway().$fn(&self.actor, request).await
+            }
+        ] $($rest)*);
+    };
+    (@emit agent_ref_node [$($items:tt)*] $fn:ident $req:ty => $resp:ty; $($rest:tt)*) => {
+        impl_embedded_gateway_client!(@accum [
+            $($items)*
+            async fn $fn(&mut self, mut request: $req) -> TalosResult<$resp> {
+                self.select_computer(&request.agent_ref.node_id)?;
+                if self.remote.is_none() {
+                    request.agent_ref.node_id = "embedded".into();
                 }
                 if let Some(remote) = &self.remote {
                     return remote.lock().await.$fn(request).await;

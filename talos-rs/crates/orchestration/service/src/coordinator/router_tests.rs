@@ -55,7 +55,7 @@ fn test_router(policy_target: Option<&str>) -> (AgentRouter, HarnessRegistry) {
 
 async fn register_agent(registry: &HarnessRegistry, id: &str) {
     registry
-        .register_worker(
+        .register_node(
             "embedded".into(),
             super::super::test_support::harness_factory(Arc::new(TestHarness)),
             None,

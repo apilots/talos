@@ -53,10 +53,7 @@ impl SessionService {
     }
 
     pub(crate) async fn reject_active_local_turns(&self, owner: &str) -> TalosResult<()> {
-        let worker = self
-            .coordinator
-            .worker_environment("embedded", owner)
-            .await?;
+        let worker = self.coordinator.node_environment("embedded", owner).await?;
         // A claimed Session retains its original workspace namespace. Resolve
         // ownership on the Server and reconcile only potentially active markers.
         for id in worker.local_active_session_ids().await? {
@@ -167,7 +164,7 @@ impl SessionService {
                 })?;
             let worker = self
                 .coordinator
-                .worker_environment(&record.execution_node_id, &record.user_id)
+                .node_environment(&record.execution_node_id, &record.user_id)
                 .await?;
             return Ok(Some(
                 crate::project::ProjectService::resolve(
@@ -505,7 +502,7 @@ impl SessionService {
     ) -> TalosResult<SessionRecord> {
         let worker = self
             .coordinator
-            .worker_environment(&params.execution_node_id, &params.user_id)
+            .node_environment(&params.execution_node_id, &params.user_id)
             .await?;
         worker
             .workspace_info(Self::environment_context(

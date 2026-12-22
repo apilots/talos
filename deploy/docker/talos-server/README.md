@@ -44,7 +44,7 @@ file as `/opt/talos-server/docker-compose.yml`, not the basic profile.
 
 ## Embedded Browser and terminal management
 
-The image includes the embedded Worker's managed Chromium, Browser Use driver,
+The image includes managed Chromium, the Browser Use driver,
 official MCP source snapshot and private container desktop resources. These are
 the same runtime inputs as the [runtime image](../../../build/runtime/README.md#managed-browser-boundary).
 Both Compose profiles set 1 GiB private shared memory, the existing Chromium
@@ -54,15 +54,15 @@ files elsewhere, copy that profile too and set `TALOS_CHROMIUM_SECCOMP_PROFILE`
 to its absolute deployed path. Do not use privileged mode or disable the sandbox.
 
 The profiles do not impose a fixed process memory limit. Set a measured deployment
-budget that accommodates the Server, embedded Worker and browser workload. Browser/CDP/VNC listeners remain private;
-installing their resources does not change authentication defaults. The embedded
-Worker supports Browser tools, desktop viewing and control through the existing
-same-origin WebSocket endpoint. Its in-process transport reuses the same bounded
-media relay as registered Workers, without Cloud enrollment or a public VNC port.
-With `gateway.auth=false`, the deployment's anonymous identity can view and control
-only the local embedded desktop. With authentication enabled, viewers need a
-verified local account context; logout closes active media. Registered remote
-Workers continue to require their existing user authorization and live node lease.
+budget that accommodates Talos Server and the browser workload. Browser/CDP/VNC listeners remain private;
+installing their resources does not change authentication defaults. Talos Server
+supports Browser tools, desktop viewing and control through the existing
+same-origin WebSocket endpoint (`/v1/desktop/stream`), without Cloud enrollment or a public VNC port.
+When connected outbound to `talos-connections`, it uses the same bounded Relay
+Media Stream over WSS. With `gateway.auth=false`, the deployment's anonymous identity can view and control
+only the local desktop. With authentication enabled, viewers need a
+verified local account context; logout closes active media. Remote access through
+`talos-connections` requires owner authorization and an active Computer lease.
 
 The Server image also includes the `talos` CLI/TUI from the validated TUI product:
 

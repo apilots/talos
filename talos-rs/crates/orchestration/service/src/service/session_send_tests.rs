@@ -196,7 +196,7 @@ async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_
         move |agent_id| worker.local_harness(&host, agent_id, &coordinator_id)
     });
     coordinator
-        .register_worker(
+        .register_node(
             "embedded".into(),
             harness_factory,
             worker.local_environment(&host).unwrap(),

@@ -98,7 +98,7 @@ class PreviewCluster(ContractAuthCluster):
         events = self.events('alice', session, ack['turnId'], timeout=60)
         require(events[-1]['payload']['type'] == 'turnCompleted', 'Controlled resource Turn failed: ' + repr(events[-1]['payload']))
         wait_for(lambda: data(http(self.url + '/v1/sessions/' + session,
-            token=self.users['alice']['access_token']))['session']['title'] == text.splitlines()[0],
+            token=self.users['alice']['access_token'], computer_id=node))['session']['title'] == text.splitlines()[0],
             'Generated preview Session title')
         return session
 

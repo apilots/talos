@@ -191,7 +191,7 @@ def run(cluster):
             page.screenshot(path=str(REPORT / 'preview-files-retained.png'), full_page=True)
             # A real remote execution Worker serves file bytes/assets through the common grant.
             node = cluster.nodes['preview']['node_id']
-            info = data(http(cluster.url + '/v1/workspace/info?' + urlencode({'nodeId': node}), token=cluster.users['alice']['access_token']))
+            info = data(http(cluster.url + '/v1/workspace/info?' + urlencode({'nodeId': node}), token=cluster.users['alice']['access_token'], computer_id=node))
             root = workspace_files(info['userWorkspaceDir'])
             (root / 'assets/100%.png').write_bytes(PNG)
             (root / 'assets/100% done.png').write_bytes(PNG)
@@ -231,19 +231,19 @@ def run(cluster):
             # Existing outbound transport carries the same source contract without a source reader on Server.
             cluster.start_preview_worker('outbound-preview', 'outbound')
             outbound = cluster.nodes['outbound-preview']['node_id']
-            info = data(http(cluster.url + '/v1/workspace/info?' + urlencode({'nodeId': outbound}), token=cluster.users['alice']['access_token']))
+            info = data(http(cluster.url + '/v1/workspace/info?' + urlencode({'nodeId': outbound}), token=cluster.users['alice']['access_token'], computer_id=outbound))
             root = workspace_files(info['userWorkspaceDir'])
             outbound_session = cluster.session('Outbound file acceptance', worker='outbound-preview')
-            grant = data(http(cluster.url + '/v1/file-previews', {'source': {'kind': 'sessionPath', 'sessionId': outbound_session, 'path': 'reports/report.html'}}, cluster.users['alice']['access_token']))
-            part = data(http(cluster.url + '/v1/file-previews/read', {'previewId': grant['previewId'], 'resourcePath': grant['entryPath'], 'offset': 0, 'limit': 4096}, cluster.users['alice']['access_token']))
+            grant = data(http(cluster.url + '/v1/file-previews', {'source': {'kind': 'sessionPath', 'sessionId': outbound_session, 'path': 'reports/report.html'}}, cluster.users['alice']['access_token'], computer_id=outbound))
+            part = data(http(cluster.url + '/v1/file-previews/read', {'previewId': grant['previewId'], 'resourcePath': grant['entryPath'], 'offset': 0, 'limit': 4096}, cluster.users['alice']['access_token'], computer_id=outbound))
             require(base64.b64decode(part['dataBase64']) == (root / 'reports/report.html').read_bytes(), 'Outbound Worker file bytes changed')
-            data(http(cluster.url + '/v1/file-previews/close', {'previewId': grant['previewId']}, cluster.users['alice']['access_token']))
+            data(http(cluster.url + '/v1/file-previews/close', {'previewId': grant['previewId']}, cluster.users['alice']['access_token'], computer_id=outbound))
             outside = root.parent / 'outside-preview.md'
             outside.write_text('# Outside outbound Workspace')
-            grant = data(http(cluster.url + '/v1/file-previews', {'source': {'kind': 'sessionPath', 'sessionId': outbound_session, 'path': str(outside)}}, cluster.users['alice']['access_token']))
-            part = data(http(cluster.url + '/v1/file-previews/read', {'previewId': grant['previewId'], 'resourcePath': grant['entryPath'], 'offset': 0, 'limit': 4096}, cluster.users['alice']['access_token']))
+            grant = data(http(cluster.url + '/v1/file-previews', {'source': {'kind': 'sessionPath', 'sessionId': outbound_session, 'path': str(outside)}}, cluster.users['alice']['access_token'], computer_id=outbound))
+            part = data(http(cluster.url + '/v1/file-previews/read', {'previewId': grant['previewId'], 'resourcePath': grant['entryPath'], 'offset': 0, 'limit': 4096}, cluster.users['alice']['access_token'], computer_id=outbound))
             require(base64.b64decode(part['dataBase64']) == outside.read_bytes(), 'Outbound Worker could not preview a file outside its Workspace')
-            data(http(cluster.url + '/v1/file-previews/close', {'previewId': grant['previewId']}, cluster.users['alice']['access_token']))
+            data(http(cluster.url + '/v1/file-previews/close', {'previewId': grant['previewId']}, cluster.users['alice']['access_token'], computer_id=outbound))
             # The same outbound Worker inspects an authorized Project and returns full refs.
             git_project = root / 'git-branch-fixture'
             git_project.mkdir()
@@ -254,10 +254,10 @@ def run(cluster):
             token = cluster.users['alice']['access_token']
             project = data(http(cluster.url + '/v1/projects', {
                 'nodeId': outbound, 'name': 'Outbound Git fixture', 'directory': str(git_project),
-            }, token))['project']
+            }, token, computer_id=outbound))['project']
             catalog = data(http(cluster.url + '/v1/git/checkout/read', {
                 'source': {'kind': 'project', 'projectId': project['project_id']},
-            }, token))['checkout']
+            }, token, computer_id=outbound))['checkout']
             require(catalog['currentBranch'] == 'refs/heads/main' and catalog['branches'] == [
                 {'fullRef': 'refs/heads/main', 'name': 'main', 'kind': 'local'},
             ], 'Outbound Git checkout catalog did not round-trip the branch identity')

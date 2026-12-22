@@ -120,6 +120,6 @@ fn central_route(path: &str) -> bool {
         || path == "/v1/user"
         || path.starts_with("/v1/auth/")
         || (path.starts_with("/v1/computers") && !path.ends_with("/agent-providers"))
-        || path.starts_with("/v1/desktop/")
+        || path == "/v1/desktop/stream"
         || !path.starts_with("/v1/")
 }

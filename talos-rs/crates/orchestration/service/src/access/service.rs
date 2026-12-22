@@ -481,7 +481,7 @@ impl ResourceAccessService {
         }
         Ok(DesktopMediaEnvironment(
             self.coordinator
-                .worker_environment(node_id, &actor.user_id)
+                .node_environment(node_id, &actor.user_id)
                 .await?,
         ))
     }
@@ -493,7 +493,7 @@ impl ResourceAccessService {
     ) -> TalosResult<Arc<dyn agent_protocol::NodeEnvironment>> {
         self.ensure_worker_access(actor, node_id).await?;
         self.coordinator
-            .worker_environment(node_id, &actor.user_id)
+            .node_environment(node_id, &actor.user_id)
             .await
     }
 

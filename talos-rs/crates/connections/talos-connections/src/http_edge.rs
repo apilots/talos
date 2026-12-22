@@ -8,12 +8,13 @@ use axum::body::Body;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{RawQuery, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, Request, StatusCode, Uri};
+use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use std::path::Path as FsPath;
 use std::time::Duration;
 use talos_app_protocol::relay::{RelayCallbackOrigin, RelayMediaKind};
-use talos_auth::{Actor, RequestIdentity};
+use talos_auth::Actor;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::{
     ApiResponse, DesktopViewGrant, FilePreviewDescriptor, McpAuthenticationStartResponse,
@@ -133,17 +134,13 @@ async fn serve_desktop_socket(
         }
         let ticket_msg: DesktopTicketMessage =
             serde_json::from_str(&text).map_err(|_| desktop_denied())?;
-        let actor = if server.config.auth_disabled {
-            actor_from_identity(&RequestIdentity::auth_disabled())
-        } else {
-            let token = ticket_msg
-                .access_token
-                .as_deref()
-                .map(str::trim)
-                .filter(|t| !t.is_empty())
-                .ok_or_else(desktop_denied)?;
-            actor_from_identity(&server.auth.verify_access_token(token).await?)
-        };
+        let token = ticket_msg
+            .access_token
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .ok_or_else(desktop_denied)?;
+        let actor = actor_from_identity(&server.auth.verify_access_token(token).await?);
         let route = server.desktop_tickets.consume(
             &actor,
             &ticket_msg.ticket,
@@ -224,22 +221,50 @@ fn same_origin(headers: &HeaderMap) -> bool {
         && origin[url::Position::BeforeHost..url::Position::AfterPort].eq_ignore_ascii_case(host)
 }
 
+pub(super) async fn preview_origin_isolation(
+    State(server): State<ConnectionsServer>,
+    mut request: Request<Body>,
+    next: Next,
+) -> Response {
+    match match_preview_host(server.config.preview_base_url.as_deref(), request.headers()) {
+        PreviewHostMatch::NotPreviewHost => next.run(request).await,
+        PreviewHostMatch::InvalidPreviewHost => ApiError(TalosError::new(
+            ErrorCode::InvalidRequest,
+            "Personal preview host is invalid.",
+        ))
+        .into_response(),
+        PreviewHostMatch::Subdomain(label) => {
+            let route = match PreviewSubdomainRoute::from_host_label(&label) {
+                Ok(Some(route)) => route,
+                Ok(None) => {
+                    return ApiError(TalosError::new(
+                        ErrorCode::InvalidRequest,
+                        "Personal preview routing identity is invalid.",
+                    ))
+                    .into_response();
+                }
+                Err(error) => return ApiError(error).into_response(),
+            };
+            match rewrite_preview_uri(request.uri(), &route.preview_id()) {
+                Ok(uri) => *request.uri_mut() = uri,
+                Err(error) => return ApiError(error).into_response(),
+            }
+            match server
+                .relay
+                .forward_preview(&route.computer_id(), request)
+                .await
+            {
+                Ok(response) => response,
+                Err(error) => ApiError(error).into_response(),
+            }
+        }
+    }
+}
+
 pub(super) async fn relay_fallback(
     State(server): State<ConnectionsServer>,
     mut request: Request<Body>,
 ) -> Result<Response, ApiError> {
-    if let Some(label) =
-        match_preview_host(server.config.preview_base_url.as_deref(), request.headers())
-    {
-        if let Some(route) = PreviewSubdomainRoute::from_host_label(&label)? {
-            *request.uri_mut() = rewrite_preview_uri(request.uri(), &route.preview_id())?;
-            return server
-                .relay
-                .forward_preview(&route.computer_id(), request)
-                .await
-                .map_err(ApiError);
-        }
-    }
     if request.headers().contains_key(RETIRED_SOURCE_PEER_HEADER) {
         return Err(TalosError::new(
             ErrorCode::InvalidRequest,
@@ -272,23 +297,38 @@ pub(super) async fn relay_fallback(
     Ok(response)
 }
 
-fn match_preview_host(preview_base_url: Option<&str>, headers: &HeaderMap) -> Option<String> {
-    let base = url::Url::parse(preview_base_url?).ok()?;
-    let base_host = base.host_str()?;
-    let host_header = headers.get(header::HOST)?.to_str().ok()?;
-    let incoming = url::Url::parse(&format!("{}://{host_header}", base.scheme())).ok()?;
+enum PreviewHostMatch {
+    NotPreviewHost,
+    InvalidPreviewHost,
+    Subdomain(String),
+}
+
+fn match_preview_host(preview_base_url: Option<&str>, headers: &HeaderMap) -> PreviewHostMatch {
+    let Some(base) = preview_base_url.and_then(|url| url::Url::parse(url).ok()) else {
+        return PreviewHostMatch::NotPreviewHost;
+    };
+    let Some(base_host) = base.host_str() else {
+        return PreviewHostMatch::NotPreviewHost;
+    };
+    let Some(host_header) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) else {
+        return PreviewHostMatch::NotPreviewHost;
+    };
+    let Ok(incoming) = url::Url::parse(&format!("{}://{host_header}", base.scheme())) else {
+        return PreviewHostMatch::NotPreviewHost;
+    };
+    let Some(incoming_host) = incoming.host_str() else {
+        return PreviewHostMatch::NotPreviewHost;
+    };
+    let Some(label) = incoming_host.strip_suffix(&format!(".{base_host}")) else {
+        return PreviewHostMatch::NotPreviewHost;
+    };
     if !incoming.username().is_empty()
         || incoming.password().is_some()
         || incoming.port_or_known_default() != base.port_or_known_default()
     {
-        return None;
+        return PreviewHostMatch::InvalidPreviewHost;
     }
-    Some(
-        incoming
-            .host_str()?
-            .strip_suffix(&format!(".{base_host}"))?
-            .to_owned(),
-    )
+    PreviewHostMatch::Subdomain(label.to_owned())
 }
 
 fn rewrite_preview_uri(original: &Uri, preview_id: &str) -> TalosResult<Uri> {

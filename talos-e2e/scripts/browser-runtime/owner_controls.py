@@ -326,12 +326,12 @@ def main():
             # Scoped Desktop requests hide foreign Computers before Job dispatch.
             ipc_codes = codes if method == 'desktop/open' else {'resourceNotFound'}
             denied(qa.exchange(method, request), ipc_codes)
-            status, response = http_response(web + path, request, QA_TOKEN)
+            status, response = http_response(web + path, request, QA_TOKEN, computer_id=computer)
             assert status in ({403, 404} if method == 'desktop/open' else {403})
             denied(response, codes)
         denied(qa.exchange('browser/operate', read), {'permissionDenied', 'resourceNotFound'})
         status, response = http_response(web + '/v1/builtin-job/control',
-            dict(binding, action='pause', executionInstanceId='stale-fixture-instance'))
+            dict(binding, action='pause', executionInstanceId='stale-fixture-instance'), computer_id=computer)
         assert status == 409
         denied(response, {'conflict'})
         assert not checked_jobs(admin.call('builtinJob/list', {'computerId': computer}), computer)['paused']

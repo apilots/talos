@@ -115,26 +115,31 @@ impl ConnectionsSession {
             TalosError::internal_with_source("Connection session task failed.", error)
         })?;
         if let Some(lease) = active_lease {
-            let result =
-                tokio::time::timeout(SHUTDOWN_UNREGISTER_TIMEOUT, self.client.unregister(&lease))
-                    .await
-                    .map_err(|error| {
-                        TalosError::from_source(
-                            ErrorCode::Timeout,
-                            "Connection unregister timed out.",
-                            error,
-                        )
-                    })?;
+            let result = match tokio::time::timeout(
+                SHUTDOWN_UNREGISTER_TIMEOUT,
+                self.client.unregister(&lease),
+            )
+            .await
+            {
+                Ok(result) => result,
+                Err(error) => Err(TalosError::from_source(
+                    ErrorCode::Timeout,
+                    "Connection unregister timed out.",
+                    error,
+                )),
+            };
             match result {
                 Ok(_) => {}
-                // A revoked registration has already stopped admission. Report its
-                // failure, but do not let host cleanup block owner recovery or sign-out.
+                // A revoked registration or unreachable Server has already stopped admission.
+                // Report its failure, but do not block shutdown or owner recovery.
                 Err(error)
                     if matches!(
                         error.error_code(),
                         ErrorCode::Unauthenticated
                             | ErrorCode::PermissionDenied
                             | ErrorCode::ResourceExpired
+                            | ErrorCode::ServiceUnavailable
+                            | ErrorCode::Timeout
                     ) =>
                 {
                     talos_logging::report_error(&error);

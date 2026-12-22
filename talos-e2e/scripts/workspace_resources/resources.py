@@ -255,10 +255,10 @@ def run(cluster):
             upload_result = uploaded.value.json()
             require(uploaded.value.ok and 'data' in upload_result, f'Markdown upload failed: {upload_result}')
             file_id = upload_result['data']['file']['fileId']
-            metadata = public(cluster, '/v1/files/' + file_id, user='bob')
-            require(metadata.get('error', {}).get('code') == 'resourceNotFound', 'Non-owner read private Markdown metadata')
-            denied = context.request.get(cluster.url + '/v1/files/' + file_id + '/content', headers={'Authorization': 'Bearer ' + cluster.users['bob']['access_token']})
-            require(denied.status == 404, 'Non-owner read private Markdown content')
+            metadata = public(cluster, '/v1/files/' + file_id, user='bob', computer_id=node_id)
+            require('data' not in metadata and metadata.get('error', {}).get('code') == 'permissionDenied', f'Non-owner read private Markdown metadata: {metadata}')
+            denied = context.request.get(cluster.url + '/v1/files/' + file_id + '/content', headers={'Authorization': 'Bearer ' + cluster.users['bob']['access_token'], 'x-talos-computer': node_id})
+            require(denied.status == 403, f'Non-owner read private Markdown content: {denied.status}')
             prepared_responses = []
             def record_prepared(response):
                 if response.url.endswith('/v1/file-previews') and response.request.method == 'POST':

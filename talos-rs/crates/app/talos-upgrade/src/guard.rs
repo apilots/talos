@@ -8,29 +8,7 @@ use sqlx::{
 };
 use talos_config::TalosPaths;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-
-const FORBIDDEN_TABLES: &[&str] = &[
-    "execution_sessions",
-    "session_display",
-    "project_details",
-    "agent_presentation",
-    "agent_bindings",
-    "agent_events",
-    "pending_handoffs",
-    "handoff_receipts",
-    "dream_jobs",
-    "memory_entries",
-    "users",
-    "user_tokens",
-    "bindings",
-    "sync_bindings",
-    "sync_identity",
-    "sync_account_preferences",
-    "automation_native_job_controls",
-    "resource_revisions",
-    "managed_workers",
-    "managed_worker_deletions",
-];
+use talos_store::migration::{is_known_embedded_version, max_embedded_version, FORBIDDEN_TABLES};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DatabaseInspection {
@@ -96,7 +74,7 @@ async fn prepare_execution_database_inner(path: &Path) -> TalosResult<()> {
     reject_legacy_execution_file(&path.with_file_name("worker").join("execution.sqlite"))?;
 
     if let Some(inspection) = inspect_database_file_read_only(path).await? {
-        if inspection.user_version == 1 && inspection.has_sessions {
+        if inspection.user_version == max_embedded_version() && inspection.has_sessions {
             return Ok(());
         }
     } else if let Some(parent) = path.parent() {
@@ -146,21 +124,23 @@ async fn inspect_connection(conn: &mut SqliteConnection) -> TalosResult<Database
     .await
     .map_err(database_error)?;
     let has_legacy_migration = if has_migrations_table {
-        sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT 1 FROM _sqlx_migrations WHERE version != 1)",
-        )
-        .fetch_one(&mut *conn)
-        .await
-        .map_err(database_error)?
+        let versions: Vec<i64> = sqlx::query_scalar("SELECT version FROM _sqlx_migrations")
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(database_error)?;
+        versions
+            .into_iter()
+            .any(|version| !is_known_embedded_version(version))
     } else {
         false
     };
+    let max_version = max_embedded_version();
     Ok(DatabaseInspection {
         user_version,
         has_sessions,
         has_legacy_schema: has_forbidden_table
             || has_legacy_migration
-            || !(0..=1).contains(&user_version),
+            || !(0..=max_version).contains(&user_version),
     })
 }
 

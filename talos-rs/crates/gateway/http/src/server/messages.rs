@@ -36,7 +36,7 @@ gateway_http_handlers! {
     json pub(super) submit_turn_input_handler => submit_turn_input;
 }
 
-fn start_turn_idempotency_key(
+pub(super) fn start_turn_idempotency_key(
     headers: &HeaderMap,
     client_request_id: Option<String>,
 ) -> Result<Option<String>, ApiError> {

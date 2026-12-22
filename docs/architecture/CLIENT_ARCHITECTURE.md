@@ -245,7 +245,9 @@ Desktop and Web settings follow ownership of the selected Computer. Managed Talo
 (`feat-054`) and standalone `talos-worker` are retired; all product forms are
 `talos-connections`, `talos-server`, `app-server`, and `talos` (TUI). Registration
 uses the same UUID/credential contract across Computers via `talos-connections`;
-`direct` selects gRPC Connect and `outbound` selects WSS, independently of ownership. See
+registered Computers connect outbound over WSS (`/talos/product/connect`) to
+`talos-connections`, independently of ownership, while standalone `talos-server` also
+serves direct HTTP/SSE and Web UI. See
 [deployment and authorization](../../deploy/README.md#computer-identity-transport-and-configuration-access).
 
 The embedded and registered Docker Workers use the same owner-authorized desktop
@@ -481,16 +483,18 @@ host setting and an offline Computer never redirects execution elsewhere.
 
 Product requests reuse canonical optional `nodeId` fields. The UI binds environment
 APIs once at composition; Session operations retain their saved identity. Query
-caches use account/control-plane/resource identity, with Computer identity for
+caches use account/endpoint/resource identity, with Computer identity for
 environment and list views. Drafts/recent selection are client-owned and scoped;
-Projects, Sessions and Timeline remain on the control plane. A Computer switch
-unsubscribes observations without cancelling its running Turn.
+Projects, Sessions and Timeline live on each Computer's single-node `talos-server`
+or `app-server`. A Computer switch unsubscribes observations without cancelling
+its running Turn.
 
-`AgentHarness` and `WorkerEnvironment` hide embedded/direct/outbound transport.
-Worker owns config, MCP credentials and Workspace files. Remote MCP OAuth callbacks
-use the control-plane relay to the original bounded Worker attempt; only transient
-state-hash routing lives on the control plane. SDK and the generated PB projection
-reuse the canonical business types.
+Each Computer (`talos-server` or `app-server`) owns its local config, MCP
+credentials, and Workspace files, while `talos-connections` acts purely as a
+zero-business-state connection plane. Remote MCP OAuth callbacks route through
+`talos-connections` over outbound WSS Relay to the originating Computer; only
+transient state-hash routing lives on `talos-connections`. SDK and the generated
+app-protocol projections reuse the canonical business types.
 
 Settings > General > Composer updates the selected Computer's typed
 `sessionMessageSendPolicy` config through `config/get` and `config/update`.

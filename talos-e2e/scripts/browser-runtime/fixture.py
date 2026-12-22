@@ -102,8 +102,10 @@ def agent_frames(response):
             if event.get('type') == 'agent':
                 yield event['data'], line
 
-def turn_events(url, session, turn_id, *, timeout, token=TOKEN, strict=True):
+def turn_events(url, session, turn_id, *, timeout, token=TOKEN, strict=True, computer_id=None):
     headers = {'Authorization': 'Bearer ' + token} if token else {}
+    if computer_id:
+        headers['x-talos-computer'] = computer_id
     request = urllib.request.Request(url + f'/v1/sessions/{session}/events?limit=10000&turn_id={turn_id}', headers=headers)
     events = []
     with urllib.request.urlopen(request, timeout=timeout) as response:
@@ -320,16 +322,16 @@ def browser_task(url,node,attachment,label,verify_cookie=False):
     session = 'sess_browser_' + uuid.uuid4().hex
     text = 'BROWSER_WORKER_ACCEPTANCE BROWSER_KEEP_HOME ' + ('BROWSER_VERIFY_COOKIE ' if verify_cookie else '')
     content = [{'type': 'text', 'text': text + 'BROWSER_UPLOAD_FILE_ID=' + attachment}, {'type': 'file', 'fileId': attachment}]
-    ack = data(http(url + '/v1/turns/start', tool_turn(session, node, content)))
-    events = turn_events(url, session, ack['turnId'], timeout=150, strict=False)
+    ack = data(http(url + '/v1/turns/start', tool_turn(session, node, content), computer_id=node))
+    events = turn_events(url, session, ack['turnId'], timeout=150, strict=False, computer_id=node)
     (REPORT / (label+'-events.json')).write_text(json.dumps(events))
     require(events and events[-1]['payload']['type'] == 'turnCompleted', 'Turn did not complete: ' + str(events[-1]['payload'] if events else 'no events'))
     # Worker termination and derived product metadata have separate owners.
     def generated_title():
-        current = data(http(url + '/v1/sessions/' + session))['session']
+        current = data(http(url + '/v1/sessions/' + session, computer_id=node))['session']
         return current if current['title'] == SESSION_TITLE else None
     completed = wait(generated_title, 'Generated product Session title')
-    listed = data(http(url + '/v1/sessions'))['sessions']
+    listed = data(http(url + '/v1/sessions', computer_id=node))['sessions']
     require(completed['title'] == SESSION_TITLE, 'Completed Session detail has an invalid generated title')
     require(any(item['id'] == session and item['title'] == SESSION_TITLE for item in listed),
             'Completed Session list does not expose its generated title')
@@ -475,7 +477,7 @@ HTTPServer(('127.0.0.1',18080),H).serve_forever()
             from plugin_cli import remote_packages
             remote_packages(node, name, remote_cli_environment(document, node, name), REPORT)
             return
-        snapshot = data(http(url + '/v1/browser', {'nodeId': node, 'operation': {'kind': 'read'}}))
+        snapshot = data(http(url + '/v1/browser', {'nodeId': node, 'operation': {'kind': 'read'}}, computer_id=node))
         require(snapshot['host'] == 'docker' and snapshot['enabled'], 'Wrong canonical browser capability')
         delivery=official_delivery(name)
         from home import desktop_home
@@ -502,15 +504,15 @@ HTTPServer(('127.0.0.1',18080),H).serve_forever()
             remote_cli(url,node,name,desktop_env,http,data,REPORT)
             browser_task(url,node,attachment,'desktop-resumed-task')
         pressure_and_expiry(url,node,http,data,wait,REPORT)
-        before=data(http(url+'/v1/browser',{'nodeId':node,'operation':{'kind':'read'}}))
-        data(http(url+'/v1/browser',{'nodeId':node,'operation':{'kind':'pause','expectedRevision':before['control']['revision']}}))
+        before=data(http(url+'/v1/browser',{'nodeId':node,'operation':{'kind':'read'}},computer_id=node))
+        data(http(url+'/v1/browser',{'nodeId':node,'operation':{'kind':'pause','expectedRevision':before['control']['revision']}},computer_id=node))
         subprocess.run(['docker','stop','--time','15',name],check=True,capture_output=True)
         stopped=json.loads(subprocess.check_output(['docker','inspect',name]))[0]
         require(stopped['State']['ExitCode']==0,'Worker did not stop cleanly on SIGTERM')
         subprocess.run(['docker','rm',name],check=True,capture_output=True)
         subprocess.run(worker_command,check=True,capture_output=True)
         def browser_generation(previous_generation):
-            response = http(url + '/v1/browser', {'nodeId': node, 'operation': {'kind': 'read'}})
+            response = http(url + '/v1/browser', {'nodeId': node, 'operation': {'kind': 'read'}}, computer_id=node)
             if response.get('error', {}).get('code') == 'serviceUnavailable':
                 return None
             value = data(response)
@@ -518,7 +520,7 @@ HTTPServer(('127.0.0.1',18080),H).serve_forever()
 
         def resume_if_suspended(snapshot):
             if snapshot['control']['owner']['kind'] == 'suspended':
-                data(http(url + '/v1/browser', {'nodeId': node, 'operation': {'kind': 'resume', 'expectedRevision': snapshot['control']['revision']}}))
+                data(http(url + '/v1/browser', {'nodeId': node, 'operation': {'kind': 'resume', 'expectedRevision': snapshot['control']['revision']}}, computer_id=node))
 
         def ready_browser(previous_generation):
             value = browser_generation(previous_generation)
@@ -531,18 +533,18 @@ HTTPServer(('127.0.0.1',18080),H).serve_forever()
         require(official_delivery(name)==delivery,'Replacement changed its official install or prepared another environment')
         # Exercise the original remote Plugin update and preserve the bound environment.
         data(http(url+'/v1/plugin/update',{'nodeId':node,'install_id':delivery['installId'],
-            'expected_source_commit':delivery['commit'],'conflict_policy':'reject_local_changes'}))
+            'expected_source_commit':delivery['commit'],'conflict_policy':'reject_local_changes'},computer_id=node))
         require(official_delivery(name)==delivery,'An unchanged dependency update reinstalled its environment')
-        data(http(url+'/v1/plugin/disable',{'nodeId':node,'install_id':delivery['installId']}))
-        disabled_generation=data(http(url+'/v1/browser',{'nodeId':node,'operation':{'kind':'read'}}))['control']['generation']
+        data(http(url+'/v1/plugin/disable',{'nodeId':node,'install_id':delivery['installId']},computer_id=node))
+        disabled_generation=data(http(url+'/v1/browser',{'nodeId':node,'operation':{'kind':'read'}},computer_id=node))['control']['generation']
         subprocess.run(['docker','restart','--time','15',name],check=True,capture_output=True)
         disabled = wait(lambda: browser_generation(disabled_generation), 'Disabled Worker restart')
         require(not disabled['enabled'],'Worker restart enabled a disabled Plugin')
         require(official_delivery(name)==delivery,'Disabled restart changed its official installation')
-        data(http(url+'/v1/plugin/enable',{'nodeId':node,'install_id':delivery['installId']}))
+        data(http(url+'/v1/plugin/enable',{'nodeId':node,'install_id':delivery['installId']},computer_id=node))
         (REPORT/'official-plugin-delivery.json').write_text(json.dumps({**delivery,'unchangedUpdateReused':True,'disabledRestartPreserved':True},indent=2))
         # In this disposable container only, invalidate image metadata to require an online repair.
-        repair_generation=data(http(url+'/v1/browser',{'nodeId':node,'operation':{'kind':'read'}}))['control']['generation']
+        repair_generation=data(http(url+'/v1/browser',{'nodeId':node,'operation':{'kind':'read'}},computer_id=node))['control']['generation']
         subprocess.run(['docker','exec','--user','0',name,'rm','/opt/talos/browser/environment.json'],check=True,capture_output=True)
         subprocess.run(['docker','restart','--time','15',name],check=True,capture_output=True)
         wait(lambda: browser_generation(repair_generation), 'Worker available during dependency repair', seconds=45)
@@ -569,7 +571,7 @@ print(json.dumps({'lockSha256':metadata['lockSha256'],'browserUseVersion':versio
         (REPORT/'online-browser-repair.json').write_text(json.dumps(repair,indent=2))
         print('PASS online exact-version/hash repair and real Browser task using the prepared environment',flush=True)
         # Keep the control plane reachable through its hosts entry, but make package DNS unavailable.
-        cached_generation=data(http(url+'/v1/browser',{'nodeId':node,'operation':{'kind':'read'}}))['control']['generation']
+        cached_generation=data(http(url+'/v1/browser',{'nodeId':node,'operation':{'kind':'read'}},computer_id=node))['control']['generation']
         subprocess.run(['docker','stop','--time','15',name],check=True,capture_output=True)
         subprocess.run(['docker','rm',name],check=True,capture_output=True)
         offline_command=worker_command.copy()

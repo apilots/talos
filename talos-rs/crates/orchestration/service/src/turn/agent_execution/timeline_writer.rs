@@ -23,7 +23,14 @@ impl AgentExecutionDriver {
                 count = events.recv_many(&mut batch, 64) => {
                     if count == 0 { break; }
                     batch.clear();
-                    if let Err(error) = self.deliver_events(&active.session).await {
+                    if let Err(error) = self
+                        .deliver_progress_events(
+                            &active.session,
+                            &active.identity,
+                            active.admitted_through,
+                        )
+                        .await
+                    {
                         self.report_warning(&active.identity, error).await;
                     }
                 }
@@ -43,7 +50,9 @@ impl AgentExecutionDriver {
                     .map(Some)
             }
         };
-        self.deliver_events(&active.session).await?;
+        let terminal_finished = matches!(&settlement, AgentRunSettlement::Finished { .. });
+        self.deliver_final_events(&active.session, &active, terminal_finished)
+            .await?;
         Ok(Some(settlement))
     }
 
@@ -78,7 +87,10 @@ impl AgentExecutionDriver {
                 let Some(settlement) = fact.settlement else {
                     continue;
                 };
-                self.deliver_events(&active.session).await?;
+                let terminal_finished =
+                    matches!(settlement, AgentExecutionSettlement::Finished { .. });
+                self.deliver_final_events(&active.session, active, terminal_finished)
+                    .await?;
                 return Ok(match settlement {
                     AgentExecutionSettlement::WaitingForInput { metrics } => {
                         agent_protocol::AgentRunSettlement::WaitingForInput { event, metrics }

@@ -6,7 +6,6 @@ async fn health_and_capabilities_match_frontend_control_plane_contract() {
         preview_base_url: None,
         callback_origin: None,
         cloud_auth_url: Some("https://auth.example.test".into()),
-        auth_disabled: false,
     })
     .await;
 
@@ -433,4 +432,341 @@ async fn inspect_database_read_only_rejects_legacy_versions_and_allows_fresh_db(
     run_migrations(storage.pool()).await.unwrap();
     storage.pool().close().await;
     assert!(inspect_database_read_only(&fresh_path).await.is_ok());
+}
+
+#[tokio::test]
+async fn preview_subdomain_origin_isolation_blocks_control_plane_and_webui_and_rejects_malformed_hosts(
+) {
+    let webui = tempfile::tempdir().unwrap();
+    std::fs::write(
+        webui.path().join("index.html"),
+        "<html>control-plane-webui</html>",
+    )
+    .unwrap();
+
+    let h = TestHarness::start_with(
+        ConnectionsConfig {
+            preview_base_url: Some("https://preview.example.test/".into()),
+            callback_origin: None,
+            cloud_auth_url: None,
+        },
+        Arc::new(TestAuthService),
+        None,
+        Some(webui.path().to_path_buf()),
+    )
+    .await;
+
+    let comp = h.create_computer("alice-token", "Studio").await;
+    let node_id = comp.node.node_id.clone();
+    let lease = h
+        .register_computer(&node_id, &comp.credential.token, None)
+        .await;
+    let host = h
+        .connect_host(
+            "studio",
+            ConnectionAuth {
+                node_id: node_id.clone(),
+                token: lease.lease_token,
+            },
+        )
+        .await;
+
+    let route = PreviewSubdomainRoute::new(&node_id, &host.preview_id).unwrap();
+    let valid_preview_host = format!("{}.preview.example.test", route.host_label());
+
+    // (a) Valid preview subdomain serves preview assets including paths starting with /v1/.
+    for path in ["/index.html", "/v1/app.js", "/v1/desktop/stream"] {
+        let resp = h
+            .client
+            .get(format!("{}{path}", h.base_url))
+            .header(reqwest::header::HOST, &valid_preview_host)
+            .header(reqwest::header::AUTHORIZATION, "Bearer alice-token")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "preview path {path}");
+        assert_eq!(
+            resp.bytes().await.unwrap().as_ref(),
+            b"preview-bytes-studio",
+            "preview path {path} must hit forward_preview, not Connections API"
+        );
+    }
+
+    // (b) Valid preview subdomain CANNOT access Connections API/WS/health/WebUI even with auth.
+    for path in [
+        "/health",
+        "/v1/capabilities",
+        "/v1/user",
+        "/v1/computers",
+        "/v1/auth/login/status",
+        "/talos/product/connect",
+        "/",
+    ] {
+        let resp = h
+            .client
+            .get(format!("{}{path}", h.base_url))
+            .header(reqwest::header::HOST, &valid_preview_host)
+            .header(reqwest::header::AUTHORIZATION, "Bearer alice-token")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "path {path}");
+        let body = resp.bytes().await.unwrap();
+        assert_eq!(
+            body.as_ref(),
+            b"preview-bytes-studio",
+            "preview host on {path} must stay confined to forward_preview"
+        );
+    }
+
+    // (c) Non-r- or malformed subdomains under preview_base_url are strictly rejected
+    // and never fall through to /health, /v1/computers, /v1/desktop/stream, or WebUI.
+    for bad_host in [
+        "evil.preview.example.test",
+        "api.preview.example.test",
+        "a.b.preview.example.test",
+        "r-notvalid.preview.example.test",
+        "r-1-1-extra.preview.example.test",
+        &format!("{valid_preview_host}:8443"),
+    ] {
+        for path in ["/health", "/v1/computers", "/v1/desktop/stream", "/"] {
+            let resp = h
+                .client
+                .get(format!("{}{path}", h.base_url))
+                .header(reqwest::header::HOST, bad_host)
+                .header(reqwest::header::AUTHORIZATION, "Bearer alice-token")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(
+                resp.status(),
+                StatusCode::BAD_REQUEST,
+                "bad preview host {bad_host} on {path} must be rejected"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn logout_revokes_pending_oauth_callbacks_and_desktop_tickets_for_actor_only() {
+    let h = TestHarness::start(ConnectionsConfig {
+        preview_base_url: None,
+        callback_origin: Some("https://cloud.example.test".into()),
+        cloud_auth_url: None,
+    })
+    .await;
+
+    let alice_comp = h.create_computer("alice-token", "AliceBox").await;
+    let alice_id = alice_comp.node.node_id.clone();
+    let alice_lease = h
+        .register_computer(&alice_id, &alice_comp.credential.token, None)
+        .await;
+    let host_alice = h
+        .connect_host(
+            "alice",
+            ConnectionAuth {
+                node_id: alice_id.clone(),
+                token: alice_lease.lease_token,
+            },
+        )
+        .await;
+
+    let bob_comp = h.create_computer("bob-token", "BobBox").await;
+    let bob_id = bob_comp.node.node_id.clone();
+    let bob_lease = h
+        .register_computer(&bob_id, &bob_comp.credential.token, None)
+        .await;
+    let host_bob = h
+        .connect_host(
+            "bob",
+            ConnectionAuth {
+                node_id: bob_id.clone(),
+                token: bob_lease.lease_token,
+            },
+        )
+        .await;
+
+    let mcp_req = McpAuthenticationStartRequest {
+        node_id: None,
+        server: McpDefinitionRef::Plugin {
+            install_id: PluginInstallId("test-plugin".into()),
+        },
+        config: McpOAuthConfig {
+            scopes: vec!["read".into()],
+            ..Default::default()
+        },
+        client_secret: None,
+    };
+    assert_eq!(
+        h.call(
+            Method::POST,
+            "/v1/mcp/servers/auth/start",
+            Some("alice-token"),
+            Some(&alice_id),
+            Some(&mcp_req),
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        h.call(
+            Method::POST,
+            "/v1/mcp/servers/auth/start",
+            Some("bob-token"),
+            Some(&bob_id),
+            Some(&mcp_req),
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+
+    let (logout_status, logout_bytes) = h
+        .call::<()>(
+            Method::POST,
+            "/v1/auth/logout",
+            Some("alice-token"),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(logout_status, StatusCode::OK);
+    assert!(decode_success::<AuthLogoutResponse>(&logout_bytes).success);
+
+    let (alice_cb_status, _) = h
+        .call::<()>(
+            Method::GET,
+            "/v1/mcp/oauth/callback?state=oauth-state-alice&code=abc",
+            None,
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(alice_cb_status, StatusCode::NOT_FOUND);
+    assert_eq!(host_alice.oauth_callbacks.load(Ordering::SeqCst), 0);
+
+    let (bob_cb_status, _) = h
+        .call::<()>(
+            Method::GET,
+            "/v1/mcp/oauth/callback?state=oauth-state-bob&code=abc",
+            None,
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(bob_cb_status, StatusCode::OK);
+    assert_eq!(host_bob.oauth_callbacks.load(Ordering::SeqCst), 1);
+
+    let router = DesktopTicketRouter::new();
+    let expires_at = chrono::Utc::now().timestamp() + 30;
+    let alice_grant = DesktopViewGrant {
+        ticket: "ticket-alice".into(),
+        stream_id: "ds-alice".into(),
+        viewer_id: "viewer-alice".into(),
+        generation: "gen-1".into(),
+        input_mode: BrowserInputMode::Control,
+        controller_id: Some("viewer-alice".into()),
+        input_epoch: Some(1),
+        expires_at,
+    };
+    let bob_grant = DesktopViewGrant {
+        ticket: "ticket-bob".into(),
+        stream_id: "ds-bob".into(),
+        viewer_id: "viewer-bob".into(),
+        generation: "gen-1".into(),
+        input_mode: BrowserInputMode::Control,
+        controller_id: Some("viewer-bob".into()),
+        input_epoch: Some(1),
+        expires_at,
+    };
+    router.remember(&alice_id, "alice", &alice_grant).unwrap();
+    router.remember(&bob_id, "bob", &bob_grant).unwrap();
+    router.revoke_owner("alice");
+
+    let alice_actor = talos_auth::Actor::regular("alice");
+    let bob_actor = talos_auth::Actor::regular("bob");
+    assert_eq!(
+        router
+            .consume(&alice_actor, "ticket-alice", Some("ds-alice"))
+            .unwrap_err()
+            .error_code(),
+        ErrorCode::PermissionDenied
+    );
+    assert_eq!(
+        router
+            .consume(&bob_actor, "ticket-bob", Some("ds-bob"))
+            .unwrap(),
+        DesktopTicketRoute {
+            computer_id: bob_id,
+            stream_id: "ds-bob".into(),
+        }
+    );
+
+    host_alice.disconnect.cancel();
+    host_bob.disconnect.cancel();
+    let _ = host_alice.task.await;
+    let _ = host_bob.task.await;
+}
+
+#[tokio::test]
+async fn cors_allows_cross_origin_control_plane_requests_while_preserving_preview_isolation() {
+    let h = TestHarness::start(ConnectionsConfig {
+        preview_base_url: Some("https://preview.example.test/".into()),
+        callback_origin: None,
+        cloud_auth_url: None,
+    })
+    .await;
+
+    let preflight = h
+        .client
+        .request(Method::OPTIONS, format!("{}/v1/computers", h.base_url))
+        .header(reqwest::header::ORIGIN, "http://localhost:3000")
+        .header(reqwest::header::ACCESS_CONTROL_REQUEST_METHOD, "GET")
+        .header(
+            reqwest::header::ACCESS_CONTROL_REQUEST_HEADERS,
+            "authorization,x-talos-computer",
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(preflight.status(), StatusCode::OK);
+    assert_eq!(
+        preflight
+            .headers()
+            .get(reqwest::header::ACCESS_CONTROL_ALLOW_ORIGIN)
+            .and_then(|v| v.to_str().ok()),
+        Some("*")
+    );
+
+    let health = h
+        .client
+        .get(format!("{}/health", h.base_url))
+        .header(reqwest::header::ORIGIN, "http://localhost:3000")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(health.status(), StatusCode::OK);
+    assert_eq!(
+        health
+            .headers()
+            .get(reqwest::header::ACCESS_CONTROL_ALLOW_ORIGIN)
+            .and_then(|v| v.to_str().ok()),
+        Some("*")
+    );
+
+    let bad_preview_preflight = h
+        .client
+        .request(Method::OPTIONS, format!("{}/v1/computers", h.base_url))
+        .header(reqwest::header::HOST, "evil.preview.example.test")
+        .header(reqwest::header::ORIGIN, "http://localhost:3000")
+        .header(reqwest::header::ACCESS_CONTROL_REQUEST_METHOD, "GET")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad_preview_preflight.status(), StatusCode::BAD_REQUEST);
+    assert!(bad_preview_preflight
+        .headers()
+        .get(reqwest::header::ACCESS_CONTROL_ALLOW_ORIGIN)
+        .is_none());
 }

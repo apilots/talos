@@ -11,7 +11,7 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlparse,parse_qs,urlencode
 import yaml
-from fixture import ROOT,free_port,data,http,require,wait_for
+from fixture import ROOT,free_port,data,http,require,require_loopback_listeners,wait_for
 from scenarios import passed
 from environment import EnvironmentCluster
 from registration import start_ingress
@@ -30,6 +30,8 @@ class OAuthCluster(EnvironmentCluster):
         path=Path(env['TALOS_CONFIG'])
         config=yaml.safe_load(path.read_text())
         config['cloud']['agent_base_url']=self.ingress
+        if isinstance(config.get('agent_node'), dict) and isinstance(config['agent_node'].get('runner'), dict):
+            config['agent_node']['runner']['control_plane_endpoint']=self.ingress
         path.write_text(yaml.safe_dump(config,sort_keys=False))
         return env
 
@@ -43,7 +45,7 @@ def oauth(cluster):
     wait_for(lambda:(peer_home/'port').exists(),'Actual OAuth issuer ready')
     issuer='http://127.0.0.1:'+ (peer_home/'port').read_text()
     def api(path,body,node=a):
-        return data(http(cluster.url+path,{**body,'nodeId':node['node_id']},token))
+        return data(http(cluster.url+path,{**body,'nodeId':node['node_id']},token,computer_id=node['node_id']))
     # Keep this second Worker connected for the actual ten-minute attempt lifetime.
     b=cluster.nodes['alice-b']
     expiry_install=api('/v1/mcp/servers/import',{'json':json.dumps({'name':'oauth_expiry','url':issuer+'/bearer'}),'enable':True,'conflictPolicy':'reject'},node=b)
@@ -55,8 +57,7 @@ def oauth(cluster):
     started=api('/v1/mcp/servers/auth/start',{'server':owner,'config':{'scopes':['read']}})
     params=parse_qs(urlparse(started['authorizationUrl']).query)
     require(params['redirect_uri']==[cluster.ingress+'/v1/mcp/oauth/callback'],'Grant points at Worker loopback instead of public control plane')
-    listeners=subprocess.run(['lsof','-nP','-a','-p',str(a['process'].pid),'-iTCP','-sTCP:LISTEN'],capture_output=True,text=True)
-    require(listeners.returncode == 1 and not listeners.stdout, 'Registered Worker opened a TCP listener')
+    require_loopback_listeners(a['process'].pid)
     require(not list((a['home']/'mcp-credentials').glob('*.json')), 'Starting authorization persisted tokens before callback')
     passed('remote_grant_uses_public_relay_without_worker_listener')
 
@@ -87,7 +88,7 @@ def oauth(cluster):
     passed('public_callback_commits_once_and_secrets_remain_on_original_worker')
 
     session,ack=cluster.start_turn('alice','Call ToolSearch with exact query mcp__remote_oauth__inspect, then call that exact MCP tool. Reply REMOTE_OAUTH_TOOL_OK.',node_id=a['node_id'])
-    events=cluster.events('alice',session,data(ack)['turnId'],120)
+    events=cluster.events('alice',session,data(ack)['turnId'],120,node_id=a['node_id'])
     require(events[-1]['payload']['type']=='turnCompleted' and (peer_home/'called').exists(),'Real authorized MCP tool did not execute')
     # Stop only after the Worker has received the terminal cursor acknowledgement.
     # A terminal SSE fact precedes final RPC cleanup/commit, so restarting here

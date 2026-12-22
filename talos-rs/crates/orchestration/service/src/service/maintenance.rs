@@ -23,7 +23,7 @@ impl TalosService {
         let environment = self
             .access
             .coordinator()
-            .worker_environment(node, &actor.user_id)
+            .node_environment(node, &actor.user_id)
             .await?;
         let result = environment
             .retain_profile(crate::access::worker_environment_context(&actor), request)

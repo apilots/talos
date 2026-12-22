@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use talos_auth::Actor;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_relay_server::{RelayAuthority, RelayLeasePrincipal};
+use talos_relay_server::{RelayAuthority, RelayLeasePrincipal, RelayServer};
 use talos_types::{
     ComputerListRequest, ComputerListResponse, ConnectionAuth, ConnectionHeartbeatResponse,
     ConnectionLeaseResponse, ConnectionRegisterRequest, ConnectionUnregisterResponse,
@@ -36,6 +36,7 @@ pub struct ConnectionsDirectory {
     leases: Arc<Mutex<HashMap<String, LiveLease>>>,
     lifecycle_locks: Arc<Mutex<HashMap<String, Weak<Mutex<()>>>>>,
     revocation_callback: Option<RevocationCallback>,
+    relay: Arc<std::sync::OnceLock<RelayServer>>,
 }
 
 impl ConnectionsDirectory {
@@ -45,6 +46,18 @@ impl ConnectionsDirectory {
             leases: Arc::new(Mutex::new(HashMap::new())),
             lifecycle_locks: Arc::new(Mutex::new(HashMap::new())),
             revocation_callback: None,
+            relay: Arc::new(std::sync::OnceLock::new()),
+        }
+    }
+
+    pub(crate) fn attach_relay(&self, relay: RelayServer) {
+        let _ = self.relay.set(relay);
+    }
+
+    async fn is_relay_connected(&self, node_id: &str) -> bool {
+        match self.relay.get() {
+            Some(relay) => relay.is_connected(node_id).await,
+            None => false,
         }
     }
 
@@ -62,8 +75,14 @@ impl ConnectionsDirectory {
         let Ok(Some(node)) = self.store.get_node(node_id).await else {
             return false;
         };
+        let relay_connected = self.is_relay_connected(&node.node_id).await;
         let leases = self.leases.lock().await;
-        is_node_online(&node, leases.get(&node.node_id), now_secs())
+        is_node_online(
+            &node,
+            leases.get(&node.node_id),
+            relay_connected,
+            now_secs(),
+        )
     }
 
     pub async fn create_computer(
@@ -130,11 +149,16 @@ impl ConnectionsDirectory {
             .await?;
 
         let now = now_secs();
+        let mut relay_connected = Vec::with_capacity(nodes.len());
+        for node in &nodes {
+            relay_connected.push(self.is_relay_connected(&node.node_id).await);
+        }
         let leases = self.leases.lock().await;
         let data = nodes
             .into_iter()
-            .map(|node| {
-                let online = is_node_online(&node, leases.get(&node.node_id), now);
+            .zip(relay_connected)
+            .map(|(node, connected)| {
+                let online = is_node_online(&node, leases.get(&node.node_id), connected, now);
                 to_node_info(node, online)
             })
             .collect();
@@ -433,8 +457,14 @@ impl ConnectionsDirectory {
     }
 
     async fn project_node_info(&self, node: StoredNode) -> NodeInfo {
+        let relay_connected = self.is_relay_connected(&node.node_id).await;
         let leases = self.leases.lock().await;
-        let online = is_node_online(&node, leases.get(&node.node_id), now_secs());
+        let online = is_node_online(
+            &node,
+            leases.get(&node.node_id),
+            relay_connected,
+            now_secs(),
+        );
         to_node_info(node, online)
     }
 
@@ -527,8 +557,14 @@ fn heartbeat_is_recent(last_heartbeat_at: Option<i64>, now: i64) -> bool {
         .is_some_and(|heartbeat| heartbeat <= now && now.saturating_sub(heartbeat) < 30)
 }
 
-fn is_node_online(node: &StoredNode, live: Option<&LiveLease>, now: i64) -> bool {
-    if node.revoked
+fn is_node_online(
+    node: &StoredNode,
+    live: Option<&LiveLease>,
+    relay_connected: bool,
+    now: i64,
+) -> bool {
+    if !relay_connected
+        || node.revoked
         || node.status != NodeStatus::Enabled
         || node.health != NodeHealth::Healthy
         || node.lease_expires_at.is_none_or(|exp| exp <= now)
@@ -539,14 +575,12 @@ fn is_node_online(node: &StoredNode, live: Option<&LiveLease>, now: i64) -> bool
     let Some(stored_hash) = node.lease_token_hash.as_deref() else {
         return false;
     };
-    match live {
-        Some(live) => {
-            !live.cancellation.is_cancelled()
-                && stored_hash.len() == live.lease_token_hash.len()
-                && bool::from(stored_hash.ct_eq(&live.lease_token_hash))
-        }
-        None => true,
-    }
+    let Some(live) = live else {
+        return false;
+    };
+    !live.cancellation.is_cancelled()
+        && stored_hash.len() == live.lease_token_hash.len()
+        && bool::from(stored_hash.ct_eq(&live.lease_token_hash))
 }
 
 fn lease_response(

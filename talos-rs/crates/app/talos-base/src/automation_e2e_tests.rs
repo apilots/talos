@@ -377,8 +377,8 @@ async fn run(finish: Finish) {
     )
     .unwrap();
     let _ = client.shutdown().await;
-    stop.cancel();
-    serving.await.unwrap();
     worker_runtime.shutdown_host().await.unwrap();
     worker_runtime.shutdown().await.unwrap();
+    stop.cancel();
+    serving.await.unwrap();
 }

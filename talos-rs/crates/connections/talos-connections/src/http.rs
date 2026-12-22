@@ -32,6 +32,7 @@ use talos_types::{
     HEADER_CONNECTION_NODE_ID,
 };
 use tokio_util::sync::CancellationToken;
+use tower_http::cors::CorsLayer;
 
 const MAX_PRODUCT_OP_BODY_BYTES: usize = 64 * 1024;
 const MAX_DESKTOP_FRAME_BYTES: usize = 64 * 1024;
@@ -47,7 +48,6 @@ pub struct ConnectionsConfig {
     pub preview_base_url: Option<String>,
     pub callback_origin: Option<String>,
     pub cloud_auth_url: Option<String>,
-    pub auth_disabled: bool,
 }
 
 #[derive(Clone)]
@@ -80,6 +80,7 @@ impl ConnectionsServer {
             }),
         ));
         let relay = RelayServer::new(directory.clone());
+        directory.attach_relay(relay.clone());
         Self {
             directory,
             relay,
@@ -165,6 +166,11 @@ impl ConnectionsServer {
             .fallback(edge::relay_fallback)
             .with_state(self.clone())
             .merge(self.relay.routes(shutdown))
+            .layer(CorsLayer::permissive())
+            .layer(axum::middleware::from_fn_with_state(
+                self.clone(),
+                edge::preview_origin_isolation,
+            ))
     }
 
     pub async fn serve(&self, addr: SocketAddr, shutdown: CancellationToken) -> TalosResult<()> {
@@ -182,13 +188,9 @@ impl ConnectionsServer {
     }
 
     async fn authenticate_identity(&self, headers: &HeaderMap) -> TalosResult<RequestIdentity> {
-        if self.config.auth_disabled {
-            Ok(RequestIdentity::auth_disabled())
-        } else {
-            self.auth
-                .verify_access_token(&extract_bearer_token(headers)?)
-                .await
-        }
+        self.auth
+            .verify_access_token(&extract_bearer_token(headers)?)
+            .await
     }
 
     async fn authenticate_actor(&self, headers: &HeaderMap) -> TalosResult<Actor> {
@@ -364,7 +366,7 @@ async fn health_handler(State(server): State<ConnectionsServer>) -> Json<serde_j
         "status": "healthy",
         "service": "talos-connections",
         "timestamp": chrono::Utc::now().to_rfc3339(),
-        "auth_enabled": !server.config.auth_disabled,
+        "auth_enabled": true,
         "cloud_auth_url": server.config.cloud_auth_url,
     }))
 }
@@ -389,6 +391,8 @@ async fn logout_handler(
     AuthIdentity(identity): AuthIdentity,
 ) -> Result<Json<ApiResponse<AuthLogoutResponse>>, ApiError> {
     server.auth.logout(&identity).await?;
+    server.oauth_callbacks.revoke_owner(&identity.user_id);
+    server.desktop_tickets.revoke_owner(&identity.user_id);
     Ok(api_success(AuthLogoutResponse { success: true }))
 }
 

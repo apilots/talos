@@ -26,7 +26,7 @@ impl TalosService {
             ));
         }
         let inventory = coordinator
-            .refresh_worker_inventory(
+            .refresh_node_inventory(
                 node_id,
                 crate::access::worker_environment_context(&Actor::auth_disabled()),
             )
@@ -48,7 +48,7 @@ impl TalosService {
         let environment = self
             .access
             .coordinator()
-            .worker_environment(node_id, &actor.user_id)
+            .node_environment(node_id, &actor.user_id)
             .await?;
         Ok((inventory, environment))
     }
