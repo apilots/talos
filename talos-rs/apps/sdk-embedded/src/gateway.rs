@@ -10,7 +10,7 @@ talos_app_protocol::gateway_method_policy! {
         Initialize, DesktopStreamOpen, DesktopStreamSend, DesktopStreamClose,
         DesktopWorkerIdentity, DesktopWorkerEnroll,
         FilePreviewPrepare, FilePreviewRead, FilePreviewClose, ComputerLocal,
-        ComputerReadManagedWorker, ComputerCreateManagedWorker, ProfileRead,
+        ComputerReadManagedWorker, ComputerCreateManagedWorker,
         TrajectoryCapabilities, TurnStart, EventUnsubscribe, FileUpload, FileContent,
         AuthLogout, AuthLoginStart, AuthLoginStatus, AuthSessionClear, UserCurrent;
     control_plane:
@@ -89,13 +89,6 @@ macro_rules! impl_embedded_gateway_client {
                 request: UserCurrentRequest,
             ) -> TalosResult<UserCurrentResponse> {
                 self.gateway().current_user(&self.actor, request).await
-            }
-
-            async fn read_profile(
-                &mut self,
-                request: ProfileReadRequest,
-            ) -> TalosResult<ProfileReadResponse> {
-                self.gateway().read_profile(&self.actor, request).await
             }
 
             async fn trajectory_capabilities(

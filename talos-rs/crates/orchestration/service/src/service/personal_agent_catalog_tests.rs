@@ -214,6 +214,181 @@ async fn offline_catalog_source_blocks_global_reads_but_not_another_computer() {
 }
 
 #[tokio::test]
+async fn selected_computer_scopes_list_agents_and_read_agent() {
+    let (_home, worker, _, mut service, storage) = catalog_worker().await;
+    let catalog = Arc::new(StorageAgentMetadataStore::new(storage.clone()));
+    let nodes = crate::AgentNodeService::new(Arc::new(
+        talos_store::node::DatabaseAgentNodeStore::new(&storage),
+    ));
+    service.nodes = nodes.clone().into();
+    service = service.with_agent_management(catalog);
+    let actor = Actor::regular("user-1").with_access_token("user-1");
+    let avatar = AgentAvatar::Preset {
+        shape: AgentAvatarShape::Orbit,
+        color: AgentAvatarColor::Blue,
+    };
+
+    let mut created_nodes = Vec::new();
+    for (display_name, agent_id, agent_name) in [
+        ("Computer A", "alpha", "Alpha"),
+        ("Computer B", "beta", "Beta"),
+    ] {
+        let created = nodes
+            .create_node(
+                &actor,
+                CreateNodeRequest {
+                    display_name: display_name.into(),
+                    endpoint: None,
+                    owner_user_id: None,
+                    credential_expires_at: chrono::Utc::now().timestamp() + 3600,
+                },
+            )
+            .await
+            .unwrap();
+        let node_id = created.node.node_id;
+        let auth = NodeAuth {
+            node_id: node_id.clone(),
+            token: created.credential.token,
+        };
+        let principal = nodes.authenticate_registration(&auth).await.unwrap();
+        let registration = nodes
+            .register(
+                &principal,
+                RegisterParams {
+                    node_type: NodeType::Personal,
+                    deployments: vec![Deployment {
+                        agent_id: "talos".into(),
+                    }],
+                    system_info: None,
+                },
+            )
+            .await
+            .unwrap();
+        nodes
+            .mark_registration_published(
+                &NodeAuth {
+                    node_id: node_id.clone(),
+                    token: registration.lease_token,
+                },
+                Arc::new(|| Box::pin(async {})),
+                Arc::new(|_| Box::pin(async { Ok(()) })),
+            )
+            .await
+            .unwrap();
+        let agent = service
+            .create_agent(
+                &actor,
+                talos_types::AgentCreateRequest {
+                    agent_ref: AgentRef {
+                        node_id: node_id.clone(),
+                        agent_id: agent_id.into(),
+                    },
+                    name: agent_name.into(),
+                    enabled: true,
+                    description: String::new(),
+                    provider_kind: AgentProviderKind::Kernel,
+                    avatar: avatar.clone(),
+                    model_selection: None,
+                },
+            )
+            .await
+            .unwrap();
+        created_nodes.push((node_id, agent.summary));
+    }
+
+    let (node_a, agent_a) = &created_nodes[0];
+    let (node_b, agent_b) = &created_nodes[1];
+
+    let all = service
+        .list_agents(
+            &actor,
+            AgentListRequest {
+                agent_id: None,
+                node_id: None,
+                query: None,
+                cursor: None,
+                limit: Some(50),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(all.data.len(), 2);
+
+    let mut scoped_a = actor.clone();
+    scoped_a.selected_computer = Some(node_a.clone());
+
+    let scoped_list = service
+        .list_agents(
+            &scoped_a,
+            AgentListRequest {
+                agent_id: None,
+                node_id: None,
+                query: None,
+                cursor: None,
+                limit: Some(50),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(scoped_list.data, vec![agent_a.clone()]);
+
+    let matching_list = service
+        .list_agents(
+            &scoped_a,
+            AgentListRequest {
+                agent_id: None,
+                node_id: Some(node_a.clone()),
+                query: None,
+                cursor: None,
+                limit: Some(50),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(matching_list.data, vec![agent_a.clone()]);
+
+    let mismatched_list = service
+        .list_agents(
+            &scoped_a,
+            AgentListRequest {
+                agent_id: None,
+                node_id: Some(node_b.clone()),
+                query: None,
+                cursor: None,
+                limit: Some(50),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(mismatched_list.data.is_empty());
+    assert!(mismatched_list.next_cursor.is_none());
+
+    let read_allowed = service
+        .read_agent(
+            &scoped_a,
+            talos_types::AgentReadRequest {
+                agent_ref: agent_a.agent_ref.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(read_allowed.summary, *agent_a);
+
+    let read_denied = service
+        .read_agent(
+            &scoped_a,
+            talos_types::AgentReadRequest {
+                agent_ref: agent_b.agent_ref.clone(),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(read_denied.is_code(talos_error::ErrorCode::ResourceNotFound));
+
+    worker.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn agent_avatar_create_and_update_use_the_definition_worker() {
     use talos_types::{AgentCreateRequest, AgentUpdateRequest, FileScope, FileUploadRequest};
     let (_home, worker, files, service, storage) = catalog_worker().await;

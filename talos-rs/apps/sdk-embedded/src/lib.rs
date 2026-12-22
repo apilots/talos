@@ -31,8 +31,8 @@ use talos_service::{Actor, TimelineSubscriptionMessage};
 use talos_types::{
     AuthLogoutRequest, AuthLogoutResponse, AuthSessionClearRequest, AuthSessionClearResponse,
     EventUnsubscribeRequest, EventUnsubscribeResponse, FileReadRequest, FileUploadRequest,
-    FileUploadResponse, ProfileReadRequest, ProfileReadResponse, StartTurnRequest,
-    StartTurnResponse, SubscribeTimelineRequest, UserCurrentRequest, UserCurrentResponse,
+    FileUploadResponse, StartTurnRequest, StartTurnResponse, SubscribeTimelineRequest,
+    UserCurrentRequest, UserCurrentResponse,
 };
 use tokio::{sync::OnceCell, task::JoinHandle};
 

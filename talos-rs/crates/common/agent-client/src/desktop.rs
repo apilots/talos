@@ -36,7 +36,7 @@ impl crate::AgentNodeClient {
                 {
                     return Err(invalid());
                 }
-                Ok(value)
+                Ok(desktop_pb::decode_reservation(value))
             }
             pb::desktop_reserve_response::Result::Failure(error) => {
                 Err(error_pb::decode_failure(error)?)

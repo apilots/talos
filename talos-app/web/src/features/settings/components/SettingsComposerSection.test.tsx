@@ -84,3 +84,29 @@ it("shows a readable policy and reports denied updates", async () => {
   expect((await screen.findByRole("alert")).textContent).toBeTruthy();
   expect(update).toHaveBeenCalledWith({ type: "sessionMessageSendPolicy", value: "steer" }, { nodeId: "worker" });
 });
+
+it("does not call config/get when canManageConfig is false, and calls it when true", async () => {
+  const get = vi.fn().mockResolvedValue({ type: "sessionMessageSendPolicy", policy: "queue" });
+  const connection = {
+    ...useAppStore.getInitialState().connection,
+    authStatus: "authenticated" as const,
+    authRole: "user" as const,
+    userId: "bob",
+  };
+  const scope = connectionScope(connection);
+  useAppStore.setState({ connection, selectedComputers: { [scope]: "worker" } });
+  setTalosClientFactory(() => ({ config: { get, update: vi.fn() } }) as unknown as TalosWebClient);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+  const view = render(<SettingsComposerSection canManageConfig={false} />, { wrapper: createQueryWrapper(client) });
+
+  await Promise.resolve();
+  expect(get).not.toHaveBeenCalled();
+  for (const button of screen.getAllByRole("button")) {
+    expect(button).toHaveProperty("disabled", true);
+  }
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  view.rerender(<SettingsComposerSection canManageConfig />);
+  await waitFor(() => expect(get).toHaveBeenCalledWith("sessionMessageSendPolicy", { nodeId: "worker" }));
+});

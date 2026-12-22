@@ -35,9 +35,22 @@ impl TalosService {
                 "Agent list limit must be between 1 and 100.",
             ));
         }
+        let selected_node = self.selected_metadata_node(actor).await?;
         let node_id = match request.node_id {
-            Some(node) => Some(self.read_computer_with_metadata_node(actor, &node).await?.0),
-            None => None,
+            Some(node) => {
+                let resolved = self.resolve_computer_metadata_node(actor, &node).await?;
+                if selected_node
+                    .as_deref()
+                    .is_some_and(|selected| selected != resolved)
+                {
+                    return Ok(AgentListResponse {
+                        data: Vec::new(),
+                        next_cursor: None,
+                    });
+                }
+                Some(self.read_computer_with_metadata_node(actor, &node).await?.0)
+            }
+            None => selected_node,
         };
         let after = request
             .cursor

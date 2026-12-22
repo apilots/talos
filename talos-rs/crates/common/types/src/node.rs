@@ -47,7 +47,13 @@ pub enum NodeOperatingSystem {
     MacOs,
 }
 
-pub use agent_pb::NodeNetworkInterface;
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(rename_all = "camelCase")]
+pub struct NodeNetworkInterface {
+    pub name: String,
+    pub mac_address: String,
+}
 
 /// Static environment visible to the Worker; unavailable optional information stays null.
 /// No credentials, IP addresses, device serial numbers or execution state belong here.
@@ -139,7 +145,12 @@ pub struct CreateNodeRequest {
     #[ts(type = "number")]
     pub credential_expires_at: i64,
 }
-pub use agent_pb::GetNodeRequest;
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
+pub struct GetNodeRequest {
+    pub node_id: String,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -162,7 +173,14 @@ pub struct UpdateNodeRequest {
     pub status: NodeStatus,
 }
 
-pub use agent_pb::RotateCredentialRequest;
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
+pub struct RotateCredentialRequest {
+    pub node_id: String,
+    #[ts(type = "number")]
+    pub expires_at: i64,
+}
 
 /// Selectable Computers for the caller, including the existing shared embedded node.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]

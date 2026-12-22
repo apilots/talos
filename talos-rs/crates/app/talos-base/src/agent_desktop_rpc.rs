@@ -110,7 +110,9 @@ impl pb::agent_desktop_media_server::AgentDesktopMedia for DesktopMediaRpc {
         .await;
         Ok(Response::new(pb::DesktopReserveResponse {
             result: Some(match result {
-                Ok(value) => pb::desktop_reserve_response::Result::Value(value),
+                Ok(value) => pb::desktop_reserve_response::Result::Value(
+                    desktop_pb::encode_reservation(value),
+                ),
                 Err(error) => {
                     talos_logging::report_error(&error);
                     pb::desktop_reserve_response::Result::Failure(error_pb::encode_failure(&error))

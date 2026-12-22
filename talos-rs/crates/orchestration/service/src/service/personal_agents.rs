@@ -21,6 +21,16 @@ impl TalosService {
         let node_id = self
             .resolve_computer_metadata_node(actor, &request.node_id)
             .await?;
+        if self
+            .selected_metadata_node(actor)
+            .await?
+            .is_some_and(|selected| selected != node_id)
+        {
+            return Err(TalosError::new(
+                ErrorCode::ResourceNotFound,
+                "Computer was not found.",
+            ));
+        }
         let environment = if self.node_type == NodeType::Personal || node_id == "embedded" {
             self.access.worker_environment(actor, &node_id).await?
         } else {
@@ -80,8 +90,32 @@ impl TalosService {
             )
         })
     }
+    pub(super) async fn selected_metadata_node(
+        &self,
+        actor: &Actor,
+    ) -> TalosResult<Option<String>> {
+        match actor.selected_computer.as_deref() {
+            Some(selected) => Ok(Some(
+                self.resolve_computer_metadata_node(actor, selected).await?,
+            )),
+            None => Ok(None),
+        }
+    }
     async fn agent_target(&self, actor: &Actor, target: &AgentRef) -> TalosResult<AgentRef> {
         talos_config::validate_agent_id(&target.agent_id)?;
+        let target_node = self
+            .resolve_computer_metadata_node(actor, &target.node_id)
+            .await?;
+        if self
+            .selected_metadata_node(actor)
+            .await?
+            .is_some_and(|selected| selected != target_node)
+        {
+            return Err(TalosError::new(
+                ErrorCode::ResourceNotFound,
+                format!("Agent {} was not found.", target.agent_id),
+            ));
+        }
         let (node_id, _) = self
             .read_computer_with_metadata_node(actor, &target.node_id)
             .await?;

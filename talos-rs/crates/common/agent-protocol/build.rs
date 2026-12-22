@@ -37,7 +37,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=codegen");
     println!("cargo:rerun-if-env-changed=DEP_TALOS_AGENT_PB_DESCRIPTOR_PATH");
     println!("cargo:rerun-if-env-changed=DEP_TALOS_AGENT_PB_BOXED_PATHS");
-    println!("cargo:rerun-if-env-changed=DEP_TALOS_AGENT_PB_PUBLIC_MESSAGES");
 
     let descriptor_path = env::var("DEP_TALOS_AGENT_PB_DESCRIPTOR_PATH")
         .map_err(|e| format!("missing DEP_TALOS_AGENT_PB_DESCRIPTOR_PATH: {e}"))?;
@@ -90,45 +89,41 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         enums,
         messages,
         boxed_paths,
-        public_messages: env::var("DEP_TALOS_AGENT_PB_PUBLIC_MESSAGES")?
-            .split(',')
-            .map(str::to_owned)
-            .chain(
-                [
-                    "Deployment",
-                    "HeartbeatResult",
-                    "WorkerEnvironmentContext",
-                    "AgentPresentationRequest",
-                    "AgentPresentationResult",
-                    "HandoffBatch",
-                    "HandoffReceipt",
-                    "CatalogQuery",
-                    "CatalogPage",
-                    "SessionDisplayQuery",
-                    "SessionDisplayPage",
-                    "ProjectListQuery",
-                    "ProjectDetailsList",
-                    "SessionDisplayRequest",
-                    "SessionDisplay",
-                    "WorkerProfileRetentionRequest",
-                    "WorkerProfileRetentionResponse",
-                    "WorkerProfileRequest",
-                    "WorkerProfileResponse",
-                    "CommandReplayRequest",
-                    "CommandReplay",
-                    "SessionTimelineRequest",
-                    "SessionTimeline",
-                    "TimelineEntry",
-                    "ProjectKey",
-                    "ProjectDetails",
-                    "ProjectRename",
-                    "AgentDefinitionReadParams",
-                    "AgentDefinitionUpdateParams",
-                    "AgentDefinitionDeleteParams",
-                ]
-                .map(str::to_owned),
-            )
-            .collect(),
+        public_messages: [
+            "Deployment",
+            "HeartbeatResult",
+            "WorkerEnvironmentContext",
+            "AgentPresentationRequest",
+            "AgentPresentationResult",
+            "HandoffBatch",
+            "HandoffReceipt",
+            "CatalogQuery",
+            "CatalogPage",
+            "SessionDisplayQuery",
+            "SessionDisplayPage",
+            "ProjectListQuery",
+            "ProjectDetailsList",
+            "SessionDisplayRequest",
+            "SessionDisplay",
+            "WorkerProfileRetentionRequest",
+            "WorkerProfileRetentionResponse",
+            "WorkerProfileRequest",
+            "WorkerProfileResponse",
+            "CommandReplayRequest",
+            "CommandReplay",
+            "SessionTimelineRequest",
+            "SessionTimeline",
+            "TimelineEntry",
+            "ProjectKey",
+            "ProjectDetails",
+            "ProjectRename",
+            "AgentDefinitionReadParams",
+            "AgentDefinitionUpdateParams",
+            "AgentDefinitionDeleteParams",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect(),
         codec_meta,
     };
 

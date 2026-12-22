@@ -1,6 +1,8 @@
 //! Closed desktop-media projections; no endpoints, raw CDP or untyped control payloads.
 pub use crate::generated_pb_codecs::{
+    decode_desktop_reservation_infallible as decode_reservation,
     encode_desktop_binding as encode_binding, encode_desktop_open_params,
+    encode_desktop_reservation_infallible as encode_reservation,
 };
 
 use crate::environment_pb::invalid;

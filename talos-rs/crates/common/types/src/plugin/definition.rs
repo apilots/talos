@@ -20,7 +20,20 @@ pub struct SkillManifestMetadata {
     pub icon: Option<String>,
 }
 
-pub use agent_pb::{PluginMetadata, SkillPlugin};
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct PluginMetadata {
+    pub name: String,
+    pub display_name: Option<String>,
+    pub description: String,
+    pub short_description: Option<String>,
+    pub icon: Option<String>,
+    pub license: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct SkillPlugin {
+    pub skill_md_path: String,
+}
 
 pub trait PluginMetadataExt {
     fn effective_display_name(&self) -> &str;

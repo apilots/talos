@@ -15,7 +15,19 @@ pub enum SkillScope {
     System,
 }
 
-pub use agent_pb::SkillMetadata;
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct SkillMetadata {
+    #[serde(default)]
+    pub display_name: Option<String>,
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub author: Option<String>,
+    #[serde(default)]
+    pub version: Option<String>,
+    #[serde(default)]
+    pub argument_hint: Option<String>,
+}
 
 pub trait SkillScopeExt {
     fn priority(self) -> u8;

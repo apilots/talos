@@ -17,32 +17,27 @@ impl StorageAgentMetadataStore {
     ) -> TalosResult<()> {
         let conflicting = transaction
             .query(
-                "WITH target AS (SELECT node_id, owner_user_id FROM agent_nodes WHERE node_id=? AND revoked=0),
-                      domain AS (
-                          SELECT n.node_id FROM agent_nodes n CROSS JOIN target t
-                          WHERE n.revoked=0 AND (n.node_id=t.node_id OR n.owner_user_id=t.owner_user_id)
-                      )
-                 SELECT 1 AS occupied
-                 FROM agent_bindings a JOIN domain d ON d.node_id=a.node_id
-                 WHERE a.retired=0 AND a.system=0 AND a.name_key=lower(?)
-                   AND NOT (a.node_id=? AND a.agent_id=?)
+                "SELECT 1 AS occupied
+                 FROM agent_bindings a
+                 JOIN agent_nodes n ON n.node_id=a.node_id
+                 WHERE n.revoked=0 AND a.node_id=? AND a.retired=0 AND a.system=0 AND a.name_key=lower(trim(?))
+                   AND a.agent_id<>?
                  LIMIT 1",
-                &[node_id, name, node_id, agent_id],
+                &[node_id, name, agent_id],
             )
             .await?;
         if !conflicting.is_empty() {
             return Err(TalosError::new(
                 ErrorCode::Conflict,
-                "An Agent with this name already exists in the Computer's ownership domain.",
+                "An Agent with this name already exists on this Computer.",
             ));
         }
         Ok(())
     }
 
     /// Check committed observations and claim the name in one write transaction.
-    /// Remote Computers share a namespace with Computers of their registered owner.
-    /// An ownerless Computer has its own namespace. Callers must authorize the target.
-    /// The caller owns the target Computer's inventory guard until publication or recovery.
+    /// Agent names are unique within each Computer (`node_id`), case-insensitively.
+    /// Callers must authorize the target and own its Computer inventory guard until publication or recovery.
     pub async fn reserve_name(&self, target: &AgentRef, name: &str) -> TalosResult<AgentNameClaim> {
         let name = name.trim();
         let mut transaction = self.storage.begin_transaction().await?;

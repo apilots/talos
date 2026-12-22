@@ -36,7 +36,14 @@ pub struct FilePreviewPrepareRequest {
     pub source: FilePreviewSource,
 }
 
-pub use agent_pb::PreviewMetadata as FilePreviewMetadata;
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FilePreviewMetadata {
+    pub name: String,
+    pub mime_type: String,
+    #[ts(type = "number")]
+    pub size_bytes: u64,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

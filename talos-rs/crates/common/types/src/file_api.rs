@@ -154,7 +154,16 @@ pub struct MemoryInfo {
     pub source: MemorySourceInfo,
 }
 
-pub use agent_pb::MemoryRecordSource as MemorySourceInfo;
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct MemorySourceInfo {
+    pub date: String,
+    pub session_id: Option<String>,
+    #[ts(type = "number | null")]
+    pub from_seq: Option<u64>,
+    #[ts(type = "number | null")]
+    pub until_seq: Option<u64>,
+}
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]

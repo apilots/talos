@@ -262,10 +262,7 @@ impl AgentNodeClient {
             pb::agent_node_management_client::AgentNodeManagementClient::new(self.channel.clone())
                 .rotate_credential(actor_request(
                     access_token,
-                    pb::RotateCredentialRequest {
-                        node_id: request.node_id,
-                        expires_at: request.expires_at,
-                    },
+                    node_pb::encode_rotate(request),
                 )?)
                 .await
                 .map_err(crate::decode_rpc_status)?

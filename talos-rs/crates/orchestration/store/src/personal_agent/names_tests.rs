@@ -41,10 +41,11 @@ fn agent(node_id: &str, agent_id: &str) -> AgentRef {
 }
 
 #[tokio::test]
-async fn concurrent_names_are_unique_across_computers_of_the_same_owner() {
+async fn concurrent_names_are_unique_within_the_same_computer() {
     let (storage, store) = setup().await;
     let first = agent("node-a", "agent-a");
-    let second = agent("node-b", "agent-b");
+    let second = agent("node-a", "agent-b");
+    let remote = agent("node-b", "agent-a");
     let (left, right) = tokio::join!(
         store.reserve_name(&first, "Reviewer"),
         store.reserve_name(&second, " reviewer "),
@@ -55,6 +56,10 @@ async fn concurrent_names_are_unique_across_computers_of_the_same_owner() {
         other => panic!("expected one successful reservation, got {other:?}"),
     };
     assert_eq!(error.error_code(), ErrorCode::Conflict);
+    assert_eq!(
+        store.reserve_name(&remote, "Reviewer").await.unwrap(),
+        AgentNameClaim::New
+    );
 
     store.observe(&winner.node_id, &[]).await.unwrap();
     let error = store.reserve_name(&loser, "Reviewer").await.unwrap_err();
@@ -87,38 +92,58 @@ async fn confirmed_deletion_releases_only_the_deleted_agents_pending_names() {
     store.retire_definition(&deleted).await.unwrap();
 
     store.reserve_name(&sibling, "Reviewer").await.unwrap();
-    for occupied in ["Planner", "Writer"] {
-        let error = store.reserve_name(&deleted, occupied).await.unwrap_err();
-        assert_eq!(error.error_code(), ErrorCode::Conflict);
-    }
+    let error = store.reserve_name(&deleted, "Planner").await.unwrap_err();
+    assert_eq!(error.error_code(), ErrorCode::Conflict);
+    store.reserve_name(&deleted, "Writer").await.unwrap();
 }
 
 #[tokio::test]
-async fn pending_and_committed_names_are_isolated_by_computer_owner() {
+async fn pending_and_committed_names_are_scoped_per_computer() {
     let (_, store) = setup().await;
-    let original = agent("node-a", "agent-a");
-    let other_owner = agent("node-c", "agent-b");
-    let embedded = agent("embedded", "agent-c");
-    store.reserve_name(&original, "Reviewer").await.unwrap();
-    store.reserve_name(&other_owner, "Reviewer").await.unwrap();
-    store.reserve_name(&embedded, "Reviewer").await.unwrap();
+    let computer_a = agent("node-a", "agent-a");
+    let computer_b_same_owner = agent("node-b", "agent-b");
+    let other_owner = agent("node-c", "agent-c");
+    let embedded = agent("embedded", "agent-d");
+    store.reserve_name(&computer_a, "Coder").await.unwrap();
+    store
+        .reserve_name(&computer_b_same_owner, "Coder")
+        .await
+        .unwrap();
+    store.reserve_name(&other_owner, "Coder").await.unwrap();
+    store.reserve_name(&embedded, "Coder").await.unwrap();
 
-    let same_embedded = agent("embedded", "agent-d");
+    let same_computer_a = agent("node-a", "agent-e");
     let error = store
-        .reserve_name(&same_embedded, "Reviewer")
+        .reserve_name(&same_computer_a, " coder ")
+        .await
+        .unwrap_err();
+    assert_eq!(error.error_code(), ErrorCode::Conflict);
+
+    let same_embedded = agent("embedded", "agent-f");
+    let error = store
+        .reserve_name(&same_embedded, "Coder")
         .await
         .unwrap_err();
     assert_eq!(error.error_code(), ErrorCode::Conflict);
 
     store
-        .observe(&original.node_id, &[definition(&original, "Planner", 1)])
+        .observe(
+            &computer_a.node_id,
+            &[definition(&computer_a, "Planner", 1)],
+        )
+        .await
+        .unwrap();
+    store
+        .observe(
+            &computer_b_same_owner.node_id,
+            &[definition(&computer_b_same_owner, "Planner", 1)],
+        )
         .await
         .unwrap();
     store.reserve_name(&other_owner, "Planner").await.unwrap();
     store.reserve_name(&embedded, "Planner").await.unwrap();
-    let same_owner = agent("node-b", "agent-e");
     let error = store
-        .reserve_name(&same_owner, "Planner")
+        .reserve_name(&same_computer_a, "Planner")
         .await
         .unwrap_err();
     assert_eq!(error.error_code(), ErrorCode::Conflict);
@@ -128,21 +153,40 @@ async fn pending_and_committed_names_are_isolated_by_computer_owner() {
 async fn observation_keeps_committed_names_occupied_until_rename_or_computer_removal() {
     let (storage, store) = setup().await;
     let original = agent("node-a", "agent-a");
-    let other = agent("node-b", "agent-b");
+    let same_computer = agent("node-a", "agent-b");
+    let other_computer = agent("node-b", "agent-c");
     store
         .observe(&original.node_id, &[definition(&original, "Old name", 1)])
         .await
         .unwrap();
     store.reserve_name(&original, "New name").await.unwrap();
-    let error = store.reserve_name(&other, "Old name").await.unwrap_err();
+    store
+        .reserve_name(&other_computer, "Old name")
+        .await
+        .unwrap();
+    let error = store
+        .reserve_name(&same_computer, "Old name")
+        .await
+        .unwrap_err();
     assert_eq!(error.error_code(), ErrorCode::Conflict);
     store
         .observe(&original.node_id, &[definition(&original, "New name", 2)])
         .await
         .unwrap();
-    store.reserve_name(&other, "Old name").await.unwrap();
-    let error = store.reserve_name(&other, "New name").await.unwrap_err();
+    store
+        .reserve_name(&same_computer, "Old name")
+        .await
+        .unwrap();
+    let error = store
+        .reserve_name(&same_computer, "New name")
+        .await
+        .unwrap_err();
     assert_eq!(error.error_code(), ErrorCode::Conflict);
+    store.retire_definition(&original).await.unwrap();
+    store
+        .reserve_name(&same_computer, "New name")
+        .await
+        .unwrap();
     storage
         .execute(
             "DELETE FROM agent_nodes WHERE node_id=?",
@@ -150,7 +194,15 @@ async fn observation_keeps_committed_names_occupied_until_rename_or_computer_rem
         )
         .await
         .unwrap();
-    store.reserve_name(&other, "New name").await.unwrap();
+    let error = store
+        .reserve_name(&same_computer, "Another")
+        .await
+        .unwrap_err();
+    assert_eq!(error.error_code(), ErrorCode::PermissionDenied);
+    store
+        .reserve_name(&other_computer, "New name")
+        .await
+        .unwrap();
 }
 
 fn definition(agent: &AgentRef, name: &str, revision: u64) -> AgentDefinitionObservation {
@@ -167,18 +219,29 @@ fn definition(agent: &AgentRef, name: &str, revision: u64) -> AgentDefinitionObs
 }
 
 #[tokio::test]
-async fn inventory_cannot_take_another_computers_committed_or_pending_name() {
+async fn inventory_rejects_duplicate_names_on_the_same_computer_but_allows_across_computers() {
     let (_, store) = setup().await;
     let owner = agent("node-a", "owner");
-    let sibling = agent("node-b", "other");
+    let same_computer = agent("node-a", "other");
+    let other_computer = agent("node-b", "other");
     store
         .observe("node-a", &[definition(&owner, "Reviewer", 1)])
         .await
         .unwrap();
     store.reserve_name(&owner, "Planner").await.unwrap();
+    store
+        .observe("node-b", &[definition(&other_computer, "Reviewer", 1)])
+        .await
+        .unwrap();
     for name in [" reviewer ", "PLANNER"] {
         let error = store
-            .observe("node-b", &[definition(&sibling, name, 2)])
+            .observe(
+                "node-a",
+                &[
+                    definition(&owner, "Reviewer", 1),
+                    definition(&same_computer, name, 2),
+                ],
+            )
             .await
             .unwrap_err();
         assert!(error.is_code(ErrorCode::Conflict));
@@ -189,7 +252,7 @@ async fn inventory_cannot_take_another_computers_committed_or_pending_name() {
 async fn multiple_pending_names_preserve_the_observed_binding_and_recover_independently() {
     let (_, store) = setup().await;
     let original = agent("node-a", "agent-a");
-    let other = agent("node-b", "agent-b");
+    let same_computer = agent("node-a", "agent-b");
     store
         .save_binding(&original, &definition(&original, "Old", 1))
         .await
@@ -199,7 +262,7 @@ async fn multiple_pending_names_preserve_the_observed_binding_and_recover_indepe
     }
     for name in ["Old", "First", "Second"] {
         assert!(store
-            .reserve_name(&other, name)
+            .reserve_name(&same_computer, name)
             .await
             .unwrap_err()
             .is_code(ErrorCode::Conflict));
@@ -215,14 +278,14 @@ async fn multiple_pending_names_preserve_the_observed_binding_and_recover_indepe
         .unwrap();
     assert_eq!(catalog.len(), 1);
     store.release_name(&original, "First").await.unwrap();
-    store.reserve_name(&other, "First").await.unwrap();
+    store.reserve_name(&same_computer, "First").await.unwrap();
     store
         .save_binding(&original, &definition(&original, "Second", 2))
         .await
         .unwrap();
-    store.reserve_name(&other, "Old").await.unwrap();
+    store.reserve_name(&same_computer, "Old").await.unwrap();
     assert!(store
-        .reserve_name(&other, "Second")
+        .reserve_name(&same_computer, "Second")
         .await
         .unwrap_err()
         .is_code(ErrorCode::Conflict));
