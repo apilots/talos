@@ -107,9 +107,7 @@ async fn model_selection_survives_reopen() {
     }))
     .unwrap();
     let mut value = presentation("ink", 0);
-    value.model_selection = Some(agent_protocol::harness_pb::encode_model_selection(
-        selection.clone(),
-    ));
+    value.model_selection = Some(selection.clone());
     store
         .agent_presentation("alice", request(Some(value)))
         .await
@@ -122,8 +120,5 @@ async fn model_selection_survives_reopen() {
         .unwrap()
         .value
         .unwrap();
-    assert_eq!(
-        agent_protocol::harness_pb::decode_model_selection(saved.model_selection).unwrap(),
-        selection
-    );
+    assert_eq!(saved.model_selection, Some(selection));
 }

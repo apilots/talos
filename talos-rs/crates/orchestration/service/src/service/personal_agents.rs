@@ -2,7 +2,6 @@
 use super::TalosService;
 use crate::Actor;
 use agent_protocol::{
-    harness_pb::{decode_model_selection, encode_model_selection},
     AgentDefinitionCreateParams, AgentDefinitionDeleteParams, AgentDefinitionObservation,
     AgentDefinitionReadParams, AgentDefinitionUpdateParams, AgentPresentation,
     AgentPresentationRequest, WorkerEnvironment,
@@ -361,10 +360,7 @@ impl TalosService {
         } else {
             AgentAvatar::Image { file_id: v.file_id }
         };
-        let model_selection = v
-            .model_selection
-            .map(|m| decode_model_selection(Some(m)))
-            .transpose()?;
+        let model_selection = v.model_selection;
         Ok(AgentMetadata {
             agent_ref: target.clone(),
             avatar,
@@ -478,7 +474,7 @@ fn presentation(
 ) -> TalosResult<AgentPresentation> {
     let mut p = AgentPresentation {
         revision,
-        model_selection: model_selection.map(encode_model_selection),
+        model_selection,
         ..Default::default()
     };
     match avatar {

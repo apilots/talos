@@ -1,20 +1,11 @@
 //! Transfer executable settings to the authorized Computer. The Server retains placement.
 use super::*;
-use agent_protocol::{
-    generated_pb_codecs as pb, harness_pb, SessionDisplay, SessionDisplayRequest, SessionSettings,
-};
+use agent_protocol::{SessionDisplay, SessionDisplayRequest, SessionSettings};
 
 pub(super) fn settings(record: &SessionRecord) -> TalosResult<SessionSettings> {
     Ok(SessionSettings {
-        model_selection: record
-            .conf
-            .model_selection
-            .clone()
-            .map(harness_pb::encode_model_selection),
-        permission_mode: record
-            .conf
-            .user_permission_mode
-            .map(pb::encode_permission_mode),
+        model_selection: record.conf.model_selection.clone(),
+        permission_mode: record.conf.user_permission_mode,
         current_directory: record
             .current_directory
             .as_deref()
@@ -24,24 +15,14 @@ pub(super) fn settings(record: &SessionRecord) -> TalosResult<SessionSettings> {
                     .ok_or_else(|| TalosError::internal("Invalid Session directory."))
             })
             .transpose()?,
-        environment: record
-            .environment
-            .clone()
-            .map(pb::encode_session_environment)
-            .transpose()?,
+        environment: record.environment.clone(),
     })
 }
 
 fn statistics(record: &SessionRecord) -> agent_protocol::SessionStatistics {
     agent_protocol::SessionStatistics {
-        tokens: Some(pb::encode_token_usage_infallible(
-            record.usage.tokens.clone(),
-        )),
-        context: record
-            .usage
-            .context
-            .clone()
-            .map(pb::encode_context_usage_infallible),
+        tokens: Some(record.usage.tokens.clone()),
+        context: record.usage.context.clone(),
         message_count: record.message_count,
         created_at: record.created_at,
         last_activity: record.last_activity,
@@ -217,32 +198,16 @@ impl SessionService {
         display: SessionDisplay,
     ) -> TalosResult<SessionRecord> {
         if let Some(saved) = display.settings {
-            record.conf.model_selection = saved
-                .model_selection
-                .map(|v| harness_pb::decode_model_selection(Some(v)))
-                .transpose()?;
-            record.conf.user_permission_mode = saved
-                .permission_mode
-                .map(|v| {
-                    pb::decode_permission_mode(v, || {
-                        TalosError::internal("Invalid Session permission mode.")
-                    })
-                })
-                .transpose()?;
-            record.environment = saved
-                .environment
-                .map(pb::decode_session_environment)
-                .transpose()?;
+            record.conf.model_selection = saved.model_selection;
+            record.conf.user_permission_mode = saved.permission_mode;
+            record.environment = saved.environment;
             record.current_directory = saved.current_directory.map(PathBuf::from);
         }
         if let Some(stats) = display.statistics {
             record.message_count = stats.message_count;
             record.latest_turn_seq = stats.message_count / 2;
-            record.usage.tokens = stats
-                .tokens
-                .map(pb::decode_token_usage_infallible)
-                .unwrap_or_default();
-            record.usage.context = stats.context.map(pb::decode_context_usage_infallible);
+            record.usage.tokens = stats.tokens.unwrap_or_default();
+            record.usage.context = stats.context;
             if stats.created_at != 0 {
                 record.created_at = stats.created_at;
             }

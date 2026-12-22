@@ -560,9 +560,7 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
                 agent_id: "talos".into(),
                 initial_title: "HTML preview".into(),
                 settings: Some(agent_protocol::SessionSettings {
-                    model_selection: Some(agent_protocol::harness_pb::encode_model_selection(
-                        preview_model,
-                    )),
+                    model_selection: Some(preview_model),
                     current_directory: Some(preview_dir.path().to_string_lossy().into_owned()),
                     ..Default::default()
                 }),

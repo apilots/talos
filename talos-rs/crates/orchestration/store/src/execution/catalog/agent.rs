@@ -1,9 +1,6 @@
 //! User-scoped presentation belongs to the same Computer as the Agent definition.
 use super::*;
-use agent_protocol::{
-    harness_pb::{decode_model_selection, encode_model_selection},
-    AgentPresentation, AgentPresentationRequest, AgentPresentationResult,
-};
+use agent_protocol::{AgentPresentation, AgentPresentationRequest, AgentPresentationResult};
 use sqlx::Row;
 
 impl WorkerExecutionStore {
@@ -13,7 +10,7 @@ impl WorkerExecutionStore {
         query: agent_protocol::CatalogQuery,
         definitions: Vec<agent_protocol::AgentDefinitionObservation>,
     ) -> TalosResult<agent_protocol::CatalogPage> {
-        use agent_protocol::{generated_pb_codecs as pb, CatalogEntry, CatalogPage};
+        use agent_protocol::{CatalogEntry, CatalogPage};
         let mut bindings: std::collections::HashMap<_, _> = query
             .bindings
             .into_iter()
@@ -80,9 +77,7 @@ impl WorkerExecutionStore {
                 .await?
                 .value;
             entries.push(CatalogEntry {
-                definition: Some(pb::encode_agent_definition_observation_infallible(
-                    definition,
-                )),
+                definition: Some(definition),
                 presentation,
                 activity,
             });
@@ -101,13 +96,7 @@ impl WorkerExecutionStore {
         }
         let mut tx = self.pool.begin().await.map_err(database_error)?;
         if let Some(value) = &change {
-            let model = encode(
-                &value
-                    .model_selection
-                    .clone()
-                    .map(|m| decode_model_selection(Some(m)))
-                    .transpose()?,
-            )?;
+            let model = encode(&value.model_selection)?;
             let revision = i64::try_from(value.revision).map_err(|_| {
                 TalosError::new(ErrorCode::InvalidRequest, "Invalid Agent revision.")
             })?;
@@ -142,8 +131,7 @@ impl WorkerExecutionStore {
                         .as_deref()
                         .map(decode::<Option<talos_types::ModelSelection>>)
                         .transpose()?
-                        .flatten()
-                        .map(encode_model_selection),
+                        .flatten(),
                     revision: row.get::<i64, _>("revision") as u64,
                     created_at: row.get("created_at"),
                     updated_at: row.get("updated_at"),

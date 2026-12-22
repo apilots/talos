@@ -16,7 +16,6 @@ members = [
     "crates/common/prompt",
     "crates/common/types",
     "crates/common/agent-api",
-    "crates/common/agent-pb",
     "crates/common/agent-protocol",
     "crates/common/run-control",
     # Infra
@@ -185,7 +184,6 @@ talos-app-server = { path = "crates/gateway/app-server" }
 talos-agent-kernel = { path = "crates/agent/kernel" }
 talos-agent-provider-kernel = { path = "crates/agent/provider-kernel" }
 talos-agent-api = { path = "crates/common/agent-api" }
-agent-pb = { path = "crates/common/agent-pb" }
 agent-protocol = { path = "crates/common/agent-protocol" }
 talos-agent = { path = "crates/agent/harness" }
 talos-agent-provider-acp = { path = "crates/agent/provider-acp" }

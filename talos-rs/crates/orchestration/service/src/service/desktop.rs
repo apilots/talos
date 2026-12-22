@@ -87,7 +87,7 @@ impl TalosService {
             controller_id: request.controller_id,
             input_epoch: request.input_epoch,
         };
-        agent_protocol::desktop_pb::validate_binding(&binding)?;
+        agent_protocol::validate_binding(&binding)?;
         let ingress = self.desktop_ingress()?;
         let reservation = ingress
             .reserve(actor, node_id.clone(), binding.clone())

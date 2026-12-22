@@ -242,32 +242,24 @@ async fn state_with_journal(
                 agent_id: "default".into(),
                 initial_title: talos_types::DEFAULT_SESSION_TITLE.into(),
                 settings: Some(agent_protocol::SessionSettings {
-                    model_selection: Some(agent_protocol::harness_pb::encode_model_selection(
-                        talos_types::ModelSelection::without_reasoning(talos_types::ModelRef {
+                    model_selection: Some(talos_types::ModelSelection::without_reasoning(
+                        talos_types::ModelRef {
                             provider: "bailian".into(),
                             id: "qwen-plus".into(),
-                        }),
+                        },
                     )),
                     ..Default::default()
                 }),
                 initial_statistics: (config.worker_fixture.is_none()
                     && config.timeline_events.is_empty())
                 .then(|| agent_protocol::SessionStatistics {
-                    tokens: Some(
-                        agent_protocol::generated_pb_codecs::encode_token_usage_infallible(
-                            TokenUsage {
-                                input_tokens: 100,
-                                output_tokens: 20,
-                                total_tokens: 120,
-                                ..Default::default()
-                            },
-                        ),
-                    ),
-                    context: Some(
-                        agent_protocol::generated_pb_codecs::encode_context_usage_infallible(
-                            talos_types::ContextUsage::new(80, 128_000, 120_000, 3).unwrap(),
-                        ),
-                    ),
+                    tokens: Some(TokenUsage {
+                        input_tokens: 100,
+                        output_tokens: 20,
+                        total_tokens: 120,
+                        ..Default::default()
+                    }),
+                    context: Some(talos_types::ContextUsage::new(80, 128_000, 120_000, 3).unwrap()),
                     message_count: 1,
                     ..Default::default()
                 }),

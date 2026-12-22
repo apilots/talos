@@ -38,9 +38,7 @@ async fn offline_desktop_reads_its_own_session_without_falling_back_for_remote_p
                 agent_id: record.agent_id.clone(),
                 initial_title: record.title.clone(),
                 settings: Some(agent_protocol::SessionSettings {
-                    model_selection: Some(agent_protocol::harness_pb::encode_model_selection(
-                        model_selection,
-                    )),
+                    model_selection: Some(model_selection),
                     ..Default::default()
                 }),
                 initial_statistics: Some(agent_protocol::SessionStatistics {

@@ -357,9 +357,7 @@ async fn failed_binding_updates_keep_queued_dispatch_automation_and_pin() {
             QueueCommand::PatchBinding {
                 expected: Box::default(),
                 settings: Box::new(SessionSettings {
-                    permission_mode: Some(
-                        agent_protocol::generated_pb_codecs::encode_permission_mode(mode),
-                    ),
+                    permission_mode: Some(mode),
                     ..Default::default()
                 }),
                 generation: 0,
@@ -455,10 +453,5 @@ async fn failed_binding_updates_keep_queued_dispatch_automation_and_pin() {
     assert_eq!(saved.permission_mode, Some(winner));
     let display = store.session_display(user, request).await.unwrap();
     assert!(display.pinned);
-    assert_eq!(
-        display.settings.unwrap().permission_mode,
-        Some(agent_protocol::generated_pb_codecs::encode_permission_mode(
-            winner
-        ))
-    );
+    assert_eq!(display.settings.unwrap().permission_mode, Some(winner));
 }

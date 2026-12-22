@@ -1,5 +1,5 @@
 use super::*;
-use agent_protocol::{generated_pb_codecs as pb, harness_pb, SessionSettings, SessionStatistics};
+use agent_protocol::{SessionSettings, SessionStatistics};
 
 pub(super) async fn import(
     tx: &mut Transaction<'_, Sqlite>,
@@ -21,16 +21,10 @@ pub(super) async fn import(
         json => decode(json)?,
     };
     let settings = SessionSettings {
-        model_selection: conf
-            .model_selection
-            .clone()
-            .map(harness_pb::encode_model_selection),
-        permission_mode: conf.user_permission_mode.map(pb::encode_permission_mode),
+        model_selection: conf.model_selection.clone(),
+        permission_mode: conf.user_permission_mode,
         current_directory: data["directory"].as_str().map(String::from),
-        environment: environment
-            .clone()
-            .map(pb::encode_session_environment)
-            .transpose()?,
+        environment: environment.clone(),
     };
     // Legacy display statistics include completed Turns already present in the
     // owning journal. Retain only the messages the journal cannot reconstruct.
@@ -49,8 +43,8 @@ pub(super) async fn import(
         .saturating_sub(journal_messages)
         .max(0) as u64;
     let stats = SessionStatistics {
-        tokens: Some(pb::encode_token_usage_infallible(usage.tokens)),
-        context: usage.context.map(pb::encode_context_usage_infallible),
+        tokens: Some(usage.tokens),
+        context: usage.context,
         message_count: message_baseline,
         created_at: number(data, "created")? as u64,
         last_activity: number(data, "activity")? as u64,

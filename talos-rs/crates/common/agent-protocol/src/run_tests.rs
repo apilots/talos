@@ -36,7 +36,7 @@ fn starting_cannot_bypass_the_user_action_intent() {
 }
 
 #[test]
-fn worker_intents_survive_protobuf_without_provider_restore_inputs() {
+fn worker_intents_reject_provider_restore_inputs_and_survive_json() {
     let config = talos_config::Config::default().with_workspace_definition(
         talos_config::WorkspaceDefinition::new("workspace-1", "/tmp/workspace-1"),
     );
@@ -56,18 +56,11 @@ fn worker_intents_survive_protobuf_without_provider_restore_inputs() {
                 .insert(private.into(), serde_json::Value::Null);
             assert!(serde_json::from_value::<AgentRunParams>(rejected).is_err());
         }
-        let wire = crate::harness_pb::encode_run_params(params.clone()).unwrap();
+        let json = serde_json::to_vec(&params).unwrap();
         assert_eq!(
-            crate::harness_pb::decode_run_params(wire.clone(), &config).unwrap(),
+            serde_json::from_slice::<AgentRunParams>(&json).unwrap(),
             params
         );
-        for invalid in [0, 999] {
-            let mut malformed = wire.clone();
-            malformed.admission = Some(agent_pb::run_params::Admission::Intent(invalid));
-            assert!(crate::harness_pb::decode_run_params(malformed, &config)
-                .unwrap_err()
-                .is_code(talos_error::ErrorCode::InvalidRequest));
-        }
     }
 }
 
@@ -141,13 +134,7 @@ fn run_params() -> AgentRunParams {
 }
 
 #[test]
-fn retry_carries_the_source_and_older_workers_cannot_decode_it_as_start() {
-    use prost::Message;
-    #[derive(Clone, PartialEq, Message)]
-    struct PreviousRun {
-        #[prost(int32, tag = "8")]
-        intent: i32,
-    }
+fn retry_requires_source_message_and_turn_submission_command() {
     let config = talos_config::Config::default().with_workspace_definition(
         talos_config::WorkspaceDefinition::new("workspace-1", "/tmp/workspace-1"),
     );
@@ -163,21 +150,7 @@ fn retry_carries_the_source_and_older_workers_cannot_decode_it_as_start() {
         request_id: "request".into(),
         request_hash: "payload-hash".into(),
     });
-    let wire = crate::harness_pb::encode_run_params(params.clone()).unwrap();
-    let previous = PreviousRun::decode(wire.encode_to_vec().as_slice()).unwrap();
-    assert_eq!(
-        previous.intent,
-        agent_pb::AgentRunIntent::Unspecified as i32
-    );
-    assert_eq!(
-        crate::harness_pb::decode_run_params(wire.clone(), &config).unwrap(),
-        params
-    );
-    let mut invalid = wire;
-    invalid.admission = Some(agent_pb::run_params::Admission::RetryOfMessageId(
-        " ".into(),
-    ));
-    assert!(crate::harness_pb::decode_run_params(invalid, &config).is_err());
+    params.validate().unwrap();
 }
 
 #[test]

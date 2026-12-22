@@ -1,6 +1,5 @@
 //! One bounded desktop relay for authenticated RPC and trusted in-process ingress.
-use agent_protocol::desktop_pb;
-use agent_protocol::DesktopTransport;
+use agent_protocol::{validate_binding, DesktopTransport};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
@@ -62,7 +61,7 @@ impl DesktopRelay {
         node: String,
         binding: DesktopStreamBinding,
     ) -> TalosResult<DesktopReservation> {
-        desktop_pb::validate_binding(&binding)?;
+        validate_binding(&binding)?;
         let expires_at = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|_| invalid())?

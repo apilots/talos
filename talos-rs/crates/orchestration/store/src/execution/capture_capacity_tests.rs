@@ -81,8 +81,8 @@ async fn maximum_execution_event_can_be_paged_and_overflow_is_rejected_atomicall
         .await
         .unwrap();
     let roundtrip = |page: &agent_protocol::AgentSessionEventsResult| {
-        agent_protocol::execution_events_pb::decode_page(
-            agent_protocol::execution_events_pb::encode_page(page.clone()).unwrap(),
+        serde_json::from_slice::<agent_protocol::AgentSessionEventsResult>(
+            &serde_json::to_vec(page).unwrap(),
         )
         .unwrap()
     };
@@ -158,10 +158,8 @@ async fn larger_capture_survives_store_and_wire_round_trip_and_rejects_overflow(
     assert_eq!(error.error_code(), ErrorCode::SessionBudgetExceeded);
 
     let page = seal_and_read_capture(&store).await;
-    let decoded = agent_protocol::execution_events_pb::decode_page(
-        agent_protocol::execution_events_pb::encode_page(page).unwrap(),
-    )
-    .unwrap();
+    let decoded: agent_protocol::AgentSessionEventsResult =
+        serde_json::from_slice(&serde_json::to_vec(&page).unwrap()).unwrap();
     assert_eq!(
         decoded.events.last().unwrap().history_supplement.as_ref(),
         Some(&capture),

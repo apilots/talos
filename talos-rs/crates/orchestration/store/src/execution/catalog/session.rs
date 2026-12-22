@@ -1,103 +1,30 @@
 use super::*;
-use agent_protocol::{generated_pb_codecs as pb, harness_pb, SessionStatistics};
-use agent_protocol::{SessionDisplay, SessionDisplayRequest, SessionSettings};
+use agent_protocol::{SessionDisplay, SessionDisplayRequest, SessionSettings, SessionStatistics};
 use talos_types::DEFAULT_SESSION_TITLE;
-
-#[derive(serde::Serialize, serde::Deserialize)]
-struct StoredSessionSettings {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    model_selection: Option<talos_types::ModelSelection>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    permission_mode: Option<talos_types::UserPermissionMode>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    current_directory: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    environment: Option<talos_types::talos::TalosSessionEnvironment>,
-}
-
-#[derive(Default, serde::Serialize, serde::Deserialize)]
-struct StoredSessionStatistics {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    tokens: Option<talos_types::TokenUsage>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    context: Option<talos_types::ContextUsage>,
-    #[serde(default)]
-    message_count: u64,
-    #[serde(default)]
-    created_at: u64,
-    #[serde(default)]
-    last_activity: u64,
-}
-
-fn invalid_session_settings() -> TalosError {
-    TalosError::internal("Decode Session settings.")
-}
 
 pub(in crate::execution) fn encode_session_settings(
     settings: &SessionSettings,
 ) -> TalosResult<String> {
-    let stored = StoredSessionSettings {
-        model_selection: settings
-            .model_selection
-            .clone()
-            .map(|m| harness_pb::decode_model_selection(Some(m)))
-            .transpose()?,
-        permission_mode: settings
-            .permission_mode
-            .map(|mode| pb::decode_permission_mode(mode, invalid_session_settings))
-            .transpose()?,
-        current_directory: settings.current_directory.clone(),
-        environment: settings
-            .environment
-            .clone()
-            .map(pb::decode_session_environment)
-            .transpose()?,
-    };
-    encode(&stored)
+    encode(settings)
 }
 
 pub(in crate::execution) fn decode_session_settings(raw: &str) -> TalosResult<SessionSettings> {
-    let stored: StoredSessionSettings = decode(raw)?;
-    Ok(SessionSettings {
-        model_selection: stored
-            .model_selection
-            .map(harness_pb::encode_model_selection),
-        permission_mode: stored.permission_mode.map(pb::encode_permission_mode),
-        current_directory: stored.current_directory,
-        environment: stored
-            .environment
-            .map(pb::encode_session_environment)
-            .transpose()?,
-    })
+    decode(raw)
 }
 
 pub(in crate::execution) fn encode_initial_statistics(
     stats: &SessionStatistics,
 ) -> TalosResult<String> {
-    let stored = StoredSessionStatistics {
-        tokens: stats.tokens.map(pb::decode_token_usage_infallible),
-        context: stats.context.map(pb::decode_context_usage_infallible),
-        message_count: stats.message_count,
-        created_at: stats.created_at,
-        last_activity: stats.last_activity,
-    };
-    encode(&stored)
+    encode(stats)
 }
 
 pub(in crate::execution) fn initial_statistics(
     raw: Option<String>,
 ) -> TalosResult<SessionStatistics> {
-    let Some(raw) = raw else {
-        return Ok(SessionStatistics::default());
-    };
-    let stored: StoredSessionStatistics = decode(&raw)?;
-    Ok(SessionStatistics {
-        tokens: stored.tokens.map(pb::encode_token_usage_infallible),
-        context: stored.context.map(pb::encode_context_usage_infallible),
-        message_count: stored.message_count,
-        created_at: stored.created_at,
-        last_activity: stored.last_activity,
-    })
+    raw.as_deref()
+        .map(decode)
+        .transpose()
+        .map(Option::unwrap_or_default)
 }
 
 impl WorkerExecutionStore {
@@ -355,8 +282,8 @@ impl WorkerExecutionStore {
             session_usage(tx, &session_id, generation).await?;
         statistics.last_activity = statistics.last_activity.max(activity);
         if has_history {
-            statistics.tokens = Some(pb::encode_token_usage_infallible(usage.tokens));
-            statistics.context = usage.context.map(pb::encode_context_usage_infallible);
+            statistics.tokens = Some(usage.tokens);
+            statistics.context = usage.context;
             statistics.message_count = statistics.message_count.saturating_add(messages);
         }
         Ok(SessionDisplay {

@@ -1,7 +1,5 @@
 //! The host owns environment reservations and lease lifetime for both entry points.
 use super::*;
-// `agent_protocol::for_each_submit_rpc!` emits `agent_pb::*` for public wire types re-exported by `agent_protocol`.
-use agent_protocol as agent_pb;
 use agent_protocol::{AgentFuture, AgentResult, WorkerEnvironment, WorkerEnvironmentContext};
 use futures_util::StreamExt;
 
@@ -113,11 +111,8 @@ macro_rules! local_environment {
     };
 }
 macro_rules! expand_local_submit_environment {
-    (() $($group:tt [
-        $(($method:ident, $($params:ty)?, $result:ty, $command:ident, $response:ident,
-           $enc:expr, $dec:expr, $er:expr, $dr:expr, $boxed:ident, $command_box:ident, ($reserve:expr)))*
-    ])*) => {
-        $($(local_environment!($method, ($(params: $params)?), $result, $reserve);)*)*
+    ($(($method:ident, ($($params:ty)?), $result:ty, ($reserve:expr)))*) => {
+        $(local_environment!($method, ($(params: $params)?), $result, $reserve);)*
     };
 }
 impl WorkerEnvironment for LocalEnvironment {

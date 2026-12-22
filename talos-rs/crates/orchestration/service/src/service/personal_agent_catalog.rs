@@ -141,12 +141,9 @@ impl TalosService {
                 )
                 .await?;
             for entry in page.entries {
-                let definition =
-                    agent_protocol::generated_pb_codecs::decode_agent_definition_observation(
-                        entry
-                            .definition
-                            .ok_or_else(TalosError::authorization_denied)?,
-                    )?;
+                let definition = entry
+                    .definition
+                    .ok_or_else(TalosError::authorization_denied)?;
                 let binding = bindings
                     .remove(&definition.agent_id)
                     .filter(|b| {
