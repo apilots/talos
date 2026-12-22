@@ -1,28 +1,142 @@
 use super::*;
-use agent_protocol::{CreateNodeRequest, Deployment, NodeAuth, RegisterParams};
 use axum::{
     body::{to_bytes, Body},
     http::Request,
 };
 use futures_util::{SinkExt, StreamExt};
-use std::time::Duration;
+use std::{collections::HashMap, sync::Arc, time::Duration};
 use talos_app_protocol::relay::{
-    HostToRelay, RelayHeader, RelayResponseHead, RelayToHost, RELAY_CHUNK_BYTES, RELAY_VERSION,
-    RELAY_WINDOW_FRAMES,
+    HostToRelay, RelayHeader, RelayMediaKind, RelayResponseHead, RelayToHost, RELAY_CHUNK_BYTES,
+    RELAY_VERSION, RELAY_WINDOW_FRAMES,
 };
-use talos_storage::SqliteStorage;
-use talos_store::node::DatabaseAgentNodeStore;
+use talos_auth::Actor;
+use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_types::{ConnectionAuth, NodeType};
+use tokio::sync::{Mutex, RwLock};
 use tokio_tungstenite::{tungstenite::Message, MaybeTlsStream, WebSocketStream};
 
 type HostSocket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
+
+struct TestNode {
+    owner_user_id: String,
+    node_type: NodeType,
+    lease_token: Option<String>,
+    cancellation: CancellationToken,
+    heartbeats: u64,
+}
+
+#[derive(Default)]
+struct TestRelayAuthority {
+    nodes: RwLock<HashMap<String, TestNode>>,
+    locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+}
+
+impl TestRelayAuthority {
+    async fn register(&self, owner_user_id: &str, node_type: NodeType) -> ConnectionAuth {
+        let node_id = uuid::Uuid::new_v4().to_string();
+        let token = format!("lease-{}", uuid::Uuid::new_v4());
+        self.nodes.write().await.insert(
+            node_id.clone(),
+            TestNode {
+                owner_user_id: owner_user_id.to_owned(),
+                node_type,
+                lease_token: Some(token.clone()),
+                cancellation: CancellationToken::new(),
+                heartbeats: 0,
+            },
+        );
+        ConnectionAuth { node_id, token }
+    }
+
+    async fn revoke_lease(&self, node_id: &str) {
+        if let Some(node) = self.nodes.write().await.get_mut(node_id) {
+            node.lease_token = None;
+            node.cancellation.cancel();
+        }
+    }
+
+    async fn heartbeat(&self, auth: &ConnectionAuth) -> TalosResult<()> {
+        let mut nodes = self.nodes.write().await;
+        let node = nodes.get_mut(&auth.node_id).ok_or_else(|| {
+            TalosError::new(ErrorCode::Unauthenticated, "Unknown computer lease.")
+        })?;
+        if node.lease_token.as_deref() != Some(auth.token.as_str())
+            || node.cancellation.is_cancelled()
+        {
+            return Err(TalosError::new(
+                ErrorCode::Unauthenticated,
+                "Revoked computer lease.",
+            ));
+        }
+        node.heartbeats += 1;
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl RelayAuthority for TestRelayAuthority {
+    async fn authenticate_lease(&self, auth: &ConnectionAuth) -> TalosResult<RelayLeasePrincipal> {
+        let nodes = self.nodes.read().await;
+        let node = nodes.get(&auth.node_id).ok_or_else(|| {
+            TalosError::new(ErrorCode::Unauthenticated, "Unknown computer lease.")
+        })?;
+        if node.lease_token.as_deref() != Some(auth.token.as_str())
+            || node.cancellation.is_cancelled()
+        {
+            return Err(TalosError::new(
+                ErrorCode::Unauthenticated,
+                "Invalid or revoked computer lease.",
+            ));
+        }
+        Ok(RelayLeasePrincipal {
+            node_id: auth.node_id.clone(),
+            owner_user_id: node.owner_user_id.clone(),
+            cancellation: node.cancellation.clone(),
+        })
+    }
+
+    async fn lock_lifecycle(&self, node_id: &str) -> Box<dyn Send + Sync> {
+        let mutex = {
+            let mut locks = self.locks.lock().await;
+            locks
+                .entry(node_id.to_owned())
+                .or_insert_with(|| Arc::new(Mutex::new(())))
+                .clone()
+        };
+        Box::new(mutex.lock_owned().await)
+    }
+
+    async fn authorize_target(&self, actor: &Actor, computer_id: &str) -> TalosResult<()> {
+        let nodes = self.nodes.read().await;
+        let Some(node) = nodes.get(computer_id) else {
+            return Err(TalosError::new(
+                ErrorCode::ResourceNotFound,
+                "Computer not found.",
+            ));
+        };
+        if node.owner_user_id != actor.user_id {
+            return Err(TalosError::new(
+                ErrorCode::ResourceNotFound,
+                "Computer not found.",
+            ));
+        }
+        if node.node_type != NodeType::Personal {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Cloud products use their Server product API directly.",
+            ));
+        }
+        Ok(())
+    }
+}
+
 struct Fixture {
     relay: RelayServer,
-    nodes: AgentNodeService,
-    auth: NodeAuth,
+    authority: Arc<TestRelayAuthority>,
+    auth: ConnectionAuth,
     owner: Actor,
     endpoint: String,
     shutdown: CancellationToken,
-    _home: tempfile::TempDir,
 }
 impl Drop for Fixture {
     fn drop(&mut self) {
@@ -30,57 +144,11 @@ impl Drop for Fixture {
     }
 }
 impl Fixture {
-    async fn new(role: talos_types::NodeType) -> Self {
-        let home = tempfile::tempdir().unwrap();
-        let storage = SqliteStorage::new(home.path().join("directory.db").to_str().unwrap())
-            .await
-            .unwrap();
-        let migrations = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../../conf/migrations/sqlite");
-        talos_store::migration::run_migrations(storage.pool(), &migrations)
-            .await
-            .unwrap();
-        let nodes = AgentNodeService::new(Arc::new(DatabaseAgentNodeStore::new(&storage)));
+    async fn new(role: NodeType) -> Self {
+        let authority = Arc::new(TestRelayAuthority::default());
         let owner = Actor::regular("alice");
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs() as i64;
-        let created = nodes
-            .create_node(
-                &owner,
-                CreateNodeRequest {
-                    display_name: "Personal computer".into(),
-                    endpoint: None,
-                    owner_user_id: None,
-                    credential_expires_at: now + 3600,
-                },
-            )
-            .await
-            .unwrap();
-        let credential = NodeAuth {
-            node_id: created.credential.node_id,
-            token: created.credential.token,
-        };
-        let principal = nodes.authenticate_registration(&credential).await.unwrap();
-        let lease = nodes
-            .register(
-                &principal,
-                RegisterParams {
-                    node_type: role,
-                    deployments: vec![Deployment {
-                        agent_id: "default".into(),
-                    }],
-                    system_info: None,
-                },
-            )
-            .await
-            .unwrap();
-        let auth = NodeAuth {
-            node_id: credential.node_id,
-            token: lease.lease_token,
-        };
-        let relay = RelayServer::new(nodes.clone());
+        let auth = authority.register(&owner.user_id, role).await;
+        let relay = RelayServer::new(authority.clone());
         let shutdown = CancellationToken::new();
         let router = relay.routes(shutdown.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -94,12 +162,11 @@ impl Fixture {
         });
         Self {
             relay,
-            nodes,
+            authority,
             auth,
             owner,
             endpoint: format!("ws://{address}/talos/product/connect"),
             shutdown,
-            _home: home,
         }
     }
     async fn host(&self) -> HostSocket {
@@ -179,6 +246,13 @@ async fn next_request(socket: &mut HostSocket) -> u64 {
         }
     }
 }
+async fn next_media_open(socket: &mut HostSocket) -> talos_app_protocol::relay::RelayMediaOpen {
+    loop {
+        if let RelayToHost::MediaOpen { open } = next(socket).await {
+            return open;
+        }
+    }
+}
 async fn reply(socket: &mut HostSocket, id: u64, body: &[u8]) {
     send(
         socket,
@@ -205,9 +279,10 @@ async fn reply(socket: &mut HostSocket, id: u64, body: &[u8]) {
     .await;
     send(socket, HostToRelay::End { stream_id: id }).await;
 }
+
 #[tokio::test]
 async fn forwards_existing_http_headers_and_bounded_body_without_business_storage() {
-    let fixture = Fixture::new(talos_types::NodeType::Personal).await;
+    let fixture = Fixture::new(NodeType::Personal).await;
     let mut host = fixture.host().await;
     let response = fixture.request("/v1/session", Body::from("typed-product-body"));
     let id = next_request(&mut host).await;
@@ -247,9 +322,10 @@ async fn forwards_existing_http_headers_and_bounded_body_without_business_storag
         b"product-result"
     );
 }
+
 #[tokio::test]
 async fn slow_file_response_does_not_block_an_independent_interactive_request() {
-    let fixture = Fixture::new(talos_types::NodeType::Personal).await;
+    let fixture = Fixture::new(NodeType::Personal).await;
     let mut host = fixture.host().await;
     let first = fixture.request("/v1/files/download", Body::empty());
     let first_id = next_request(&mut host).await;
@@ -294,9 +370,10 @@ async fn slow_file_response_does_not_block_an_independent_interactive_request() 
     );
     drop(held_response);
 }
+
 #[tokio::test]
 async fn ownership_and_cloud_role_are_checked_before_opening_a_relay_stream() {
-    let personal = Fixture::new(talos_types::NodeType::Personal).await;
+    let personal = Fixture::new(NodeType::Personal).await;
     let denied = personal
         .relay
         .forward(
@@ -319,7 +396,7 @@ async fn ownership_and_cloud_role_are_checked_before_opening_a_relay_stream() {
         )
         .await
         .is_err());
-    let cloud = Fixture::new(talos_types::NodeType::Managed).await;
+    let cloud = Fixture::new(NodeType::Managed).await;
     let denied = cloud
         .relay
         .forward(
@@ -330,18 +407,14 @@ async fn ownership_and_cloud_role_are_checked_before_opening_a_relay_stream() {
         .await;
     assert_eq!(denied.unwrap_err().error_code(), ErrorCode::InvalidRequest);
 }
+
 #[tokio::test]
 async fn lease_revocation_fails_pending_delivery_without_replacing_worker_publication() {
-    let fixture = Fixture::new(talos_types::NodeType::Personal).await;
+    let fixture = Fixture::new(NodeType::Personal).await;
     let mut host = fixture.host().await;
     let pending = fixture.request("/v1/session", Body::empty());
     next_request(&mut host).await;
-    let principal = fixture
-        .nodes
-        .authenticate_lease(&fixture.auth)
-        .await
-        .unwrap();
-    fixture.nodes.unregister(&principal).await.unwrap();
+    fixture.authority.revoke_lease(&fixture.auth.node_id).await;
     let error = tokio::time::timeout(Duration::from_secs(5), pending)
         .await
         .unwrap()
@@ -352,7 +425,7 @@ async fn lease_revocation_fails_pending_delivery_without_replacing_worker_public
 
 #[tokio::test]
 async fn silent_product_socket_expires_while_node_lease_heartbeats_remain_valid() {
-    let fixture = Fixture::new(talos_types::NodeType::Personal).await;
+    let fixture = Fixture::new(NodeType::Personal).await;
     let mut host = fixture.host().await;
     let pending = fixture.request("/v1/waiting", Body::empty());
     next_request(&mut host).await;
@@ -364,21 +437,7 @@ async fn silent_product_socket_expires_while_node_lease_heartbeats_remain_valid(
         assert!(matches!(frame, Message::Text(_)));
     }
     // Do not poll or flush this socket again: its Pong stays unsent.
-    let principal = fixture
-        .nodes
-        .authenticate_lease(&fixture.auth)
-        .await
-        .unwrap();
-    fixture
-        .nodes
-        .heartbeat(
-            &principal,
-            agent_protocol::HeartbeatParams {
-                health: talos_types::NodeHealth::Healthy,
-            },
-        )
-        .await
-        .unwrap();
+    fixture.authority.heartbeat(&fixture.auth).await.unwrap();
     let error = tokio::time::timeout(Duration::from_secs(40), pending)
         .await
         .unwrap()
@@ -386,7 +445,7 @@ async fn silent_product_socket_expires_while_node_lease_heartbeats_remain_valid(
         .unwrap_err();
     assert!(error.is_code(ErrorCode::ServiceUnavailable));
     assert!(fixture
-        .nodes
+        .authority
         .authenticate_lease(&fixture.auth)
         .await
         .is_ok());
@@ -394,7 +453,7 @@ async fn silent_product_socket_expires_while_node_lease_heartbeats_remain_valid(
 
 #[tokio::test]
 async fn generic_file_hint_uses_file_lane_without_forwarding_account_credentials() {
-    let fixture = Fixture::new(talos_types::NodeType::Personal).await;
+    let fixture = Fixture::new(NodeType::Personal).await;
     let mut host = fixture.host().await;
     for (hint, expected) in [
         ("true", talos_app_protocol::relay::RelayLane::File),
@@ -440,4 +499,429 @@ async fn generic_file_hint_uses_file_lane_without_forwarding_account_credentials
         let response = pending.await.unwrap().unwrap();
         assert_eq!(to_bytes(response.into_body(), 1024).await.unwrap(), "done");
     }
+}
+
+#[tokio::test]
+async fn bidirectional_media_stream_delivers_frames_with_backpressure_in_both_directions() {
+    let fixture = Fixture::new(NodeType::Personal).await;
+    let mut host = fixture.host().await;
+
+    let mut owner_with_token = fixture.owner.clone();
+    owner_with_token.access_token = Some("secret-token".into());
+    owner_with_token.auth_disabled = true;
+
+    let relay = fixture.relay.clone();
+    let computer = fixture.auth.node_id.clone();
+    let opener = tokio::spawn(async move {
+        relay
+            .open_media(
+                &owner_with_token,
+                &computer,
+                "media-stream-1".into(),
+                "one-time-ticket".into(),
+                RelayMediaKind::Desktop,
+            )
+            .await
+    });
+
+    let open = next_media_open(&mut host).await;
+    let stream_id = open.stream_id;
+    assert_eq!(open.media_stream_id, "media-stream-1");
+    assert_eq!(open.ticket, "one-time-ticket");
+    assert_eq!(open.kind, RelayMediaKind::Desktop);
+    assert_eq!(open.identity.0.user_id, fixture.owner.user_id);
+    assert!(open.identity.0.access_token.is_none());
+    assert!(!open.identity.0.auth_disabled);
+
+    send(&mut host, HostToRelay::MediaReady { stream_id }).await;
+    let mut media = tokio::time::timeout(Duration::from_secs(5), opener)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+
+    // Viewer -> Host: exceed RELAY_WINDOW_FRAMES to exercise SendWindow backpressure and chunking.
+    let total_viewer_chunks = RELAY_WINDOW_FRAMES + 4;
+    let tx = media.tx.clone();
+    let sender_task = tokio::spawn(async move {
+        for idx in 1..=total_viewer_chunks {
+            tx.send(vec![idx as u8; 1024]).await.unwrap();
+        }
+        // Also send one oversized frame (> RELAY_CHUNK_BYTES) to verify splitting.
+        tx.send(vec![0xAB; RELAY_CHUNK_BYTES + 512]).await.unwrap();
+    });
+
+    let mut host_received = Vec::new();
+    let expected_host_frames = total_viewer_chunks + 2;
+    for expected_seq in 1..=expected_host_frames {
+        match next(&mut host).await {
+            RelayToHost::Data {
+                stream_id: id,
+                sequence,
+                data,
+            } => {
+                assert_eq!(id, stream_id);
+                assert_eq!(sequence, expected_seq);
+                host_received.push(data);
+                send(
+                    &mut host,
+                    HostToRelay::Window {
+                        stream_id,
+                        acknowledged: sequence,
+                    },
+                )
+                .await;
+            }
+            _ => panic!("expected media Data frame"),
+        }
+    }
+    sender_task.await.unwrap();
+    for idx in 1..=total_viewer_chunks {
+        assert_eq!(host_received[(idx - 1) as usize], vec![idx as u8; 1024]);
+    }
+    assert_eq!(
+        host_received[total_viewer_chunks as usize].len(),
+        RELAY_CHUNK_BYTES
+    );
+    assert_eq!(host_received[(total_viewer_chunks + 1) as usize].len(), 512);
+
+    // Host -> Viewer: exceed RELAY_WINDOW_FRAMES, pacing by RelayToHost::Window acks.
+    let total_host_chunks = RELAY_WINDOW_FRAMES + 4;
+    for seq in 1..=RELAY_WINDOW_FRAMES {
+        send(
+            &mut host,
+            HostToRelay::Data {
+                stream_id,
+                sequence: seq,
+                data: vec![seq as u8; 512],
+            },
+        )
+        .await;
+    }
+
+    let mut viewer_received = Vec::new();
+    let mut acked = 0_u64;
+    let mut next_to_send = RELAY_WINDOW_FRAMES + 1;
+    while viewer_received.len() < total_host_chunks as usize {
+        let chunk = tokio::time::timeout(Duration::from_secs(5), media.rx.recv())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        viewer_received.push(chunk);
+        while acked < viewer_received.len() as u64 {
+            match next(&mut host).await {
+                RelayToHost::Window {
+                    stream_id: id,
+                    acknowledged,
+                } => {
+                    assert_eq!(id, stream_id);
+                    assert!(acknowledged > acked);
+                    acked = acknowledged;
+                }
+                _ => panic!("expected media Window ack"),
+            }
+        }
+        if next_to_send <= total_host_chunks {
+            send(
+                &mut host,
+                HostToRelay::Data {
+                    stream_id,
+                    sequence: next_to_send,
+                    data: vec![next_to_send as u8; 512],
+                },
+            )
+            .await;
+            next_to_send += 1;
+        }
+    }
+    for seq in 1..=total_host_chunks {
+        assert_eq!(
+            viewer_received[(seq - 1) as usize].as_ref(),
+            vec![seq as u8; 512].as_slice()
+        );
+    }
+
+    // Half-close viewer outbound -> host sees RelayToHost::End.
+    drop(media.tx);
+    assert!(matches!(
+        next(&mut host).await,
+        RelayToHost::End { stream_id: id } if id == stream_id
+    ));
+
+    // Host sends End -> viewer rx completes cleanly with None.
+    send(&mut host, HostToRelay::End { stream_id }).await;
+    assert!(
+        tokio::time::timeout(Duration::from_secs(5), media.rx.recv())
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn dropping_media_stream_sends_cancel_to_host() {
+    let fixture = Fixture::new(NodeType::Personal).await;
+    let mut host = fixture.host().await;
+
+    let relay = fixture.relay.clone();
+    let owner = fixture.owner.clone();
+    let computer = fixture.auth.node_id.clone();
+    let opener = tokio::spawn(async move {
+        relay
+            .open_media(
+                &owner,
+                &computer,
+                "media-drop".into(),
+                "ticket-drop".into(),
+                RelayMediaKind::Desktop,
+            )
+            .await
+    });
+
+    let open = next_media_open(&mut host).await;
+    send(
+        &mut host,
+        HostToRelay::MediaReady {
+            stream_id: open.stream_id,
+        },
+    )
+    .await;
+    let media = opener.await.unwrap().unwrap();
+    drop(media);
+
+    loop {
+        if let RelayToHost::Cancel { stream_id } = next(&mut host).await {
+            assert_eq!(stream_id, open.stream_id);
+            break;
+        }
+    }
+}
+
+#[tokio::test]
+async fn host_failure_propagates_to_media_rx_and_cancels_stream() {
+    let fixture = Fixture::new(NodeType::Personal).await;
+    let mut host = fixture.host().await;
+
+    let relay = fixture.relay.clone();
+    let owner = fixture.owner.clone();
+    let computer = fixture.auth.node_id.clone();
+    let opener = tokio::spawn(async move {
+        relay
+            .open_media(
+                &owner,
+                &computer,
+                "media-fail".into(),
+                "ticket-fail".into(),
+                RelayMediaKind::Desktop,
+            )
+            .await
+    });
+
+    let open = next_media_open(&mut host).await;
+    send(
+        &mut host,
+        HostToRelay::MediaReady {
+            stream_id: open.stream_id,
+        },
+    )
+    .await;
+    let mut media = opener.await.unwrap().unwrap();
+
+    let expected = TalosError::new(ErrorCode::PermissionDenied, "Invalid media ticket.");
+    send(
+        &mut host,
+        HostToRelay::Failure {
+            stream_id: open.stream_id,
+            error: expected.to_api_error(),
+        },
+    )
+    .await;
+
+    let received = tokio::time::timeout(Duration::from_secs(5), media.rx.recv())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(received.error_code(), ErrorCode::PermissionDenied);
+    tokio::time::timeout(Duration::from_secs(5), media.cancel.cancelled())
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn lease_revocation_tears_down_active_media_stream() {
+    let fixture = Fixture::new(NodeType::Personal).await;
+    let mut host = fixture.host().await;
+
+    let relay = fixture.relay.clone();
+    let owner = fixture.owner.clone();
+    let computer = fixture.auth.node_id.clone();
+    let opener = tokio::spawn(async move {
+        relay
+            .open_media(
+                &owner,
+                &computer,
+                "media-revoke".into(),
+                "ticket-revoke".into(),
+                RelayMediaKind::Desktop,
+            )
+            .await
+    });
+
+    let open = next_media_open(&mut host).await;
+    send(
+        &mut host,
+        HostToRelay::MediaReady {
+            stream_id: open.stream_id,
+        },
+    )
+    .await;
+    let mut media = opener.await.unwrap().unwrap();
+
+    fixture.authority.revoke_lease(&fixture.auth.node_id).await;
+
+    tokio::time::timeout(Duration::from_secs(5), media.cancel.cancelled())
+        .await
+        .unwrap();
+    let err = tokio::time::timeout(Duration::from_secs(5), media.rx.recv())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(err.error_code(), ErrorCode::ServiceUnavailable);
+}
+
+#[tokio::test]
+async fn unauthorized_actor_is_rejected_by_open_media() {
+    let personal = Fixture::new(NodeType::Personal).await;
+    let _host = personal.host().await;
+
+    let non_owner = personal
+        .relay
+        .open_media(
+            &Actor::regular("bob"),
+            &personal.auth.node_id,
+            "media-unauth".into(),
+            "ticket".into(),
+            RelayMediaKind::Desktop,
+        )
+        .await;
+    assert_eq!(
+        non_owner.err().unwrap().error_code(),
+        ErrorCode::ResourceNotFound
+    );
+
+    let admin_non_owner = personal
+        .relay
+        .open_media(
+            &Actor::regular("bob").with_role(talos_auth::UserRole::Admin),
+            &personal.auth.node_id,
+            "media-admin".into(),
+            "ticket".into(),
+            RelayMediaKind::Desktop,
+        )
+        .await;
+    assert!(admin_non_owner.is_err());
+
+    let cloud = Fixture::new(NodeType::Managed).await;
+    let cloud_err = cloud
+        .relay
+        .open_media(
+            &cloud.owner,
+            &cloud.auth.node_id,
+            "media-cloud".into(),
+            "ticket".into(),
+            RelayMediaKind::Desktop,
+        )
+        .await;
+    assert_eq!(
+        cloud_err.err().unwrap().error_code(),
+        ErrorCode::InvalidRequest
+    );
+}
+
+#[tokio::test]
+async fn media_protocol_rejects_data_before_ready_and_mismatched_stream_kinds() {
+    let fixture = Fixture::new(NodeType::Personal).await;
+    let mut host = fixture.host().await;
+
+    // 1. Data before MediaReady fails the media stream.
+    let relay = fixture.relay.clone();
+    let owner = fixture.owner.clone();
+    let computer = fixture.auth.node_id.clone();
+    let opener = tokio::spawn(async move {
+        relay
+            .open_media(
+                &owner,
+                &computer,
+                "media-early-data".into(),
+                "ticket-early".into(),
+                RelayMediaKind::Desktop,
+            )
+            .await
+    });
+    let open = next_media_open(&mut host).await;
+    send(
+        &mut host,
+        HostToRelay::Data {
+            stream_id: open.stream_id,
+            sequence: 1,
+            data: b"too-early".to_vec(),
+        },
+    )
+    .await;
+    let err = tokio::time::timeout(Duration::from_secs(5), opener)
+        .await
+        .unwrap()
+        .unwrap()
+        .err()
+        .unwrap();
+    assert_eq!(err.error_code(), ErrorCode::InvalidRequest);
+
+    // 2. ResponseHead on a Media stream is rejected.
+    let relay = fixture.relay.clone();
+    let owner = fixture.owner.clone();
+    let computer = fixture.auth.node_id.clone();
+    let opener = tokio::spawn(async move {
+        relay
+            .open_media(
+                &owner,
+                &computer,
+                "media-wrong-head".into(),
+                "ticket-head".into(),
+                RelayMediaKind::Desktop,
+            )
+            .await
+    });
+    let open = next_media_open(&mut host).await;
+    send(
+        &mut host,
+        HostToRelay::ResponseHead {
+            head: RelayResponseHead {
+                stream_id: open.stream_id,
+                status: 200,
+                headers: vec![],
+            },
+        },
+    )
+    .await;
+    let err = tokio::time::timeout(Duration::from_secs(5), opener)
+        .await
+        .unwrap()
+        .unwrap()
+        .err()
+        .unwrap();
+    assert_eq!(err.error_code(), ErrorCode::InvalidRequest);
+
+    // 3. MediaReady on an HTTP stream is rejected.
+    let http = fixture.request("/v1/session", Body::empty());
+    let http_id = next_request(&mut host).await;
+    send(&mut host, HostToRelay::MediaReady { stream_id: http_id }).await;
+    let err = tokio::time::timeout(Duration::from_secs(5), http)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(err.error_code(), ErrorCode::InvalidRequest);
 }

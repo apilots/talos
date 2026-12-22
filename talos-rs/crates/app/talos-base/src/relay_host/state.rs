@@ -132,6 +132,17 @@ impl Connection {
             receivers,
         )
     }
+    pub(crate) async fn admit(&self, id: u64) -> TalosResult<(Arc<Stream>, mpsc::Receiver<Chunk>)> {
+        let (pending, receiver) = Stream::new();
+        let mut streams = self.streams.lock().await;
+        if streams.len() >= talos_app_protocol::relay::RELAY_MAX_STREAMS
+            || streams.contains_key(&id)
+        {
+            return Err(super::invalid("Product relay stream admission is invalid."));
+        }
+        streams.insert(id, pending.clone());
+        Ok((pending, receiver))
+    }
     pub(crate) async fn fail_all(&self) {
         self.cancel.cancel();
         for stream in std::mem::take(&mut *self.streams.lock().await).into_values() {

@@ -5,7 +5,7 @@ fn registration_and_data_round_trip_without_losing_credentials_or_binary_content
     let encoded = serde_json::to_vec(&HostToRelay::Hello {
         version: RELAY_VERSION,
         host_id: "host".into(),
-        auth: NodeAuth {
+        auth: ConnectionAuth {
             node_id: "computer-a".into(),
             token: "test-lease".into(),
         },
@@ -110,4 +110,35 @@ fn delegated_identity_excludes_credentials_and_always_restores_remote_provenance
         talos_auth::ProductRequestOrigin::RemoteProduct
     );
     assert!(serde_json::from_str::<RelayRequestIdentity>(r#"{"userId":"owner","username":null,"role":"user","userType":"free","requestOrigin":"LocalProduct"}"#).is_err());
+}
+
+#[test]
+fn media_open_and_ready_round_trip_and_validate_bounds() {
+    let open = RelayMediaOpen {
+        stream_id: 7,
+        identity: RelayRequestIdentity(talos_auth::Actor::regular("owner")),
+        media_stream_id: "desktop-stream-1".into(),
+        ticket: "one-time-ticket".into(),
+        kind: RelayMediaKind::Desktop,
+    };
+    let encoded = serde_json::to_vec(&RelayToHost::MediaOpen { open }).unwrap();
+    let decoded: RelayToHost = serde_json::from_slice(&encoded).unwrap();
+    decoded.validate().unwrap();
+    let RelayToHost::MediaOpen { open } = decoded else {
+        panic!("expected MediaOpen");
+    };
+    assert_eq!(open.stream_id, 7);
+    assert_eq!(open.media_stream_id, "desktop-stream-1");
+    assert_eq!(open.ticket, "one-time-ticket");
+    assert_eq!(open.kind, RelayMediaKind::Desktop);
+
+    let ready = HostToRelay::MediaReady { stream_id: 7 };
+    let ready_decoded: HostToRelay =
+        serde_json::from_slice(&serde_json::to_vec(&ready).unwrap()).unwrap();
+    ready_decoded.validate().unwrap();
+    assert!(HostToRelay::MediaReady { stream_id: 0 }.validate().is_err());
+
+    let mut bad = open;
+    bad.ticket.clear();
+    assert!(bad.validate().is_err());
 }

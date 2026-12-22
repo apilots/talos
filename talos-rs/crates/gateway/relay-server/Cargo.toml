@@ -6,13 +6,12 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
-agent-protocol.workspace = true
 talos-app-protocol = { workspace = true, features = ["relay"] }
-talos-control-plane.workspace = true
 talos-auth.workspace = true
 talos-error.workspace = true
 talos-types.workspace = true
 talos-logging.workspace = true
+async-trait.workspace = true
 axum = { version = "0.7", features = ["ws"] }
 futures-util.workspace = true
 serde_json.workspace = true
@@ -21,10 +20,6 @@ tokio-util.workspace = true
 uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
-talos-store.workspace = true
-talos-storage.workspace = true
-tempfile = "3"
-tower = { version = "0.4", features = ["util"] }
 tokio-tungstenite = "0.29"
 
 [lints]

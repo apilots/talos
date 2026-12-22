@@ -1,43 +1,44 @@
 use super::{
     invalid,
     state::{self, Chunk, Connection, Stream},
+    RelayHostMediaChannel, RelayMediaHandler,
 };
 use axum::{
-    body::Body,
+    body::{Body, Bytes},
     http::{HeaderName, HeaderValue, Request},
     Router,
 };
 use futures_util::{stream, StreamExt};
 use std::sync::Arc;
 use talos_app_protocol::relay::{
-    HostToRelay, RelayHeader, RelayRequestHead, RelayResponseHead, RelayToHost, RELAY_CHUNK_BYTES,
-    RELAY_MAX_STREAMS,
+    HostToRelay, RelayHeader, RelayLane, RelayMediaOpen, RelayRequestHead, RelayRequestIdentity,
+    RelayResponseHead, RelayToHost, RELAY_CHUNK_BYTES, RELAY_WINDOW_FRAMES,
 };
-use talos_error::{TalosError, TalosResult};
+use talos_error::{ErrorCode, TalosError, TalosResult};
+use tokio::sync::mpsc;
 use tower::ServiceExt;
+
+fn authorize_owner(connection: &Connection, identity: &RelayRequestIdentity) -> TalosResult<()> {
+    if identity.0.user_id != connection.owner_user_id {
+        return Err(TalosError::new(
+            ErrorCode::PermissionDenied,
+            "Product relay identity does not own this Host lease.",
+        ));
+    }
+    Ok(())
+}
 
 pub(super) async fn dispatch(
     connection: &Arc<Connection>,
     router: &Router,
+    media: Option<&RelayMediaHandler>,
     frame: RelayToHost,
 ) -> TalosResult<()> {
     if let RelayToHost::Request { head } = frame {
         head.validate()?;
-        if head.identity.0.user_id != connection.owner_user_id {
-            return Err(TalosError::new(
-                talos_error::ErrorCode::PermissionDenied,
-                "Product relay identity does not own this Host lease.",
-            ));
-        }
+        authorize_owner(connection, &head.identity)?;
         let id = head.stream_id;
-        let (pending, receiver) = Stream::new();
-        {
-            let mut streams = connection.streams.lock().await;
-            if streams.len() >= RELAY_MAX_STREAMS || streams.contains_key(&id) {
-                return Err(invalid("Product relay stream admission is invalid."));
-            }
-            streams.insert(id, pending.clone());
-        }
+        let (pending, receiver) = connection.admit(id).await?;
         let connection = connection.clone();
         let router = router.clone();
         tokio::spawn(async move {
@@ -57,8 +58,44 @@ pub(super) async fn dispatch(
         });
         return Ok(());
     }
+    if let RelayToHost::MediaOpen { open } = frame {
+        open.validate()?;
+        authorize_owner(connection, &open.identity)?;
+        let id = open.stream_id;
+        let Some(handler) = media else {
+            connection.outgoing.control(HostToRelay::Failure {
+                stream_id: id,
+                error: TalosError::new(
+                    ErrorCode::ServiceUnavailable,
+                    "Desktop media relay is unavailable.",
+                )
+                .to_api_error(),
+            })?;
+            return Ok(());
+        };
+        let (pending, receiver) = connection.admit(id).await?;
+        let connection = connection.clone();
+        let handler = handler.clone();
+        tokio::spawn(async move {
+            let outcome = serve_media(connection.clone(), pending.clone(), handler, open, receiver);
+            let result = tokio::select! {
+                _ = connection.cancel.cancelled() => Ok(()),
+                _ = pending.cancel.cancelled() => Ok(()),
+                result = outcome => result,
+            };
+            if let Err(error) = result {
+                let _ = connection.outgoing.control(HostToRelay::Failure {
+                    stream_id: id,
+                    error: error.to_api_error(),
+                });
+            }
+            pending.cancel.cancel();
+            connection.streams.lock().await.remove(&id);
+        });
+        return Ok(());
+    }
     let id = match &frame {
-        RelayToHost::Ready { .. } | RelayToHost::Request { .. } => {
+        RelayToHost::Ready { .. } | RelayToHost::Request { .. } | RelayToHost::MediaOpen { .. } => {
             return Err(invalid("Product relay readiness cannot be repeated."))
         }
         RelayToHost::Data { stream_id, .. }
@@ -257,6 +294,121 @@ async fn serve(
         .outgoing
         .send(lane, HostToRelay::End { stream_id: id })
         .await
+}
+
+async fn serve_media(
+    connection: Arc<Connection>,
+    pending: Arc<Stream>,
+    handler: RelayMediaHandler,
+    open: RelayMediaOpen,
+    receiver: mpsc::Receiver<Chunk>,
+) -> TalosResult<()> {
+    let id = open.stream_id;
+    let bound = RELAY_WINDOW_FRAMES as usize + 1;
+    let (inbound_tx, inbound_rx) = mpsc::channel(bound);
+    let (outbound_tx, outbound_rx) = mpsc::channel(bound);
+    let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+    let channel =
+        RelayHostMediaChannel::new(outbound_tx, inbound_rx, pending.cancel.clone(), ready_tx);
+    let ready_connection = connection.clone();
+    let ready_task = async move {
+        if ready_rx.await.is_ok() {
+            ready_connection
+                .outgoing
+                .send(
+                    RelayLane::Control,
+                    HostToRelay::MediaReady { stream_id: id },
+                )
+                .await?;
+        }
+        Ok::<(), TalosError>(())
+    };
+    let outbound_connection = connection.clone();
+    let outbound_pending = pending.clone();
+    let work = async move {
+        tokio::try_join!(
+            ready_task,
+            handler(open, channel),
+            forward_media_outbound(outbound_connection, outbound_pending, id, outbound_rx),
+        )
+        .map(|((), (), ())| ())
+    };
+    tokio::pin!(work);
+    let inbound = forward_media_inbound(connection, pending, id, receiver, inbound_tx);
+    tokio::pin!(inbound);
+    let mut inbound_done = false;
+    loop {
+        tokio::select! {
+            result = &mut work => return result,
+            result = &mut inbound, if !inbound_done => {
+                inbound_done = true;
+                result?;
+            }
+        }
+    }
+}
+
+async fn forward_media_inbound(
+    connection: Arc<Connection>,
+    pending: Arc<Stream>,
+    id: u64,
+    mut receiver: mpsc::Receiver<Chunk>,
+    inbound_tx: mpsc::Sender<TalosResult<Bytes>>,
+) -> TalosResult<()> {
+    while let Some(chunk) = receiver.recv().await {
+        match chunk {
+            Chunk::Data { sequence, bytes } => {
+                let Ok(permit) = inbound_tx.reserve().await else {
+                    break;
+                };
+                let acknowledged = pending.incoming.lock().await.window.consume(sequence)?;
+                connection.outgoing.control(HostToRelay::Window {
+                    stream_id: id,
+                    acknowledged,
+                })?;
+                permit.send(Ok(bytes));
+            }
+            Chunk::Failure(error) => {
+                let _ = inbound_tx.try_send(Err(error));
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn forward_media_outbound(
+    connection: Arc<Connection>,
+    pending: Arc<Stream>,
+    id: u64,
+    mut outbound_rx: mpsc::Receiver<Vec<u8>>,
+) -> TalosResult<()> {
+    while let Some(chunk) = tokio::select! {
+        _ = connection.cancel.cancelled() => return Err(state::unavailable()),
+        _ = pending.cancel.cancelled() => return Err(state::unavailable()),
+        chunk = outbound_rx.recv() => chunk,
+    } {
+        let mut chunk = Bytes::from(chunk);
+        while !chunk.is_empty() {
+            let sequence = pending.reserve(&connection.cancel).await?;
+            let data = chunk.split_to(chunk.len().min(RELAY_CHUNK_BYTES)).to_vec();
+            tokio::select! {
+                _ = pending.cancel.cancelled() => return Err(state::unavailable()),
+                result = connection.outgoing.send(
+                    RelayLane::Media,
+                    HostToRelay::Data {
+                        stream_id: id,
+                        sequence,
+                        data,
+                    },
+                ) => result?,
+            }
+        }
+    }
+    tokio::select! {
+        _ = pending.cancel.cancelled() => Err(state::unavailable()),
+        result = connection.outgoing.send(RelayLane::Media, HostToRelay::End { stream_id: id }) => result,
+    }
 }
 fn hop_header(name: &str) -> bool {
     matches!(

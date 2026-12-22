@@ -1,17 +1,19 @@
-//! Talos Relay Server provides shared HTTP transport across features.
+//! Talos Relay Server provides shared HTTP and Media transport across features.
 //! It owns live connections and bounded delivery with transient state only.
+mod authority;
 mod forward;
+mod media;
 mod socket;
 mod state;
+
+pub use authority::{RelayAuthority, RelayLeasePrincipal};
+pub use media::RelayMediaStream;
 
 use axum::{extract::ws::WebSocketUpgrade, routing::get, Router};
 use std::{
     collections::HashMap,
     sync::{atomic::AtomicU64, Arc},
 };
-use talos_auth::Actor;
-use talos_control_plane::AgentNodeService;
-use talos_error::{ErrorCode, TalosError, TalosResult};
 use tokio::sync::RwLock;
 use tokio_util::sync::CancellationToken;
 
@@ -20,15 +22,15 @@ pub struct RelayServer {
     inner: Arc<Inner>,
 }
 struct Inner {
-    nodes: AgentNodeService,
+    authority: Arc<dyn RelayAuthority>,
     connections: RwLock<HashMap<String, Arc<state::Connection>>>,
     next_stream: AtomicU64,
 }
 impl RelayServer {
-    pub fn new(nodes: AgentNodeService) -> Self {
+    pub fn new(authority: Arc<dyn RelayAuthority>) -> Self {
         Self {
             inner: Arc::new(Inner {
-                nodes,
+                authority,
                 connections: Default::default(),
                 next_stream: AtomicU64::new(1),
             }),
@@ -55,17 +57,6 @@ impl RelayServer {
                 }
             }),
         )
-    }
-    async fn require_personal(&self, actor: &Actor, computer: &str) -> TalosResult<()> {
-        if self.inner.nodes.node_type(actor, computer).await?
-            != Some(talos_types::NodeType::Personal)
-        {
-            return Err(TalosError::new(
-                ErrorCode::InvalidRequest,
-                "Cloud products use their Server product API directly.",
-            ));
-        }
-        Ok(())
     }
 }
 

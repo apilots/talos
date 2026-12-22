@@ -1,8 +1,8 @@
-//! Bounded HTTP transport envelopes for personal-product relay connections.
-//! These messages carry existing product HTTP requests, never a second business API.
-use agent_protocol::NodeAuth;
+//! Bounded HTTP and media transport envelopes for relay connections.
+//! These messages carry existing product HTTP requests and isolated desktop media streams.
 use serde::{Deserialize, Serialize};
 use talos_error::{ApiError, ErrorCode, TalosError, TalosResult};
+use talos_types::ConnectionAuth;
 
 pub const RELAY_VERSION: u16 = 1;
 pub const RELAY_FILE_TRANSFER_HEADER: &str = "x-talos-file-transfer";
@@ -89,6 +89,24 @@ pub struct RelayRequestHead {
     pub lane: RelayLane,
     pub callback_origin: Option<String>,
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RelayMediaKind {
+    Desktop,
+}
+
+/// Opens a bidirectional media stream over the relay's isolated `RelayLane::Media`.
+/// Intentionally omits `Debug` because `ticket` is a single-use secret capability.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RelayMediaOpen {
+    pub stream_id: u64,
+    pub identity: RelayRequestIdentity,
+    pub media_stream_id: String,
+    pub ticket: String,
+    pub kind: RelayMediaKind,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RelayResponseHead {
@@ -110,6 +128,9 @@ pub enum RelayToHost {
     },
     Request {
         head: RelayRequestHead,
+    },
+    MediaOpen {
+        open: RelayMediaOpen,
     },
     Data {
         stream_id: u64,
@@ -143,11 +164,13 @@ pub enum HostToRelay {
     Hello {
         version: u16,
         host_id: String,
-        #[serde(with = "NodeAuthWire")]
-        auth: NodeAuth,
+        auth: ConnectionAuth,
     },
     ResponseHead {
         head: RelayResponseHead,
+    },
+    MediaReady {
+        stream_id: u64,
     },
     Data {
         stream_id: u64,
@@ -170,28 +193,25 @@ pub enum HostToRelay {
         error: ApiError,
     },
 }
-#[derive(Serialize, Deserialize)]
-#[serde(remote = "NodeAuth", rename_all = "camelCase", deny_unknown_fields)]
-struct NodeAuthWire {
-    node_id: String,
-    token: String,
+fn validate_identity(identity: &RelayRequestIdentity) -> TalosResult<()> {
+    if identity.0.user_id.is_empty()
+        || identity.0.user_id.len() > 256
+        || identity
+            .0
+            .username
+            .as_ref()
+            .is_some_and(|value| value.len() > 512)
+        || identity.0.access_token.is_some()
+        || identity.0.auth_disabled
+    {
+        return Err(invalid("Product relay identity is invalid."));
+    }
+    Ok(())
 }
 
 impl RelayRequestHead {
     pub fn validate(&self) -> TalosResult<()> {
-        if self.identity.0.user_id.is_empty()
-            || self.identity.0.user_id.len() > 256
-            || self
-                .identity
-                .0
-                .username
-                .as_ref()
-                .is_some_and(|value| value.len() > 512)
-            || self.identity.0.access_token.is_some()
-            || self.identity.0.auth_disabled
-        {
-            return Err(invalid("Product relay identity is invalid."));
-        }
+        validate_identity(&self.identity)?;
         if self
             .callback_origin
             .as_ref()
@@ -214,6 +234,21 @@ impl RelayRequestHead {
             return Err(invalid("Invalid product relay request head."));
         }
         validate_headers(&self.headers)
+    }
+}
+
+impl RelayMediaOpen {
+    pub fn validate(&self) -> TalosResult<()> {
+        validate_identity(&self.identity)?;
+        if self.stream_id == 0
+            || self.media_stream_id.is_empty()
+            || self.media_stream_id.len() > 128
+            || self.ticket.is_empty()
+            || self.ticket.len() > 512
+        {
+            return Err(invalid("Invalid product relay media stream open."));
+        }
+        Ok(())
     }
 }
 impl RelayResponseHead {
@@ -244,6 +279,7 @@ impl RelayToHost {
                 }
             }
             Self::Request { head } => head.validate(),
+            Self::MediaOpen { open } => open.validate(),
             Self::Data {
                 stream_id,
                 sequence,
@@ -278,6 +314,7 @@ impl HostToRelay {
                 }
             }
             Self::ResponseHead { head } => head.validate(),
+            Self::MediaReady { stream_id } => validate_stream(*stream_id),
             Self::Data {
                 stream_id,
                 sequence,

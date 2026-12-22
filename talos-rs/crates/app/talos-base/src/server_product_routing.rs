@@ -10,6 +10,49 @@ use talos_service::McpPersonalCallback;
 use talos_service::TalosService;
 use talos_types::NodeType;
 
+#[cfg(feature = "relay")]
+pub(crate) struct ControlPlaneRelayAuthority(pub(crate) AgentNodeService);
+
+#[cfg(feature = "relay")]
+#[async_trait::async_trait]
+impl talos_relay_server::RelayAuthority for ControlPlaneRelayAuthority {
+    async fn authenticate_lease(
+        &self,
+        auth: &talos_types::ConnectionAuth,
+    ) -> TalosResult<talos_relay_server::RelayLeasePrincipal> {
+        let node_auth = agent_protocol::NodeAuth {
+            node_id: auth.node_id.clone(),
+            token: auth.token.clone(),
+        };
+        self.0.authenticate_lease(&node_auth).await?;
+        let owner_user_id = self.0.authorize_lease_owner(&node_auth).await?;
+        let cancellation = self.0.lease_cancellation(&node_auth).await?;
+        Ok(talos_relay_server::RelayLeasePrincipal {
+            node_id: auth.node_id.clone(),
+            owner_user_id,
+            cancellation,
+        })
+    }
+
+    async fn lock_lifecycle(&self, node_id: &str) -> Box<dyn Send + Sync> {
+        Box::new(self.0.lock_lifecycle(node_id).await)
+    }
+
+    async fn authorize_target(
+        &self,
+        actor: &talos_auth::Actor,
+        computer_id: &str,
+    ) -> TalosResult<()> {
+        if self.0.node_type(actor, computer_id).await? != Some(NodeType::Personal) {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Cloud products use their Server product API directly.",
+            ));
+        }
+        Ok(())
+    }
+}
+
 pub(crate) struct ServerProductRouter {
     nodes: AgentNodeService,
     #[cfg(feature = "relay")]
@@ -43,7 +86,9 @@ impl ServerProductRouter {
         shutdown: tokio_util::sync::CancellationToken,
     ) -> talos_gateway_http::HttpServer {
         #[cfg(feature = "relay")]
-        let relay = talos_relay_server::RelayServer::new(nodes.clone());
+        let relay = talos_relay_server::RelayServer::new(Arc::new(ControlPlaneRelayAuthority(
+            nodes.clone(),
+        )));
         #[cfg(feature = "relay")]
         let server = server.with_routes(relay.routes(shutdown));
         #[cfg(not(feature = "relay"))]

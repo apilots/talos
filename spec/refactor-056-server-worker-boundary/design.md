@@ -1,247 +1,312 @@
-# Server layers and Worker data ownership
+# Single-node Talos Server and Talos Connections
 
 Status: draft
 
-[Issue #335](https://github.com/apilots/talos/issues/335) · [Registry](../REGISTRY.md) · [Baseline 5d946b617](https://github.com/apilots/talos/commit/5d946b617)
+[Issue #335](https://github.com/apilots/talos/issues/335) · [Registry](../REGISTRY.md) · [Working base 0f4f56e34](https://github.com/apilots/talos/commit/0f4f56e34)
 
 ## Decision and scope
 
-Server authenticates the caller, checks resource ownership and finds the selected Computer. The owning Worker supplies **all Project, Agent and Session details** and commits every execution decision. Server keeps narrow indexes for authorization, routing and uniqueness, plus its own lifecycle records. This replaces the optional Server detail and history projections discussed in #335. Keep the business requirement in the issue and technical decisions here.
+Retire `talos-worker` and Managed Talo ([Spec 054](../feat-054-managed-talo/design.md)). Replace the distributed Server–Worker split with two clean, independent roles:
 
-Turn execution already runs on Worker. Today the Server can still reject commands from a stale active Turn, compensate a Worker configuration change after a failed catalog write and initiate recovery when event delivery fails. Deliver the complete split in one PR against main under #335, with ordered commits and no sub-issues. Reuse the business code and tests following [Worker ownership](../refactor-053-worker-ownership/design.md) and preserve [selected Computer semantics](../refactor-054-selected-computer/design.md).
+1. **Full single-node Talos runtime (`talos-server`, `app-server`, `talos` TUI/CLI).** Every Computer runs one complete product runtime in process against its own local database, files, workspaces, and stateless Agent/Harness execution engine. There is no separate `talos-worker` binary, no internal Worker gRPC transport, no Managed Talo container lifecycle, and no two-phase Server–Worker business state split.
+2. **`talos-connections` (independent package and binary in this repository).** Migrate the cloud-plane pieces of Server (account/Cloud Web entry, Computer directory/management, Preview & OAuth edge routing, and remote desktop media relay) into a dedicated `talos-connections` package that depends independently on [Talos Relay Server](../../talos-rs/crates/gateway/relay-server/README.md) (`talos-relay-server`) via dependency inversion (`RelayAuthority`). `talos-server` and `app-server` no longer assemble Relay Server or Computer control-plane authority; they only keep the lightweight outbound connection & Relay client. `talos-connections` stores **zero business data**.
 
-A new Agent capability belongs in Worker by default. Server changes only when the capability requires a public adapter or a control-plane decision. A server-only deployment must handle every supported request through the same Gateway without a local Agent Harness or direct access to a Worker database.
+All existing product capabilities — including **remote desktop viewing/control**, **All Computers directory views**, **FS and S3 file storage**, **multi-process shared `TALOS_HOME` (Desktop + TUI/CLI)**, and **business layering** — remain intact except Managed Talo retirement. Standalone self-hosted `talos-server` retains direct HTTP/SSE and Web UI serving without requiring `talos-connections`, and can also connect outbound to `talos-connections` to be managed alongside other Computers under the same account. Preserve [selected Computer semantics](../refactor-054-selected-computer/design.md) and the [SDK capability contract](../../docs/architecture/CLIENT_ARCHITECTURE.md).
 
-## Implementation constraints
+This design supersedes the earlier Server–Worker split draft of Spec 056, [Spec 053](../refactor-053-worker-ownership/design.md), [Spec 054](../feat-054-managed-talo/design.md), and the Worker-split persistence assumptions in [Spec 046](../refactor-046-worker-session-execution/design.md). Build directly on the current working tree (`0f4f56e34`), which already consolidated single-node execution, timeline, file, profile, and relay primitives, replacing live protocols before deleting retired crates so every phase compiles and passes tests.
 
-**Most changes must be direct moves and deletions. The complete PR must substantially reduce handwritten production code across Server and Worker combined.**
+### Explicitly out of scope (follow-up work)
 
-- Move existing functions, domain types, storage operations, tests and fixtures directly to their owner wherever possible. Extract only the relevant operations from mixed modules. Keep moves recognizable by separating mechanical relocation from behavior changes. Adapt imports, dependencies and callers in place. Do not rewrite working logic at the destination.
-- Keep one implementation per operation. Where both sides already implement it, retain the authoritative path and delete the duplicate. Remove redundant checks, writers, callbacks, conversions, registrations and dead callers in the same PR. Preserve authorization, isolation, freshness, idempotency and recovery guarantees.
-- Introduce no new abstraction layer. The four layers below group existing responsibilities. Do not add forwarding traits, facade chains, mirrored DTOs, parallel APIs or generic infrastructure for future features. Embedded and remote callers share the same business methods.
-- Limit additions to concrete gaps in the current contract, necessary integration or migration code and missing regression coverage. Reuse existing interfaces first. Keep upgrade-only compatibility code bounded by an explicit removal condition. Never maintain two live implementations.
-- Move behavioral tests with their code and retain their assertions. Consolidate duplicate cases and remove tests tied solely to deleted plumbing. Extend existing suites for uncovered behavior instead of recreating them for each deployment mode.
+- **QR-code / device pairing (T3 / Orac style).** This Spec completes the split using same-account authentication and outbound WSS Relay. Keep `RelayAuthority` decoupled from Relay transport so QR/ephemeral device pairing can plug in later without changing `talos-server` or `talos-relay-server`.
+- **Cross-Computer Agent Work and Swarm delegation (#295, #279).** Same-Computer delegation runs in process inside `talos-server`. Cross-Computer collaboration will build later as peer-to-peer calls over `talos-connections` Relay (see [Cross-Computer collaboration](#cross-computer-collaboration-forward-design)).
+- **Future cloud-hosted compute.** If hosted cloud instances are ever reintroduced, each instance runs a standard `talos-server` connecting outbound to `talos-connections`, with sleep/wake handled at the container/edge ingress layer rather than inside business tables or execution protocols.
+- **Channel removal.** Retaining existing `bindings`, `source_type`, and `source_provider` cleanup as a separate PR.
 
-## Four logical layers
+## Product forms and entry paths
+
+Only four runtime entry points exist across the workspace (no `talos-worker`):
+
+| Form | Binary / App | Responsibilities |
+| --- | --- | --- |
+| Cloud connection plane | `talos-connections` | Serve Cloud Web UI entry, authenticate accounts, manage Computer directory (registration, leases, revocation, health, `system_info`), relay authenticated HTTP/SSE, Preview, MCP OAuth callbacks, and Remote Desktop Media streams over outbound WSS via `talos-relay-server`. Zero business tables. |
+| Full node server | `talos-server` | Serve direct HTTP/SSE APIs, Web UI, and direct local/container Remote Desktop WS for self-hosted, LAN, VPS, or Docker deployments; own all local Agent, Project, Session, File, Memory, Automation, Profile, and Config state; optionally register and connect outbound to `talos-connections`. |
+| Desktop local host | `app-server` | Bundled JSON-RPC stdio host for Desktop with native host bridge and full local product runtime; registers and connects outbound to `talos-connections` when signed in so Web/other devices can reach the Desktop Computer. |
+| Terminal & CLI | `talos` (`apps/tui`) | Run `EmbeddedServerClient` over the in-process product runtime in `LocalOnly` mode. No HTTP loopback, child `app-server`, Desktop lease takeover, or Computer publication. `talos status` reads local bindings without claiming exclusive execution locks. |
+
+### Request paths
+
+- **Cloud Web / remote SDK → Computer:** `TalosClient` → HTTP/SSE or Remote Desktop WS → `talos-connections` (authenticate caller, check `caller.user_id == node.owner_user_id`, strip client credentials, inject verified delegated identity) → outbound WSS (`talos-relay-server` HTTP stream or Media stream) → destination `talos-server` / `app-server` Gateway (verify delegated identity matches current lease owner) → local Services & Execution Engine.
+- **Self-hosted direct Web / SDK → `talos-server`:** `TalosClient` → HTTP/SSE or Remote Desktop WS → `talos-server` Gateway → local Services & Execution Engine directly.
+- **Desktop local:** `AppServerClient` → typed IPC → JSON-RPC stdio → `app-server` Gateway → local Services & Execution Engine.
+- **TUI / CLI:** `EmbeddedServerClient` → typed in-process Gateway → local Services & Execution Engine.
+
+## Connections protocol, Relay decoupling, and Remote Desktop Media
+
+### 1. Dependency inversion for `talos-relay-server`
+
+`talos-relay-server` must have **zero dependency** on `talos-control-plane`, `talos-coordinator`, `talos-store`, `talos-worker-runtime`, or `agent-pb`.
+
+```text
+talos-connections
+├── Auth
+├── ComputerDirectory
+├── LeaseService
+├── OAuthCallbackRouter
+└── talos-relay-server
+    └── RelayAuthority (trait)
+```
+
+`talos-relay-server` defines a narrow `RelayAuthority` trait covering:
+- authenticating an inbound Computer WSS handshake lease (`authenticate_lease`) and obtaining the bound `(node_id, owner_user_id, lease_expiry)`;
+- verifying caller authorization for a target Computer (`authorize_relay_target(&actor, node_id)`) and preview route validity;
+- observing lease renewal and revocation signals so revoked or expired leases immediately tear down both HTTP and Media streams.
+
+`talos-connections` implements `RelayAuthority` on top of its own `ComputerDirectory` and `LeaseService`.
+
+### 2. Independent Computer registration and lease protocol (replacing Worker protobuf)
+
+Replace the retired `/talos/worker/{register,renew_lease,heartbeat,unregister}` protobuf endpoints (`agent-pb` / `agent-client`) with clean JSON-over-HTTPS lifecycle endpoints served by `talos-connections` (using shared types in `talos-types`):
+
+- `POST /v1/connections/register` — authenticates Computer credential (`node_id`, `token`), accepts optional `system_info` snapshot, issues active lease `(lease_token, validity, expires_at)` and owner binding.
+- `POST /v1/connections/renew-lease` — authenticates active lease, extends deadline without dropping live Relay sockets.
+- `POST /v1/connections/heartbeat` — authenticates active lease, updates health and `last_heartbeat_at` only (never overwrites `system_info` collection time).
+- `POST /v1/connections/unregister` — authenticates active lease, marks offline and closes active Relay sockets without deleting the Computer record.
+- Owner-authenticated directory endpoints (`POST/GET/PATCH/DELETE /v1/computers/*`, credential rotation) remain on `talos-connections`, strictly enforcing `caller.user_id == node.owner_user_id`.
+
+Only after `talos-server` and `app-server` switch to this protocol and `RelayAuthority` is live may `agent-pb`, `agent-client`, and legacy `control-plane` be removed.
+
+### 3. Remote Desktop Media Stream over Relay
+
+Existing HTTP forwarding on `talos-relay-server` intentionally rejects generic HTTP WebSocket upgrades. To preserve full Remote Desktop viewing and control (including self-hosted Docker Computers reached through `talos-connections`) without `AgentDesktopMedia` gRPC:
+
+- Add a dedicated **bidirectional Media Stream** frame family on `talos-relay-server`, multiplexed over the Computer's existing outbound WSS connection (`/talos/product/connect`) on an isolated lane with bounded backpressure so media traffic never starves interactive control/HTTP streams.
+- **Admission & lifecycle flow (including ticket-to-Computer routing):**
+  1. Caller invokes the existing authenticated desktop stream open request targeting the selected Computer (`x-talos-computer`).
+  2. The destination `talos-server` validates access, enforces per-Computer admission limits (max 2 viewers per Computer, max 2 streams per viewer, exclusive `BrowserInputMode::Control` lock, global/per-owner capacity caps), creates a short-lived (30s TTL) single-use `ticket` + `stream_id`, and returns the descriptor.
+  3. Because the browser WebSocket first message carries `{ ticket, accessToken }` without `computer_id`, `talos-connections` records a transient, single-use, 30s-TTL in-memory route `sha256(ticket) → (computer_id, owner_user_id, stream_id, expires_at)` when forwarding the desktop open response (never persisted to SQLite, cleared on restart or Computer revocation).
+  4. Browser viewer opens the WebSocket endpoint (`/v1/desktop/stream`) on `talos-connections` (or directly on standalone `talos-server`) and sends `{ ticket, accessToken }` as its first frame.
+  5. `talos-connections` authenticates `accessToken`, atomically consumes the `sha256(ticket)` route (requiring `caller.user_id == owner_user_id` and matching `stream_id`), and calls `RelayServer::open_media(...)` to open a Media Stream to `computer_id` over WSS.
+  6. The destination `talos-server` performs final ticket validation and consumes authorization before calling `channel.accept()` (`HostToRelay::MediaReady`), then pipes binary media/input frames bidirectionally with bounded channels.
+  7. Closing the viewer socket, revoking/expiring the Computer lease, or closing the stream immediately cancels the Media Stream and releases the control lock on the destination `talos-server`.
+
+### 4. MCP OAuth callback routing
+
+Migrate transient state-hash OAuth callback routing (`McpPersonalCallback`) into `talos-connections` (in-memory only, never persisted to SQLite):
+- State entries bind `(state_hash → computer_id, owner_user_id, expires_at)` with bounded capacity and short TTL.
+- Expired entries, `talos-connections` restarts, or Computer revocation immediately invalidate pending callbacks (returning `400 Bad Request` / `404` without leaking state).
+- Valid callbacks forward strictly to the owning Computer over Relay so OAuth tokens are exchanged and stored exclusively on the user's Computer.
+
+## Business layering and Service–Harness commit boundary
+
+### Inside `talos-server`, `app-server`, and `talos`
+
+Return to a clean, single-node layering where **Service owns business workflows and persistence**, **one unified Store owns SQLite + JSONL**, and **Agent / Harness is strictly stateless**:
 
 | Layer | Owns | Boundary |
 | --- | --- | --- |
-| Gateway | HTTP/SSE, JSON-RPC over stdio, typed in-process calls, authentication adapters, input validation, error and stream encoding | Establish the caller and requested Computer. Keep transport-specific code here. |
-| Service | Account, Computer and Catalog | Authorize the operation and scope. Handle Server-owned operations directly. Delegate resource operations using the authorized target. |
-| Routing | Canonical Computer resolution, current connection lookup and dispatch | Check the authorized binding against the selected Computer and live lease. Resolve the destination once. Never search another Computer or fall back to embedded. |
-| Infrastructure | Server stores, authenticated Worker transports, embedded library bindings, managed runtimes and Relay integration | Provide persistence and connectivity. Keep live connections in memory. |
+| Gateway | HTTP/SSE, JSON-RPC stdio, typed in-process Gateway, Relay host ingress (HTTP + Media), local auth/delegated-identity verification, input validation, error and stream encoding | Transport adapters only. All transports invoke the same typed application services. |
+| Service & Turn Orchestration | Projects, Agents, Sessions, Turns (`TurnOrchestrator`: admission, idempotency, recording, checkpoints, settlement, recovery, Clear, Fork), Timeline/History, Files, Previews, Workspaces, Memory/Dream, Automation (Goals/Loops/native jobs), Profile, Plugins/MCP/Skills, Config | Sole owner of business logic and durable transactions. No remote Worker dispatch, no Server↔Worker double-wrapping, no unhydrated ghost records. |
+| Single Store | Unified local SQLite (`TALOS_HOME/data/talos.db`), Turn JSONL (`TALOS_HOME/data/history/`), local/S3 file objects (`talos-files`), `talos.yaml` | Exactly **one** single-node persistence crate promoted from PR #343's `agent/store` and merged with remaining local fields. Zero `data/worker/` directory or `worker*` files. |
+| Stateless Agent / Harness | Agent Harness, Agent Kernel, ACP & model Providers, Tool Runtime, Sandbox, Browser | **Zero persistence dependencies** (no `store`, no `sqlx`, no SQLite). Manages in-memory Provider session lifecycle, cancellation handles, streaming execution, and Tool/MCP/Browser callbacks. |
 
-These are responsibility boundaries. Account operations can use Store directly. Streaming responses can flow back to Gateway without buffering in Service. The host assembles dependencies. Keep a shared dispatch path for Worker operations and avoid a new Server service, DTO family or protocol for each Worker capability.
+### Exact Turn execution & persistence boundary (preserving idempotency & crash recovery)
 
-### Hosts and clients
-
-Keep the [SDK capability contract](../../docs/architecture/CLIENT_ARCHITECTURE.md). Clients select transports. Entrypoints assemble adapters and runtime dependencies without adding a business layer above Gateway.
-
-| Client | Entry path | Host responsibilities |
-| --- | --- | --- |
-| Web and Desktop cloud requests | TalosClient → HTTP/SSE → `talos-server` | Serve HTTP and Web UI, authenticate, authorize and route. Support deployment without an embedded Worker. |
-| Desktop local | AppServerClient → typed IPC → JSON-RPC stdio → `app-server` | Keep the bundled process, native host bridge, registration and local Worker. Keep credentials outside the renderer. Protocol tests and Rust clients can reuse this adapter. |
-| TUI and command mode | EmbeddedServerClient → typed Gateway in process | Compose the local runtime and Worker. No HTTP loopback, child App Server, Desktop lease takeover or Computer publication. |
-| Standalone Worker | `talos-worker` → authenticated Worker APIs | Host the same Agent, Manager and Metrics implementations as embedded execution. No client Gateway dependency for local Agent decisions. |
-
-For a remote personal Computer, the authenticated entry resolves and authorizes the target before forwarding the request through **Talos Relay Server** to the destination host's Gateway. The destination checks the delegated identity and resource scope before calling its Worker. Preserve streaming, preview restrictions, cancellation, backpressure and lease revocation. Managed Workers use authenticated Worker transport directly.
-
-[Talos Relay Server](../../talos-rs/crates/gateway/relay-server/README.md) is the existing independent `talos-relay-server` crate, optionally [assembled by Talos Server](../../talos-rs/crates/app/talos-base/src/server_product_routing.rs). It provides shared transport across features. The current remote Computer path is one use of that transport. Keep its existing wire paths and transient delivery semantics. It owns no resource database, execution queue or separate identity registry.
-
-### One Worker contract
-
-Embedded and remote describe transport, never a kind of Project, Agent or Session. Use the same typed Worker operations, validation, persistence, concurrency rules and business errors in both deployments. In-process calls omit the network hop. Host startup, authenticated connection setup and transport failure handling may differ.
-
-The Server authenticates, authorizes, routes and maintains bindings. Each module owns its business tables. Use the owner's API even when both roles share `data/talos.db`. Runtime code must not probe another module's schema or read or mutate its rows. Upgrade alone imports the legacy Worker file catalog, verifies the transfer and removes obsolete artifacts. Keep file contents and Session JSONL in place.
-
-- Reconcile pending Project bindings against the owning Worker after an interrupted create. Recover committed imports without duplication. Keep uncertain bindings while offline and fence late imports before releasing a missing binding.
-- Check Session mappings on the Server. Serialize file attachment and Project retirement on the Worker so either the attachment blocks retirement or retirement rejects the attachment. Restore access on a definitive refusal. Treat timeouts, disconnection and interrupted calls as unknown outcomes. Keep the Server binding visible and show the failure in the client. A refresh must preserve a user-initiated retry even if Worker details are already gone. Reads never retry a deletion. Remove a binding only when the authorized owning Worker acknowledges deletion or confirms that the resource is already absent. An unreachable Worker does not confirm absence. Concurrent deletes must not let a stale refusal undo a successful deletion. Permanently revoked Computers retain their separate binding-only cleanup path.
-- Removing an Agent shuts down its provider and leaves historical Sessions intact. The owning Worker can enumerate the saved child tree and retire those Sessions without recreating the Agent. Check the saved binding, account, idle cursor, pending settlements and workspace lock. Keep the normal provider cleanup path for deployed Agents. Retain Server mappings until the entire tree is acknowledged, including retries after a lost reply.
-- Exercise both transports with the same ownership, conflict and recovery expectations, including lost replies and restart.
-
-### Computer ownership and settings
-
-An authenticated owner can use and configure their Computer without a Server Admin role. Apply the same account and Computer checks to settings, Agent and provider management, projects, workspaces, files, sessions and Computer-local automation. A Personal Computer reached from another client still requires its authenticated Relay route. Keep administrative checks for Server-wide deployment and runtime settings, management-host provisioning and Server-owned embedded resources. An account's directory privileges do not grant execution rights on another user's Computer.
-
-The selected Worker owns `sessionMessageSendPolicy`. This supersedes the product-level policy in [Spec 046](../refactor-046-worker-session-execution/design.md). Route `config/get` and `config/update` like model settings, including for an embedded Worker. Use its existing `agent.message_queue.default_send_policy` in `talos.yaml`. Saving during a Turn requires no runtime reload. Server keeps no policy store, copy or fallback for missing or offline Computers.
-
-Web and Desktop show Queue and Steer in General settings. Share the existing account- and Computer-scoped cache with the composer. Follow-ups use the Session's bound Computer. Queue waits for a subsequent Turn. Steer sends direct input to a running Turn that supports it. Preserve queuing when policy or dynamic input is unavailable. Surface genuine configuration errors.
-
-## Server persistence contract
-
-| Service | Durable data | Excluded |
-| --- | --- | --- |
-| Account | Users, credential verifiers, tokens, roles, access grants and account preferences | Agent configuration and Worker provider secrets |
-| Computer | Ownership, registration and system snapshot, heartbeat and health, trust, lease and revocation records, managed instance lifecycle, wake hints and retirement progress | Live sockets, Agent state and per-Session schedules |
-| Catalog | Authorized resource mappings and Agent name claims | Display names, avatars, titles, pins, paths, settings, model selection, activity summaries and history |
-| Profile | Authorize and route the selected Computer | All usage, counters, attribution and deduplication |
-
-### Control-plane indexes and Worker reads
-
-Computer registration and health belong to the control plane. For Project, Agent and Session data, allow a durable field only when a specific Server operation needs it independently of serving resource details. A list, search result, preview or offline fallback is a detail read too. Build the following indexes from authenticated bindings. A scoped ID alone never grants access. Derive scope from existing relationships where possible.
-
-| Resource or index | Minimum Server data and consumer | Read through Worker API |
-| --- | --- | --- |
-| `projects` | Owner, Computer and Project IDs for access and placement | Name, directory, Git, workspace and timestamps. Move the [per-owner directory constraint](../../conf/migrations/sqlite/202610110002_project_node_affinity.sql) to the selected Worker before removing the path. |
-| `agent_bindings` | Owner-scoped (Computer, Agent) reference, name claim and fixed conversation Session ID when present. Keep the system classification only where required for authorization or naming. | Display name, enabled state, provider, availability, avatar, model preference, activity and definition or metadata revisions. Worker enforces optimistic edits. |
-| `sessions` | Owner, Computer, Session, Agent and optional Project IDs. Preserve managed conversation and child access rules below. | Titles, pins, paths, environment, model, permissions, activity, counters, workspace contents, full child tree, Fork history and execution state. |
-| `agent_nodes` and managed instances | Registration, `system_info`, last heartbeat and health, canonical alias, ownership, routing mode, lease, managed instance generation, lifecycle and fixed conversation ID. | No additional call for registered system information. |
-| `managed_workers.wake_session_id` and `wake_due_at` | One earliest Worker-published wake hint on the managed instance. Use its existing lifecycle and generation checks. | Goals, Loops, prompts, deadlines per job, progress, retry state and scheduling decisions. |
-| Profile | No Server usage data | Each Computer records and exposes its own history, daily totals and model breakdown. Cross-Computer aggregation is future work. |
-
-**Computer information.** Serve authorized Computer list and detail reads from the last [registered system snapshot](../../talos-rs/crates/common/types/src/node.rs), including OS, hardware, hostname, network interfaces and runtime version. The [registration client](../../talos-rs/crates/app/talos-worker/src/ingress/runner.rs) sends the snapshot on registration when available. The [node store](../../talos-rs/crates/orchestration/store/src/node/store.rs) replaces it on a new report and retains the previous value when omitted. If no snapshot exists, leave the field absent. Embedded hosts can use their existing in-process snapshot. No per-read remote call is needed.
-
-The [heartbeat contract](../../talos-rs/crates/common/agent-protocol/src/node.rs) carries health only. Heartbeats update health and last contact. They do not refresh the hardware snapshot. Keep the last reported snapshot available offline and determine availability independently from the current lease and heartbeat. Never use heartbeat time as the snapshot collection time.
-
-**Fixed conversations.** A Personal Agent's Worker assigns its conversation ID. The Server control plane assigns the [managed Talo conversation](../../talos-rs/crates/orchestration/control-plane/src/managed_worker.rs). Preserve both bindings before the first Session row exists. Resolve managed access from that binding. Reject attempts to substitute another Session, Computer or Project. Ordinary Sessions continue to support their own Project binding.
-
-**Child visibility.** Preserve [the existing access checks](../../talos-rs/crates/orchestration/service/src/access/service.rs). For directly addressable children, retain a child-to-root Session reference for authorization. Resolve both records under the same authorized Computer and check visibility on each. Only history and timeline reads may observe a child directly. Preserve managed access checks and the remote visibility restriction on legacy Sessions throughout migration. Worker verifies the actual root and workspace match before returning data. Missing or conflicting bindings fail closed. Keep parent Turns, paths, tree structure and child execution on Worker.
-
-**Managed wake-up.** The [current wake path](../../talos-rs/crates/orchestration/service/src/automation/goal_loop/facade.rs) depends on due times even while a Worker is asleep. Accept replacement or clearing of the hint only from the current authorized instance. Persist its latest hint before allowing idle sleep. On a due hint, recheck ownership, instance generation and desired state. Wake only an eligible sleeping instance. Worker decides which jobs are due and publishes the next hint. A stale hint cannot run a Turn or restart a stopped or retired instance.
-
-**Binding updates.** Accept changes from the authenticated owner under its current registration or the authorized local binding for embedded execution. Local-only TUI operations require no remote registration. Use a binding revision or ordered inventory checkpoint to reject outdated updates. Retain minimal tombstones until replay can no longer resurrect a deleted binding. Missing rows in an incomplete page or interrupted inventory do not prove deletion. For [Computer retirement](../../talos-rs/crates/orchestration/store/src/session/store/local_registration.rs), retain the affected IDs and lifecycle progress. Replace the active-Turn join with Worker admission fencing and cleanup confirmation before releasing a live binding. Preserve explicit permanent removal policy for unreachable machines.
-
-### Preventing detail replicas
-
-- Reduce [Agent inventory](../../talos-rs/crates/common/agent-protocol/src/agent_publication.rs) to the binding and claim fields above at ingestion. Never persist the observation object. Allow only scoped IDs, operation identity and required ordering or deletion markers in repair receipts. Edits to avatars, titles, pins or model preferences require no Catalog write. Agent renames change the name claim.
-- Remove event projections, position indexes, active Turn indexes, rebuild state and command revisions. Stream Worker facts without retaining a Server copy. Resume from Worker-owned cursors.
-- Server uses bounded buffers for the current request or subscription. Release detail data when delivery ends. Do not retain it in a process-wide cache. Keep details out of durable caches, indexes, request logs, diagnostics, change journals, sync snapshots and retry queues. Audit legacy `resource_revisions.changes_json`, `sync_*` and file catalogs before removal. Apply this boundary to embedded hosts too. Worker files, journals and databases remain Worker-owned even on a shared host.
-
-### Worker API coverage before cutover
-
-Reuse the [Agent, Manager and Metrics boundaries](../refactor-049-worker-business-modules/design.md). The current [Harness contract](../../talos-rs/crates/common/agent-pb/proto/harness.proto) supports event, payload and execution-state reads. Those methods alone cannot replace the Project and Session stores or the Agent catalog joins.
-
-- Provide authorized list, search, detail and mutation operations for Projects, Agents and Sessions through typed embedded calls and matching authenticated remote methods. Include user-scoped presentation fields and revision conflicts. Pass the verified actor and scoped references. Resolve the [execution context](../../talos-rs/crates/common/agent-protocol/src/context.rs) on Worker without rebuilding it from Server settings. Gate unsupported peers before switching off old readers.
-- Serve history, notices, trajectory data and subscriptions from Worker. Today's [history pagination](../../talos-rs/crates/orchestration/service/src/history/service.rs) uses product event sequences. Preserve sort order, high-water marks, generation boundaries and stream resume semantics. Transfer required legacy cursor translations to Worker before retiring the Server event map. Never reinterpret a product sequence as a Worker offset. Use the existing expired-cursor response for invalidated positions.
-- The owning Worker runs parent/child Subagents through the Harness and Agent Kernel. The kernel owns Session, Turn and execution context. Worker [resource bindings](../../talos-rs/crates/app/talos-worker/src/resource_binding.rs) supply the [tool runtime](../../talos-rs/crates/app/talos-worker/src/resource_tools.rs) for capability discovery, selection and dispatch. Embedded and remote Workers use the same boundary. Server can authorize and relay tool requests but cannot select or invoke a tool locally.
-- Swarm teams and boards, Agent Work delegation and shared memory are planned Worker capabilities. They must reuse the same kernel and tool runtime. This PR does not implement those features or cross-node execution.
-
-### Agent name uniqueness
-
-Server Catalog enforces the [existing ownership domain](../feat-064-personal-agents/design.md). A registered owner's Computers share one namespace. An ownerless Computer has its own. For all non-retired, non-system Agents, including disabled Agents, store the mapping `(ownership domain, name_key) → (computer_id, agent_id)`. Preserve the [current normalization and reservation rules](../../talos-rs/crates/orchestration/store/src/personal_agent/names.rs) using trimmed input and SQLite `lower()`. The key can contain readable text. Use it only for uniqueness. Fetch the display name and definition through Worker APIs.
-
-1. Authorize the target and atomically check committed mappings and pending claims before reserving a name for creation or rename. A different Agent holding the key causes a local conflict. A retry for the same Agent can reuse the claim. No other Computer needs to be online or queried.
-2. Dispatch the mutation to the owning Worker. Keep the old name during rename until confirmation. Commit the new mapping and release the old key together. Release a newly acquired claim on confirmed rejection. Release a committed key on confirmed removal or retirement.
-3. On an unknown outcome, retain the claim across Server restart and reconcile using the target's authenticated inventory and registration lifecycle. Offline Agents keep their names. Backfill and verify committed keys and pending reservations before dropping legacy observations. Never silently overwrite a conflicting binding during import or ownership changes.
-
-## Execution ownership
-
-| Operation | Server | Owning Worker |
-| --- | --- | --- |
-| Start, Retry, Steer, approval and resume | Authenticate, validate request shape, authorize scope and route the caller key. | Check the active Turn, retry source, pending action and binding in the same admission boundary as the journal write. |
-| Configure Session | Forward the requested change and return the result. | Resolve Provider, model, working directory and policy. Validate the expected revision and commit the effective binding used by queued work. |
-| Cancel and recover | Return the confirmed outcome or explicit unavailability. | Persist cancellation intent, interrupt, confirm cleanup and recover after restart. Missing execution or transport failure alone cannot confirm cancellation. |
-| Clear, Fork and retire | Check access and apply only changed identity mappings. | Check idleness and pending settlement, commit generation or Fork cutoff, perform workspace effects and retain the mutation receipt. |
-| Queue, Subagents, Goal, Loop, Dream Memory, compaction and titles | Relay authorized requests and wake eligible Computers. | Own eligibility, scheduling, execution, progress, retries, queue advancement and recovery. |
-
-A missing or stale Server execution projection must never block an authorized command. A missing authorization binding still requires verified reconciliation before access. Server may wait for delivery, but no observer, projection write or product settlement can grant admission or decide a terminal state.
-
-## Request and failure semantics
-
-**Managed Talo interaction.** Every authorized user operation against an idle-sleeping Talo waits for the owning Worker to register before accessing its data. This includes the first message from the Talo entry point, follow-up messages, opening an existing conversation by URL, desktop, automation, queue, preview and maintenance operations. Resolve the actual binding and validate input and ownership first. A repeated submission can wake the Worker. Return the original admission without executing twice. Concurrent requests share the same Wake. Hand off the node admission permit before acquiring the same gate exclusively. Manual stop requires an explicit Start. Passive discovery, prefetch, reconnect and polling must never invoke an interactive endpoint to wake a Worker.
-
-**Retry.** A failed Turn on a managed Computer can authorize a later Wake. The failure stream carries an optional `retryWakeToken` bound to the registered Computer credential, Session and original user message after verifying the latest failure on Worker. The five-minute grant lives only on that Server instance. The first authorized use narrows the remaining wake permission to that client request and input. Later activity cancels unused permissions. Clear, expiry or Server restart revokes all permission for the affected scope. Only Worker can distinguish a replay from a new admission. Worker owns the checkpoint. The client returns it on Retry. An invalid or missing grant cannot start sleeping compute. While online, the Worker can validate an opaque message ID directly. Credential rotation or Clear invalidates prior grants. Reopen the Session to retry online when a grant is unavailable. The Worker always makes the final decision. Never persist grants, message indexes or terminal outcomes on Server.
-
-1. **Detail or list.** Authorize the owner, Computer and resource scope before dispatch. Worker filters, sorts and pages within that scope. Stream details and history from the owner. An unavailable owner yields an explicit unavailable result. A mapping can identify an offline resource but cannot supply a name or last known state. Offline does not mean deleted.
-2. **All Computers.** Preserve the [Agent list ordering and filters](../../talos-rs/crates/orchestration/store/src/personal_agent/catalog.rs). Resolve authorized eligible Computers once per page, deduplicate local aliases and apply the same search and cursor boundary on each target. Merge bounded pages by activity descending, then Computer ID and Agent ID ascending. Use creation time when conversation activity is missing. Return the cursor of the last emitted row when another row exists. Discard unconsumed rows at request completion. The [current response](../../talos-rs/crates/common/types/src/personal_agent.rs) cannot express partial results. If a required source is unavailable, return an availability error without advancing the cursor. The same availability rule applies to unscoped Project and Session lists, whose responses also lack partial-result metadata. An explicit Computer filter or the authenticated selected Computer isolates the request from unrelated offline Computers.
-3. **Command identity.** A client retries a lost response with the original request identifier. Worker owns admission, conflict detection, execution and replay for both `turn_submission` and `turn_input`. Check the fingerprint before changing settings or workspaces. A matching replay returns the same IDs, even after restart. Reject changed payloads and pre-Clear keys. Server never reserves a command, stores a receipt or decides whether it executed.
-4. **Side effects.** For first send, creation, Fork and deletion, persist the operation identity before external effects. Tie Git placement and workspace changes to that identity. Recover interrupted effects from the existing operation before retrying. Commit the mutation and its stable result together on Worker. If the response or mapping write is lost, reconcile the original IDs from that Worker. Never roll back a committed Worker configuration on a Server write failure. Clear preserves the Session mapping.
-5. **Observation and usage.** A lost observer after commit cannot cancel or restart execution. Handle lease revocation separately. Resume from Worker cursors. Retain unacknowledged usage independently of cleared history. Replaying delivery cannot advance a queue or settle a Turn again.
-
-## Target layout and migration
-
-Use domain names inside each service. Omit redundant `worker_` and `Worker` prefixes from internal tables, indexes, modules and types. Retire obsolete event projection tables and their cursors without introducing renamed copies. Migrate surviving names and their references together in forward migrations. Keep published migration files, public protocol names and binary identities stable.
-
-The following tree describes ownership under `talos-rs/crates`. Keep binaries in `bin` and clients in `apps`. Move implementations with their callers and tests. Physical crate renames can follow the ownership changes.
+Decoupling `agent/harness` from persistence must **not** weaken persist-before-deliver idempotency (`input.rs`), Turn lifecycle/wait/cancel (`execution.rs`), or crash recovery (`harness_recording_tests.rs`). Enforce the following ordered commit boundary inside `Service` (`TurnOrchestrator`):
 
 ```text
-gateway/
-  core/  http/  app-protocol/  app-server/  sdk/  relay-server/
-server/
-  service/
-    account/  computer/  catalog/{project,agent,session}/
-  routing/
-    resolver/  registry/  dispatch/
-  control-plane/
-  store/
-worker/
-  agent/  manager/  metrics/  execution/  automation/  store/
+Service (TurnOrchestrator + Single Store)
+  1. Authorize caller & reserve in-memory Session/Turn execution slot
+  2. Check idempotency / cleared keys and durably commit Admission (TurnSubmission or TurnInput) to Store BEFORE delivering to Provider
+  3. Start or deliver input to in-memory Harness / Provider session (holding cancellation handle in memory)
+  4. Durably persist each emitted Turn event & Checkpoint to Store (JSONL + SQLite) inside Service-owned EventSink
+  5. Publish only durably committed events to live SSE / stream subscribers
+  6. Run Settlement (token usage, title, queue advance) & startup Recovery against Store
 ```
 
-Reuse [Gateway](../../talos-rs/crates/gateway/core/src/lib.rs) across adapters. Keep host startup and shutdown in application composition. Keep [control-plane](../../talos-rs/crates/orchestration/control-plane/src/lib.rs) responsible for Computer lifecycle. Extract connection lookup and dispatch from the current coordinator. The existing [channel binding router](../../talos-rs/crates/orchestration/router/src/router_trait.rs) resolves different identities and cannot stand in for Computer routing.
+- `Harness` retains **in-memory** execution lifecycle, Provider session cache, `start`, `deliver_input`, `interrupt`, and `close_session` — never reading or writing SQLite.
+- `Service` owns `EventSink` persistence, `recording`, `settlement`, `dream`, `clear`, `retire`, `fork`, and `recovery`, migrating all existing `harness_recording_tests.rs` and crash-recovery tests alongside these responsibilities so zero regression coverage is lost.
 
-### Cutover within the PR
+## Persistence contracts
 
-1. **Reuse existing contracts.** Map each operation to its current implementation and tests. Extend existing Worker APIs only for verified gaps before switching callers. Exercise embedded and remote paths. Reject an incompatible peer before a mutation begins. Preserve published migration checksums and use forward migrations.
-2. **Move execution decisions.** Trace [first send](../../talos-rs/crates/orchestration/service/src/service/facade.rs), [permit consumption](../../talos-rs/crates/orchestration/service/src/turn/agent_execution/execution_task.rs), [input delivery](../../talos-rs/crates/orchestration/service/src/turn/agent_execution/timeline_writer.rs) and [interrupt](../../talos-rs/crates/orchestration/service/src/turn/service/interrupt.rs). Reconcile outstanding command keys and receipts before retiring Server deduplication. Verify lost replies and independent restarts.
-3. **Transfer each binding once.** Backfill control mappings and name claims. Quiesce legacy writes for the affected scope, drain in-flight changes and import missing details into its authorized Worker. Include child trees, Goals, Loops, Dream progress and legacy history. Record a durable import receipt on Worker and verify it before switching reads. Preserve newer Worker facts. Resume interrupted transfers from receipts. Isolate pending legacy data for migration only. A disconnected owner blocks only its affected scope and never authorizes deletion, reassignment or stale reads.
-4. **Switch reads and delivery.** Use Worker reads for [history delivery](../../talos-rs/crates/orchestration/service/src/turn/agent_execution/delivery.rs) and [Agent catalog joins](../../talos-rs/crates/orchestration/store/src/personal_agent/catalog.rs). Verify legacy cursor translation, outstanding usage delivery and mapping repair. Retrying after a crash must converge on one writer.
-5. **Remove redundant paths.** Purge confirmed legacy copies. Remove unused writers, callbacks, mirrors and tests of retired plumbing while preserving behavioral regression tests. Drop shared legacy tables only when every affected binding has migrated. In the PR, identify the replacement owner, removed path and verification for each responsibility. Treat every compatibility reader, staging table and dual-format branch as temporary. Complete the transfer for all bindings and remove these paths before declaring the refactor complete. The final runtime has one format and no compatibility fallback.
+### `talos-connections` persistence
 
-## Server cleanup checklist for PR #343
+`talos-connections` has **zero business tables** (no `projects`, `sessions`, `agents`, `files`, `turn_usage`, `managed_workers`, or `pending_handoffs`):
 
-A fresh standalone Server has exactly six application tables. Exclude SQLite and SQLx metadata, co-located Worker catalogs and incomplete upgrade handoffs. Keep historical migrations immutable. Never move a projection to another table, packed field or cache.
-
-| Table | Required fields and constraints |
+| Table | Purpose |
 | --- | --- |
-| `agent_nodes` | `node_id`, `owner_user_id`, `display_name`, `mode`, `endpoint`, `status`, `health`, credential and lease hashes and expiry, `last_heartbeat_at`, `system_info`, `created_at`, `updated_at`, `product_owner`. Retain only revocation, managed retry identity and local retirement bounds after deletion. Clear credentials, release names and slots and reject registration resurrection. |
-| `managed_workers` | `instance_id`, `node_id`, `short_id`, `image`, `revision`, `generation`, `desired`, `operation`, `step`, `home_ready`, `last_activity_at`, `operation_at`, `error`, `conversation_session_id`, `wake_session_id`, `wake_due_at`. Keep `owner_user_id` for the unique account slot unless another atomic constraint enforces one instance per owner. |
-| `management_host_identity` | `singleton`, `host_id`. Native job controls belong to the scheduler running each callback. Preserve pause across restarts. |
-| `projects` | `project_id`, `user_id`, `execution_node_id`, `id` for ordering and retirement. Retain `state` for create and delete reconciliation. |
-| `agent_bindings` | `node_id`, `agent_id`, `conversation_session_id`, `name_key`, `system`, `created_at` for pagination. Retain retirement and pending claims to fence late publications, protect both names during rename and serialize account-wide uniqueness. |
-| `sessions` | `session_key`, `user_id`, `execution_node_id`, `agent_id`, `project_id`, `workspace_id`, `workspace_user_id`, `tree_root_session_id`, `session_kind`. Preserve `id` and `created_at` for retirement and pagination, `read_only` for replicas, `source_type` and `source_provider` until separate Channel removal. |
+| `agent_nodes` | `node_id`, `owner_user_id`, `display_name` (unique per owner via `UNIQUE(owner_user_id, lower(trim(display_name))) WHERE revoked = 0`), `status`, `health`, credential and lease hashes/expiry, `last_heartbeat_at`, `system_info`, `created_at`, `updated_at`, `revoked` (retaining permanent revocation invariants and triggers that clear credentials and block resurrection). |
+| Account tables (when local auth is enabled) | `users`, `user_tokens` (or external Cloud Auth delegation with no local credential tables). |
+| `management_host_identity` | Stable host identity for the connection plane instance if required by diagnostics. |
 
-- Remove `computer_deletions` and `agent_name_reservations` as independent tables. Verify retries after restart, cross-account isolation, immediate slot reuse and stale cache refresh.
-- Remove `history_generation`, `fork_copied_through` and `delivered_offset` from Server. Move recovery, Clear isolation, Fork attribution and delivery progress to Worker. Test stale Retry without Wake and interrupted cleanup.
-- Delete `agent_command_idempotency` and all Server command leases. Worker alone admits each command once. Malformed submissions and invalid Retry never wake a sleeping instance.
-- Move `settlement_receipts`, `profile_turn_usage`, `profile_message_usage` and native maintenance off Server. Keep Worker accounting through Clear and restart, suppress inherited Fork costs and preserve retention. Offline Profile reads report an unavailable Computer. Never fabricate an empty result.
-- Upgrade assigns legacy usage only through a verified historical owner and Computer binding. A deleted or missing Session with no reliable destination remains in `pending_handoffs` with an empty node. Count unresolved rows with `SELECT count(*) FROM pending_handoffs WHERE kind='profile_usage' AND node=''` when that table exists. Preserve the backup and recover the original binding before retrying the upgrade. Never assign these rows to today's sole Computer by default. They remain outside Profile totals until verified and acknowledged.
-- Preserve populated legacy data until the owning Worker acknowledges transfer. Drop empty legacy catalogs on standalone Server. Reuse code and tests, move modules with their owners and remove redundant implementations.
+**Computer information.** `talos-connections` serves authorized Computer list and detail reads from `agent_nodes.system_info`. Computers send their snapshot on registration; heartbeats update health and `last_heartbeat_at` only and never overwrite snapshot collection time. Offline Computers keep their last reported snapshot while reporting offline availability independently from the live lease and Relay connection. Standalone self-hosted `talos-server` and local Desktop return their in-process snapshot directly.
 
-## Local storage and Upgrade
+### Single-node `talos-server` persistence
 
-Use the existing `TALOS_HOME/data/talos.db` for both the control plane and the local Worker. Each Computer uses its own local file. Only an installation running both roles contains both sets of tables. Sharing a file does not authorize either module to query the other role’s tables. Standalone Server owns exactly the six business tables listed above.
+Each Computer owns **all** of its business data in one local SQLite database (`TALOS_HOME/data/talos.db`), one Turn JSONL directory (`TALOS_HOME/data/history/`), configured file storage (**retaining both FS default `TALOS_HOME/data/uploads/` and S3 backends** in `talos-files`), and `talos.yaml`. No `data/worker/` directory or `data/worker*` lock/database files exist:
 
-Keep Session bodies and checkpoints in their existing JSONL files under `TALOS_HOME/data/worker/execution.sqlite.history`. Preserve file names, offsets, generations and locks. Never relocate the data directory or copy Session bodies into SQLite.
+- **Exactly one single-node Store crate (unified tables, zero split structs).** Promote PR #343's `agent/store` as the single persistence crate (`crates/orchestration/store`) and unify previously split tables in `conf/migrations/sqlite/0001_init.sql`:
+  - `sessions` + `execution_sessions` + `session_display` → one `sessions` table;
+  - `projects` + `project_details` → one `projects` table;
+  - `agent_bindings` + `agent_presentation` → one `agents` table.
+- **Projects and Files:** Per-owner directory uniqueness (`UNIQUE (user_id, directory)`), project metadata, and `files`/`file_tags` live in `data/talos.db` and serialize file attachment vs Project deletion inside a single SQLite `BEGIN IMMEDIATE` transaction. Both FS (`data/uploads/` default) and S3 object storage backends remain supported.
+- **Agents:** Agent definitions, display metadata (avatar, model preference, revision), fixed conversation bindings, and per-Computer name uniqueness live on the owning Computer. Removing an Agent stops its Provider while keeping historical Sessions readable and retirable without recreating the Agent.
+- **Sessions, Turns, Timeline, and Recovery:** Session metadata, settings, child subagent trees, Turn admissions/idempotency (`turn_submission`, `turn_input`), `cleared_session_inputs`, checkpoints, `timeline` positions, notices, Fork cutoffs, Clear generations, and recovery state all live together in `data/talos.db` + `data/history/` JSONL.
+  - **Timeline sequence bounds:** `timeline.event_seq` is an independent monotonically increasing `INTEGER PRIMARY KEY AUTOINCREMENT` distinct from `execution_events.event_offset`. Start fresh databases at a fixed high base (`1 << 50`, i.e., `1125899906842624`, monotonic thereafter within `[2^50, i64::MAX]`) rather than mixing low offsets, keeping public timeline cursors unambiguously separated from journal offsets without relying on randomness for collision avoidance.
+- **Automation, Memory, Profile, and Config:** Goals, Loops, Dream Memory cursors/formations, local Profile accounting (`turn_usage` preserved through Clear and restart, Fork inherited costs suppressed), `sessionMessageSendPolicy` (`agent.message_queue.default_send_policy` in `talos.yaml`, saved without runtime reload), and native job pause controls (`profile-usage-retention`, `dream-memory-maintenance`) all live and run locally on every `talos-server` and `app-server`.
 
-Upgrade alone converts the old execution database under the exclusive startup lease. Install the execution tables, preserve sequence high-water marks and import the journal indexes in one transaction before enabling append triggers. Hold the legacy startup, execution and worktree locks through verification. A committed import marks cleanup pending (SQLite user_version 2). Verify both copies before removing the old execution.sqlite, its SQLite sidecars and obsolete locks. Resume interrupted cleanup in Upgrade before enabling runtime access (user_version 1). Preserve the source on a failed import or verification. The active locks are data/worker.startup.lock, data/worker.execution.lock and data/talos.db.worktrees.lock.
+## Multi-process `TALOS_HOME` and local identity boundaries
 
-Keep published SQLx migrations immutable for existing checksums. Apply a single Worker ownership migration on top of the released Server schema. Do not replay intermediate PR schemas. No runtime compatibility reads, dual writes or projection fallback. Verify old JSONL replay, independent startup of each role and a second startup after import.
+### Shared `TALOS_HOME` concurrency (Desktop + TUI / CLI)
 
-## Compatibility risks
+A single Computer can run multiple local processes against the same `TALOS_HOME` (e.g., Desktop `app-server` alongside `talos` TUI or `talos status`):
 
-- [Personal Agents](../feat-064-personal-agents/design.md) previously allowed offline detail from observations. This decision retires that fallback. Clients must distinguish an unavailable Computer from an empty list. Preserve the global view with authorized live reads and test pagination when a target disconnects.
-- [Agent Work](../feat-067-agent-work/design.md) references current Server execution services. Future implementations should use Worker-owned execution and authorized routing. Keep related feature delivery outside this change.
+- Retain cross-process file locks under domain-named paths: `data/startup.lock`, `data/execution.lock`, `data/session-locks/`, and `data/talos.db.worktrees.lock`.
+- **Execution & recovery exclusion:** A second runtime joining an already active `TALOS_HOME` must **never** interrupt or fail-recover an active Turn owned by the first runtime (preserving the invariants verified in `startup_tests.rs`). Whole-store orphan recovery runs only when holding the exclusive initializer lease (`data/execution.lock`).
+- **Single-instance background maintenance:** Only the process holding the exclusive execution/maintenance lease runs scheduled `profile-usage-retention`, `dream-memory-maintenance`, and Goal/Loop background scanners.
+- **Read-only CLI commands:** `talos status` reads local bindings without acquiring `data/execution.lock`.
 
-## Verification
+### Local anonymous identity vs Cloud account binding
 
-- Exercise sleeping Talo first send, follow-up, concurrent detail opens and eligible Retry. Assert one Wake per sleeping generation. Check malformed, missing, successful and mismatched Retry sources leave the sleeping generation unchanged. Repeat a successful submission from sleep and verify the original IDs and exactly one execution. Check reconnect, manual stop and registration timeout separately.
+Preserve strict ownership boundaries across local-only and cloud-linked lifecycles:
 
-### Code reduction required for acceptance
+- **Anonymous local mode (`auth_disabled`):** Data is owned by the local anonymous principal. On first Cloud sign-in/registration, bind the local Computer's admitted owner (`local_owner`) to the authenticated account; reject anonymous reads/writes against records owned by a different account (`has_owner_outside_anonymous_scope`).
+- **Sign-out / account switch:** Signing out clears the active registration lease and closes outbound Relay sockets without deleting local data. Switching to a different Cloud account on the same `TALOS_HOME` must **not** grant access to the previous account's Sessions, Projects, Files, or Profile totals (enforce `owner_user_id` scoping on every query).
+- **Registration revocation:** Revoking a Computer on `talos-connections` terminates remote Relay access permanently while leaving the user's local data accessible locally to its owner.
 
-Compare the complete PR with its merge base on `main`. Include the following evidence in the PR description.
+## Global directory semantics, Agent naming, and multi-Computer UX
 
-- Show source and destination paths for moved implementations and tests, the duplicate paths removed and the remaining callers. Use rename detection and inspect moved blocks so relocations are counted once as moves.
-- Report handwritten production lines added, deleted and net change across all affected modules, including shared code and adapters. Report tests, generated artifacts, migrations and documentation separately. Exclude unrelated cleanup, formatting and test deletions from the reduction claim.
-- For each substantial addition, identify the missing behavior and explain why existing code could not be moved or reused. If additions dominate after accounting for moves, or the combined production footprint has not fallen substantially, revise the implementation before acceptance. Preserve regression coverage throughout.
+### Agent naming (`agent_name@computer_name`) and Computer name disambiguation
 
-### Behavior and compatibility
+- **Per-Computer Agent uniqueness:** Agent names are unique **within a single Computer** (`lower(trim(name))`), enforced locally by that Computer's `talos-server`. `talos-connections` stores no Agent bindings or name claims; offline Computers never block creating or renaming Agents on online Computers.
+- **Per-owner unique Computer `display_name`:** Enforce case-insensitive trimmed uniqueness on `agent_nodes.display_name` per `owner_user_id` among active (`revoked = 0`) Computers in `talos-connections`.
+- **Wire identity vs display:** Wire APIs and mentions always bind immutable `(computer_id, agent_id)`. Cross-Computer display uses `agent_name@computer_name` (falling back to `agent_name@computer_name (<short_id>)` if an unlinked local alias ever collides).
 
-- Sign in as a regular Computer owner. Change Queue to Steer, refresh and restart the Worker. Verify only the selected Worker configuration changes. Exercise both an active Turn input and a queued follow-up, then restore the original setting. Verify another account cannot read or write the policy and a missing target never falls back to Server configuration.
+### All Computers directory queries (SDK-side aggregation)
 
-- With missing or stale execution projections, submit valid and invalid Start, Retry, Steer and approval requests. Verify Worker makes each execution decision after Server authorization. Reject invalid ownership before dispatch.
-- Page across two Computers with tied activity times and matching Agent IDs. Verify filters, stable order and no skipped or duplicate rows on unchanged data. Disconnect one source between pages, retry the same cursor after reconnect and verify selected-Computer queries remain independent.
-- Run equivalent authorized operations over HTTP/SSE, Desktop stdio and embedded SDK. Check request, error, cursor and stream parity. Verify TUI starts no companion server and cannot acquire Desktop registration.
-- Run with an embedded Worker and with a standalone Worker behind a Server that has no local Harness. Verify remote personal delivery through Talos Relay Server and direct managed dispatch. Reject cross-account IDs, stale leases, mismatched Computers and unauthorized previews.
-- Exercise fixed conversations before first send. Reject substituted IDs, unauthorized child mutations, hidden roots and cross-workspace history. Verify directory uniqueness on Worker and reject late inventory after retirement.
-- Restart Server with a sleeping managed instance. Verify one valid wake, stale hint rejection, cancellation of the hint and no execution on Server. Test explicit stop and retirement.
-- Register a Computer with system information, send a health heartbeat, then disconnect. Verify authorized list and detail reads keep the snapshot without an outbound call. Re-register with changed and omitted information and verify replacement and retention respectively. Check a first registration without a snapshot.
-- Populate distinctive names, titles, avatars, paths, prompts and settings. Inspect Server tables, rebuilds, logs and retry storage after cutover. Allow only the enumerated control fields, including the normalized Agent key. Change Worker display fields without publishing inventory and verify fresh list and detail reads. Disconnect Worker and verify explicit unavailability with no stale fallback.
-- Drop responses after first send, Fork, Clear and deletion. Restart each process independently. Verify stable IDs, one admission, one workspace effect, mapping convergence and no duplicate usage. Test conflicting retries and replay after Clear. Restart during pending cancellation and verify success is withheld until cleanup is confirmed. Verify a configuration change survives delivery failure and queued work uses the committed revision.
-- Interrupt observation during execution, reconnect across cursor boundaries and replay usage delivery. Verify a single terminal outcome and queue advance. Test lease revocation independently.
-- Race two creates or renames with equivalent names on different Computers of one owner. Verify one winner, local rejection with the other Computer offline, independent namespaces for different owners and recovery of pending claims after a lost reply.
-- Upgrade a populated installation twice, including offline owners and mixed versions. Verify import receipts, legacy data retention until confirmed, name conflicts across Computers and recovery after interrupted migration.
+Preserve the existing **All Computers** UX ([Spec 064](../feat-064-personal-agents/design.md)) and optional-`nodeId` SDK contract while keeping `talos-connections` **zero business tables**:
 
-## TODO — Remove SQL joins
+- **When `nodeId` (or selected Computer) is specified:** Route directly to that single Computer. Unavailability returns explicit `ServiceUnavailable` for that Computer.
+- **When `nodeId` is omitted (All Computers view — e.g., Agents / Projects / Sessions global list):**
+  1. The **SDK / client** fetches the authorized Computer directory from `talos-connections` (identifying online vs offline Computers).
+  2. **Deterministic global cursor semantics:** Global ordering is `(lastActivity DESC, computerId ASC, resourceId ASC)` (falling back to `createdAt` when `lastActivity` is absent). The cross-Computer cursor encodes the exact global sort key of the **last emitted row** `{ timestamp, computerId, resourceId }` — never per-Computer opaque offsets.
+  3. For a page of size `N`, the SDK concurrently requests up to `N + 1` rows strictly after that global boundary from each **online** Computer, merges and sorts all returned rows, emits the first `N` rows, and discards unconsumed rows (so they are never skipped on the next page). `nextCursor` is emitted iff more than `N` merged rows exist or any online source has more rows.
+  4. **Partial offline visibility & mid-pagination disconnects:** Offline Computers are reported explicitly alongside merged online results (`unavailableComputers` metadata / UI banner) instead of fabricating empty results. If a Computer disconnects mid-pagination, it moves into `unavailableComputers` without corrupting the global boundary cursor; on reconnect/refresh, the same boundary resumes deterministically.
+- **Single-Computer sections (Memory, Profile, Files, Settings, Native Jobs):** Operate strictly against the selected Computer. When offline, every read returns explicit `ServiceUnavailable` and renders an explicit offline/retry state (never empty lists, empty Memory states, or zeroed Profile totals).
+- **Settings resilience & client parity:** Preserve Settings navigation during directory outages; only issue `config/get` when authorized for the selected Computer (`canManageConfig`). HTTP/SSE, Desktop stdio, and `EmbeddedServerClient` apply identical selected-Computer routing, including `read_profile` and `list_agents`.
 
-Inventory and remove every explicit and implicit multi-table join across Server and Worker, including background jobs and upgrade paths. Prefer indexed single-table reads and bounded batch lookups. Preserve authorization, snapshot consistency, ordering, pagination and atomic writes. Do not introduce per-row queries, duplicate data or Server projections. Compare query plans, round trips and latency on representative datasets before and after each change.
+## Cross-Computer collaboration (forward design)
+
+- **Same-Computer collaboration (#292 `session/send`, #295 Agent Work Phase 1, single-Computer Swarm):** Executes entirely in process inside one `talos-server` with single-database transactions and direct Harness/Tool dispatch.
+- **Future cross-Computer collaboration (`agent_a@computer_1` → `agent_b@computer_2`):**
+  - `talos-connections` serves as the same-account peer directory and issues scoped cross-Computer delegation grants.
+  - Computer 1's `talos-server` calls Computer 2's standard `talos-server` HTTP/SSE API through `talos-connections` Relay (reusing `talos-relay-server`, command idempotency keys, and SSE cursor replay).
+  - Offline durability stays on the initiating `talos-server` (persisted pending outbound delegation retried on peer reconnect), guarded by an explicit machine-to-machine trust/approval policy.
+
+## Security boundaries
+
+- **Owner isolation:** Every Computer belongs to one `owner_user_id` (or anonymous local owner in auth-disabled local mode). `talos-connections` enforces exact account match before relaying HTTP, Media, or OAuth traffic; server administrators cannot read, configure, mutate (`owned_node`), or execute on another user's Computer.
+- **No credential forwarding:** `talos-connections` strips caller `Authorization` and `Cookie` headers before forwarding over WSS and injects a verified internal identity envelope. The receiving `talos-server` / `app-server` verifies that identity against its active registration lease owner and rejects forged external headers.
+- **Preview isolation:** Personal preview URLs use single-label wildcard subdomains (`r-<computer-base36>-<preview-base36>.*`) forwarded only for `GET`/`HEAD`/`OPTIONS` on `/v1/file-previews/resources/`. Preview authorization, scope, expiry, and revocation remain on the owning `talos-server`.
+- **Desktop Media isolation:** Single-use 30s ticket, per-Computer viewer/control limits, bounded channels, and immediate teardown on lease revocation or viewer disconnect.
+- **Revocation:** Deleting/revoking a Computer on `talos-connections` permanently clears its credentials and lease, tears down active HTTP and Media Relay sockets, rejects registration resurrection, and leaves the Computer's local data untouched.
+- **Future pairing boundary:** `RelayAuthority` checks an abstract verified grant (`owner_user_id` match today; scoped device/QR pairing grant later) so adding QR pairing does not weaken owner isolation.
+
+## Target layout
+
+```text
+conf/
+  migrations/
+    sqlite/0001_init.sql        # Sole single-node unified schema (all tables, indexes, triggers, timeline base 2^50)
+    connections/0001_init.sql   # Sole talos-connections schema (agent_nodes + unique display_name + revocation triggers + optional auth)
+talos-rs/
+  bin/
+    talos-connections/          # Cloud connection plane binary (depends on talos-connections crate)
+    talos-server/               # Complete single-node HTTP/SSE/WS server + direct Web UI + optional outbound Relay client
+    app-server/                 # Desktop stdio host + native bridge + full local runtime + optional outbound Relay client
+  apps/
+    tui/                        # `talos` TUI & CLI (in-process EmbeddedServerClient, LocalOnly)
+    sdk-embedded/               # Typed in-process Rust client
+    app-server-test-client/     # Protocol test client
+  crates/
+    connections/
+      talos-connections/        # Independent package: Auth/Cloud Web entry, ComputerDirectory, LeaseService, OAuthCallbackRouter; implements RelayAuthority & depends on relay-server
+    gateway/                    # core, http, app-protocol, app-server, sdk, relay-server (zero control-plane dependency; HTTP + Media streams via RelayAuthority trait)
+    orchestration/
+      service/                  # Unified single-node Service + TurnOrchestrator (admission/recording/settlement/recovery/dream) + inlined local domain modules
+      store/                    # Sole single-node persistence crate (promoted from PR #343 agent/store + merged local fields)
+      router/                   # Local Agent routing (Channel cleanup deferred to separate PR)
+    agent/                      # Strictly stateless execution: harness (no store/sqlx), kernel, provider-{kernel,acp,antigravity,claude,codex,pi}
+    action/                     # tools, tools-policy, tools-sandbox, sandbox-spi, {macos,linux,windows}-sandbox, mcp, browser, plugin, skills
+    cognition/                  # memory
+    perception/                 # channels (separate follow-up removal)
+    infra/                      # auth, automation, config, error, logging, storage, system-info
+    common/                     # types, agent-api, slimmed agent-protocol (no RPC codecs), file-preview, fs, guard-task, knowledge-format, llm, prompt, run-control
+    app/
+      talos-base/               # Single-node runtime composition + lightweight outbound Connections/Relay client
+      talos-files/              # Renamed from talos-worker-files (FS default data/uploads/ + S3 backend)
+```
+
+Retired binaries and crates (`bin/talos-worker`, `agent-pb`, `agent-client`, `worker-runtime`, `orchestration/coordinator`, `orchestration/control-plane`, `app/talos-worker`, duplicate `agent/store`, and legacy `app/talos-upgrade` importers) are removed in Phase 4 after their replacements are verified.
+
+## Local storage and breaking schema reset
+
+**This change is explicitly a breaking schema change and breaking upgrade. Carry zero historical migration or compatibility baggage, while never mutating an incompatible legacy database.**
+
+1. **Read-only legacy detection before any write.**
+   - Before running any DDL, creating tables, or mutating any file, open existing `data/talos.db` in read-only inspection (and check for legacy `data/worker/execution.sqlite`).
+   - If the database contains pre-reset `_sqlx_migrations` entries or retired legacy tables (`agent_events`, `worker_event_projection`, `managed_workers`, `pending_handoffs`, etc.) or a legacy `data/worker/execution.sqlite` exists, **abort startup immediately without writing a single byte** and return a clear breaking-upgrade diagnostic instructing the user to back up and start with a fresh `TALOS_HOME`.
+2. **Squash all historical migrations into one clean SQL per role.**
+   - Remove all 64+ historical files under `conf/migrations/sqlite/`, `conf/migrations/worker_files.sql`, and `talos-upgrade/src/legacy_execution/`.
+   - Single-node `talos-server` / `app-server` / `talos` owns **one** clean initial migration (`conf/migrations/sqlite/0001_init.sql`) using `BEGIN IMMEDIATE`, including the `timeline` sequence base (`1125899906842624`).
+   - `talos-connections` owns **one** clean initial migration (`conf/migrations/connections/0001_init.sql`) defining only `agent_nodes` (with unique per-owner `display_name` and revocation triggers) plus optional local auth / host identity tables.
+3. **Clean domain-named `TALOS_HOME/data/` layout (zero `data/worker*`).**
+   - `data/talos.db`, `data/history/` (Turn JSONL), `data/uploads/` (FS default; S3 also supported), `data/acp/`, `data/memory-index.sqlite`, `data/startup.lock`, `data/execution.lock`, `data/session-locks/`, `data/talos.db.worktrees.lock`.
+   - Fresh runs never create `data/worker/`, `data/worker*`, or `data/managed-worker.lock`.
+
+## Known defects from the `0f4f56e34` base to fix during consolidation
+
+- Restore `timeline` sequence separation (`>= 2^50` base) on fresh database initialization.
+- Fix `product_relay_tests` to create Sessions through the real service path rather than bypassing detail storage.
+- Fix `EmbeddedServerClient::read_profile` to honor selected/remote Computer routing.
+- Fix `MemoryPage` (`useMemoryPage.ts`, `MemoryPage.tsx`) to display explicit unavailability instead of empty states when the selected Computer is offline.
+- Fix `SettingsComposerSection.tsx` to avoid issuing `config/get` when `canManageConfig` is false.
+- Fix `read_only = 1` local Session detail reads (`get_session`) to match `list_sessions`.
+- Fix `owned_node` so Admin cannot mutate another user's Computer metadata.
+- Update `docs/reference/RUST_MODULES.md` and `docs/reference/RUST_MODULES_zh.md`.
+
+## Execution phases (keep every phase compilable and testable)
+
+Deliver on top of `0f4f56e34` in five ordered phases so live capabilities (registration, Relay, Remote Desktop Media, single-node execution) are replaced and verified **before** deleting old crates:
+
+1. **Phase 1 — Decouple Relay & define Connections registration/lease/media protocols:** Introduce `RelayAuthority` trait in `talos-relay-server` (removing its dependency on `talos-control-plane` and `agent-protocol`), define JSON-over-HTTPS Computer registration/renew/heartbeat/unregister endpoints (`talos_types::connection`), and add bidirectional Remote Desktop Media Streams to `talos-relay-server`. *Gate: `cargo tree -p talos-relay-server` confirms zero transitive dependency on `talos-control-plane`, `agent-protocol`, `talos-store`, `talos-coordinator`, or `talos-worker-runtime` (the remaining `talos-types → agent-pb` re-exports are replaced with native Rust types in Phase 4 when `agent-pb` is removed).*
+2. **Phase 2 — Extract `talos-connections` package & binary (HTTP + Preview + OAuth + Remote Desktop Media):** Create `crates/connections/talos-connections` + `bin/talos-connections` with `conf/migrations/connections/0001_init.sql` (zero business tables, per-owner unique `display_name`, owner-only `owned_node`), implement `RelayAuthority`, transient OAuth callback routing, and transient `sha256(ticket) → (computer_id, owner_user_id, stream_id)` Desktop Media ticket routing, and switch `talos-server`/`app-server` outbound clients to the new Connections + Media Relay protocols. *Gate: Two Computers connect to `talos-connections` over WSS with HTTP/SSE, Preview, OAuth, and Remote Desktop Media all passing E2E.*
+3. **Phase 3 — Unify single-node Store, switch SQL migration directory atomically, merge local Services, and extract stateless Harness:** Promote `agent/store` + merged tables into unified `crates/orchestration/store`, atomically replace `conf/migrations/sqlite/` with the sole `conf/migrations/sqlite/0001_init.sql` (deleting the 64+ historical SQL files and `worker_files.sql` in the same step so SQLx `Migrator` never scans mixed old/new scripts) with a read-only pre-reset DB guard before any write; move storage paths off `data/worker*` to `data/history/` & `data/*.lock` preserving multi-process `TALOS_HOME` locks and local/cloud identity boundaries; move Turn admission-before-delivery, `recording`, `settlement`, `event_sink`, `dream`, and `recovery` (with their tests) into `orchestration/service` while removing `store`/`sqlx` from `agent/harness`; fold retained `talos-worker` local modules into `service` (retaining FS + S3 in `talos-files`); run local `profile-usage-retention` and `dream-memory-maintenance` on every node. *Gate: Single-node full feature, idempotency, crash-recovery, and multi-process `startup_tests` pass.*
+4. **Phase 4 — Delete retired Worker, Managed Talo, old RPC, `agent-pb` re-exports, and legacy upgrade baggage:** Replace the remaining `pub use agent_pb::*` re-exports in `talos-types` with native Rust structs, and remove `bin/talos-worker`, `agent-pb`, `agent-client`, `worker-runtime`, `orchestration/coordinator`, `orchestration/control-plane`, `app/talos-worker`, duplicate `agent/store`, `pending_handoffs`, legacy `talos-upgrade` importers, and Managed Talo backend/frontend/E2E; decouple `talos-base`/`talos-server` from `talos-relay-server` server-side assembly. *Gate: `cargo tree -p talos-relay-server -i agent-pb` returns empty, and the full workspace builds cleanly with zero retired crates or tables.*
+5. **Phase 5 — Client/SDK aggregation, frontend polish, docs & full verification:** Implement SDK-side `All Computers` concurrent aggregation with explicit offline Computer status and `agent_name@computer_name` display, fix `EmbeddedServerClient::read_profile`, `MemoryPage`, `SettingsComposerSection`, `read_only=1` session reads, update `RUST_MODULES*.md`, and pass all Rust, frontend, and E2E gates.
+
+## Verification and acceptance criteria
+
+### Architecture & code hygiene
+
+- `talos-relay-server` has zero dependency on `talos-control-plane`, `talos-store`, `talos-coordinator`, `talos-worker-runtime`, or `agent-pb`.
+- `bin/talos-worker`, `agent-pb`, `agent-client`, `worker-runtime`, `orchestration/coordinator`, `orchestration/control-plane`, `app/talos-worker`, and `pending_handoffs` are removed from the workspace.
+- Strictly **one** single-node persistence crate exists, and `crates/agent/harness` has **zero** dependency on `store` or `sqlx`.
+- `talos-connections` is an independent package depending solely on `talos-relay-server`, and its database contains zero business tables.
+- Report handwritten production lines added/deleted/net against `origin/main` and `0f4f56e34` as an observed outcome (never sacrificing module boundaries or testability to chase line counts).
+
+### Functional, multi-process, and security behavior
+
+- **Standalone `talos-server`:** Start `talos-server` with no `talos-connections`. Serve Web UI and direct Remote Desktop WS, create Projects/Agents/Sessions, upload/preview Files (FS & S3), run Turns/Subagents/Queue/Steer/Clear/Fork/Cancel/Compaction, run local Dream Memory and Profile retention, and persist `sessionMessageSendPolicy` without reload.
+- **`talos-connections` + remote Computers + Remote Desktop Media:** Connect two Computers (`talos-server` and Desktop `app-server`) under one account to `talos-connections` over outbound WSS using the new JSON registration/lease protocol. Verify HTTP/SSE streaming, Preview subdomain isolation, MCP OAuth callback relay (including TTL expiry & restart invalidation), **Remote Desktop Media Stream viewing/control** (single-use ticket, viewer/control conflict, backpressure, lease revocation teardown), and explicit `ServiceUnavailable` on disconnect. Reject cross-account access and Admin mutation/access to another user's Computer.
+- **Per-Computer Agent naming & SDK All Computers aggregation:** Create Agents with the same name on two Computers of the same owner (including while one is offline); verify local uniqueness on each Computer, per-owner unique Computer `display_name`, `agent_name@computer_name` display, and SDK `All Computers` concurrent merge/sort/pagination with explicit offline Computer status.
+- **Stateless Harness & crash recovery:** Verify persist-before-deliver for `turn_submission` and `turn_input`, duplicate/pre-Clear key rejection without killing running Turns, checkpoint recovery after restart, and migrated `harness_recording_tests` passing under `orchestration/service`.
+- **Multi-process shared `TALOS_HOME` & identity boundaries:** Run Desktop `app-server` and `talos` TUI/CLI against the same `TALOS_HOME`; verify second runtime cannot interrupt an active Turn of the first runtime, `talos status` does not claim `data/execution.lock`, and sign-out / account switch / revocation preserve strict owner isolation.
+- **Fresh DB & read-only legacy guard:** Fresh DB initializes from `0001_init.sql` (`timeline` sequence `>= 2^50`), creates zero `data/worker/` or `data/worker*` files, and restarts idempotently. Opening a pre-reset legacy DB or legacy `data/worker/execution.sqlite` fails closed before any write and leaves legacy files byte-identical.
+- **Frontend & client parity:** Verify `EmbeddedServerClient::read_profile`, `MemoryPage` offline error state, `SettingsComposerSection` permission gate, and retryable failed Project deletion.
+- **Full CI green:** All Rust checks/Nextest suites, frontend checks (`pnpm --dir talos-app check:repo`), and E2E suites (including Remote Desktop over Relay) pass.
+
+## TODO — Follow-up work
+
+- **QR-code / device pairing:** Plug short-lived device pairing grants into `talos-connections`'s `RelayAuthority` for frictionless mobile/Web access (T3 / Orac style).
+- **Cross-Computer Agent Work & Swarm:** Enable peer-to-peer delegation (`agent_a@computer_1` → `agent_b@computer_2`) over `talos-connections` Relay with explicit cross-Computer trust policies and durable offline retries.
+- **SQL join audit:** Audit and simplify remaining single-node multi-table SQL joins where indexed single-table reads improve clarity and latency.

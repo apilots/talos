@@ -1,8 +1,8 @@
 # Talos Relay Server
 
-Talos Relay Server provides a shared transport for Talos Server across features.
+Talos Relay Server provides a shared HTTP and Remote Desktop Media transport for Talos Server across features.
 The independent `talos-relay-server` crate manages live connections, bounded
-HTTP delivery and flow control. Talos Server optionally assembles it. Callers
+HTTP delivery, bidirectional `RelayLane::Media` streams, and flow control. Talos Server optionally assembles it via the `RelayAuthority` trait boundary. Callers
 choose the destination and authorize the operation. Feature handlers own
 business logic and persistence. Relay keeps only transient transport state.
 

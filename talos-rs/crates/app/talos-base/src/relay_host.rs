@@ -19,14 +19,72 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_worker::AgentNodeLeaseUpdate;
 use tokio::{sync::watch, task::JoinHandle};
 
+pub struct RelayHostMediaChannel {
+    pub tx: tokio::sync::mpsc::Sender<Vec<u8>>,
+    pub rx: tokio::sync::mpsc::Receiver<TalosResult<axum::body::Bytes>>,
+    pub cancel: tokio_util::sync::CancellationToken,
+    ready: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
+impl RelayHostMediaChannel {
+    pub(crate) fn new(
+        tx: tokio::sync::mpsc::Sender<Vec<u8>>,
+        rx: tokio::sync::mpsc::Receiver<TalosResult<axum::body::Bytes>>,
+        cancel: tokio_util::sync::CancellationToken,
+        ready: tokio::sync::oneshot::Sender<()>,
+    ) -> Self {
+        Self {
+            tx,
+            rx,
+            cancel,
+            ready: Some(ready),
+        }
+    }
+
+    /// Signal that ticket & admission checks succeeded and the host is ready to stream media.
+    pub fn accept(&mut self) {
+        if let Some(ready) = self.ready.take() {
+            let _ = ready.send(());
+        }
+    }
+}
+
+pub type RelayMediaHandler = Arc<
+    dyn Fn(
+            talos_app_protocol::relay::RelayMediaOpen,
+            RelayHostMediaChannel,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = TalosResult<()>> + Send>>
+        + Send
+        + Sync,
+>;
+
+#[derive(Clone)]
+struct HostDispatch {
+    router: Router,
+    media: Option<RelayMediaHandler>,
+}
+
 /// Reconnect delivery independently of the local Worker and its admitted turns.
 /// Lease changes invalidate only this transport and its open HTTP streams.
 pub(crate) fn spawn(
     endpoint: String,
     trust: AgentTlsTrust,
     host_id: String,
+    leases: watch::Receiver<Option<AgentNodeLeaseUpdate>>,
+    router: Router,
+) -> JoinHandle<()> {
+    spawn_with_media(endpoint, trust, host_id, leases, router, None)
+}
+
+/// Reconnect delivery independently of the local Worker and its admitted turns.
+/// Lease changes invalidate only this transport and its open HTTP and media streams.
+pub(crate) fn spawn_with_media(
+    endpoint: String,
+    trust: AgentTlsTrust,
+    host_id: String,
     mut leases: watch::Receiver<Option<AgentNodeLeaseUpdate>>,
     router: Router,
+    media: Option<RelayMediaHandler>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
         let result = client(&trust);
@@ -61,7 +119,10 @@ pub(crate) fn spawn(
                 &endpoint,
                 lease.auth.clone(),
                 &host_id,
-                router.clone(),
+                HostDispatch {
+                    router: router.clone(),
+                    media: media.clone(),
+                },
                 connection.clone(),
                 receivers,
             );
@@ -117,7 +178,7 @@ async fn connected(
     endpoint: &str,
     auth: agent_protocol::NodeAuth,
     host_id: &str,
-    router: Router,
+    dispatch: HostDispatch,
     connection: Arc<Connection>,
     mut receivers: state::Receivers,
 ) -> TalosResult<()> {
@@ -147,7 +208,10 @@ async fn connected(
         .send(Message::Text(
             serde_json::to_string(&HostToRelay::Hello {
                 version: RELAY_VERSION,
-                auth,
+                auth: talos_types::ConnectionAuth {
+                    node_id: auth.node_id,
+                    token: auth.token,
+                },
                 host_id: host_id.to_owned(),
             })
             .map_err(|error| {
@@ -232,7 +296,13 @@ async fn connected(
                 return Ok(());
             }
             if let Some(frame) = decode(frame)? {
-                request::dispatch(&connection, &router, frame).await?;
+                request::dispatch(
+                    &connection,
+                    &dispatch.router,
+                    dispatch.media.as_ref(),
+                    frame,
+                )
+                .await?;
             }
         }
         Ok(())

@@ -44,17 +44,20 @@ impl RelayServer {
             .get(computer_id)
             .cloned()
             .ok_or_else(state::unavailable)?;
-        self.inner
-            .nodes
+        let principal = self
+            .inner
+            .authority
             .authenticate_lease(&connection.auth)
             .await?;
-        let owner = self
-            .inner
-            .nodes
-            .authorize_lease_owner(&connection.auth)
-            .await?;
-        self.forward(&Actor::regular(owner), computer_id, request)
-            .await
+        if principal.node_id != computer_id {
+            return Err(state::unavailable());
+        }
+        self.forward(
+            &Actor::regular(principal.owner_user_id),
+            computer_id,
+            request,
+        )
+        .await
     }
 
     /// Forward an authorized personal product request through its attached host.
@@ -65,7 +68,10 @@ impl RelayServer {
         computer_id: &str,
         request: Request<Body>,
     ) -> TalosResult<Response<Body>> {
-        self.require_personal(actor, computer_id).await?;
+        self.inner
+            .authority
+            .authorize_target(actor, computer_id)
+            .await?;
         let connection = self
             .inner
             .connections
@@ -74,17 +80,15 @@ impl RelayServer {
             .get(computer_id)
             .cloned()
             .ok_or_else(state::unavailable)?;
-        self.inner
-            .nodes
+        let principal = self
+            .inner
+            .authority
             .authenticate_lease(&connection.auth)
             .await?;
-        if self
-            .inner
-            .nodes
-            .authorize_lease_owner(&connection.auth)
-            .await?
-            != actor.user_id
-        {
+        if principal.node_id != computer_id {
+            return Err(state::unavailable());
+        }
+        if principal.owner_user_id != actor.user_id {
             return Err(TalosError::new(
                 ErrorCode::PermissionDenied,
                 "Personal product relay is restricted to its account owner.",

@@ -55,6 +55,8 @@ mod application_management_host;
 mod application_remote_resources;
 mod application_runtime;
 mod application_storage;
+#[cfg(feature = "relay-client")]
+pub mod connections_client;
 mod desktop_application;
 mod desktop_cloud;
 mod desktop_media;
@@ -62,7 +64,7 @@ mod desktop_worker;
 mod dream_memory_maintenance;
 mod host_identity;
 #[cfg(feature = "relay-client")]
-mod relay_host;
+pub mod relay_host;
 #[cfg(all(test, feature = "server"))]
 #[path = "application_server_registration_tests.rs"]
 mod server_registration_tests;

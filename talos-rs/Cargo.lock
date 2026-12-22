@@ -6370,7 +6370,6 @@ dependencies = [
 name = "talos-app-protocol"
 version = "0.1.24-SNAPSHOT"
 dependencies = [
- "agent-protocol",
  "base64 0.22.1",
  "schemars 0.8.22",
  "serde",
@@ -7026,23 +7025,18 @@ dependencies = [
 name = "talos-relay-server"
 version = "0.1.24-SNAPSHOT"
 dependencies = [
- "agent-protocol",
+ "async-trait",
  "axum 0.7.9",
  "futures-util",
  "serde_json",
  "talos-app-protocol",
  "talos-auth",
- "talos-control-plane",
  "talos-error",
  "talos-logging",
- "talos-storage",
- "talos-store",
  "talos-types",
- "tempfile",
  "tokio",
  "tokio-tungstenite 0.29.0",
  "tokio-util",
- "tower 0.4.13",
  "uuid",
 ]
 

@@ -1,5 +1,5 @@
 use crate::{
-    state::{self, Chunk, Connection},
+    state::{self, Chunk, Connection, StreamKind},
     RelayServer,
 };
 use axum::extract::ws::{Message, WebSocket};
@@ -33,12 +33,19 @@ impl RelayServer {
         else {
             return Err(invalid("Product relay authentication is required."));
         };
-        let guard = self.inner.nodes.lock_lifecycle(&auth.node_id).await;
-        self.inner.nodes.authenticate_lease(&auth).await?;
-        let owner = self.inner.nodes.authorize_lease_owner(&auth).await?;
-        self.require_personal(&Actor::regular(owner), &auth.node_id)
+        let guard = self.inner.authority.lock_lifecycle(&auth.node_id).await;
+        let principal = self.inner.authority.authenticate_lease(&auth).await?;
+        if principal.node_id != auth.node_id {
+            return Err(invalid("Product relay lease does not match host node."));
+        }
+        self.inner
+            .authority
+            .authorize_target(
+                &Actor::regular(principal.owner_user_id.clone()),
+                &auth.node_id,
+            )
             .await?;
-        let lifetime = self.inner.nodes.lease_cancellation(&auth).await?;
+        let lifetime = principal.cancellation;
         let (connection, receivers) = Connection::new(auth);
         let previous = self
             .inner
@@ -130,27 +137,21 @@ impl RelayServer {
             let mut interval = tokio::time::interval(Duration::from_secs(1));
             loop {
                 interval.tick().await;
-                self.inner
-                    .nodes
+                let principal = self
+                    .inner
+                    .authority
                     .authenticate_lease(&connection.auth)
                     .await?;
-                if self
-                    .inner
-                    .nodes
-                    .node_type(
-                        &Actor::regular(
-                            self.inner
-                                .nodes
-                                .authorize_lease_owner(&connection.auth)
-                                .await?,
-                        ),
+                if principal.node_id != connection.auth.node_id {
+                    return Err(invalid("Product relay lease no longer matches host node."));
+                }
+                self.inner
+                    .authority
+                    .authorize_target(
+                        &Actor::regular(principal.owner_user_id),
                         &connection.auth.node_id,
                     )
-                    .await?
-                    != Some(talos_types::NodeType::Personal)
-                {
-                    return Err(invalid("Product relay role is no longer available."));
-                }
+                    .await?;
             }
         };
         let result = tokio::select! {
@@ -197,7 +198,8 @@ async fn dispatch(connection: &Connection, frame: HostToRelay) -> TalosResult<()
             return Err(invalid("Product relay authentication cannot be repeated."))
         }
         HostToRelay::ResponseHead { head } => head.stream_id,
-        HostToRelay::Data { stream_id, .. }
+        HostToRelay::MediaReady { stream_id }
+        | HostToRelay::Data { stream_id, .. }
         | HostToRelay::End { stream_id }
         | HostToRelay::Window { stream_id, .. }
         | HostToRelay::Cancel { stream_id }
@@ -210,6 +212,11 @@ async fn dispatch(connection: &Connection, frame: HostToRelay) -> TalosResult<()
         match frame {
             HostToRelay::Hello { .. } => unreachable!("authentication was rejected above"),
             HostToRelay::ResponseHead { head } => {
+                if stream.kind != StreamKind::Http {
+                    return Err(invalid(
+                        "Product relay response head is only valid for HTTP streams.",
+                    ));
+                }
                 head.validate()?;
                 if head.status < 200 {
                     return Err(invalid(
@@ -229,10 +236,28 @@ async fn dispatch(connection: &Connection, frame: HostToRelay) -> TalosResult<()
                 }
                 Ok(())
             }
+            HostToRelay::MediaReady { .. } => {
+                if stream.kind != StreamKind::Media {
+                    return Err(invalid(
+                        "Product relay media ready is only valid for media streams.",
+                    ));
+                }
+                let sender = stream
+                    .media_ready
+                    .lock()
+                    .await
+                    .take()
+                    .ok_or_else(|| invalid("Product relay media ready was repeated."))?;
+                stream.started.store(true, Ordering::Release);
+                if sender.send(Ok(())).is_err() {
+                    stream.cancel.cancel();
+                }
+                Ok(())
+            }
             HostToRelay::Data { sequence, data, .. } => {
                 if !stream.started() {
                     return Err(invalid(
-                        "Product relay data arrived before its response head.",
+                        "Product relay data arrived before stream became ready.",
                     ));
                 }
                 let mut incoming = stream.incoming.lock().await;
@@ -258,9 +283,7 @@ async fn dispatch(connection: &Connection, frame: HostToRelay) -> TalosResult<()
             }
             HostToRelay::End { .. } => {
                 if !stream.started() {
-                    return Err(invalid(
-                        "Product relay stream ended before its response head.",
-                    ));
+                    return Err(invalid("Product relay stream ended before becoming ready."));
                 }
                 stream.incoming.lock().await.sender.take();
                 Ok(())

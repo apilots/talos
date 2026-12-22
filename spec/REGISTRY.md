@@ -11,7 +11,7 @@ Run `python3 scripts/check_spec_registry.py --next feat` to display the next fea
 | docs-001 | [ACP capability matrix](docs-001-acp-capability-matrix/design.md) | active |
 | feat-067 | [Agent Work and authorized Session communication](feat-067-agent-work/design.md) | draft |
 | feat-066 | [ACP capability completion for Codex, Claude and Agy](feat-066-acp-capability-completion/design.md) | implemented |
-| refactor-056 | [Server layers and Worker data ownership](refactor-056-server-worker-boundary/design.md) | draft |
+| refactor-056 | [Single-node Talos Server and Talos Connections](refactor-056-server-worker-boundary/design.md) | draft |
 | refactor-055 | [ACP connection boundary](refactor-055-acp-connection-boundary/design.md) | draft |
 | refactor-054 | [One selected Computer per machine operation](refactor-054-selected-computer/design.md) | implemented |
 | refactor-053 | [Worker ownership of machine-local operations](refactor-053-worker-ownership/design.md) | draft |

@@ -160,9 +160,11 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
         )
         .await
         .unwrap();
-    let relay = talos_relay_server::RelayServer::new(
-        server.node_service.clone().expect("Server authority"),
-    );
+    let relay = talos_relay_server::RelayServer::new(Arc::new(
+        crate::server_product_routing::ControlPlaneRelayAuthority(
+            server.node_service.clone().expect("Server authority"),
+        ),
+    ));
     let product = Arc::new(
         crate::server_product_routing::ServerProductRouter::with_relay(
             server.node_service.clone().expect("Server authority"),
@@ -556,6 +558,38 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
             current_directory: Some(directory.path().to_owned()),
             pinned: false,
         })
+        .await
+        .unwrap();
+    let preview_model = talos_types::resolve_default_model_selection(&host.config.llm).unwrap();
+    host.worker
+        .as_ref()
+        .expect("Personal desktop host owns an embedded Worker")
+        .environment()
+        .session_display(
+            agent_protocol::WorkerEnvironmentContext {
+                user_id: actor.user_id.clone(),
+                username: None,
+                workspace_id: Some("default".into()),
+            },
+            agent_protocol::SessionDisplayRequest {
+                session_id: "personal-html-preview".into(),
+                agent_id: "talos".into(),
+                initial_title: "HTML preview".into(),
+                settings: Some(agent_protocol::SessionSettings {
+                    model_selection: Some(agent_protocol::harness_pb::encode_model_selection(
+                        preview_model,
+                    )),
+                    current_directory: Some(directory.path().to_string_lossy().into_owned()),
+                    ..Default::default()
+                }),
+                initial_statistics: Some(agent_protocol::SessionStatistics {
+                    created_at: 1,
+                    last_activity: 1,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
         .await
         .unwrap();
     let html: FilePreviewDescriptor = call(
