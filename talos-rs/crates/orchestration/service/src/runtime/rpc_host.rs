@@ -1,14 +1,12 @@
 //! In-process boundary lifecycle for an existing Worker runtime.
 
 use crate::execution::{LocalResourceBinder, WorkerExecution};
-use agent_protocol::NodeAuth;
 use std::sync::Arc;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use tokio_util::sync::CancellationToken;
 
 pub(crate) struct WorkerBoundary {
     pub(crate) host: Arc<WorkerRpcHost>,
-    auth: NodeAuth,
     node_id: String,
     kind: talos_error::SessionOwnerKind,
 }
@@ -38,10 +36,10 @@ impl WorkerRpcHost {
             return self.local_resources();
         };
         let execution = self.execution.clone();
-        Arc::new(move |auth, session| {
+        Arc::new(move |session| {
             let result = execution
-                .authorized_account(auth)
-                .and_then(|owner| resources.inherit(&parent, auth, session, owner.as_deref()));
+                .ensure_active()
+                .and_then(|()| resources.inherit(&parent, execution.node_id(), session, None));
             Box::pin(std::future::ready(result))
         })
     }
@@ -56,8 +54,7 @@ impl WorkerRpcHost {
     }
 
     pub async fn shutdown(&self) -> TalosResult<()> {
-        self.execution.clear_local_auth();
-        self.execution.clear_registration();
+        self.execution.stop();
         self.finished.cancel();
         Ok(())
     }
@@ -65,26 +62,20 @@ impl WorkerRpcHost {
 
 impl Drop for WorkerRpcHost {
     fn drop(&mut self) {
-        self.execution.clear_local_auth();
-        self.execution.clear_registration();
+        self.execution.stop();
         self.finished.cancel();
     }
 }
 
 impl crate::runtime::TalosWorker {
     /// Builds a listener-free library entry to these exact Harness instances.
-    /// The private process credential is not a cloud lease or a public grant.
     pub async fn start_local(
         &self,
         session_kind: talos_error::SessionOwnerKind,
-    ) -> TalosResult<(Arc<WorkerRpcHost>, NodeAuth)> {
+    ) -> TalosResult<Arc<WorkerRpcHost>> {
         self.execution_host("embedded", session_kind, || {
             WorkerExecution::new("embedded".into(), self.config(), vec![])
                 .with_session_policy(session_kind)
-                .with_registration_revocation_hook({
-                    let plugins = self.plugin_manager();
-                    Arc::new(move || plugins.cancel_remote_mcp_authorizations())
-                })
         })
     }
 
@@ -93,7 +84,7 @@ impl crate::runtime::TalosWorker {
         node_id: &str,
         kind: talos_error::SessionOwnerKind,
         build: impl FnOnce() -> WorkerExecution,
-    ) -> TalosResult<(Arc<WorkerRpcHost>, NodeAuth)> {
+    ) -> TalosResult<Arc<WorkerRpcHost>> {
         let mut boundary = self
             .execution_boundary
             .lock()
@@ -111,7 +102,7 @@ impl crate::runtime::TalosWorker {
                     "Worker execution entry has stopped.",
                 ));
             }
-            return Ok((existing.host.clone(), existing.auth.clone()));
+            return Ok(existing.host.clone());
         }
         let execution = build();
         let manager = self.build_manager(Some(execution.session_owner()));
@@ -119,33 +110,24 @@ impl crate::runtime::TalosWorker {
             .with_environment(Arc::new(manager))
             .with_runtime_routes(self.router.clone(), self.worktrees.clone())
             .with_execution_store(self.execution_store.clone());
-        let auth = NodeAuth {
-            node_id: node_id.into(),
-            token: format!(
-                "{}{}",
-                uuid::Uuid::new_v4().simple(),
-                uuid::Uuid::new_v4().simple()
-            ),
-        };
-        execution.install_local_auth(&auth)?;
+        let finished = execution.stopped_token();
         let host = Arc::new(WorkerRpcHost {
             execution,
-            binder: self.resource_binder(),
+            binder: self.resource_binder(node_id),
             resources: Some(self.resource_bindings.clone()),
-            finished: CancellationToken::new(),
+            finished,
         });
         self.resource_bindings
             .host
             .set(Arc::downgrade(&host))
             .map_err(|_| TalosError::internal("Worker execution host already installed"))?;
-        host.start_automation(auth.clone());
+        host.start_automation();
         *boundary = Some(WorkerBoundary {
             host: host.clone(),
-            auth: auth.clone(),
             node_id: node_id.into(),
             kind,
         });
-        Ok((host, auth))
+        Ok(host)
     }
 
     pub(crate) fn retained_turns(&self) -> Vec<talos_types::AgentTurnRef> {
@@ -238,17 +220,16 @@ pub(crate) mod tests {
         )
         .await
         .unwrap();
-        let (first, auth) = worker
+        let first = worker
             .start_local(talos_error::SessionOwnerKind::Server)
             .await
             .unwrap();
-        let (second, second_auth) = worker
+        let second = worker
             .clone()
             .start_local(talos_error::SessionOwnerKind::Server)
             .await
             .unwrap();
         assert!(Arc::ptr_eq(&first, &second));
-        assert!(auth.node_id == second_auth.node_id && auth.token == second_auth.token);
         assert!(worker
             .start_local(talos_error::SessionOwnerKind::Tui)
             .await

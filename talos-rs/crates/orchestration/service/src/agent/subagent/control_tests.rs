@@ -47,22 +47,17 @@ async fn running_parent(
         vec![(TEST_AGENT_ID.into(), harness), ("waiting".into(), waiting)],
     )
     .with_execution_store(store.clone());
-    let auth = NodeAuth {
-        node_id: "embedded".into(),
-        token: "test-only".into(),
-    };
-    execution.install_local_auth(&auth).unwrap();
+    let finished = execution.stopped_token();
     let host = Arc::new(WorkerRpcHost {
         execution,
         resources: None,
-        binder: Arc::new(|_, _| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) })),
-        finished: CancellationToken::new(),
+        binder: Arc::new(|_| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) })),
+        finished,
     });
     let client = host
         .execution
         .local_harness(
             TEST_AGENT_ID.into(),
-            auth.clone(),
             uuid::Uuid::new_v4().to_string(),
             host.local_resources(),
         )
@@ -76,7 +71,7 @@ async fn running_parent(
     let service = SubagentService {
         session: parent.context.session.clone(),
         store: store.clone(),
-        execution: Some((Arc::downgrade(&host), auth)),
+        execution: Some(Arc::downgrade(&host)),
     };
     let run = client.start(parent).await.unwrap();
     run.admission.permit.consume().await.unwrap();
@@ -248,7 +243,6 @@ async fn child_spawn_reuses_the_bound_session_and_follow_up_excludes_competitors
     let page = _host
         .execution
         .session_subagents(
-            &service.execution.as_ref().unwrap().1,
             service.session.clone(),
             SessionSubagentsRequest {
                 session_id: caller.session_id.clone(),
@@ -421,14 +415,13 @@ async fn child_input_admission_survives_provider_rejection() {
 #[tokio::test]
 async fn child_waiting_interrupt_clears_its_durable_continuation() {
     let (_home, host, client, caller, service) = running_parent(FakeMode::Input, 20).await;
-    let (_, auth) = service.execution.as_ref().unwrap();
     let peer = host
         .execution
         .active_caller_peer(&service.session, &caller)
         .unwrap();
     let waiting = host
         .execution
-        .local_harness("waiting".into(), auth.clone(), peer, host.local_resources())
+        .local_harness("waiting".into(), peer, host.local_resources())
         .unwrap();
     let mut params = run_params(AgentTurnRef::new("waiting-child", "wait"), "w");
     params.context.session.agent_id = "waiting".into();

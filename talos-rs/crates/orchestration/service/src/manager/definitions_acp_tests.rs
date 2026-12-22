@@ -204,7 +204,7 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
     drop(worker);
 
     let worker = build_worker(home.path()).await;
-    let (host, auth) = worker
+    let host = worker
         .start_local(talos_error::SessionOwnerKind::Server)
         .await
         .unwrap();
@@ -220,11 +220,9 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
                 .unwrap()
                 .provider_available
         );
-        let harness = worker
-            .local_harness(&host, id, &auth, &coordinator)
-            .unwrap();
+        let harness = worker.local_harness(&host, id, &coordinator).unwrap();
         use talos_types::AgentConfigValue;
-        let environment = worker.local_environment(&host, auth.clone()).unwrap();
+        let environment = worker.local_environment(&host).unwrap();
         let catalog = environment
             .list_models(
                 context(),

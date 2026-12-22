@@ -27,10 +27,7 @@ const MAX_AGENT_TREE_RESPONSE_BYTES: usize = 32 * 1024;
 pub(crate) struct SubagentService {
     pub(crate) store: Arc<WorkerExecutionStore>,
     pub(crate) session: AgentSessionContext,
-    pub(crate) execution: Option<(
-        std::sync::Weak<crate::runtime::WorkerRpcHost>,
-        agent_protocol::NodeAuth,
-    )>,
+    pub(crate) execution: Option<std::sync::Weak<crate::runtime::WorkerRpcHost>>,
 }
 
 impl AgentControl for SubagentService {

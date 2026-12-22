@@ -41,10 +41,6 @@ async fn access_service_with_store(
         coordinator.clone(),
     ));
     for record in records {
-        sessions
-            .save_initial_settings(&record, &record.user_id)
-            .await
-            .unwrap();
         store.insert_session_record(&record).await.unwrap();
     }
     let projects = Arc::new(crate::project::ProjectService::new(project_store));

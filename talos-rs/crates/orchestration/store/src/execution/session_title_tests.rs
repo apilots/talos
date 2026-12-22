@@ -104,28 +104,26 @@ async fn title_result_replays_after_restart_and_rejects_other_scope_or_generatio
         .unwrap_err()
         .is_code(ErrorCode::PermissionDenied));
     finish_turn(&store, &session(), "next", 2).await;
-    let mut display = agent_protocol::SessionDisplayRequest {
-        agent_id: session().agent_id,
-        session_id: session().session_id,
-        pinned: Some(true),
-        ..Default::default()
-    };
+    let sessions = register_session(&store, &session().session_id, None).await;
+    use crate::session::SessionStore;
+    assert!(sessions
+        .set_session_pinned(&session().session_id, true)
+        .await
+        .unwrap());
     assert!(
-        store
-            .session_display("alice", display.clone())
+        sessions
+            .load_hydrated_session(&session().session_id)
             .await
+            .unwrap()
             .unwrap()
             .pinned
     );
     store.clear(&session(), 0).await.unwrap();
-    display.pinned = None;
-    display.generation = Some(0);
-    assert!(store
-        .session_display("alice", display.clone())
+    let current = sessions
+        .load_hydrated_session(&session().session_id)
         .await
-        .is_err());
-    display.generation = None;
-    let current = store.session_display("alice", display).await.unwrap();
+        .unwrap()
+        .unwrap();
     assert!(current.pinned);
     assert_eq!(current.title, talos_types::DEFAULT_SESSION_TITLE);
     assert!(store
@@ -133,6 +131,27 @@ async fn title_result_replays_after_restart_and_rejects_other_scope_or_generatio
         .await
         .unwrap_err()
         .is_code(ErrorCode::Conflict));
+}
+
+async fn register_session(
+    store: &WorkerExecutionStore,
+    session_id: &str,
+    title: Option<&str>,
+) -> crate::session::DatabaseSessionStore {
+    let sessions =
+        crate::session::DatabaseSessionStore::new(std::sync::Arc::new(store.storage.clone()))
+            .await
+            .unwrap();
+    let mut record = crate::test_support::test_session_record(session_id);
+    record.agent_id = session().agent_id;
+    record.user_id = session().workspace.user_id;
+    record.workspace_id = session().workspace.workspace_id;
+    if let Some(title) = title {
+        record.title = title.into();
+    }
+    use crate::session::SessionStore;
+    sessions.insert_session_record(&record).await.unwrap();
+    sessions
 }
 
 #[tokio::test]
@@ -143,19 +162,14 @@ async fn user_title_suppresses_generation_without_a_retained_result() {
         session: session(),
         identity: AgentTurnRef::new("session", "turn"),
     };
-    let display = store
-        .session_display(
-            "alice",
-            agent_protocol::SessionDisplayRequest {
-                agent_id: session().agent_id,
-                session_id: session().session_id,
-                initial_title: "User title".into(),
-                ..Default::default()
-            },
-        )
+    let sessions = register_session(&store, &session().session_id, Some("User title")).await;
+    use crate::session::SessionStore;
+    let current = sessions
+        .load_hydrated_session(&session().session_id)
         .await
+        .unwrap()
         .unwrap();
-    assert_eq!(display.title, "User title");
+    assert_eq!(current.title, "User title");
     finish_turn(&store, &session(), "turn", 2).await;
     assert!(store.read_session_title(&params).await.unwrap().is_none());
     assert!(!store.needs_session_title(&params).await.unwrap());

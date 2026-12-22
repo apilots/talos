@@ -574,7 +574,7 @@ async fn disabled_definition_cannot_admit_a_new_session() {
 async fn definition_publication_updates_an_existing_execution_entry() {
     let home = tempfile::tempdir().unwrap();
     let worker = build_worker(home.path()).await;
-    let (host, auth) = worker
+    let host = worker
         .start_local(talos_error::SessionOwnerKind::Server)
         .await
         .unwrap();
@@ -582,7 +582,7 @@ async fn definition_publication_updates_an_existing_execution_entry() {
     let mut session = run(&worker, "default", "publication-check").context.session;
     session.agent_id = "agent-id".into();
     let before = worker
-        .local_harness(&host, "agent-id", &auth, &coordinator)
+        .local_harness(&host, "agent-id", &coordinator)
         .unwrap();
     assert!(before
         .close_session(session.clone(), Default::default())
@@ -593,7 +593,7 @@ async fn definition_publication_updates_an_existing_execution_entry() {
     let definitions = worker.agent_definitions();
     let created = definitions.create(context(), create()).await.unwrap();
     let active = worker
-        .local_harness(&host, &created.agent_id, &auth, &coordinator)
+        .local_harness(&host, &created.agent_id, &coordinator)
         .unwrap();
     active
         .close_session(session.clone(), Default::default())
@@ -610,7 +610,7 @@ async fn definition_publication_updates_an_existing_execution_entry() {
         .await
         .unwrap();
     let after = worker
-        .local_harness(&host, &created.agent_id, &auth, &coordinator)
+        .local_harness(&host, &created.agent_id, &coordinator)
         .unwrap();
     assert!(after
         .close_session(session, Default::default())

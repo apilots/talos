@@ -12,7 +12,7 @@ pub(crate) use dispatch::LocalInputSource;
 
 use super::session::BoundSession;
 use crate::execution::{QueueResourceBinder, WorkerExecution};
-use agent_protocol::{AgentContext, NodeAuth, QueueCommand, QueueReply};
+use agent_protocol::{AgentContext, QueueCommand, QueueReply};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -66,14 +66,13 @@ impl WorkerExecution {
 
     pub(crate) async fn message_queue(
         &self,
-        auth: &NodeAuth,
         context: AgentContext,
         coordinator: &str,
         command: QueueCommand,
         bind: QueueResourceBinder,
     ) -> TalosResult<QueueReply> {
         let id = context.session.session_id.clone();
-        self.authorize_queue(auth, &context.session)?;
+        self.authorize_queue(&context.session)?;
         let state = {
             let mut sessions = self.queue_dispatch.0.lock().expect("queue dispatch lock");
             sessions.entry(id.clone()).or_default().clone()
@@ -85,14 +84,10 @@ impl WorkerExecution {
         }
         let worker = self.clone();
         let peer = coordinator.to_owned();
-        let auth = auth.clone();
         // Keep mutations and permit acknowledgement together on caller cancellation.
         tokio::spawn(async move {
             let reading = matches!(command, QueueCommand::List);
-            let refresh = matches!(
-                command,
-                QueueCommand::RefreshBinding | QueueCommand::PatchBinding { .. }
-            );
+            let refresh = matches!(command, QueueCommand::RefreshBinding);
             let result: TalosResult<QueueReply> = async {
                 let _refresh = if refresh {
                     Some(worker.automation_mutations.write().await)
@@ -100,9 +95,9 @@ impl WorkerExecution {
                     None
                 };
                 let mut pending = state.pending.lock().await;
-                worker.authorize_queue(&auth, &context.session)?;
+                worker.authorize_queue(&context.session)?;
                 if let Some((binding, _)) = &pending.source {
-                    worker.check_session_binding(&auth, &context.session, binding)?;
+                    worker.check_session_binding(&context.session, binding)?;
                 }
                 if let Some(store) = &worker.execution_store {
                     if store.is_retired(&id).await? {
@@ -114,7 +109,6 @@ impl WorkerExecution {
                 }
                 let before = worker.message_queue.list(&id)?.revision;
                 let mut started = None;
-                let mut pinned = None;
                 if !matches!(command, QueueCommand::List | QueueCommand::Watch(_)) {
                     let _ownership = worker.session_owner().pin(&id)?;
                     let _reservation = if refresh {
@@ -127,17 +121,17 @@ impl WorkerExecution {
                         None
                     };
                     let previous = worker.queue_binding(&id);
-                    let binding = worker.bind_session(&auth, context.clone(), &peer)?;
+                    let binding = worker.bind_session(context.clone(), &peer)?;
                     let mut candidate = Pending {
                         source: Some((binding.clone(), bind)),
                     };
                     started = async {
                         if refresh {
-                            pinned = worker.update_queue_binding(&binding, &command).await?;
+                            worker
+                                .refresh_automation_context(&binding, /*idle_refresh*/ true)
+                                .await?;
                         }
-                        worker
-                            .apply_queue(&auth, &id, &mut candidate, command)
-                            .await
+                        worker.apply_queue(&id, &mut candidate, command).await
                     }
                     .await
                     .inspect_err(|_| {
@@ -173,7 +167,6 @@ impl WorkerExecution {
                     _ => false,
                 };
                 Ok(QueueReply {
-                    pinned,
                     waiting_for_input,
                     queue,
                     started,
@@ -206,48 +199,8 @@ impl WorkerExecution {
         .map_err(|e| TalosError::internal_with_source("Worker queue operation failed", e))?
     }
 
-    async fn update_queue_binding(
-        &self,
-        binding: &BoundSession,
-        command: &QueueCommand,
-    ) -> TalosResult<Option<bool>> {
-        let QueueCommand::PatchBinding {
-            expected,
-            settings,
-            generation,
-            pinned,
-        } = command
-        else {
-            self.refresh_automation_context(binding, /*idle_refresh*/ true)
-                .await?;
-            return Ok(None);
-        };
-        let store = self.execution_store.as_ref().ok_or_else(|| {
-            TalosError::new(ErrorCode::ServiceUnavailable, "Worker journal unavailable.")
-        })?;
-        let context = binding.context();
-        store
-            .patch_binding(
-                context,
-                binding.owner.as_deref(),
-                &binding.peer,
-                agent_protocol::SessionDisplayRequest {
-                    session_id: context.session.session_id.clone(),
-                    agent_id: context.session.agent_id.clone(),
-                    expected_settings: Some(expected.as_ref().clone()),
-                    settings: Some(settings.as_ref().clone()),
-                    generation: Some(*generation),
-                    pinned: *pinned,
-                    ..Default::default()
-                },
-            )
-            .await
-            .map(Some)
-    }
-
     async fn apply_queue(
         &self,
-        auth: &NodeAuth,
         id: &str,
         pending: &mut Pending,
         command: QueueCommand,
@@ -259,9 +212,9 @@ impl WorkerExecution {
                 let binding = &pending.source.as_ref().expect("bound queue").0;
                 let (input, guard) = self.prepare_queue_input(binding, input, None).await?;
                 agent_protocol::validate_user_input(&input)?;
-                self.with_queue_write(auth, || queue.add(id, input))?;
+                self.with_queue_write(|| queue.add(id, input))?;
                 drop(guard);
-                match self.try_dispatch_next(auth, id, pending).await {
+                match self.try_dispatch_next(id, pending).await {
                     Ok(result) => return Ok(result),
                     Err(error) => {
                         tracing::warn!(session_id=id, %error,"queued message was retained after automatic dispatch failed")
@@ -284,7 +237,7 @@ impl WorkerExecution {
             }
             Start { message_id } => {
                 return self
-                    .start_queued_message(auth, id, pending, message_id.as_deref())
+                    .start_queued_message(id, pending, message_id.as_deref())
                     .await
                     .map(Some)
             }
@@ -294,21 +247,16 @@ impl WorkerExecution {
                 command,
             } => {
                 let binding = &pending.source.as_ref().expect("bound queue").0;
-                self.steer_queued_message(auth, binding, &message_id, &turn_id, command)
+                self.steer_queued_message(binding, &message_id, &turn_id, command)
                     .await?;
             }
-            RefreshBinding | PatchBinding { .. } => {}
+            RefreshBinding => {}
             List | Watch(_) => unreachable!(),
         }
         Ok(None)
     }
 
-    pub(crate) fn advance_queue(
-        &self,
-        auth: NodeAuth,
-        id: String,
-        completed: Option<Arc<BoundSession>>,
-    ) {
+    pub(crate) fn advance_queue(&self, id: String, completed: Option<Arc<BoundSession>>) {
         let Some(state) = self
             .queue_dispatch
             .0
@@ -335,7 +283,7 @@ impl WorkerExecution {
                 }) {
                     *binding = latest;
                 }
-                if let Err(error) = worker.try_dispatch_next(&auth, &id, &mut pending).await {
+                if let Err(error) = worker.try_dispatch_next(&id, &mut pending).await {
                     talos_logging::report_error(&error);
                 }
                 if worker
@@ -392,7 +340,6 @@ impl WorkerExecution {
 
     pub(crate) async fn advance_local_queue(
         &self,
-        auth: &NodeAuth,
         binding: &Arc<BoundSession>,
         bind: &QueueResourceBinder,
     ) -> TalosResult<()> {
@@ -423,7 +370,7 @@ impl WorkerExecution {
         }) = queue.messages.first().map(|m| &m.source)
         else {
             pending.source = Some((binding.clone(), bind.clone()));
-            let dispatched = self.try_dispatch_next(auth, id, &mut pending).await;
+            let dispatched = self.try_dispatch_next(id, &mut pending).await;
             if self.message_queue.list(id)?.messages.is_empty() {
                 pending.source = None;
             }
@@ -456,7 +403,6 @@ impl WorkerExecution {
         let result = match prepared {
             Ok(Some((input, origin))) => {
                 self.submit_local_input(
-                    auth,
                     binding,
                     bind,
                     input,

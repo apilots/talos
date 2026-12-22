@@ -1,7 +1,7 @@
 //! Session automation policy. The original Turn owner performs all execution.
 use super::message_queue::SessionMessageQueueService;
 use crate::execution::WorkerExecution;
-use agent_protocol::{AgentContext, NodeAuth};
+use agent_protocol::AgentContext;
 mod goal;
 mod management;
 mod user;
@@ -238,7 +238,6 @@ impl SessionAutomationService {
     pub(crate) async fn enqueue_loop(
         &self,
         worker: &WorkerExecution,
-        auth: &NodeAuth,
         session: &AgentContext,
         task: &SessionLoop,
     ) -> TalosResult<()> {
@@ -262,7 +261,7 @@ impl SessionAutomationService {
                 Err(error) => return Err(error),
             }
         }
-        self.enqueue_prepared_loop(worker, auth, session, &claimed, input)
+        self.enqueue_prepared_loop(worker, session, &claimed, input)
             .await?;
         self.emit(&session.session.session_id);
         Ok(())
@@ -270,12 +269,11 @@ impl SessionAutomationService {
     async fn enqueue_prepared_loop(
         &self,
         worker: &WorkerExecution,
-        auth: &NodeAuth,
         session: &AgentContext,
         task: &SessionLoop,
         input: AgentUserInput,
     ) -> TalosResult<()> {
-        match worker.with_queue_write(auth, || {
+        match worker.with_queue_write(|| {
             self.queue.add_loop(
                 &session.session.session_id,
                 input,

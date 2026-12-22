@@ -35,11 +35,7 @@ impl ProjectService {
         p: ProjectRecord,
         rename: Option<String>,
     ) -> TalosResult<ProjectRecord> {
-        if p.retiring
-            || p.pending
-            || context.user_id != p.user_id
-            || p.directory.as_os_str().is_empty()
-        {
+        if context.user_id != p.user_id || p.directory.as_os_str().is_empty() {
             return Err(TalosError::new(
                 ErrorCode::ResourceNotFound,
                 "Project not found.",
@@ -62,7 +58,7 @@ impl ProjectService {
     ) -> TalosResult<Vec<ProjectRecord>> {
         Ok(bindings
             .into_iter()
-            .filter(|p| !p.pending && !p.retiring && !p.directory.as_os_str().is_empty())
+            .filter(|p| !p.directory.as_os_str().is_empty())
             .collect())
     }
 

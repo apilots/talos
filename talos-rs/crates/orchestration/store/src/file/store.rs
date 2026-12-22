@@ -142,6 +142,7 @@ impl DatabaseFileStore {
     }
 }
 
+#[cfg(test)]
 pub(crate) async fn project_file_count(
     db: &mut sqlx::SqliteConnection,
     id: &str,

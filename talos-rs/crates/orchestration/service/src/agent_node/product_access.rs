@@ -30,6 +30,8 @@ enum ProductNodes {
         agent_catalog: Option<Arc<StorageAgentMetadataStore>>,
         #[cfg(test)]
         test_available_nodes: Arc<RwLock<std::collections::HashSet<String>>>,
+        #[cfg(test)]
+        test_node_types: Arc<RwLock<std::collections::HashMap<String, NodeType>>>,
     },
 }
 
@@ -53,6 +55,8 @@ impl ProductNodeAccess {
                 agent_catalog: None,
                 #[cfg(test)]
                 test_available_nodes: Default::default(),
+                #[cfg(test)]
+                test_node_types: Default::default(),
             },
             admission,
         }
@@ -379,8 +383,22 @@ impl ProductNodeAccess {
 
     pub async fn node_type(&self, actor: &Actor, node_id: &str) -> TalosResult<Option<NodeType>> {
         match &self.kind {
-            ProductNodes::Local { store, .. } => {
-                Ok(owned_node(store.as_ref(), actor, node_id).await?.node_type)
+            ProductNodes::Local {
+                store,
+                #[cfg(test)]
+                test_node_types,
+                ..
+            } => {
+                let record = owned_node(store.as_ref(), actor, node_id).await?;
+                #[cfg(test)]
+                if record.node_type.is_none() {
+                    return Ok(test_node_types
+                        .read()
+                        .expect("test node types lock")
+                        .get(node_id)
+                        .copied());
+                }
+                Ok(record.node_type)
             }
             ProductNodes::Computer { .. } => {
                 let _ = (actor, node_id);
@@ -396,11 +414,26 @@ impl ProductNodeAccess {
         expected: NodeType,
     ) -> TalosResult<()> {
         match &self.kind {
-            ProductNodes::Local { store, .. } => {
+            ProductNodes::Local {
+                store,
+                #[cfg(test)]
+                test_node_types,
+                ..
+            } => {
                 let record = store.get(node_id).await?.ok_or_else(not_found)?;
+                #[cfg(test)]
+                let node_type = record.node_type.or_else(|| {
+                    test_node_types
+                        .read()
+                        .expect("test node types lock")
+                        .get(node_id)
+                        .copied()
+                });
+                #[cfg(not(test))]
+                let node_type = record.node_type;
                 if record.mode != NodeMode::Remote
                     || record.owner_user_id.as_deref() != Some(user_id)
-                    || record.node_type != Some(expected)
+                    || node_type != Some(expected)
                 {
                     return Err(TalosError::new(
                         ErrorCode::PermissionDenied,
@@ -466,36 +499,37 @@ impl ProductNodeAccess {
         node_type: Option<NodeType>,
         available: bool,
     ) -> TalosResult<String> {
-        use talos_store::node::{CreateNodeParams, RegisterNodeParams};
-
         let store = self.store()?;
         let node_id = uuid::Uuid::new_v4().to_string();
         let now_at = now();
-        let cred_hash = [1_u8; 32];
         store
-            .create(CreateNodeParams {
+            .cache_remote_computer(&NodeInfo {
                 node_id: node_id.clone(),
-                owner_user_id: Some(actor.user_id.clone()),
                 display_name: display_name.to_owned(),
                 mode: NodeMode::Remote,
                 endpoint: None,
-                credential_hash: Some(cred_hash),
-                credential_expires_at: Some(now_at + 3600),
-                now_at,
+                status: NodeStatus::Enabled,
+                health: NodeHealth::Unknown,
+                lease_expires_at: None,
+                last_heartbeat_at: None,
+                created_at: now_at,
+                updated_at: now_at,
+                owner_user_id: Some(actor.user_id.clone()),
+                available,
+                credential_expires_at: None,
+                system_info: None,
             })
             .await?;
         if let Some(node_type) = node_type {
-            store
-                .register(RegisterNodeParams {
-                    node_type,
-                    system_info: None,
-                    node_id: node_id.clone(),
-                    expected_credential_hash: cred_hash,
-                    lease_token_hash: [2_u8; 32],
-                    lease_expires_at: now_at + 90,
-                    now_at,
-                })
-                .await?;
+            if let ProductNodes::Local {
+                test_node_types, ..
+            } = &self.kind
+            {
+                test_node_types
+                    .write()
+                    .expect("test node types lock")
+                    .insert(node_id.clone(), node_type);
+            }
         }
         if available {
             self.set_test_node_available(&node_id, true);
@@ -510,13 +544,16 @@ impl ProductNodeAccess {
         node_id: &str,
     ) -> TalosResult<()> {
         let store = self.store()?;
-        let expected_lease = store
-            .get(node_id)
-            .await?
-            .and_then(|record| record.lease_token_hash);
-        store
-            .delete_owned(node_id, &actor.user_id, expected_lease)
-            .await?;
+        store.delete_owned(node_id, &actor.user_id).await?;
+        if let ProductNodes::Local {
+            test_node_types, ..
+        } = &self.kind
+        {
+            test_node_types
+                .write()
+                .expect("test node types lock")
+                .remove(node_id);
+        }
         self.set_test_node_available(node_id, false);
         Ok(())
     }

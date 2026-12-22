@@ -1,6 +1,6 @@
 use super::*;
-use crate::node::{AgentNodeStore, CreateNodeParams, DatabaseAgentNodeStore};
-use agent_protocol::{AgentDefinitionObservation, NodeMode};
+use crate::node::{AgentNodeStore, DatabaseAgentNodeStore};
+use agent_protocol::{AgentDefinitionObservation, NodeHealth, NodeMode, NodeStatus};
 use talos_storage::SqliteStorage;
 
 async fn setup() -> (Arc<SqliteStorage>, StorageAgentMetadataStore) {
@@ -12,15 +12,21 @@ async fn setup() -> (Arc<SqliteStorage>, StorageAgentMetadataStore) {
         ("node-c", "other-owner"),
     ] {
         nodes
-            .create(CreateNodeParams {
+            .confirm_remote_computer(&talos_types::NodeInfo {
                 node_id: node_id.into(),
                 owner_user_id: Some(owner_id.into()),
                 display_name: "Worker".into(),
                 mode: NodeMode::Remote,
                 endpoint: None,
-                credential_hash: Some([11; 32]),
-                credential_expires_at: Some(300),
-                now_at: 10,
+                status: NodeStatus::Enabled,
+                health: NodeHealth::Unknown,
+                lease_expires_at: None,
+                last_heartbeat_at: None,
+                created_at: 10,
+                updated_at: 10,
+                available: false,
+                credential_expires_at: None,
+                system_info: None,
             })
             .await
             .unwrap();
@@ -42,7 +48,7 @@ fn agent(node_id: &str, agent_id: &str) -> AgentRef {
 
 #[tokio::test]
 async fn concurrent_names_are_unique_within_the_same_computer() {
-    let (storage, store) = setup().await;
+    let (_storage, store) = setup().await;
     let first = agent("node-a", "agent-a");
     let second = agent("node-a", "agent-b");
     let remote = agent("node-b", "agent-a");
@@ -65,14 +71,7 @@ async fn concurrent_names_are_unique_within_the_same_computer() {
     let error = store.reserve_name(&loser, "Reviewer").await.unwrap_err();
     assert_eq!(error.error_code(), ErrorCode::Conflict);
 
-    storage
-        .execute(
-            "UPDATE agent_nodes SET lease_token_hash=zeroblob(32), lease_expires_at=20 WHERE node_id=?",
-            &[&winner.node_id],
-        )
-        .await
-        .unwrap();
-    store.observe(&winner.node_id, &[]).await.unwrap();
+    store.release_name(&winner, "Reviewer").await.unwrap();
     assert_eq!(
         store.reserve_name(&loser, "Reviewer").await.unwrap(),
         AgentNameClaim::New

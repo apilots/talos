@@ -5,7 +5,6 @@ use talos_tools::{AutomationControl, AutomationControlFuture};
 pub(crate) struct ModelControl {
     pub(crate) host: Weak<crate::runtime::WorkerRpcHost>,
     pub(crate) session: AgentSessionContext,
-    pub(crate) auth: NodeAuth,
     pub(crate) owner: Option<String>,
 }
 impl AutomationControl for ModelControl {
@@ -24,7 +23,7 @@ impl AutomationControl for ModelControl {
                 return Err(TalosError::authorization_denied());
             }
             let peer = worker.active_caller_peer(&self.session, caller)?;
-            let binding = worker.child_parent(&self.auth, &self.session, &peer)?;
+            let binding = worker.child_parent(&self.session, &peer)?;
             let context = binding.context();
             let policy = worker.automation_service()?;
             let owner = self
@@ -38,7 +37,6 @@ impl AutomationControl for ModelControl {
             let result = policy
                 .execute(
                     worker,
-                    &self.auth,
                     context,
                     request.action,
                     AutomationCaller::Model {

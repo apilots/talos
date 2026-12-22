@@ -135,8 +135,8 @@ async fn legacy_peer_file_is_invisible_and_preserved() {
         .await
         .unwrap();
     target
-        .projects
-        .retire_project(&actor.user_id, &project.project_id)
+        .project_store
+        .delete_project(&project.project_id, &actor.user_id)
         .await
         .unwrap();
     let status: String = sqlx::query_scalar(

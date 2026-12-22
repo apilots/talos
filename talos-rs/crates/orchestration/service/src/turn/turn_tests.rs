@@ -357,14 +357,8 @@ fn test_session() -> SessionRecord {
     }
 }
 
-async fn create_test_session_record(service: &TurnService, store: Arc<DatabaseSessionStore>) {
+async fn create_test_session_record(_service: &TurnService, store: Arc<DatabaseSessionStore>) {
     let record = test_session();
-    service
-        .execution
-        .sessions
-        .save_initial_settings(&record, &record.user_id)
-        .await
-        .unwrap();
     store
         .insert_session_record(&record)
         .await
@@ -476,12 +470,6 @@ async fn provider_default_without_model_id_settles_the_turn() {
         reasoning_effort: None,
         agent_options: Some(Default::default()),
     });
-    service
-        .execution
-        .sessions
-        .save_initial_settings(&session, &session.user_id)
-        .await
-        .unwrap();
     store.insert_session_record(&session).await.unwrap();
     let request = crate::test_support::start_turn_request(&session.id, "hello");
     let accepted = submit_test_start(&service, session, request, None)

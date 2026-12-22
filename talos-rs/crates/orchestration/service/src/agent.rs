@@ -9,7 +9,6 @@ pub(crate) mod session_tool;
 pub(crate) mod subagent;
 pub use crate::manager::definitions::AgentDefinitions;
 use crate::runtime::WorkerRpcHost;
-use agent_protocol::NodeAuth;
 use std::sync::Arc;
 pub use talos_agent::AgentRouter;
 use talos_error::TalosResult;
@@ -23,13 +22,11 @@ impl crate::runtime::TalosWorker {
         &self,
         host: &WorkerRpcHost,
         agent_id: &str,
-        auth: &NodeAuth,
         coordinator_id: &str,
     ) -> TalosResult<Arc<dyn agent_protocol::AgentHarness>> {
         self.ensure_execution_host(host)?;
         host.execution.local_harness(
             agent_id.to_owned(),
-            auth.clone(),
             coordinator_id.to_owned(),
             host.local_resources(),
         )
@@ -38,9 +35,8 @@ impl crate::runtime::TalosWorker {
     pub fn local_environment(
         &self,
         host: &WorkerRpcHost,
-        auth: NodeAuth,
     ) -> TalosResult<Arc<dyn agent_protocol::WorkerEnvironment>> {
         self.ensure_execution_host(host)?;
-        host.execution.local_environment(auth)
+        host.execution.local_environment()
     }
 }

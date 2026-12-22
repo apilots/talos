@@ -381,20 +381,27 @@ impl Fixture {
         .await
         .unwrap();
         // Leave "fast" absent to exercise access before the directory refresh completes.
+        let now = chrono::Utc::now().timestamp();
         for node_id in ["slow", "resumed"] {
             runtime
                 .host
                 .stores
                 .nodes
-                .create(talos_store::node::CreateNodeParams {
+                .confirm_remote_computer(&talos_types::NodeInfo {
                     node_id: node_id.into(),
-                    owner_user_id: Some("account".into()),
                     display_name: node_id.into(),
-                    mode: agent_protocol::NodeMode::Remote,
+                    mode: talos_types::NodeMode::Remote,
                     endpoint: None,
-                    credential_hash: None,
+                    status: talos_types::NodeStatus::Enabled,
+                    health: talos_types::NodeHealth::Healthy,
+                    lease_expires_at: None,
+                    last_heartbeat_at: None,
+                    created_at: now,
+                    updated_at: now,
+                    owner_user_id: Some("account".into()),
+                    available: true,
                     credential_expires_at: None,
-                    now_at: chrono::Utc::now().timestamp(),
+                    system_info: None,
                 })
                 .await
                 .unwrap();

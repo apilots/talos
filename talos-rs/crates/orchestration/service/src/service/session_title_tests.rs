@@ -121,15 +121,10 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
             .await
             .unwrap();
         if existing_title {
-            journal
-                .session_display(
-                    &scope.workspace.user_id,
-                    agent_protocol::SessionDisplayRequest {
-                        session_id: session_id.into(),
-                        agent_id: scope.agent_id.clone(),
-                        initial_title: "User title".into(),
-                        ..Default::default()
-                    },
+            storage
+                .execute(
+                    "UPDATE sessions SET title = 'User title' WHERE session_key = ?",
+                    &[session_id],
                 )
                 .await
                 .unwrap();

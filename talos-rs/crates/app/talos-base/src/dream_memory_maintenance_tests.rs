@@ -267,20 +267,17 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         )
         .await;
     }
-    let (worker_api, worker_auth) = worker
+    let worker_api = worker
         .start_local(talos_error::SessionOwnerKind::Server)
         .await
         .unwrap();
-    let environment = worker
-        .local_environment(&worker_api, worker_auth.clone())
-        .unwrap();
+    let environment = worker.local_environment(&worker_api).unwrap();
     let factory_worker = worker.clone();
     let factory_host = worker_api.clone();
-    let factory_auth = worker_auth.clone();
     let coordinator_id = "11111111-1111-4111-8111-111111111111".to_owned();
     let harness_factory: talos_service::coordinator::WorkerHarnessFactory =
         Arc::new(move |agent_id| {
-            factory_worker.local_harness(&factory_host, agent_id, &factory_auth, &coordinator_id)
+            factory_worker.local_harness(&factory_host, agent_id, &coordinator_id)
         });
     coordinator
         .register_worker(

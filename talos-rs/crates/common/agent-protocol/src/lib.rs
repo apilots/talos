@@ -41,10 +41,9 @@ pub use capability::{AgentCapabilities, AgentUserActionKind, AgentUserContentKin
 pub use checkpoint::AgentRunCheckpoint;
 pub use context::{AgentContext, AgentSessionContext};
 pub use node::{
-    heartbeat_is_recent, CreateNodeRequest, CreatedNode, Deployment, GetNodeRequest,
-    HeartbeatParams, HeartbeatResult, LeaseValidity, ListNodesRequest, NodeAuth, NodeCredential,
-    NodeHealth, NodeInfo, NodeMode, NodePage, NodeRequest, NodeStatus, RegisterParams,
-    Registration, RegistrationAdmission, RotateCredentialRequest, UpdateNodeRequest,
+    CreateNodeRequest, CreatedNode, Deployment, GetNodeRequest, ListNodesRequest, NodeCredential,
+    NodeHealth, NodeInfo, NodeMode, NodePage, NodeStatus, RotateCredentialRequest,
+    UpdateNodeRequest,
 };
 pub use port::{AgentFuture, AgentHarness};
 pub use reducer::AgentEventReducer;

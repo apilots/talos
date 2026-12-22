@@ -4,7 +4,6 @@ use crate::execution::QueueResourceBinder;
 impl WorkerExecution {
     pub(super) async fn execute_user(
         &self,
-        auth: &NodeAuth,
         binding: &Arc<BoundSession>,
         bind: &QueueResourceBinder,
         action: AutomationAction,
@@ -58,7 +57,7 @@ impl WorkerExecution {
             .map(|m| m.id)
             .collect::<std::collections::HashSet<_>>();
         let mut result = automation
-            .execute(self, auth, session, action, AutomationCaller::User)
+            .execute(self, session, action, AutomationCaller::User)
             .await?;
         let new_wake = self
             .message_queue
@@ -75,7 +74,7 @@ impl WorkerExecution {
                 );
             }
             let progression: TalosResult<()> = self
-                .advance_automation(auth, binding, bind, chrono::Utc::now().timestamp(), true)
+                .advance_automation(binding, bind, chrono::Utc::now().timestamp(), true)
                 .await;
             if let Err(error) = progression {
                 talos_logging::report_error(&error);

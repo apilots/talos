@@ -156,9 +156,6 @@ impl SessionService {
                 {
                     return Err(TalosError::authorization_denied());
                 }
-            } else {
-                self.save_initial_settings(child, &scope.workspace.user_id)
-                    .await?;
             }
         }
         let bindings = children

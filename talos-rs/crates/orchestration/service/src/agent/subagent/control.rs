@@ -1,5 +1,5 @@
 use super::*;
-use agent_protocol::{AgentInputParams, AgentInterruptParams, NodeAuth};
+use agent_protocol::{AgentInputParams, AgentInterruptParams};
 use talos_agent_api::AgentInterruptOutcome;
 use talos_error::ErrorCode;
 use talos_types::{AgentUserContent, AgentUserInput};
@@ -10,8 +10,8 @@ impl SubagentService {
     pub(super) fn execution(
         &self,
         caller: &AgentCaller,
-    ) -> TalosResult<(Arc<crate::runtime::WorkerRpcHost>, &NodeAuth, String)> {
-        let (host, auth) = self
+    ) -> TalosResult<(Arc<crate::runtime::WorkerRpcHost>, String)> {
+        let host = self
             .execution
             .as_ref()
             .ok_or_else(TalosError::authorization_denied)?;
@@ -19,7 +19,7 @@ impl SubagentService {
             TalosError::new(ErrorCode::ServiceUnavailable, "Worker execution stopped")
         })?;
         let peer = host.execution.active_caller_peer(&self.session, caller)?;
-        Ok((host, auth, peer))
+        Ok((host, peer))
     }
 
     pub(super) async fn send_message(
@@ -57,10 +57,9 @@ impl SubagentService {
             },
             chrono::Utc::now().timestamp(),
         )?;
-        let (host, auth, peer) = self.execution(&request.caller)?;
+        let (host, peer) = self.execution(&request.caller)?;
         host.execution
             .admit_input(
-                auth,
                 AgentInputParams {
                     session_input: None,
                     command: None,
@@ -95,12 +94,11 @@ impl SubagentService {
         else {
             return self.snapshot(&child).await;
         };
-        let (host, auth, peer) = self.execution(&request.caller)?;
+        let (host, peer) = self.execution(&request.caller)?;
         let events = self.store.subscribe_terminal_turns();
         let result = host
             .execution
             .interrupt_typed(
-                auth,
                 AgentInterruptParams {
                     agent_id: child.agent_id.clone(),
                     identity: identity.clone(),

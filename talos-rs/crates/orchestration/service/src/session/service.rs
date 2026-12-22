@@ -157,10 +157,7 @@ impl SessionService {
                 .get_project(id)
                 .await?
                 .filter(|p| {
-                    p.user_id == record.user_id
-                        && p.execution_node_id == record.execution_node_id
-                        && !p.retiring
-                        && !p.pending
+                    p.user_id == record.user_id && p.execution_node_id == record.execution_node_id
                 })
                 .ok_or_else(|| {
                     TalosError::new(
@@ -201,7 +198,7 @@ impl SessionService {
             .project_store
             .get_project(project_id)
             .await?
-            .filter(|project| project.user_id == user_id && !project.retiring && !project.pending)
+            .filter(|project| project.user_id == user_id)
             .ok_or_else(|| {
                 TalosError::new(
                     talos_error::ErrorCode::ResourceNotFound,

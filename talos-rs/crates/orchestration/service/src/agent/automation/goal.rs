@@ -18,7 +18,6 @@ impl SessionAutomationService {
     pub(crate) async fn continue_goal(
         &self,
         worker: &WorkerExecution,
-        auth: &NodeAuth,
         binding: &Arc<BoundSession>,
         bind: &QueueResourceBinder,
         now: i64,
@@ -80,7 +79,6 @@ impl SessionAutomationService {
                 .await?;
             worker
                 .submit_local_input(
-                    auth,
                     binding,
                     bind,
                     input,

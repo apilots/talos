@@ -52,14 +52,6 @@ impl SessionService {
             .map(|row| row.map(Self::routing_record))
     }
 
-    pub(crate) async fn save_initial_settings(
-        &self,
-        _record: &SessionRecord,
-        _namespace: &str,
-    ) -> TalosResult<()> {
-        Ok(())
-    }
-
     pub(crate) async fn resolve_settings(
         &self,
         record: SessionRecord,

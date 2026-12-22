@@ -28,8 +28,6 @@ async fn project_bindings_and_session_lists_preserve_node_affinity() {
     assert_eq!(first.directory, Path::new("/a"));
     assert_eq!(first.created_at, 10);
     assert_eq!(first.updated_at, 10);
-    assert!(!first.pending);
-    assert!(!first.retiring);
     assert_eq!(store.count_projects_for_owner("user-1").await.unwrap(), 2);
 
     let duplicate = store

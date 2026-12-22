@@ -54,8 +54,8 @@ impl StorageAgentMetadataStore {
         }
         let inserted = transaction
             .execute(
-                "INSERT INTO agents(name_key,node_id,agent_id,system,retired,created_at,pending,lease_token_hash)
-                 SELECT lower(?),?,?,0,0,0,1,lease_token_hash FROM agent_nodes WHERE node_id=? AND revoked=0
+                "INSERT INTO agents(name_key,node_id,agent_id,system,retired,created_at,pending)
+                 SELECT lower(?),?,?,0,0,0,1 FROM agent_nodes WHERE node_id=? AND revoked=0
                  ON CONFLICT(node_id,agent_id,name_key) WHERE pending=1 DO NOTHING",
                 &[name, &target.node_id, &target.agent_id, &target.node_id],
             )
@@ -63,16 +63,15 @@ impl StorageAgentMetadataStore {
         let claim = if inserted == 1 {
             AgentNameClaim::New
         } else {
-            let updated = transaction
-                .execute(
-                    "UPDATE agents
-                     SET lease_token_hash=(SELECT lease_token_hash FROM agent_nodes WHERE node_id=?)
+            let existing = transaction
+                .query(
+                    "SELECT 1 FROM agents
                      WHERE pending=1 AND name_key=lower(?) AND node_id=? AND agent_id=?
                        AND EXISTS(SELECT 1 FROM agent_nodes n WHERE n.node_id=agents.node_id AND n.revoked=0)",
-                    &[&target.node_id, name, &target.node_id, &target.agent_id],
+                    &[name, &target.node_id, &target.agent_id],
                 )
                 .await?;
-            if updated != 1 {
+            if existing.is_empty() {
                 transaction.rollback().await?;
                 return Err(TalosError::authorization_denied());
             }
@@ -107,7 +106,7 @@ impl StorageAgentMetadataStore {
                 "DELETE FROM agents AS r WHERE r.pending=1 AND r.node_id=? AND (
                      EXISTS (
                          SELECT 1 FROM agent_nodes n WHERE n.node_id=r.node_id
-                           AND (n.mode='embedded' OR n.lease_token_hash IS NOT r.lease_token_hash)
+                           AND n.mode='embedded'
                      ) OR EXISTS (
                          SELECT 1 FROM agents a
                          WHERE a.node_id=r.node_id AND a.agent_id=r.agent_id

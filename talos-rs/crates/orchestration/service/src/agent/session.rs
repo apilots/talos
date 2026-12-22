@@ -1,6 +1,6 @@
 //! Worker-local Session policy for subsequent Turn admission.
 use crate::execution::{LocalResourceBinder, WorkerExecution};
-use agent_protocol::{AgentContext, AgentRunExecution, AgentRunParams, NodeAuth};
+use agent_protocol::{AgentContext, AgentRunExecution, AgentRunParams};
 use std::sync::Arc;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
@@ -24,7 +24,6 @@ impl BoundSession {
     pub async fn start(
         self: &Arc<Self>,
         worker: &WorkerExecution,
-        auth: &NodeAuth,
         mut params: AgentRunParams,
         bind: LocalResourceBinder,
     ) -> TalosResult<AgentRunExecution> {
@@ -49,9 +48,7 @@ impl BoundSession {
         };
         params.validate()?;
         worker
-            .admit_start(auth, params, &self.peer, Some(self), |auth, session| {
-                bind(auth, session)
-            })
+            .admit_start(params, &self.peer, Some(self), |session| bind(session))
             .await?
     }
 }

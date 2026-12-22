@@ -1,6 +1,6 @@
 //! Immutable product capability handles for each accepted Worker invocation.
 use crate::runtime::{resource_tools::ResourceTools, TalosWorker, TalosWorkerResources};
-use agent_protocol::{AgentSessionContext, NodeAuth};
+use agent_protocol::AgentSessionContext;
 use std::{
     collections::HashMap,
     sync::{Arc, RwLock},
@@ -11,7 +11,6 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 type Key = (String, String);
 #[derive(Clone)]
 struct BoundResources {
-    auth: NodeAuth,
     invocation_id: String,
     node_id: String,
     product: TalosWorkerResources,
@@ -70,10 +69,6 @@ impl ResourceBindings {
         }
     }
 
-    pub(crate) fn session_auth(&self, context: &AgentSessionContext) -> TalosResult<NodeAuth> {
-        Ok(self.bound(context)?.auth)
-    }
-
     fn bound(&self, context: &AgentSessionContext) -> TalosResult<BoundResources> {
         self.active
             .read()
@@ -106,17 +101,12 @@ impl ResourceBindings {
                         Arc::new(crate::agent::subagent::SubagentService {
                             store: bindings.history.0.clone(),
                             session: context.clone(),
-                            execution: bindings
-                                .host
-                                .get()
-                                .cloned()
-                                .map(|host| (host, resources.auth.clone())),
+                            execution: bindings.host.get().cloned(),
                         }) as Arc<dyn talos_tools::AgentControl>
                     }),
                     automation: bindings.host.get().map(|host| {
                         Arc::new(crate::agent::automation::ModelControl {
                             host: host.clone(),
-                            auth: resources.auth,
                             session: context.clone(),
                             owner: resources.product.session_owner,
                         }) as Arc<dyn talos_tools::AutomationControl>
@@ -128,49 +118,31 @@ impl ResourceBindings {
 
     async fn bind(
         &self,
-        auth: &NodeAuth,
+        node_id: &str,
         context: &AgentSessionContext,
     ) -> TalosResult<Box<dyn Send>> {
+        if let Some(host) = self.host.get().and_then(std::sync::Weak::upgrade) {
+            host.execution.ensure_active()?;
+        }
         let local = self
             .local
             .read()
             .expect("Worker resource lock poisoned")
-            .clone();
-        let owner = self
-            .host
-            .get()
-            .and_then(std::sync::Weak::upgrade)
-            .map(|host| host.execution.authorized_account(auth))
-            .transpose()?
-            .flatten();
-        let resources = if let Some(local) = local.filter(|_| owner.is_none()) {
-            local(context.clone()).await?
-        } else {
-            let owner = owner.ok_or_else(TalosError::authorization_denied)?;
-            let service = self
-                .files
-                .get()
-                .ok_or_else(|| TalosError::internal("Missing Worker file service"))?;
-            let files =
-                crate::manager::files::InvocationFiles::for_session(service.clone(), owner.clone());
-            TalosWorkerResources {
-                attachment_reader: files.clone(),
-                tool_image_store: files,
-                session_owner: Some(owner),
-            }
-        };
-        self.install(auth, context, resources)
+            .clone()
+            .ok_or_else(TalosError::authorization_denied)?;
+        let resources = local(context.clone()).await?;
+        self.install(node_id, context, resources)
     }
 
     pub(crate) fn inherit(
         &self,
         parent: &AgentSessionContext,
-        auth: &NodeAuth,
+        node_id: &str,
         child: &AgentSessionContext,
         lease_owner: Option<&str>,
     ) -> TalosResult<Box<dyn Send>> {
         let bound = self.bound(parent)?;
-        if bound.node_id != auth.node_id
+        if bound.node_id != node_id
             || parent.workspace.user_id != child.workspace.user_id
             || parent.workspace.workspace_id != child.workspace.workspace_id
         {
@@ -186,12 +158,12 @@ impl ResourceBindings {
         if lease_owner.is_none() {
             product.session_owner = None;
         }
-        self.install(auth, child, product)
+        self.install(node_id, child, product)
     }
 
     fn install(
         &self,
-        auth: &NodeAuth,
+        node_id: &str,
         context: &AgentSessionContext,
         resources: TalosWorkerResources,
     ) -> TalosResult<Box<dyn Send>> {
@@ -208,8 +180,7 @@ impl ResourceBindings {
             key.clone(),
             BoundResources {
                 invocation_id: id.clone(),
-                node_id: auth.node_id.clone(),
-                auth: auth.clone(),
+                node_id: node_id.to_owned(),
                 product: resources,
             },
         );
@@ -285,15 +256,20 @@ impl Drop for ResourceGuard {
     }
 }
 impl TalosWorker {
-    pub(crate) fn resource_binder(&self) -> crate::execution::LocalResourceBinder {
+    pub(crate) fn resource_binder(
+        &self,
+        node_id: impl Into<String>,
+    ) -> crate::execution::LocalResourceBinder {
         let resources = self.resource_bindings.clone();
         let namespace = self.execution_namespace.clone();
-        Arc::new(move |auth, session| {
+        let node_id = node_id.into();
+        Arc::new(move |session| {
             let resources = resources.clone();
             let namespace = namespace.clone();
-            let (auth, session) = (auth.clone(), session.clone());
+            let node_id = node_id.clone();
+            let session = session.clone();
             Box::pin(async move {
-                let resources = resources.bind(&auth, &session).await?;
+                let resources = resources.bind(&node_id, &session).await?;
                 Ok(Box::new((resources, namespace)) as Box<dyn Send>)
             })
         })
@@ -335,10 +311,7 @@ mod tests {
         let bindings = ResourceBindings::new(Arc::new(
             crate::agent::execution_history::WorkerExecutionHistory(store),
         ));
-        let auth = NodeAuth {
-            node_id: "registered".into(),
-            token: "test".into(),
-        };
+        let node_id = "registered";
         let parent = scope();
         let mut child = parent.clone();
         child.session_id = "child".into();
@@ -349,19 +322,19 @@ mod tests {
             tool_image_store: Arc::new(UnusedFiles),
             session_owner: Some("owner".into()),
         };
-        let root = bindings.install(&auth, &parent, files.clone()).unwrap();
+        let root = bindings.install(node_id, &parent, files.clone()).unwrap();
         assert!(bindings
-            .inherit(&parent, &auth, &child, Some("other"))
+            .inherit(&parent, node_id, &child, Some("other"))
             .is_err());
         let _child = bindings
-            .inherit(&parent, &auth, &child, Some("owner"))
+            .inherit(&parent, node_id, &child, Some("owner"))
             .unwrap();
         drop(root);
         assert!(bindings
-            .inherit(&parent, &auth, &grandchild, Some("owner"))
+            .inherit(&parent, node_id, &grandchild, Some("owner"))
             .is_err());
         let _grandchild = bindings
-            .inherit(&child, &auth, &grandchild, Some("owner"))
+            .inherit(&child, node_id, &grandchild, Some("owner"))
             .unwrap();
         let bound = bindings.bound(&grandchild).unwrap().product;
         assert!(Arc::ptr_eq(
@@ -403,16 +376,7 @@ mod tests {
             limit: 10,
             message_limit: 64,
         };
-        let embedded_guard = bindings
-            .bind(
-                &NodeAuth {
-                    node_id: "embedded".into(),
-                    token: "embedded-boundary".into(),
-                },
-                &context,
-            )
-            .await
-            .unwrap();
+        let embedded_guard = bindings.bind("embedded", &context).await.unwrap();
         let embedded = resolve(&context).unwrap();
         assert_eq!(
             embedded.session_history_reader.source_node_id().as_deref(),
@@ -459,16 +423,7 @@ mod tests {
             matches!(resolve(&context), Err(error) if error.is_code(ErrorCode::PermissionDenied))
         );
 
-        let registered_guard = bindings
-            .bind(
-                &NodeAuth {
-                    node_id: "registered-worker".into(),
-                    token: "registered-boundary".into(),
-                },
-                &context,
-            )
-            .await
-            .unwrap();
+        let registered_guard = bindings.bind("registered-worker", &context).await.unwrap();
         let registered = resolve(&context).unwrap();
         assert_eq!(
             registered
@@ -591,27 +546,8 @@ mod tests {
                 })
             })
         }));
-        let _guard = bindings
-            .bind(
-                &NodeAuth {
-                    node_id: "embedded".into(),
-                    token: "local".into(),
-                },
-                &root,
-            )
-            .await
-            .unwrap();
-        let _child_guard = bindings
-            .inherit(
-                &root,
-                &NodeAuth {
-                    node_id: "embedded".into(),
-                    token: "local".into(),
-                },
-                &child,
-                None,
-            )
-            .unwrap();
+        let _guard = bindings.bind("embedded", &root).await.unwrap();
+        let _child_guard = bindings.inherit(&root, "embedded", &child, None).unwrap();
         let resolve = bindings.resolver(Arc::new(talos_tools::ToolRegistry::default()));
         let tools = resolve(&root).unwrap().tool_executor;
         let control = tools

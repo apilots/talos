@@ -12,7 +12,6 @@ pub(crate) enum LocalInputSource<'a> {
 impl WorkerExecution {
     pub(super) async fn try_dispatch_next(
         &self,
-        auth: &NodeAuth,
         session_id: &str,
         pending: &mut Pending,
     ) -> TalosResult<Option<StartTurnResponse>> {
@@ -43,10 +42,7 @@ impl WorkerExecution {
         else {
             return Ok(None);
         };
-        match self
-            .submit_queue_reservation(auth, pending, reservation)
-            .await
-        {
+        match self.submit_queue_reservation(pending, reservation).await {
             Ok(result) => Ok(Some(result)),
             Err(error) if error.is_code(ErrorCode::ActiveTurnRunning) => Ok(None),
             Err(error) => Err(error),
@@ -55,7 +51,6 @@ impl WorkerExecution {
 
     pub(super) async fn start_queued_message(
         &self,
-        auth: &NodeAuth,
         session_id: &str,
         pending: &mut Pending,
         message_id: Option<&str>,
@@ -91,20 +86,17 @@ impl WorkerExecution {
                 "Automatic Loop messages are read-only.",
             ));
         }
-        self.submit_queue_reservation(auth, pending, reservation)
-            .await
+        self.submit_queue_reservation(pending, reservation).await
     }
 
     async fn submit_queue_reservation(
         &self,
-        auth: &NodeAuth,
         pending: &mut Pending,
         reservation: MessageQueueReservation,
     ) -> TalosResult<StartTurnResponse> {
         let (binding, bind) = pending.source.as_ref().expect("bound queue");
         let result = self
             .submit_local_input(
-                auth,
                 binding,
                 bind,
                 reservation.input().clone(),
@@ -118,7 +110,6 @@ impl WorkerExecution {
 
     pub(crate) async fn submit_local_input(
         &self,
-        auth: &NodeAuth,
         binding: &Arc<BoundSession>,
         bind: &QueueResourceBinder,
         input: talos_types::AgentUserInput,
@@ -158,7 +149,6 @@ impl WorkerExecution {
         let run = binding
             .start(
                 self,
-                auth,
                 AgentRunParams {
                     session_input,
                     context,
@@ -173,7 +163,7 @@ impl WorkerExecution {
                     automation_origin: origin,
                     intent: AgentRunIntent::Start,
                 },
-                Arc::new(move |auth, session| binder(auth, session, &target)),
+                Arc::new(move |session| binder(session, &target)),
             )
             .await?;
         run.admission.permit.consume().await?;
@@ -204,7 +194,6 @@ impl WorkerExecution {
 
     pub(super) async fn steer_queued_message(
         &self,
-        auth: &NodeAuth,
         binding: &BoundSession,
         message_id: &str,
         turn_id: &str,
@@ -241,7 +230,6 @@ impl WorkerExecution {
                 chrono::Utc::now().timestamp(),
             )?;
             self.admit_input(
-                auth,
                 AgentInputParams {
                     session_input: None,
                     command,

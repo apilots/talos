@@ -11,7 +11,6 @@ use std::sync::RwLock;
 use std::time::Duration;
 use talos_config::{Config, TalosPaths, WorkspaceDefinition};
 use talos_types::{AutomationAction, AutomationTurnOrigin, GoalAction};
-use tokio_util::sync::CancellationToken;
 
 fn config(home: &std::path::Path) -> Arc<RwLock<Config>> {
     Arc::new(RwLock::new(
@@ -19,13 +18,6 @@ fn config(home: &std::path::Path) -> Arc<RwLock<Config>> {
             .with_runtime_paths(TalosPaths::from_home(home.to_owned()))
             .with_workspace_definition(WorkspaceDefinition::new("workspace-1", "/tmp")),
     ))
-}
-
-fn embedded_auth() -> NodeAuth {
-    NodeAuth {
-        node_id: "embedded".into(),
-        token: "private-process-credential".into(),
-    }
 }
 
 async fn wait_until<F, Fut>(mut ready: F)
@@ -70,18 +62,18 @@ fn worker(
         Default::default(),
     );
     let execution = crate::execution::WorkerExecution::new(
-        embedded_auth().node_id,
+        "embedded".into(),
         settings,
         vec![(agent.into(), harness)],
     )
     .with_execution_store(store)
     .with_environment(Arc::new(manager));
-    execution.install_local_auth(&embedded_auth()).unwrap();
+    let finished = execution.stopped_token();
     let host = Arc::new(WorkerRpcHost {
         execution,
         resources: None,
-        binder: Arc::new(|_, _| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) })),
-        finished: CancellationToken::new(),
+        binder: Arc::new(|_| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) })),
+        finished,
     });
     (host, provider)
 }
@@ -110,7 +102,6 @@ async fn exercise_local() {
         .execution
         .local_harness(
             TEST_AGENT_ID.into(),
-            embedded_auth(),
             uuid::Uuid::new_v4().to_string(),
             host.local_resources(),
         )
@@ -152,7 +143,7 @@ async fn exercise_local() {
         .unwrap()
         .is_none());
     drop(client);
-    host.start_automation(embedded_auth());
+    host.start_automation();
     let identity = tokio::time::timeout(Duration::from_secs(18), async {
         loop {
             if let Some((identity, _)) = store.active_turn_state("autonomous").await.unwrap() {
@@ -215,12 +206,7 @@ async fn cli_management_joins_live_and_closed_worker_without_admitting_turns() {
     let executor = &host.execution;
     let store = &executor.automation_service().unwrap().store;
     let live = executor
-        .local_harness(
-            "default".into(),
-            embedded_auth(),
-            peer.clone(),
-            host.local_resources(),
-        )
+        .local_harness("default".into(), peer.clone(), host.local_resources())
         .unwrap();
     let entry = crate::runtime::WorkerManagement::open(&settings, peer.clone())
         .await
@@ -320,8 +306,8 @@ async fn cli_management_joins_live_and_closed_worker_without_admitting_turns() {
 }
 
 #[tokio::test]
-async fn failed_binding_updates_keep_queued_dispatch_automation_and_pin() {
-    use agent_protocol::{QueueCommand, SessionDisplayRequest, SessionSettings};
+async fn failed_binding_updates_keep_queued_dispatch_and_automation() {
+    use agent_protocol::QueueCommand;
     use talos_types::UserPermissionMode;
     let home = tempfile::tempdir().unwrap();
     let store = open_journal(home.path()).await;
@@ -329,42 +315,13 @@ async fn failed_binding_updates_keep_queued_dispatch_automation_and_pin() {
     let peer = uuid::Uuid::new_v4().to_string();
     let client = host
         .execution
-        .local_harness(
-            TEST_AGENT_ID.into(),
-            embedded_auth(),
-            peer.clone(),
-            host.local_resources(),
-        )
+        .local_harness(TEST_AGENT_ID.into(), peer.clone(), host.local_resources())
         .unwrap();
     let initial = context(AgentTurnRef::new("patch", ""));
     client
         .automation(initial.clone(), create_goal())
         .await
         .unwrap();
-    let request = SessionDisplayRequest {
-        session_id: initial.session.session_id.clone(),
-        agent_id: initial.session.agent_id.clone(),
-        settings: Some(SessionSettings::default()),
-        ..Default::default()
-    };
-    let user = &initial.session.workspace.user_id;
-    store.session_display(user, request.clone()).await.unwrap();
-    let patch = |mode, pin| {
-        let mut changed = initial.clone();
-        changed.permission_mode = Some(mode);
-        client.message_queue(
-            changed,
-            QueueCommand::PatchBinding {
-                expected: Box::default(),
-                settings: Box::new(SessionSettings {
-                    permission_mode: Some(mode),
-                    ..Default::default()
-                }),
-                generation: 0,
-                pinned: Some(pin),
-            },
-        )
-    };
     host.execution
         .message_queue
         .add(
@@ -377,18 +334,13 @@ async fn failed_binding_updates_keep_queued_dispatch_automation_and_pin() {
         )
         .unwrap();
     let winner = UserPermissionMode::AskForApproval;
-    assert_eq!(patch(winner, true).await.unwrap().pinned, Some(true));
     let mut committed = initial.clone();
     committed.permission_mode = Some(winner);
-    let binding = host
-        .execution
-        .bind_session(&embedded_auth(), committed, &peer)
-        .unwrap();
-    assert!(patch(UserPermissionMode::FullAccess, false)
+    client
+        .message_queue(committed.clone(), QueueCommand::RefreshBinding)
         .await
-        .unwrap_err()
-        .is_code(ErrorCode::Conflict));
-    assert!(host.execution.current_queue_binding(&binding));
+        .unwrap();
+    let binding = host.execution.bind_session(committed, &peer).unwrap();
 
     // A rejected queue command must leave both the gate and the pending dispatch untouched.
     assert!(client
@@ -429,11 +381,6 @@ async fn failed_binding_updates_keep_queued_dispatch_automation_and_pin() {
         .unwrap();
     assert!(reply.queue.messages.is_empty());
     assert!(host.execution.current_queue_binding(&binding));
-    assert!(patch(UserPermissionMode::FullAccess, false)
-        .await
-        .unwrap_err()
-        .is_code(ErrorCode::Conflict));
-    assert!(host.execution.current_queue_binding(&binding));
     assert!(client
         .message_queue(initial.clone(), QueueCommand::RefreshBinding)
         .await
@@ -451,7 +398,4 @@ async fn failed_binding_updates_keep_queued_dispatch_automation_and_pin() {
         .unwrap()
         .1;
     assert_eq!(saved.permission_mode, Some(winner));
-    let display = store.session_display(user, request).await.unwrap();
-    assert!(display.pinned);
-    assert_eq!(display.settings.unwrap().permission_mode, Some(winner));
 }

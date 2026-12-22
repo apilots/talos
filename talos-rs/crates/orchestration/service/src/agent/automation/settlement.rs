@@ -222,7 +222,6 @@ impl SessionAutomationService {
     pub(crate) async fn scan(
         &self,
         worker: &WorkerExecution,
-        auth: &NodeAuth,
         session: &AgentContext,
         now: i64,
         ownership: Option<&talos_run_control::SessionLease>,
@@ -239,7 +238,7 @@ impl SessionAutomationService {
             .filter(|l| l.status == LoopStatus::Active)
         {
             if task.next_due_at.is_some_and(|due| due <= now) {
-                self.enqueue_loop(worker, auth, session, &task).await?;
+                self.enqueue_loop(worker, session, &task).await?;
             }
         }
         Ok(())

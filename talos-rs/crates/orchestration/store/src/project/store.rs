@@ -9,7 +9,7 @@ use talos_types::ProjectStatus;
 use super::ProjectRecord;
 use crate::sqlite_helpers::{StorageQueryExt, StorageRowExt};
 
-const PROJECT_SELECT: &str = "SELECT p.project_id, p.state, p.user_id, p.execution_node_id,
+const PROJECT_SELECT: &str = "SELECT p.project_id, p.user_id, p.execution_node_id,
     p.name, p.directory, p.created_at, p.updated_at,
     (SELECT COUNT(*) FROM sessions s WHERE s.project_id = p.project_id AND s.registered = 1) AS session_count
     FROM projects p";
@@ -83,10 +83,7 @@ impl StorageProjectStore {
     }
 
     fn parse_project_record(row: &Row) -> ProjectRecord {
-        let state = row.get_string("state");
         ProjectRecord {
-            pending: state.as_deref() == Some("pending"),
-            retiring: state.as_deref() == Some("retiring"),
             execution_node_id: row.get_string("execution_node_id").unwrap_or_default(),
             project_id: row.get_string("project_id").unwrap_or_default(),
             name: row.get_string("name").unwrap_or_default(),
@@ -130,7 +127,7 @@ impl ProjectStore for StorageProjectStore {
     }
 
     async fn get_project(&self, project_id: &str) -> TalosResult<Option<ProjectRecord>> {
-        let sql = format!("{PROJECT_SELECT} WHERE p.project_id = ?");
+        let sql = format!("{PROJECT_SELECT} WHERE p.project_id = ? AND p.state = 'active'");
         Ok(self
             .storage
             .query_opt(&sql, &[project_id])
@@ -235,8 +232,6 @@ impl ProjectStore for StorageProjectStore {
 
         Ok(ProjectRecord {
             execution_node_id: execution_node_id.to_owned(),
-            pending: false,
-            retiring: false,
             project_id: project_id.to_owned(),
             name: name.to_owned(),
             user_id: user_id.to_owned(),

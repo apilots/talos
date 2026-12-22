@@ -149,15 +149,21 @@ async fn server_directory_pagination_ignores_legacy_local_rows_and_sync_markers(
             .host
             .stores
             .nodes
-            .create(talos_store::node::CreateNodeParams {
+            .confirm_remote_computer(&talos_types::NodeInfo {
                 node_id: format!("000-stale-{n:02}"),
-                owner_user_id: Some("account".into()),
                 display_name: "Stale former registration".into(),
                 mode: talos_types::NodeMode::Remote,
                 endpoint: None,
-                credential_hash: None,
+                status: talos_types::NodeStatus::Enabled,
+                health: talos_types::NodeHealth::Healthy,
+                lease_expires_at: None,
+                last_heartbeat_at: None,
+                created_at: 1,
+                updated_at: 1,
+                owner_user_id: Some("account".into()),
+                available: true,
                 credential_expires_at: None,
-                now_at: 1,
+                system_info: None,
             })
             .await
             .unwrap();

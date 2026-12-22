@@ -5,9 +5,8 @@ mod types;
 
 pub use store::{AgentNodeStore, DatabaseAgentNodeStore};
 pub use types::{
-    CreateNodeParams, HeartbeatNodeParams, LeaseCheck, ListNodesParams, NodeAuthenticationRecord,
-    NodeListScope, NodePageRecord, NodeRecord, RegisterNodeParams, RenameNodeParams,
-    RenewNodeParams, RotateCredentialParams, SetNodeStatusParams, UpdateNodeParams,
+    ListNodesParams, NodeListScope, NodePageRecord, NodeRecord, RenameNodeParams,
+    SetNodeStatusParams,
 };
 
 #[cfg(test)]

@@ -1,13 +1,10 @@
 use super::*;
 struct OwnedRun {
-    lease: Lease,
     ownership: talos_run_control::SessionLease,
 }
 
 struct PreparedRun {
-    lease: Lease,
     harness: Arc<dyn AgentHarness>,
-    auth: NodeAuth,
     session: agent_protocol::AgentSessionContext,
     identity: talos_types::AgentCaller,
     ownership: talos_run_control::SessionLease,
@@ -103,7 +100,6 @@ impl WorkerExecution {
     // limit, while this owner can still drop the original receiver.
     pub(super) fn guard_run(
         &self,
-        lease: Lease,
         harness: Arc<dyn AgentHarness>,
         execution: AgentRunExecution,
         session: agent_protocol::AgentSessionContext,
@@ -112,7 +108,6 @@ impl WorkerExecution {
             talos_run_control::SessionLease,
             Box<dyn Send>,
             super::session_gate::Reservation,
-            NodeAuth,
         ),
     ) -> AgentRunExecution {
         use agent_protocol::{
@@ -133,30 +128,25 @@ impl WorkerExecution {
             settlement,
         } = execution;
         tokio::spawn(async move {
-            let (ownership, _resource_guard, mut reservation, auth) = resources;
+            let (ownership, _resource_guard, mut reservation) = resources;
             tokio::select! {
                 biased;
-                _ = lease.ended() => return,
+                _ = host.stopped.cancelled() => return,
                 _ = events_tx.closed() => return,
                 committed = commit_rx => if committed.is_err() { return; },
             }
             let admitted = (|| {
-                if lease.revoked.is_cancelled() || lease.expired() {
-                    return Err(unauthenticated());
-                }
+                host.ensure_active()?;
                 reservation.consuming(&identity)?;
                 ownership.retain_turn(&identity.turn_id);
                 host.active
                     .lock()
                     .expect("Agent active lock poisoned")
-                    .insert(
-                        (
-                            agent_id.clone(),
-                            identity.session_id.clone(),
-                            identity.turn_id.clone(),
-                        ),
-                        lease.owner.clone(),
-                    );
+                    .insert((
+                        agent_id.clone(),
+                        identity.session_id.clone(),
+                        identity.turn_id.clone(),
+                    ));
                 Ok(())
             })();
             if let Err(error) = admitted {
@@ -165,7 +155,7 @@ impl WorkerExecution {
             }
             let consumed = tokio::select! {
                 biased;
-                _ = lease.ended() => None,
+                _ = host.stopped.cancelled() => None,
                 result = admission.permit.consume() => Some(result),
             };
             match consumed {
@@ -235,14 +225,14 @@ impl WorkerExecution {
             loop {
                 tokio::select! {
                     biased;
-                    _ = lease.ended() => break,
+                    _ = host.stopped.cancelled() => break,
                     event = events.recv(), if events_open => match event {
                         Some(event) => {
                             host.notify_queue(&session.session_id);
                             if delivery_open {
                                 tokio::select! {
                                     biased;
-                                    _ = lease.ended() => break,
+                                    _ = host.stopped.cancelled() => break,
                                     sent = events_tx.send(event) => delivery_open = sent.is_ok(),
                                 }
                             }
@@ -260,7 +250,7 @@ impl WorkerExecution {
                         let completed_binding = reservation.execution.take();
                         drop(reservation);
                         if matches!(&result, Ok(agent_protocol::AgentRunSettlement::Finished { .. })) {
-                            host.advance_queue(auth, session.session_id.clone(), completed_binding);
+                            host.advance_queue(session.session_id.clone(), completed_binding);
                         }
                         host.notify_queue(&session.session_id);
                         if let Err(Err(error) | Ok(agent_protocol::AgentRunSettlement::Finished { result:Err(error),.. })) = settlement_tx.send(result) {
@@ -282,8 +272,8 @@ impl WorkerExecution {
             admission: AgentAdmission {
                 events: admission.events,
                 permit: AgentAdmissionPermit::new(async move {
-                    commit_tx.send(()).map_err(|_| unauthenticated())?;
-                    accepted_rx.await.map_err(|_| unauthenticated())?
+                    commit_tx.send(()).map_err(|_| service_unavailable())?;
+                    accepted_rx.await.map_err(|_| service_unavailable())?
                 }),
             },
             events: AgentProgressEventReceiver::new(events_rx),
@@ -291,25 +281,20 @@ impl WorkerExecution {
         }
     }
 
-    fn own_run(
-        &self,
-        auth: &NodeAuth,
-        context: &agent_protocol::AgentContext,
-    ) -> TalosResult<OwnedRun> {
-        let lease = self.authorize(auth)?;
+    fn own_run(&self, context: &agent_protocol::AgentContext) -> TalosResult<OwnedRun> {
+        self.ensure_active()?;
         let ownership = self.session_owner.pin(&context.session.session_id)?;
-        Ok(OwnedRun { lease, ownership })
+        Ok(OwnedRun { ownership })
     }
 
     async fn prepare_run(
         &self,
         owned: OwnedRun,
-        auth: &NodeAuth,
         context: &agent_protocol::AgentContext,
         admission: super::session_gate::RunAdmission,
         coordinator: &str,
     ) -> TalosResult<PreparedRun> {
-        let OwnedRun { lease, ownership } = owned;
+        let OwnedRun { ownership } = owned;
         let identity = context.identity();
         let agent_id = context.session.agent_id.clone();
         let harness = self.harness(&agent_id)?;
@@ -327,11 +312,9 @@ impl WorkerExecution {
             &expected,
             admission,
         )?;
-        self.authorize_admission(&lease)?;
+        self.ensure_active()?;
         Ok(PreparedRun {
-            lease,
             harness,
-            auth: auth.clone(),
             session: context.session.clone(),
             identity: talos_types::AgentCaller {
                 agent_id,
@@ -347,25 +330,19 @@ impl WorkerExecution {
         &self,
         prepared: PreparedRun,
         execution: TalosResult<AgentRunExecution>,
-        bind: impl FnOnce(&NodeAuth, &agent_protocol::AgentSessionContext) -> ResourceGuardFuture,
+        bind: impl FnOnce(&agent_protocol::AgentSessionContext) -> ResourceGuardFuture,
     ) -> Preflight<AgentRunExecution> {
         let execution = match execution {
             Ok(execution) => execution,
             Err(error) => return Ok(Err(error)),
         };
-        let resource_guard = bind(&prepared.auth, &prepared.session).await?;
+        let resource_guard = bind(&prepared.session).await?;
         Ok(Ok(self.guard_run(
-            prepared.lease,
             prepared.harness,
             execution,
             prepared.session,
             prepared.identity,
-            (
-                prepared.ownership,
-                resource_guard,
-                prepared.reservation,
-                prepared.auth,
-            ),
+            (prepared.ownership, resource_guard, prepared.reservation),
         )))
     }
 
@@ -405,16 +382,15 @@ impl WorkerExecution {
 
     pub(crate) async fn admit_start(
         &self,
-        auth: &NodeAuth,
         mut params: agent_protocol::AgentRunParams,
         coordinator: &str,
         binding: Option<&Arc<BoundSession>>,
-        bind: impl FnOnce(&NodeAuth, &agent_protocol::AgentSessionContext) -> ResourceGuardFuture,
+        bind: impl FnOnce(&agent_protocol::AgentSessionContext) -> ResourceGuardFuture,
     ) -> Preflight<AgentRunExecution> {
-        let owned = self.own_run(auth, &params.context)?;
+        let owned = self.own_run(&params.context)?;
         if let Some(binding) = binding {
-            if binding.owner.as_deref() != owned.lease.account() {
-                return Err(unauthenticated());
+            if binding.owner.is_some() {
+                return Err(TalosError::authorization_denied());
             }
             self.session_gate.ensure_current(binding)?;
         }
@@ -431,7 +407,7 @@ impl WorkerExecution {
             super::session_gate::RunAdmission::NewTurn
         };
         let mut prepared = self
-            .prepare_run(owned, auth, &params.context, admission, coordinator)
+            .prepare_run(owned, &params.context, admission, coordinator)
             .await?;
         if let agent_protocol::AgentRunIntent::Retry {
             retry_of_message_id,
@@ -446,9 +422,7 @@ impl WorkerExecution {
                 self.session_gate.ensure_current(binding)?;
                 binding.clone()
             }
-            None => {
-                self.bind_resolved_session(params.context.clone(), coordinator, &prepared.lease)?
-            }
+            None => self.bind_resolved_session(params.context.clone(), coordinator)?,
         });
         let id = &params.context.session.session_id;
         let _policy_guard = if activation.is_some() || params.automation_origin.is_some() {
@@ -508,15 +482,13 @@ impl WorkerExecution {
 
     pub(super) async fn admit_compact(
         &self,
-        auth: &NodeAuth,
         context: agent_protocol::AgentContext,
         coordinator: &str,
-        bind: impl FnOnce(&NodeAuth, &agent_protocol::AgentSessionContext) -> ResourceGuardFuture,
+        bind: impl FnOnce(&agent_protocol::AgentSessionContext) -> ResourceGuardFuture,
     ) -> Preflight<AgentRunExecution> {
         let prepared = self
             .prepare_run(
-                self.own_run(auth, &context)?,
-                auth,
+                self.own_run(&context)?,
                 &context,
                 super::session_gate::RunAdmission::NewTurn,
                 coordinator,
@@ -528,11 +500,10 @@ impl WorkerExecution {
 
     pub(crate) async fn admit_input(
         &self,
-        auth: &NodeAuth,
         params: agent_protocol::AgentInputParams,
         peer: Option<&str>,
     ) -> Preflight<agent_protocol::AgentAdmission> {
-        self.authorize(auth)?;
+        self.ensure_active()?;
         let peer = peer.ok_or_else(invalid_request)?;
         self.session_gate
             .authorize_active(&params.agent_id, &params.identity, peer)?;
@@ -540,7 +511,7 @@ impl WorkerExecution {
             .active
             .lock()
             .expect("Agent active lock poisoned")
-            .contains_key(&(
+            .contains(&(
                 params.agent_id.clone(),
                 params.identity.session_id.clone(),
                 params.identity.turn_id.clone(),

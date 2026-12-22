@@ -142,28 +142,36 @@ async fn fork_at_failed_turn() -> (
     (directory, store, child, cutoff)
 }
 
-async fn child_statistics(store: &WorkerExecutionStore) -> agent_protocol::SessionStatistics {
-    store
-        .session_display(
-            "alice",
-            agent_protocol::SessionDisplayRequest {
-                session_id: "child".into(),
-                agent_id: "agent".into(),
-                ..Default::default()
-            },
-        )
+async fn child_record(store: &WorkerExecutionStore) -> crate::session::SessionRecord {
+    use crate::session::{DatabaseSessionStore, SessionStore};
+    let sessions = DatabaseSessionStore::new(std::sync::Arc::new(store.storage.clone()))
+        .await
+        .unwrap();
+    if sessions
+        .load_hydrated_session("child")
         .await
         .unwrap()
-        .statistics
+        .is_none()
+    {
+        let mut record = crate::test_support::test_session_record("child");
+        record.agent_id = "agent".into();
+        record.user_id = "alice".into();
+        record.workspace_id = "workspace".into();
+        sessions.insert_session_record(&record).await.unwrap();
+    }
+    sessions
+        .load_hydrated_session("child")
+        .await
+        .unwrap()
         .unwrap()
 }
 
 #[tokio::test]
 async fn failed_fork_boundary_excludes_inherited_cost_but_counts_new_child_work() {
     let (_directory, store, child, _) = fork_at_failed_turn().await;
-    let inherited = child_statistics(&store).await;
+    let inherited = child_record(&store).await;
     assert_eq!(inherited.message_count, 2);
-    assert_eq!(inherited.tokens.unwrap().total_tokens, 0);
+    assert_eq!(inherited.usage.tokens.total_tokens, 0);
     let original: String = sqlx::query_scalar("SELECT request_json FROM turn_admissions WHERE session_id='session' AND turn_id='turn' ORDER BY first_offset LIMIT 1")
         .fetch_one(&store.pool).await.unwrap();
     let mut own: AgentExecutionCommand = decode(&original).unwrap();
@@ -212,9 +220,9 @@ async fn failed_fork_boundary_excludes_inherited_cost_but_counts_new_child_work(
         )
         .await
         .unwrap();
-    let statistics = child_statistics(&store).await;
+    let statistics = child_record(&store).await;
     assert_eq!(statistics.message_count, 4);
-    assert_eq!(statistics.tokens.unwrap().total_tokens, 7);
+    assert_eq!(statistics.usage.tokens.total_tokens, 7);
     let charges: Vec<(String, i64)> =
         sqlx::query_as("SELECT session_id,total_tokens FROM turn_usage ORDER BY total_tokens")
             .fetch_all(&store.pool)

@@ -27,7 +27,7 @@ impl SubagentService {
     async fn spawn_owned(&self, request: SpawnSubagentRequest) -> TalosResult<SubagentSpawnResult> {
         let caller = self.authorize_caller(&request.caller).await?;
         let path = caller.path.join(&request.task_name)?;
-        let (host, auth, peer) = self.execution(&request.caller)?;
+        let (host, peer) = self.execution(&request.caller)?;
         let worker = &host.execution;
         let limit = worker.subagent_depth();
         if path.depth() > limit {
@@ -36,7 +36,7 @@ impl SubagentService {
                 format!("Delegation is limited to {limit} child levels. Complete the assigned task directly."),
             ));
         }
-        let parent = worker.child_parent(auth, &self.session, &peer)?;
+        let parent = worker.child_parent(&self.session, &peer)?;
         let model_selection =
             Self::child_model(worker, parent.context(), request.model_selection).await?;
         let root = self
@@ -57,7 +57,7 @@ impl SubagentService {
             last_activity: created_at,
         };
         worker
-            .import_subagents(auth, root.clone(), vec![child.clone()], true)
+            .import_subagents(root.clone(), vec![child.clone()], true)
             .await?;
         let turn = match self
             .submit_child_turn(&request.caller, &child, request.prompt)
@@ -66,7 +66,7 @@ impl SubagentService {
             Ok(turn) => turn,
             Err(error) => {
                 worker
-                    .discard_subagent(auth, root, child.subagent.clone())
+                    .discard_subagent(root, child.subagent.clone())
                     .await?;
                 return Err(error);
             }
@@ -167,9 +167,9 @@ impl SubagentService {
         prompt: String,
     ) -> TalosResult<talos_types::AgentTurnRef> {
         let authorized = self.authorize_caller(caller).await?;
-        let (host, auth, peer) = self.execution(caller)?;
+        let (host, peer) = self.execution(caller)?;
         let worker = &host.execution;
-        let parent = worker.child_parent(auth, &self.session, &peer)?;
+        let parent = worker.child_parent(&self.session, &peer)?;
         let mut context = parent.context().clone();
         context.session.session_id = child.subagent.session_id.clone();
         context.session.agent_id = child.agent_id.clone();
@@ -182,7 +182,7 @@ impl SubagentService {
             path: child.subagent.path.clone(),
             tree_root_session_id: authorized.tree_root_session_id,
         };
-        let binding = worker.bind_session(auth, context.clone(), &peer)?;
+        let binding = worker.bind_session(context.clone(), &peer)?;
         context.turn_id = format!("turn_{}", Uuid::new_v4().simple());
         let identity = context.identity();
         let input = AgentUserInput {
@@ -199,7 +199,6 @@ impl SubagentService {
         let run = binding
             .start(
                 worker,
-                auth,
                 AgentRunParams {
                     session_input: None,
                     subagent_limit: worker.subagent_limit(&context),

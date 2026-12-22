@@ -27,29 +27,19 @@ async fn submit_start_turn_records_completed_turn_progress() {
             .map(|request| request.context.session.agent_id.as_str()),
         Some("default")
     ));
-    assert_eq!(progress(&service, &agent_execution).await, 2);
+    assert_eq!(progress(&service, &store).await, 2);
     let binding = store.get_session_record("s1").await.unwrap().unwrap();
     assert_eq!(binding, before);
 }
 
-async fn progress(service: &TurnService, execution: &RecordingAgentExecution) -> u64 {
+async fn progress(service: &TurnService, store: &DatabaseSessionStore) -> u64 {
     tokio::time::timeout(Duration::from_secs(5), service.drain_execution_delivery())
         .await
         .unwrap();
-    let journal = execution.worker_store.lock().unwrap().clone().unwrap();
-    let record = test_session();
-    journal
-        .session_display(
-            &record.user_id,
-            agent_protocol::SessionDisplayRequest {
-                session_id: record.id,
-                agent_id: record.agent_id,
-                ..Default::default()
-            },
-        )
+    store
+        .load_hydrated_session("s1")
         .await
         .unwrap()
-        .statistics
         .unwrap()
         .message_count
 }
@@ -75,5 +65,5 @@ async fn cancelled_turn_does_not_advance_session_progress() {
     .await
     .expect("cancelled turn should complete its command lifecycle");
 
-    assert_eq!(progress(&service, &agent_execution).await, 0);
+    assert_eq!(progress(&service, &store).await, 0);
 }

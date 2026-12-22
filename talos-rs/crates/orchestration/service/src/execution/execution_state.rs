@@ -2,11 +2,10 @@ use super::*;
 impl WorkerExecution {
     pub(super) async fn session_title(
         &self,
-        lease: Lease,
         mut params: agent_protocol::AgentSessionTitleParams,
     ) -> TalosResult<Option<agent_protocol::AgentSessionTitleResult>> {
-        self.session_gate
-            .check_owner(&params.session, lease.account())?;
+        self.ensure_active()?;
+        self.session_gate.check_owner(&params.session, None)?;
         let request = async {
             match self.harness(&params.session.agent_id) {
                 Ok(harness) => harness.generate_session_title(params).await,
@@ -21,7 +20,7 @@ impl WorkerExecution {
                 Err(error) => Err(error),
             }
         };
-        tokio::select! { biased; _ = lease.ended() => Err(unauthenticated()), result = request => result }
+        tokio::select! { biased; _ = self.stopped.cancelled() => Err(service_unavailable()), result = request => result }
     }
 
     pub(crate) async fn durable_state(
@@ -236,7 +235,6 @@ pub(super) struct LocalAgentHarness {
     pub(super) host: WorkerExecution,
     pub(super) bind: LocalResourceBinder,
     pub(super) agent_id: String,
-    pub(super) auth: NodeAuth,
     pub(super) coordinator_id: String,
 }
 impl LocalAgentHarness {
@@ -269,10 +267,8 @@ impl LocalAgentHarness {
         &self,
         mut session: agent_protocol::AgentSessionContext,
     ) -> TalosResult<agent_protocol::AgentSessionContext> {
-        let lease = self.host.authorize(&self.auth)?;
-        self.host
-            .session_gate
-            .check_owner(&session, lease.account())?;
+        self.host.ensure_active()?;
+        self.host.session_gate.check_owner(&session, None)?;
         if session.agent_id != self.agent_id || session.session_id.is_empty() {
             return Err(invalid_request());
         }
@@ -294,12 +290,7 @@ impl AgentHarness for LocalAgentHarness {
     ) -> agent_protocol::AgentFuture<'_, TalosResult<()>> {
         Box::pin(async move {
             self.host
-                .import_subagents(
-                    &self.auth,
-                    self.session(root)?,
-                    children,
-                    /*register*/ false,
-                )
+                .import_subagents(self.session(root)?, children, /*register*/ false)
                 .await
         })
     }
@@ -310,7 +301,7 @@ impl AgentHarness for LocalAgentHarness {
     ) -> agent_protocol::AgentFuture<'_, TalosResult<agent_protocol::ChildPage>> {
         Box::pin(async move {
             self.host
-                .session_subagents(&self.auth, self.management_session(root)?, page)
+                .session_subagents(self.management_session(root)?, page)
                 .await
         })
     }
@@ -324,10 +315,9 @@ impl AgentHarness for LocalAgentHarness {
             let bind = self.bind.clone();
             self.host
                 .automation(
-                    &self.auth,
                     context,
                     &self.coordinator_id,
-                    Arc::new(move |auth, session, _| bind(auth, session)),
+                    Arc::new(move |session, _| bind(session)),
                     command,
                 )
                 .await
@@ -345,12 +335,11 @@ impl AgentHarness for LocalAgentHarness {
             let bind = self.bind.clone();
             self.host
                 .session_send(
-                    &self.auth,
                     context,
                     &self.coordinator_id,
                     owner,
                     request,
-                    Arc::new(move |auth, session, _| bind(auth, session)),
+                    Arc::new(move |session, _| bind(session)),
                 )
                 .await
         })
@@ -364,11 +353,7 @@ impl AgentHarness for LocalAgentHarness {
         Box::pin(async move {
             context.session = self.management_session(context.session)?;
             if self.host.management_agents.is_some()
-                && !matches!(
-                    command,
-                    agent_protocol::QueueCommand::RefreshBinding
-                        | agent_protocol::QueueCommand::PatchBinding { .. }
-                )
+                && !matches!(command, agent_protocol::QueueCommand::RefreshBinding)
             {
                 return Err(TalosError::authorization_denied());
             }
@@ -386,11 +371,10 @@ impl AgentHarness for LocalAgentHarness {
             let reply = self
                 .host
                 .message_queue(
-                    &self.auth,
                     context,
                     &self.coordinator_id,
                     command,
-                    Arc::new(move |auth, session, _| bind(auth, session)),
+                    Arc::new(move |session, _| bind(session)),
                 )
                 .await?;
             #[cfg(any(test, feature = "test-support"))]
@@ -464,13 +448,9 @@ impl AgentHarness for LocalAgentHarness {
             }
             params.context.session = self.session(params.context.session)?;
             self.host
-                .admit_start(
-                    &self.auth,
-                    params,
-                    &self.coordinator_id,
-                    None,
-                    |auth, session| (self.bind)(auth, session),
-                )
+                .admit_start(params, &self.coordinator_id, None, |session| {
+                    (self.bind)(session)
+                })
                 .await?
         })
     }
@@ -484,12 +464,9 @@ impl AgentHarness for LocalAgentHarness {
             }
             context.session = self.session(context.session)?;
             self.host
-                .admit_compact(
-                    &self.auth,
-                    context,
-                    &self.coordinator_id,
-                    |auth, session| (self.bind)(auth, session),
-                )
+                .admit_compact(context, &self.coordinator_id, |session| {
+                    (self.bind)(session)
+                })
                 .await?
         })
     }
@@ -501,15 +478,16 @@ impl AgentHarness for LocalAgentHarness {
             if params.session_input.is_some() || params.agent_id != self.agent_id {
                 return Err(invalid_request());
             }
-            let lease = self.host.authorize(&self.auth)?;
+            self.host.ensure_active()?;
+            let stopped = self.host.stopped.clone();
             let admission = self
                 .host
-                .admit_input(&self.auth, params, Some(&self.coordinator_id))
+                .admit_input(params, Some(&self.coordinator_id))
                 .await??;
             Ok(agent_protocol::AgentAdmission {
                 events: admission.events,
                 permit: agent_protocol::AgentAdmissionPermit::new(async move {
-                    tokio::select! { biased; _ = lease.ended() => Err(unauthenticated()), result = admission.permit.consume() => result }
+                    tokio::select! { biased; _ = stopped.cancelled() => Err(service_unavailable()), result = admission.permit.consume() => result }
                 }),
             })
         })
@@ -523,7 +501,7 @@ impl AgentHarness for LocalAgentHarness {
                 return Err(invalid_request());
             }
             self.host
-                .interrupt_typed(&self.auth, params, &self.coordinator_id)
+                .interrupt_typed(params, &self.coordinator_id)
                 .await
         })
     }
@@ -582,9 +560,7 @@ impl AgentHarness for LocalAgentHarness {
     {
         Box::pin(async move {
             params.session = self.management_session(params.session)?;
-            self.host
-                .session_title(self.host.authorize(&self.auth)?, params)
-                .await
+            self.host.session_title(params).await
         })
     }
 
@@ -595,18 +571,18 @@ impl AgentHarness for LocalAgentHarness {
         Box::pin(async move {
             let session = self.session(params.session)?;
             params.session = session.clone();
-            let lease = self.host.authorize(&self.auth)?;
+            self.host.ensure_active()?;
             let _reflection = self
                 .host
                 .reserve_reflection(&session, &self.coordinator_id)?;
-            let _resources = (self.bind)(&self.auth, &session).await?;
+            let _resources = (self.bind)(&session).await?;
             let harness = self.host.harness(&self.agent_id)?;
-            tokio::select! { biased; _ = lease.ended() => Err(unauthenticated()), result = harness.form_dream_memory(params) => result }
+            tokio::select! { biased; _ = self.host.stopped.cancelled() => Err(service_unavailable()), result = harness.form_dream_memory(params) => result }
         })
     }
     fn shutdown(&self, timeout: Duration) -> agent_protocol::AgentFuture<'_, TalosResult<()>> {
         Box::pin(async move {
-            self.host.authorize(&self.auth)?;
+            self.host.ensure_active()?;
             let harness = self.host.harness(&self.agent_id)?;
             self.host
                 .shutdown_harness(&self.agent_id, harness, timeout)

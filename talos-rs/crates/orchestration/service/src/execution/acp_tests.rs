@@ -3,7 +3,7 @@ use super::WorkerExecution;
 use crate::turn_test_support::{input_params, run_params, session_params, TEST_AGENT_ID};
 use agent_protocol::{
     AgentHarness, AgentInterruptParams, AgentProgressEventReceiver, AgentRunParams,
-    AgentRunSettlementReceiver, AgentSessionContext, NodeAuth, SessionHistoryCursor,
+    AgentRunSettlementReceiver, AgentSessionContext, SessionHistoryCursor,
 };
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -374,17 +374,11 @@ async fn acp_snapshot_is_canonical_through_worker_replay_and_history() {
         config,
         vec![(TEST_AGENT_ID.into(), fixture.harness.clone())],
     );
-    let local_auth = NodeAuth {
-        node_id: "node-1".into(),
-        token: "local-process-secret".into(),
-    };
-    execution.install_local_auth(&local_auth).unwrap();
     let local = execution
         .local_harness(
             TEST_AGENT_ID.into(),
-            local_auth,
             uuid::Uuid::new_v4().to_string(),
-            Arc::new(|_, _| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) })),
+            Arc::new(|_| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) })),
         )
         .unwrap();
     let params = fixture.params("session-1", "snapshot-turn", "snapshot");

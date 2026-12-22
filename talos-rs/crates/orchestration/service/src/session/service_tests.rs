@@ -31,11 +31,11 @@ async fn isolated_session_service(config: talos_types::TalosConfig) -> super::Se
 }
 
 async fn seed_project(
-    service: &super::SessionService,
+    _service: &super::SessionService,
     projects: &StorageProjectStore,
     user_id: &str,
 ) -> ProjectRecord {
-    let project = projects
+    projects
         .create_project_on_node(
             "Project",
             std::path::Path::new("/tmp/project"),
@@ -43,24 +43,7 @@ async fn seed_project(
             "embedded",
         )
         .await
-        .unwrap();
-    service
-        .worker_environment("embedded", user_id)
-        .await
         .unwrap()
-        .import_project(
-            super::SessionService::environment_context(user_id, None),
-            agent_protocol::ProjectDetails {
-                project_id: project.project_id.clone(),
-                name: project.name.clone(),
-                directory: project.directory.to_str().unwrap().into(),
-                created_at: project.created_at,
-                updated_at: project.updated_at,
-            },
-        )
-        .await
-        .unwrap();
-    project
 }
 
 fn provider_model(id: &str) -> talos_config::ProviderModelConfig {

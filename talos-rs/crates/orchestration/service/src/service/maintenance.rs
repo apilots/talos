@@ -22,7 +22,7 @@ impl TalosService {
             }
         } else {
             if self.node_type != talos_types::NodeType::Managed
-                || target.node_type != Some(talos_types::NodeType::Managed)
+                || self.nodes.node_type(&actor, node).await? != Some(talos_types::NodeType::Managed)
                 || !self.nodes.available_node_ids().await.contains(node)
             {
                 // Personal Computers run retention through their local Worker.

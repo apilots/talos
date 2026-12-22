@@ -5,7 +5,6 @@ impl SessionAutomationService {
     pub(crate) async fn execute(
         &self,
         worker: &WorkerExecution,
-        auth: &NodeAuth,
         session: &AgentContext,
         action: AutomationAction,
         source: AutomationCaller<'_>,
@@ -376,7 +375,7 @@ impl SessionAutomationService {
                         && !queued
                         && !running
                     {
-                        self.enqueue_loop(worker, auth, session, &next).await?;
+                        self.enqueue_loop(worker, session, &next).await?;
                     }
                 }
                 LoopAction::Stop { loop_id } => {

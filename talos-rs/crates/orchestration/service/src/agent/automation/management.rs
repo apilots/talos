@@ -6,7 +6,6 @@ use agent_protocol::{
 impl WorkerExecution {
     pub(crate) async fn automation(
         &self,
-        auth: &NodeAuth,
         context: AgentContext,
         peer: &str,
         bind: QueueResourceBinder,
@@ -21,14 +20,11 @@ impl WorkerExecution {
             None
         };
         let id = &context.session.session_id;
-        let account = self.authorize_queue(auth, &context.session)?;
-        if owner.is_empty()
-            || account.as_ref().is_some_and(|user| user != &owner)
-            || !matches!(context.tree_identity, SessionTreeIdentity::Primary)
-        {
+        self.authorize_queue(&context.session)?;
+        if owner.is_empty() || !matches!(context.tree_identity, SessionTreeIdentity::Primary) {
             return Err(TalosError::authorization_denied());
         }
-        let remote = account.is_some();
+        let remote = false;
         let policy = self.automation_service()?;
         if policy.execution.is_retired(id).await? {
             return Err(TalosError::new(
@@ -63,7 +59,7 @@ impl WorkerExecution {
                     })
                     .await;
                 }
-                self.authorize_queue(auth, &context.session)?;
+                self.authorize_queue(&context.session)?;
             }
             Action::List(request) => {
                 if request.session_id.as_ref().is_some_and(|key| key != id) {
@@ -90,7 +86,7 @@ impl WorkerExecution {
                 }
                 result = Some(
                     policy
-                        .execute(self, auth, &context, action, AutomationCaller::User)
+                        .execute(self, &context, action, AutomationCaller::User)
                         .await?,
                 );
             }
@@ -103,16 +99,16 @@ impl WorkerExecution {
                     .active_turn
                     .is_some()
                 {
-                    self.automation_binding(auth, context.clone(), peer)?
+                    self.automation_binding(context.clone(), peer)?
                 } else {
-                    self.bind_session(auth, context.clone(), peer)?
+                    self.bind_session(context.clone(), peer)?
                 };
                 policy
                     .store
                     .register_session(&owner, binding.context(), remote, &binding.peer)
                     .await?;
                 policy.select(id);
-                result = Some(self.execute_user(auth, &binding, &bind, action).await?);
+                result = Some(self.execute_user(&binding, &bind, action).await?);
                 self.notify_queue(id);
             }
             Action::Select => policy.select(id),

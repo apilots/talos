@@ -5,13 +5,12 @@ use agent_protocol::SessionScanScope;
 #[derive(Clone)]
 pub struct AutomationWorker {
     worker: WorkerExecution,
-    auth: NodeAuth,
     peer: String,
 }
 
 impl AutomationWorker {
-    pub(crate) fn new(worker: WorkerExecution, auth: NodeAuth, peer: String) -> Self {
-        Self { worker, auth, peer }
+    pub(crate) fn new(worker: WorkerExecution, peer: String) -> Self {
+        Self { worker, peer }
     }
     pub async fn seed_waiting_marker(&self, identity: &AgentTurnRef) -> TalosResult<()> {
         self.worker.seed_waiting_marker(identity, &self.peer).await
@@ -69,7 +68,6 @@ impl AutomationWorker {
         self.policy()
             .execute(
                 &self.worker,
-                &self.auth,
                 &ctx,
                 request.action,
                 AutomationCaller::Model {
@@ -87,7 +85,6 @@ impl AutomationWorker {
         self.policy()
             .execute(
                 &self.worker,
-                &self.auth,
                 &self.context(id).await?,
                 action,
                 AutomationCaller::User,
@@ -128,21 +125,13 @@ impl AutomationWorker {
             .settle_pending(&self.context(id).await?)
             .await?;
         self.policy()
-            .scan(
-                &self.worker,
-                &self.auth,
-                &self.context(id).await?,
-                now,
-                lease,
-            )
+            .scan(&self.worker, &self.context(id).await?, now, lease)
             .await
     }
     pub async fn scan_all(&self, now: i64) -> TalosResult<()> {
         let binder: crate::execution::LocalResourceBinder =
-            Arc::new(|_, _| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) }));
-        self.worker
-            .scan_automation_at(&binder, &self.auth, now)
-            .await
+            Arc::new(|_| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) }));
+        self.worker.scan_automation_at(&binder, now).await
     }
     pub fn scope(&self, scope: SessionScanScope) {
         *self.policy().scope.lock().unwrap() = (scope, None);
@@ -167,16 +156,15 @@ impl AutomationWorker {
             .await
     }
     fn binder() -> QueueResourceBinder {
-        Arc::new(|_, _, _| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) }))
+        Arc::new(|_, _| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) }))
     }
     pub async fn continue_goal(&self, id: &str, explicit: bool) -> TalosResult<()> {
         let binding = self
             .worker
-            .bind_session(&self.auth, self.context(id).await?, &self.peer)?;
+            .bind_session(self.context(id).await?, &self.peer)?;
         self.policy()
             .continue_goal(
                 &self.worker,
-                &self.auth,
                 &binding,
                 &Self::binder(),
                 chrono::Utc::now().timestamp(),
@@ -187,9 +175,9 @@ impl AutomationWorker {
     pub async fn dispatch(&self, id: &str) -> TalosResult<()> {
         let binding = self
             .worker
-            .bind_session(&self.auth, self.context(id).await?, &self.peer)?;
+            .bind_session(self.context(id).await?, &self.peer)?;
         self.worker
-            .advance_local_queue(&self.auth, &binding, &Self::binder())
+            .advance_local_queue(&binding, &Self::binder())
             .await
     }
 }

@@ -10,18 +10,10 @@ CREATE TABLE agent_nodes (
     owner_user_id TEXT,
     display_name TEXT NOT NULL,
     mode TEXT NOT NULL CHECK (mode IN ('embedded', 'remote')),
-    endpoint TEXT,
     status TEXT NOT NULL DEFAULT 'enabled' CHECK (status IN ('enabled', 'disabled')),
-    credential_hash BLOB,
-    credential_expires_at INTEGER,
-    lease_token_hash BLOB,
-    lease_expires_at INTEGER,
-    last_heartbeat_at INTEGER,
-    health TEXT NOT NULL DEFAULT 'unknown' CHECK (health IN ('unknown', 'healthy', 'degraded')),
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     system_info TEXT CHECK (system_info IS NULL OR json_valid(system_info)),
-    product_owner TEXT CHECK (product_owner IN ('computer', 'server')),
     revoked INTEGER NOT NULL DEFAULT 0 CHECK (
         revoked IN (0, 1, 2)
         AND (
@@ -30,22 +22,12 @@ CREATE TABLE agent_nodes (
                 mode = 'remote'
                 AND status = 'disabled'
                 AND display_name = ''
-                AND endpoint IS NULL
-                AND credential_hash IS NULL
-                AND credential_expires_at IS NULL
-                AND lease_token_hash IS NULL
-                AND lease_expires_at IS NULL
-                AND last_heartbeat_at IS NULL
-                AND health = 'unknown'
                 AND system_info IS NULL
-                AND product_owner IS NULL
                 AND created_at = 0
                 AND updated_at = 0
             )
         )
     ),
-    deletion_instance_id TEXT,
-    deletion_generation INTEGER,
     session_limit INTEGER,
     project_limit INTEGER,
     CHECK (
@@ -53,42 +35,15 @@ CREATE TABLE agent_nodes (
             mode = 'remote'
             AND owner_user_id IS NOT NULL
             AND length(trim(owner_user_id)) > 0
-            AND (endpoint IS NULL OR length(trim(endpoint)) > 0)
-            AND (
-                (credential_hash IS NULL AND credential_expires_at IS NULL)
-                OR (
-                    credential_hash IS NOT NULL
-                    AND length(credential_hash) = 32
-                    AND credential_expires_at IS NOT NULL
-                )
-            )
         )
         OR (
             mode = 'embedded'
             AND owner_user_id IS NULL
-            AND endpoint IS NULL
-            AND credential_hash IS NULL
-            AND credential_expires_at IS NULL
-            AND lease_token_hash IS NULL
-        )
-    ),
-    CHECK (
-        (lease_token_hash IS NULL AND lease_expires_at IS NULL)
-        OR (
-            lease_token_hash IS NOT NULL
-            AND length(lease_token_hash) = 32
-            AND credential_hash IS NOT NULL
-            AND credential_expires_at IS NOT NULL
-            AND lease_expires_at IS NOT NULL
-            AND lease_expires_at <= credential_expires_at
         )
     )
 );
 
 CREATE INDEX agent_nodes_owner ON agent_nodes(owner_user_id);
-CREATE UNIQUE INDEX deleted_instance_identity
-    ON agent_nodes(deletion_instance_id)
-    WHERE revoked = 1 AND deletion_instance_id IS NOT NULL;
 
 CREATE TABLE agents (
     node_id TEXT NOT NULL DEFAULT 'embedded',
@@ -101,7 +56,6 @@ CREATE TABLE agents (
     created_at INTEGER NOT NULL DEFAULT 0,
     updated_at INTEGER NOT NULL DEFAULT 0,
     pending INTEGER NOT NULL DEFAULT 0 CHECK (pending IN (0, 1)),
-    lease_token_hash BLOB,
     shape TEXT,
     color TEXT,
     file_id TEXT,
@@ -488,7 +442,6 @@ WHEN OLD.revoked <> 0 AND (
     NEW.node_id <> OLD.node_id
     OR NEW.owner_user_id IS NOT OLD.owner_user_id
     OR (OLD.revoked = 1 AND NEW.revoked <> 1)
-    OR (NEW.revoked = 0 AND (NEW.credential_hash IS NOT NULL OR NEW.lease_token_hash IS NOT NULL))
 )
 BEGIN
     SELECT RAISE(ABORT, 'Computer registration was deleted');
@@ -498,20 +451,6 @@ CREATE TRIGGER retain_revoked_computer BEFORE DELETE ON agent_nodes
 WHEN OLD.revoked <> 0
 BEGIN
     SELECT RAISE(ABORT, 'Computer registration was deleted');
-END;
-
-CREATE TRIGGER revoke_agent_bindings AFTER UPDATE OF revoked ON agent_nodes
-WHEN OLD.revoked <> 1 AND NEW.revoked = 1
-BEGIN
-    DELETE FROM agents WHERE pending = 1 AND node_id = NEW.node_id;
-    UPDATE agents SET retired = 1, name_key = '' WHERE pending = 0 AND node_id = NEW.node_id;
-END;
-
-CREATE TRIGGER revoke_inserted_agent_bindings AFTER INSERT ON agent_nodes
-WHEN NEW.revoked = 1
-BEGIN
-    DELETE FROM agents WHERE pending = 1 AND node_id = NEW.node_id;
-    UPDATE agents SET retired = 1, name_key = '' WHERE pending = 0 AND node_id = NEW.node_id;
 END;
 
 CREATE TRIGGER reset_delivery AFTER UPDATE OF generation ON sessions

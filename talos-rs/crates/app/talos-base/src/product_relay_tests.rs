@@ -800,37 +800,26 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
     .unwrap();
     let cloud_node_id = uuid::Uuid::new_v4().to_string();
     {
-        use talos_store::node::{AgentNodeStore, CreateNodeParams, RegisterNodeParams};
         let now_at = chrono::Utc::now().timestamp();
-        let cred_hash = [1_u8; 32];
         server
             .host
             .stores
             .nodes
-            .create(CreateNodeParams {
+            .confirm_remote_computer(&talos_types::NodeInfo {
                 node_id: cloud_node_id.clone(),
-                owner_user_id: Some(actor.user_id.clone()),
                 display_name: "Cloud product".into(),
                 mode: NodeMode::Remote,
                 endpoint: None,
-                credential_hash: Some(cred_hash),
-                credential_expires_at: Some(now_at + 3600),
-                now_at,
-            })
-            .await
-            .unwrap();
-        server
-            .host
-            .stores
-            .nodes
-            .register(RegisterNodeParams {
-                node_type: NodeType::Managed,
+                status: talos_types::NodeStatus::Enabled,
+                health: talos_types::NodeHealth::Healthy,
+                lease_expires_at: None,
+                last_heartbeat_at: None,
+                created_at: now_at,
+                updated_at: now_at,
+                owner_user_id: Some(actor.user_id.clone()),
+                available: true,
+                credential_expires_at: None,
                 system_info: None,
-                node_id: cloud_node_id.clone(),
-                expected_credential_hash: cred_hash,
-                lease_token_hash: [2_u8; 32],
-                lease_expires_at: now_at + 90,
-                now_at,
             })
             .await
             .unwrap();

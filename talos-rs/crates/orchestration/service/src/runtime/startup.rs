@@ -119,7 +119,6 @@ mod tests;
 pub struct WorkerManagement {
     pub environment: Arc<crate::manager::Manager>,
     execution: crate::execution::WorkerExecution,
-    auth: agent_protocol::NodeAuth,
     coordinator: String,
 }
 
@@ -167,15 +166,9 @@ impl WorkerManagement {
                 .collect(),
         ));
         execution.automation_service()?;
-        let auth = agent_protocol::NodeAuth {
-            node_id: "embedded".into(),
-            token: uuid::Uuid::new_v4().to_string(),
-        };
-        execution.install_local_auth(&auth)?;
         Ok(Some(Self {
             environment,
             execution,
-            auth,
             coordinator,
         }))
     }
@@ -187,9 +180,8 @@ impl WorkerManagement {
     pub fn harness(&self, agent_id: &str) -> TalosResult<Arc<dyn agent_protocol::AgentHarness>> {
         self.execution.local_harness(
             agent_id.into(),
-            self.auth.clone(),
             self.coordinator.clone(),
-            Arc::new(|_, _| Box::pin(async { Err(TalosError::authorization_denied()) })),
+            Arc::new(|_| Box::pin(async { Err(TalosError::authorization_denied()) })),
         )
     }
 }

@@ -1,6 +1,6 @@
 //! Keep Session page reads on the active index and terminal facts.
 use crate::execution::WorkerExecution;
-use agent_protocol::{AgentSessionContext, ChildPage, ChildSession, NodeAuth};
+use agent_protocol::{AgentSessionContext, ChildPage, ChildSession};
 use talos_agent_api::{ActiveTurnState, AgentEventPayload};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::WorkerExecutionStore;
@@ -12,36 +12,33 @@ use talos_types::{
 impl WorkerExecution {
     pub(crate) async fn import_subagents(
         &self,
-        auth: &NodeAuth,
         root: AgentSessionContext,
         children: Vec<ChildSession>,
         register_child: bool,
     ) -> TalosResult<()> {
         self.harness(&root.agent_id)?;
-        let (store, account) = self.subagent_store(auth, &root, &children)?;
+        let store = self.subagent_store(&root, &children)?;
         store
-            .import_subagents(&root, account.as_deref(), children, register_child)
+            .import_subagents(&root, None, children, register_child)
             .await
     }
     pub(crate) async fn discard_subagent(
         &self,
-        auth: &NodeAuth,
         root: AgentSessionContext,
         child: SubagentRef,
     ) -> TalosResult<()> {
         self.harness(&root.agent_id)?;
-        let (store, account) = self.subagent_store(auth, &root, &[])?;
-        store.check_tree_owner(&root, account.as_deref()).await?;
+        let store = self.subagent_store(&root, &[])?;
+        store.check_tree_owner(&root, None).await?;
         store.discard_subagent(&root, &child).await
     }
     pub(crate) async fn session_subagents(
         &self,
-        auth: &NodeAuth,
         root: AgentSessionContext,
         request: SessionSubagentsRequest,
     ) -> TalosResult<ChildPage> {
-        let (store, account) = self.subagent_store(auth, &root, &[])?;
-        store.check_tree_owner(&root, account.as_deref()).await?;
+        let store = self.subagent_store(&root, &[])?;
+        store.check_tree_owner(&root, None).await?;
         session_page(&store, &root, request).await
     }
 }

@@ -144,7 +144,7 @@ fn isolated_test_config() -> (talos_types::TalosConfig, std::path::PathBuf) {
 struct TestStateConfig {
     timeline_events: Vec<CanonicalAgentEvent>,
     project_store: Option<Arc<dyn talos_store::project::ProjectStore>>,
-    worker_projects: Vec<(String, agent_protocol::ProjectDetails)>,
+    worker_projects: Vec<talos_store::project::ProjectRecord>,
     base_config: talos_types::TalosConfig,
     auth_disabled: bool,
     lifecycle: Arc<ServerLifecycle>,
@@ -217,7 +217,7 @@ async fn state_with_journal(
     let event_service = Arc::new(TimelineEventService::new());
     let project_store = match config.project_store {
         Some(store) => store,
-        None => Arc::new(StorageProjectStore::new(storage).await.unwrap()),
+        None => Arc::new(StorageProjectStore::new(storage.clone()).await.unwrap()),
     };
     let config_store = config
         .config_store
@@ -241,8 +241,19 @@ async fn state_with_journal(
         reload_hook,
     );
     let files = test_file_service(&worker_db, config.base_config.storage.files.clone()).await;
-    for (user, project) in config.worker_projects {
-        worker_store.import_project(&user, project).await.unwrap();
+    let worker_project_store = StorageProjectStore::new(storage).await.unwrap();
+    for project in config.worker_projects {
+        talos_store::project::ProjectStore::create_project(
+            &worker_project_store,
+            &project.project_id,
+            &project.user_id,
+            &project.execution_node_id,
+            &project.name,
+            &project.directory,
+            project.created_at,
+        )
+        .await
+        .unwrap();
     }
     let has_initial_usage = config.worker_fixture.is_none() && config.timeline_events.is_empty();
     talos_store::session::SessionStore::insert_session_record(

@@ -77,12 +77,6 @@ where
         .unwrap_or_default()
 }
 
-pub(crate) fn is_unique_violation(error: &sqlx::Error) -> bool {
-    error
-        .as_database_error()
-        .is_some_and(|database| database.is_unique_violation())
-}
-
 pub(crate) fn finalize_keyset_page<T, C>(
     mut items: Vec<T>,
     limit: usize,

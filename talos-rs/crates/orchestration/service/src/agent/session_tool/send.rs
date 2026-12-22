@@ -1,7 +1,7 @@
 //! Direct admission for both trusted Kernel calls and authenticated client requests.
 use crate::agent::message_queue::LocalInputSource;
 use crate::execution::{QueueResourceBinder, WorkerExecution};
-use agent_protocol::{AgentContext, AgentInputParams, NodeAuth, SessionInputOrigin};
+use agent_protocol::{AgentContext, AgentInputParams, SessionInputOrigin};
 use sha2::{Digest, Sha256};
 use std::{sync::Arc, time::Duration};
 use talos_agent_api::ActiveTurnState;
@@ -220,19 +220,12 @@ impl super::SessionToolControl {
             .filter(|host| !host.is_finished())
             .ok_or_else(TalosError::authorization_denied)?;
         let caller = caller.binding;
-        let auth = self.bindings.session_auth(&caller)?;
         let peer = host
             .execution
             .active_caller_peer(&caller, &request.caller)?;
         let bind = host.local_resources();
         host.execution
-            .send_direct(
-                &auth,
-                None,
-                &peer,
-                send,
-                Arc::new(move |auth, session, _| bind(auth, session)),
-            )
+            .send_direct(None, &peer, send, Arc::new(move |session, _| bind(session)))
             .await
             .map(SessionToolSendResult::Sent)
     }
@@ -241,7 +234,6 @@ impl super::SessionToolControl {
 impl WorkerExecution {
     pub(crate) async fn session_send(
         &self,
-        auth: &NodeAuth,
         context: AgentContext,
         peer: &str,
         owner: String,
@@ -251,24 +243,20 @@ impl WorkerExecution {
         if !matches!(context.tree_identity, SessionTreeIdentity::Primary)
             || request.session_id != context.session.session_id
             || context.session.workspace.user_id != owner
-            || self
-                .authorize_queue(auth, &context.session)?
-                .is_some_and(|account| account != owner)
         {
             return Err(TalosError::authorization_denied());
         }
+        self.authorize_queue(&context.session)?;
         let store = self
             .execution_store
             .as_ref()
             .ok_or_else(TalosError::authorization_denied)?;
         let send = PreparedSend::prepare(store, owner, request, None).await?;
-        self.send_direct(auth, Some(context), peer, send, bind)
-            .await
+        self.send_direct(Some(context), peer, send, bind).await
     }
 
     async fn send_direct(
         &self,
-        auth: &NodeAuth,
         context: Option<AgentContext>,
         peer: &str,
         send: PreparedSend,
@@ -301,13 +289,7 @@ impl WorkerExecution {
                 .map(|state| &state.binding)
                 .or_else(|| context.as_ref().map(|client| &client.session))
                 .ok_or_else(TalosError::authorization_denied)?;
-            let account = self.authorize_queue(auth, session)?;
-            if account
-                .as_ref()
-                .is_some_and(|account| account != &send.owner)
-            {
-                return Err(TalosError::authorization_denied());
-            }
+            self.authorize_queue(session)?;
             if let Some(turn) = store.accepted_session_input(&send.origin).await? {
                 return Ok(response(turn));
             }
@@ -317,7 +299,7 @@ impl WorkerExecution {
             } else if let Some((owner, saved, remote, _)) =
                 self.automation_service()?.store.binding(id).await?
             {
-                if owner != send.owner || remote != account.is_some() {
+                if owner != send.owner || remote {
                     return Err(TalosError::authorization_denied());
                 }
                 saved
@@ -333,7 +315,7 @@ impl WorkerExecution {
             {
                 return Err(TalosError::authorization_denied());
             }
-            let binding = self.automation_binding(auth, context, peer)?;
+            let binding = self.automation_binding(context, peer)?;
             if target.as_ref().is_some_and(|state| {
                 state.active_turn_id.is_some()
                     && state.active_turn_state != Some(ActiveTurnState::Running)
@@ -346,7 +328,6 @@ impl WorkerExecution {
             // Shield one admission through permit consumption. The retry timer
             // stays in the request, so cancellation cannot schedule another send.
             let worker = self.clone();
-            let auth = auth.clone();
             let bind = bind.clone();
             let origin = send.origin.clone();
             let input = send.input.clone();
@@ -364,7 +345,6 @@ impl WorkerExecution {
                     )?;
                     worker
                         .admit_input(
-                            &auth,
                             AgentInputParams {
                                 session_input: Some(origin),
                                 command: None,
@@ -393,7 +373,6 @@ impl WorkerExecution {
                 } else {
                     let started = worker
                         .submit_local_input(
-                            &auth,
                             &binding,
                             &bind,
                             input,

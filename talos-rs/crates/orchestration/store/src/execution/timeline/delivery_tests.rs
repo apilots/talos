@@ -1,7 +1,8 @@
 //! Delivery acknowledgements consume the owning Worker's durable journal and ledger.
 use super::*;
 use crate::execution::test_fixtures::{checkpoint, command, event, session, start};
-use agent_protocol::{AgentExecutionCommand, AgentExecutionSettlement, SessionDisplayRequest};
+use crate::session::{DatabaseSessionStore, SessionStore};
+use agent_protocol::{AgentExecutionCommand, AgentExecutionSettlement};
 use talos_agent_api::{AgentEventPayload, AgentRunMetrics, AgentStopReason, AgentTurnCompleted};
 
 fn request() -> SessionTimelineRequest {
@@ -65,20 +66,27 @@ async fn fixture(compaction: bool) -> (tempfile::TempDir, WorkerExecutionStore) 
             .await
             .unwrap();
     }
-    store
-        .session_display(
-            "alice",
-            SessionDisplayRequest {
-                session_id: "session".into(),
-                agent_id: "agent".into(),
-                settings: Some(Default::default()),
-                initial_statistics: Some(Default::default()),
-                ..Default::default()
-            },
-        )
+    let sessions = DatabaseSessionStore::new(std::sync::Arc::new(store.storage.clone()))
         .await
         .unwrap();
+    let mut record = crate::test_support::test_session_record("session");
+    record.agent_id = "agent".into();
+    record.user_id = "alice".into();
+    record.workspace_id = "workspace".into();
+    sessions.insert_session_record(&record).await.unwrap();
     (dir, store)
+}
+
+async fn message_count(store: &WorkerExecutionStore) -> u64 {
+    let sessions = DatabaseSessionStore::new(std::sync::Arc::new(store.storage.clone()))
+        .await
+        .unwrap();
+    sessions
+        .load_hydrated_session("session")
+        .await
+        .unwrap()
+        .unwrap()
+        .message_count
 }
 
 async fn finish(store: &WorkerExecutionStore, sequence: u64, failed: bool) -> i64 {
@@ -261,34 +269,11 @@ async fn terminal_effects_survive_restart_until_acknowledged_and_settled() {
 #[tokio::test]
 async fn completion_counts_messages_once_and_clear_fences_old_cursors() {
     let (_dir, store) = fixture(false).await;
-    let display = || SessionDisplayRequest {
-        session_id: "session".into(),
-        agent_id: "agent".into(),
-        ..Default::default()
-    };
-    assert_eq!(
-        store
-            .session_display("alice", display())
-            .await
-            .unwrap()
-            .statistics
-            .unwrap()
-            .message_count,
-        0
-    );
+    assert_eq!(message_count(&store).await, 0);
     let offset = finish(&store, 3, false).await;
     acknowledge(&store, offset).await;
     settle(&store, offset).await;
-    assert_eq!(
-        store
-            .session_display("alice", display())
-            .await
-            .unwrap()
-            .statistics
-            .unwrap()
-            .message_count,
-        2
-    );
+    assert_eq!(message_count(&store).await, 2);
     store.clear(&session(), 0).await.unwrap();
     assert!(store.session_timeline("alice", request()).await.is_err());
     let current = store
@@ -304,16 +289,7 @@ async fn completion_counts_messages_once_and_clear_fences_old_cursors() {
         .unwrap();
     assert_eq!(current.delivered_offset, 0);
     assert!(current.pending.is_empty());
-    assert_eq!(
-        store
-            .session_display("alice", display())
-            .await
-            .unwrap()
-            .statistics
-            .unwrap()
-            .message_count,
-        0
-    );
+    assert_eq!(message_count(&store).await, 0);
     let ledger: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM turn_usage")
         .fetch_one(&store.pool)
         .await
@@ -337,18 +313,7 @@ async fn failed_turn_does_not_count_messages_or_leave_turn_usage() {
         .await
         .unwrap();
     assert!(!pending.pending[0].completed);
-    let display = store
-        .session_display(
-            "alice",
-            SessionDisplayRequest {
-                session_id: "session".into(),
-                agent_id: "agent".into(),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(display.statistics.unwrap().message_count, 0);
+    assert_eq!(message_count(&store).await, 0);
     let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM turn_usage WHERE usage_kind='turn'")
         .fetch_one(&store.pool)
         .await
@@ -402,18 +367,7 @@ async fn compaction_has_a_model_call_ledger_without_counting_a_user_turn() {
             .await
             .unwrap();
     assert_eq!(row, ("compact".into(), 23, None));
-    let display = store
-        .session_display(
-            "alice",
-            SessionDisplayRequest {
-                session_id: "session".into(),
-                agent_id: "agent".into(),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(display.statistics.unwrap().message_count, 0);
+    assert_eq!(message_count(&store).await, 0);
 }
 
 #[tokio::test]

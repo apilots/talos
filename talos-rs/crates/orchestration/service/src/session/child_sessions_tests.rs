@@ -62,28 +62,6 @@ async fn test_services() -> TestServices {
         .create_project_on_node("Project", workspace.path(), "user-1", "embedded")
         .await
         .unwrap();
-    coordinator
-        .worker_environment("embedded", "user-1")
-        .await
-        .unwrap()
-        .import_project(
-            SessionService::environment_context("user-1", None),
-            agent_protocol::ProjectDetails {
-                project_id: project.project_id.clone(),
-                name: project.name,
-                directory: workspace
-                    .path()
-                    .canonicalize()
-                    .unwrap()
-                    .to_str()
-                    .unwrap()
-                    .into(),
-                created_at: project.created_at,
-                updated_at: project.updated_at,
-            },
-        )
-        .await
-        .unwrap();
     let project_id = project.project_id;
     let sessions = Arc::new(SessionService::new(
         store.clone(),

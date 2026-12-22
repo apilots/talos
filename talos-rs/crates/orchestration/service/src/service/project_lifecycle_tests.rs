@@ -360,16 +360,19 @@ async fn remote_project_files_and_local_files_enforce_project_isolation() {
         )
         .await
         .unwrap();
-    worker_store
-        .import_project(
+    let worker_projects = talos_store::project::StorageProjectStore::new(Arc::new(
+        SqliteStorage::from_pool(talos_store::test_fixtures::pool(&worker_store).clone()),
+    ))
+    .await
+    .unwrap();
+    worker_projects
+        .create_project(
+            &project.project_id,
             &actor.user_id,
-            agent_protocol::ProjectDetails {
-                project_id: project.project_id.clone(),
-                name: project.name.clone(),
-                directory: project.directory.to_str().unwrap().into(),
-                created_at: project.created_at,
-                updated_at: project.updated_at,
-            },
+            &remote,
+            &project.name,
+            &project.directory,
+            project.created_at,
         )
         .await
         .unwrap();

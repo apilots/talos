@@ -38,23 +38,20 @@ impl DatabaseAgentNodeStore {
     }
 }
 
-pub(crate) const REVOCATION: &str = "revoked=1,display_name='',status='disabled',endpoint=NULL,
-    credential_hash=NULL,credential_expires_at=NULL,lease_token_hash=NULL,lease_expires_at=NULL,
-    last_heartbeat_at=NULL,health='unknown',created_at=0,updated_at=0,system_info=NULL,product_owner=NULL";
+pub(crate) const REVOCATION: &str =
+    "revoked=1,display_name='',status='disabled',created_at=0,updated_at=0,system_info=NULL";
 
 pub(super) async fn delete_registration_in(
     tx: &mut sqlx::SqliteConnection,
     node_id: &str,
     owner: &str,
-    expected_lease_token_hash: Option<[u8; 32]>,
 ) -> TalosResult<()> {
     let affected = sqlx::query(&format!(
-        "UPDATE agent_nodes SET {REVOCATION}, deletion_instance_id=NULL, deletion_generation=NULL
-         WHERE node_id = ? AND owner_user_id = ? AND mode = 'remote' AND revoked=0 AND lease_token_hash IS ?",
+        "UPDATE agent_nodes SET {REVOCATION}
+         WHERE node_id = ? AND owner_user_id = ? AND mode = 'remote' AND revoked=0",
     ))
     .bind(node_id)
     .bind(owner)
-    .bind(expected_lease_token_hash.as_ref().map(|hash| hash.as_slice()))
     .execute(&mut *tx)
     .await
     .map_err(storage_error("delete Computer registration"))?

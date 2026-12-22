@@ -11,7 +11,7 @@ impl WorkerRpcHost {
             *service.scope.lock().expect("automation scan scope") = (scope, None);
         }
     }
-    pub(crate) fn start_automation(self: &Arc<Self>, auth: NodeAuth) {
+    pub(crate) fn start_automation(self: &Arc<Self>) {
         let weak = Arc::downgrade(self);
         let stopped = self.finished.clone();
         tokio::spawn(async move {
@@ -23,7 +23,7 @@ impl WorkerRpcHost {
                 let Some(host) = weak.upgrade() else { return };
                 if let Err(error) = host
                     .execution
-                    .scan_automation_at(&host.binder, &auth, chrono::Utc::now().timestamp())
+                    .scan_automation_at(&host.binder, chrono::Utc::now().timestamp())
                     .await
                 {
                     talos_logging::report_error(&error);
@@ -36,7 +36,6 @@ impl WorkerExecution {
     pub(super) async fn scan_automation_at(
         &self,
         binder: &crate::execution::LocalResourceBinder,
-        local: &NodeAuth,
         now: i64,
     ) -> TalosResult<()> {
         let worker = self;
@@ -73,13 +72,11 @@ impl WorkerExecution {
                 if service.execution.is_retired(&id).await? {
                     return Ok(());
                 }
-                let auth = local.clone();
-                worker.authorize_queue(&auth, &context.session)?;
-                let binding = worker.automation_binding(&auth, context, &peer)?;
+                worker.authorize_queue(&context.session)?;
+                let binding = worker.automation_binding(context, &peer)?;
                 let binder = binder.clone();
-                let bind: QueueResourceBinder =
-                    Arc::new(move |auth, session, _turn_id| binder(auth, session));
-                worker.run_automation(&auth, &binding, &bind, now).await
+                let bind: QueueResourceBinder = Arc::new(move |session, _turn_id| binder(session));
+                worker.run_automation(&binding, &bind, now).await
             }
             .await;
             if let Err(error) = result {
@@ -102,7 +99,6 @@ impl SessionAutomationService {
 impl WorkerExecution {
     pub(crate) async fn run_automation(
         &self,
-        auth: &NodeAuth,
         binding: &Arc<BoundSession>,
         bind: &QueueResourceBinder,
         now: i64,
@@ -112,24 +108,20 @@ impl WorkerExecution {
         let id = &session.session.session_id;
         let ownership = self.session_owner().pin(id)?;
         service.settle_pending(session).await?;
-        service
-            .scan(self, auth, session, now, Some(&ownership))
-            .await?;
-        self.advance_automation(auth, binding, bind, now, false)
-            .await
+        service.scan(self, session, now, Some(&ownership)).await?;
+        self.advance_automation(binding, bind, now, false).await
     }
 
     pub(crate) async fn advance_automation(
         &self,
-        auth: &NodeAuth,
         binding: &Arc<BoundSession>,
         bind: &QueueResourceBinder,
         now: i64,
         explicit: bool,
     ) -> TalosResult<()> {
-        self.advance_local_queue(auth, binding, bind).await?;
+        self.advance_local_queue(binding, bind).await?;
         self.automation_service()?
-            .continue_goal(self, auth, binding, bind, now, explicit)
+            .continue_goal(self, binding, bind, now, explicit)
             .await
     }
 }

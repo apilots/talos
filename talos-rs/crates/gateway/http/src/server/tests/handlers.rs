@@ -847,21 +847,7 @@ async fn project_list_http_and_rpc_filter_retained_projects_by_actor_and_compute
         )
         .await
         .unwrap();
-    let worker_projects = [(&owner.user_id, &local), (&other.user_id, &other_proj)]
-        .into_iter()
-        .map(|(user, project)| {
-            (
-                user.clone(),
-                agent_protocol::ProjectDetails {
-                    project_id: project.project_id.clone(),
-                    name: project.name.clone(),
-                    directory: project.directory.to_string_lossy().into_owned(),
-                    created_at: project.created_at,
-                    updated_at: project.updated_at,
-                },
-            )
-        })
-        .collect();
+    let worker_projects = vec![local.clone(), other_proj.clone()];
     assert_ne!(remote.project_id, local.project_id);
     let state = build_test_state(TestStateConfig {
         project_store: Some(Arc::new(projects)),

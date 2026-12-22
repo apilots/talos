@@ -259,20 +259,6 @@ impl WorkerEnvironment for Manager {
         })
     }
 
-    fn list_agent_catalog(
-        &self,
-        context: WorkerEnvironmentContext,
-        query: agent_protocol::CatalogQuery,
-    ) -> AgentFuture<'_, TalosResult<agent_protocol::CatalogPage>> {
-        Box::pin(async move {
-            let user = actor(&context)?.user_id;
-            let definitions = self.agents()?.list(context).await?;
-            self.execution_store()?
-                .list_agent_catalog(&user, query, definitions.data)
-                .await
-        })
-    }
-
     fn list_agent_definitions(
         &self,
         context: WorkerEnvironmentContext,
@@ -700,76 +686,10 @@ impl WorkerEnvironment for Manager {
     ) -> AgentFuture<'_, TalosResult<agent_protocol::WorktreeUpdateStream>> {
         self.workspace.worktree(context, request)
     }
-    store_method!(list_session_displays(SessionDisplayQuery) -> SessionDisplayPage);
-
-    fn list_project_details(
-        &self,
-        context: WorkerEnvironmentContext,
-        params: agent_protocol::ProjectListQuery,
-    ) -> AgentFuture<'_, TalosResult<agent_protocol::ProjectDetailsList>> {
-        Box::pin(async move {
-            self.execution_store()?
-                .list_project_details(&actor(&context)?.user_id, params)
-                .await
-        })
-    }
-
-    store_method!(session_display(SessionDisplayRequest) -> SessionDisplay);
     store_method!(session_timeline(SessionTimelineRequest) -> SessionTimeline);
     store_method!(command_replay(CommandReplayRequest) -> CommandReplay);
     store_method!(read_profile(WorkerProfileRequest) -> WorkerProfileResponse);
     store_method!(retain_profile(WorkerProfileRetentionRequest) -> WorkerProfileRetentionResponse);
-
-    fn agent_presentation(
-        &self,
-        context: WorkerEnvironmentContext,
-        params: agent_protocol::AgentPresentationRequest,
-    ) -> AgentFuture<'_, TalosResult<agent_protocol::AgentPresentationResult>> {
-        Box::pin(async move {
-            talos_config::validate_agent_id(&params.agent_id)?;
-            self.execution_store()?
-                .agent_presentation(&actor(&context)?.user_id, params)
-                .await
-        })
-    }
-
-    store_method!(import_project(ProjectDetails) -> ProjectDetails);
-
-    fn read_project(
-        &self,
-        context: WorkerEnvironmentContext,
-        params: agent_protocol::ProjectKey,
-    ) -> AgentFuture<'_, TalosResult<agent_protocol::ProjectDetails>> {
-        Box::pin(async move {
-            self.execution_store()?
-                .read_project(&actor(&context)?.user_id, &params.project_id)
-                .await
-        })
-    }
-
-    fn rename_project(
-        &self,
-        context: WorkerEnvironmentContext,
-        params: agent_protocol::ProjectRename,
-    ) -> AgentFuture<'_, TalosResult<agent_protocol::ProjectDetails>> {
-        Box::pin(async move {
-            self.execution_store()?
-                .rename_project(&actor(&context)?.user_id, &params.project_id, &params.name)
-                .await
-        })
-    }
-
-    fn retire_project(
-        &self,
-        context: WorkerEnvironmentContext,
-        params: agent_protocol::ProjectKey,
-    ) -> AgentFuture<'_, TalosResult<()>> {
-        Box::pin(async move {
-            self.execution_store()?
-                .retire_project(&actor(&context)?.user_id, &params.project_id)
-                .await
-        })
-    }
 
     fn project_status(
         &self,
