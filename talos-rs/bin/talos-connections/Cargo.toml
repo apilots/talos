@@ -1,0 +1,24 @@
+[package]
+name = "talos-connections-bin"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "talos-connections"
+path = "src/main.rs"
+
+[dependencies]
+talos-auth.workspace = true
+talos-config.workspace = true
+talos-connections.workspace = true
+talos-error.workspace = true
+talos-logging.workspace = true
+talos-storage.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal"] }
+tokio-util.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

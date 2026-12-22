@@ -36,7 +36,13 @@ pub(super) async fn open(
         .await
         .map_err(ApiError::from_talos_error)?;
     Ok((
-        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        [
+            (axum::http::header::CACHE_CONTROL, "no-store"),
+            (
+                axum::http::header::HeaderName::from_static("x-talos-product-operation"),
+                "desktop-open",
+            ),
+        ],
         api_success(grant),
     )
         .into_response())

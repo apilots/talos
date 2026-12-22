@@ -6615,6 +6615,54 @@ dependencies = [
 ]
 
 [[package]]
+name = "talos-connections"
+version = "0.1.24-SNAPSHOT"
+dependencies = [
+ "async-trait",
+ "axum 0.7.9",
+ "base64 0.22.1",
+ "chrono",
+ "futures-util",
+ "rand 0.8.5",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "subtle",
+ "talos-app-protocol",
+ "talos-auth",
+ "talos-config",
+ "talos-error",
+ "talos-logging",
+ "talos-relay-server",
+ "talos-storage",
+ "talos-types",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite 0.29.0",
+ "tokio-util",
+ "tower 0.4.13",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "talos-connections-bin"
+version = "0.1.24-SNAPSHOT"
+dependencies = [
+ "talos-auth",
+ "talos-config",
+ "talos-connections",
+ "talos-error",
+ "talos-logging",
+ "talos-storage",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
 name = "talos-control-plane"
 version = "0.1.24-SNAPSHOT"
 dependencies = [

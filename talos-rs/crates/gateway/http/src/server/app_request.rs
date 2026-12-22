@@ -37,6 +37,7 @@ pub(super) async fn dispatch(
         (_, params) => params,
     };
     let preview = matches!(params, ClientRequestParams::FilePreviewPrepare(_));
+    let desktop_open = matches!(params, ClientRequestParams::DesktopStreamOpen(_));
     let method = params.method();
     let adapter = TalosApplicationAdapter::new(
         state.app.clone(),
@@ -58,6 +59,11 @@ pub(super) async fn dispatch(
         response.headers_mut().insert(
             "x-talos-product-operation",
             axum::http::HeaderValue::from_static("file-preview-prepare"),
+        );
+    } else if desktop_open && origin.is_some() {
+        response.headers_mut().insert(
+            "x-talos-product-operation",
+            axum::http::HeaderValue::from_static("desktop-open"),
         );
     }
     Ok(response)

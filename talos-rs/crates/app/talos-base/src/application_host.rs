@@ -118,12 +118,15 @@ impl ApplicationHost {
             agent_client::AgentTlsTrust::SystemRoots,
             agent_client::AgentTlsTrust::Certificate,
         );
-        *task = Some(crate::relay_host::spawn(
+        *task = Some(crate::relay_host::spawn_with_media(
             config.cloud.agent_base_url,
             trust,
             self.host_id.clone(),
             leases,
             self.product_router.clone(),
+            Some(crate::relay_host::desktop_media_handler(
+                self.service.clone(),
+            )),
         ));
         Ok(())
     }

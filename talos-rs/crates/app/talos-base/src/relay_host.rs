@@ -58,6 +58,105 @@ pub type RelayMediaHandler = Arc<
         + Sync,
 >;
 
+/// Bridge inbound Relay media streams to the local `TalosService` desktop ticket consumer.
+pub fn desktop_media_handler(service: Arc<talos_service::TalosService>) -> RelayMediaHandler {
+    Arc::new(move |open, mut channel| {
+        let service = service.clone();
+        Box::pin(async move {
+            if open.kind != talos_app_protocol::relay::RelayMediaKind::Desktop {
+                return Err(TalosError::new(
+                    ErrorCode::InvalidRequest,
+                    "Unsupported relay media kind.",
+                ));
+            }
+            let identity = open.identity.0;
+            let mut actor = talos_service::Actor::regular(identity.user_id)
+                .with_username(identity.username)
+                .with_role(identity.role)
+                .with_user_type(identity.user_type)
+                .with_auth_disabled(identity.auth_disabled)
+                .with_request_origin(talos_auth::ProductRequestOrigin::RemoteProduct);
+            if let Some(token) = identity.access_token {
+                actor = actor.with_access_token(token);
+            }
+            let mut transport = service
+                .consume_desktop_ticket(&actor, open.ticket, Some(open.media_stream_id.as_str()))
+                .await?;
+            // Ticket and live desktop admission succeeded; notify Connections that streaming is ready.
+            channel.accept();
+            let result = async {
+                loop {
+                    tokio::select! {
+                        biased;
+                        _ = transport.stopped.cancelled() => break,
+                        _ = channel.cancel.cancelled() => break,
+                        incoming = channel.rx.recv() => {
+                            let Some(incoming) = incoming else { break; };
+                            let bytes = incoming?.to_vec();
+                            if bytes.is_empty() || bytes.len() > 64 * 1024 {
+                                return Err(TalosError::new(
+                                    ErrorCode::PermissionDenied,
+                                    "Desktop media frame size is invalid.",
+                                ));
+                            }
+                            tokio::time::timeout(
+                                Duration::from_secs(2),
+                                transport.outgoing.send(bytes),
+                            )
+                            .await
+                            .map_err(|error| {
+                                TalosError::from_source(
+                                    ErrorCode::Timeout,
+                                    "Desktop viewer input exceeded bounded queue.",
+                                    error,
+                                )
+                            })?
+                            .map_err(|_| {
+                                TalosError::new(
+                                    ErrorCode::ServiceUnavailable,
+                                    "Desktop media stream closed.",
+                                )
+                            })?;
+                        }
+                        outgoing = transport.incoming.recv() => {
+                            let Some(outgoing) = outgoing else { break; };
+                            let bytes = outgoing?;
+                            if bytes.is_empty() || bytes.len() > 64 * 1024 {
+                                return Err(TalosError::new(
+                                    ErrorCode::InvalidRequest,
+                                    "Desktop host frame size is invalid.",
+                                ));
+                            }
+                            tokio::time::timeout(
+                                Duration::from_secs(2),
+                                channel.tx.send(bytes),
+                            )
+                            .await
+                            .map_err(|error| {
+                                TalosError::from_source(
+                                    ErrorCode::Timeout,
+                                    "Desktop relay consumer exceeded bounded queue.",
+                                    error,
+                                )
+                            })?
+                            .map_err(|_| {
+                                TalosError::new(
+                                    ErrorCode::ServiceUnavailable,
+                                    "Desktop relay transport closed.",
+                                )
+                            })?;
+                        }
+                    }
+                }
+                Ok::<_, TalosError>(())
+            }
+            .await;
+            transport.stopped.cancel();
+            result
+        })
+    })
+}
+
 #[derive(Clone)]
 struct HostDispatch {
     router: Router,
@@ -66,6 +165,7 @@ struct HostDispatch {
 
 /// Reconnect delivery independently of the local Worker and its admitted turns.
 /// Lease changes invalidate only this transport and its open HTTP streams.
+#[cfg(test)]
 pub(crate) fn spawn(
     endpoint: String,
     trust: AgentTlsTrust,
@@ -78,7 +178,7 @@ pub(crate) fn spawn(
 
 /// Reconnect delivery independently of the local Worker and its admitted turns.
 /// Lease changes invalidate only this transport and its open HTTP and media streams.
-pub(crate) fn spawn_with_media(
+pub fn spawn_with_media(
     endpoint: String,
     trust: AgentTlsTrust,
     host_id: String,
