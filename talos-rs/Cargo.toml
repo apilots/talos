@@ -82,7 +82,6 @@ members = [
     "bin/app-server",
     "bin/talos-connections",
     "bin/talos-server",
-    "bin/talos-worker",
 ]
 
 [workspace.package]

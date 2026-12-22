@@ -9,7 +9,7 @@ from ci_impact import CATEGORIES, OWNER_CONTROLS_CASE, ROOT, SERVER_TARGETS, fro
 BINARIES = {
     'server': ('talos-server', 'talos-server', 'TALOS_E2E_SERVER_BIN'),
     'cli': ('talos-tui', 'talos', 'TALOS_E2E_CLI_BIN'),
-    'worker': ('talos-worker-bin', 'talos-worker', 'TALOS_E2E_WORKER_BIN'),
+    'worker': ('talos-connections-bin', 'talos-connections', 'TALOS_E2E_WORKER_BIN'),
     'app_server': ('app-server', 'app-server', 'TALOS_E2E_APP_SERVER_BIN'),
     'test_client': ('talos-app-server-test-client', 'talos-app-server-test-client', 'TALOS_E2E_APP_SERVER_TEST_CLIENT_BIN'),
     'sandbox': ('talos-linux-sandbox', 'talos-linux-sandbox-launcher', 'TALOS_E2E_SANDBOX_BIN'),

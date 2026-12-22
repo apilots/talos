@@ -6462,6 +6462,7 @@ dependencies = [
  "talos-browser",
  "talos-channel",
  "talos-config",
+ "talos-connections",
  "talos-control-plane",
  "talos-coordinator",
  "talos-error",
@@ -7490,34 +7491,6 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
-]
-
-[[package]]
-name = "talos-worker-bin"
-version = "0.1.24-SNAPSHOT"
-dependencies = [
- "agent-client",
- "agent-protocol",
- "chrono",
- "libc",
- "rcgen",
- "talos-agent-api",
- "talos-auth",
- "talos-base",
- "talos-config",
- "talos-coordinator",
- "talos-error",
- "talos-llm-provider",
- "talos-router",
- "talos-service",
- "talos-storage",
- "talos-store",
- "talos-types",
- "talos-worker",
- "tempfile",
- "tokio",
- "tokio-util",
- "tonic",
 ]
 
 [[package]]

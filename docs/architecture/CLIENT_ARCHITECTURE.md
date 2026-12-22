@@ -13,17 +13,20 @@ not a substitute for parity tests.
 ## Client paths
 
 ```text
-Cloud Agent requests (personal Talo)
+Remote / relayed requests
   Web     ─┐
-           ├─ TalosClient (HTTP/SSE) → owning Talos Server → execution Worker
+           ├─ TalosClient (HTTP/SSE) → talos-connections / Relay → owning Computer (talos-server / app-server)
   Desktop ─┘
 Cloud desktop media
-  Web viewer or native viewer ↔ owning Talos Server ↔ Worker framebuffer and input
+  Web viewer or native viewer ↔ talos-connections (WS ticket + Relay Media Stream) ↔ Computer framebuffer and input
 Local execution
-  Desktop       → AppServerClient (IPC/stdio) → bundled App Server → local Worker
-  TUI / Command → EmbeddedServerClient        → embedded Gateway
-  Rust SDK      → AppServerClient             → JSON-RPC App Server
+  Desktop       → AppServerClient (IPC/stdio) → bundled app-server
+  TUI / Command → EmbeddedServerClient        → embedded Gateway (talos)
+  Rust SDK      → AppServerClient             → JSON-RPC app-server
 ```
+
+Managed Talo (`feat-054`) and standalone `talos-worker` are retired; all product
+forms are `talos-connections`, `talos-server`, `app-server`, and `talos` (TUI).
 
 ## Unified capability surface
 
@@ -258,11 +261,10 @@ English message. Persisted plain text remains text. Deploy the backend and
 clients together when adding a notice content variant. See [Error handling](../development/DEVELOPMENT.md#error-handling)
 for public projection, ingress validation and reporting ownership.
 
-Desktop and Web settings follow ownership of the selected Computer. The central
-Server's embedded Worker is claimed by its first administrator as a personal
-Computer, using `direct` gRPC Connect. A competing claim must
-preserve the current owner's registration and runtime status. Registration
-uses the same UUID/credential contract for embedded and standalone Workers;
+Desktop and Web settings follow ownership of the selected Computer. Managed Talo
+(`feat-054`) and standalone `talos-worker` are retired; all product forms are
+`talos-connections`, `talos-server`, `app-server`, and `talos` (TUI). Registration
+uses the same UUID/credential contract across Computers via `talos-connections`;
 `direct` selects gRPC Connect and `outbound` selects WSS, independently of ownership. See
 [deployment and authorization](../../deploy/README.md#computer-identity-transport-and-configuration-access).
 
@@ -270,19 +272,37 @@ The embedded and registered Docker Workers use the same owner-authorized desktop
 viewing and control. Browser capabilities determine whether desktop media is
 available. Built-in job requests target the selected Computer and its execution
 instance. The verified execution-host owner controls its existing application
-jobs, including maintenance of historical data. Desktop delegates cloud Computer job operations and managed Talo
-lifecycle to the configured Server used by Web. Personal Talo browser controls and media use that same authenticated Server and viewer ticket. The native renderer receives frames through its existing IPC bridge.
+jobs, including maintenance of historical data. Desktop delegates cloud Computer job
+operations to the configured Server used by Web. Personal browser controls and
+media use `talos-connections` WS tickets over the Relay Media Stream. The native
+renderer receives frames through its existing IPC bridge.
 When opening a registered remote Computer, Desktop verifies its directory
-identity at the Gateway. After the owner connection is admitted, Desktop can
+identity at `talos-connections`. After the owner connection is admitted, Desktop can
 record the public Computer metadata locally for later execution routing.
 
-Project listing is a metadata read: Web queries its Server, and Desktop reads
-ordinary Computer projects from its local store and known managed Computer
-projects from the Server. If the directory cannot resolve a removed Computer
+Project listing is a metadata read: each Computer (`talos-server` or `app-server`)
+owns its own `talos-store` catalog. If the directory cannot resolve a removed Computer
 or is unavailable, Desktop can read the retained metadata locally under the
-same account and Computer filter, without connecting to a Worker. The UI waits
-for a Computer target before querying. API callers that omit `nodeId` explicitly
-request the actor-visible account-wide list.
+same account and Computer filter, without connecting to a remote host.
+
+### Cross-Computer aggregation and naming
+
+For `All Computers` views, `@talos/sdk-core` performs SDK-side concurrent
+aggregation via `aggregateAllComputersPage`:
+
+- Queries all online Computers concurrently with an `N + 1` per-Computer fetch
+  limit (`pageSize + 1`) and optional global `after` boundary.
+- Merges and sorts items by the deterministic global sort key
+  `{ timestamp, computerId, resourceId }` (`timestamp DESC, computerId ASC, resourceId ASC`),
+  encoded as an opaque base64url cursor (`encodeAllComputersCursor` / `decodeAllComputersCursor`).
+- Surfaces offline or failed Computers explicitly in `unavailableComputers`
+  (`reason: "offline" | "unreachable"`) without failing healthy sources.
+- Displays cross-Computer Agent labels as `agent_name@computer_name`
+  (`formatAgentQualifiedName` / `parseAgentQualifiedName`, splitting on the last `@`).
+
+Active non-system Agent names are unique per Computer (`node_id`) using normalized
+case-insensitive matching (`lower(trim(name))` in `talos-store`), rather than
+globally unique across Computers.
 
 - SDKs own the complete product API, typed domain objects, structured errors,
   stream contracts, and transport-neutral lifecycle semantics.
@@ -316,7 +336,8 @@ Each `TALOS_HOME` has one upgrade ledger in `upgrades/state.json`.
 `product_version` identifies the last completed data upgrade. The `products`
 set records which clients have used this home (`server`, `desktop`, `tui`,
 or a standalone SDK `app-server`). An older ledger starts with no inferred
-participants. A standalone Worker does not participate.
+participants. Standalone `talos-worker` is retired; `talos-connections` maintains
+a separate connection-plane `connections.db` with zero business tables.
 
 - Clients at the same version can run together. A shared lock on
   `upgrades/clients.lock` tracks live processes, independently of product history.

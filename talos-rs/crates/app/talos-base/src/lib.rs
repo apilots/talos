@@ -57,6 +57,8 @@ mod application_runtime;
 mod application_storage;
 #[cfg(feature = "relay-client")]
 pub mod connections_client;
+#[cfg(all(test, feature = "relay-client"))]
+mod connections_e2e_tests;
 mod desktop_application;
 mod desktop_cloud;
 mod desktop_media;

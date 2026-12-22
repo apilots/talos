@@ -15,7 +15,7 @@ class ProductFeatureGateTests(unittest.TestCase):
         with patch.dict(os.environ, {'TALOS_TEST_ARCHIVE': '/archive/default.tar.zst'}):
             with patch.object(ci_run, 'run') as run:
                 ci_run.check_product_features(['talos-base'])
-        worker = ('just', 'check', '--locked', '-p', 'talos-worker-bin', '--bin', 'talos-worker')
+        worker = ('just', 'check', '--locked', '-p', 'talos-worker', '--lib')
         self.assertEqual([call.args for call in run.call_args_list[:2]], [
             worker, worker + ('--features', 'acp'),
         ])
@@ -35,6 +35,13 @@ class ProductFeatureGateTests(unittest.TestCase):
         ])
         for suite in suites:
             self.assertNotIn('TALOS_TEST_ARCHIVE', suite.kwargs['env'])
+
+    def test_connections_checks_standalone_binary(self):
+        with patch.object(ci_run, 'run') as run:
+            ci_run.check_product_features(['talos-connections'])
+        self.assertEqual([call.args for call in run.call_args_list], [
+            ('just', 'check', '--locked', '-p', 'talos-connections-bin', '--bin', 'talos-connections'),
+        ])
 
 
 

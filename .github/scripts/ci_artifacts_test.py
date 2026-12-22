@@ -40,7 +40,7 @@ class CompiledArtifactsTests(unittest.TestCase):
         task = scenario_task('server', 'case:23_browser_container/02_docker_server')
         products = self.root / 'output/ci-binaries'
         products.mkdir(parents=True)
-        for name in ('talos', 'talos-server', 'talos-worker', 'talos-linux-sandbox-launcher'):
+        for name in ('talos', 'talos-server', 'talos-connections', 'talos-linux-sandbox-launcher'):
             binary = products / name
             binary.write_text('current run ' + name)
             binary.chmod(0o755)

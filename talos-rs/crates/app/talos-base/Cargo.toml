@@ -74,6 +74,7 @@ talos-upgrade = { workspace = true }
 talos-worker = { workspace = true }
 
 [dev-dependencies]
+talos-connections.workspace = true
 sqlx.workspace = true
 opendal = { workspace = true, features = ["services-memory"] }
 talos-store = { workspace = true, features = ["test-support"] }

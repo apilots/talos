@@ -480,7 +480,7 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
                 result.targets['desktop'].update(NATIVE_BROWSER_CASES)
             if owner == 'talos-browser':
                 result.targets['desktop'].update(BROWSER_CASES - WORKSPACE_CASES['webui'])
-        elif consumers & {'talos-server', 'talos-worker-bin'}:
+        elif consumers & {'talos-server', 'talos-connections-bin'}:
             result.targets['server'].update(SERVER_TARGETS.values())
             result.targets['server'].update(SERVER_CONTAINER_CASES)
             result.targets['webui'].update(WORKSPACE_CASES['webui'])
