@@ -64,37 +64,7 @@ Receipt validation inspects all successful collection responses, including a
 completed response after an earlier pending one, then verifies File API content.
 Failed native MCP tasks preserve the synthetic page's input events and pixels
 before closing their owned views.
-Use `--case 23_browser_container/01_docker_worker` with
-`TALOS_E2E_SERVER_BIN`, `TALOS_E2E_APP_SERVER_BIN`, and
-`TALOS_E2E_WORKER_IMAGE`; set `TALOS_E2E_NATIVE_MEDIA=1` to require the actual Desktop
-noVNC viewer. GitHub PR coverage requires this native media path. The controlled
-Docker scenario must cover these desktop behaviors through actual authenticated
-RFB input, not just invoke launcher commands directly:
-
-- Make the first Browser MCP call a non-navigation tab-open operation. Keep the
-  original private HTTP homepage as a background tab while navigating the new
-  task tab; verify both actual target identities and URLs remain observable.
-- Wait for Openbox readiness, then observe the neutral wallpaper and compact
-  Browser, Terminal and File manager dock. The cool wallpaper has a restrained
-  central Talos accent without promotional text.
-- Observe the packaged offline home and live clock; close every browser window
-  while retaining the same CDP process/profile and an updating RFB connection.
-  Reopen through the real dock and supported Openbox browser shortcut.
-- Open all three real applications from their dock entries. Terminal must be
-  xterm and File manager must be PCManFM; verify their UID/GID 10001 and private
-  display environment. Use real Terminal input to create a disposable text file
-  in the default Worker-home `browser/workspace`; observe it in File manager and
-  open its read-only text preview. Close and reopen the applications without
-  breaking the browser/media path. Remove only fixture-owned files afterward.
-- Keep read-only input rejection, current-controller fencing and no new public
-  listener checks. These local applications must not add MCP tools or Browser
-  targets. Save empty-desktop and opened-application frames in ignored output.
-
-The same fixture distinguishes the finite title and memory auxiliary requests:
-title returns a normal task name, memory returns its JSON no-op, and unknown
-auxiliary workloads fail explicitly. After completion it checks the generated
-title through both Session detail and list APIs. Run the focused HTTP contracts
-with `python -m unittest discover -s talos-e2e/scripts/browser-runtime -p '*_test.py'`.
+Run the HTTP contract tests with `python -m unittest discover -s talos-e2e/scripts/browser-runtime -p '*_test.py'`.
 These tests also execute the packaged Python adapter against partial, failing
 and hanging Browser Use sessions. Startup and stop share one cleanup owner;
 their cooperative budgets reuse the dependency's 15-second CDP connection and
@@ -102,22 +72,9 @@ Worker's 5-second cleanup limits. Cancellation-resistant dependencies remain
 bounded by the existing outer 120-second Worker/process deadline. Cleanup failure
 must fail the operation, even if its browser action already completed.
 
-The same fixture also asserts completion markers, actual browser results, original File API persistence,
-attachment denial, no Worker port mapping, loopback-only listeners, private-CA
-outbound media, read-only enforcement, controller epochs, held-input cleanup, and rejection of a stale same-viewer control
-replacement without changing the existing controller or disconnecting its RFB socket.
 Evidence uses the standard scenario report directory (`TALOS_SCENARIO_REPORT_DIR`);
 direct helper runs default to ignored `output/browser-runtime/`; task-owned containers
 and volumes are removed in `finally`.
-
-The Desktop media viewer verifies its cached actor with `user/current` before
-calling local-only browser/media methods, matching the product authentication flow.
-The Desktop media fixture seeds a directory snapshot from the synthetic owning
-Gateway database. Coordinator attachment, private-CA G/H routing, NodeAuth media,
-Desktop IPC and noVNC rendering remain real. This represents the synced directory
-precondition, not an end-to-end account Sync transport test. Full multi-machine
-Sync/NAT/proxy deployments and user-installed Chrome compatibility remain local
-acceptance scenarios; they do not replace the hosted representative product gate.
 
 The existing PR scope selector runs the Browser image/native job for its Web
 owners, SDK/Desktop, backend, dependencies, configuration and build/CI changes.

@@ -387,11 +387,8 @@ async fn run_json_rpc_stdio_after_startup(
 
 /// Product capability discovery reports assembly, independently of account settings.
 #[cfg(any(feature = "server", feature = "relay-client", test))]
-pub(crate) fn product_capability_routes(owner: talos_types::NodeType) -> axum::Router {
-    let relay = match owner {
-        talos_types::NodeType::Personal => cfg!(feature = "relay-client"),
-        talos_types::NodeType::Managed => false,
-    };
+pub(crate) fn product_capability_routes(_owner: talos_types::NodeType) -> axum::Router {
+    let relay = cfg!(feature = "relay-client");
     axum::Router::new().route(
         "/v1/capabilities",
         axum::routing::get(move || async move {

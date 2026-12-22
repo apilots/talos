@@ -138,8 +138,7 @@ create_release_bundle() {
   local staging_dir="${TEST_ROOT}/bundle-${product}-${version}-${platform}-${arch}"
   local asset="Talos-${product}-${version}-${platform}-${arch}.tar.gz"
 
-  mkdir -p "${release_dir}" "${staging_dir}/bin" "${staging_dir}/conf/migrations/sqlite" \
-    "${staging_dir}/conf/migrations/postgres"
+  mkdir -p "${release_dir}" "${staging_dir}/bin" "${staging_dir}/conf/migrations/sqlite"
   cat >"${staging_dir}/bin/${binary}" <<EOF
 #!/bin/sh
 set -eu
@@ -165,7 +164,6 @@ EOF
   chmod 755 "${staging_dir}/bin/${binary}"
   printf 'gateway:\n  auth: false\n' >"${staging_dir}/conf/talos.yaml"
   printf 'SELECT 1;\n' >"${staging_dir}/conf/migrations/sqlite/001_init.sql"
-  printf 'Reserved\n' >"${staging_dir}/conf/migrations/postgres/README.md"
   if [[ "${product}" == Worker && "${platform}" == linux && "${checksum_mode}" != no-sandbox ]]; then
     cp "${staging_dir}/bin/${binary}" "${staging_dir}/bin/talos-linux-sandbox-launcher"
   fi

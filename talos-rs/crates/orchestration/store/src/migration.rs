@@ -56,6 +56,7 @@ const FORBIDDEN_TABLES: &[&str] = &[
     "worker_event_projection",
     "managed_workers",
     "pending_handoffs",
+    "handoff_receipts",
     "users",
     "user_tokens",
     "bindings",

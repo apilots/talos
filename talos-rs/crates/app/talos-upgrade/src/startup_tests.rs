@@ -279,3 +279,86 @@ async fn legacy_talos_db_is_rejected_with_conflict_and_bit_for_bit_unchanged() {
         assert!(!paths.workspace_prefix().exists());
     }
 }
+
+#[tokio::test]
+async fn pre_wal_read_only_guard_rejects_delete_mode_legacy_db_without_sidecar_files() {
+    let cases = [
+        (
+            "execution_sessions",
+            "CREATE TABLE execution_sessions (session_id TEXT PRIMARY KEY);
+             INSERT INTO execution_sessions VALUES ('legacy');",
+        ),
+        (
+            "handoff_receipts",
+            "CREATE TABLE handoff_receipts (receipt TEXT PRIMARY KEY, digest BLOB NOT NULL, owner TEXT NOT NULL, kind TEXT NOT NULL, resource_id TEXT NOT NULL);
+             INSERT INTO handoff_receipts VALUES ('r1', X'00', 'alice', 'session', 's1');",
+        ),
+        (
+            "old_sqlx_migrations",
+            "CREATE TABLE _sqlx_migrations (
+                 version BIGINT PRIMARY KEY,
+                 description TEXT NOT NULL,
+                 installed_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                 success BOOLEAN NOT NULL,
+                 checksum BLOB NOT NULL,
+                 execution_time BIGINT NOT NULL
+             );
+             INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
+             VALUES (202612200001, 'worker ownership', TRUE, X'deadbeef', 1);",
+        ),
+        (
+            "bad_user_version",
+            "PRAGMA user_version = 2;",
+        ),
+    ];
+
+    for (label, sql) in cases {
+        let temp = tempfile::tempdir().expect("temp Talos home");
+        let paths = TalosPaths::from_home(temp.path().to_path_buf());
+        fs::create_dir_all(&paths.data_dir).expect("create data dir");
+        let db_path = paths.data_dir.join("talos.db");
+
+        let mut conn = SqliteConnection::connect_with(
+            &SqliteConnectOptions::new()
+                .filename(&db_path)
+                .create_if_missing(true)
+                .journal_mode(SqliteJournalMode::Delete),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("create DELETE-mode legacy talos.db for {label}: {e}"));
+        sqlx::raw_sql(sql)
+            .execute(&mut conn)
+            .await
+            .unwrap_or_else(|e| panic!("seed DELETE-mode legacy talos.db for {label}: {e}"));
+        conn.close()
+            .await
+            .expect("close DELETE-mode legacy talos.db");
+
+        let before_hash = sha256_file(&db_path);
+        let wal_path = paths.data_dir.join("talos.db-wal");
+        let shm_path = paths.data_dir.join("talos.db-shm");
+        assert!(!wal_path.exists());
+        assert!(!shm_path.exists());
+
+        let err = inspect_legacy_database_read_only(&paths)
+            .await
+            .expect_err("read-only guard must reject DELETE-mode legacy talos.db");
+        assert!(
+            err.is_code(ErrorCode::Conflict),
+            "expected Conflict for {label}, got {err:?}"
+        );
+        assert_eq!(
+            sha256_file(&db_path),
+            before_hash,
+            "inspect_legacy_database_read_only modified legacy talos.db bytes for {label}"
+        );
+        assert!(
+            !wal_path.exists(),
+            "inspect_legacy_database_read_only created -wal file for {label}"
+        );
+        assert!(
+            !shm_path.exists(),
+            "inspect_legacy_database_read_only created -shm file for {label}"
+        );
+    }
+}

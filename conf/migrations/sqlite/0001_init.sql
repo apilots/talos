@@ -405,14 +405,6 @@ CREATE TABLE dream_cursors (
     covered_until_source_seq INTEGER NOT NULL DEFAULT 0
 );
 
-CREATE TABLE handoff_receipts (
-    receipt TEXT PRIMARY KEY,
-    digest BLOB NOT NULL,
-    owner TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    resource_id TEXT NOT NULL
-);
-
 CREATE TABLE cleared_session_inputs (input_id TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID;
 
 CREATE TABLE turn_usage (

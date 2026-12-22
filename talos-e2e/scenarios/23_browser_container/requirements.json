@@ -1,30 +1,6 @@
 {
   "default": {},
   "cases": {
-    "01_docker_worker.sh": {
-      "commands": [
-        "cargo",
-        "protoc",
-        "docker",
-        "openssl",
-        "node",
-        "pnpm"
-      ],
-      "python_modules": [
-        "yaml",
-        "websockets"
-      ],
-      "checks": [
-        "docker",
-        "worker_image",
-        "caddy"
-      ],
-      "binaries": [
-        "server",
-        "app_server",
-        "cli"
-      ]
-    },
     "02_docker_server.sh": {
       "commands": [
         "docker",
@@ -39,29 +15,6 @@
         "server_image"
       ],
       "binaries": []
-    },
-    "04_authenticated_worker_owner.sh": {
-      "commands": ["docker", "openssl", "node", "pnpm", "python3"],
-      "python_modules": ["yaml", "websockets", "playwright"],
-      "checks": ["docker", "server_image", "chrome", "caddy"],
-      "binaries": ["app_server"]
-    },
-    "03_managed_talo.sh": {
-      "commands": [
-        "docker",
-        "openssl",
-        "python3", "node", "pnpm"
-      ],
-      "python_modules": [
-        "yaml",
-        "websockets", "playwright"
-      ],
-      "checks": [
-        "docker",
-        "server_image",
-        "worker_image", "caddy", "display", "chrome"
-      ],
-      "binaries": ["app_server"]
     }
   }
 }

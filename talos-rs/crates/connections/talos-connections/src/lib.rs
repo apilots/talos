@@ -9,7 +9,9 @@ pub use directory::{
     ConnectionsDirectory, HEARTBEAT_INTERVAL_SECS, LEASE_SECONDS, RENEW_BEFORE_SECS,
 };
 pub use http::{ConnectionsConfig, ConnectionsServer};
-pub use store::{run_migrations, ConnectionsStore, StoredNode, CONNECTIONS_INIT_SQL};
+pub use store::{
+    inspect_database_read_only, run_migrations, ConnectionsStore, StoredNode, CONNECTIONS_INIT_SQL,
+};
 pub use tickets::{
     DesktopTicketRoute, DesktopTicketRouter, OAuthCallbackRoute, OAuthCallbackRouter,
     PreviewSubdomainRoute,

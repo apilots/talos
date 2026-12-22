@@ -36,7 +36,7 @@ function AgentsWorkspace() {
   const ref = nodeId && agentId ? { nodeId, agentId } : undefined;
   const [filter, setFilter] = useState("all");
   const [query, setQuery] = useState("");
-  const agents = useAgents(filter === "all" ? undefined : filter, query);
+  const agents = useAgents(filter === "all" ? undefined : filter, query, true, computers.nodes);
   const listed = agents.data?.pages.flatMap(page => page.data).find(entry => entry.agentRef.nodeId === nodeId && entry.agentRef.agentId === agentId);
   const summary = useAgentSummary(listed ? undefined : ref);
   const agent = listed ?? summary.data ?? undefined;
@@ -145,7 +145,7 @@ function DeleteDialog({ agent, onClose, onDeleted, fallback }: { agent: AppProto
   const cache = useQueryClient();
   const restore = useDialogFocusReturn(fallback);
   const remove = useMutation({ mutationFn: async () => {
-    await (await getTalosClient({ service: "server" })).agents.delete({ agentRef: agent.summary.agentRef, expectedDefinitionRevision: agent.definition.definitionRevision });
+    await (await getTalosClient({ nodeId: agent.summary.agentRef.nodeId })).agents.delete({ agentRef: agent.summary.agentRef, expectedDefinitionRevision: agent.definition.definitionRevision });
   }, onSuccess: () => { void cache.invalidateQueries({ queryKey: ["talos", scope, "agents"] }); void cache.invalidateQueries({ queryKey: ["talos", scope, "agent-summary"] }); onDeleted(); } });
   return <AlertDialog open onOpenChange={open => { if (!open && !remove.isPending) onClose(); }}><AlertDialogContent onCloseAutoFocus={restore}><AlertDialogTitle>{t("deleteTitle", { name: agent.summary.name })}</AlertDialogTitle><AlertDialogDescription>{t("deleteDescription")}</AlertDialogDescription>{remove.error ? <p role="alert" className="text-sm text-danger">{userVisibleErrorMessage(remove.error, t("deleteFailed"))}</p> : null}<div className="mt-5 flex justify-end gap-2"><AlertDialogCancel disabled={remove.isPending} onClick={onClose}>{t("cancel")}</AlertDialogCancel><Button disabled={remove.isPending} onClick={() => remove.mutate()} variant="danger">{t("delete")}</Button></div></AlertDialogContent></AlertDialog>;
 }

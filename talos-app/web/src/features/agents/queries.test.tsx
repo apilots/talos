@@ -81,10 +81,51 @@ it("refreshes a filtered Agent list on window focus and scoped catalog invalidat
     expect(mocks.list.mock.calls).toEqual(Array.from({ length: 3 }, () => [
       { nodeId: "worker-b", query: "reviewer", cursor: undefined, limit: 50 },
     ]));
+    expect(mocks.client).toHaveBeenCalledWith({ nodeId: "worker-b" });
   } finally {
     unmount();
     cache.clear();
     focusManager.setFocused(undefined);
+  }
+});
+
+it("aggregates All Computers Agents concurrently and reports unavailable Computers", async () => {
+  const mkNode = (nodeId: string, displayName: string, available: boolean): AppProtocol.NodeInfo => ({
+    nodeId, displayName, mode: "remote", endpoint: null, status: "enabled", health: available ? "healthy" : "unknown",
+    leaseExpiresAt: null, lastHeartbeatAt: null, createdAt: 0, updatedAt: 0, ownerUserId: "u1", available, credentialExpiresAt: null, systemInfo: null,
+  });
+  const mkAgent = (nodeId: string, agentId: string, name: string, lastActivityAt: number): AppProtocol.AgentSummary => ({
+    agentRef: { nodeId, agentId }, activity: { lastActivityAt }, conversationSessionId: `s-${agentId}`,
+    name, enabled: true, providerKind: "kernel", definitionRevision: 1, system: false, metadata: null, available: true,
+  });
+  const computers = [
+    mkNode("comp-a", "Studio Mac", true),
+    mkNode("comp-b", "Cloud Box", true),
+    mkNode("comp-off", "Offline Laptop", false),
+  ];
+  mocks.list.mockImplementation(({ nodeId }: AppProtocol.AgentListRequest) => {
+    if (nodeId === "comp-a") return Promise.resolve({ data: [mkAgent("comp-a", "a1", "Researcher", 100)], nextCursor: null });
+    if (nodeId === "comp-b") return Promise.reject(new Error("503 Service Unavailable"));
+    return Promise.reject(new Error(`Unexpected node ${String(nodeId)}`));
+  });
+  const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const wrapper = ({ children }: PropsWithChildren) => <QueryClientProvider client={cache}>{children}</QueryClientProvider>;
+  const { result, unmount } = renderHook(() => useAgents(undefined, "", true, computers), { wrapper });
+  try {
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data?.pages[0]).toEqual({
+      data: [mkAgent("comp-a", "a1", "Researcher", 100)],
+      nextCursor: null,
+      unavailableComputers: [
+        { computerId: "comp-off", computerName: "Offline Laptop", reason: "offline" },
+        { computerId: "comp-b", computerName: "Cloud Box", reason: "unreachable", error: "503 Service Unavailable" },
+      ],
+      aggregated: true,
+    });
+    expect(mocks.client.mock.calls).toEqual([[{ nodeId: "comp-a" }], [{ nodeId: "comp-b" }]]);
+  } finally {
+    unmount();
+    cache.clear();
   }
 });
 

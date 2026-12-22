@@ -14,7 +14,7 @@ mod preparation;
 mod state;
 
 pub use clients::{ClientAccess, LocalProduct};
-pub use guard::prepare_execution_database;
+pub use guard::{inspect_legacy_database_read_only, prepare_execution_database};
 pub use preparation::{BeforeConfigLoadReport, RuntimeResourcesReport};
 pub use state::UpgradeRunReport;
 

@@ -403,6 +403,18 @@ async fn catalog_worker() -> (
     TalosService,
     Arc<SqliteStorage>,
 ) {
+    catalog_worker_with(true).await
+}
+
+async fn catalog_worker_with(
+    separate_embedded_files: bool,
+) -> (
+    tempfile::TempDir,
+    crate::runtime::TalosWorker,
+    Arc<crate::manager::files::FileService>,
+    TalosService,
+    Arc<SqliteStorage>,
+) {
     use crate::manager::files::{FileService, InvocationFiles};
     use crate::runtime::{TalosWorker, TalosWorkerResources};
 
@@ -432,16 +444,145 @@ async fn catalog_worker() -> (
     .with_files(files.clone())
     .unwrap();
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
+    let (coordinator, environment) = if separate_embedded_files {
+        (
+            crate::test_support::with_worker_environment(
+                Arc::new(TestAgentCoordinator {}),
+                worker.environment(),
+            ),
+            None,
+        )
+    } else {
+        (
+            Arc::new(TestAgentCoordinator {}) as Arc<dyn AgentCoordinator>,
+            Some(worker.environment()),
+        )
+    };
     let (service, _) = test_application_with_storage(
         TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
-        crate::test_support::with_worker_environment(
-            Arc::new(TestAgentCoordinator {}),
-            worker.environment(),
-        ),
+        coordinator,
         config,
-        None,
+        environment,
         storage.clone(),
     )
     .await;
     (home, worker, files, service, storage)
+}
+
+#[tokio::test]
+async fn regular_user_can_manage_agents_on_managed_embedded_server() {
+    use talos_store::node::AgentNodeStore;
+    use talos_types::{
+        AgentCreateRequest, AgentDeleteRequest, AgentReadRequest, AgentUpdateRequest, NodeStatus,
+    };
+
+    let (_home, worker, _, mut service, storage) = catalog_worker_with(false).await;
+    let node_store = Arc::new(talos_store::node::DatabaseAgentNodeStore::new(&storage));
+    node_store
+        .upsert_embedded(NodeStatus::Enabled, 1)
+        .await
+        .unwrap();
+    service.nodes = crate::ProductNodeAccess::local(node_store, Default::default());
+    service = service
+        .with_node_type(NodeType::Managed)
+        .with_agent_management(Arc::new(StorageAgentMetadataStore::new(storage)));
+
+    let user = Actor::regular("user-1").with_access_token("user-1");
+    let target = AgentRef {
+        node_id: "embedded".into(),
+        agent_id: "helper".into(),
+    };
+    let avatar = AgentAvatar::Preset {
+        shape: AgentAvatarShape::Orbit,
+        color: AgentAvatarColor::Blue,
+    };
+    let created = service
+        .create_agent(
+            &user,
+            AgentCreateRequest {
+                agent_ref: target.clone(),
+                name: "Helper".into(),
+                enabled: true,
+                description: "Server agent".into(),
+                provider_kind: AgentProviderKind::Kernel,
+                avatar: avatar.clone(),
+                model_selection: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    let listed = service
+        .list_agents(
+            &user,
+            AgentListRequest {
+                agent_id: None,
+                node_id: Some("embedded".into()),
+                query: None,
+                cursor: None,
+                limit: Some(50),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(listed.data, vec![created.summary.clone()]);
+
+    let read = service
+        .read_agent(
+            &user,
+            AgentReadRequest {
+                agent_ref: target.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(read, created);
+
+    let updated = service
+        .update_agent(
+            &user,
+            AgentUpdateRequest {
+                agent_ref: target.clone(),
+                expected_definition_revision: created.definition.definition_revision,
+                expected_metadata_revision: created
+                    .summary
+                    .metadata
+                    .as_ref()
+                    .map(|m| m.metadata_revision),
+                name: "Helper Updated".into(),
+                enabled: true,
+                description: "Updated".into(),
+                avatar,
+                model_selection: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.summary.name, "Helper Updated");
+
+    // Unauthenticated actors remain rejected.
+    let unauthenticated = Actor::regular("");
+    assert!(service
+        .read_agent(
+            &unauthenticated,
+            AgentReadRequest {
+                agent_ref: target.clone(),
+            },
+        )
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::Unauthenticated));
+
+    service
+        .delete_agent(
+            &user,
+            AgentDeleteRequest {
+                agent_ref: target,
+                expected_definition_revision: updated.definition.definition_revision,
+            },
+        )
+        .await
+        .unwrap();
+
+    worker.shutdown().await.unwrap();
 }

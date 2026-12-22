@@ -27,7 +27,7 @@ export function FileLibrary({ active, nodeId, sessionId, available, unavailableL
   available: boolean;
   unavailableLabel?: string;
 }) {
-  const { t } = useTranslation(["computers", "common"]);
+  const { t } = useTranslation(["files", "common"]);
   const scope = useProductScope();
   const [fileFilter, setFileFilter] = useState<FileFilter>("all");
 
@@ -74,10 +74,10 @@ export function FileLibrary({ active, nodeId, sessionId, available, unavailableL
             >
               {t(
                 entry === "all"
-                  ? "computers:talo.filterAll"
+                  ? "files:library.filterAll"
                   : entry === "files"
-                    ? "computers:talo.filterFiles"
-                    : "computers:talo.filterMedia",
+                    ? "files:library.filterFiles"
+                    : "files:library.filterMedia",
               )}
             </button>
           );
@@ -90,7 +90,7 @@ export function FileLibrary({ active, nodeId, sessionId, available, unavailableL
         <p role="status" className="py-4 text-center text-xs text-muted">{t("common:loading")}</p>
       ) : filesQuery.error ? (
         <p role="alert" className="rounded-xl border border-danger/20 bg-danger/5 px-3.5 py-2.5 text-xs leading-5 text-danger">
-          {userVisibleErrorMessage(filesQuery.error, t("computers:talo.loadError"))}
+          {userVisibleErrorMessage(filesQuery.error, t("files:library.loadError"))}
         </p>
       ) : (
         <div className="space-y-2.5">
@@ -100,7 +100,7 @@ export function FileLibrary({ active, nodeId, sessionId, available, unavailableL
                 <FolderOpen size={20} strokeWidth={1.5} aria-hidden="true" />
               </span>
               <p role="status" className="text-xs leading-5 text-muted">
-                {t(fileFilter === "all" ? "computers:talo.emptyFiles" : "computers:talo.noMatchingFiles")}
+                {t(fileFilter === "all" ? "files:library.emptyFiles" : "files:library.noMatchingFiles")}
               </p>
             </div>
           ) : (
@@ -145,7 +145,7 @@ export function FileLibrary({ active, nodeId, sessionId, available, unavailableL
                 onClick={() => void filesQuery.fetchNextPage()}
                 className="min-h-9 rounded-full border border-border bg-card px-4 text-xs text-muted hover:text-ink"
               >
-                {filesQuery.isFetchingNextPage ? t("common:loading") : t("computers:talo.loadMoreFiles")}
+                {filesQuery.isFetchingNextPage ? t("common:loading") : t("files:library.loadMoreFiles")}
               </Button>
             </div>
           ) : null}

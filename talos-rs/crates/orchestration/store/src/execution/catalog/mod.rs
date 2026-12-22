@@ -5,7 +5,7 @@ mod project;
 mod session;
 pub(super) mod session_list;
 pub(in crate::execution) use session::{
-    decode_session_settings, encode_initial_statistics, encode_session_settings, initial_statistics,
+    decode_session_settings, encode_initial_statistics, initial_statistics,
 };
 
 impl WorkerExecutionStore {

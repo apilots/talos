@@ -19,6 +19,7 @@ import {
 } from "./generated/gateway-client";
 import type * as AppProtocol from "./generated/app-protocol";
 import { createTrajectoryClient } from "./trajectory";
+import { listAllComputersAgents, type ListAllComputersAgentsOptions } from "./all-computers-agents";
 import { createFilePreviewClient } from "./file-preview";
 import { decodeFileContent } from "./file-content";
 import type { DesktopStreamAdapter, FileUploadOptions, HttpAdapter, HttpMethod, HttpRequestOptions, StreamAdapter } from "./adapters";
@@ -136,7 +137,8 @@ export class TalosClient {
     signal?: AbortSignal,
   ): Promise<GatewayRpcMethodMap[M]["result"]> => {
     const [verb, template, mode, scope = "none"] = GATEWAY_HTTP_ROUTES[method];
-    const client = scope === "root" ? (this.routeRoot ?? this) : this;
+    const scopeKind = scope as "none" | "computer" | "root";
+    const client = scopeKind === "root" ? (this.routeRoot ?? this) : this;
     const payload = (params ?? {}) as Record<string, unknown>;
     const pathKeys = new Set<string>();
     const path = template.replace(/\{([^}]+)\}/g, (_match, expr: string) => {
@@ -310,8 +312,16 @@ export class TalosClient {
     ...createAgentHttpRpc(this.httpCall),
     list: (request: AppProtocol.AgentListRequest = {}, signal?: AbortSignal) =>
       this.httpCall("agent/list", request, signal),
+    listAllComputers: (options: ListAllComputersAgentsOptions = {}) => {
+      const root = this.routeRoot ?? this;
+      return listAllComputersAgents({
+        listComputers: root.computers.list,
+        listComputerAgents: (computerId, request, signal) =>
+          root.forComputer(computerId).agents.list(request, signal),
+      }, options);
+    },
     read: ({ agentRef }: AppProtocol.AgentReadRequest): Promise<AppProtocol.PersonalAgentInfo> =>
-      (this.routeRoot ?? this).getQueryJson(`/v1/agents/${encodeURIComponent(agentRef.agentId)}`, {
+      this.getQueryJson(`/v1/agents/${encodeURIComponent(agentRef.agentId)}`, {
         nodeId: agentRef.nodeId,
       }),
   };
@@ -320,17 +330,6 @@ export class TalosClient {
 
   computers = {
     ...this.computerRpc,
-    issueWorkerEnrollment: async (signal?: AbortSignal) => {
-      const grant = await (this.routeRoot ?? this).jsonRequest<{ code: string; expiresAt: number }>(
-        "POST", "/v1/computers/enrollment", undefined, signal,
-      );
-      // Only the fixed-length URL-safe alphabet can appear in a shell command.
-      if (typeof grant?.code !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(grant.code)
-        || !Number.isSafeInteger(grant.expiresAt) || grant.expiresAt <= Date.now() / 1000) {
-        throw new Error("Invalid or expired Worker enrollment response.");
-      }
-      return grant;
-    },
     list: (request: AppProtocol.ComputerListRequest = {}, signal?: AbortSignal) =>
       this.httpCall("computer/list", request, signal),
     read: (request: GatewayRpcMethodMap["computer/read"]["params"], signal?: AbortSignal) =>

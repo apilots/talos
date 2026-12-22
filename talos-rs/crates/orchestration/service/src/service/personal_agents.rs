@@ -126,10 +126,13 @@ impl TalosService {
     pub(super) async fn ensure_agent_definition_management(
         &self,
         actor: &Actor,
-        node_id: &str,
+        _node_id: &str,
     ) -> TalosResult<()> {
-        if self.node_type == NodeType::Managed && node_id == "embedded" {
-            self.access.ensure_server_agent_admin(actor)?;
+        if !actor.auth_disabled && actor.user_id.trim().is_empty() {
+            return Err(TalosError::new(
+                ErrorCode::Unauthenticated,
+                "Agent management requires an authenticated actor.",
+            ));
         }
         Ok(())
     }

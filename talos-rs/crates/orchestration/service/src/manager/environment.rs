@@ -700,7 +700,6 @@ impl WorkerEnvironment for Manager {
     ) -> AgentFuture<'_, TalosResult<agent_protocol::WorktreeUpdateStream>> {
         self.workspace.worktree(context, request)
     }
-    store_method!(import_handoff(HandoffBatch) -> HandoffReceipt);
     store_method!(list_session_displays(SessionDisplayQuery) -> SessionDisplayPage);
 
     fn list_project_details(

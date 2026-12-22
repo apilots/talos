@@ -315,39 +315,29 @@ async fn denied_overlap_confirmation_preserves_cache_and_returns_the_error() {
 }
 
 #[tokio::test]
-async fn creation_enforces_requested_owner_without_caching_admin_targets() {
+async fn creation_enforces_requested_owner_even_for_admin() {
     let fixture = Fixture::start().await;
     let mut request = create_request();
     request.owner_user_id = Some("another-account".into());
-    let result = fixture
-        .runtime
-        .service
-        .nodes
-        .create_node(&actor(), request.clone())
-        .await;
-    assert!(
-        matches!(result, Err(error) if error.is_code(talos_error::ErrorCode::PermissionDenied))
-    );
+    let mut admin = actor();
+    admin.role = talos_auth::UserRole::Admin;
+    for candidate in [actor(), admin] {
+        let result = fixture
+            .runtime
+            .service
+            .nodes
+            .create_node(&candidate, request.clone())
+            .await;
+        assert!(
+            matches!(result, Err(error) if error.is_code(talos_error::ErrorCode::PermissionDenied))
+        );
+    }
     assert!(fixture
         .directory
         .read()
         .unwrap()
         .iter()
         .all(|node| node.node_id != "created"));
-    let mut admin = actor();
-    admin.role = talos_auth::UserRole::Admin;
-    let created = fixture
-        .runtime
-        .service
-        .nodes
-        .create_node(&admin, request)
-        .await
-        .unwrap();
-    assert_eq!(
-        created.node.owner_user_id.as_deref(),
-        Some("another-account")
-    );
-    assert_eq!(created.credential.token, "fixture-credential");
     assert!(fixture
         .runtime
         .host

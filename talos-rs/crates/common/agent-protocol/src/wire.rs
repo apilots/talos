@@ -251,16 +251,3 @@ pub struct WorkerProfileRequest {}
 pub struct WorkerProfileResponse {
     pub profile_json: String,
 }
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HandoffBatch {
-    pub receipt: String,
-    pub kind: String,
-    pub resource_id: String,
-    pub payload: String,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HandoffReceipt {
-    pub receipt: String,
-}

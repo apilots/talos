@@ -1,5 +1,7 @@
-use sqlx::sqlite::SqliteRow;
-use sqlx::Row;
+use std::path::Path;
+
+use sqlx::sqlite::{SqliteConnectOptions, SqliteRow};
+use sqlx::{Connection, Row, SqliteConnection};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_storage::{encode_json, opt_encode_json, sqlite_str_enum, storage_error, SqliteRowExt};
 use talos_types::{NodeHealth, NodeStatus, NodeSystemInfo};
@@ -19,7 +21,18 @@ const FORBIDDEN_TABLES: &[&str] = &[
     "agent_events",
     "worker_event_projection",
     "managed_workers",
+    "managed_worker_deletions",
     "pending_handoffs",
+    "dream_jobs",
+    "memory_entries",
+    "users",
+    "user_tokens",
+    "bindings",
+    "sync_bindings",
+    "sync_identity",
+    "sync_account_preferences",
+    "automation_native_job_controls",
+    "resource_revisions",
     "files",
     "turn_usage",
 ];
@@ -28,13 +41,56 @@ const NODE_COLUMNS: &str = "node_id, owner_user_id, display_name, status, health
     credential_hash, credential_expires_at, lease_token_hash, lease_expires_at, \
     last_heartbeat_at, system_info, created_at, updated_at, revoked";
 
-/// Initialize the dedicated Talos Connections SQLite schema.
-/// Rejects legacy or business databases before running any DDL or write.
-pub async fn run_migrations(pool: &sqlx::SqlitePool) -> TalosResult<()> {
-    let mut conn = pool
-        .acquire()
+/// Inspect an existing Connections SQLite file strictly read-only before any RW/WAL pool opens.
+/// Rejects legacy schemas, business tables, and unexpected migration versions without creating WAL sidecars.
+pub async fn inspect_database_read_only(db_path: &Path) -> TalosResult<()> {
+    let exists = db_path.try_exists().map_err(|error| {
+        TalosError::internal_with_source("Inspect connections database path.", error)
+    })?;
+    if !exists {
+        return Ok(());
+    }
+    let mut conn = SqliteConnection::connect_with(
+        &SqliteConnectOptions::new()
+            .filename(db_path)
+            .read_only(true),
+    )
+    .await
+    .map_err(storage_error("open connections database read-only"))?;
+    let inspection = inspect_connection(&mut conn).await;
+    let closed = conn.close().await.map_err(storage_error(
+        "close read-only connections database connection",
+    ));
+    inspection?;
+    closed?;
+    Ok(())
+}
+
+async fn inspect_connection(conn: &mut SqliteConnection) -> TalosResult<bool> {
+    let user_version: i64 = sqlx::query_scalar("PRAGMA user_version")
+        .fetch_one(&mut *conn)
         .await
-        .map_err(storage_error("acquire connections database connection"))?;
+        .map_err(storage_error("inspect connections database user_version"))?;
+    if user_version != 0 {
+        return Err(TalosError::new(
+            ErrorCode::Conflict,
+            "Legacy or incompatible database version cannot be opened by Talos Connections. Start with a fresh connections database.",
+        ));
+    }
+
+    let has_migrations_table: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations')",
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(storage_error("inspect connections migration ledger"))?;
+    if has_migrations_table {
+        return Err(TalosError::new(
+            ErrorCode::Conflict,
+            "Legacy or business database migration ledger cannot be opened by Talos Connections. Start with a fresh connections database.",
+        ));
+    }
+
     let existing_tables: Vec<String> = sqlx::query_scalar(
         "SELECT name FROM sqlite_master \
          WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> '_sqlx_migrations'",
@@ -53,7 +109,8 @@ pub async fn run_migrations(pool: &sqlx::SqlitePool) -> TalosResult<()> {
         ));
     }
 
-    if existing_tables.iter().any(|name| name == "agent_nodes") {
+    let has_agent_nodes = existing_tables.iter().any(|name| name == "agent_nodes");
+    if has_agent_nodes {
         let columns: Vec<String> =
             sqlx::query_scalar("SELECT name FROM pragma_table_info('agent_nodes')")
                 .fetch_all(&mut *conn)
@@ -68,6 +125,19 @@ pub async fn run_migrations(pool: &sqlx::SqlitePool) -> TalosResult<()> {
                 "Legacy agent_nodes schema cannot be opened by Talos Connections. Start with a fresh connections database.",
             ));
         }
+    }
+
+    Ok(has_agent_nodes)
+}
+
+/// Initialize the dedicated Talos Connections SQLite schema.
+/// Rejects legacy or business databases before running any DDL or write.
+pub async fn run_migrations(pool: &sqlx::SqlitePool) -> TalosResult<()> {
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(storage_error("acquire connections database connection"))?;
+    if inspect_connection(&mut conn).await? {
         return Ok(());
     }
 

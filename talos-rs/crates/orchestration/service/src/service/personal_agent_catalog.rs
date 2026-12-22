@@ -64,20 +64,7 @@ impl TalosService {
                     })
             })
             .transpose()?;
-        let include_embedded = if self.node_type == NodeType::Personal {
-            true
-        } else {
-            match self.access.ensure_server_agent_admin(actor) {
-                Ok(()) => true,
-                Err(error)
-                    if error.is_code(ErrorCode::PermissionDenied)
-                        || error.is_code(ErrorCode::Unauthenticated) =>
-                {
-                    false
-                }
-                Err(error) => return Err(error),
-            }
-        };
+        let include_embedded = actor.auth_disabled || !actor.user_id.trim().is_empty();
         let scope = if actor.auth_disabled && include_embedded {
             NodeListScope::Embedded
         } else {

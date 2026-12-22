@@ -50,10 +50,6 @@ verify_server_config_template() {
     echo "Missing server SQLite migrations in ${archive_path}" >&2
     exit 1
   fi
-  if ! tar -tzf "${archive_path}" | grep -E '^(\./)?conf/migrations/postgres/README.md$' >/dev/null; then
-    echo "Missing server PostgreSQL migration placeholder in ${archive_path}" >&2
-    exit 1
-  fi
 }
 
 verify_native() {
@@ -83,10 +79,6 @@ verify_native() {
   fi
   if ! tar -tzf "${archive_path}" | grep -E '^conf/migrations/sqlite/.+\.sql$' >/dev/null; then
     echo "Missing ${product} SQLite migrations in ${archive_path}" >&2
-    exit 1
-  fi
-  if ! tar -tzf "${archive_path}" | grep -E '^conf/migrations/postgres/README.md$' >/dev/null; then
-    echo "Missing ${product} PostgreSQL migration placeholder in ${archive_path}" >&2
     exit 1
   fi
 }
@@ -123,11 +115,6 @@ verify_macos_app_server() {
   local sqlite_migrations="${mount_dir}/Talos.app/Contents/Resources/conf/migrations/sqlite"
   if ! find "${sqlite_migrations}" -maxdepth 1 -name '*.sql' -print -quit | grep -q .; then
     echo "Missing packaged macOS SQLite migrations: ${sqlite_migrations}" >&2
-    exit 1
-  fi
-  local postgres_migrations="${mount_dir}/Talos.app/Contents/Resources/conf/migrations/postgres"
-  if [[ ! -f "${postgres_migrations}/README.md" ]]; then
-    echo "Missing packaged macOS PostgreSQL migration placeholder: ${postgres_migrations}" >&2
     exit 1
   fi
 

@@ -157,12 +157,9 @@ impl ApplicationHost {
             .await
         {
             Ok(node) => node,
-            // Directory reads hide another user's Computer from regular users.
+            // Directory reads hide another user's Computer when not owned.
             // That expected denial must not mark this host's registration failed.
-            Err(error)
-                if actor.role != talos_auth::UserRole::Admin
-                    && error.is_code(ErrorCode::ResourceNotFound) =>
-            {
+            Err(error) if error.is_code(ErrorCode::ResourceNotFound) => {
                 return Ok(false);
             }
             Err(error) if error.is_code(ErrorCode::ResourceExpired) => {

@@ -333,9 +333,7 @@ pub(crate) async fn build_application_runtime_with_policy(
             "127.0.0.1",
             0,
         )
-        .with_routes(crate::product_capability_routes(
-            talos_types::NodeType::Personal,
-        ))
+        .with_routes(crate::product_capability_routes(node_type))
         .router(),
         #[cfg(feature = "relay-client")]
         product_relay: Default::default(),
@@ -439,6 +437,8 @@ async fn build_product_stores(
     migration_dir: Option<&Path>,
     product: crate::LocalProduct,
 ) -> TalosResult<ProductStores> {
+    let paths = config.talos_paths();
+    talos_upgrade::inspect_legacy_database_read_only(&paths).await?;
     let storage_connection = application_storage::connect_application_storage(config).await?;
     talos_fs::with_file_lock(
         &config.talos_paths().data_dir.join("product-startup"),
@@ -538,6 +538,9 @@ pub(crate) async fn build_product_runtime(
     } else {
         Arc::new(OpenModeUserService)
     };
+    let agent_catalog = Arc::new(talos_store::personal_agent::StorageAgentMetadataStore::new(
+        stores.storage,
+    ));
     let service = Arc::new(
         TalosService::new(
             coordinator.clone(),
@@ -549,7 +552,8 @@ pub(crate) async fn build_product_runtime(
             auth_service.clone(),
             users,
         )
-        .with_node_type(talos_types::NodeType::Personal),
+        .with_node_type(talos_types::NodeType::Personal)
+        .with_agent_management(agent_catalog),
     );
     service
         .account

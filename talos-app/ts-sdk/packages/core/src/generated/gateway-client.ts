@@ -183,11 +183,11 @@ type GatewayHttpRoute = readonly [
 ];
 
 export const GATEWAY_HTTP_ROUTES = {
-  "agentProvider/list": ["GET", "/v1/computers/{nodeId}/agent-providers", "none", "root"],
-  "agent/list": ["GET", "/v1/agents", "query", "root"],
-  "agent/create": ["POST", "/v1/agents", "json", "root"],
-  "agent/update": ["PUT", "/v1/agents/{agentRef.agentId}", "json", "root"],
-  "agent/delete": ["DELETE", "/v1/agents/{agentRef.agentId}", "json", "root"],
+  "agentProvider/list": ["GET", "/v1/computers/{nodeId}/agent-providers", "none", "computer"],
+  "agent/list": ["GET", "/v1/agents", "query", "computer"],
+  "agent/create": ["POST", "/v1/agents", "json"],
+  "agent/update": ["PUT", "/v1/agents/{agentRef.agentId}", "json"],
+  "agent/delete": ["DELETE", "/v1/agents/{agentRef.agentId}", "json"],
   "automation/read": ["POST", "/v1/automation/read", "json"],
   "automation/execute": ["POST", "/v1/automation/execute", "json"],
   "automation/list": ["POST", "/v1/automation/list", "json"],

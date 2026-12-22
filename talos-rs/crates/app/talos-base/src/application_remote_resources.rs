@@ -20,14 +20,8 @@ impl GatewayComputerManagement {
         if info.node_id != id {
             return Err(TalosError::authorization_denied());
         }
-        // Authorized administrator mutations may target another owner. Their
-        // results must not enter this signed-in account's selector cache.
         if info.owner_user_id.as_deref() != Some(&actor.user_id) {
-            return if actor.role == talos_auth::UserRole::Admin {
-                Ok(info)
-            } else {
-                Err(TalosError::authorization_denied())
-            };
+            return Err(TalosError::authorization_denied());
         }
         let host = self.host.upgrade().ok_or_else(|| {
             TalosError::new(
@@ -147,7 +141,7 @@ impl talos_service::ComputerManagement for GatewayComputerManagement {
     ) -> AgentFuture<'a, TalosResult<talos_types::CreatedNode>> {
         Box::pin(async move {
             let owner = request.owner_user_id.as_deref().unwrap_or(&actor.user_id);
-            if owner != actor.user_id && actor.role != talos_auth::UserRole::Admin {
+            if owner != actor.user_id {
                 return Err(TalosError::authorization_denied());
             }
             let started = Instant::now();

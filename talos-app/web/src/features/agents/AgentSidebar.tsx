@@ -23,6 +23,14 @@ export function AgentSidebar({ selected, onSelect, onCreate, createRef, agents, 
   const { t } = useTranslation("agents");
   const [expanded, setExpanded] = useState(true);
   const entries = agents.data?.pages.flatMap(page => page.data) ?? [];
+  const latestPage = agents.data?.pages[agents.data.pages.length - 1];
+  const unavailableComputers = latestPage?.unavailableComputers ?? [];
+  const isAggregated = Boolean(agents.data?.pages.some(page => page.aggregated));
+  const multipleComputers = computers.nodes.length > 1;
+  const nameCounts = new Map<string, number>();
+  for (const entry of entries) {
+    nameCounts.set(entry.name, (nameCounts.get(entry.name) ?? 0) + 1);
+  }
   return <aside aria-label={t("title")} className="agents-sidebar bg-sidebar">
     <div className="mb-4 flex items-start justify-between gap-2 px-2">
       <div className="min-w-0 flex-1">
@@ -40,10 +48,24 @@ export function AgentSidebar({ selected, onSelect, onCreate, createRef, agents, 
     <div hidden={!expanded} id="agent-sidebar-list">
     {agents.error ? <p className="px-2 py-3 text-sm text-danger" role="alert">{userVisibleErrorMessage(agents.error, t("loadFailed"))}</p> : null}
     {agents.isPending ? <p className="px-2 py-3 text-sm text-muted">{t("loading")}</p> : null}
+    {unavailableComputers.length > 0 ? (
+      <div className="mb-2 rounded-lg border border-border bg-surface/60 px-2.5 py-2 text-[11px] text-muted" role="status">
+        <p className="font-medium text-ink">{t("unavailableComputersTitle", { count: unavailableComputers.length })}</p>
+        <ul className="mt-1 space-y-0.5">
+          {unavailableComputers.map(item => (
+            <li className="truncate" key={item.computerId}>
+              {t(item.reason === "offline" ? "computerOfflineItem" : "computerUnreachableItem", { name: item.computerName })}
+            </li>
+          ))}
+        </ul>
+      </div>
+    ) : null}
     <nav aria-label={t("chooseAgent")} className="space-y-1">
       {entries.map(entry => {
         const active = selected?.nodeId === entry.agentRef.nodeId && selected.agentId === entry.agentRef.agentId;
-        return <AgentSidebarRow active={active} agent={entry} computerName={computers.nodes.find(node => node.nodeId === entry.agentRef.nodeId)?.displayName} key={JSON.stringify(entry.agentRef)} onSelect={onSelect} />;
+        const computerName = computers.nodes.find(node => node.nodeId === entry.agentRef.nodeId)?.displayName;
+        const qualifyName = (filter === "all" && (isAggregated || multipleComputers)) || (nameCounts.get(entry.name) ?? 0) > 1;
+        return <AgentSidebarRow active={active} agent={entry} computerName={computerName} key={JSON.stringify(entry.agentRef)} onSelect={onSelect} qualifyName={qualifyName} />;
       })}
     </nav>
     {agents.data && !entries.length ? <p className="px-2 py-6 text-sm text-muted">{t(query || filter !== "all" ? "noMatches" : "noAgents")}</p> : null}

@@ -2,7 +2,7 @@
 
 | Product | Examples |
 | --- | --- |
-| [talos-server](talos-server/README.md) | Basic Web/API, authenticated production, and optional Docker Engine overlay for Talo |
+| [talos-server](talos-server/README.md) | Basic Web/API and authenticated production profiles |
 
 Each product directory owns its Compose files, deployment `.env.example` and
 runtime YAML example. Desktop and TUI are user clients, not additional Docker

@@ -3,7 +3,6 @@ use super::ComputerManagement;
 use crate::Actor;
 use agent_protocol::{AgentDefinitionObservation, NodeAdmissionGates};
 use std::sync::{Arc, RwLock};
-use talos_auth::UserRole;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::{
     node::{
@@ -282,24 +281,11 @@ impl ProductNodeAccess {
                         talos_error::ErrorLocalization::ComputerRegistrationRemoved,
                     ));
                 }
-                let record = if actor.role == UserRole::Admin {
-                    ensure_management_actor(actor)?;
-                    store.get(&request.node_id).await?.ok_or_else(not_found)?
-                } else {
-                    owned_node(store.as_ref(), actor, &request.node_id).await?
-                };
+                let record = owned_node(store.as_ref(), actor, &request.node_id).await?;
                 Ok(record.into_info())
             }
             ProductNodes::Computer { .. } => self.read_computer(actor, request).await,
         }
-    }
-
-    pub async fn issue_worker_enrollment(
-        &self,
-        actor: &Actor,
-    ) -> TalosResult<WorkerEnrollmentResponse> {
-        let _ = actor;
-        Err(unavailable())
     }
 
     pub async fn create_node(
@@ -544,8 +530,7 @@ async fn owned_node(
     ensure_management_actor(actor)?;
     let record = store.get(node_id).await?.ok_or_else(not_found)?;
     if record.mode != NodeMode::Remote
-        || (actor.role != UserRole::Admin
-            && record.owner_user_id.as_deref() != Some(actor.user_id.as_str()))
+        || record.owner_user_id.as_deref() != Some(actor.user_id.as_str())
     {
         return Err(not_found());
     }
@@ -603,5 +588,73 @@ fn local_only(node_id: &str) -> TalosResult<()> {
         Ok(())
     } else {
         Err(denied())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use talos_auth::UserRole;
+    use talos_store::node::DatabaseAgentNodeStore;
+
+    #[tokio::test]
+    async fn admin_cannot_read_or_mutate_another_users_computer() {
+        let storage = talos_store::in_memory_storage().await.unwrap();
+        let store = Arc::new(DatabaseAgentNodeStore::new(&storage));
+        let nodes = ProductNodeAccess::local(store, Default::default());
+        let alice = Actor::new("alice");
+        let node_id = nodes
+            .seed_remote_node_for_test(&alice, "Alice Computer", Some(NodeType::Managed), true)
+            .await
+            .unwrap();
+        let admin = Actor::new("admin").with_role(UserRole::Admin);
+
+        assert!(nodes
+            .get_node(
+                &admin,
+                GetNodeRequest {
+                    node_id: node_id.clone()
+                }
+            )
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::ResourceNotFound));
+        assert!(nodes
+            .read_computer(
+                &admin,
+                GetNodeRequest {
+                    node_id: node_id.clone()
+                }
+            )
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::ResourceNotFound));
+        assert!(nodes
+            .rename_computer(
+                &admin,
+                RenameComputerRequest {
+                    node_id: node_id.clone(),
+                    display_name: "Renamed by admin".into(),
+                },
+            )
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::ResourceNotFound));
+        assert!(nodes
+            .set_computer_status(
+                &admin,
+                SetComputerStatusRequest {
+                    node_id: node_id.clone(),
+                    status: NodeStatus::Disabled,
+                },
+            )
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::ResourceNotFound));
+        assert!(nodes
+            .node_type(&admin, &node_id)
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::ResourceNotFound));
     }
 }

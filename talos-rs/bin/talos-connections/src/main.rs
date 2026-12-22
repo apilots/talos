@@ -1,14 +1,22 @@
 //! Standalone binary entrypoint for `talos-connections`.
 
 use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use talos_auth::{AuthService, CloudAuthService};
+use talos_auth::{
+    AuthService, CloudAuthService, CloudLoginService, CloudSessionCacheManager, UserService,
+};
 use talos_config::Config;
-use talos_connections::{run_migrations, ConnectionsConfig, ConnectionsServer, ConnectionsStore};
+use talos_connections::{
+    inspect_database_read_only, run_migrations, ConnectionsConfig, ConnectionsServer,
+    ConnectionsStore,
+};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_storage::SqliteStorage;
 use tokio_util::sync::CancellationToken;
-use tracing::info;
+use tracing::{info, warn};
+
+const TALOS_WEBUI_DIR_ENV: &str = "TALOS_WEBUI_DIR";
 
 #[tokio::main]
 async fn main() {
@@ -38,7 +46,9 @@ async fn run() -> TalosResult<()> {
     let config = Config::load()?;
     let _log_guard = talos_logging::init_with_config(config.logging.clone(), &config.timezone)?;
 
-    let db_path = config.talos_paths().data_dir.join("connections.db");
+    let talos_paths = config.talos_paths();
+    let db_path = talos_paths.data_dir.join("connections.db");
+    inspect_database_read_only(&db_path).await?;
     let db_str = db_path
         .to_str()
         .ok_or_else(|| TalosError::internal("Connections database path is not valid UTF-8."))?;
@@ -46,19 +56,31 @@ async fn run() -> TalosResult<()> {
     run_migrations(storage.pool()).await?;
 
     let store = ConnectionsStore::new(storage.pool().clone());
-    let auth: Arc<dyn AuthService> =
-        Arc::new(CloudAuthService::new(config.cloud.api_base_url.clone()));
+    let cloud_auth = Arc::new(CloudAuthService::new(config.cloud.api_base_url.clone()));
+    let auth: Arc<dyn AuthService> = cloud_auth.clone();
+    let user_service: Arc<dyn UserService> = cloud_auth;
+    let cloud_login = Arc::new(CloudLoginService::new(
+        config.cloud.api_base_url.clone(),
+        CloudSessionCacheManager::for_talos_home(talos_paths.talos_home.clone()),
+    ));
     let callback_origin = (!config.cloud.agent_base_url.trim().is_empty())
         .then(|| config.cloud.agent_base_url.clone());
+    let cloud_auth_url =
+        (!config.cloud.web_base_url.trim().is_empty()).then(|| config.cloud.web_base_url.clone());
+    let webui_dir = resolve_webui_dir();
     let server = ConnectionsServer::new(
         store,
         auth,
         ConnectionsConfig {
             preview_base_url: config.storage.files.preview_base_url.clone(),
             callback_origin,
-            auth_disabled: !config.gateway.auth,
+            cloud_auth_url,
+            auth_disabled: false,
         },
-    );
+    )
+    .with_user_service(user_service)
+    .with_cloud_login(cloud_login)
+    .with_webui_dir(webui_dir);
 
     let addr = resolve_listen_addr(&config.gateway.host, config.gateway.port).await?;
     let shutdown = CancellationToken::new();
@@ -113,6 +135,51 @@ async fn shutdown_signal() {
     {
         let _ = tokio::signal::ctrl_c().await;
     }
+}
+
+fn resolve_webui_dir() -> Option<PathBuf> {
+    if let Some(env_dir) = std::env::var_os(TALOS_WEBUI_DIR_ENV).map(PathBuf::from) {
+        if is_webui_dir(&env_dir) {
+            let resolved = canonical_or_original(env_dir);
+            info!("Serving Talos WebUI from {}", resolved.display());
+            return Some(resolved);
+        }
+        warn!(
+            "{} is set but {} was not found; starting API-only connections server.",
+            TALOS_WEBUI_DIR_ENV,
+            env_dir.join("index.html").display()
+        );
+        return None;
+    }
+
+    let mut candidates = Vec::new();
+    if let Ok(exe_path) = std::env::current_exe() {
+        if let Some(exe_dir) = exe_path.parent() {
+            candidates.push(exe_dir.join("webui"));
+            candidates.push(exe_dir.join("..").join("webui"));
+        }
+    }
+    if let Ok(current_dir) = std::env::current_dir() {
+        candidates.push(current_dir.join("webui"));
+    }
+
+    for candidate in candidates {
+        if is_webui_dir(&candidate) {
+            let resolved = canonical_or_original(candidate);
+            info!("Serving Talos WebUI from {}", resolved.display());
+            return Some(resolved);
+        }
+    }
+
+    None
+}
+
+fn is_webui_dir(path: &Path) -> bool {
+    path.join("index.html").is_file()
+}
+
+fn canonical_or_original(path: PathBuf) -> PathBuf {
+    path.canonicalize().unwrap_or(path)
 }
 
 fn print_help() {

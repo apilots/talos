@@ -93,9 +93,6 @@ impl ApplicationHost {
 
     #[cfg(feature = "relay-client")]
     pub(crate) async fn refresh_product_relay(&self) -> TalosResult<()> {
-        if self.node_type != talos_types::NodeType::Personal {
-            return Ok(());
-        }
         let mut task = self.product_relay.lock().await;
         if task
             .as_ref()
@@ -157,7 +154,7 @@ impl ApplicationHost {
     }
 
     pub(crate) fn install_remote_management(&self) {
-        if self.node_type == talos_types::NodeType::Personal {
+        if self.registration_policy == crate::ComputerRegistration::Enabled {
             self.service.nodes.set_remote_management(Arc::new(
                 super::application_remote_resources::GatewayComputerManagement {
                     host: self.self_weak.clone(),

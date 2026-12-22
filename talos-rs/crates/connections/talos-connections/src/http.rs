@@ -1,29 +1,35 @@
 //! HTTP, WebSocket, Preview, and Relay edge adapter for `talos-connections`.
 
+#[path = "http_edge.rs"]
+mod edge;
+
 use crate::directory::ConnectionsDirectory;
 use crate::store::ConnectionsStore;
-use crate::tickets::{DesktopTicketRouter, OAuthCallbackRouter, PreviewSubdomainRoute};
-use axum::body::Body;
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{FromRequestParts, Path, Query, RawQuery, State};
+use crate::tickets::{DesktopTicketRouter, OAuthCallbackRouter};
+use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
-use axum::http::{header, HeaderMap, HeaderValue, Method, Request, StatusCode, Uri};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, patch, post, put};
 use axum::Router;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
-use talos_app_protocol::relay::{RelayCallbackOrigin, RelayMediaKind};
-use talos_auth::{Actor, AuthService, ProductRequestOrigin, RequestIdentity};
+use talos_app_protocol::requests::ServerCapabilities;
+use talos_auth::{
+    Actor, AuthService, CloudLoginCancelRequest, CloudLoginPersistence, CloudLoginService,
+    CloudLoginStartRequest, CloudLoginStartResponse, CloudLoginStatusRequest,
+    CloudLoginStatusResponse, OpenModeUserService, ProductRequestOrigin, RequestIdentity,
+    UserService,
+};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_relay_server::RelayServer;
 use talos_types::{
-    ApiResponse, ComputerListRequest, ConnectionAuth, ConnectionHeartbeatRequest,
-    ConnectionRegisterRequest, CreateNodeRequest, DesktopViewGrant, FilePreviewDescriptor,
-    McpAuthenticationStartResponse, RenameComputerRequest, RotateCredentialRequest,
-    SetComputerStatusRequest, HEADER_CONNECTION_NODE_ID,
+    ApiResponse, AuthLogoutResponse, CloudLoginCancelResponse, ComputerListRequest, ConnectionAuth,
+    ConnectionHeartbeatRequest, ConnectionRegisterRequest, CreateNodeRequest,
+    RenameComputerRequest, RotateCredentialRequest, SetComputerStatusRequest, UserCurrentResponse,
+    HEADER_CONNECTION_NODE_ID,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -40,6 +46,7 @@ const RETIRED_SOURCE_PEER_HEADER: &str = "x-talos-source-peer";
 pub struct ConnectionsConfig {
     pub preview_base_url: Option<String>,
     pub callback_origin: Option<String>,
+    pub cloud_auth_url: Option<String>,
     pub auth_disabled: bool,
 }
 
@@ -48,8 +55,11 @@ pub struct ConnectionsServer {
     directory: Arc<ConnectionsDirectory>,
     relay: RelayServer,
     auth: Arc<dyn AuthService>,
+    user_service: Option<Arc<dyn UserService>>,
+    cloud_login: Option<Arc<CloudLoginService>>,
     desktop_tickets: Arc<DesktopTicketRouter>,
     oauth_callbacks: Arc<OAuthCallbackRouter>,
+    webui_dir: Option<PathBuf>,
     config: ConnectionsConfig,
 }
 
@@ -74,10 +84,31 @@ impl ConnectionsServer {
             directory,
             relay,
             auth,
+            user_service: None,
+            cloud_login: None,
             desktop_tickets,
             oauth_callbacks,
+            webui_dir: None,
             config,
         }
+    }
+
+    #[must_use]
+    pub fn with_user_service(mut self, user_service: Arc<dyn UserService>) -> Self {
+        self.user_service = Some(user_service);
+        self
+    }
+
+    #[must_use]
+    pub fn with_cloud_login(mut self, cloud_login: Arc<CloudLoginService>) -> Self {
+        self.cloud_login = Some(cloud_login);
+        self
+    }
+
+    #[must_use]
+    pub fn with_webui_dir(mut self, dir: Option<PathBuf>) -> Self {
+        self.webui_dir = dir;
+        self
     }
 
     pub fn directory(&self) -> &Arc<ConnectionsDirectory> {
@@ -96,6 +127,12 @@ impl ConnectionsServer {
     pub fn router(&self, shutdown: CancellationToken) -> Router {
         Router::new()
             .route("/health", get(health_handler))
+            .route("/v1/capabilities", get(capabilities_handler))
+            .route("/v1/user", get(current_user_handler))
+            .route("/v1/auth/logout", post(logout_handler))
+            .route("/v1/auth/login/start", post(start_cloud_login_handler))
+            .route("/v1/auth/login/status", get(cloud_login_status_handler))
+            .route("/v1/auth/login/cancel", post(cancel_cloud_login_handler))
             .route("/v1/connections/register", post(register_handler))
             .route("/v1/connections/renew-lease", post(renew_lease_handler))
             .route("/v1/connections/heartbeat", post(heartbeat_handler))
@@ -120,9 +157,12 @@ impl ConnectionsServer {
                 "/v1/computers/:node_id/credential",
                 post(rotate_credential_handler),
             )
-            .route("/v1/mcp/oauth/callback", get(mcp_oauth_callback_handler))
-            .route("/v1/desktop/stream", get(desktop_stream_handler))
-            .fallback(relay_fallback)
+            .route(
+                "/v1/mcp/oauth/callback",
+                get(edge::mcp_oauth_callback_handler),
+            )
+            .route("/v1/desktop/stream", get(edge::desktop_stream_handler))
+            .fallback(edge::relay_fallback)
             .with_state(self.clone())
             .merge(self.relay.routes(shutdown))
     }
@@ -141,15 +181,28 @@ impl ConnectionsServer {
             })
     }
 
-    async fn authenticate_actor(&self, headers: &HeaderMap) -> TalosResult<Actor> {
-        let identity = if self.config.auth_disabled {
-            RequestIdentity::auth_disabled()
+    async fn authenticate_identity(&self, headers: &HeaderMap) -> TalosResult<RequestIdentity> {
+        if self.config.auth_disabled {
+            Ok(RequestIdentity::auth_disabled())
         } else {
             self.auth
                 .verify_access_token(&extract_bearer_token(headers)?)
-                .await?
-        };
+                .await
+        }
+    }
+
+    async fn authenticate_actor(&self, headers: &HeaderMap) -> TalosResult<Actor> {
+        let identity = self.authenticate_identity(headers).await?;
         Ok(actor_from_identity(&identity))
+    }
+
+    fn cloud_login(&self) -> TalosResult<&Arc<CloudLoginService>> {
+        self.cloud_login.as_ref().ok_or_else(|| {
+            TalosError::new(
+                ErrorCode::ServiceUnavailable,
+                "Cloud login service is not configured.",
+            )
+        })
     }
 }
 
@@ -208,6 +261,18 @@ impl FromRequestParts<ConnectionsServer> for AuthActor {
         server: &ConnectionsServer,
     ) -> Result<Self, Self::Rejection> {
         Ok(Self(server.authenticate_actor(&parts.headers).await?))
+    }
+}
+
+struct AuthIdentity(RequestIdentity);
+#[axum::async_trait]
+impl FromRequestParts<ConnectionsServer> for AuthIdentity {
+    type Rejection = ApiError;
+    async fn from_request_parts(
+        parts: &mut Parts,
+        server: &ConnectionsServer,
+    ) -> Result<Self, Self::Rejection> {
+        Ok(Self(server.authenticate_identity(&parts.headers).await?))
     }
 }
 
@@ -294,8 +359,67 @@ fn extract_bearer_token(headers: &HeaderMap) -> TalosResult<String> {
         .ok_or_else(|| TalosError::new(ErrorCode::Unauthenticated, "Invalid bearer token."))
 }
 
-async fn health_handler() -> Json<ApiResponse<serde_json::Value>> {
-    api_success(serde_json::json!({ "status": "ok" }))
+async fn health_handler(State(server): State<ConnectionsServer>) -> Json<serde_json::Value> {
+    Json(serde_json::json!({
+        "status": "healthy",
+        "service": "talos-connections",
+        "timestamp": chrono::Utc::now().to_rfc3339(),
+        "auth_enabled": !server.config.auth_disabled,
+        "cloud_auth_url": server.config.cloud_auth_url,
+    }))
+}
+
+async fn capabilities_handler() -> Json<ApiResponse<ServerCapabilities>> {
+    api_success(ServerCapabilities { relay: true })
+}
+
+async fn current_user_handler(
+    State(server): State<ConnectionsServer>,
+    AuthIdentity(identity): AuthIdentity,
+) -> Result<Json<ApiResponse<UserCurrentResponse>>, ApiError> {
+    let user = match server.user_service.as_ref() {
+        Some(user_service) => user_service.get_current_user(&identity).await?,
+        None => OpenModeUserService.get_current_user(&identity).await?,
+    };
+    Ok(api_success(UserCurrentResponse { user }))
+}
+
+async fn logout_handler(
+    State(server): State<ConnectionsServer>,
+    AuthIdentity(identity): AuthIdentity,
+) -> Result<Json<ApiResponse<AuthLogoutResponse>>, ApiError> {
+    server.auth.logout(&identity).await?;
+    Ok(api_success(AuthLogoutResponse { success: true }))
+}
+
+async fn start_cloud_login_handler(
+    State(server): State<ConnectionsServer>,
+    Json(request): Json<CloudLoginStartRequest>,
+) -> Result<Json<ApiResponse<CloudLoginStartResponse>>, ApiError> {
+    let response = server
+        .cloud_login()?
+        .start(request, CloudLoginPersistence::None)
+        .await?;
+    Ok(api_success(response))
+}
+
+async fn cloud_login_status_handler(
+    State(server): State<ConnectionsServer>,
+    Query(request): Query<CloudLoginStatusRequest>,
+) -> Result<Json<ApiResponse<CloudLoginStatusResponse>>, ApiError> {
+    let response = server
+        .cloud_login()?
+        .status(request, server.auth.as_ref())
+        .await?;
+    Ok(api_success(response))
+}
+
+async fn cancel_cloud_login_handler(
+    State(server): State<ConnectionsServer>,
+    Json(request): Json<CloudLoginCancelRequest>,
+) -> Result<Json<ApiResponse<CloudLoginCancelResponse>>, ApiError> {
+    server.cloud_login()?.cancel(request).await?;
+    Ok(api_success(CloudLoginCancelResponse { success: true }))
 }
 
 async fn register_handler(
@@ -396,364 +520,4 @@ async fn rotate_credential_handler(
             .rotate_credential(&actor, &node_id, req.expires_at)
             .await?,
     ))
-}
-
-async fn mcp_oauth_callback_handler(
-    State(server): State<ConnectionsServer>,
-    RawQuery(raw_query): RawQuery,
-) -> Response {
-    let result: TalosResult<Response> = async {
-        let query = raw_query
-            .filter(|q| q.len() <= MAX_OAUTH_QUERY_BYTES)
-            .ok_or_else(|| {
-                TalosError::new(
-                    ErrorCode::InvalidRequest,
-                    "OAuth callback query is invalid.",
-                )
-            })?;
-        let state = extract_single_oauth_state(&query)?;
-        let route = server.oauth_callbacks.consume(&state)?;
-        let req = Request::builder()
-            .method(Method::GET)
-            .uri(format!("/v1/mcp/oauth/callback?{query}"))
-            .body(Body::empty())
-            .map_err(|e| {
-                TalosError::internal_with_source("Build OAuth callback relay request.", e)
-            })?;
-        server
-            .relay
-            .forward(
-                &Actor::regular(route.owner_user_id),
-                &route.computer_id,
-                req,
-            )
-            .await
-    }
-    .await;
-    let mut response = result.unwrap_or_else(|e| ApiError(e).into_response());
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
-        .headers_mut()
-        .insert("referrer-policy", HeaderValue::from_static("no-referrer"));
-    response
-}
-
-fn extract_single_oauth_state(query: &str) -> TalosResult<String> {
-    let invalid = || {
-        TalosError::new(
-            ErrorCode::InvalidRequest,
-            "OAuth callback state parameter is invalid.",
-        )
-    };
-    let mut state = None;
-    for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
-        if key == "state"
-            && (value.is_empty()
-                || value.len() > MAX_OAUTH_STATE_BYTES
-                || state.replace(value.into_owned()).is_some())
-        {
-            return Err(invalid());
-        }
-    }
-    state.ok_or_else(invalid)
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct DesktopStreamQuery {
-    stream_id: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DesktopTicketMessage {
-    ticket: String,
-    #[serde(rename = "accessToken")]
-    access_token: Option<String>,
-}
-
-async fn desktop_stream_handler(
-    State(server): State<ConnectionsServer>,
-    Query(query): Query<DesktopStreamQuery>,
-    headers: HeaderMap,
-    ws: WebSocketUpgrade,
-) -> Result<Response, StatusCode> {
-    if headers.contains_key(header::ORIGIN) && !same_origin(&headers) {
-        return Err(StatusCode::FORBIDDEN);
-    }
-    Ok(ws
-        .max_message_size(MAX_DESKTOP_FRAME_BYTES)
-        .max_frame_size(MAX_DESKTOP_FRAME_BYTES)
-        .write_buffer_size(32 * 1024)
-        .max_write_buffer_size(128 * 1024)
-        .on_upgrade(move |socket| serve_desktop_socket(server, query.stream_id, socket)))
-}
-
-async fn serve_desktop_socket(
-    server: ConnectionsServer,
-    expected_stream_id: Option<String>,
-    mut socket: WebSocket,
-) {
-    let result: TalosResult<()> = async {
-        let msg = tokio::time::timeout(Duration::from_secs(5), socket.recv()).await
-            .map_err(|_| desktop_denied())?.ok_or_else(desktop_denied)?.map_err(|_| desktop_denied())?;
-        let Message::Text(text) = msg else { return Err(desktop_denied()); };
-        if text.len() > MAX_DESKTOP_TICKET_BYTES { return Err(desktop_denied()); }
-        let ticket_msg: DesktopTicketMessage = serde_json::from_str(&text).map_err(|_| desktop_denied())?;
-        let actor = if server.config.auth_disabled {
-            actor_from_identity(&RequestIdentity::auth_disabled())
-        } else {
-            let token = ticket_msg.access_token.as_deref().map(str::trim).filter(|t| !t.is_empty()).ok_or_else(desktop_denied)?;
-            actor_from_identity(&server.auth.verify_access_token(token).await?)
-        };
-        let route = server.desktop_tickets.consume(&actor, &ticket_msg.ticket, expected_stream_id.as_deref())?;
-        let mut media = server.relay
-            .open_media(&actor, &route.computer_id, route.stream_id, ticket_msg.ticket, RelayMediaKind::Desktop).await?;
-        loop {
-            tokio::select! {
-                _ = media.cancel.cancelled() => break,
-                incoming = socket.recv() => {
-                    let Some(incoming) = incoming else { break; };
-                    match incoming.map_err(|_| desktop_denied())? {
-                        Message::Binary(bytes) if !bytes.is_empty() && bytes.len() <= MAX_DESKTOP_FRAME_BYTES => {
-                            tokio::time::timeout(Duration::from_secs(2), media.tx.send(bytes)).await
-                                .map_err(|_| desktop_denied())?.map_err(|_| desktop_denied())?;
-                        }
-                        Message::Close(_) => break,
-                        Message::Ping(_) | Message::Pong(_) => {}
-                        _ => return Err(desktop_denied()),
-                    }
-                }
-                outgoing = media.rx.recv() => {
-                    let Some(outgoing) = outgoing else { break; };
-                    tokio::time::timeout(Duration::from_secs(2), socket.send(Message::Binary(outgoing?.to_vec()))).await
-                        .map_err(|_| desktop_denied())?.map_err(|_| desktop_denied())?;
-                }
-            }
-        }
-        Ok(())
-    }.await;
-    if let Err(error) = result {
-        talos_logging::report_error(&error);
-    }
-    let _ = tokio::time::timeout(Duration::from_millis(250), socket.close()).await;
-}
-
-fn desktop_denied() -> TalosError {
-    TalosError::new(
-        ErrorCode::PermissionDenied,
-        "Desktop stream admission or framing was rejected.",
-    )
-}
-
-fn same_origin(headers: &HeaderMap) -> bool {
-    let Some(host) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) else {
-        return false;
-    };
-    let Some(origin) = headers
-        .get(header::ORIGIN)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| url::Url::parse(v).ok())
-    else {
-        return false;
-    };
-    matches!(origin.scheme(), "http" | "https")
-        && origin.username().is_empty()
-        && origin.password().is_none()
-        && origin.path() == "/"
-        && origin.query().is_none()
-        && origin.fragment().is_none()
-        && origin[url::Position::BeforeHost..url::Position::AfterPort].eq_ignore_ascii_case(host)
-}
-
-async fn relay_fallback(
-    State(server): State<ConnectionsServer>,
-    mut request: Request<Body>,
-) -> Result<Response, ApiError> {
-    if let Some(label) =
-        match_preview_host(server.config.preview_base_url.as_deref(), request.headers())
-    {
-        if let Some(route) = PreviewSubdomainRoute::from_host_label(&label)? {
-            *request.uri_mut() = rewrite_preview_uri(request.uri(), &route.preview_id())?;
-            return server
-                .relay
-                .forward_preview(&route.computer_id(), request)
-                .await
-                .map_err(ApiError);
-        }
-    }
-    if request.headers().contains_key(RETIRED_SOURCE_PEER_HEADER) {
-        return Err(TalosError::new(
-            ErrorCode::InvalidRequest,
-            "Retired peer routing header is not supported.",
-        )
-        .into());
-    }
-    let computer_id = extract_computer_header(request.headers_mut())?;
-    let actor = server.authenticate_actor(request.headers()).await?;
-    request.headers_mut().remove(header::AUTHORIZATION);
-    request.headers_mut().remove(header::COOKIE);
-    if let Some(origin) = &server.config.callback_origin {
-        request
-            .extensions_mut()
-            .insert(RelayCallbackOrigin(origin.clone()));
-    }
-    let mut response = server.relay.forward(&actor, &computer_id, request).await?;
-    let operation = response.headers_mut().remove(PRODUCT_OPERATION_HEADER);
-    if response.status().is_success() {
-        if let Some(op) = operation.as_ref().and_then(|v| v.to_str().ok()) {
-            response =
-                handle_product_operation(&server, &actor, &computer_id, op, response).await?;
-        }
-    }
-    Ok(response)
-}
-
-fn match_preview_host(preview_base_url: Option<&str>, headers: &HeaderMap) -> Option<String> {
-    let base = url::Url::parse(preview_base_url?).ok()?;
-    let base_host = base.host_str()?;
-    let host_header = headers.get(header::HOST)?.to_str().ok()?;
-    let incoming = url::Url::parse(&format!("{}://{host_header}", base.scheme())).ok()?;
-    if !incoming.username().is_empty()
-        || incoming.password().is_some()
-        || incoming.port_or_known_default() != base.port_or_known_default()
-    {
-        return None;
-    }
-    Some(
-        incoming
-            .host_str()?
-            .strip_suffix(&format!(".{base_host}"))?
-            .to_owned(),
-    )
-}
-
-fn rewrite_preview_uri(original: &Uri, preview_id: &str) -> TalosResult<Uri> {
-    let mut target = format!(
-        "/v1/file-previews/resources/{preview_id}/{}",
-        original.path().trim_start_matches('/')
-    );
-    if let Some(query) = original.query() {
-        target.push('?');
-        target.push_str(query);
-    }
-    target.parse::<Uri>().map_err(|e| {
-        TalosError::from_source(ErrorCode::InvalidRequest, "Preview URI is invalid.", e)
-    })
-}
-
-fn extract_computer_header(headers: &mut HeaderMap) -> TalosResult<String> {
-    let header = headers.remove(COMPUTER_HEADER).ok_or_else(|| {
-        TalosError::new(
-            ErrorCode::InvalidRequest,
-            "Missing x-talos-computer routing header.",
-        )
-    })?;
-    let value = header
-        .to_str()
-        .map_err(|_| {
-            TalosError::new(
-                ErrorCode::InvalidRequest,
-                "Product routing identity is invalid.",
-            )
-        })?
-        .trim();
-    if value.is_empty() || value.len() > 128 {
-        return Err(TalosError::new(
-            ErrorCode::InvalidRequest,
-            "Product routing identity is invalid.",
-        ));
-    }
-    Ok(value.to_owned())
-}
-
-async fn handle_product_operation(
-    server: &ConnectionsServer,
-    actor: &Actor,
-    computer_id: &str,
-    operation: &str,
-    response: Response,
-) -> TalosResult<Response> {
-    if !matches!(
-        operation,
-        "file-preview-prepare" | "mcp-authentication-start" | "desktop-open"
-    ) {
-        return Ok(response);
-    }
-    let (mut parts, body) = response.into_parts();
-    let bytes = axum::body::to_bytes(body, MAX_PRODUCT_OP_BODY_BYTES)
-        .await
-        .map_err(|e| {
-            TalosError::internal_with_source("Read bounded product operation response.", e)
-        })?;
-    let out_bytes: axum::body::Bytes = match operation {
-        "file-preview-prepare" => {
-            let mut env: ApiResponse<FilePreviewDescriptor> = serde_json::from_slice(&bytes)
-                .map_err(|e| TalosError::internal_with_source("Decode preview descriptor.", e))?;
-            if let ApiResponse::Success { data } = &mut env {
-                data.resource_base_url = rewrite_preview_base_url(
-                    server.config.preview_base_url.as_deref(),
-                    computer_id,
-                    &data.preview_id,
-                )?;
-            }
-            parts.headers.remove(header::CONTENT_LENGTH);
-            parts.headers.remove(header::ETAG);
-            serde_json::to_vec(&env)
-                .map_err(|e| TalosError::internal_with_source("Encode preview descriptor.", e))?
-                .into()
-        }
-        "mcp-authentication-start" => {
-            let env: ApiResponse<McpAuthenticationStartResponse> = serde_json::from_slice(&bytes)
-                .map_err(|e| {
-                TalosError::internal_with_source("Decode MCP authorization response.", e)
-            })?;
-            if let ApiResponse::Success { data } = env {
-                server.oauth_callbacks.remember_from_url(
-                    computer_id,
-                    &actor.user_id,
-                    &data.authorization_url,
-                )?;
-            }
-            bytes
-        }
-        "desktop-open" => {
-            let env: ApiResponse<DesktopViewGrant> = serde_json::from_slice(&bytes)
-                .map_err(|e| TalosError::internal_with_source("Decode desktop view grant.", e))?;
-            if let ApiResponse::Success { data } = env {
-                server
-                    .desktop_tickets
-                    .remember(computer_id, &actor.user_id, &data)?;
-            }
-            bytes
-        }
-        _ => bytes,
-    };
-    Ok(Response::from_parts(parts, Body::from(out_bytes)))
-}
-
-fn rewrite_preview_base_url(
-    preview_base_url: Option<&str>,
-    computer_id: &str,
-    preview_id: &str,
-) -> TalosResult<Option<String>> {
-    let Some(base) = preview_base_url else {
-        return Ok(None);
-    };
-    let mut origin = url::Url::parse(base)
-        .map_err(|e| TalosError::internal_with_source("Resolve preview base URL.", e))?;
-    let host = origin
-        .host_str()
-        .ok_or_else(|| TalosError::internal("Preview base URL has no host."))?
-        .to_owned();
-    let route = PreviewSubdomainRoute::new(computer_id, preview_id)?;
-    origin
-        .set_host(Some(&format!("{}.{host}", route.host_label())))
-        .map_err(|e| TalosError::internal_with_source("Resolve isolated preview host.", e))?;
-    origin.set_path("/");
-    origin.set_query(None);
-    origin.set_fragment(None);
-    Ok(Some(origin.to_string()))
 }

@@ -14,7 +14,6 @@ mod profile;
 pub use automation::WorkerAutomationStore;
 mod catalog;
 mod dream;
-mod handoff;
 mod history;
 mod read;
 mod recovery;

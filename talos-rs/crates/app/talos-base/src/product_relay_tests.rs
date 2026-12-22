@@ -123,9 +123,16 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
     talos_connections::run_migrations(conn_storage.pool())
         .await
         .unwrap();
-    let directory = Arc::new(talos_connections::ConnectionsDirectory::new(
+    let connections = talos_connections::ConnectionsServer::new(
         talos_connections::ConnectionsStore::new(conn_storage.pool().clone()),
-    ));
+        Arc::new(ProductAuth("server-token")),
+        talos_connections::ConnectionsConfig {
+            preview_base_url: Some("https://preview.example.test/".into()),
+            callback_origin: Some(server.config.cloud.agent_base_url.clone()),
+            ..Default::default()
+        },
+    );
+    let directory = connections.directory().clone();
     let created = directory
         .create_computer(
             &actor,
@@ -146,20 +153,12 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
         .register(&credential, ConnectionRegisterRequest { system_info: None })
         .await
         .unwrap();
-    let relay = talos_relay_server::RelayServer::new(directory.clone());
-    let product = Arc::new(
-        crate::server_product_routing::ServerProductRouter::with_relay(
-            server.service.nodes.clone(),
-            server.service.clone(),
-            directory.clone(),
-            relay.clone(),
-        ),
-    );
+    let relay = connections.relay().clone();
+    let product = Arc::new(crate::server_product_routing::ServerProductRouter::new(
+        server.service.nodes.clone(),
+    ));
     let shutdown = CancellationToken::new();
-    let server_router = http(&server, "server-token")
-        .with_product_router(product.clone())
-        .with_routes(relay.routes(shutdown.clone()))
-        .router();
+    let server_router = connections.router(shutdown.clone());
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let served = server_router.clone();
@@ -453,10 +452,10 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
         b"\x89PNG\r\n\x1a\n"
     );
     let other = talos_auth::Actor::regular("another-account");
-    assert!(product
-        .route(
-            other,
-            credential.node_id.clone(),
+    assert!(relay
+        .forward(
+            &other,
+            &credential.node_id,
             Request::builder()
                 .uri("/v1/files")
                 .body(Body::empty())
@@ -693,7 +692,48 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
             reqwest::Url::parse(authorization.headers()["location"].to_str().unwrap()).unwrap();
         let expected = reqwest::Url::parse(&server.config.cloud.agent_base_url).unwrap();
         assert_eq!(callback.host_str(), expected.host_str());
-        let mut wrong = callback.clone();
+        let response = server_router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("{}?{}", callback.path(), callback.query().unwrap()))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), axum::http::StatusCode::OK);
+        assert_eq!(
+            fs::read_to_string(oauth_home.path().join("exchange-count")).unwrap(),
+            "1"
+        );
+        // ConnectionsServer consumes each OAuth state once, so test invalid issuer on a fresh start.
+        let started_wrong: McpAuthenticationStartResponse = call(
+            server_router.clone(),
+            "/v1/app/request",
+            Some(&credential.node_id),
+            talos_app_protocol::requests::ClientRequestParams::McpAuthenticationStart(
+                McpAuthenticationStartRequest {
+                    node_id: None,
+                    server: McpDefinitionRef::Plugin {
+                        install_id: imported.install.id.clone(),
+                    },
+                    config: McpOAuthConfig {
+                        scopes: vec!["read".into()],
+                        ..Default::default()
+                    },
+                    client_secret: None,
+                },
+            ),
+        )
+        .await;
+        let auth_wrong = browser
+            .get(&started_wrong.authorization_url)
+            .send()
+            .await
+            .unwrap();
+        let mut wrong =
+            reqwest::Url::parse(auth_wrong.headers()["location"].to_str().unwrap()).unwrap();
         let pairs: Vec<_> = wrong
             .query_pairs()
             .map(|(key, value)| {
@@ -719,21 +759,6 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
             .await
             .unwrap();
         assert_eq!(response.status(), axum::http::StatusCode::BAD_REQUEST);
-        let response = server_router
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri(format!("{}?{}", callback.path(), callback.query().unwrap()))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), axum::http::StatusCode::OK);
-        assert_eq!(
-            fs::read_to_string(oauth_home.path().join("exchange-count")).unwrap(),
-            "1"
-        );
         let server_credentials = server
             .config
             .talos_paths()

@@ -108,6 +108,7 @@ async fn legacy_tables_are_rejected_without_touching_disk_bytes() {
         "worker_event_projection",
         "managed_workers",
         "pending_handoffs",
+        "handoff_receipts",
         "users",
         "user_tokens",
         "bindings",

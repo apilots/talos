@@ -16,7 +16,7 @@ type Methods<T, K extends keyof T> = Pick<T, K>;
 /** Transport-neutral API surface consumed by the Web application. */
 export type TalosWebClient = {
   capabilities: BrowserTalosClient["capabilities"];
-  agents: BrowserTalosClient["agents"];
+  agents: Methods<BrowserTalosClient["agents"], "list" | "read" | "create" | "update" | "delete">;
   agentProviders: BrowserTalosClient["agentProviders"];
   forComputer?: (computerId: string) => TalosWebClient;
   trajectory: BrowserTalosClient["trajectory"];
@@ -76,7 +76,7 @@ export type TalosClientFactory = () => TalosWebClient;
 let clientFactory: TalosClientFactory | undefined;
 
 /** Use the authenticated management Server in both shells. Desktop owns its fixed HTTP relay. */
-export function getServerTalosClient() {
+function getServerTalosClient() {
   const scope = connectionScope(getConnectionSettings());
   const desktop = getDesktopBridge();
   const client = createBrowserTalosClient({

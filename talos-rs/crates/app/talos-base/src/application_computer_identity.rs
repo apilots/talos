@@ -46,6 +46,23 @@ impl ApplicationHost {
             .load_agent_node()?
             .runner
             .map_or_else(|| "embedded".into(), |runner| runner.node_id);
+        let lease_matches = self
+            .worker_registration
+            .lock()
+            .await
+            .as_ref()
+            .is_some_and(|session| {
+                session
+                    .lease_updates()
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|lease| {
+                        lease.auth.node_id == local && lease.owner_user_id == actor.user_id
+                    })
+            });
+        if lease_matches {
+            return Ok(true);
+        }
         use talos_store::node::AgentNodeStore;
         Ok(self
             .stores

@@ -67,19 +67,6 @@ impl ResourceAccessService {
         self.coordinator.as_ref()
     }
 
-    pub(crate) fn ensure_server_agent_admin(&self, actor: &Actor) -> TalosResult<()> {
-        if actor.user_id.trim().is_empty() || actor.auth_disabled {
-            return Err(TalosError::new(
-                talos_error::ErrorCode::Unauthenticated,
-                "Server Agent management requires an authenticated actor.",
-            ));
-        }
-        if actor.role != talos_auth::UserRole::Admin {
-            return Err(TalosError::authorization_denied());
-        }
-        Ok(())
-    }
-
     pub(crate) fn with_services(
         coordinator: Arc<dyn AgentCoordinator>,
         sessions: Arc<SessionService>,
@@ -189,12 +176,6 @@ impl ResourceAccessService {
                     },
                 )
                 .await?;
-            if !definition.system
-                && execution_node_id == "embedded"
-                && self.node_type == talos_types::NodeType::Managed
-            {
-                self.ensure_server_agent_admin(actor)?;
-            }
             if let Some(session_id) = &definition.conversation_session_id {
                 if session_id != &params.session_id
                     || params.project_id.is_some()

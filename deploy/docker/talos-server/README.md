@@ -22,20 +22,17 @@ curl --fail http://127.0.0.1:8080/health
 
 ## Production profile
 
-`compose.production.yml` uses an existing external home volume, loopback8080/9443,
-and read-only TLS files for authenticated Computer registration and RPC relay.
+`compose.production.yml` uses an existing external home volume, loopback 8080/9443,
+and read-only TLS files for authenticated Computer registration and outbound relay.
 It requires the reviewed runtime configuration and certificates before startup.
 `talos.yaml.example` lists shared runtime settings and the central TLS listener.
-Both Server and Worker images package the shared `conf/talos-prod.yaml` as
-their default `conf/talos.yaml`;
-the production example additionally enables the central TLS listener and DockerEngine.
-Preserve any saved Worker identity when applying settings to an existing home.
+The Server image packages the shared `conf/talos-prod.yaml` as its default `conf/talos.yaml`.
+Preserve any saved Computer identity when applying settings to an existing home.
 Use the [Talos Server production guide](../../TALOS_CLOUD_DEPLOY.md) for preparation,
 proxy routing and acceptance.
 
 Set `TALOS_SERVER_DATA_VOLUME` and `TALOS_SERVER_TLS_DIR` in `.env` to the existing
-deployment resources. With the supplied DockerEngine runtime, use the overlay in
-the next section. For a TLS-only Server, omit `talos.worker.runtime` and run:
+deployment resources and run:
 
 ~~~bash
 docker compose -f compose.production.yml config --quiet
@@ -44,53 +41,6 @@ docker compose -f compose.production.yml up -d
 
 For the maintained installation at `/opt/talos-server`, install this production
 file as `/opt/talos-server/docker-compose.yml`, not the basic profile.
-
-## Talo on a single Docker host
-
-Talo is an opt-in managed AI assistant. Run Talos Server and its Talo Workers on
-one Linux host with the same Docker Engine. Enable authentication and the
-existing TLS Agent node control plane in the Server configuration. Use
-`talos.worker.runtime` from [the sample configuration](talos.yaml.example).
-Set the deployment-specific values in the writable `$TALOS_HOME/conf/talos.yaml`.
-Under `docker_engine.worker`, choose a published Worker image pinned by digest. Set
-`control_plane_endpoint` to the HTTPS Agent ingress reachable from the Worker
-network. The loopback-only ports published by this Compose file are available to
-the host ingress, so the Worker uses the ingress hostname. For a private CA,
-mount its certificate into Server and set `trusted_ca_file`. Set per-Worker CPU,
-memory and shared memory under `docker_engine.resources` and lifecycle timeouts
-under `talos.server.runtime`.
-
-Add the managed Worker overlay to the production profile. On the Linux host,
-set `TALOS_DOCKER_GID` in `.env` to the result of
-`stat -Lc '%g' /var/run/docker.sock`. If using a different host socket, set
-`TALOS_DOCKER_SOCKET` and obtain the group ID from that socket instead. The
-container-side path is `/var/run/docker.sock`. The supplemental group allows
-the Server image's non-root user to access it.
-
-~~~bash
-docker compose -f compose.production.yml -f compose.managed-worker.yml config --quiet
-docker compose -f compose.production.yml -f compose.managed-worker.yml up -d --no-build
-~~~
-
-Standalone Talos Desktop connects to this Server using `cloud.agent_base_url` in
-the Desktop configuration. Set it to the Server's HTTPS product ingress and set
-`cloud.agent_trusted_ca_file` if the ingress uses a private CA. Sign in with the
-same account as Web. Both clients use the Server SDK for Talo. The Server sends
-work to the Worker and relays its remote desktop frames and input.
-
-To display the Server-hosted Web UI inside Electron instead, launch Desktop with
-`TALOS_DESKTOP_SERVER_URL=https://your-talos-server.example`. This optional
-mode uses the hosted page's origin for API and desktop WebSocket requests.
-
-The Docker socket grants host administration privileges. Apply the overlay to
-a trusted Server deployment. Managed Workers use one Docker bridge with
-inter-container connectivity disabled and keep their own Docker volumes.
-Use a Linux Docker Engine that enforces bridge firewall rules.
-They publish no host ports and have no Docker socket. Docker restarts
-unexpectedly exited Workers with `unless-stopped`, while Server Stop and
-sleep leave their containers stopped. Each Talo Worker
-uses its own Provider configuration and API key. Docker supplies persistent
-Home storage without a disk quota.
 
 ## Embedded Browser and terminal management
 

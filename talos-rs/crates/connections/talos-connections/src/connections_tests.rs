@@ -1,11 +1,20 @@
+#[path = "connections_edge_tests.rs"]
+mod edge_tests;
+
 use super::*;
 use axum::http::StatusCode;
 use futures_util::{SinkExt, StreamExt};
 use reqwest::Method;
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use sqlx::{
+    sqlite::{SqliteConnectOptions, SqliteJournalMode},
+    Connection, SqliteConnection,
+};
 use std::{
     collections::HashMap,
+    path::PathBuf,
     sync::{
         atomic::{AtomicUsize, Ordering},
         Arc,
@@ -15,19 +24,25 @@ use std::{
 use talos_app_protocol::relay::{
     HostToRelay, RelayHeader, RelayResponseHead, RelayToHost, RELAY_VERSION,
 };
-use talos_auth::{AuthService, RequestIdentity, UserRole, UserType};
+use talos_app_protocol::requests::ServerCapabilities;
+use talos_auth::{
+    AuthService, CloudAuthService, CloudLoginCancelRequest, CloudLoginClientKind,
+    CloudLoginService, CloudLoginStartRequest, CloudLoginStartResponse, CloudLoginStatusResponse,
+    CloudSessionCache, CloudSessionCacheManager, RequestIdentity, UserRole, UserType,
+};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_storage::SqliteStorage;
 use talos_types::{
-    ApiResponse, BrowserInputMode, ConnectionAuth, ConnectionHeartbeatRequest,
-    ConnectionHeartbeatResponse, ConnectionLeaseResponse, ConnectionRegisterRequest,
-    ConnectionUnregisterResponse, CreatedNode, DeleteComputerResponse, DesktopOpenRequest,
-    DesktopViewGrant, FilePreviewDescriptor, FilePreviewMetadata, FilePreviewPrepareRequest,
-    FilePreviewSource, McpAuthenticationStartRequest, McpAuthenticationStartResponse,
-    McpDefinitionRef, McpOAuthConfig, NodeHealth, NodeInfo, NodeOperatingSystem, NodeStatus,
-    NodeSystemInfo, PluginInstallId, RenameComputerRequest, RotateCredentialRequest,
-    SetComputerStatusRequest, HEADER_CONNECTION_NODE_ID, PATH_CONNECTION_HEARTBEAT,
-    PATH_CONNECTION_REGISTER, PATH_CONNECTION_RENEW_LEASE, PATH_CONNECTION_UNREGISTER,
+    ApiResponse, AuthLogoutResponse, BrowserInputMode, CloudLoginCancelResponse, ConnectionAuth,
+    ConnectionHeartbeatRequest, ConnectionHeartbeatResponse, ConnectionLeaseResponse,
+    ConnectionRegisterRequest, ConnectionUnregisterResponse, CreatedNode, DeleteComputerResponse,
+    DesktopOpenRequest, DesktopViewGrant, FilePreviewDescriptor, FilePreviewMetadata,
+    FilePreviewPrepareRequest, FilePreviewSource, McpAuthenticationStartRequest,
+    McpAuthenticationStartResponse, McpDefinitionRef, McpOAuthConfig, NodeHealth, NodeInfo,
+    NodeOperatingSystem, NodeStatus, NodeSystemInfo, PluginInstallId, RenameComputerRequest,
+    RotateCredentialRequest, SetComputerStatusRequest, UserCurrentResponse,
+    HEADER_CONNECTION_NODE_ID, PATH_CONNECTION_HEARTBEAT, PATH_CONNECTION_REGISTER,
+    PATH_CONNECTION_RENEW_LEASE, PATH_CONNECTION_UNREGISTER,
 };
 use tokio::net::TcpListener;
 use tokio_tungstenite::{
@@ -96,12 +111,24 @@ struct MockHostHandle {
 
 impl TestHarness {
     async fn start(config: ConnectionsConfig) -> Self {
+        Self::start_with(config, Arc::new(TestAuthService), None, None).await
+    }
+
+    async fn start_with(
+        config: ConnectionsConfig,
+        auth: Arc<dyn AuthService>,
+        cloud_login: Option<Arc<CloudLoginService>>,
+        webui_dir: Option<PathBuf>,
+    ) -> Self {
         let storage = SqliteStorage::new_with_max_connections(":memory:", 1)
             .await
             .unwrap();
         run_migrations(storage.pool()).await.unwrap();
         let store = ConnectionsStore::new(storage.pool().clone());
-        let server = ConnectionsServer::new(store, Arc::new(TestAuthService), config);
+        let mut server = ConnectionsServer::new(store, auth, config).with_webui_dir(webui_dir);
+        if let Some(login) = cloud_login {
+            server = server.with_cloud_login(login);
+        }
         let _ = server.directory();
         let shutdown = CancellationToken::new();
         let router = server.router(shutdown.clone());
@@ -516,6 +543,7 @@ async fn computer_directory_lifecycle_unique_names_and_strict_owner_isolation() 
     let h = TestHarness::start(ConnectionsConfig {
         preview_base_url: None,
         callback_origin: None,
+        cloud_auth_url: None,
         auth_disabled: false,
     })
     .await;
@@ -727,6 +755,7 @@ async fn two_computers_relay_http_preview_oauth_and_offline_isolation() {
     let h = TestHarness::start(ConnectionsConfig {
         preview_base_url: Some("https://preview.example.test/".into()),
         callback_origin: Some("https://cloud.example.test".into()),
+        cloud_auth_url: None,
         auth_disabled: false,
     })
     .await;
@@ -918,6 +947,7 @@ async fn remote_desktop_websocket_routes_by_ticket_over_relay_media_stream() {
     let h = TestHarness::start(ConnectionsConfig {
         preview_base_url: None,
         callback_origin: None,
+        cloud_auth_url: None,
         auth_disabled: false,
     })
     .await;

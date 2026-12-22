@@ -65,8 +65,7 @@ export function AgentEditorDialog({ value, duplicate = false, initialNodeId, onS
   const effort = reasoningLevelForEffort(selection?.reasoningEffort ?? null);
   const save = useMutation({
     mutationFn: async () => {
-      const server = await getTalosClient({ service: "server" });
-      const api = server.agents;
+      const api = (await getTalosClient({ nodeId })).agents;
       const fields = { agentRef: { nodeId, agentId: id }, name: name.trim(), enabled: initial?.definition.enabled ?? true, description: initial?.definition.description ?? "", avatar, modelSelection: draftSelection ?? null };
       const saved = editing
         ? api.update({ ...fields, expectedDefinitionRevision: editing.definition.definitionRevision, expectedMetadataRevision: editing.summary.metadata?.metadataRevision ?? null })

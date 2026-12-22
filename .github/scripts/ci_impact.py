@@ -46,47 +46,7 @@ WORKSPACE_CASES = client_group_targets('22_workspace_resources')
 PREVIEW_CASES = client_group_targets('21_resource_preview')
 NATIVE_BROWSER_CASES = client_group_targets('20_browser_workspace')['desktop']
 CONTAINER_CASES = client_group_targets('23_browser_container')
-OWNER_CONTROLS_TARGET = 'case:23_browser_container/04_authenticated_worker_owner'
-SERVER_CONTAINER_CASES = CONTAINER_CASES['server'] - {OWNER_CONTROLS_TARGET}
-OWNER_CONTROLS_CASE = 'talos-e2e/scenarios/23_browser_container/04_authenticated_worker_owner.sh'
-OWNER_CONTROLS_FIXTURE = 'talos-e2e/scripts/browser-runtime/owner_controls'
-OWNER_CONTROLS_INPUTS = (
-    'talos-rs/bin/talos-server/', 'talos-rs/bin/app-server/',
-    'talos-rs/crates/app/talos-base/src/application_',
-    'talos-rs/crates/app/talos-base/src/desktop_', 'talos-rs/crates/app/talos-base/src/agent_',
-    'talos-rs/crates/app/talos-base/src/lib.rs', 'talos-rs/crates/app/talos-base/Cargo.toml',
-    'talos-rs/crates/app/talos-base/src/dream_memory_maintenance.rs',
-    'talos-rs/crates/orchestration/service/src/runtime/', 'talos-rs/crates/infra/auth/',
-    'talos-rs/crates/infra/automation/', 'talos-rs/crates/infra/config/src/domains/cloud',
-    'talos-rs/crates/infra/config/src/domains/managed_worker',
-    'talos-rs/crates/gateway/core/', 'talos-rs/crates/gateway/http/',
-    'talos-rs/crates/gateway/app-server/', 'talos-rs/crates/gateway/app-protocol/',
-    'talos-rs/crates/common/types/src/builtin_job', 'talos-rs/crates/common/types/src/browser',
-    'talos-rs/crates/common/types/src/node', 'talos-rs/crates/common/types/src/auth',
-    'talos-rs/crates/common/agent-client/', 'talos-rs/crates/common/agent-protocol/',
-    'talos-rs/crates/common/agent-pb/', 'talos-rs/crates/orchestration/coordinator/',
-    'talos-rs/crates/orchestration/service/src/agent_node/',
-    'talos-rs/crates/orchestration/service/src/lib.rs',
-    'talos-rs/crates/orchestration/service/src/access/', 'talos-rs/crates/orchestration/service/src/profile/',
-    'talos-rs/crates/orchestration/service/src/service/desktop',
-    'talos-rs/crates/orchestration/store/src/node/', 'talos-rs/crates/orchestration/store/src/profile/',
-    'talos-rs/crates/orchestration/store/src/session/', 'talos-rs/crates/action/browser/',
-    'talos-app/web/src/app/', 'talos-app/web/src/shared/api/',
-    'talos-app/web/src/shared/i18n/automationResources', 'talos-app/web/src/shared/i18n/desktopResources',
-    'talos-app/web/src/pages/automation/', 'talos-app/web/src/pages/auth/', 'talos-app/web/src/pages/computers/',
-    'talos-app/web/src/features/automation/', 'talos-app/web/src/features/auth/',
-    'talos-app/web/src/features/computers/', 'talos-app/ts-sdk/packages/',
-    'talos-app/pnpm-lock.yaml',
-    'talos-app/desktop/src/app-server-controller', 'talos-app/desktop/src/desktop-media',
-    'talos-app/desktop/src/desktop-ipc', 'talos-app/desktop/src/desktop-server-requests',
-    'talos-app/desktop/src/ipc-guard', 'talos-app/desktop/src/preload',
-    'talos-e2e/scripts/browser-runtime/fixture.py', 'talos-e2e/scripts/browser-runtime/media.py',
-    'talos-e2e/scripts/computer_workspace/desktop-host.ts',
-    'talos-e2e/scripts/computer_workspace/vite.config.ts',
-    'talos-e2e/scenarios/23_browser_container/requirements.json',
-    'build/server/', 'build/container/', 'build/runtime/browser/',
-    'deploy/docker/talos-server/chromium-seccomp.json',
-)
+SERVER_CONTAINER_CASES = CONTAINER_CASES['server']
 BROWSER_CASES = (WORKSPACE_CASES['webui'] | WORKSPACE_CASES['desktop']
                  | NATIVE_BROWSER_CASES | CONTAINER_CASES['desktop'])
 RUNNING_TURN_TARGET = 'case:09_app_server/running_turn'
@@ -198,47 +158,6 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
     for path in paths:
         if is_document(path):
             continue
-        if path == OWNER_CONTROLS_CASE or path.startswith(OWNER_CONTROLS_FIXTURE):
-            result.targets['server'].add(OWNER_CONTROLS_TARGET)
-            result.harness = True
-            continue
-        if path == 'talos-e2e/scripts/managed-talo/native_desktop.py':
-            result.targets['server'].add('case:23_browser_container/03_managed_talo')
-            result.harness = True
-            continue
-        if (any(path.startswith('talos-app/desktop/src/' + name) for name in (*MEDIA_OWNERS, 'main.ts', 'renderer-entry', 'control-plane.ts', 'file-preview-protocol.ts'))
-                or path.startswith(('talos-app/web/src/shared/api/desktop-client', 'talos-app/web/src/shared/api/desktop-product-owner.ts',
-                                    'talos-app/web/src/shared/api/computer-target.ts', 'talos-app/web/src/shared/api/product-queries.ts',
-                                    'talos-app/web/src/shared/types/account.ts', 'talos-app/web/src/features/auth/hooks/useCanUseTalo.ts',
-                                    'talos-app/ts-sdk/packages/core/src/app-server',
-                                    'talos-app/web/src/features/computers/', 'talos-app/web/src/pages/home/TaloPage',
-                                    'talos-app/ts-sdk/packages/app-server/', 'talos-rs/crates/app/talos-base/src/desktop_',
-                                    'talos-rs/crates/gateway/http/src/server/desktop', 'talos-rs/crates/gateway/http/src/server/events',
-                                    'talos-rs/crates/gateway/app-server/src/runtime/subscriptions', 'talos-rs/crates/gateway/app-server/src/application.rs',
-                                    'talos-rs/crates/gateway/app-server/src/runtime.rs', 'talos-app/web/src/pages/chat/ChatSessionPage',
-                                    'talos-app/web/src/features/chat/api.ts', 'talos-app/web/src/features/automation/useSessionAutomation.ts',
-                                    'talos-app/web/src/features/chat/hooks/useChatSession', 'talos-app/web/src/features/chat/hooks/useSessionMessageQueue.ts',
-                                    'talos-app/web/src/features/chat/hooks/useChatQueries.ts', 'talos-app/web/src/features/chat/components/useChatComposerAttachmentDraft.ts',
-                                    'talos-app/web/src/features/chat/hooks/useSessionStreaming.ts',
-                                    'talos-app/web/src/features/chat/components/useComposerAttachments.ts',
-                                    'talos-app/web/src/shared/api/attachment-session.ts',
-                                    'talos-app/web/src/features/files/api.ts', 'talos-app/web/src/shared/api/client.ts',
-                                    'talos-app/web/src/features/files/hooks/useFilesPage.ts', 'talos-app/web/src/pages/files/FilesPage.tsx',
-                                    'talos-app/web/src/app/layouts/AppLayout.tsx', 'talos-app/web/src/app/layouts/RightWorkspace.tsx',
-                                    'talos-app/web/src/features/files/components/FilePreview.tsx',
-                                    'talos-app/web/src/features/files/hooks/useFileMetadata.ts',
-                                    'talos-app/web/src/features/files/hooks/useFilePreview.ts', 'talos-app/web/src/shared/lib/open-resource.ts',
-                                    'talos-app/web/src/pages/chat/useChatSessionComposer.ts',
-                                    'talos-app/web/src/pages/chat/ChatHomePage.tsx',
-                                    'talos-app/web/src/features/automation/composer-entry.ts',
-                                    'talos-app/web/src/features/chat/components/ChatComposer.tsx',
-                                    'talos-app/ts-sdk/packages/browser/src/index.ts', 'talos-app/ts-sdk/packages/core/src/file-preview.ts',
-                                    'talos-app/ts-sdk/packages/core/src/client.ts',
-                                    'talos-app/web/src/widgets/message-list/FileImage.tsx',
-                                    'talos-app/web/src/widgets/message-list/MessageAttachments.tsx'))):
-            result.targets['server'].add('case:23_browser_container/03_managed_talo')
-        if path.startswith(OWNER_CONTROLS_INPUTS):
-            result.targets['server'].add(OWNER_CONTROLS_TARGET)
         if path.startswith('talos-rs/'):
             owner = rust.owner(path)
             if owner:
@@ -334,7 +253,7 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
                 result.targets['desktop'].update(NATIVE_BROWSER_CASES)
             elif path.startswith('talos-e2e/scenarios/23_browser_container/'):
                 for category, cases in CONTAINER_CASES.items():
-                    result.targets[category].update(cases - {OWNER_CONTROLS_TARGET})
+                    result.targets[category].update(cases)
             elif path in ('talos-e2e/scripts/exec_image_evidence.py',
                           'talos-e2e/scenarios/05_cli/exec_image_evidence.sh'):
                 result.targets['tui'].add(IMAGE_EVIDENCE_TARGET)
@@ -363,8 +282,6 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
                 result.targets['webui'].add(RUNNING_TURN_TARGET)
             elif path in ('talos-e2e/scripts/automation_model_fixture.py',
                           'talos-e2e/scenarios/24_automation/requirements.json'):
-                if path.endswith('automation_model_fixture.py'):
-                    result.targets['server'].add('case:23_browser_container/03_managed_talo')
                 result.targets['server'].add(AUTOMATION_TARGET)
                 result.targets['webui'].add(AUTOMATION_WEB_TARGET)
                 result.targets['tui'].add(AUTOMATION_TUI_TARGET)

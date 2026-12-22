@@ -28,6 +28,10 @@ async fn routing_app(router: Option<Arc<Routes>>) -> Router {
         .route("/v1/sessions", get(|| async { "local product" }))
         .route("/v1/computers", get(|| async { "central directory" }))
         .route(
+            "/v1/computers/:node_id/agent-providers",
+            get(|| async { "central agent providers" }),
+        )
+        .route(
             "/v1/agents",
             axum::routing::any(|| async { "central agents" }),
         )
@@ -106,15 +110,17 @@ async fn unassembled_routing_is_explicitly_unavailable() {
 }
 
 #[tokio::test]
-async fn agent_management_never_enters_personal_relay() {
+async fn agent_management_routes_to_selected_computer() {
     let router = Arc::new(Routes(AtomicUsize::new(0)));
-    for (method, path) in [
+    let cases = [
         ("GET", "/v1/agents?nodeId=personal"),
         ("GET", "/v1/agents/reviewer?nodeId=personal"),
         ("POST", "/v1/agents"),
         ("PUT", "/v1/agents/reviewer"),
         ("DELETE", "/v1/agents/reviewer"),
-    ] {
+        ("GET", "/v1/computers/personal/agent-providers"),
+    ];
+    for (method, path) in cases {
         let response = routing_app(Some(router.clone()))
             .await
             .oneshot(
@@ -132,17 +138,9 @@ async fn agent_management_never_enters_personal_relay() {
             axum::body::to_bytes(response.into_body(), 1024)
                 .await
                 .unwrap(),
-            "central agents"
+            "personal product",
+            "{method} {path}"
         );
     }
-    assert_eq!(router.0.load(Ordering::SeqCst), 0);
-    // Agent management does not turn personal content into a central route.
-    let response = selected(routing_app(Some(router.clone())).await, "/v1/files", true).await;
-    assert_eq!(
-        axum::body::to_bytes(response.into_body(), 1024)
-            .await
-            .unwrap(),
-        "personal product"
-    );
-    assert_eq!(router.0.load(Ordering::SeqCst), 1);
+    assert_eq!(router.0.load(Ordering::SeqCst), cases.len());
 }

@@ -378,17 +378,6 @@ async fn computer_http_management_preserves_identity_and_redacts_directory_secre
 async fn single_node_local_access_reads_embedded_and_rejects_remote_provisioning() {
     let state = test_state(false).await;
     let app = auth_router(state);
-    let (status, _, _) = call(&app, "POST", "/v1/computers/enrollment", None, Value::Null).await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
-    let (status, _, _) = call(
-        &app,
-        "POST",
-        "/v1/computers/enrollment",
-        Some("owner"),
-        Value::Null,
-    )
-    .await;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     let (status, _, _) = call(
         &app,
         "POST",

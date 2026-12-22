@@ -59,7 +59,6 @@ macro_rules! for_each_submit_rpc {
             (agent_presentation, ($crate::AgentPresentationRequest), $crate::AgentPresentationResult, (|_: &$crate::AgentPresentationRequest| false))
             (session_display, ($crate::SessionDisplayRequest), $crate::SessionDisplay, (|_: &$crate::SessionDisplayRequest| false))
             (session_timeline, ($crate::SessionTimelineRequest), $crate::SessionTimeline, (|_: &$crate::SessionTimelineRequest| false))
-            (import_handoff, ($crate::HandoffBatch), $crate::HandoffReceipt, (|_: &$crate::HandoffBatch| false))
             (list_session_displays, ($crate::SessionDisplayQuery), $crate::SessionDisplayPage, (|_: &$crate::SessionDisplayQuery| false))
             (list_project_details, ($crate::ProjectListQuery), $crate::ProjectDetailsList, (|_: &$crate::ProjectListQuery| false))
             (list_agent_catalog, ($crate::CatalogQuery), $crate::CatalogPage, (|_: &$crate::CatalogQuery| false))

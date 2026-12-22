@@ -6,6 +6,7 @@ use sqlx::{
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions},
     Connection, SqliteConnection, SqlitePool,
 };
+use talos_config::TalosPaths;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
 const FORBIDDEN_TABLES: &[&str] = &[
@@ -16,6 +17,7 @@ const FORBIDDEN_TABLES: &[&str] = &[
     "agent_bindings",
     "agent_events",
     "pending_handoffs",
+    "handoff_receipts",
     "dream_jobs",
     "memory_entries",
     "users",
@@ -57,6 +59,13 @@ pub(crate) async fn guard_pool_against_legacy(pool: &SqlitePool) -> TalosResult<
     reject_if_legacy_or_unsupported(&inspection)
 }
 
+/// Inspect `worker/execution.sqlite` and `talos.db` read-only before any RW/WAL connection opens.
+pub async fn inspect_legacy_database_read_only(paths: &TalosPaths) -> TalosResult<()> {
+    reject_legacy_execution_file(&paths.data_dir.join("worker/execution.sqlite"))?;
+    let _ = inspect_database_file_read_only(&paths.data_dir.join("talos.db")).await?;
+    Ok(())
+}
+
 /// Prepare the unified Talos SQLite schema inside `talos.db`, failing closed on legacy data.
 pub fn prepare_execution_database(
     path: &Path,
@@ -64,23 +73,29 @@ pub fn prepare_execution_database(
     Box::pin(prepare_execution_database_inner(path))
 }
 
-async fn prepare_execution_database_inner(path: &Path) -> TalosResult<()> {
-    reject_legacy_execution_file(&path.with_file_name("worker").join("execution.sqlite"))?;
-
+async fn inspect_database_file_read_only(path: &Path) -> TalosResult<Option<DatabaseInspection>> {
     let exists = path.try_exists().map_err(|error| {
         TalosError::internal_with_source("Inspect execution database path.", error)
     })?;
-    if exists {
-        let mut ro = SqliteConnection::connect_with(
-            &SqliteConnectOptions::new().filename(path).read_only(true),
-        )
-        .await
-        .map_err(database_error)?;
-        let inspection = inspect_connection(&mut ro).await;
-        let closed = ro.close().await.map_err(database_error);
-        let inspection = inspection?;
-        closed?;
-        reject_if_legacy_or_unsupported(&inspection)?;
+    if !exists {
+        return Ok(None);
+    }
+    let mut ro =
+        SqliteConnection::connect_with(&SqliteConnectOptions::new().filename(path).read_only(true))
+            .await
+            .map_err(database_error)?;
+    let inspection = inspect_connection(&mut ro).await;
+    let closed = ro.close().await.map_err(database_error);
+    let inspection = inspection?;
+    closed?;
+    reject_if_legacy_or_unsupported(&inspection)?;
+    Ok(Some(inspection))
+}
+
+async fn prepare_execution_database_inner(path: &Path) -> TalosResult<()> {
+    reject_legacy_execution_file(&path.with_file_name("worker").join("execution.sqlite"))?;
+
+    if let Some(inspection) = inspect_database_file_read_only(path).await? {
         if inspection.user_version == 1 && inspection.has_sessions {
             return Ok(());
         }

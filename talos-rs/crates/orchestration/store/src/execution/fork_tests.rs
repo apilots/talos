@@ -222,39 +222,3 @@ async fn failed_fork_boundary_excludes_inherited_cost_but_counts_new_child_work(
             .unwrap();
     assert_eq!(charges, vec![("child".into(), 7), ("session".into(), 1000)]);
 }
-
-#[tokio::test]
-async fn handoff_restores_failed_fork_boundary_without_charging_inherited_history() {
-    let (_directory, store, _child, cutoff) = fork_at_failed_turn().await;
-    // Older Worker journals retain the copied prefix; the Server held its cutoff.
-    sqlx::query("UPDATE sessions SET forked_at_turn_id=NULL WHERE session_key='child'")
-        .execute(&store.pool)
-        .await
-        .unwrap();
-    let batch = agent_protocol::HandoffBatch {
-        receipt: "failed-fork".into(),
-        kind: "execution_authority".into(),
-        resource_id: "child".into(),
-        payload: serde_json::json!({"user":"alice","agent":"agent","generation":0,
-            "fork":cutoff,"delivered":cutoff,"pending":[{"generation":0,"offset":3,"turn":"turn"}],"messages":[]})
-        .to_string(),
-    };
-    for _ in 0..2 {
-        store.import_handoff("alice", batch.clone()).await.unwrap();
-    }
-    let boundary: Option<String> =
-        sqlx::query_scalar("SELECT forked_at_turn_id FROM sessions WHERE session_key='child'")
-            .fetch_one(&store.pool)
-            .await
-            .unwrap();
-    assert_eq!(boundary.as_deref(), Some("failed"));
-    assert_eq!(
-        child_statistics(&store).await.tokens.unwrap().total_tokens,
-        0
-    );
-    let charged: i64 = sqlx::query_scalar("SELECT SUM(total_tokens) FROM turn_usage")
-        .fetch_one(&store.pool)
-        .await
-        .unwrap();
-    assert_eq!(charged, 1000);
-}

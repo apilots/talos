@@ -65,7 +65,7 @@ progress and cancellation.
 Web uses `TalosClient` over HTTP/SSE to its selected management service. For
 its local Worker, Desktop uses `AppServerClient` through typed preload IPC and
 JSON-RPC stdio. Its bundled
-app-server retains Service, Store, Coordinator and one `TalosWorker`. Verified
+app-server retains Service, Store, and Coordinator. Verified
 login enrolls or restores this same Worker's personal UUID through the central
 Server. Registration does not replace the management runtime or its data.
 After persisting the Worker credential, Desktop publishes the Server-confirmed
@@ -75,29 +75,9 @@ TUI and CLI use the in-process Gateway in local-only mode. They authenticate
 the account and execute on the embedded Worker without publishing a Computer,
 claiming a saved Desktop lease, or connecting to Talos Relay Server. A shared Talos home
 does not transfer registration ownership to the terminal.
-Remote dispatch stays inside `agent-client`; credentials never reach the renderer.
-The production UI requires sign-in. Anonymous development keeps local execution
-without registering a cloud node.
+Credentials never reach the renderer. The production UI requires sign-in.
+Anonymous development keeps local execution without registering a cloud node.
 Shared generated types and parity tests keep the browser and Desktop facades aligned.
-For a Server-owned cloud Agent, each client calls the owning Talos Server's
-authenticated product API through the same TypeScript SDK. Personal Talo uses
-this path for lifecycle, turns, history, live events, automation and files. The
-Server dispatches execution to its Worker. Web sends HTTP/SSE directly and
-Electron uses its configured Server endpoint and TLS trust. Desktop media has
-a separate connection through the Server that carries Worker frames and viewer
-input. The Server-issued conversation ID identifies the owner for later requests.
-An existing conversation retains its persisted `sessionKind` across account tier
-changes. Upgrade publishes known managed ownership through the existing metadata
-collector. Desktop routes `talo` sessions to the owning Server. A Server-confirmed
-canonical conversation ID takes precedence over older cached local details. For a
-`standard` session Desktop uses its local record when available, or the Server
-that owns the saved Session. Sidebar selection does not change this route. If its
-owner cannot be resolved, an attempted send preserves the draft
-and surfaces the error. Only an explicit new chat takes the selected Computer as
-its target. Server-issued routing IDs may be cached in memory. The Server owns
-the Turn and any durable Goal or Loop across Desktop restarts. After admission, clients
-read session and execution state from the Server APIs and event stream. Reopening
-a Talo conversation restores its state from the Server.
 
 For a new chat, Home submits the first Turn through the selected Computer's existing SDK
 route and waits for admission before opening the session URL. A rejected submission
@@ -384,12 +364,6 @@ new capability as complete until those paths and their tests are aligned.
 - Product UI and runtime text changes require snapshot, visual, or E2E coverage in affected clients. With `insta`, generate, inspect, and accept expected snapshots; read `*.snap.new` or equivalent diffs before acceptance.
 - Use existing TUI styling helpers and the default foreground unless the design system requires a specific color. Avoid hardcoded white and churn between equivalent span/line constructions.
 - Use shared text-wrapping options and line utilities for wrapping, indentation, and list prefixes instead of custom string manipulation.
-
-For a personal Talo, including an idle-sleeping instance, chat submits the
-Goal or Loop activation to the same Server as a normal message. Menu selection
-carries the reserved Skill name. The Server wakes the Worker when needed,
-confirms RPC readiness, and resolves the protected Skill on that Worker during
-Turn or queue admission. The waiting row displays the reported Computer phase.
 
 ### Running Turn reads and stream offsets
 

@@ -228,15 +228,3 @@ it("applies selected Computer scope once across special and generated endpoints"
     "http://localhost:8080/v1/sessions?nodeId=worker-b",
   ]);
 });
-
-it("issues Worker enrollment at the management root and rejects unsafe or expired codes", async () => {
-  const grant = { code: "a".repeat(43), expiresAt: Math.floor(Date.now() / 1000) + 600 };
-  const request = vi.fn<HttpAdapter["request"]>().mockResolvedValueOnce(grant)
-    .mockResolvedValueOnce({ ...grant, code: "'".repeat(43) })
-    .mockResolvedValueOnce({ ...grant, expiresAt: 1 });
-  const client = createHttpClient(request, "https://talos.test").forComputer("worker-b");
-  expect(await client.computers.issueWorkerEnrollment()).toEqual(grant);
-  expect(request).toHaveBeenCalledWith("https://talos.test/v1/computers/enrollment", { method: "POST" });
-  await expect(client.computers.issueWorkerEnrollment()).rejects.toThrow("Invalid or expired");
-  await expect(client.computers.issueWorkerEnrollment()).rejects.toThrow("Invalid or expired");
-});

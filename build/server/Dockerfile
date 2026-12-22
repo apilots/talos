@@ -23,14 +23,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libsqlite3-dev \
     libssl-dev \
     pkg-config \
-    protobuf-compiler \
   && rm -rf /var/lib/apt/lists/*
 
 COPY talos/talos-rs ./talos/talos-rs
 COPY talos/deploy/docker/talos-server/chromium-seccomp.json ./talos/deploy/docker/talos-server/chromium-seccomp.json
 
-RUN --mount=type=cache,id=talos-worker-target-${TARGETPLATFORM},target=/workspace/talos/talos-rs/target \
-    --mount=type=cache,id=talos-worker-cargo-registry,target=/usr/local/cargo/registry \
+RUN --mount=type=cache,id=talos-server-target-${TARGETPLATFORM},target=/workspace/talos/talos-rs/target \
+    --mount=type=cache,id=talos-server-cargo-registry,target=/usr/local/cargo/registry \
     cargo build --locked --manifest-path talos/talos-rs/Cargo.toml \
       -p talos-server -p talos-connections-bin -p talos-linux-sandbox -p talos-tui --release \
     && mkdir -p /artifacts \
@@ -81,7 +80,6 @@ ENV HOME=/home/talos \
     TERM=xterm-256color \
     SHELL=/bin/bash \
     TALOS_RESOURCE_DIR=/opt/talos \
-    TALOS_WORKER_PACKAGING=official-container \
     PATH=/opt/talos/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 USER talos

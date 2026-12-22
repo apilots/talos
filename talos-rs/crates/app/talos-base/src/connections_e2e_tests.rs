@@ -433,3 +433,181 @@ async fn connections_server_client_and_relay_host_work_end_to_end() {
     shutdown.cancel();
     server_task.await.unwrap();
 }
+
+#[cfg(feature = "server")]
+#[tokio::test]
+async fn server_product_outbound_relay_serves_models_and_sessions_end_to_end() {
+    use talos_config::{
+        AgentNodeRunnerConfig, AgentNodeTransport, Config, ProviderModelConfig, TalosPaths,
+    };
+
+    let storage = SqliteStorage::new_with_max_connections(":memory:", 1)
+        .await
+        .unwrap();
+    run_migrations(storage.pool()).await.unwrap();
+    let server = ConnectionsServer::new(
+        ConnectionsStore::new(storage.pool().clone()),
+        Arc::new(TestAuthService),
+        ConnectionsConfig::default(),
+    );
+
+    let shutdown = CancellationToken::new();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base_url = format!("http://{addr}");
+    let router = server.router(shutdown.clone());
+    let ending = shutdown.clone();
+    let server_task = tokio::spawn(async move {
+        axum::serve(listener, router)
+            .with_graceful_shutdown(ending.cancelled_owned())
+            .await
+            .unwrap();
+    });
+
+    let alice = Actor::regular("alice");
+    let created = server
+        .directory()
+        .create_computer(
+            &alice,
+            CreateNodeRequest {
+                display_name: "Alice Talos Server".into(),
+                endpoint: None,
+                owner_user_id: None,
+                credential_expires_at: chrono::Utc::now().timestamp() + 3600,
+            },
+        )
+        .await
+        .unwrap();
+    let node_id = created.node.node_id.clone();
+
+    let home = tempfile::tempdir().unwrap();
+    let paths = TalosPaths::from_home(home.path().to_path_buf());
+    paths.ensure_base_dirs().unwrap();
+    let credential_file = paths.conf_dir.join("worker.credential");
+    talos_fs::write_bytes_with(
+        &credential_file,
+        created.credential.token.as_bytes(),
+        talos_fs::WriteOptions::default().with_permissions(talos_fs::FilePermissions::unix(0o600)),
+    )
+    .unwrap();
+
+    let mut config = Config::default().with_runtime_paths(paths);
+    config.apply_derived_paths();
+    config.agent.kernel.workspace_dir =
+        home.path().join("workspace").to_string_lossy().into_owned();
+    config.gateway.auth = false;
+    config.storage.connection_string = ":memory:".into();
+    config.llm.anthropic.api_key = None;
+    config.llm.anthropic.models = vec![ProviderModelConfig {
+        name: config.llm.model.clone(),
+        context_window: 32_768,
+        ..ProviderModelConfig::new(config.llm.model.clone())
+    }];
+    config.agent.kernel.plugins.sources.clear();
+    config.agent.kernel.plugins.roots.clear();
+    config.cloud.agent_base_url = base_url.clone();
+    config.agent_node.runner = Some(AgentNodeRunnerConfig {
+        transport: Some(AgentNodeTransport::Outbound),
+        node_id: node_id.clone(),
+        control_plane_endpoint: base_url.clone(),
+        credential_file,
+        trusted_ca_file: None,
+    });
+    crate::tests::persist_fixture_config(&config);
+
+    let migration_dir =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite");
+    let runtime = crate::application_runtime::build_application_runtime_with_policy(
+        config,
+        Some(&migration_dir),
+        crate::SessionOwnershipPolicy::default(),
+        crate::LocalProduct::Server,
+        crate::ComputerRegistration::Enabled,
+    )
+    .await
+    .unwrap();
+
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+
+    let (status, models_bytes) = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let resp = send_http::<()>(
+                &http,
+                &base_url,
+                Method::GET,
+                "/v1/models",
+                "alice-token",
+                &node_id,
+                None,
+            )
+            .await;
+            if resp.0 != StatusCode::SERVICE_UNAVAILABLE {
+                break resp;
+            }
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "unexpected status {status}: {}",
+        String::from_utf8_lossy(&models_bytes)
+    );
+    let models: talos_types::ModelListResponse = decode_success(&models_bytes);
+    assert!(!models.models.is_empty());
+    assert!(server.directory().is_online(&node_id).await);
+
+    let (sessions_status, sessions_bytes) = send_http::<()>(
+        &http,
+        &base_url,
+        Method::GET,
+        "/v1/sessions",
+        "alice-token",
+        &node_id,
+        None,
+    )
+    .await;
+    assert_eq!(sessions_status, StatusCode::OK);
+    let sessions: talos_types::SessionListResponse = decode_success(&sessions_bytes);
+    assert!(sessions.sessions.is_empty());
+
+    let (caps_status, caps_bytes) = send_http::<()>(
+        &http,
+        &base_url,
+        Method::GET,
+        "/v1/capabilities",
+        "alice-token",
+        &node_id,
+        None,
+    )
+    .await;
+    assert_eq!(caps_status, StatusCode::OK);
+    let caps: talos_app_protocol::requests::ServerCapabilities = decode_success(&caps_bytes);
+    assert!(caps.relay);
+
+    let (bob_status, _) = send_http::<()>(
+        &http,
+        &base_url,
+        Method::GET,
+        "/v1/models",
+        "bob-token",
+        &node_id,
+        None,
+    )
+    .await;
+    assert_eq!(bob_status, StatusCode::FORBIDDEN);
+
+    if let Some(registration) = runtime.worker_registration.lock().await.take() {
+        registration.shutdown().await.unwrap();
+    }
+    runtime.shutdown().await.unwrap();
+    runtime.shutdown_host().await.unwrap();
+    runtime.auth_service.shutdown().await;
+    shutdown.cancel();
+    server_task.await.unwrap();
+}

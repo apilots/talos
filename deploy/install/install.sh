@@ -227,8 +227,6 @@ validate_bundle() {
     [ -x "${bundle_root}/bin/talos-linux-sandbox-launcher" ] || die "bundle is missing Linux sandbox launcher"
   fi
   [ -f "${bundle_root}/conf/talos.yaml" ] || die "bundle is missing conf/talos.yaml"
-  [ -f "${bundle_root}/conf/migrations/postgres/README.md" ] \
-    || die "bundle is missing the PostgreSQL migration marker"
   set -- "${bundle_root}"/conf/migrations/sqlite/*.sql
   [ -f "$1" ] || die "bundle is missing SQLite migrations"
 }

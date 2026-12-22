@@ -85,7 +85,7 @@ done
 assets_dir="${TEST_ROOT}/release-assets"
 bundle_dir="${TEST_ROOT}/bundle"
 mkdir -p "${assets_dir}" "${bundle_dir}/bin" \
-  "${bundle_dir}/conf/migrations/sqlite" "${bundle_dir}/conf/migrations/postgres"
+  "${bundle_dir}/conf/migrations/sqlite"
 cat >"${bundle_dir}/bin/talos" <<'EOF'
 #!/bin/sh
 test -f "${TALOS_RESOURCE_DIR:?}/conf/talos.yaml" || exit 1
@@ -94,7 +94,6 @@ EOF
 chmod 755 "${bundle_dir}/bin/talos"
 printf 'gateway:\n  auth: false\n' >"${bundle_dir}/conf/talos.yaml"
 printf 'SELECT 1;\n' >"${bundle_dir}/conf/migrations/sqlite/001_init.sql"
-printf 'Reserved\n' >"${bundle_dir}/conf/migrations/postgres/README.md"
 for target in linux-amd64 linux-arm64 macos-arm64; do
   tar -czf "${assets_dir}/Talos-TUI-1.2.3-${target}.tar.gz" -C "${bundle_dir}" bin conf
 done

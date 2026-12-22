@@ -215,7 +215,6 @@ run_installed_tui_acceptance() {
   cmp -s "${config_template_path}" "${resource_config_path}"
   [[ -f "${talos_home}/data/talos.db" ]]
   compgen -G "${talos_home}/conf/migrations/sqlite/*.sql" >/dev/null
-  [[ -f "${talos_home}/conf/migrations/postgres/README.md" ]]
   echo "CASE tui_install_resources PASS platform=${platform} arch=${architecture} database=true migrations=true"
 
   printf '\nlegacy_install_test: true\n' >>"${config_path}"
