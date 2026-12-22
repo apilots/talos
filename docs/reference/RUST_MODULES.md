@@ -49,11 +49,15 @@ All crates under `crates/agent/*` are strictly stateless with zero `talos-store`
   read-only legacy database rejection, Turn JSONL logs (`TurnLog`) under
   `TALOS_HOME/data/history/`, local `turn_usage` accounting, derived `memory`
   FTS5 search index, `files` catalog, `timeline` event positions (seeded at
-  `1 << 50`), Computer registrations, per-Computer Agent name claims, and
-  execution recovery state.
+  `1 << 50`), local Computer ownership cache (`agent_nodes`), per-Computer Agent
+  presentation claims (`agents`), unified `projects` and `sessions`, and
+  execution recovery state. (Authoritative Computer registrations belong to
+  `talos-connections`.)
 - `crates/orchestration/service/` (`talos-service`): authorizes requests and owns
-  single-node business orchestration across its flattened `agent/`, `config/`,
-  `execution/`, `manager/`, `runtime/`, and `workspace/` modules alongside
+  single-node business orchestration across its flattened `access/`, `account/`,
+  `agent/`, `automation/`, `config/`, `coordinator/`, `execution/`, `history/`,
+  `manager/`, `model/`, `node/`, `profile/`, `project/`, `runtime/`, `service/`,
+  `session/`, `timeline/`, `turn/`, and `workspace/` modules alongside
   `talos-service::turn_orchestrator` (Turn admission, event persistence via
   `ExecutionEventJournal`, checkpoints, settlement, Dream formation, and crash
   recovery).
@@ -76,7 +80,7 @@ All crates under `crates/agent/*` are strictly stateless with zero `talos-store`
 ## Composition and entry points
 
 - `crates/app/talos-base/`: shared runtime composition for product binaries and
-  embedded clients. `server` gates channel orchestration and HTTP/TLS server
+  embedded clients. `server` gates channel orchestration and HTTP server
   assembly, while `relay-client` composes personal outbound publishing. Personal
   entry points do not depend on Server implementation libraries.
 - `crates/app/talos-files/` (`talos-files`, renamed from `talos-worker-files`):

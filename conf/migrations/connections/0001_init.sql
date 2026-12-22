@@ -53,7 +53,4 @@ BEGIN
     SELECT RAISE(ABORT, 'Computer registration was deleted');
 END;
 
-CREATE TABLE management_host_identity (
-    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-    host_id TEXT NOT NULL
-);
+PRAGMA user_version = 1;

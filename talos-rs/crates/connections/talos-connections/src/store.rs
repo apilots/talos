@@ -71,12 +71,6 @@ async fn inspect_connection(conn: &mut SqliteConnection) -> TalosResult<bool> {
         .fetch_one(&mut *conn)
         .await
         .map_err(storage_error("inspect connections database user_version"))?;
-    if user_version != 0 {
-        return Err(TalosError::new(
-            ErrorCode::Conflict,
-            "Legacy or incompatible database version cannot be opened by Talos Connections. Start with a fresh connections database.",
-        ));
-    }
 
     let has_migrations_table: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations')",
@@ -110,6 +104,17 @@ async fn inspect_connection(conn: &mut SqliteConnection) -> TalosResult<bool> {
     }
 
     let has_agent_nodes = existing_tables.iter().any(|name| name == "agent_nodes");
+    let valid_version = if has_agent_nodes {
+        user_version == 1
+    } else {
+        user_version == 0
+    };
+    if !valid_version {
+        return Err(TalosError::new(
+            ErrorCode::Conflict,
+            "Legacy or incompatible database version cannot be opened by Talos Connections. Start with a fresh connections database.",
+        ));
+    }
     if has_agent_nodes {
         let columns: Vec<String> =
             sqlx::query_scalar("SELECT name FROM pragma_table_info('agent_nodes')")

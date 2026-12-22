@@ -9,14 +9,14 @@ fn identity_survives_restart_and_preserves_other_configuration() {
     let path = conf.join("talos.yaml");
     std::fs::write(
         &path,
-        "timezone: Asia/Shanghai\ncloud:\n  agent_base_url: https://agent.talos.love\n",
+        "timezone: Asia/Shanghai\ncloud:\n  agent_base_url: https://connections.talos.love\n",
     )
     .unwrap();
     let store = YamlConfigStore::new(path.clone());
     let runner = AgentNodeRunnerConfig {
         transport: Some(AgentNodeTransport::Outbound),
         node_id: "a03f484f-dfb3-4bf8-8796-35c6ce239d31".into(),
-        control_plane_endpoint: "https://agent.talos.love".into(),
+        control_plane_endpoint: "https://connections.talos.love".into(),
         credential_file: conf.join("worker.credential"),
         trusted_ca_file: None,
     };
@@ -71,7 +71,7 @@ fn failed_credential_save_keeps_uuid_for_recovery() {
     std::fs::write(&path, "{}").unwrap();
     let store = YamlConfigStore::new(path);
     let runner: AgentNodeRunnerConfig = serde_yaml::from_str(&format!(
-        "node_id: stable-uuid\ncontrol_plane_endpoint: https://agent.talos.love\ncredential_file: {}\n", conf.join("credential").display())).unwrap();
+        "node_id: stable-uuid\ncontrol_plane_endpoint: https://connections.talos.love\ncredential_file: {}\n", conf.join("credential").display())).unwrap();
     std::fs::create_dir(&runner.credential_file).unwrap();
     assert!(store.save_node_identity(&runner, "TOKEN").is_err());
     let reopened = YamlConfigStore::new(conf.join("talos.yaml"));

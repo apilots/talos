@@ -30,9 +30,9 @@ Managed Talo (`feat-054`), `compose.managed-worker.yml`, standalone
   require no public inbound listener or port mapping.
 - Reverse proxies routing to `talos-connections` or `talos-server` HTTP port
   `8080` must preserve `Host` and `Origin` headers for WebSocket upgrades,
-  disable SSE buffering and compression on `/v1/sessions/*/events`, and route
-  Computer outbound WSS upgrades (`/talos/worker/*`) with HTTP/1.1 WebSocket
-  Upgrade.
+  disable SSE buffering and compression on `/v1/sessions/*/events`, route
+  `/v1/connections/*` to `talos-connections`, and route Computer outbound WSS
+  upgrades (`/talos/product/connect`) with HTTP/1.1 WebSocket Upgrade.
 - Browser, CDP, and VNC listeners remain bound to loopback inside the Computer's
   container or host. Remote desktop pixels and input flow exclusively over the
   authenticated `talos-connections` WS ticket and Relay Media Stream.
@@ -59,7 +59,7 @@ shared proxy settings have their own rollout procedures.
 | Endpoint | Owner |
 | --- | --- |
 | `api.talos.love` | Existing Cloud login, account/role, and token introspection |
-| `agent.talos.love` | `talos-connections`: Computer directory, leases, outbound WSS Relay, Preview, OAuth routing, and Remote Desktop WS tickets |
+| `connections.talos.love` | `talos-connections`: Computer directory, leases, outbound WSS Relay (`/talos/product/connect`), `/v1/connections/*`, Preview, OAuth routing, and Remote Desktop WS tickets |
 
 Each Computer (`talos-server` or `app-server`) owns its own `talos-store`
 SQLite database, history JSONL logs, and file storage. Pure `talos-connections`
@@ -75,9 +75,9 @@ a published release tag. Published versions provide `linux/amd64` and
 ### Deployment files
 
 - [Production config](docker/talos-server/talos.yaml.example): deployment profile
-  with authentication, TLS control-plane settings, and Cloud URLs.
+  with authentication and Cloud/Connections URLs.
 - [Production Compose](docker/talos-server/compose.production.yml): loopback
-  `8080`/`9443`, external existing home volume, read-only TLS directory, and
+  `8080`, external existing home volume, read-only TLS directory, and
   1 GiB of shared memory for the embedded Browser.
 - [Basic Compose](docker/talos-server/docker-compose.yml): single-host Web/API
   profile with its own persistent volume and loopback port `8080`.

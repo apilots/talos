@@ -50,6 +50,10 @@ verify_server_config_template() {
     echo "Missing server SQLite migrations in ${archive_path}" >&2
     exit 1
   fi
+  if ! tar -tzf "${archive_path}" | grep -E '^(\./)?webui/index\.html$' >/dev/null; then
+    echo "Missing server WebUI assets in ${archive_path}" >&2
+    exit 1
+  fi
 }
 
 verify_native() {
@@ -79,6 +83,11 @@ verify_native() {
   fi
   if ! tar -tzf "${archive_path}" | grep -E '^conf/migrations/sqlite/.+\.sql$' >/dev/null; then
     echo "Missing ${product} SQLite migrations in ${archive_path}" >&2
+    exit 1
+  fi
+  if [[ "${product}" == "Connections" ]] \
+    && ! tar -tzf "${archive_path}" | grep -E '^webui/index\.html$' >/dev/null; then
+    echo "Missing ${product} WebUI assets in ${archive_path}" >&2
     exit 1
   fi
 }

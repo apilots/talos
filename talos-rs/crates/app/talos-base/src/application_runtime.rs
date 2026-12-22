@@ -22,16 +22,11 @@ pub(crate) async fn build_application_runtime_with_migration_dir(
     config: Config,
     migration_dir: &Path,
 ) -> TalosResult<TalosApplicationRuntime> {
-    let product = if config.agent_node.control_plane.is_some() {
-        crate::LocalProduct::Server
-    } else {
-        crate::LocalProduct::AppServer
-    };
     build_application_runtime_with_policy(
         config,
         Some(migration_dir),
         crate::SessionOwnershipPolicy::default(),
-        product,
+        crate::LocalProduct::AppServer,
         Default::default(),
     )
     .await
@@ -66,12 +61,7 @@ pub(crate) async fn build_application_runtime_with_policy(
         event_service,
     } = build_product_stores(&config, migration_dir, product).await?;
     // Only the execution runtime owns recovery of interrupted uploads.
-    let file_service =
-        if product != crate::LocalProduct::Server || config.agent_node.embedded_worker {
-            Some(FileService::open(&config, &storage_connection)?)
-        } else {
-            None
-        };
+    let file_service = Some(FileService::open(&config, &storage_connection)?);
     let session_store: Arc<dyn SessionStore> = session_store_impl.clone();
     let project_store: Arc<dyn ProjectStore> = project_store_impl.clone();
     let personal = node_type == talos_types::NodeType::Personal;

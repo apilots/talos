@@ -25,22 +25,18 @@ automation:
     batch_size: 50
     max_batches: 10
 
-# Authenticated management host; central Server TLS is configured under agent_node.control_plane.
+# Authenticated management host.
 gateway:
   port: 8080
   host: "0.0.0.0"
   auth: true
 
 agent_node:
-  # Disable only on Talos Server to manage network Workers without local execution.
-  # TUI and Desktop always keep their embedded Worker.
-  embedded_worker: true
-  control_plane: null
   runner: null
 
 cloud:
   api_base_url: "https://api.talos.love"
-  agent_base_url: https://agent.talos.love
+  agent_base_url: https://connections.talos.love
   agent_trusted_ca_file: null
   web_base_url: "https://cloud.talos.love"
   auth:

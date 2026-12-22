@@ -25,7 +25,7 @@ from e2e_net import create_test_server_certificate
 from lifecycle import container_args, docker_create, stop_processes
 
 ROOT, REPORT, RUN = base.ROOT, base.REPORT, base.RUN
-IMAGE = os.environ['TALOS_E2E_WORKER_IMAGE']
+IMAGE = os.environ['TALOS_E2E_SERVER_IMAGE']
 PREFIX = '/home/talos/.talos/workspace-talos/' + base.USER['user_id']
 MODEL_REPLIES = []
 

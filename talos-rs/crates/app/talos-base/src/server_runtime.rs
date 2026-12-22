@@ -243,8 +243,7 @@ pub(super) async fn start_server_after_startup(
     let shutdown_token = CancellationToken::new();
     http_server = server_product_routing::ServerProductRouter::assemble(
         http_server,
-        runtime.service.nodes.clone(),
-        runtime.service.clone(),
+        runtime.host.clone(),
         shutdown_token.clone(),
     );
 

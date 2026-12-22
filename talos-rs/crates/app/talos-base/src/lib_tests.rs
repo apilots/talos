@@ -426,7 +426,6 @@ async fn personal_product_assembly_has_no_registration_authority() {
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "personal-no-control-plane");
     config.gateway.auth = false;
-    config.agent_node.embedded_worker = false;
     config.storage.connection_string = workspace.join("personal.sqlite").to_string_lossy().into();
     config.llm.anthropic.models = vec![provider_model(&config.llm.model)];
     std::fs::create_dir_all(config.source_path().parent().unwrap()).unwrap();

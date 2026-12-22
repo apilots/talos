@@ -92,8 +92,7 @@ class ChangeScopeTests(unittest.TestCase):
                      'talos-rs/crates/common/fs/src/rooted.rs',
                      'talos-rs/crates/orchestration/service/src/fs/preview.rs',
                      'talos-rs/crates/orchestration/service/src/service/file_preview.rs',
-                     'talos-rs/crates/gateway/http/src/server/file_preview.rs',
-                     'talos-rs/crates/common/agent-client/src/environment.rs']:
+                     'talos-rs/crates/gateway/http/src/server/file_preview.rs']:
             selected = impact([path])
             self.assertIn('case:21_resource_preview/01_web_preview', selected.targets['webui'])
             self.assertIn('case:21_resource_preview/02_desktop_preview', selected.targets['desktop'])
@@ -104,7 +103,7 @@ class ChangeScopeTests(unittest.TestCase):
         task = tasks[0]
         self.assertEqual(task['cases'], ['23_browser_container/02_docker_server.sh'])
         self.assertEqual(task['images'], ['server'])
-        self.assertEqual(set(task['binaries']), {'server', 'cli', 'worker', 'sandbox'})
+        self.assertEqual(set(task['binaries']), {'server', 'cli', 'connections', 'sandbox'})
         self.assertTrue(task['docker'] and task['node'])
         self.assertIn('talos-app/web', task_roots(task))
         self.assertEqual(result['categories']['desktop']['scenarios']['include'], [])
@@ -324,7 +323,7 @@ class ChangeScopeTests(unittest.TestCase):
         targets = {t['targets'] for c in selected['categories'].values() for t in c['scenarios']['include']}
         self.assertTrue(set(SERVER_TARGETS.values()) <= targets)
         self.assertIn(TUI_TARGET, targets)
-        self.assertEqual(set(selected['build']['binaries']), {'server','cli','app_server','test_client','worker','sandbox'})
+        self.assertEqual(set(selected['build']['binaries']), {'server','cli','app_server','test_client','connections','sandbox'})
         self.assertTrue(selected['installer'] and selected['mcp'])
 
     def test_only_owned_version_values_are_normalized(self):

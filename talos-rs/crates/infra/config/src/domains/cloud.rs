@@ -22,7 +22,7 @@ impl Default for CloudConfig {
     fn default() -> Self {
         Self {
             api_base_url: "http://127.0.0.1:8787".to_string(),
-            agent_base_url: "https://agent.talos.love".to_string(),
+            agent_base_url: "https://connections.talos.love".to_string(),
             agent_trusted_ca_file: None,
             web_base_url: "http://127.0.0.1:3000".to_string(),
             auth: CloudAuthConfig::default(),

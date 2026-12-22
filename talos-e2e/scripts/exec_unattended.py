@@ -93,12 +93,12 @@ class Fixture(BaseHTTPRequestHandler):
             if case == "checkpoint-unreadable":
                 # Rewind a committed product delivery checkpoint while the Worker runs.
                 with sqlite3.connect(self.server.database) as db:
-                    old = db.execute("SELECT delivered_offset FROM execution_sessions WHERE session_id=?",
+                    old = db.execute("SELECT delivered_offset FROM sessions WHERE session_key=?",
                                      (self.server.unreadable_session,)).fetchone()
                     assert old and old[0] > 0, old
-                    db.execute("UPDATE execution_sessions SET delivered_offset=0 WHERE session_id=?",
+                    db.execute("UPDATE sessions SET delivered_offset=0 WHERE session_key=?",
                                (self.server.unreadable_session,))
-                    assert db.execute("SELECT delivered_offset FROM execution_sessions WHERE session_id=?",
+                    assert db.execute("SELECT delivered_offset FROM sessions WHERE session_key=?",
                                       (self.server.unreadable_session,)).fetchone() == (0,)
                 self.server.checkpoint_lag = True
             chunks = chat_chunks(call, "off", True)
@@ -146,9 +146,9 @@ def check_replay_after_worker_commit(server, environment, workspace, run):
     worker_db = worker_database(environment["TALOS_HOME"])
     with sqlite3.connect(server.database) as product:
         # Retain the Worker terminal while rejecting its delivery checkpoint.
-        product.execute("""CREATE TRIGGER hold_terminal_projection BEFORE UPDATE OF delivered_offset ON execution_sessions
+        product.execute("""CREATE TRIGGER hold_terminal_projection BEFORE UPDATE OF delivered_offset ON sessions
             WHEN NEW.delivered_offset>OLD.delivered_offset AND EXISTS(
-                SELECT 1 FROM execution_events WHERE session_id=NEW.session_id AND event_offset=NEW.delivered_offset AND settlement_json IS NOT NULL)
+                SELECT 1 FROM execution_events WHERE session_id=NEW.session_key AND event_offset=NEW.delivered_offset AND settlement_json IS NOT NULL)
             BEGIN SELECT RAISE(FAIL, 'settlement delivery unavailable'); END""")
         command = [environment["TALOS_E2E_CLI_BIN"], "exec", "--session", session,
                    "--model", f"{PROVIDER}:{MODEL}", "--request-id", "gap-request", "projection-gap"]
@@ -165,7 +165,7 @@ def check_replay_after_worker_commit(server, environment, workspace, run):
                     assert time.monotonic() < deadline, "Worker did not commit the terminal result"
                     time.sleep(.05)
             assert not product.execute("SELECT 1 FROM execution_events WHERE session_id=? AND settlement_json IS NOT NULL AND settled=1", (session,)).fetchone()
-            delivered = product.execute("SELECT delivered_offset FROM execution_sessions WHERE session_id=?", (session,)).fetchone()
+            delivered = product.execute("SELECT delivered_offset FROM sessions WHERE session_key=?", (session,)).fetchone()
             assert delivered and delivered[0] < row[1], (delivered, row)
         finally:
             owner.kill()
@@ -311,7 +311,8 @@ def exercise(root, work, report):
                 # Same-Home composition shares one physical database and one Worker index.
                 assert db.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='execution_events'").fetchone() == (1,)
                 assert not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name IN ('agent_events','settlement_receipts','profile_turn_usage','session_dream_cursors')").fetchone()
-                assert {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('agent_nodes','managed_workers','management_host_identity','projects','agent_bindings','sessions')")} == {'agent_nodes','managed_workers','management_host_identity','projects','agent_bindings','sessions'}
+                assert {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('agent_nodes','agents','management_host_identity','projects','sessions')")} == {'agent_nodes','agents','management_host_identity','projects','sessions'}
+                assert not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name IN ('execution_sessions','managed_workers','agent_bindings')").fetchone()
             titles = {session: server.checkpoint_details[case]["title"][0] for session, case in (
                 (readable_session, "checkpoint-effects"), (server.unreadable_session, "checkpoint-unreadable"))}
             terminal = [event["payload"]["type"] for event in worker_events(server.worker_database, server.unreadable_session)
@@ -325,7 +326,7 @@ def exercise(root, work, report):
                     AND json_extract(settlement_json,'$.type')='finished' ORDER BY event_offset DESC LIMIT 1""",
                     (server.unreadable_session,)).fetchone()
             with sqlite3.connect(server.database) as product:
-                delivered = product.execute("SELECT delivered_offset FROM execution_sessions WHERE session_id=?",
+                delivered = product.execute("SELECT delivered_offset FROM sessions WHERE session_key=?",
                                             (server.unreadable_session,)).fetchone()
             assert terminal_offset and delivered and delivered[0] >= terminal_offset[0], (delivered, terminal_offset)
 
@@ -353,7 +354,7 @@ def exercise(root, work, report):
             holder = subprocess.Popen(
                 [*command, "hold-for-owner-crash"], env=environment, cwd=workspace,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-            marker_path = (home / "data/worker/execution-admission"
+            marker_path = (home / "data/execution-admission"
                            / f"{hashlib.sha256(crash_session.encode()).hexdigest()}.json")
             try:
                 assert server.holder_started.wait(timeout=20), "owner never reached the fixture model"

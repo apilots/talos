@@ -81,9 +81,6 @@ impl AuthService for TestAuthService {
             access_token: Some(token.to_owned()),
         })
     }
-    fn has_verified_admin(&self, user_id: &str) -> bool {
-        user_id == "admin"
-    }
     async fn verify_access_token(&self, token: &str) -> TalosResult<RequestIdentity> {
         self.local_identity(token)
     }
@@ -516,7 +513,7 @@ async fn connections_database_has_zero_business_tables_and_rejects_legacy_db() {
     let tables: Vec<String> = sqlx::query_scalar(
         "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name <> '_sqlx_migrations' ORDER BY name",
     ).fetch_all(fresh.pool()).await.unwrap();
-    assert_eq!(tables, vec!["agent_nodes", "management_host_identity"]);
+    assert_eq!(tables, vec!["agent_nodes"]);
 
     let legacy = SqliteStorage::new_with_max_connections(":memory:", 1)
         .await

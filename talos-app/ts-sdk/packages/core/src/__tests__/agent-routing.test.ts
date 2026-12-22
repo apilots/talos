@@ -113,6 +113,7 @@ it("requests Session Agent identity only when explicitly enabled", async () => {
   expect(request.mock.calls.map(([url]) => url)).toEqual([
     "https://talos.test/v1/sessions/session", "https://talos.test/v1/sessions/session",
     "https://talos.test/v1/sessions/session?includeAgentIdentity=true",
+    "https://talos.test/v1/capabilities",
     "https://talos.test/v1/sessions", "https://talos.test/v1/sessions",
     "https://talos.test/v1/sessions?includeAgentIdentity=true&nodeId=worker",
   ]);

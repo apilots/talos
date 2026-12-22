@@ -8,7 +8,7 @@ impl SqliteExecutionStore {
         &self,
         user: &str,
         _request: agent_protocol::ProfileRequest,
-    ) -> TalosResult<agent_protocol::ProfileResponse> {
+    ) -> TalosResult<ProfileReadResponse> {
         self.read_profile_at(user, Utc::now()).await
     }
 
@@ -16,7 +16,7 @@ impl SqliteExecutionStore {
         &self,
         user: &str,
         now: chrono::DateTime<Utc>,
-    ) -> TalosResult<agent_protocol::ProfileResponse> {
+    ) -> TalosResult<ProfileReadResponse> {
         let timezone_name = self
             .profile_timezone
             .read()
@@ -68,11 +68,7 @@ impl SqliteExecutionStore {
                 })
                 .collect(),
         };
-        Ok(agent_protocol::ProfileResponse {
-            profile_json: serde_json::to_string(&profile).map_err(|error| {
-                TalosError::internal_with_source("Encode Worker Profile.", error)
-            })?,
-        })
+        Ok(profile)
     }
 
     /// Preserve the open-mode native-job boundary for orphaned historical usage.
@@ -220,14 +216,13 @@ mod tests {
                 .bind(id).bind(user).bind(format!("/{id}")).execute(&store.pool).await.unwrap();
         }
         store.set_profile_timezone("Asia/Shanghai").unwrap();
-        let response = store
+        let profile = store
             .read_profile_at(
                 "alice",
                 Utc.with_ymd_and_hms(2026, 7, 15, 16, 30, 0).unwrap(),
             )
             .await
             .unwrap();
-        let profile: ProfileReadResponse = serde_json::from_str(&response.profile_json).unwrap();
         assert_eq!(profile.as_of_date, "2026-07-16");
         assert_eq!(
             (
@@ -253,12 +248,10 @@ mod tests {
         sqlx::query("INSERT INTO projects(project_id,user_id,name,directory,created_at,updated_at) VALUES('p','alice','Project','/first',1,1)")
             .execute(&first.pool).await.unwrap();
         for (store, count) in [(first, 1), (second, 0)] {
-            let response = store
+            let profile = store
                 .read_profile("alice", agent_protocol::ProfileRequest {})
                 .await
                 .unwrap();
-            let profile: ProfileReadResponse =
-                serde_json::from_str(&response.profile_json).unwrap();
             assert_eq!(profile.project_count, count);
         }
     }

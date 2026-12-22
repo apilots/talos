@@ -28,8 +28,6 @@ gateway:
   host: 0.0.0.0
   auth: false
 agent_node:
-  embedded_worker: true
-  control_plane: null
   runner: null
 
 cloud:

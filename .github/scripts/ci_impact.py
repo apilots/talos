@@ -37,7 +37,7 @@ def client_group_targets(group: str, root: Path = ROOT) -> dict[str, set[str]]:
     for case in runner.select(scenario_root, group=group):
         checks = set(runner.requirements(scenario_root, case).get('checks', []))
         category = ('server' if 'server_image' in checks else
-                    'desktop' if checks & {'display', 'worker_image'} else 'webui')
+                    'desktop' if 'display' in checks else 'webui')
         targets[category].add('case:' + case.removesuffix('.sh'))
     return targets
 
@@ -366,9 +366,6 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
                             'talos-rs/crates/orchestration/service/src/service/file_preview',
                             'talos-rs/crates/common/fs/src/rooted',
                             'talos-rs/crates/gateway/http/src/server/file_preview',
-                            'talos-rs/crates/common/agent-client/src/environment',
-                            'talos-rs/crates/common/agent-protocol/src/environment',
-                            'talos-rs/crates/common/agent-pb/proto/environment',
                             'talos-rs/crates/infra/config/src/domains/storage')) for path in paths):
         for category, cases in PREVIEW_CASES.items():
             result.targets[category].update(cases)
@@ -382,8 +379,7 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
         if 'talos-tui' in consumers:
             result.targets['tui'].update({TUI_TARGET, AUTOMATION_TUI_TARGET})
         focused = rust.roots[owner].startswith((
-            'talos-rs/crates/action/', 'talos-rs/apps/sdk', 'talos-rs/crates/gateway/sdk',
-            'talos-rs/crates/common/agent-client'))
+            'talos-rs/crates/action/', 'talos-rs/apps/sdk', 'talos-rs/crates/gateway/sdk'))
         if focused:
             result.targets['server'].update({SERVER_TARGETS['app-server'], AUTOMATION_TARGET})
             if owner in {'talos-tools', 'talos-tools-policy', 'talos-tools-sandbox',

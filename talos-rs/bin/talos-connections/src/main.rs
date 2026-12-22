@@ -43,7 +43,17 @@ async fn main() {
 }
 
 async fn run() -> TalosResult<()> {
+    if std::env::var_os("TALOS_CONFIG").is_none() {
+        talos_config::refresh_default_config_template()?;
+        talos_config::upgrade_default_config()?;
+    }
     let config = Config::load()?;
+    if !config.gateway.auth {
+        return Err(TalosError::new(
+            ErrorCode::InvalidRequest,
+            "talos-connections requires gateway.auth = true.",
+        ));
+    }
     let _log_guard = talos_logging::init_with_config(config.logging.clone(), &config.timezone)?;
 
     let talos_paths = config.talos_paths();

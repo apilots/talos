@@ -308,7 +308,7 @@ impl TalosService {
             .connect_selected_computer(actor, request.node_id.as_deref().unwrap_or("embedded"))
             .await?;
         let environment = self.access.worker_environment(actor, &node).await?;
-        let response = environment
+        environment
             .read_profile(
                 agent_protocol::EnvironmentContext {
                     user_id: actor.user_id.clone(),
@@ -317,9 +317,7 @@ impl TalosService {
                 },
                 agent_protocol::ProfileRequest {},
             )
-            .await?;
-        serde_json::from_str(&response.profile_json)
-            .map_err(|error| TalosError::internal_with_source("Decode Worker Profile.", error))
+            .await
     }
 
     pub async fn get_session(&self, actor: &Actor, session_id: &str) -> ServiceResult<SessionInfo> {

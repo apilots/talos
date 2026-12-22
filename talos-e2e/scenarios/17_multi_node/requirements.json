@@ -2,14 +2,10 @@
   "default": {
     "commands": [
       "cargo",
-      "protoc",
-      "curl",
-      "openssl"
+      "curl"
     ],
     "python_modules": [
-      "yaml",
-      "grpc",
-      "google.protobuf"
+      "yaml"
     ],
     "checks": [
       "cloud",
@@ -17,11 +13,21 @@
     ],
     "binaries": [
       "server",
-      "worker"
+      "connections"
     ]
   },
   "cases": {
+    "01_registration.sh": {
+      "checks": [
+        "cloud"
+      ]
+    },
     "07_lease_expiry.sh": {
+      "checks": [
+        "cloud"
+      ]
+    },
+    "08_rpc_boundaries.sh": {
       "checks": [
         "cloud"
       ]

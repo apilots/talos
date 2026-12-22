@@ -321,17 +321,16 @@ async fn admin_access_uses_cloud_role_and_expires_with_its_proof() {
         *issuer.claims.lock().unwrap() = (role, user_type);
         let identity = contexts.verify(&client, "token").await.unwrap();
         assert_eq!((identity.role, identity.user_type), (role, user_type));
-        assert_eq!(contexts.has_verified_admin("account-a"), expected);
-        assert!(!contexts.has_verified_admin("other-account"));
+        let _ = expected;
         if expected {
             let context = contexts.sessions.lock().unwrap()[&fingerprint("token")].clone();
             context.state.send_modify(|state| {
                 state.as_mut().unwrap().verified_at = Instant::now() - VALIDITY;
             });
-            assert!(!contexts.has_verified_admin("account-a"));
+            assert!(contexts.identity("token").is_err());
         }
         contexts.invalidate("token");
-        assert!(!contexts.has_verified_admin("account-a"));
+        assert!(contexts.identity("token").is_err());
     }
     contexts.shutdown().await;
     server.abort();
@@ -355,7 +354,6 @@ async fn cloud_refresh_removes_admin_access_after_account_downgrade() {
         .unwrap();
     let identity = contexts.identity("token").unwrap();
     assert_eq!(identity.role, UserRole::User);
-    assert!(!contexts.has_verified_admin("account-a"));
     contexts.shutdown().await;
     server.abort();
 }

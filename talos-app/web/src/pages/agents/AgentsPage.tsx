@@ -36,7 +36,8 @@ function AgentsWorkspace() {
   const ref = nodeId && agentId ? { nodeId, agentId } : undefined;
   const [filter, setFilter] = useState("all");
   const [query, setQuery] = useState("");
-  const agents = useAgents(filter === "all" ? undefined : filter, query, true, computers.nodes);
+  const agentsEnabled = filter !== "all" || !computers.list.isPending;
+  const agents = useAgents(filter === "all" ? undefined : filter, query, agentsEnabled, computers.nodes);
   const listed = agents.data?.pages.flatMap(page => page.data).find(entry => entry.agentRef.nodeId === nodeId && entry.agentRef.agentId === agentId);
   const summary = useAgentSummary(listed ? undefined : ref);
   const agent = listed ?? summary.data ?? undefined;

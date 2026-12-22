@@ -31,7 +31,8 @@ fi
 grep -Fq "does not match Talos binary version" "${TEST_ROOT}/build.log"
 
 # Ensure a repeated native build takes only the selected binary and fresh resources.
-mkdir -p "${TEST_ROOT}/bin" "${TEST_ROOT}/target/release"
+mkdir -p "${TEST_ROOT}/bin" "${TEST_ROOT}/target/release" "${TEST_ROOT}/web-dist"
+printf '<!doctype html><html><body>Talos</body></html>\n' >"${TEST_ROOT}/web-dist/index.html"
 for product in tui connections; do
   mkdir -p "${TEST_ROOT}/products/${product}/bin"
   touch "${TEST_ROOT}/products/${product}/bin/stale" "${TEST_ROOT}/products/${product}/stale.tar.gz"
@@ -48,8 +49,26 @@ esac
 printf '%s\n' "${binary}" >"${CARGO_TARGET_DIR}/release/${binary}"
 EOF
 chmod 755 "${TEST_ROOT}/bin/cargo"
+cat >"${TEST_ROOT}/bin/pnpm" <<'EOF'
+#!/bin/sh
+set -eu
+case "$*" in
+  --version) exit 0 ;;
+  *" --filter talos-web build") exit 0 ;;
+  *" --filter talos-desktop package:mac"|*" --filter talos-desktop package:linux")
+    test "${TALOS_DESKTOP_APP_SERVER_FEATURES:-}" = acp || {
+      echo "Missing Desktop ACP features: $*" >&2
+      exit 1
+    }
+    mkdir -p "${TALOS_DESKTOP_PACKAGE_DIR}"
+    ;;
+  *) echo "Unexpected frontend build: $*" >&2; exit 1 ;;
+esac
+EOF
+chmod 755 "${TEST_ROOT}/bin/pnpm"
 for product in tui connections; do
   PROFILE=release PRODUCT_DIR="${TEST_ROOT}/products" CARGO_TARGET_DIR="${TEST_ROOT}/target" \
+    TALOS_WEB_DIST_DIR="${TEST_ROOT}/web-dist" \
     PATH="${TEST_ROOT}/bin:${PATH}" "${REPO_ROOT}/build.sh" "${product}"
 done
 for product in tui connections; do
@@ -61,22 +80,6 @@ done
 [[ ! -e "${TEST_ROOT}/products/tui/bin/talos-connections" ]]
 
 # Both Desktop packages must enable ACP for the embedded app-server.
-cat >"${TEST_ROOT}/bin/pnpm" <<'EOF'
-#!/bin/sh
-set -eu
-case "$*" in
-  --version) exit 0 ;;
-  *" --filter talos-desktop package:mac"|*" --filter talos-desktop package:linux")
-    test "${TALOS_DESKTOP_APP_SERVER_FEATURES:-}" = acp || {
-      echo "Missing Desktop ACP features: $*" >&2
-      exit 1
-    }
-    mkdir -p "${TALOS_DESKTOP_PACKAGE_DIR}"
-    ;;
-  *) echo "Unexpected Desktop build: $*" >&2; exit 1 ;;
-esac
-EOF
-chmod 755 "${TEST_ROOT}/bin/pnpm"
 for product in desktop-mac desktop-linux; do
   PROFILE=release PRODUCT_DIR="${TEST_ROOT}/desktop-products" TALOS_DESKTOP_APP_SERVER_FEATURES="" \
     PATH="${TEST_ROOT}/bin:${PATH}" "${REPO_ROOT}/build.sh" "${product}"
@@ -85,7 +88,7 @@ done
 assets_dir="${TEST_ROOT}/release-assets"
 bundle_dir="${TEST_ROOT}/bundle"
 mkdir -p "${assets_dir}" "${bundle_dir}/bin" \
-  "${bundle_dir}/conf/migrations/sqlite"
+  "${bundle_dir}/conf/migrations/sqlite" "${bundle_dir}/webui"
 cat >"${bundle_dir}/bin/talos" <<'EOF'
 #!/bin/sh
 test -f "${TALOS_RESOURCE_DIR:?}/conf/talos.yaml" || exit 1
@@ -94,23 +97,38 @@ EOF
 chmod 755 "${bundle_dir}/bin/talos"
 printf 'gateway:\n  auth: false\n' >"${bundle_dir}/conf/talos.yaml"
 printf 'SELECT 1;\n' >"${bundle_dir}/conf/migrations/sqlite/001_init.sql"
+printf '<!doctype html><html><body>Talos</body></html>\n' >"${bundle_dir}/webui/index.html"
 for target in linux-amd64 linux-arm64 macos-arm64; do
   tar -czf "${assets_dir}/Talos-TUI-1.2.3-${target}.tar.gz" -C "${bundle_dir}" bin conf
 done
-mv "${bundle_dir}/bin/talos" "${bundle_dir}/bin/talos-worker"
-cat >"${bundle_dir}/bin/talos-worker" <<'EOF'
+
+rm -f "${bundle_dir}/bin/talos"
+cat >"${bundle_dir}/bin/talos-connections" <<'EOF'
 #!/bin/sh
 test -f "${TALOS_RESOURCE_DIR:?}/conf/talos.yaml" || exit 1
-printf 'talos-worker 1.2.3\n'
+printf 'talos-connections 1.2.3\n'
 EOF
+chmod 755 "${bundle_dir}/bin/talos-connections"
 for target in linux-amd64 linux-arm64 macos-arm64; do
   if [[ "${target}" == linux-* ]]; then
-    cp "${bundle_dir}/bin/talos-worker" "${bundle_dir}/bin/talos-linux-sandbox-launcher"
+    cp "${bundle_dir}/bin/talos-connections" "${bundle_dir}/bin/talos-linux-sandbox-launcher"
   else
     rm -f "${bundle_dir}/bin/talos-linux-sandbox-launcher"
   fi
-  tar -czf "${assets_dir}/Talos-Worker-1.2.3-${target}.tar.gz" -C "${bundle_dir}" bin conf
+  tar -czf "${assets_dir}/Talos-Connections-1.2.3-${target}.tar.gz" -C "${bundle_dir}" bin conf webui
 done
+
+cat >"${bundle_dir}/bin/talos-server" <<'EOF'
+#!/bin/sh
+test -f "${TALOS_RESOURCE_DIR:?}/conf/talos.yaml" || exit 1
+printf 'talos-server 1.2.3\n'
+EOF
+chmod 755 "${bundle_dir}/bin/talos-server"
+for target in linux-amd64 linux-arm64; do
+  cp "${bundle_dir}/bin/talos-server" "${bundle_dir}/bin/talos-linux-sandbox-launcher"
+  tar -czf "${assets_dir}/Talos-Server-1.2.3-${target}.tar.gz" -C "${bundle_dir}" bin conf webui
+done
+
 (
   cd "${assets_dir}"
   if command -v sha256sum >/dev/null 2>&1; then
@@ -158,11 +176,11 @@ for mode in current broken; do
   fi
 done
 
-rm "${assets_dir}/Talos-Worker-1.2.3-linux-arm64.tar.gz"
+rm "${assets_dir}/Talos-Connections-1.2.3-linux-arm64.tar.gz"
 if RELEASE_TEST_MODE=current RELEASE_TEST_INSTALLER="${REPO_ROOT}/deploy/install/install.sh" \
    "${TEST_DIR}/release_assets_test.sh" "${assets_dir}" 1.2.3 >"${TEST_ROOT}/missing.log" 2>&1; then
-  echo "A missing Worker target should block release" >&2
+  echo "A missing Connections target should block release" >&2
   exit 1
 fi
-grep -Fq "missing Talos-Worker-1.2.3-linux-arm64.tar.gz" "${TEST_ROOT}/missing.log"
+grep -Fq "missing Talos-Connections-1.2.3-linux-arm64.tar.gz" "${TEST_ROOT}/missing.log"
 echo "Talos release contract tests passed."

@@ -1,4 +1,4 @@
-"""Read committed Worker automation definitions and indexed Turn records for E2E."""
+"""Read committed automation definitions and indexed Turn records for E2E."""
 import hashlib
 import json
 from pathlib import Path
@@ -30,7 +30,7 @@ def events(database, session):
         rows = db.execute('SELECT generation,turn_id,body_offset,body_bytes FROM execution_events WHERE session_id=? ORDER BY event_offset', (session,)).fetchall()
     result = []
     for generation, turn, offset, size in rows:
-        path = database.parent / 'worker/execution.sqlite.history' / f'{hashlib.sha256(session.encode()).hexdigest()}-{generation}.jsonl'
+        path = database.parent / 'history' / f'{hashlib.sha256(session.encode()).hexdigest()}-{generation}.jsonl'
         with path.open('rb') as log:
             log.seek(offset)
             event = json.loads(log.read(size))
@@ -39,21 +39,19 @@ def events(database, session):
 
 
 def session_display(database, session):
-    """Inspect the current Worker generation of a fresh, unforked TUI session."""
-    import subprocess
-    from google.protobuf import descriptor_pb2, descriptor_pool, json_format, message_factory
-
+    """Inspect the current generation of a fresh, unforked TUI session."""
     if not session or not database.exists():
         return {}
     with sqlite3.connect(f'file:{database}?mode=ro', uri=True) as db:
         db.execute('BEGIN')
         row = db.execute("""
-            SELECT d.generation, d.settings, d.initial_statistics, COALESCE(d.title,
+            SELECT d.generation, d.settings, d.initial_statistics, COALESCE(
+                NULLIF(d.title, ''),
                 (SELECT json_extract(result_json,'$.outcome.title') FROM session_title_results t
-                 WHERE t.session_id=d.session_id AND t.generation=d.generation
+                 WHERE t.session_id=d.session_key AND t.generation=d.generation
                    AND json_extract(result_json,'$.outcome.type')='generated' ORDER BY t.rowid LIMIT 1),
                 'Untitled Session')
-            FROM session_display d WHERE d.session_id=?
+            FROM sessions d WHERE d.session_key=? AND d.retired=0
         """, (session,)).fetchone()
         if not row:
             return {}
@@ -67,24 +65,26 @@ def session_display(database, session):
               AND e.event_kind='turnCompleted' AND json_extract(e.settlement_json,'$.type')='finished'
         """, (session, generation)).fetchall()
 
-    proto = Path(__file__).resolve().parents[2] / 'talos-rs/crates/common/agent-pb/proto'
-    data = subprocess.check_output(['protoc', f'-I{proto}', '--include_imports',
-                                    '--descriptor_set_out=/dev/stdout', 'environment.proto'])
-    pool = descriptor_pool.DescriptorPool()
-    for item in descriptor_pb2.FileDescriptorSet.FromString(data).file:
-        pool.Add(item)
-
-    def decode(name, blob):
-        descriptor = pool.FindMessageTypeByName('talos.agent.v1.' + name)
-        return message_factory.GetMessageClass(descriptor).FromString(blob or b'')
-
-    config = json_format.MessageToDict(decode('SessionSettings', settings))
-    stats = decode('SessionStatistics', initial)
-    return dict(session_id=session, title=title, model_selection=config.get('modelSelection'),
-                current_directory=config.get('currentDirectory'), environment=config.get('environment'),
-                permission_mode=config.get('permissionMode'),
-                message_count=sum(2 for _, user in turns if user) if turns else stats.message_count,
-                usage={'tokens': {'total_tokens': sum(n for n, _ in turns) if turns else stats.tokens.total_tokens}})
+    config = json.loads(settings) if settings else {}
+    stats = json.loads(initial) if initial else {}
+    model_selection = config.get('model_selection')
+    if isinstance(model_selection, dict) and isinstance(model_selection.get('modelRef'), dict):
+        model_selection = {
+            **model_selection['modelRef'],
+            **{k: v for k, v in model_selection.items() if k != 'modelRef'},
+        }
+    initial_tokens = (stats.get('tokens') or {})
+    initial_total = initial_tokens.get('total_tokens', initial_tokens.get('totalTokens', 0))
+    return dict(
+        session_id=session,
+        title=title,
+        model_selection=model_selection,
+        current_directory=config.get('current_directory'),
+        environment=config.get('environment'),
+        permission_mode=config.get('permission_mode'),
+        message_count=sum(2 for _, user in turns if user) if turns else stats.get('message_count', 0),
+        usage={'tokens': {'total_tokens': sum(n for n, _ in turns if n is not None) if turns else initial_total}},
+    )
 
 
 if __name__ == '__main__':

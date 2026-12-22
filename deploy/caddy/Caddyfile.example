@@ -1,32 +1,32 @@
-# Talos Server virtual host only; merge with the existing proxy configuration.
-# Do not replace other Cloud/Sync virtual hosts. See ../TALOS_CLOUD_DEPLOY.md.
-agent.talos.love {
-	@grpc path /talos.agent.v1.*
-	handle @grpc {
-		reverse_proxy https://127.0.0.1:9443 {
+# Talos Connections virtual host only; merge with the existing proxy configuration.
+# Do not replace other Cloud virtual hosts. See ../TALOS_CLOUD_DEPLOY.md.
+connections.talos.love {
+	@connect path /talos/product/connect
+	handle @connect {
+		reverse_proxy 127.0.0.1:8080 {
 			flush_interval -1
 			transport http {
-				versions 2
-				tls_server_name talos-agent.internal
-				tls_trust_pool file /opt/talos-server/tls/ca.crt
+				versions 1.1
 			}
 		}
 	}
 
-	@worker path /talos/worker/*
-	handle @worker {
-		reverse_proxy https://127.0.0.1:9443 {
+	@connections path /v1/connections/*
+	handle @connections {
+		reverse_proxy 127.0.0.1:8080
+	}
+
+	@desktop path /v1/desktop/stream
+	handle @desktop {
+		reverse_proxy 127.0.0.1:8080 {
 			flush_interval -1
 			transport http {
 				versions 1.1
-				tls_server_name talos-agent.internal
-				tls_trust_pool file /opt/talos-server/tls/ca.crt
 			}
 		}
 	}
 
 	@sse path /v1/sessions/*/events
-
 	handle @sse {
 		header {
 			Cache-Control no-cache

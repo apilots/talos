@@ -8,15 +8,15 @@
 通过 `ExecutionEventJournal` 依赖倒置接入持久化。
 
 `orchestration/store`（`talos-store`）是唯一单节点持久化 crate，统一管理
-`conf/migrations/sqlite/0001_init.sql`、Turn JSONL（`TALOS_HOME/data/history/`）、
+`conf/migrations/sqlite/0001_init.sql`（`sessions`、`projects`、`agents`、`agent_nodes` 本地归属缓存等）、Turn JSONL（`TALOS_HOME/data/history/`）、
 `turn_usage` 用量记账、`memory` FTS5、`files` 目录、起始于 `1 << 50` 的 `timeline`
-序列及旧库只读拒绝；`orchestration/service` 中的 `turn_orchestrator` 负责 Turn
+序列及旧库只读拒绝；`orchestration/service` 覆盖 `coordinator/`、`node/`、`profile/`、`project/`、`session/`、`timeline/`、`turn/` 等业务域，其中的 `turn_orchestrator` 负责 Turn
 准入、事件持久化、检查点、结算、Dream 与崩溃恢复。
 
 `connections/talos-connections`（及 `bin/talos-connections`）为独立连接面（零业务表），
-负责 Computer 目录、租约权威、Preview 子域路由、内存 OAuth state-hash 回调路由与
+负责权威 Computer 注册与目录、租约权威、Preview 子域路由、内存 OAuth state-hash 回调路由与
 基于 Relay Media Stream 的远程桌面 WS ticket 路由；`gateway/relay-server` 通过
 `RelayAuthority` trait 解耦，提供 HTTP/SSE 转发与双向 `RelayLane::Media` 流，零依赖
-`control-plane`/`agent-pb`/`store`。`app/talos-files`（原 `talos-worker-files`）保留本地
+`control-plane`/`agent-pb`/`store`。`app/talos-base` 按 feature 组合运行时（`server` 装配通道与 HTTP 服务，`relay-client` 装配主动 WSS 上行）。`app/talos-files`（原 `talos-worker-files`）保留本地
 `data/uploads/` 与 S3 对象存储后端。产品入口位于 `apps/` 与 `bin/`（`talos` TUI、
 `app-server`、`talos-server`、`talos-connections`）。

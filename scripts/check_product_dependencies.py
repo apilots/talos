@@ -82,10 +82,13 @@ def main() -> None:
             check_acp(f"{package} {features}", graph, vendors)
             print(f"PASS {package} {features}: only selected ACP Providers and the shared SDK")
 
-    for options in ((), ("--no-default-features",)):
+    for options, vendors in (
+        ((), ACP_VENDORS),
+        (("--no-default-features",), ()),
+    ):
         label = " ".join(options) if options else "default"
         server = dependencies("talos-server", *options)
-        check_acp(f"talos-server ({label})", server)
+        check_acp(f"talos-server ({label})", server, vendors)
         check_no_retired(f"talos-server ({label})", server)
         unexpected = server & SERVER_LIBRARIES
         if unexpected:
@@ -93,7 +96,7 @@ def main() -> None:
                 f"Talos Server ({label}) must exclude retired control-plane and talos-relay-server: "
                 f"{sorted(unexpected)}"
             )
-    print("PASS talos-server: excludes talos-control-plane, agent-client, talos-relay-server and ACP")
+    print("PASS talos-server: bundles default ACP Providers and excludes talos-control-plane, agent-client, talos-relay-server")
 
     for features in ("", "relay-client"):
         options = ("--no-default-features",) + (() if not features else ("--features", features))

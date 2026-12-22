@@ -47,9 +47,7 @@ pub use domains::agent::{
     AgentProviderDefaults, AgentProviderKind, AgentWorkspaceScope, ExternalAgentLaunchConfig,
     MessageQueueConfig, PlannerMode, SessionMessageSendPolicy,
 };
-pub use domains::agent_node::{
-    AgentNodeConfig, AgentNodeControlConfig, AgentNodeRunnerConfig, AgentNodeTransport,
-};
+pub use domains::agent_node::{AgentNodeConfig, AgentNodeRunnerConfig, AgentNodeTransport};
 pub use domains::automation::{
     AutomationConfig, DreamMemoryMaintenanceConfig, ProfileUsageRetentionConfig,
 };

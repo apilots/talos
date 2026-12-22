@@ -44,7 +44,7 @@ from pathlib import Path
 import sys
 root, fixture = map(Path, sys.argv[1:])
 config = (root / 'deploy/caddy/Caddyfile.example').read_text()
-config = config.replace('agent.talos.love {', 'https://talos-agent.internal {\n\ttls /opt/talos-server/tls/server.crt /opt/talos-server/tls/server.key')
+config = config.replace('connections.talos.love {', 'https://talos-agent.internal {\n\ttls /opt/talos-server/tls/server.crt /opt/talos-server/tls/server.key')
 (fixture / 'Caddyfile').write_text('{\n admin off\n auto_https off\n}\n' + config)
 PY
 docker run -d --name "$proxy" --network "container:$server" \
@@ -68,18 +68,9 @@ from pathlib import Path
 fixture=Path(sys.argv[1])
 health=json.loads((fixture/'health.json').read_text())
 assert health['auth_enabled'] is True,health
-(fixture/'request.bin').write_bytes(bytes(5))
 PY
-curl --http2 -fsS --max-time 10 --noproxy '*' --resolve "talos-agent.internal:$port:127.0.0.1" --cacert "$fixture/tls/ca.crt" \
-  -D "$fixture/grpc-headers.txt" -o "$fixture/grpc-body.bin" \
-  -H 'content-type: application/grpc' --data-binary "@$fixture/request.bin" \
-  "https://talos-agent.internal:$port/talos.agent.v1.AgentNodeControl/Register"
-python3 - "$fixture" <<'PY'
-from pathlib import Path
-import sys
-headers=(Path(sys.argv[1])/'grpc-headers.txt').read_text().lower()
-assert headers.startswith('http/2 200'),headers
-assert 'content-type: application/grpc' in headers,headers
-assert 'grpc-status: 0' in headers,headers
-PY
-printf 'PASS: published Talos Server starts with production profile; verified HTTPS + gRPC proxy route. Evidence: %s\n' "$fixture"
+code="$(curl -sS --max-time 10 --noproxy '*' --resolve "talos-agent.internal:$port:127.0.0.1" --cacert "$fixture/tls/ca.crt" \
+  -o "$fixture/computers.json" -w '%{http_code}' \
+  "https://talos-agent.internal:$port/v1/computers")"
+[[ "$code" == "401" ]] || { echo "Expected 401 on unauthenticated /v1/computers, got $code" >&2; exit 1; }
+printf 'PASS: published Talos Server starts with production profile; verified HTTPS + API proxy route. Evidence: %s\n' "$fixture"

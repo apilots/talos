@@ -206,3 +206,15 @@ it("preserves live local registration fields outside the loaded directory page",
   expect(result.current.selected).toMatchObject({ ownerUserId: "alice", mode: "remote", status: "disabled" });
   expect(result.current.quickNodes[0]).toMatchObject({ displayName: "Registered local", status: "disabled" });
 });
+
+it("skips /v1/computers/local probe when connected to a relay control plane", async () => {
+  const capabilitiesRead = vi.fn().mockResolvedValue({ relay: true });
+  setTalosClientFactory(
+    () => ({ computers, capabilities: { read: capabilitiesRead } }) as unknown as TalosWebClient,
+  );
+  const { result } = show();
+  await waitFor(() => expect(result.current.nodes).toHaveLength(2));
+  await waitFor(() => expect(capabilitiesRead).toHaveBeenCalledOnce());
+  expect(computers.local).not.toHaveBeenCalled();
+  expect(result.current.localId).toBeUndefined();
+});

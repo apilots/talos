@@ -50,7 +50,7 @@ def collaboration_snapshot(database):
             turns = dict(db.execute("""
                 SELECT CASE WHEN e.event_kind = 'turnCompleted' THEN 'turnCompleted' ELSE 'turnFailed' END,
                        COUNT(*)
-                FROM execution_events e JOIN execution_sessions s USING(session_id, generation)
+                FROM execution_events e JOIN sessions s ON s.session_key = e.session_id AND s.generation = e.generation
                 JOIN child_sessions c USING(session_id)
                 WHERE s.retired = 0 AND json_extract(e.settlement_json, '$.type') = 'finished'
                 GROUP BY 1
@@ -94,14 +94,14 @@ def capture_events(database, destination, *, final=False):
         rows = db.execute("""
             SELECT c.agent_path, e.session_id, e.generation, e.turn_id, e.sequence,
                    e.body_offset, e.body_bytes, t.event_seq
-            FROM execution_events e JOIN execution_sessions s USING(session_id, generation)
+            FROM execution_events e JOIN sessions s ON s.session_key = e.session_id AND s.generation = e.generation
             JOIN timeline t ON t.worker_offset = e.event_offset
             LEFT JOIN child_sessions c USING(session_id)
             WHERE s.retired = 0 ORDER BY t.event_seq
         """)
         for path, session, generation, turn, sequence, offset, size, event_seq in rows:
             digest = hashlib.sha256(session.encode()).hexdigest()
-            log_path = database.parent / "worker/execution.sqlite.history" / f"{digest}-{generation}.jsonl"
+            log_path = database.parent / "history" / f"{digest}-{generation}.jsonl"
             with log_path.open("rb") as log:
                 log.seek(offset)
                 event = json.loads(log.read(size))
@@ -117,7 +117,7 @@ def capture_events(database, destination, *, final=False):
                                                  "modelRounds": data.get("modelRounds"), "usage": data.get("usage")}
         for path, turn, event_seq, body in db.execute("""
             SELECT c.agent_path, t.turn_id, t.event_seq, t.notice_json
-            FROM timeline t JOIN execution_sessions s USING(session_id, generation)
+            FROM timeline t JOIN sessions s ON s.session_key = t.session_id AND s.generation = t.generation
             LEFT JOIN child_sessions c USING(session_id)
             WHERE s.retired = 0 AND t.notice_json IS NOT NULL ORDER BY t.event_seq
         """):
@@ -134,14 +134,14 @@ def capture_events(database, destination, *, final=False):
                        CASE WHEN p.cancellation_requested THEN 'cancelling'
                             WHEN json_extract(e.settlement_json, '$.type') = 'waitingForInput'
                             THEN 'waiting_for_input' ELSE 'running' END, t.event_seq
-                FROM execution_sessions s JOIN execution_events e USING(session_id, generation)
+                FROM sessions s JOIN execution_events e ON e.session_id = s.session_key AND e.generation = s.generation
                 JOIN timeline t ON t.worker_offset = e.event_offset
-                LEFT JOIN child_sessions c USING(session_id)
-                LEFT JOIN turn_checkpoints p ON p.session_id=s.session_id AND p.generation=s.generation
+                LEFT JOIN child_sessions c ON c.session_id = s.session_key
+                LEFT JOIN turn_checkpoints p ON p.session_id=s.session_key AND p.generation=s.generation
                                            AND p.turn_id=s.active_turn_id
                 WHERE s.retired=0 AND e.turn_id=s.active_turn_id AND e.event_offset=(
                     SELECT MAX(last.event_offset) FROM execution_events last
-                    WHERE last.session_id=s.session_id AND last.generation=s.generation AND last.turn_id=s.active_turn_id)
+                    WHERE last.session_id=s.session_key AND last.generation=s.generation AND last.turn_id=s.active_turn_id)
                 ORDER BY t.event_seq
             """)
         ]
@@ -162,7 +162,7 @@ def capture_events(database, destination, *, final=False):
                                json_extract(c.value, '$.metrics.usage.output_tokens') AS outputs,
                                json_extract(c.value, '$.metrics.usage.cache_read_input_tokens') AS cached,
                                json_extract(c.value, '$.metrics.usage.cache_creation_input_tokens') AS written
-                        FROM execution_events e JOIN execution_sessions s USING(session_id, generation)
+                        FROM execution_events e JOIN sessions s ON s.session_key = e.session_id AND s.generation = e.generation
                         JOIN child_sessions child USING(session_id),
                              json_each(e.capture_json, '$.requests') AS r,
                              json_each(r.value, '$.request.callRecords') AS c

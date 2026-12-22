@@ -19,7 +19,7 @@
     ],
     "binaries": [
       "server",
-      "worker"
+      "connections"
     ]
   },
   "cases": {

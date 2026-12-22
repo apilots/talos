@@ -15,7 +15,6 @@ mod environment;
 mod history;
 
 pub struct Manager {
-    uploads: environment::Uploads,
     files: Option<Arc<files::FileService>>,
     session_owner: Option<talos_run_control::SessionOwner>,
     store: Option<Arc<talos_store::SqliteExecutionStore>>,
@@ -47,7 +46,6 @@ impl Manager {
     pub fn new(config: Arc<RwLock<Config>>, home: Option<PathBuf>) -> Self {
         Self {
             files: None,
-            uploads: Default::default(),
             session_owner: None,
             store: None,
             definitions: None,

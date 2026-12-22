@@ -10,6 +10,8 @@
 !talos/build/connections/
 !talos/conf/
 !talos/conf/**
+!talos/talos-app/
+!talos/talos-app/**
 !talos/talos-rs/
 !talos/talos-rs/**
 
@@ -18,4 +20,7 @@ talos/.github/
 talos/dist/
 talos/output/
 talos/test-results/
+talos/talos-app/node_modules/
+talos/talos-app/**/dist/
+talos/talos-app/**/node_modules/
 talos/talos-rs/target/

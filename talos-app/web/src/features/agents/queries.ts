@@ -13,6 +13,7 @@ import { getTalosClient } from "@/shared/api/client";
 export interface AgentsQueryPage {
   data: AppProtocol.AgentSummary[];
   nextCursor: string | null;
+  hasMore?: boolean;
   unavailableComputers?: UnavailableComputer[];
   aggregated?: boolean;
 }
@@ -44,6 +45,10 @@ export function useAgentProviders(nodeId: string | undefined, online: boolean) {
 
 export function useAgents(nodeId?: string, query = "", enabled = true, computers?: readonly AppProtocol.NodeInfo[]) {
   const scope = useProductScope();
+  const emptyComputers = !nodeId && computers !== undefined && computers.length === 0;
+  const singleEmbeddedId = !nodeId && computers?.length === 1 && computers[0].mode !== "remote"
+    ? computers[0].nodeId
+    : undefined;
   const aggregationComputers = !nodeId && computers && (computers.length > 1 || computers.some(computer => computer.mode === "remote"))
     ? [...computers]
         .map(({ nodeId: id, displayName, available }) => ({ nodeId: id, displayName, available }))
@@ -52,12 +57,15 @@ export function useAgents(nodeId?: string, query = "", enabled = true, computers
   return useInfiniteQuery<AgentsQueryPage>({
     queryKey: nodeId
       ? ["talos", scope, "agents", nodeId, query]
-      : ["talos", scope, "agents", nodeId, query, aggregationComputers],
+      : ["talos", scope, "agents", nodeId, query, emptyComputers ? [] : singleEmbeddedId ?? aggregationComputers],
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ pageParam }) => {
       const cursor = typeof pageParam === "string" ? pageParam : undefined;
       if (nodeId) {
         return (await getTalosClient({ nodeId })).agents.list({ nodeId, query: query || undefined, cursor, limit: 50 });
+      }
+      if (emptyComputers) {
+        return { data: [], hasMore: false, nextCursor: null, unavailableComputers: [] };
       }
       if (aggregationComputers) {
         const result = await aggregateAllComputersPage({
@@ -76,6 +84,14 @@ export function useAgents(nodeId?: string, query = "", enabled = true, computers
           unavailableComputers: result.unavailableComputers,
           aggregated: true,
         };
+      }
+      if (singleEmbeddedId) {
+        return (await getTalosClient({ nodeId: singleEmbeddedId })).agents.list({
+          nodeId: singleEmbeddedId,
+          query: query || undefined,
+          cursor,
+          limit: 50,
+        });
       }
       return (await getTalosClient({ service: "server" })).agents.list({ nodeId, query: query || undefined, cursor, limit: 50 });
     },

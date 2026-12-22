@@ -1,4 +1,4 @@
-"""Exercise curl | sh with a controlling terminal separate from stdin."""
+"""Exercise curl | sh interactive component selection via a controlling PTY."""
 
 import errno
 import os
@@ -7,21 +7,14 @@ import select
 import sys
 
 
-def check_prompt(installer, code, menu, locale):
+def check_menu(installer, keys, expected_product, locale):
     pid, fd = pty.fork()
     if not pid:
-        command = 'cat "$1" | sh' if menu else 'cat "$1" | sh -s -- --worker'
         os.environ.update(TERM="xterm-256color", LANG=locale, LC_ALL=locale)
-        os.execl("/bin/sh", "sh", "-c", command, "sh", installer)
+        os.execl("/bin/sh", "sh", "-c", 'cat "$1" | sh', "sh", installer)
 
     output = bytearray()
-    paste = b"\x1b[200~" + code + b"\x1b[201~"
-    edits = b"x\x7f\x1b[D\x1b[3~\x1bOC\x1b[1;5C"
-    replies = [(b"Code >", b"bad\r"), (b"Expected 43", edits + paste + b"\r")]
-    if menu == b"1":
-        replies = []
-    if menu:
-        replies.insert(0, (b"Quick select", menu))
+    replies = [(b"Quick select", keys)]
     try:
         while True:
             if not select.select([fd], [], [], 15)[0]:
@@ -40,25 +33,20 @@ def check_prompt(installer, code, menu, locale):
     finally:
         os.close(fd)
         _, status = os.waitpid(pid, 0)
-    assert code not in output, "Installer echoed the code"
     assert b"stty:" not in output, "Terminal error during menu redraw"
     assert status == 0 and not replies, output.decode()
-    if menu == b"1":
-        assert b"50%  Unpacking TUI" in output and b"100%  TUI ready" in output
-        assert b"Code >" not in output
-        return
-    assert b"33%  Unpacking" in output or b"33%  Checking installed" in output
-    assert b"50%  Registering" in output and b"100%  Worker service started" in output
-    assert b"*" * len(code) in output, "Missing masked input"
-    assert b"enrolled " in output
+    assert (
+        f"50%  Unpacking {expected_product}".encode() in output
+        or f"50%  Checking installed {expected_product}".encode() in output
+    ), output.decode()
+    assert f"100%  {expected_product} ready".encode() in output, output.decode()
 
 
 if __name__ == "__main__":
-    for choose, locale in (
-        (b"1", "C"),
-        (b"\x1b[B\r", "en_US.UTF-8"),
-        (b"\x1bOB\r", "zh_CN.UTF-8"),
-        (b"2", "C"),
-        (None, "en_US.UTF-8"),
+    for keys, expected_product, locale in (
+        (b"1", "TUI", "C"),
+        (b"\x1b[B\r", "Server", "en_US.UTF-8"),
+        (b"\x1bOB\x1bOB\r", "Connections", "zh_CN.UTF-8"),
+        (b"3", "Connections", "C"),
     ):
-        check_prompt(sys.argv[1], sys.argv[2].encode(), choose, locale)
+        check_menu(sys.argv[1], keys, expected_product, locale)

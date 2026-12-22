@@ -77,7 +77,9 @@ impl ExecutionRuntime {
         host: talos_types::BrowserHostKind,
     ) -> TalosResult<Self> {
         let startup = crate::runtime::ExecutionStartup::exclusive(&config)?;
-        Self::build_with_startup(config, resources, host, startup).await
+        let worker = Self::build_with_startup(config, resources, host, startup).await?;
+        worker.start_acp_provisioning();
+        Ok(worker)
     }
 
     pub async fn build_personal(

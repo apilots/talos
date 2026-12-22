@@ -1,19 +1,17 @@
 //! Protocol adaptation for Worker-owned management APIs.
 use super::*;
-mod managed_files;
 use agent_protocol::{
     AgentFuture, NodeEnvironment, PluginChange, PluginInstall, PluginPrepared, PluginUpdate,
 };
-pub(super) use managed_files::Uploads;
 use talos_types::*;
 
 macro_rules! store_method {
-    ($method:ident($params:ident) -> $result:ident) => {
+    ($method:ident($params:ident) -> $result:ty) => {
         fn $method(
             &self,
             context: EnvironmentContext,
             params: agent_protocol::$params,
-        ) -> AgentFuture<'_, TalosResult<agent_protocol::$result>> {
+        ) -> AgentFuture<'_, TalosResult<$result>> {
             Box::pin(async move {
                 self.execution_store()?
                     .$method(&actor(&context)?.user_id, params)
@@ -125,40 +123,31 @@ impl NodeEnvironment for Manager {
         Box::pin(async move {
             let actor = actor(&context)?;
             let files = self.files()?;
-            managed_files::read(files, &actor, params).await
-        })
-    }
-    fn begin_file_upload(
-        &self,
-        context: EnvironmentContext,
-        params: FileUploadRequest,
-    ) -> AgentFuture<'_, TalosResult<ManagedFileTicket>> {
-        Box::pin(async move {
-            let actor = actor(&context)?;
-            let files = self.files()?;
-            self.uploads.begin(files.clone(), actor, params).await
-        })
-    }
-    fn write_file_chunk(
-        &self,
-        context: EnvironmentContext,
-        params: ManagedFileChunk,
-    ) -> AgentFuture<'_, TalosResult<()>> {
-        Box::pin(async move {
-            let actor = actor(&context)?;
-
-            self.uploads.write(&actor, params).await
-        })
-    }
-    fn finish_file_upload(
-        &self,
-        context: EnvironmentContext,
-        params: ManagedFileFinish,
-    ) -> AgentFuture<'_, TalosResult<ManagedFileFinished>> {
-        Box::pin(async move {
-            let actor = actor(&context)?;
-
-            self.uploads.finish(&actor, params).await
+            let end = params.offset.checked_add(params.limit).ok_or_else(|| {
+                TalosError::new(
+                    ErrorCode::InvalidRequest,
+                    "Invalid or expired file transfer.",
+                )
+            })?;
+            let content = files
+                .read_preview_range(&actor, &params.file_id, params.offset..end)
+                .await?;
+            if params.attachment
+                && content.file.size_bytes
+                    > files
+                        .limits()
+                        .max_turn_file_bytes
+                        .min(files.limits().max_upload_bytes)
+            {
+                return Err(TalosError::new(
+                    ErrorCode::AttachmentLimitExceeded,
+                    "File exceeds the attachment byte limit.",
+                ));
+            }
+            Ok(ManagedFileBytes {
+                file: content.file,
+                data: content.bytes,
+            })
         })
     }
 
@@ -685,10 +674,10 @@ impl NodeEnvironment for Manager {
     ) -> AgentFuture<'_, TalosResult<agent_protocol::WorktreeUpdateStream>> {
         self.workspace.worktree(context, request)
     }
-    store_method!(session_timeline(SessionTimelineRequest) -> SessionTimeline);
-    store_method!(command_replay(CommandReplayRequest) -> CommandReplay);
-    store_method!(read_profile(ProfileRequest) -> ProfileResponse);
-    store_method!(retain_profile(ProfileRetentionRequest) -> ProfileRetentionResponse);
+    store_method!(session_timeline(SessionTimelineRequest) -> agent_protocol::SessionTimeline);
+    store_method!(command_replay(CommandReplayRequest) -> agent_protocol::CommandReplay);
+    store_method!(read_profile(ProfileRequest) -> talos_types::ProfileReadResponse);
+    store_method!(retain_profile(ProfileRetentionRequest) -> agent_protocol::ProfileRetentionResponse);
 
     fn project_status(
         &self,

@@ -84,7 +84,7 @@ def configuration(cluster):
         "SELECT event_offset FROM execution_events WHERE session_id=? AND turn_id=? AND event_kind='turnCompleted'",
         (session, ack['turnId']))
     wait_for(lambda: cluster.worker_query('alice-a',
-        'SELECT 1 FROM execution_sessions WHERE session_id=? AND delivered_offset>=? '
+        'SELECT 1 FROM sessions WHERE session_key=? AND delivered_offset>=? '
         'AND NOT EXISTS (SELECT 1 FROM execution_events WHERE session_id=? AND turn_id=? AND settlement_json IS NOT NULL AND settled=0)',
         (session, offset, session, ack['turnId'])), 'Active Turn settlement applied before configuration reload', seconds=30)
     data(http(f'{cluster.url}/v1/config/reload?{qa}', {}, token))

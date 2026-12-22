@@ -155,7 +155,7 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
         .unwrap();
     let relay = connections.relay().clone();
     let product = Arc::new(crate::server_product_routing::ServerProductRouter::new(
-        server.service.nodes.clone(),
+        server.host.clone(),
     ));
     let shutdown = CancellationToken::new();
     let server_router = connections.router(shutdown.clone());
@@ -798,17 +798,11 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
     })
     .await
     .unwrap();
-    let cloud_node_id = server
-        .service
-        .nodes
-        .seed_remote_node_for_test(&actor, "Cloud product", Some(NodeType::Managed), true)
-        .await
-        .unwrap();
     assert!(matches!(
         product
             .route(
                 actor.clone(),
-                cloud_node_id,
+                "embedded".into(),
                 Request::builder()
                     .uri("/v1/files")
                     .body(Body::empty())

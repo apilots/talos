@@ -39,7 +39,8 @@
         "chrome"
       ],
       "binaries": [
-        "server"
+        "server",
+        "connections"
       ]
     },
     "03_tui_entry.sh": {

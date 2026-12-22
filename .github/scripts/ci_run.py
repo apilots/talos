@@ -238,7 +238,7 @@ def execute(task: dict, directory: Path) -> None:
                 products.update({'talos-server', 'talos'})
             for name in sorted(products):
                 shutil.copy2(ROOT / 'output/ci-binaries' / name, destination / name)
-            if 'server' in task['images']:
+            if 'server' in task['images'] or 'connections' in task['images']:
                 run('pnpm', '--dir', 'talos-app', '--filter', 'talos-web', 'build')
                 shutil.copytree(ROOT / 'talos-app/web/dist', ROOT / '.release-product/webui', dirs_exist_ok=True)
             for image in task['images']:

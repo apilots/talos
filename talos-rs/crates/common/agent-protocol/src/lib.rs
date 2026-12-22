@@ -69,11 +69,7 @@ pub use environment_oauth::{
     McpOAuthCallbackTarget,
 };
 
-mod coordinator_commands;
 mod execution_state;
-pub use coordinator_commands::{
-    ActiveSessionCommand, ActiveSessionCommands, ActiveSessionReply, ActiveSessionTarget,
-};
 pub use execution_state::{SessionExecutionState, SessionHistoryCursor};
 
 mod execution_events;

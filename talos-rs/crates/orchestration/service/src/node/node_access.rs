@@ -28,6 +28,7 @@ enum ProductNodes {
     Local {
         store: Arc<dyn NodeStore>,
         agent_catalog: Option<Arc<dyn AgentStore>>,
+        management: Arc<RwLock<Option<Arc<dyn ComputerManagement>>>>,
         #[cfg(any(test, feature = "test-support"))]
         test_available_nodes: Arc<RwLock<std::collections::HashSet<String>>>,
         #[cfg(any(test, feature = "test-support"))]
@@ -53,6 +54,7 @@ impl NodeAccess {
             kind: ProductNodes::Local {
                 store,
                 agent_catalog: None,
+                management: Default::default(),
                 #[cfg(any(test, feature = "test-support"))]
                 test_available_nodes: Default::default(),
                 #[cfg(any(test, feature = "test-support"))]
@@ -143,22 +145,22 @@ impl NodeAccess {
 
     pub fn set_remote_management(&self, remote: Arc<dyn ComputerManagement>) {
         match &self.kind {
-            ProductNodes::Computer { management, .. } => {
+            ProductNodes::Computer { management, .. } | ProductNodes::Local { management, .. } => {
                 *management.write().expect("Computer management lock") = Some(remote);
             }
-            ProductNodes::Local { .. } => {}
+        }
+    }
+
+    fn optional_management(&self) -> Option<Arc<dyn ComputerManagement>> {
+        match &self.kind {
+            ProductNodes::Computer { management, .. } | ProductNodes::Local { management, .. } => {
+                management.read().expect("Computer management lock").clone()
+            }
         }
     }
 
     fn management(&self) -> TalosResult<Arc<dyn ComputerManagement>> {
-        match &self.kind {
-            ProductNodes::Computer { management, .. } => management
-                .read()
-                .expect("Computer management lock")
-                .clone()
-                .ok_or_else(unavailable),
-            ProductNodes::Local { .. } => Err(unavailable()),
-        }
+        self.optional_management().ok_or_else(unavailable)
     }
 
     pub async fn list_computers_excluding(
@@ -171,6 +173,40 @@ impl NodeAccess {
             ProductNodes::Local { store, .. } => {
                 if !actor.auth_disabled {
                     ensure_management_actor(actor)?;
+                    if let Some(mgmt) = self.optional_management() {
+                        let mut page = mgmt.list(actor, request.clone()).await?;
+                        if let Some(local_id) = excluded.as_deref() {
+                            let in_directory = local_id != "embedded"
+                                && mgmt
+                                    .read(
+                                        actor,
+                                        GetNodeRequest {
+                                            node_id: local_id.to_owned(),
+                                        },
+                                    )
+                                    .await
+                                    .is_ok();
+                            if !in_directory {
+                                let local_record = if local_id != "embedded" {
+                                    match store.get(local_id).await? {
+                                        Some(record) => Some(record),
+                                        None => store.get("embedded").await?,
+                                    }
+                                } else {
+                                    store.get("embedded").await?
+                                };
+                                if let Some(record) = local_record {
+                                    append_local_computer_page(
+                                        &mut page,
+                                        record.into_info(),
+                                        local_id,
+                                        &request,
+                                    );
+                                }
+                            }
+                        }
+                        return Ok(page);
+                    }
                 }
                 let scope = if actor.auth_disabled {
                     NodeListScope::Embedded
@@ -246,6 +282,11 @@ impl NodeAccess {
             ProductNodes::Local { store, .. } => {
                 if !actor.auth_disabled {
                     ensure_management_actor(actor)?;
+                    if request.node_id != "embedded" {
+                        if let Some(mgmt) = self.optional_management() {
+                            return mgmt.read(actor, request).await;
+                        }
+                    }
                 }
                 let record = store.get(&request.node_id).await?.ok_or_else(not_found)?;
                 if record.mode != NodeMode::Embedded
@@ -297,10 +338,7 @@ impl NodeAccess {
         actor: &Actor,
         request: CreateNodeRequest,
     ) -> TalosResult<CreatedNode> {
-        match &self.kind {
-            ProductNodes::Local { .. } => Err(unavailable()),
-            ProductNodes::Computer { .. } => self.management()?.create(actor, request).await,
-        }
+        self.management()?.create(actor, request).await
     }
 
     pub async fn update_node(
@@ -308,10 +346,7 @@ impl NodeAccess {
         actor: &Actor,
         request: UpdateNodeRequest,
     ) -> TalosResult<NodeInfo> {
-        match &self.kind {
-            ProductNodes::Local { .. } => Err(unavailable()),
-            ProductNodes::Computer { .. } => self.management()?.update(actor, request).await,
-        }
+        self.management()?.update(actor, request).await
     }
 
     pub async fn rename_computer(
@@ -319,6 +354,9 @@ impl NodeAccess {
         actor: &Actor,
         request: RenameComputerRequest,
     ) -> TalosResult<NodeInfo> {
+        if let Some(mgmt) = self.optional_management() {
+            return mgmt.rename(actor, request).await;
+        }
         match &self.kind {
             ProductNodes::Local { store, .. } => {
                 validate_display_name(&request.display_name)?;
@@ -332,7 +370,7 @@ impl NodeAccess {
                     .await?;
                 Ok(record.into_info())
             }
-            ProductNodes::Computer { .. } => self.management()?.rename(actor, request).await,
+            ProductNodes::Computer { .. } => Err(unavailable()),
         }
     }
 
@@ -341,6 +379,9 @@ impl NodeAccess {
         actor: &Actor,
         request: SetComputerStatusRequest,
     ) -> TalosResult<NodeInfo> {
+        if let Some(mgmt) = self.optional_management() {
+            return mgmt.set_status(actor, request).await;
+        }
         match &self.kind {
             ProductNodes::Local { store, .. } => {
                 owned_node(store.as_ref(), actor, &request.node_id).await?;
@@ -353,7 +394,7 @@ impl NodeAccess {
                     .await?;
                 Ok(record.into_info())
             }
-            ProductNodes::Computer { .. } => self.management()?.set_status(actor, request).await,
+            ProductNodes::Computer { .. } => Err(unavailable()),
         }
     }
 
@@ -362,12 +403,7 @@ impl NodeAccess {
         actor: &Actor,
         request: RotateCredentialRequest,
     ) -> TalosResult<NodeCredential> {
-        match &self.kind {
-            ProductNodes::Local { .. } => Err(unavailable()),
-            ProductNodes::Computer { .. } => {
-                self.management()?.rotate_credential(actor, request).await
-            }
-        }
+        self.management()?.rotate_credential(actor, request).await
     }
 
     pub async fn delete_computer(
@@ -375,10 +411,7 @@ impl NodeAccess {
         actor: &Actor,
         request: DeleteComputerRequest,
     ) -> TalosResult<DeleteComputerResponse> {
-        match &self.kind {
-            ProductNodes::Local { .. } => Err(unavailable()),
-            ProductNodes::Computer { .. } => self.management()?.delete(actor, request).await,
-        }
+        self.management()?.delete(actor, request).await
     }
 
     pub async fn node_type(&self, actor: &Actor, node_id: &str) -> TalosResult<Option<NodeType>> {
@@ -559,6 +592,38 @@ impl NodeAccess {
     }
 }
 
+fn append_local_computer_page(
+    page: &mut ComputerListResponse,
+    info: NodeInfo,
+    local_id: &str,
+    request: &ComputerListRequest,
+) {
+    let query = request.query.as_deref().unwrap_or("").trim().to_lowercase();
+    if !query.is_empty() && !info.display_name.to_lowercase().contains(&query) {
+        return;
+    }
+    page.total += 1;
+    let sort_id = if info.node_id == "embedded" {
+        local_id
+    } else {
+        info.node_id.as_str()
+    };
+    if request
+        .cursor
+        .as_deref()
+        .is_some_and(|cursor| sort_id <= cursor)
+    {
+        return;
+    }
+    let limit = request.limit.unwrap_or(50).clamp(1, 200) as usize;
+    page.data.push(info);
+    page.data.sort_by(|a, b| a.node_id.cmp(&b.node_id));
+    if page.data.len() > limit {
+        page.data.truncate(limit);
+        page.next_cursor = page.data.last().map(|node| node.node_id.clone());
+    }
+}
+
 async fn owned_node(
     store: &dyn NodeStore,
     actor: &Actor,
@@ -566,6 +631,16 @@ async fn owned_node(
 ) -> TalosResult<NodeRecord> {
     ensure_management_actor(actor)?;
     let record = store.get(node_id).await?.ok_or_else(not_found)?;
+    if record.mode == NodeMode::Embedded {
+        if record
+            .owner_user_id
+            .as_deref()
+            .is_some_and(|owner| owner != actor.user_id.as_str())
+        {
+            return Err(not_found());
+        }
+        return Ok(record);
+    }
     if record.mode != NodeMode::Remote
         || record.owner_user_id.as_deref() != Some(actor.user_id.as_str())
     {
@@ -693,5 +768,26 @@ mod tests {
             .await
             .unwrap_err()
             .is_code(ErrorCode::ResourceNotFound));
+    }
+
+    #[tokio::test]
+    async fn owned_node_accepts_embedded_local_computer_for_authenticated_actor() {
+        let storage = talos_store::in_memory_storage().await.unwrap();
+        let store = Arc::new(SqliteNodeStore::new(&storage));
+        store.upsert_embedded(NodeStatus::Enabled, 1).await.unwrap();
+        let nodes = NodeAccess::local(store, Default::default());
+        let alice = Actor::new("alice");
+
+        let info = nodes
+            .get_node(
+                &alice,
+                GetNodeRequest {
+                    node_id: "embedded".into(),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(info.node_id, "embedded");
+        assert_eq!(info.mode, NodeMode::Embedded);
     }
 }

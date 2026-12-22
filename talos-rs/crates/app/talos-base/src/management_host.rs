@@ -130,48 +130,67 @@ impl ApplicationHost {
         if self.worker.is_none() {
             return Ok(false);
         }
-        if YamlConfigStore::new(self.config.source_path())
-            .removed_registration_owner()?
-            .is_some()
-        {
+        let store = YamlConfigStore::new(self.config.source_path());
+        if store.removed_registration_owner()?.is_some() {
             return Ok(false);
         }
         if self.node_type == talos_types::NodeType::Personal {
             return Ok(true);
         }
-        let store = YamlConfigStore::new(self.config.source_path());
+        if let Some(owner) = self
+            .local_owner
+            .read()
+            .expect("local computer owner lock")
+            .as_deref()
+        {
+            return Ok(owner == actor.user_id);
+        }
         let Some(runner) = store.load_agent_node()?.runner else {
             return Ok(true);
         };
-        let node = match self
-            .service
-            .nodes
-            .get_node(
-                &Actor::regular(&actor.user_id)
-                    .with_role(actor.role)
-                    .with_user_type(actor.user_type),
-                talos_types::GetNodeRequest {
-                    node_id: runner.node_id.clone(),
-                },
-            )
-            .await
+        if let Some(lease_owner) =
+            self.worker_registration
+                .lock()
+                .await
+                .as_ref()
+                .and_then(|session| {
+                    session
+                        .lease_updates()
+                        .borrow()
+                        .as_ref()
+                        .filter(|lease| lease.auth.node_id == runner.node_id)
+                        .map(|lease| lease.owner_user_id.clone())
+                })
         {
-            Ok(node) => node,
+            return Ok(lease_owner == actor.user_id);
+        }
+        use talos_store::node::NodeStore;
+        if let Some(record) = self.stores.nodes.get(&runner.node_id).await? {
+            return Ok(record.owner_user_id.as_deref() == Some(actor.user_id.as_str()));
+        }
+        let Some(token) = actor.access_token.as_deref() else {
+            return Ok(false);
+        };
+        match super::application_computer_identity::runner_connections_client(
+            &self.config,
+            &runner,
+        )?
+        .get_computer(token, &runner.node_id)
+        .await
+        {
+            Ok(node) => Ok(node.owner_user_id.as_deref() == Some(actor.user_id.as_str())),
             // Directory reads hide another user's Computer when not owned.
             // That expected denial must not mark this host's registration failed.
-            Err(error) if error.is_code(ErrorCode::ResourceNotFound) => {
-                return Ok(false);
-            }
+            Err(error) if error.is_code(ErrorCode::ResourceNotFound) => Ok(false),
             Err(error) if error.is_code(ErrorCode::ResourceExpired) => {
                 self.observe_registration_removal(actor, &runner.node_id)
                     .await?;
                 *self.local_owner.write().expect("local computer owner lock") =
                     Some(actor.user_id.clone());
-                return Ok(false);
+                Ok(false)
             }
-            Err(error) => return Err(error),
-        };
-        Ok(node.owner_user_id.as_deref() == Some(actor.user_id.as_str()))
+            Err(error) => Err(error),
+        }
     }
 
     pub(crate) async fn retire_removed_local_registration(

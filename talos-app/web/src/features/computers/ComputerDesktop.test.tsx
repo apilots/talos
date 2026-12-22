@@ -108,7 +108,7 @@ it("keeps the same read-only stream through a locale change and closes it on an 
   rerender(<QueryClientProvider client={query}><WorkspaceHarness/></QueryClientProvider>);
   await waitFor(()=>expect(useAppStore.getState().workspaceWindows).toHaveLength(0));
   expect(fixture.rfbs[0].disconnect).toHaveBeenCalledTimes(1);
-  expect(screen.queryByRole("dialog",{name:"Worker 电脑"})).not.toBeInTheDocument();query.clear();
+  expect(screen.queryByRole("dialog",{name:"电脑"})).not.toBeInTheDocument();query.clear();
 });
 it("requests a fresh immutable stream for takeover instead of upgrading the old RFB connection",async()=>{
   const value=snapshot();const {query}=show(value);
@@ -170,7 +170,7 @@ it("keeps the same stream through expand/collapse and restores keyboard focus on
  expect(screen.getByRole("button",{name:"Restore workspace"})).toBeInTheDocument();
  fireEvent.click(screen.getByRole("button",{name:"Restore workspace"}));
  expect(fixture.rfbs).toHaveLength(1);expect(fixture.open).toHaveBeenCalledTimes(1);
- const remote=screen.getByRole("group",{name:"Remote Worker desktop"});expect(remote).toHaveAttribute("tabindex","0");
+ const remote=screen.getByRole("group",{name:"Remote desktop"});expect(remote).toHaveAttribute("tabindex","0");
  remote.focus();fireEvent.keyDown(remote,{key:"Escape",ctrlKey:true,altKey:true});
  expect(screen.getByRole("button",{name:"Hide workspace (1 open windows)"})).toHaveFocus();fireEvent.click(screen.getByRole("button",{name:"Hide workspace (1 open windows)"}));
  expect(screen.getByRole("button",{name:"Show workspace (1 open windows)"})).toHaveFocus();query.clear();

@@ -8,7 +8,7 @@ license.workspace = true
 # Native cross-project scenario; requires the separately built Sync binary.
 [features]
 default = ["relay-client"]
-server = ["dep:talos-channel", "dep:axum-ws", "dep:axum-server"]
+server = ["dep:talos-channel"]
 relay-client = ["dep:tower", "dep:tungstenite"]
 acp = ["acp-codex", "acp-antigravity", "acp-pi", "acp-claude"]
 acp-codex = ["talos-service/acp-codex"]
@@ -20,8 +20,6 @@ acp-claude = ["talos-service/acp-claude"]
 tower = { version = "0.4", features = ["util"], optional = true }
 tungstenite = { version = "0.27", optional = true }
 axum = "0.7"
-axum-ws = { package = "axum", version = "0.8", features = ["ws"], optional = true }
-axum-server = { version = "0.8", features = ["tls-rustls"], optional = true }
 chrono = { workspace = true }
 base64.workspace = true
 talos-browser.workspace = true
@@ -29,7 +27,7 @@ sha2 = { workspace = true }
 uuid = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-reqwest = { workspace = true }
+reqwest = { workspace = true, features = ["stream"] }
 reqwest-websocket = "0.5.1"
 url = "2.5"
 talos-app-protocol = { workspace = true, features = ["relay"] }

@@ -288,7 +288,6 @@ impl ComputerEnrollment<'_> {
         }
         let endpoint = config.cloud.agent_base_url.clone();
         let existing = self.store.load_agent_node()?.runner;
-        let central = self.host.node_type == talos_types::NodeType::Managed;
         let directory_started = std::time::Instant::now();
         let client = enrollment_connections(&config, existing.as_ref())?;
         let expires_at = CloudSessionCache::now_ms() / 1000 + CREDENTIAL_LIFETIME_SECONDS;
@@ -402,19 +401,17 @@ impl ComputerEnrollment<'_> {
             }
             self.store.save_node_identity(&runner, &credential.token)?;
         }
-        if !central {
-            self.host
-                .cache_confirmed_computer(
-                    &talos_service::Actor::regular(&actor.user_id)
-                        .with_role(actor.role)
-                        .with_user_type(actor.user_type)
-                        .with_access_token(token),
-                    &node.node_id,
-                    &node,
-                    directory_started,
-                )
-                .await?;
-        }
+        self.host
+            .cache_confirmed_computer(
+                &talos_service::Actor::regular(&actor.user_id)
+                    .with_role(actor.role)
+                    .with_user_type(actor.user_type)
+                    .with_access_token(token),
+                &node.node_id,
+                &node,
+                directory_started,
+            )
+            .await?;
         config.agent_node.runner = Some(runner);
         Ok((config, issued_new_credential))
     }

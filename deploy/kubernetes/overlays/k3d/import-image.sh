@@ -5,8 +5,8 @@ cluster=${1:?Usage: import-image.sh K3D_CLUSTER LOCAL_IMAGE COMPONENT}
 image=${2:?Usage: import-image.sh K3D_CLUSTER LOCAL_IMAGE COMPONENT}
 component=${3:?Usage: import-image.sh K3D_CLUSTER LOCAL_IMAGE COMPONENT}
 case "$component" in
-  server|worker) ;;
-  *) echo "Expected component server or worker" >&2; exit 1 ;;
+  server|connections) ;;
+  *) echo "Expected component server or connections" >&2; exit 1 ;;
 esac
 node="k3d-$cluster-server-0"
 ctr=(docker exec "$node" ctr --address /run/k3s/containerd/containerd.sock --namespace k8s.io)

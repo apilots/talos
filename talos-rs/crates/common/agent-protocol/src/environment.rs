@@ -54,7 +54,7 @@ macro_rules! for_each_submit_rpc {
             (session_activity, (talos_types::SessionActivityRequest), talos_types::SessionActivityResponse, (|_: &talos_types::SessionActivityRequest| false))
             (session_timeline, ($crate::SessionTimelineRequest), $crate::SessionTimeline, (|_: &$crate::SessionTimelineRequest| false))
             (command_replay, ($crate::CommandReplayRequest), $crate::CommandReplay, (|_: &$crate::CommandReplayRequest| false))
-            (read_profile, ($crate::ProfileRequest), $crate::ProfileResponse, (|_: &$crate::ProfileRequest| false))
+            (read_profile, ($crate::ProfileRequest), talos_types::ProfileReadResponse, (|_: &$crate::ProfileRequest| false))
             (retain_profile, ($crate::ProfileRetentionRequest), $crate::ProfileRetentionResponse, (|_: &$crate::ProfileRetentionRequest| false))
             // Config
             (get_config, (talos_types::ConfigGetRequest), talos_types::ConfigResponse, (|_: &talos_types::ConfigGetRequest| false))
@@ -75,9 +75,6 @@ macro_rules! for_each_submit_rpc {
             (update_file, (talos_types::FileUpdateRequest), talos_types::FileInfo, (|_: &talos_types::FileUpdateRequest| false))
             (delete_file, (talos_types::FileDeleteRequest), talos_types::FileDeleteResponse, (|_: &talos_types::FileDeleteRequest| false))
             (read_file_range, ($crate::managed_files::ManagedFileRange), $crate::managed_files::ManagedFileBytes, (|_: &$crate::managed_files::ManagedFileRange| false))
-            (begin_file_upload, (talos_types::FileUploadRequest), $crate::managed_files::ManagedFileTicket, (|_: &talos_types::FileUploadRequest| false))
-            (write_file_chunk, ($crate::managed_files::ManagedFileChunk), (), (|_: &$crate::managed_files::ManagedFileChunk| false))
-            (finish_file_upload, ($crate::managed_files::ManagedFileFinish), $crate::managed_files::ManagedFileFinished, (|_: &$crate::managed_files::ManagedFileFinish| false))
         }
     };
 }
@@ -188,14 +185,20 @@ pub trait NodeEnvironment: Send + Sync {
     // including writes whose replies were lost.
     for_each_submit_rpc!(submit_signatures);
 
-    /// Direct Managers consume the caller's stream. Network adapters use bounded chunks.
+    /// Direct Managers consume the caller's stream.
     fn upload_file_stream(
         &self,
         context: EnvironmentContext,
         request: talos_types::FileUploadRequest,
         body: crate::managed_files::FileByteStream,
     ) -> AgentFuture<'_, AgentResult<talos_types::FileUploadResponse>> {
-        Box::pin(crate::managed_files::upload(self, context, request, body))
+        let _ = (context, request, body);
+        Box::pin(async {
+            Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::ServiceUnavailable,
+                "Worker file upload is unavailable.",
+            ))
+        })
     }
 
     fn read_file_content(
@@ -204,8 +207,12 @@ pub trait NodeEnvironment: Send + Sync {
         request: talos_types::FileReadRequest,
         max_bytes: u64,
     ) -> AgentFuture<'_, AgentResult<crate::managed_files::FileContent>> {
-        Box::pin(async move {
-            crate::managed_files::read_content(self, context, &request.file_id, max_bytes).await
+        let _ = (context, request, max_bytes);
+        Box::pin(async {
+            Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::ServiceUnavailable,
+                "Worker file reads are unavailable.",
+            ))
         })
     }
 

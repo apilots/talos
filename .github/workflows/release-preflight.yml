@@ -77,6 +77,16 @@ jobs:
         with:
           workspaces: talos-rs
           key: ${{ matrix.container_image }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.RELEASE_PNPM_VERSION }}
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.RELEASE_NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: talos-app/pnpm-lock.yaml
+      - name: Install frontend dependencies
+        run: pnpm --dir talos-app install --frozen-lockfile
       - name: Fetch the committed dependency graph
         run: cargo fetch --locked --manifest-path talos-rs/Cargo.toml
       - name: Build the preflight TUI and Connections products once

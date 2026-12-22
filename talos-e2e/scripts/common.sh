@@ -449,10 +449,10 @@ prepare_binary() {
   export "${variable}=${resolved}"
 }
 build_server_binary() { prepare_binary TALOS_E2E_SERVER_BIN talos-server talos-server; }
-build_worker_binary() { prepare_binary TALOS_E2E_WORKER_BIN talos-connections talos-connections-bin; }
+build_connections_binary() { prepare_binary TALOS_E2E_CONNECTIONS_BIN talos-connections talos-connections-bin; }
 build_cli_binary() { prepare_binary TALOS_E2E_CLI_BIN talos talos-tui; }
 build_sandbox_binary() {
-  local runtime="${TALOS_E2E_SERVER_BIN:-${TALOS_E2E_CLI_BIN:-${TALOS_E2E_APP_SERVER_BIN:-${TALOS_E2E_WORKER_BIN:-}}}}" candidate
+  local runtime="${TALOS_E2E_SERVER_BIN:-${TALOS_E2E_CLI_BIN:-${TALOS_E2E_APP_SERVER_BIN:-${TALOS_E2E_CONNECTIONS_BIN:-}}}}" candidate
   if [[ -n "${TALOS_E2E_SANDBOX_BIN:-}" ]]; then
     prepare_binary TALOS_E2E_SANDBOX_BIN talos-linux-sandbox-launcher talos-linux-sandbox
     export TALOS_LINUX_SANDBOX_HELPER="${TALOS_E2E_SANDBOX_BIN}"

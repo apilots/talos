@@ -23,8 +23,12 @@ export function sessionFileListKey(connectionKey: string, sessionId: string) {
   return [...fileListQueryKey(connectionKey), "library", sessionId] as const;
 }
 
+export function fileMetadataPrefixKey(connectionKey: string, fileId: string | null) {
+  return ["talos", connectionKey, "file", fileId] as const;
+}
+
 export function fileMetadataKey(connectionKey: string, fileId: string | null, owner: { sessionId?: string; nodeId?: string }) {
-  return ["talos", connectionKey, "file", fileId, owner] as const;
+  return [...fileMetadataPrefixKey(connectionKey, fileId), owner] as const;
 }
 
 export function isMarkdownFile(file: Pick<FileInfo, "originalFilename" | "mimeType">) {

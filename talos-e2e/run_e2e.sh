@@ -38,7 +38,7 @@ build_required_binaries() {
     case "${binary}" in
       server) build_server_binary ;;
       cli) build_cli_binary ;;
-      worker) build_worker_binary ;;
+      connections) build_connections_binary ;;
       app_server) prepare_binary TALOS_E2E_APP_SERVER_BIN app-server app-server ;;
       test_client) prepare_binary TALOS_E2E_APP_SERVER_TEST_CLIENT_BIN talos-app-server-test-client talos-app-server-test-client ;;
       sandbox) if [[ "$(uname -s)" == "Linux" ]]; then build_sandbox_binary; fi ;;

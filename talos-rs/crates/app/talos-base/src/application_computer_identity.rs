@@ -71,6 +71,32 @@ impl ApplicationHost {
             .await?
             .is_some_and(|node| node.owner_user_id.as_deref() == Some(actor.user_id.as_str())))
     }
+    async fn is_standalone_unenrolled(&self) -> TalosResult<bool> {
+        if !self.service.nodes.is_local() {
+            return Ok(false);
+        }
+        if self
+            .local_owner
+            .read()
+            .expect("local computer owner lock")
+            .is_some()
+        {
+            return Ok(false);
+        }
+        if self
+            .worker_registration
+            .lock()
+            .await
+            .as_ref()
+            .is_some_and(|session| session.lease_updates().borrow().is_some())
+        {
+            return Ok(false);
+        }
+        let store = talos_config::YamlConfigStore::new(self.config.source_path());
+        Ok(store.removed_registration_owner()?.is_none()
+            && store.load_agent_node()?.runner.is_none())
+    }
+
     async fn can_use_local_worker(&self, actor: &Actor) -> TalosResult<bool> {
         if self.registration_policy == crate::ComputerRegistration::LocalOnly {
             // Authorize the signed-in terminal independently of Desktop's saved UUID.
@@ -84,7 +110,13 @@ impl ApplicationHost {
                         })
                 }));
         }
-        self.owns_local_computer(actor).await
+        if self.owns_local_computer(actor).await? {
+            return Ok(true);
+        }
+        Ok(self.worker.is_some()
+            && !actor.auth_disabled
+            && !actor.user_id.trim().is_empty()
+            && self.is_standalone_unenrolled().await?)
     }
     pub(crate) async fn local_computer(&self, actor: &Actor) -> TalosResult<Option<String>> {
         let local = self.local_computer_id().await?;
@@ -128,6 +160,9 @@ impl ApplicationHost {
                     .await;
             }
             if computer_id == "embedded" {
+                if self.can_use_local_worker(actor).await? {
+                    return Ok("embedded".into());
+                }
                 return Err(local_computer_denied(computer_id));
             }
         }
@@ -194,8 +229,18 @@ impl ApplicationHost {
             {
                 Ok(registered) => info = registered,
                 Err(error) if error.is_code(ErrorCode::ResourceNotFound) => {
-                    info.node_id = local.clone();
-                    info.owner_user_id = Some(actor.user_id.clone());
+                    use talos_store::node::NodeStore;
+                    if let Some(cached) = self.stores.nodes.get(&local).await? {
+                        if cached.owner_user_id.as_deref() == Some(actor.user_id.as_str()) {
+                            info = cached.into_info();
+                        } else {
+                            info.node_id = local.clone();
+                            info.owner_user_id = Some(actor.user_id.clone());
+                        }
+                    } else {
+                        info.node_id = local.clone();
+                        info.owner_user_id = Some(actor.user_id.clone());
+                    }
                 }
                 Err(error) => return Err(error),
             }
@@ -208,9 +253,7 @@ impl ApplicationHost {
         if info.node_id == "embedded" || actor.auth_disabled {
             return Ok(info);
         }
-        if self.node_type == talos_types::NodeType::Personal {
-            self.computer_directory.apply(&actor.user_id, &mut info)?;
-        }
+        self.computer_directory.apply(&actor.user_id, &mut info)?;
         if own && info.node_id == local {
             if let Some(worker) = &self.worker {
                 info.available = true;

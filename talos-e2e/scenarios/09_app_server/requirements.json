@@ -87,7 +87,7 @@
       ],
       "binaries": [
         "server",
-        "worker"
+        "connections"
       ]
     },
     "running_turn.sh": {

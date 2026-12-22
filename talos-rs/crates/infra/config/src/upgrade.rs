@@ -168,21 +168,8 @@ pub(crate) fn upgrade_default_config_from_template(
     // Align keys before validating values: unknown legacy keys must not poison
     // validation, and new defaults must not be skipped by a valid-group shortcut.
     let mut normalize_report = NormalizeReport::default();
-    let mut candidate =
+    let candidate =
         align_template_shape(&template, &original, &mut Vec::new(), &mut normalize_report)?;
-    // Optional control-plane groups have a null template, so shape alignment
-    // cannot remove this retired Server-dialback setting.
-    if candidate
-        .get_mut("agent_node")
-        .and_then(|node| node.get_mut("control_plane"))
-        .and_then(YamlValue::as_mapping_mut)
-        .and_then(|control| control.remove(YamlValue::String("trusted_node_ca_file".into())))
-        .is_some()
-    {
-        normalize_report
-            .removed_paths
-            .push("agent_node.control_plane.trusted_node_ca_file".into());
-    }
     let validation_template = build_validation_template(&template, &candidate, &runtime_env);
     let normalized = normalize_value(
         &template,
@@ -266,19 +253,14 @@ fn build_validation_template(
     runtime_env: &RuntimeEnv,
 ) -> YamlValue {
     let mut validation_template = template.clone();
-    // A central ingress depends on gateway authentication. Validate these
-    // together so a valid identity is not rejected against empty defaults.
+    // Keep valid agent_node identity during upgrade validation.
     if let Some(nodes) = get_path(original, &["agent_node"]) {
         let mut candidate = template.clone();
         let nodes_path = vec!["agent_node".to_string()];
-        let auth_path = vec!["gateway".to_string(), "auth".to_string()];
-        if set_path(&mut candidate, &nodes_path, nodes.clone()).is_ok() {
-            if let Some(auth) = get_path(original, &["gateway", "auth"]) {
-                let _ = set_path(&mut candidate, &auth_path, auth.clone());
-            }
-            if validate_config_value(&candidate, runtime_env).is_ok() {
-                validation_template = candidate;
-            }
+        if set_path(&mut candidate, &nodes_path, nodes.clone()).is_ok()
+            && validate_config_value(&candidate, runtime_env).is_ok()
+        {
+            validation_template = candidate;
         }
     }
     // Model references and their provider catalog must be validated together.

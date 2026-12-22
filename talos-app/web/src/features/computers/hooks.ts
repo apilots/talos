@@ -21,16 +21,48 @@ export function useEnvironmentKey() {
 export function useSelectedComputerId() {
   return useAppStore((state) => state.selectedComputers[connectionScope(state.connection)]);
 }
+function useServerCapabilities(enabled: boolean) {
+  const scope = useProductScope();
+  return useQuery({
+    queryKey: ["talos", scope, "server-capabilities"],
+    queryFn: async (): Promise<AppProtocol.ServerCapabilities> => {
+      const server = await getTalosClient({ service: "server" });
+      if (typeof server.capabilities?.read !== "function") {
+        return { relay: false };
+      }
+      try {
+        return await server.capabilities.read();
+      } catch {
+        return { relay: false };
+      }
+    },
+    enabled,
+    staleTime: Infinity,
+    retry: false,
+  });
+}
+
 /** Read the authorized Web host identity independently of Desktop. */
 function useWebHostComputerId() {
   const scope = useProductScope();
   const auth = useAppStore((state) => state.connection.authStatus);
+  const webReady = !getDesktopBridge() && (auth === "authenticated" || auth === "open");
+  const capabilities = useServerCapabilities(webReady);
   const directory = useComputerList();
   const membership = directory.data?.pages.flatMap((page) => page.data.map((node) => node.nodeId)).sort().join(",");
   return useQuery({
     queryKey: ["talos", scope, "web-host-computer", membership],
-    queryFn: async () => (await (await getTalosClient({ service: "server" })).computers.local()).nodeId,
-    enabled: !getDesktopBridge() && membership !== undefined && (auth === "authenticated" || auth === "open"),
+    queryFn: async () => {
+      try {
+        return (await (await getTalosClient({ service: "server" })).computers.local()).nodeId;
+      } catch (error) {
+        if (error instanceof TalosApiError && error.code === AppProtocol.ErrorCode.ResourceNotFound) {
+          return null;
+        }
+        throw error;
+      }
+    },
+    enabled: webReady && membership !== undefined && capabilities.data?.relay === false,
     retry: false,
   }).data ?? undefined;
 }

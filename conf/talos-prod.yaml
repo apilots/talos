@@ -32,13 +32,11 @@ gateway:
   auth: true
 
 agent_node:
-  embedded_worker: true
-  control_plane: null
   runner: null
 
 cloud:
   api_base_url: "https://api.talos.love"
-  agent_base_url: https://agent.talos.love
+  agent_base_url: https://connections.talos.love
   agent_trusted_ca_file: null
   web_base_url: "https://cloud.talos.love"
   auth:

@@ -30,11 +30,6 @@ async fn account_maintenance_reuses_auth_context_and_records_owned_lifetime() {
     config.cloud.api_base_url = format!("http://{}", listener.local_addr().unwrap());
     // A regular central-server account has no Worker to enroll:
     // successful initialization is observable without any external dependencies.
-    config.agent_node.control_plane = Some(talos_config::AgentNodeControlConfig {
-        bind_address: "127.0.0.1:0".into(),
-        tls_certificate_file: home.path().join("unused.crt"),
-        tls_private_key_file: home.path().join("unused.key"),
-    });
     crate::tests::persist_fixture_config(&config);
     let app = Router::new().route("/v1/auth/introspect", post(
         |State(fixture): State<CloudFixture>, Json(request): Json<Value>| async move {
@@ -56,9 +51,12 @@ async fn account_maintenance_reuses_auth_context_and_records_owned_lifetime() {
     let server = tokio::spawn(async move {
         axum::serve(listener, app).await.unwrap();
     });
-    let runtime = crate::build_application_runtime_with_migration_dir(
+    let runtime = crate::application_runtime::build_application_runtime_with_policy(
         config,
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite"),
+        Some(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite")),
+        Default::default(),
+        crate::LocalProduct::Server,
+        Default::default(),
     )
     .await
     .unwrap();
@@ -72,6 +70,28 @@ async fn account_maintenance_reuses_auth_context_and_records_owned_lifetime() {
     let mut persisted_config = runtime.config.clone();
     persisted_config.agent_node.runner = Some(foreign_runner);
     crate::tests::persist_fixture_config(&persisted_config);
+    runtime
+        .host
+        .stores
+        .nodes
+        .confirm_remote_computer(&talos_types::NodeInfo {
+            node_id: "foreign-node".into(),
+            display_name: "Foreign Node".into(),
+            mode: talos_types::NodeMode::Remote,
+            endpoint: None,
+            status: talos_types::NodeStatus::Enabled,
+            health: talos_types::NodeHealth::Healthy,
+            lease_expires_at: None,
+            last_heartbeat_at: None,
+            created_at: 1,
+            updated_at: 1,
+            owner_user_id: Some("other-account".into()),
+            available: true,
+            credential_expires_at: None,
+            system_info: None,
+        })
+        .await
+        .unwrap();
     let actor = Actor::regular("idle-account").with_access_token("initial-credential");
     runtime.service.resume_account_host(&actor);
     assert_eq!(

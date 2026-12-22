@@ -14,6 +14,6 @@ if [[ "$1" == "oauth" ]]; then
   require_command "${TALOS_E2E_CADDY_BIN}"
 fi
 build_server_binary
-build_worker_binary
+build_connections_binary
 export TALOS_CLOUD_SERVER_BIN="$(resolve_cloud_server_binary)"
 python3 "${SCRIPT_DIR}/execution.py" "$1"

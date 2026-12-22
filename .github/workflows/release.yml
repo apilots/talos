@@ -343,13 +343,11 @@ jobs:
           key: ${{ matrix.container_image }}
 
       - name: Install pnpm
-        if: ${{ matrix.build_target != 'tui' }}
         uses: pnpm/action-setup@v4
         with:
           version: ${{ env.RELEASE_PNPM_VERSION }}
 
       - name: Install Node.js
-        if: ${{ matrix.build_target != 'tui' }}
         uses: actions/setup-node@v6
         with:
           node-version: ${{ env.RELEASE_NODE_VERSION }}
@@ -357,7 +355,6 @@ jobs:
           cache-dependency-path: talos-app/pnpm-lock.yaml
 
       - name: Install frontend dependencies
-        if: ${{ matrix.build_target != 'tui' }}
         run: pnpm --dir talos-app install --frozen-lockfile
 
       - name: Fetch the validated Rust dependency graph
@@ -398,7 +395,7 @@ jobs:
         with:
           tool: just
 
-      - name: Verify native TUI and Worker installation
+      - name: Verify native TUI and Connections installation
         if: ${{ matrix.build_target == 'tui' }}
         env:
           TUI_INSTALL_PRODUCT_DIR: ${{ github.workspace }}/dist/products/release
@@ -872,7 +869,7 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
-      - name: Test final TUI and Worker release assets
+      - name: Test final TUI and Connections release assets
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: .release-tools/deploy/install/tests/release_assets_test.sh release-assets "${RELEASE_VERSION}"

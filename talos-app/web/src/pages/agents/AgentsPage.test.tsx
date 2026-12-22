@@ -11,10 +11,11 @@ const mocks = vi.hoisted(() => ({
   summary: {} as Record<string, unknown>,
   detail: {} as Record<string, unknown>,
   session: {} as Record<string, unknown>,
-  computers: { scope: "test", list: { data: {} }, nodes: [] as Array<Pick<AppProtocol.NodeInfo, "nodeId" | "available" | "lastHeartbeatAt">> },
+  computers: { scope: "test", list: { data: {}, isPending: false } as Record<string, unknown>, nodes: [] as Array<Pick<AppProtocol.NodeInfo, "nodeId" | "available" | "lastHeartbeatAt">> },
   refetch: vi.fn(),
   useSessionQuery: vi.fn(),
   useAgent: vi.fn(),
+  useAgents: vi.fn(),
 }));
 
 vi.mock("@/features/agents", () => ({
@@ -25,7 +26,7 @@ vi.mock("@/features/agents", () => ({
   defaultAgentAvatar: { type: "preset", shape: "orbit", color: "ink" },
   agentPath: () => "/agents/worker/reviewer",
   useAgent: (ref: unknown, enabled: boolean) => { mocks.useAgent(ref, enabled); return enabled ? mocks.detail : { data: undefined, error: null }; },
-  useAgents: () => ({ data: undefined }),
+  useAgents: (...args: unknown[]) => { mocks.useAgents(...args); return { data: undefined }; },
   useAgentSummary: () => mocks.summary,
 }));
 vi.mock("@/features/computers", () => ({ useProductScope: () => "test", useComputers: () => mocks.computers, useComputer: (nodeId: string) => ({ data: mocks.computers.nodes.find(node => node.nodeId === nodeId) }) }));
@@ -52,6 +53,7 @@ beforeEach(() => {
   mocks.summary = { data: agent, error: null, isFetching: false };
   mocks.detail = { data: { summary: agent, definition: {} }, error: null };
   mocks.session = { data: undefined, error: null, refetch: mocks.refetch };
+  mocks.computers.list = { data: {}, isPending: false };
   mocks.computers.nodes = [{ nodeId: "worker", available: true, lastHeartbeatAt: 1 }];
   Object.defineProperty(window, "matchMedia", { configurable: true, value: () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }) });
 });
@@ -137,4 +139,15 @@ it("loads a disabled Agent definition while its Computer is reachable", () => {
   fireEvent.click(screen.getByRole("button", { name: "Reviewer" }));
   expect(mocks.useAgent).toHaveBeenCalledWith(ref, true);
   expect(screen.getByRole("button", { name: "Edit agent" })).toHaveProperty("disabled", false);
+});
+
+it("gates All Computers useAgents until computers.list finishes loading", () => {
+  mocks.computers.list = { data: undefined, isPending: true };
+  mocks.computers.nodes = [];
+  const page = renderPage();
+  expect(mocks.useAgents).toHaveBeenCalledWith(undefined, "", false, []);
+
+  mocks.computers.list = { data: { pages: [] }, isPending: false };
+  page.update();
+  expect(mocks.useAgents).toHaveBeenLastCalledWith(undefined, "", true, []);
 });

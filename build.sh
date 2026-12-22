@@ -322,8 +322,22 @@ build_connections() {
   local version
   version="$(native_package_version Connections "${CONNECTIONS_PACKAGE_VERSION:-}")"
   echo "Building Talos Connections..."
+  require_pnpm
   cargo_build --manifest-path "${RUST_DIR}/Cargo.toml" -p talos-connections-bin --bin talos-connections
-  package_native connections Connections talos-connections "${version}"
+  pnpm --dir "${REPO_ROOT}/talos-app" --filter talos-web build
+  local package_dir="${PRODUCT_DIR}/connections"
+  local web_dist_dir="${TALOS_WEB_DIST_DIR:-${REPO_ROOT}/talos-app/web/dist}"
+  local archive_path
+  archive_path="${package_dir}/Talos-Connections-${version}-$(package_platform)-$(package_arch).tar.gz"
+  rm -rf "${package_dir}"
+  mkdir -p "${package_dir}/bin" "${package_dir}/webui"
+  copy_rust_binary_as "talos-connections" "${package_dir}/bin/talos-connections"
+  copy_linux_sandbox_runtime "${package_dir}/bin"
+  copy_conf_resource "${package_dir}"
+  copy_license_resources "${package_dir}"
+  cp -R "${web_dist_dir}/." "${package_dir}/webui/"
+  tar -czf "${archive_path}" -C "${package_dir}" bin conf webui LICENSE NOTICE THIRD_PARTY_NOTICES
+  write_sha256sums "${package_dir}"
 }
 
 build_webui() {

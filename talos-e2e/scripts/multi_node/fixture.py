@@ -1,5 +1,6 @@
-"""Real Server/Worker fixture; all mutations enter public HTTP/gRPC APIs."""
+"""Real talos-connections + multi-node talos-server fixture over HTTP/WSS Relay."""
 
+from copy import deepcopy
 import hashlib
 import json
 import os
@@ -13,16 +14,14 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
-import grpc
-from google.protobuf import descriptor_pb2, descriptor_pool, json_format, message_factory
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "talos-e2e/scripts"))
-from lifecycle import stop_processes
 from e2e_net import (
     allocate_ephemeral_port,
     api_data,
@@ -31,7 +30,9 @@ from e2e_net import (
     require as net_require,
     wait_for as net_wait_for,
 )
-REPORT = Path(os.environ['TALOS_SCENARIO_REPORT_DIR'])
+from lifecycle import stop_processes
+
+REPORT = Path(os.environ["TALOS_SCENARIO_REPORT_DIR"])
 
 
 def require(condition, message):
@@ -40,18 +41,22 @@ def require(condition, message):
 
 def wait_for(probe, description, seconds=40):
     return net_wait_for(
-        probe, description, seconds=seconds, interval=0.25,
-        error_types=(OSError, grpc.RpcError), include_last_error=True,
+        probe,
+        description,
+        seconds=seconds,
+        interval=0.25,
+        error_types=(OSError,),
+        include_last_error=True,
     )
 
 
 def wait_for_enrolled_computer(read_local_id, description):
     def enrolled_id():
         node_id = read_local_id()
-        return node_id if node_id and node_id != 'embedded' else None
+        return node_id if node_id and node_id != "embedded" else None
 
     node_id = wait_for(enrolled_id, description)
-    require(str(uuid.UUID(node_id)) == node_id, f'{description} returned a non-canonical UUID')
+    require(str(uuid.UUID(node_id)) == node_id, f"{description} returned a non-canonical UUID")
     return node_id
 
 
@@ -59,281 +64,546 @@ def free_port():
     return allocate_ephemeral_port()
 
 
-def http(url, body=None, token=None, timeout=30, *, method=None):
-    return http_json_response(url, body, token=token, timeout=timeout, method=method)[1]
+def http_status(url, body=None, token=None, timeout=30, *, method=None, computer_id=None):
+    return http_json_response(
+        url,
+        body,
+        token=token,
+        timeout=timeout,
+        method=method,
+        computer_id=computer_id,
+    )
+
+
+def http(url, body=None, token=None, timeout=30, *, method=None, computer_id=None):
+    return http_status(
+        url,
+        body,
+        token=token,
+        timeout=timeout,
+        method=method,
+        computer_id=computer_id,
+    )[1]
 
 
 def data(response):
-    return api_data(response, 'HTTP API failed')
+    return api_data(response, "HTTP API failed")
+
+
+def _resolve_binary(env_var, default_relpath):
+    candidate = os.environ.get(env_var)
+    if candidate:
+        return str(candidate)
+    return str(ROOT / default_relpath)
+
+
+def _select_model(models):
+    preferred = [
+        item.strip()
+        for item in os.environ.get("TALOS_E2E_PREFERRED_MODELS", "deepseek-flash").split(",")
+        if item.strip()
+    ]
+    by_id = {item["id"]: item for item in models if isinstance(item, dict) and item.get("id")}
+    for model_id in preferred:
+        if model_id in by_id:
+            return by_id[model_id]
+    return models[0]
 
 
 class Cluster:
-    def __init__(self, dream_maintenance=False, worker_transport="direct", certificate_san="IP:127.0.0.1"):
-        require(worker_transport in ("direct", "outbound"), "Invalid Worker transport")
+    """Manage Cloud Auth, standalone talos-connections, and full talos-server nodes."""
+
+    def __init__(
+        self,
+        dream_maintenance=False,
+        worker_transport="outbound",
+        certificate_san="IP:127.0.0.1",
+        node_names=("talos-a", "talos-b"),
+    ):
+        require(worker_transport == "outbound", "Only outbound WSS Relay transport is supported")
         self.worker_transport = worker_transport
         self.dream_maintenance = dream_maintenance
+        self.certificate_san = certificate_san
+        self.node_names = tuple(node_names)
         REPORT.mkdir(parents=True, exist_ok=True)
-        temporary = Path(os.environ.get('TALOS_E2E_TMP_ROOT', ROOT / 'talos-e2e/.tmp'))
+        temporary = Path(os.environ.get("TALOS_E2E_TMP_ROOT", ROOT / "talos-e2e/.tmp"))
         temporary.mkdir(parents=True, exist_ok=True)
-        self.root = Path(tempfile.mkdtemp(prefix='multi-node-', dir=temporary))
+        self.root = Path(tempfile.mkdtemp(prefix="multi-node-", dir=temporary))
         self.processes = []
         self.nodes = {}
         self.users = {}
-        self.channels = []
-        self.http_port, self.rpc_port, self.cloud_port = (free_port() for _ in range(3))
-        self.url = f'http://127.0.0.1:{self.http_port}'
-        self.cloud_url = f'http://127.0.0.1:{self.cloud_port}'
-        self.server_home = self.root / 'server'
-        self.cert = self.root / 'tls.crt'
-        self.key = self.root / 'tls.key'
-        create_test_server_certificate(self.cert, self.key, "127.0.0.1", certificate_san)
-        proto = ROOT / 'talos-rs/crates/common/agent-pb/proto'
-        descriptor = self.root / 'agent.pb'
-        subprocess.run(['protoc', f'-I{proto}', '--include_imports', f'--descriptor_set_out={descriptor}',
-                        'node.proto', 'harness.proto', 'resources.proto'], check=True)
-        self.pool = descriptor_pool.DescriptorPool()
-        for item in descriptor_pb2.FileDescriptorSet.FromString(descriptor.read_bytes()).file:
-            self.pool.Add(item)
-        self.channel = self.make_channel(self.rpc_port)
+        self.connections_port = free_port()
+        self.http_port = self.connections_port
+        self.rpc_port = self.connections_port
+        self.cloud_port = free_port()
+        self.url = f"http://127.0.0.1:{self.connections_port}"
+        self.connections_url = self.url
+        self.cloud_url = f"http://127.0.0.1:{self.cloud_port}"
+        self.connections_home = self.root / "connections"
+        self.server_home = self.connections_home
+        self.connections = None
+        self.server = None
+        self.connections_env = None
+        self.server_env = None
+        self.model = None
+        self._cert = self.root / "tls.crt"
+        self._key = self.root / "tls.key"
+        self._cert_ready = False
 
-    def make_channel(self, port):
-        channel = grpc.secure_channel(f'127.0.0.1:{port}', grpc.ssl_channel_credentials(self.cert.read_bytes()),
-                                      options=(('grpc.enable_http_proxy', 0),))
-        self.channels.append(channel)
-        return channel
+    def _ensure_cert(self):
+        if not self._cert_ready:
+            create_test_server_certificate(self._cert, self._key, "127.0.0.1", self.certificate_san)
+            self._cert_ready = True
 
-    def rpc(self, service, method, body, token=None, channel=None):
-        descriptor = self.pool.FindMethodByName(f'talos.agent.v1.{service}.{method}')
-        request_cls = message_factory.GetMessageClass(descriptor.input_type)
-        response_cls = message_factory.GetMessageClass(descriptor.output_type)
-        request = json_format.ParseDict(body, request_cls())
-        call = (channel or self.channel).unary_unary(
-            f'/talos.agent.v1.{service}/{method}',
-            request_serializer=request_cls.SerializeToString,
-            response_deserializer=response_cls.FromString)
-        result = call(request, timeout=15, metadata=() if token is None else (('authorization', f'Bearer {token}'),))
-        return json_format.MessageToDict(result, preserving_proto_field_name=True)
+    @property
+    def cert(self):
+        self._ensure_cert()
+        return self._cert
 
-    def manage(self, user, method, body):
-        return self.rpc('AgentNodeManagement', method, body, self.users[user]['access_token'])
+    @property
+    def key(self):
+        self._ensure_cert()
+        return self._key
 
     def start_process(self, name, argv, env=None):
-        with (REPORT / f'{name}.log').open('ab') as output:
-            # Absolute executables and CLOEXEC descriptors allow posix_spawn, avoiding gRPC fork hooks.
-            process = subprocess.Popen(argv, executable=shutil.which(str(argv[0])), close_fds=False,
-                                       env=env, stdout=output, stderr=subprocess.STDOUT)
+        with (REPORT / f"{name}.log").open("ab") as output:
+            process = subprocess.Popen(
+                argv,
+                executable=shutil.which(str(argv[0])),
+                close_fds=False,
+                env=env,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+            )
         self.processes.append(process)
         return process
 
     @staticmethod
     def stop(process):
-        stop_processes([process], sig=signal.SIGINT, grace=12, kill_timeout=5)
+        if process is not None:
+            stop_processes([process], sig=signal.SIGINT, grace=12, kill_timeout=5)
 
-    def config(self, home, node_config):
-        conf = home / 'conf'
+    def config(self, home, overrides=None, *, port=None, copy_env=True):
+        conf = home / "conf"
         conf.mkdir(parents=True, exist_ok=True)
-        config_template = Path(os.environ.get('TALOS_TEST_CONFIG_TEMPLATE', ROOT / 'conf/talos-dev.yaml'))
+        config_template = Path(
+            os.environ.get("TALOS_TEST_CONFIG_TEMPLATE", ROOT / "conf/talos-dev.yaml")
+        )
         document = yaml.safe_load(config_template.read_text())
-        document['gateway'].update(port=self.http_port, host='127.0.0.1', auth=True)
-        document['cloud'].update(api_base_url=self.cloud_url, web_base_url=self.cloud_url,
-                                 agent_base_url=f'https://127.0.0.1:{self.rpc_port}', agent_trusted_ca_file=str(self.cert))
-        document['agent_node'] = node_config
+        document["gateway"].update(port=port or self.connections_port, host="127.0.0.1", auth=True)
+        document["cloud"].update(
+            api_base_url=self.cloud_url,
+            web_base_url=self.cloud_url,
+            agent_base_url=self.connections_url,
+            agent_trusted_ca_file=None,
+        )
+        document["agent_node"] = deepcopy(overrides.get("agent_node", {"runner": None})) if overrides else {"runner": None}
+        if overrides:
+            for key, value in overrides.items():
+                if key == "agent_node":
+                    continue
+                if isinstance(value, dict) and isinstance(document.get(key), dict):
+                    document[key].update(value)
+                else:
+                    document[key] = deepcopy(value)
         if self.dream_maintenance:
-            timezone = 'Pacific/Honolulu' if 'control_plane' in node_config else 'Pacific/Kiritimati'
-            document['timezone'] = timezone
-            document['agent']['kernel']['timezone'] = timezone
-        if self.dream_maintenance and 'control_plane' not in node_config:
-            document['workspaces'] = {'default_workspace_id': 'remote-team', 'definitions': [
-                {'workspace_id': 'remote-team', 'root_prefix': 'worker-workspaces'}]}
-        if self.dream_maintenance and 'control_plane' in node_config:
-            document['agent_node']['embedded_worker'] = False
-            document['agent']['agents'] = [{'id': 'default', 'name': 'Disabled local Agent', 'enabled': False}]
-            document.setdefault('automation', {})['dream_memory_maintenance'] = {
-                'cron': '0/15 * * * * *', 'batch_size': 10, 'max_batches': 1}
-            # Remote maintenance must not depend on a Server execution model or credential.
-            document['llm'] = {
-                'provider': 'dream-server-unavailable', 'model': 'server-only-model',
-                'custom_providers': {'dream-server-unavailable': {
-                    'name': 'Unavailable Server model', 'protocol': 'chat',
-                    'base_url': 'http://127.0.0.1:9', 'models': [{'id': 'server-only-model'}]}}}
-            document['agent']['inner_model'] = {
-                'provider': 'dream-server-unavailable', 'id': 'server-only-model'}
-        path = conf / 'talos.yaml'
+            is_control_plane = home == self.connections_home
+            timezone = "Pacific/Honolulu" if is_control_plane else "Pacific/Kiritimati"
+            document["timezone"] = timezone
+            document["agent"]["kernel"]["timezone"] = timezone
+            if not is_control_plane:
+                document["workspaces"] = {
+                    "default_workspace_id": "remote-team",
+                    "definitions": [{"workspace_id": "remote-team", "root_prefix": "worker-workspaces"}],
+                }
+        path = conf / "talos.yaml"
         path.write_text(yaml.safe_dump(document, sort_keys=False))
-        env_template = Path(os.environ.get('TALOS_TEST_ENV_TEMPLATE', ROOT / '.env'))
-        if env_template.is_file():
-            shutil.copyfile(env_template, home / '.env')
-            (home / '.env').chmod(0o600)
-        env = dict(os.environ, TALOS_HOME=str(home), TALOS_CONFIG=str(path), TALOS_RESOURCE_DIR=str(ROOT))
-        if self.dream_maintenance and 'control_plane' in node_config:
-            env = {key: value for key, value in env.items() if not key.startswith('TALOS_LLM_')}
-        return env
+        if copy_env:
+            env_template = Path(os.environ.get("TALOS_TEST_ENV_TEMPLATE", ROOT / ".env"))
+            if env_template.is_file():
+                shutil.copyfile(env_template, home / ".env")
+                (home / ".env").chmod(0o600)
+        return dict(
+            os.environ,
+            TALOS_HOME=str(home),
+            TALOS_CONFIG=str(path),
+            TALOS_RESOURCE_DIR=str(ROOT),
+        )
 
-    def start_control_plane(self):
-        """Start real Auth and Server without requiring execution Workers or models."""
-        cloud_server = Path(os.environ['TALOS_CLOUD_SERVER_BIN'])
-        cloud_config = self.root / 'cloud.yaml'
-        cloud_config.write_text(yaml.safe_dump({
-            'server': {'bind_addr': f'127.0.0.1:{self.cloud_port}', 'api_base_url': self.cloud_url, 'cloud_base_url': self.cloud_url},
-            'database': {'type': 'sqlite', 'url': f'sqlite://{self.root}/cloud.db?mode=rwc'}}))
-        self.start_process('cloud', [str(cloud_server)],
-                           dict(os.environ, TALOS_CLOUD_CONFIG_PATH=str(cloud_config)))
-        wait_for(lambda: http(self.cloud_url + '/v1/auth/config'), 'Cloud startup')
+    def start_cloud(self):
+        cloud_server = Path(os.environ["TALOS_CLOUD_SERVER_BIN"])
+        cloud_config = self.root / "cloud.yaml"
+        cloud_config.write_text(
+            yaml.safe_dump(
+                {
+                    "server": {
+                        "bind_addr": f"127.0.0.1:{self.cloud_port}",
+                        "api_base_url": self.cloud_url,
+                        "cloud_base_url": self.cloud_url,
+                    },
+                    "database": {
+                        "type": "sqlite",
+                        "url": f"sqlite://{self.root}/cloud.db?mode=rwc",
+                    },
+                }
+            )
+        )
+        self.start_process(
+            "cloud",
+            [str(cloud_server)],
+            dict(os.environ, TALOS_CLOUD_CONFIG_PATH=str(cloud_config)),
+        )
+        wait_for(lambda: http(self.cloud_url + "/v1/auth/config"), "Cloud startup")
         # Cloud gives the first account admin privileges; owner-isolation cases
         # need two subsequent regular users, not an administrator.
-        for user in ('admin', 'alice', 'bob'):
-            name = f'{user}-{uuid.uuid4().hex[:16]}'
-            password = uuid.uuid4().hex + 'Aa1!'
-            registered = http(self.cloud_url + '/v1/auth/register', {'email': f'{name}@example.com', 'username': name, 'password': password})
-            require('error' not in registered, f'Cloud registration failed: {registered}')
-            self.users[user] = http(self.cloud_url + '/v1/auth/login', {'identifier': name, 'password': password})
-            require('access_token' in self.users[user], 'Cloud login failed; inspect Cloud log')
-        self.server_env = self.config(self.server_home, {'control_plane': {
-            'bind_address': f'127.0.0.1:{self.rpc_port}', 'tls_certificate_file': str(self.cert),
-            'tls_private_key_file': str(self.key)}})
-        self.start_server()
+        for user in ("admin", "alice", "bob"):
+            name = f"{user}-{uuid.uuid4().hex[:16]}"
+            password = uuid.uuid4().hex + "Aa1!"
+            registered = http(
+                self.cloud_url + "/v1/auth/register",
+                {"email": f"{name}@example.com", "username": name, "password": password},
+            )
+            require("error" not in registered, f"Cloud registration failed: {registered}")
+            self.users[user] = http(
+                self.cloud_url + "/v1/auth/login",
+                {"identifier": name, "password": password},
+            )
+            require("access_token" in self.users[user], "Cloud login failed; inspect Cloud log")
 
-    def start(self):
-        self.start_control_plane()
-        # An existing control-plane directory must not override a remote node's
-        # implicit working directory. Empty directories also reproduce the bug.
-        for user in ('alice', 'bob'):
-            (self.server_home / 'workspace-talos' / self.users[user]['user']['user_id']).mkdir(parents=True, exist_ok=True)
-        for name, owner in (('alice-a', 'alice'), ('alice-b', 'alice'), ('bob-a', 'bob')):
-            port = free_port()
-            response = self.manage(owner, 'CreateNode', {
-                'display_name': name,
-                'credential_expires_at': int(time.time()) + 3600})
-            require('created' in response, f'CreateNode failed: {response}')
-            node_id = response['created']['node']['node_id']
-            require(str(uuid.UUID(node_id)) == node_id, 'Control plane did not issue a UUID')
-            home = self.root / name
-            credential = home / 'conf/node.credential'
-            runner = {'node_id': node_id, 'control_plane_endpoint': f'https://127.0.0.1:{self.rpc_port}',
-                      'credential_file': str(credential), 'trusted_ca_file': str(self.cert)}
-            runner['transport'] = self.worker_transport
-            env = self.config(home, {'runner': runner})
-            credential.write_text(response['created']['credential']['token'])
-            credential.chmod(0o600)
-            self.nodes[name] = dict(node_id=node_id, owner=owner, home=home, port=port, env=env, credential=credential)
-            self.start_worker(name)
-        # Aliases keep scenarios readable; routing always compares the issued UUIDs.
-        if self.nodes['alice-a']['node_id'] > self.nodes['alice-b']['node_id']:
-            self.nodes['alice-a'], self.nodes['alice-b'] = self.nodes['alice-b'], self.nodes['alice-a']
-        self.healthy_all()
-        models = data(http(self.url + '/v1/models?nodeId=' + self.nodes['alice-a']['node_id'], token=self.users['alice']['access_token']))['models']
-        preferred = os.environ.get('TALOS_E2E_PREFERRED_MODELS', 'deepseek-flash').split(',')
-        self.model = next((model for identifier in preferred for model in models if model['id'] == identifier), models[0])
+    def start_connections(self):
+        self.connections_env = self.config(
+            self.connections_home,
+            {"agent_node": {"runner": None}},
+            port=self.connections_port,
+            copy_env=False,
+        )
+        self.server_env = self.connections_env
+        connections_bin = _resolve_binary(
+            "TALOS_E2E_CONNECTIONS_BIN",
+            "talos-rs/target/debug/talos-connections-bin",
+        )
+        self.connections = self.start_process("connections", [connections_bin], self.connections_env)
+        self.server = self.connections
+        health = wait_for(lambda: http(self.url + "/health"), "talos-connections startup")
+        require(
+            health.get("cloud_auth_url") == self.cloud_url,
+            f"talos-connections advertised unexpected cloud_auth_url: {health}",
+        )
+        return self.connections
 
     def start_server(self):
-        self.server = self.start_process('server', [os.environ.get('TALOS_E2E_SERVER_BIN', str(ROOT / 'talos-rs/target/debug/talos-server'))], self.server_env)
-        wait_for(lambda: http(self.url + '/health'), 'Server startup')
-        grpc.channel_ready_future(self.channel).result(timeout=20)
+        return self.start_connections()
 
-    def register_offline_native(self, record, *, system_info=None):
-        """Publish durable Native ownership through real control APIs, then go offline."""
-        node = record['node']['nodeId']
-        params = {'deployments': [{'agent_id': 'default'}], 'type': 'NODE_TYPE_MANAGED'}
-        if system_info is not None:
-            params['system_info'] = system_info
-        registered = self.rpc('AgentNodeControl', 'Register', {
-            'auth': {'node_id': node, 'token': record['credential']['token']}, 'params': params})
-        require('registered' in registered, f'Native registration failed: {registered}')
-        auth = {'node_id': node, 'token': registered['registered']['lease_token']}
-        if system_info is not None:
-            heartbeat = self.rpc('AgentNodeControl', 'Heartbeat', {
-                'auth': auth, 'params': {'health': 'NODE_HEALTH_HEALTHY'}})
-            require('accepted' in heartbeat, f'Native heartbeat failed: {heartbeat}')
-        stopped = self.rpc('AgentNodeControl', 'Unregister', {
-            'auth': auth, 'params': {}})
-        require('completed' in stopped, f'Native unregister failed: {stopped}')
+    def start_control_plane(self):
+        """Start real Cloud Auth and standalone talos-connections."""
+        self.start_cloud()
+        self.start_connections()
+
+    def enroll_node(self, user, display_name, credential_expires_at=None):
+        body = {"displayName": display_name}
+        if credential_expires_at is not None:
+            body["credentialExpiresAt"] = int(credential_expires_at)
+        created = data(
+            http(
+                self.url + "/v1/computers",
+                body,
+                token=self.users[user]["access_token"],
+            )
+        )
+        return created["node"]["nodeId"], created["credential"]["token"], created
+
+    def start_node(
+        self,
+        name,
+        owner="alice",
+        *,
+        node_id=None,
+        credential_token=None,
+        port=None,
+        wait_ready=True,
+        credential_expires_at=None,
+        config_overrides=None,
+    ):
+        existing = self.nodes.get(name)
+        home = existing["home"] if existing else self.root / name
+        port = port or (existing["port"] if existing else free_port())
+        if node_id is None:
+            if existing is not None:
+                node_id = existing["node_id"]
+                credential_token = credential_token or existing["token"]
+                owner = existing["owner"]
+            else:
+                node_id, credential_token, _ = self.enroll_node(
+                    owner, name, credential_expires_at=credential_expires_at
+                )
+        require(credential_token is not None, f"Missing credential token for node {name}")
+        cred_file = home / "conf/node.credential"
+        cred_file.parent.mkdir(parents=True, exist_ok=True)
+        cred_file.write_text(credential_token)
+        cred_file.chmod(0o600)
+        overrides = {
+            "agent_node": {
+                "runner": {
+                    "transport": "outbound",
+                    "node_id": node_id,
+                    "control_plane_endpoint": self.connections_url,
+                    "credential_file": str(cred_file),
+                    "trusted_ca_file": None,
+                }
+            }
+        }
+        if config_overrides:
+            overrides.update(config_overrides)
+        env = self.config(home, overrides, port=port, copy_env=True)
+        server_bin = _resolve_binary("TALOS_E2E_SERVER_BIN", "talos-rs/target/debug/talos-server")
+        proc = self.start_process(name, [server_bin], env)
+        node_url = f"http://127.0.0.1:{port}"
+        record = {
+            "name": name,
+            "owner": owner,
+            "node_id": node_id,
+            "token": credential_token,
+            "home": home,
+            "port": port,
+            "url": node_url,
+            "workspace": home / "workspace-talos",
+            "credential_file": cred_file,
+            "env": env,
+            "process": proc,
+        }
+        self.nodes[name] = record
+        if wait_ready:
+            wait_for(lambda: http(node_url + "/health"), f"{name} local HTTP health")
+            wait_for(
+                lambda: bool(self.info(name, owner).get("available")),
+                f"{name} outbound WSS relay registration",
+            )
+        return record
 
     def start_worker(self, name):
-        node = self.nodes[name]
-        node['process'] = self.start_process(name, [os.environ.get('TALOS_E2E_WORKER_BIN', str(ROOT / 'talos-rs/target/debug/talos-worker'))], node['env'])
+        """Compatibility helper to start or restart a registered talos-server node."""
+        return self.start_node(name)
 
-    def info(self, name):
-        result = self.manage(self.nodes[name]['owner'], 'GetNode', {'node_id': self.nodes[name]['node_id']})
-        require('node' in result, f'GetNode failed: {result}')
-        return result['node']
+    def start(self, require_model=True):
+        self.start_control_plane()
+        for user in ("alice", "bob"):
+            (self.connections_home / "workspace-talos" / self.users[user]["user"]["user_id"]).mkdir(
+                parents=True, exist_ok=True
+            )
+        for name in self.node_names:
+            self.start_node(name, owner="alice")
+        if require_model:
+            primary_id = self.nodes[self.node_names[0]]["node_id"]
+            models = data(
+                http(
+                    self.url + "/v1/models",
+                    token=self.users["alice"]["access_token"],
+                    computer_id=primary_id,
+                )
+            )["models"]
+            require(bool(models), "No models configured on talos-server")
+            self.model = _select_model(models)
 
-    def healthy_all(self):
-        for name in self.nodes:
-            wait_for(lambda name=name: self.info(name).get('available'), f'{name} available')
+    def resolve_node_id(self, node_name_or_id):
+        if node_name_or_id in self.nodes:
+            return self.nodes[node_name_or_id]["node_id"]
+        return node_name_or_id
 
-    def query(self, sql, args=()):
-        # Read-only observations; all product mutations use public APIs.
-        with sqlite3.connect(f'file:{self.server_home}/data/talos.db?mode=ro', uri=True) as connection:
-            return connection.execute(sql, args).fetchall()
-
-    def worker_query(self, name, sql, args=()):
-        path = self.nodes[name]['home'] / 'data/talos.db'
-        with sqlite3.connect(f'file:{path}?mode=ro', uri=True) as connection:
-            return connection.execute(sql, args).fetchall()
-
-    def active_turns(self, session):
-        return [row for name in self.nodes for row in self.worker_query(
-            name, 'SELECT active_turn_id FROM execution_sessions WHERE session_id=? AND active_turn_id IS NOT NULL', (session,))]
-
-    def last_worker_event(self, name, session):
-        generation, offset, size = self.worker_query(name,
-            'SELECT generation, body_offset, body_bytes FROM execution_events WHERE session_id=? ORDER BY event_offset DESC LIMIT 1',
-            (session,))[0]
-        digest = hashlib.sha256(session.encode()).hexdigest()
-        path = self.nodes[name]['home'] / 'data/worker/execution.sqlite.history' / f'{digest}-{generation}.jsonl'
-        with path.open('rb') as source:
-            source.seek(offset)
-            return json.loads(source.read(size))
-
-    def enroll_management_host(self, user):
-        token = self.users[user]['access_token']
-        data(http(self.url + '/v1/user', token=token))
-
-        host_id = wait_for_enrolled_computer(
-            lambda: data(http(self.url + '/v1/computers/local', token=token))['nodeId'],
-            'Management host enrollment',
+    def node_http(self, user, node_name_or_id, path, body=None, *, method=None, via=None, timeout=30):
+        base = (via or self.url).rstrip("/")
+        node_id = self.resolve_node_id(node_name_or_id) if node_name_or_id else None
+        token = self.users[user]["access_token"] if user else None
+        return http_status(
+            f"{base}{path}",
+            body,
+            token=token,
+            timeout=timeout,
+            method=method,
+            computer_id=node_id,
         )
-        owned = self.manage(user, 'GetNode', {'node_id': host_id})['node']
-        require(owned['owner_user_id'] == self.users[user]['user']['user_id'], 'Management host has the wrong owner')
-        return host_id
 
-    def start_turn(self, user, prompt, session=None, file_ids=(), node_id=None, project_id=None):
+    def info(self, name, user=None):
+        owner = user or self.nodes[name]["owner"]
+        return data(
+            http(
+                f"{self.url}/v1/computers/{self.nodes[name]['node_id']}",
+                token=self.users[owner]["access_token"],
+            )
+        )
+
+    def model_selection(self):
+        require(self.model is not None, "Cluster model not initialized")
+        return {
+            "modelRef": {"provider": self.model["provider"], "id": self.model["id"]},
+            "reasoningEffort": None,
+        }
+
+    def start_turn(
+        self,
+        user,
+        prompt,
+        session=None,
+        file_ids=(),
+        node_id=None,
+        project_id=None,
+        via=None,
+    ):
         if node_id is None and session is None:
-            node_id = next(node['node_id'] for node in self.nodes.values() if node['owner'] == user)
-        session = session or f'sess_{uuid.uuid4().hex}'
-        response = http(self.url + '/v1/turns/start', {
-            'sessionId': session, **({'nodeId': node_id} if node_id is not None else {}), **({'projectId': project_id} if project_id is not None else {}), 'modelSelection': {'modelRef': {'provider': self.model['provider'], 'id': self.model['id']}, 'reasoningEffort': None},
-            'userPermissionMode': 'fullAccess', 'input': {'content': [{'type': 'text', 'text': prompt}] + [{'type': 'file', 'fileId': file_id} for file_id in file_ids]}},
-            self.users[user]['access_token'])
+            node_id = next(node["node_id"] for node in self.nodes.values() if node["owner"] == user)
+        target_id = self.resolve_node_id(node_id) if node_id is not None else None
+        session = session or f"sess_{uuid.uuid4().hex}"
+        payload = {
+            "sessionId": session,
+            "modelSelection": self.model_selection(),
+            "userPermissionMode": "fullAccess",
+            "input": {
+                "content": [{"type": "text", "text": prompt}]
+                + [{"type": "file", "fileId": file_id} for file_id in file_ids]
+            },
+        }
+        if target_id is not None:
+            payload["nodeId"] = target_id
+        if project_id is not None:
+            payload["projectId"] = project_id
+        base = (via or self.url).rstrip("/")
+        response = http(
+            base + "/v1/turns/start",
+            payload,
+            token=self.users[user]["access_token"],
+            computer_id=target_id,
+        )
         return session, response
 
-    def turn(self, user, prompt, session=None, timeout=90, node_id=None, project_id=None):
-        session, response = self.start_turn(user, prompt, session, node_id=node_id, project_id=project_id)
+    def turn(self, user, prompt, session=None, timeout=90, node_id=None, project_id=None, via=None):
+        target_id = self.resolve_node_id(node_id) if node_id is not None else None
+        session, response = self.start_turn(
+            user,
+            prompt,
+            session,
+            node_id=target_id,
+            project_id=project_id,
+            via=via,
+        )
         ack = data(response)
-        events = self.events(user, session, ack['turnId'], timeout)
-        require(events[-1]['payload']['type'] == 'turnCompleted', f'Turn did not complete: {events[-1]["payload"]}')
-        sequences = [event['sequence'] for event in events]
-        require(sequences == list(range(sequences[0], sequences[-1] + 1)), f'RPC lost progress events: {sequences}')
-        text = ''.join(block['content']['data']['text'] for event in events
-                       if event['payload']['type'] == 'messageCompleted'
-                       for block in event['payload']['data']['blocks']
-                       if block['content']['type'] == 'assistantText' and block['content']['data']['phase'] == 'finalAnswer')
+        events = self.events(user, session, ack["turnId"], timeout, node_id=target_id, via=via)
+        require(
+            events[-1]["payload"]["type"] == "turnCompleted",
+            f"Turn did not complete: {events[-1]['payload']}",
+        )
+        sequences = [event["sequence"] for event in events]
+        require(
+            sequences == list(range(sequences[0], sequences[-1] + 1)),
+            f"Relay lost progress events: {sequences}",
+        )
+        text = self.extract_final_text(events)
         return session, text, events
 
-    def events(self, user, session, turn, timeout, after=None):
-        token = self.users[user]['access_token']
-        url = f'{self.url}/v1/sessions/{session}/events?limit=10000&turn_id={turn}'
+    def create_agent(
+        self,
+        user,
+        node_name_or_id,
+        agent_id,
+        name,
+        description="",
+        provider_kind="kernel",
+        enabled=True,
+        via=None,
+        model_selection=None,
+    ):
+        node_id = self.resolve_node_id(node_name_or_id)
+        payload = {
+            "agentRef": {"nodeId": node_id, "agentId": agent_id},
+            "name": name,
+            "enabled": enabled,
+            "description": description,
+            "providerKind": provider_kind,
+            "avatar": {"type": "preset", "shape": "orbit", "color": "blue"},
+            "modelSelection": model_selection if model_selection is not None else self.model_selection(),
+        }
+        status, body = self.node_http(user, node_id, "/v1/agents", payload, via=via)
+        require(status in (200, 201), f"Create agent failed ({status}): {body}")
+        return data(body)
+
+    def send_session(
+        self,
+        user,
+        node_name_or_id,
+        session_id,
+        input_payload,
+        *,
+        timeout=90,
+        via=None,
+        client_request_id=None,
+    ):
+        node_id = self.resolve_node_id(node_name_or_id)
+        req_id = client_request_id or f"req_{uuid.uuid4().hex}"
+        if isinstance(input_payload, str):
+            encoded_input = {"type": "text", "text": input_payload}
+        else:
+            encoded_input = input_payload
+        status, body = self.node_http(
+            user,
+            node_id,
+            f"/v1/sessions/{urllib.parse.quote(session_id)}/send",
+            {
+                "clientRequestId": req_id,
+                "sessionId": session_id,
+                "input": encoded_input,
+            },
+            via=via,
+        )
+        require(status in (200, 202), f"session/send failed ({status}): {body}")
+        ack = data(body)
+        turn_id = ack["turn"]["turnId"]
+        events = self.events(user, session_id, turn_id, timeout, node_id=node_id, via=via)
+        require(
+            events[-1]["payload"]["type"] == "turnCompleted",
+            f"Session send turn did not complete: {events[-1]['payload']}",
+        )
+        return ack, self.extract_final_text(events), events
+
+    @staticmethod
+    def extract_final_text(events):
+        return "".join(
+            block["content"]["data"]["text"]
+            for event in events
+            if event["payload"]["type"] == "messageCompleted"
+            for block in event["payload"]["data"]["blocks"]
+            if block["content"]["type"] == "assistantText"
+            and block["content"]["data"]["phase"] == "finalAnswer"
+        )
+
+    def events(self, user, session, turn, timeout=90, after=None, node_id=None, via=None):
+        token = self.users[user]["access_token"]
+        base = (via or self.url).rstrip("/")
+        url = f"{base}/v1/sessions/{urllib.parse.quote(session)}/events?limit=10000&turn_id={urllib.parse.quote(turn)}"
         if after:
-            url += '&after_event_id=' + urllib.parse.quote(after)
-        process = subprocess.Popen(['curl', '-fsSN', '--max-time', str(timeout), '-H', f'Authorization: Bearer {token}', url],
-                                   executable=shutil.which('curl'), close_fds=False,
-                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        events, pending = [], b''
+            url += "&after_event_id=" + urllib.parse.quote(after)
+        cmd = [
+            "curl",
+            "-fsSN",
+            "--max-time",
+            str(timeout),
+            "-H",
+            f"Authorization: Bearer {token}",
+        ]
+        if node_id is not None:
+            cmd.extend(["-H", f"x-talos-computer: {self.resolve_node_id(node_id)}"])
+        cmd.append(url)
+        process = subprocess.Popen(
+            cmd,
+            executable=shutil.which("curl"),
+            close_fds=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        events, pending = [], b""
         started = time.monotonic()
         selector = selectors.DefaultSelector()
         selector.register(process.stdout, selectors.EVENT_READ)
         try:
-            with (REPORT / f'{session}_{turn}{"_resumed" if after else ""}.jsonl').open('w') as log:
+            suffix = "_resumed" if after else ""
+            with (REPORT / f"{session}_{turn}{suffix}.jsonl").open("w") as log:
                 while time.monotonic() - started < timeout:
                     if not selector.select(timeout=0.5):
                         continue
@@ -341,56 +611,120 @@ class Cluster:
                     if not chunk:
                         active = self.active_turns(session)
                         exit_code = process.wait(timeout=5)
-                        stderr = process.stderr.read().decode(errors='replace')[-4096:]
-                        raise AssertionError(f'SSE ended without terminal event; curl_exit={exit_code}, curl_stderr={stderr!r}, active_turn={active}')
+                        stderr = process.stderr.read().decode(errors="replace")[-4096:]
+                        raise AssertionError(
+                            f"SSE ended without terminal event; curl_exit={exit_code}, "
+                            f"curl_stderr={stderr!r}, active_turn={active}"
+                        )
                     pending += chunk
-                    while b'\n\n' in pending:
-                        frame, pending = pending.split(b'\n\n', 1)
+                    while b"\n\n" in pending:
+                        frame, pending = pending.split(b"\n\n", 1)
                         for line in frame.splitlines():
-                            if not line.startswith(b'data: '):
+                            if not line.startswith(b"data: "):
                                 continue
                             record = json.loads(line[6:])
-                            log.write(json.dumps({'received_after_seconds': round(time.monotonic() - started, 3), 'record': record}) + '\n')
+                            log.write(
+                                json.dumps(
+                                    {
+                                        "received_after_seconds": round(time.monotonic() - started, 3),
+                                        "record": record,
+                                    }
+                                )
+                                + "\n"
+                            )
                             log.flush()
-                            if record.get('event', {}).get('type') != 'agent':
+                            if record.get("event", {}).get("type") != "agent":
                                 continue
-                            event = record['event']['data']
-                            require(event['identity']['turnId'] == turn, 'Unexpected Turn in SSE')
+                            event = record["event"]["data"]
+                            require(event["identity"]["turnId"] == turn, "Unexpected Turn in SSE")
                             events.append(event)
-                            if event['payload']['type'] in ('turnCompleted', 'turnFailed', 'waitingForInput'):
+                            if event["payload"]["type"] in ("turnCompleted", "turnFailed", "waitingForInput"):
                                 return events
                 active = self.active_turns(session)
-                raise AssertionError(f'No terminal event within {timeout}s; active_turn={active}; inspect Server/Worker logs')
+                raise AssertionError(
+                    f"No terminal event within {timeout}s; active_turn={active}; "
+                    f"inspect talos-connections / talos-server logs"
+                )
         finally:
             selector.close()
             if process.poll() is None:
                 process.terminate()
             process.communicate(timeout=5)
 
-    def wait_worker_settlement(self, name, session_id):
-        marker_name = hashlib.sha256(session_id.encode()).hexdigest() + '.json'
-        marker_path = self.nodes[name]['home'] / 'data/worker/execution-admission' / marker_name
+    def node_query(self, name, sql, params=()):
+        db_path = self.nodes[name]["home"] / "data/talos.db"
+        with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as conn:
+            return conn.execute(sql, params).fetchall()
+
+    def worker_query(self, name, sql, params=()):
+        return self.node_query(name, sql, params)
+
+    def connections_query(self, sql, params=()):
+        db_path = self.connections_home / "data/connections.db"
+        with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as conn:
+            return conn.execute(sql, params).fetchall()
+
+    def active_turns(self, session):
+        results = {}
+        for name, node in self.nodes.items():
+            db_path = node["home"] / "data/talos.db"
+            if db_path.is_file():
+                with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as conn:
+                    rows = conn.execute(
+                        "SELECT session_key, active_turn_id, active_turn_state FROM sessions WHERE session_key=?",
+                        (session,),
+                    ).fetchall()
+                    if rows:
+                        results[name] = rows
+        return results
+
+    def last_node_event(self, name, session):
+        generation, offset, size = self.node_query(
+            name,
+            "SELECT generation, body_offset, body_bytes FROM execution_events "
+            "WHERE session_id=? ORDER BY event_offset DESC LIMIT 1",
+            (session,),
+        )[0]
+        digest = hashlib.sha256(session.encode()).hexdigest()
+        path = self.nodes[name]["home"] / "data/history" / f"{digest}-{generation}.jsonl"
+        with path.open("rb") as source:
+            source.seek(offset)
+            return json.loads(source.read(size))
+
+    def last_worker_event(self, name, session):
+        return self.last_node_event(name, session)
+
+    def wait_node_settlement(self, name, session_id):
+        marker_name = hashlib.sha256(session_id.encode()).hexdigest() + ".json"
+        marker_path = self.nodes[name]["home"] / "data/execution-admission" / marker_name
 
         def settled():
             marker = json.loads(marker_path.read_text())
-            return marker['active'] is None and marker['cleanup_confirmed']
+            return marker["active"] is None and marker["cleanup_confirmed"]
 
-        wait_for(settled, 'Worker terminal cursor committed before restart', 40)
+        wait_for(settled, "Node terminal cursor committed before restart", 40)
+
+    def wait_worker_settlement(self, name, session_id):
+        return self.wait_node_settlement(name, session_id)
 
     def verify_file(self, name, filename, marker):
-        matches = list(self.nodes[name]['home'].rglob(filename))
-        require(len(matches) == 1 and matches[0].read_text() == marker, f'{name}: missing or incorrect {filename}')
+        matches = list(self.nodes[name]["home"].rglob(filename))
+        require(
+            len(matches) == 1 and matches[0].read_text() == marker,
+            f"{name}: missing or incorrect {filename} (found {len(matches)})",
+        )
         for other, node in self.nodes.items():
             if other != name:
-                require(not list(node['home'].rglob(filename)), f'{filename} leaked to {other}')
-        require(not list(self.server_home.rglob(filename)), f'{filename} was written on control plane')
+                require(not list(node["home"].rglob(filename)), f"{filename} leaked to {other}")
+        require(
+            not list(self.connections_home.rglob(filename)),
+            f"{filename} was written on talos-connections",
+        )
 
     def close(self):
         for process in reversed(self.processes):
             self.stop(process)
-        for channel in self.channels:
-            channel.close()
-        if os.environ.get('TALOS_MULTI_NODE_KEEP_TMP') == '1':
-            print(f'DETAIL retained_fixture={self.root}', flush=True)
+        if os.environ.get("TALOS_MULTI_NODE_KEEP_TMP") == "1":
+            print(f"DETAIL retained_fixture={self.root}", flush=True)
         else:
-            shutil.rmtree(self.root)
+            shutil.rmtree(self.root, ignore_errors=True)

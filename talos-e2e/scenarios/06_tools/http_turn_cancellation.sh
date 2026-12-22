@@ -155,9 +155,9 @@ assert active["state"] == "running", active
 with sqlite3.connect(f"file:{os.environ['DATABASE_PATH']}?mode=ro", uri=True) as connection:
     row = connection.execute(
         """SELECT s.active_turn_id, c.waiting_sequence, c.cancellation_requested
-           FROM execution_sessions s JOIN turn_checkpoints c ON c.session_id=s.session_id
+           FROM sessions s JOIN turn_checkpoints c ON c.session_id=s.session_key
              AND c.generation=s.generation AND c.turn_id=s.active_turn_id
-           WHERE s.session_id=? AND s.retired=0""",
+           WHERE s.session_key=? AND s.retired=0""",
         (os.environ["SESSION_ID"],),
     ).fetchone()
 assert row == (os.environ["TURN_ID"], None, 0), row
@@ -226,7 +226,7 @@ assert bash_call_indexes[0] < terminal_indexes[0], (bash_call_indexes, terminal_
 
 with sqlite3.connect(f"file:{os.environ['DATABASE_PATH']}?mode=ro", uri=True) as connection:
     active_row = connection.execute(
-        "SELECT active_turn_id FROM execution_sessions WHERE session_id=? AND retired=0",
+        "SELECT active_turn_id FROM sessions WHERE session_key=? AND retired=0",
         (os.environ["SESSION_ID"],),
     ).fetchone()
 

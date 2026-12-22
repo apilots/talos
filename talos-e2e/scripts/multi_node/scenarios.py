@@ -1,440 +1,527 @@
-"""Observable multi-node acceptance scenarios, without database mutations."""
+"""End-to-end multi-node scenarios over talos-connections + Talos A/B talos-server."""
 
-from concurrent.futures import ThreadPoolExecutor
-import json
-import sqlite3
-import yaml
-import os
-import subprocess
 import signal
 import sys
 import time
-import traceback
 import uuid
-from datetime import datetime
-from zoneinfo import ZoneInfo
 
-from fixture import Cluster, REPORT, ROOT, data, http, require, wait_for
+from fixture import Cluster, data, http_status, require, wait_for
 
 
-def passed(name):
-    print(f'CASE {name} PASS', flush=True)
+def _assert_connections_has_no_business_tables(cluster):
+    rows = cluster.connections_query(
+        "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
+    )
+    tables = {row[0] for row in rows}
+    require("agent_nodes" in tables, f"connections.db missing agent_nodes: {tables}")
+    for forbidden in ("sessions", "agents", "execution_events", "timeline"):
+        require(forbidden not in tables, f"connections.db unexpectedly contains business table {forbidden}")
 
 
-def denied(response, code):
-    actual = response.get('failure', {}).get('error', {}).get('code')
-    require(actual == 'ERROR_CODE_' + code, f'Expected {code}, received {response}')
+def _assert_error(status, body, expected_statuses, expected_codes=()):
+    require(
+        status in expected_statuses,
+        f"Expected HTTP status in {expected_statuses}, got {status}: {body}",
+    )
+    require(
+        isinstance(body, dict) and body.get("status") == "error",
+        f"Expected error envelope, got: {body}",
+    )
+    if expected_codes:
+        code = body.get("error", {}).get("code")
+        require(code in expected_codes, f"Expected error code in {expected_codes}, got {code}: {body}")
 
 
 def registration(cluster):
-    for user, expected in (('alice', {'alice-a', 'alice-b'}), ('bob', {'bob-a'})):
-        page = cluster.manage(user, 'ListNodes', {'limit': 100})['page']
-        nodes = {node['node_id'] for node in page['data'] if node['mode'] == 'NODE_MODE_REMOTE'}
-        require(nodes == {cluster.nodes[name]['node_id'] for name in expected}, f'{user} node visibility is incorrect: {nodes}')
-    denied(cluster.manage('bob', 'GetNode', {'node_id': cluster.nodes['alice-a']['node_id']}), 'RESOURCE_NOT_FOUND')
-    denied(cluster.rpc('AgentNodeManagement', 'GetNode', {'node_id': cluster.nodes['alice-a']['node_id']}), 'UNAUTHENTICATED')
-    denied(cluster.rpc('AgentNodeControl', 'Register', {
-        'auth': {'node_id': cluster.nodes['alice-a']['node_id'], 'token': 'invalid-credential'}, 'params': {'type': 'NODE_TYPE_MANAGED'}}), 'UNAUTHENTICATED')
-    passed('registration_api_owner_and_auth')
+    cluster.start(require_model=False)
+    talos_a = cluster.nodes["talos-a"]
+    talos_b = cluster.nodes["talos-b"]
 
-    before = cluster.info('alice-a')
-    wait_for(lambda: int(cluster.info('alice-a')['lease_expires_at']) > int(before['lease_expires_at']), 'lease renewal', 40)
-    require(cluster.info('bob-a').get('available'), 'Other node lost availability during renewal')
-    passed('independent_node_lease_renewal')
+    health = cluster.node_http(None, None, "/health")[1]
+    require(
+        health.get("cloud_auth_url") == cluster.cloud_url,
+        f"talos-connections /health mismatch: {health}",
+    )
 
-    cluster.stop(cluster.nodes['alice-a']['process'])
-    require(not cluster.info('alice-a').get('available', False), 'Stopped Worker still available')
-    cluster.start_worker('alice-a')
-    wait_for(lambda: cluster.info('alice-a').get('lease_expires_at'), 'registration before first heartbeat')
-    node = cluster.nodes['alice-a']
-    renamed = cluster.manage('alice', 'UpdateNode', {
-        'node_id': node['node_id'], 'display_name': 'Renamed laptop',
-        'status': 'NODE_STATUS_ENABLED'})['node']
-    require(not renamed.get('available'), 'Rename scenario missed the pre-heartbeat window')
-    require(renamed['node_id'] == before['node_id'], 'Rename changed node identity')
-    cluster.healthy_all()
-    marker_turn(cluster, 'alice', 'alice-a')
-    passed('rename_before_heartbeat_keeps_uuid_and_execution')
-    after = cluster.info('alice-a')
-    require(after['created_at'] == before['created_at'], 'Worker restart created another identity')
-    require(cluster.query("SELECT count(*) FROM agent_nodes WHERE mode='remote'") == [(3,)], 'Node restart duplicated records')
-    passed('worker_restart_preserves_identity')
+    listed = data(cluster.node_http("alice", None, "/v1/computers?limit=100")[1])
+    by_id = {item["nodeId"]: item for item in listed["data"]}
+    require(talos_a["node_id"] in by_id and talos_b["node_id"] in by_id, f"Missing nodes: {by_id}")
+    alice_id = cluster.users["alice"]["user"]["user_id"]
+    for label, node in (("talos-a", talos_a), ("talos-b", talos_b)):
+        info = by_id[node["node_id"]]
+        require(info["available"] is True, f"{label} was not available: {info}")
+        require(info["status"] == "enabled", f"{label} status mismatch: {info}")
+        require(info["ownerUserId"] == alice_id, f"{label} ownerUserId mismatch: {info}")
+        require(info.get("leaseExpiresAt") is not None, f"{label} missing leaseExpiresAt: {info}")
+        require(info.get("systemInfo") is not None, f"{label} missing systemInfo: {info}")
 
-    cluster.stop(cluster.server)
-    cluster.start_server()
-    cluster.healthy_all()
-    require(cluster.info('alice-a')['created_at'] == before['created_at'], 'Server restart lost node identity')
-    passed('server_restart_reregistration')
+    # Invalid node registration credential must be rejected cleanly.
+    bad_status, bad_body = http_status(
+        f"{cluster.url}/v1/connections/register",
+        {"auth": {"nodeId": talos_b["node_id"], "token": "invalid-token"}, "systemInfo": None},
+    )
+    _assert_error(bad_status, bad_body, (401,), ("unauthenticated",))
 
-    node = cluster.nodes['alice-a']
-    marker = uuid.uuid4().hex
-    started_file, forbidden_file = f'started-{marker}.txt', f'forbidden-{marker}.txt'
-    session, response = cluster.start_turn('alice',
-        f"Use Bash once to run exactly: printf '{marker}' > {started_file}; sleep 25; printf '{marker}' > {forbidden_file} . Do not run any other tool.")
-    data(response)
-    wait_for(lambda: list(node['home'].rglob(started_file)), 'running tool before node disable', 45)
-    side_effect_deadline = time.monotonic() + 27
-    disabled = cluster.manage('alice', 'UpdateNode', {'node_id': cluster.nodes['alice-a']['node_id'], 'display_name': 'alice-a',
-                                                     'status': 'NODE_STATUS_DISABLED'})
-    require('node' in disabled and not disabled['node'].get('available'), 'Disable did not withdraw node')
-    # The Worker must stop on the control-plane rejection itself. Killing it
-    # here would conceal the missing lease-observer notification.
-    wait_for(lambda: node['process'].poll() is not None, 'revoked Worker cleanup', 18)
-    while time.monotonic() < side_effect_deadline:
-        require(not list(node['home'].rglob(forbidden_file)), 'Revoked execution produced a delayed side effect')
-        time.sleep(0.25)
-    passed('authentication_rejection_stops_running_tool')
-    old_token = node['credential'].read_text()
-    rotated = cluster.manage('alice', 'RotateCredential', {'node_id': cluster.nodes['alice-a']['node_id'], 'expires_at': int(time.time()) + 3600})
-    require('credential' in rotated, 'RotateCredential failed')
-    enabled = cluster.manage('alice', 'UpdateNode', {'node_id': cluster.nodes['alice-a']['node_id'], 'display_name': 'alice-a',
-                                                    'status': 'NODE_STATUS_ENABLED'})
-    require('node' in enabled, 'Enable failed')
-    denied(cluster.rpc('AgentNodeControl', 'Register', {
-        'auth': {'node_id': cluster.nodes['alice-a']['node_id'], 'token': old_token}, 'params': {'type': 'NODE_TYPE_MANAGED'}}), 'UNAUTHENTICATED')
-    node['credential'].write_text(rotated['credential']['token'])
-    cluster.start_worker('alice-a')
-    cluster.healthy_all()
-    passed('disable_rotate_and_rejoin')
+    # Rename talos-b and verify directory reflects update.
+    new_name = f"talos-b-{uuid.uuid4().hex[:8]}"
+    renamed_status, renamed_body = cluster.node_http(
+        "alice",
+        None,
+        f"/v1/computers/{talos_b['node_id']}/name",
+        {"displayName": new_name},
+        method="PATCH",
+    )
+    require(renamed_status == 200, f"Rename failed ({renamed_status}): {renamed_body}")
+    require(cluster.info("talos-b")["displayName"] == new_name, "Rename did not persist")
 
+    # Disable then re-enable talos-b via /v1/computers/:nodeId/status.
+    dis_status, dis_body = cluster.node_http(
+        "alice",
+        None,
+        f"/v1/computers/{talos_b['node_id']}/status",
+        {"status": "disabled"},
+        method="PUT",
+    )
+    require(dis_status == 200 and data(dis_body)["status"] == "disabled", f"Disable failed: {dis_body}")
+    blocked_status, blocked_body = cluster.node_http("alice", "talos-b", "/v1/workspace/info")
+    _assert_error(blocked_status, blocked_body, (403, 503), ("permissionDenied", "serviceUnavailable"))
 
-def marker_turn(cluster, user, name):
-    marker = uuid.uuid4().hex
-    filename = f'{name}-{marker}.txt'
-    session, answer, events = cluster.turn(user,
-        f"Use Bash once to run: printf '{marker}' > {filename} . Then reply exactly {marker}.",
-        node_id=cluster.nodes[name]['node_id'])
-    require(marker in answer, 'Model did not return the requested marker')
-    cluster.verify_file(name, filename, marker)
-    require(cluster.query('SELECT execution_node_id FROM sessions WHERE session_key=?', (session,)) == [(cluster.nodes[name]['node_id'],)], 'Session bound to wrong Worker')
-    require(any(event['payload']['type'] == 'messageBlockDelta' for event in events), 'No streamed delta received')
-    return session, filename, marker
+    en_status, en_body = cluster.node_http(
+        "alice",
+        None,
+        f"/v1/computers/{talos_b['node_id']}/status",
+        {"status": "enabled"},
+        method="PUT",
+    )
+    require(en_status == 200 and data(en_body)["status"] == "enabled", f"Enable failed: {en_body}")
+
+    # Stop talos-b -> unavailable; restart -> reconnects over WSS Relay.
+    cluster.stop(talos_b["process"])
+    wait_for(lambda: cluster.info("talos-b")["available"] is False, "talos-b marked unavailable after stop")
+    cluster.start_node("talos-b")
+    ws_status, ws_body = cluster.node_http("alice", "talos-b", "/v1/workspace/info")
+    require(ws_status == 200 and data(ws_body).get("userWorkspaceDir"), f"talos-b failed after reconnect: {ws_body}")
+
+    _assert_connections_has_no_business_tables(cluster)
 
 
 def routing(cluster):
-    with ThreadPoolExecutor(max_workers=2) as tasks:
-        alice = tasks.submit(marker_turn, cluster, 'alice', 'alice-a')
-        bob = tasks.submit(marker_turn, cluster, 'bob', 'bob-a')
-        session, filename, marker = alice.result()
-        bob.result()
-    passed('concurrent_owner_isolation_and_live_events')
-    _, answer, _ = cluster.turn('alice', f'Read {filename} using Bash. Reply with its content and your previous final answer.', session)
-    require(answer.count(marker) >= 2, 'Second Turn did not preserve file and history')
-    history = data(http(f'{cluster.url}/v1/sessions/{session}/history', token=cluster.users['alice']['access_token']))
-    require(len(history['data']) >= 2, 'Control-plane history missing completed Turns')
-    passed('same_node_history_and_workspace')
+    cluster.start(require_model=True)
+    talos_a = cluster.nodes["talos-a"]
+    talos_b = cluster.nodes["talos-b"]
 
-    # Abrupt exit does not get to send Unregister; heartbeat expiry must remove
-    # eligibility while preserving the existing Session's node binding.
-    cluster.nodes['alice-a']['process'].kill()
-    cluster.nodes['alice-a']['process'].wait(timeout=5)
-    wait_for(lambda: not cluster.info('alice-a').get('available'), 'crashed Worker heartbeat expiry', 40)
-    _, response = cluster.start_turn('alice', 'Reply exactly MUST_NOT_RUN', session)
-    require(response.get('error', {}).get('code') == 'serviceUnavailable', f'Pinned Session silently moved: {response}')
-    marker_turn(cluster, 'alice', 'alice-b')
-    passed('pinned_failure_and_new_session_routing')
-    cluster.start_worker('alice-a')
-    cluster.healthy_all()
-    _, answer, _ = cluster.turn('alice', f'Read {filename} and reply with the content.', session)
-    require(marker in answer, 'Worker restart lost the existing Workspace')
-    passed('worker_restart_existing_session')
+    marker_a = f"ROUTE_A_{uuid.uuid4().hex[:8]}"
+    marker_b = f"ROUTE_B_{uuid.uuid4().hex[:8]}"
+    sess_a, text_a, _ = cluster.turn(
+        "alice",
+        f"Reply with exact token {marker_a} and nothing else.",
+        node_id=talos_a["node_id"],
+    )
+    require(marker_a in text_a, f"talos-a response missing marker: {text_a!r}")
 
-    cluster.stop(cluster.server)
-    cluster.start_server()
-    cluster.healthy_all()
-    _, answer, _ = cluster.turn('alice', f'Read {filename} and reply with the content.', session)
-    require(marker in answer, 'Healthy registration after Server restart was not executable')
-    passed('server_restart_existing_session_execution')
+    sess_b, text_b, _ = cluster.turn(
+        "alice",
+        f"Reply with exact token {marker_b} and nothing else.",
+        node_id=talos_b["node_id"],
+    )
+    require(marker_b in text_b, f"talos-b response missing marker: {text_b!r}")
+
+    # Cross-server product routing: send to talos-a HTTP gateway with x-talos-computer = talos-b (and vice versa).
+    ws_b_via_a_status, ws_b_via_a = cluster.node_http(
+        "alice",
+        talos_b["node_id"],
+        "/v1/workspace/info",
+        via=talos_a["url"],
+    )
+    require(ws_b_via_a_status == 200, f"talos-a -> talos-b relay failed: {ws_b_via_a}")
+    require(
+        str(talos_b["home"]) in data(ws_b_via_a)["userWorkspaceDir"],
+        f"Cross-node workspace info did not come from talos-b: {ws_b_via_a}",
+    )
+
+    hist_b_status, hist_b = cluster.node_http(
+        "alice",
+        talos_b["node_id"],
+        f"/v1/sessions/{sess_b}/history",
+        via=talos_a["url"],
+    )
+    require(hist_b_status == 200, f"History via talos-a -> talos-b failed: {hist_b}")
+    require(marker_b in str(hist_b), f"talos-b history missing {marker_b}: {hist_b}")
+
+    ws_a_via_b_status, ws_a_via_b = cluster.node_http(
+        "alice",
+        talos_a["node_id"],
+        "/v1/workspace/info",
+        via=talos_b["url"],
+    )
+    require(ws_a_via_b_status == 200, f"talos-b -> talos-a relay failed: {ws_a_via_b}")
+    require(
+        str(talos_a["home"]) in data(ws_a_via_b)["userWorkspaceDir"],
+        f"Cross-node workspace info did not come from talos-a: {ws_a_via_b}",
+    )
+
+    # Strict session-store isolation between nodes and talos-connections.
+    require(
+        cluster.node_query("talos-a", "SELECT session_key FROM sessions WHERE session_key=?", (sess_a,)),
+        "talos-a missing its own session",
+    )
+    require(
+        not cluster.node_query("talos-a", "SELECT session_key FROM sessions WHERE session_key=?", (sess_b,)),
+        "talos-b session leaked to talos-a",
+    )
+    require(
+        cluster.node_query("talos-b", "SELECT session_key FROM sessions WHERE session_key=?", (sess_b,)),
+        "talos-b missing its own session",
+    )
+    require(
+        not cluster.node_query("talos-b", "SELECT session_key FROM sessions WHERE session_key=?", (sess_a,)),
+        "talos-a session leaked to talos-b",
+    )
+    _assert_connections_has_no_business_tables(cluster)
 
 
 def reliability(cluster):
-    marker = uuid.uuid4().hex
-    filename = f'long-{marker}.txt'
-    before = int(cluster.info('alice-a')['lease_expires_at'])
-    session = f'sess_{uuid.uuid4().hex}'
-    with ThreadPoolExecutor(max_workers=2) as tasks:
-        long_turn = tasks.submit(cluster.turn, 'alice',
-            f"Use Bash once with command: printf 'started'; sleep 40; printf '{marker}' > {filename} . "
-            f'Do not return until it completes. Then reply exactly {marker}.', session, timeout=90, node_id=cluster.nodes['alice-a']['node_id'])
-        other = tasks.submit(marker_turn, cluster, 'bob', 'bob-a')
-        def has_live_tool_call():
-            if long_turn.done():
-                long_turn.result()
-            for path in REPORT.glob(f'{session}_*.jsonl'):
-                # The SSE writer may be in the middle of its next record.
-                records = [json.loads(line)['record'] for line in path.read_text().split('\n')[:-1]]
-                payloads = [record['event']['data']['payload']['type'] for record in records
-                            if record.get('event', {}).get('type') == 'agent']
-                if 'messageBlockStarted' in payloads and any(
-                    record['event']['data']['payload'].get('data', {}).get('block', {}).get('content', {}).get('type') == 'toolCall'
-                    for record in records if record.get('event', {}).get('type') == 'agent'):
-                    require('turnCompleted' not in payloads, 'Tool progress observed only after completion')
-                    return True
-            return False
-        wait_for(has_live_tool_call, 'live tool call while execution is pending', 60)
-        require(not list(cluster.nodes['alice-a']['home'].rglob(filename)), 'Tool finished before streaming observation')
-        passed('progress_arrives_before_worker_side_effect')
-        other.result()
-        passed('other_worker_executes_during_long_turn')
-        session, answer, _ = long_turn.result()
-    require(int(cluster.info('alice-a')['lease_expires_at']) > before, 'Scenario did not cross a lease renewal')
-    require(marker in answer, 'Long Turn did not complete successfully')
-    cluster.verify_file('alice-a', filename, marker)
-    require(not cluster.active_turns(session), 'Long Turn left an active record')
-    passed('long_turn_survives_renewal_and_settles')
+    cluster.start(require_model=True)
+    talos_a = cluster.nodes["talos-a"]
+    talos_b = cluster.nodes["talos-b"]
+
+    sess_b, text_b, _ = cluster.turn(
+        "alice",
+        "Reply RELIABLE_OK.",
+        node_id=talos_b["node_id"],
+    )
+    require("RELIABLE_OK" in text_b, f"Unexpected talos-b reply: {text_b!r}")
+    cluster.wait_node_settlement("talos-b", sess_b)
+
+    # Pause talos-b (SIGSTOP): requests to talos-b fail cleanly while talos-a remains healthy.
+    talos_b["process"].send_signal(signal.SIGSTOP)
+    try:
+        paused_status, paused_body = cluster.node_http(
+            "alice",
+            talos_b["node_id"],
+            "/v1/workspace/info",
+            timeout=15,
+        )
+        _assert_error(
+            paused_status,
+            paused_body,
+            (503, 504),
+            ("serviceUnavailable", "timeout", "providerUnavailable"),
+        )
+        _, text_a, _ = cluster.turn("alice", "Reply HEALTHY_A.", node_id=talos_a["node_id"])
+        require("HEALTHY_A" in text_a, f"talos-a degraded while talos-b paused: {text_a!r}")
+    finally:
+        talos_b["process"].send_signal(signal.SIGCONT)
+
+    # Ensure talos-b is available (restart if relay closed during SIGSTOP) and accepts new turns.
+    if not cluster.info("talos-b")["available"]:
+        cluster.stop(talos_b["process"])
+        cluster.start_node("talos-b")
+    wait_for(lambda: cluster.info("talos-b")["available"], "talos-b recovery after SIGCONT")
+    _, resumed_text, _ = cluster.turn("alice", "Reply RESUMED_B.", node_id=talos_b["node_id"])
+    require("RESUMED_B" in resumed_text, f"talos-b failed after resume: {resumed_text!r}")
+
+    # Verify turn interruption through talos-connections WSS Relay.
+    slow_sess, start_body = cluster.start_turn(
+        "alice",
+        "Use Bash to run: sleep 30 && echo NEVER_REACHED. Then summarize.",
+        node_id=talos_a["node_id"],
+    )
+    turn_id = data(start_body)["turnId"]
+    int_status, int_body = cluster.node_http(
+        "alice",
+        talos_a["node_id"],
+        "/v1/turns/interrupt",
+        {"identity": {"sessionId": slow_sess, "turnId": turn_id}},
+    )
+    require(int_status == 200, f"Turn interrupt failed ({int_status}): {int_body}")
+    cluster.wait_node_settlement("talos-a", slow_sess)
 
 
 def collaboration(cluster):
-    marker = uuid.uuid4().hex
-    filename = f'child-{marker}.txt'
-    session, answer, events = cluster.turn('alice',
-        'Use spawn_agent to create exactly one child named writer. Delegate this exact task: '
-        f'Use Bash to run sleep 15; printf "{marker}" > {filename}, then reply {marker}. '
-        'Immediately use wait_agent with target writer and timeoutMs 60000, without doing other work first. '
-        f'After its successful completion, use Bash to read {filename} and reply {marker}. Do not perform the child task yourself.',
-        timeout=90)
-    require(marker in answer, 'Parent did not receive child result')
-    children = cluster.query('SELECT session_key, execution_node_id FROM sessions WHERE tree_root_session_id=? AND session_key<>?', (session, session))
-    require(len(children) == 1 and children[0][1] == cluster.nodes['alice-a']['node_id'], f'Child node binding incorrect: {children}')
-    results = [block['content']['data'] for event in events if event['payload']['type'] == 'messageCompleted'
-               for block in event['payload']['data']['blocks'] if block['content']['type'] == 'toolResult']
-    waits = [result for result in results if result['toolName'] == 'wait_agent']
-    require(waits, 'Real model did not exercise wait_agent; collaboration not verified')
-    require(all(not result['isError'] for result in waits), 'Remote wait_agent failed; inspect event log')
-    wait_calls = [block for event in events if event['payload']['type'] == 'messageCompleted'
-                  for block in event['payload']['data']['blocks']
-                  if block['content']['type'] == 'toolCall' and block['content']['data']['name'] == 'wait_agent']
-    require(any(block['content']['data']['arguments'].get('value', {}).get('timeoutMs') == 60000
-                and block['completedAt'] - block['startedAt'] >= 10 for block in wait_calls),
-            'Model did not exercise a pending wait exceeding 10s; long wait not verified')
-    child_terminal = cluster.last_worker_event('alice-a', children[0][0])
-    require(child_terminal['payload']['type'] == 'turnCompleted', 'Child did not persist a successful terminal event')
-    cluster.verify_file('alice-a', filename, marker)
-    passed('real_child_wait_result_and_node_affinity')
+    """Verify cross-node standard Session <-> Personal Agent collaboration via talos-connections."""
+    cluster.start(require_model=True)
+    talos_a = cluster.nodes["talos-a"]
+    talos_b = cluster.nodes["talos-b"]
+
+    # 1. Standard Session on Talos A produces a unique handoff token.
+    marker_a = f"HANDOFF_A2B_{uuid.uuid4().hex[:8]}"
+    sess_a, text_a, _ = cluster.turn(
+        "alice",
+        f"Reply with exact handoff code {marker_a} and nothing else.",
+        node_id=talos_a["node_id"],
+    )
+    require(marker_a in text_a, f"Talos A standard session missing marker: {text_a!r}")
+
+    # Verify history on Talos A via talos-connections contains the handoff marker.
+    hist_a_status, hist_a = cluster.node_http(
+        "alice",
+        talos_a["node_id"],
+        f"/v1/sessions/{sess_a}/history",
+    )
+    require(hist_a_status == 200 and marker_a in str(hist_a), f"Talos A history missing marker: {hist_a}")
+
+    # 2. Create Personal Agent on Talos B via talos-connections Relay.
+    agent_b = cluster.create_agent(
+        "alice",
+        talos_b["node_id"],
+        "reviewer-b",
+        "Reviewer B",
+        description="Remote reviewer Personal Agent on Talos B",
+    )
+    agent_b_conv_id = agent_b["summary"]["conversationSessionId"]
+    require(agent_b_conv_id, f"Talos B Personal Agent missing conversationSessionId: {agent_b}")
+
+    # Verify Talos A can also discover Talos B's Personal Agent via talos-connections Relay.
+    agents_b_status, agents_b_body = cluster.node_http(
+        "alice",
+        talos_b["node_id"],
+        "/v1/agents",
+        via=talos_a["url"],
+    )
+    require(agents_b_status == 200, f"List Talos B agents via Talos A failed: {agents_b_body}")
+    listed_b_ids = {item["agentRef"]["agentId"] for item in data(agents_b_body)["agents"]}
+    require("reviewer-b" in listed_b_ids, f"reviewer-b not visible in relayed /v1/agents: {agents_b_body}")
+
+    # 3. Standard Session on Talos A -> Personal Agent on Talos B via talos-connections Relay.
+    _, reply_b, events_b = cluster.send_session(
+        "alice",
+        talos_b["node_id"],
+        agent_b_conv_id,
+        f"Received from Talos A session {sess_a}: {text_a.strip()}. Confirm by echoing exact token {marker_a}.",
+    )
+    require(marker_a in reply_b, f"Talos B Personal Agent did not process Talos A handoff: {reply_b!r}")
+    require(events_b[-1]["payload"]["type"] == "turnCompleted", "Talos B Personal Agent turn did not complete")
+    require(
+        cluster.node_query("talos-b", "SELECT session_key FROM sessions WHERE session_key=?", (agent_b_conv_id,)),
+        "Talos B did not persist Personal Agent conversation session",
+    )
+
+    # 4. Reverse direction: Personal Agent on Talos A + Standard Session on Talos B -> Talos A Personal Agent.
+    agent_a = cluster.create_agent(
+        "alice",
+        talos_a["node_id"],
+        "planner-a",
+        "Planner A",
+        description="Remote planner Personal Agent on Talos A",
+    )
+    agent_a_conv_id = agent_a["summary"]["conversationSessionId"]
+    require(agent_a_conv_id, f"Talos A Personal Agent missing conversationSessionId: {agent_a}")
+
+    marker_b = f"HANDOFF_B2A_{uuid.uuid4().hex[:8]}"
+    sess_b, text_b, _ = cluster.turn(
+        "alice",
+        f"Reply with exact handoff code {marker_b} and nothing else.",
+        node_id=talos_b["node_id"],
+    )
+    require(marker_b in text_b, f"Talos B standard session missing marker: {text_b!r}")
+
+    # Route send from Talos B's gateway through talos-connections Relay to Talos A's Personal Agent.
+    _, reply_a, events_a = cluster.send_session(
+        "alice",
+        talos_a["node_id"],
+        agent_a_conv_id,
+        f"Received from Talos B session {sess_b}: {text_b.strip()}. Confirm by echoing exact token {marker_b}.",
+        via=talos_b["url"],
+    )
+    require(marker_b in reply_a, f"Talos A Personal Agent did not process Talos B handoff: {reply_a!r}")
+    require(events_a[-1]["payload"]["type"] == "turnCompleted", "Talos A Personal Agent turn did not complete")
+    require(
+        cluster.node_query("talos-a", "SELECT session_key FROM sessions WHERE session_key=?", (agent_a_conv_id,)),
+        "Talos A did not persist Personal Agent conversation session",
+    )
+
+    # 5. Strict owner isolation: Bob cannot read or send to Alice's Personal Agents or Sessions.
+    for path, body in (
+        ("/v1/agents/reviewer-b", None),
+        (f"/v1/sessions/{agent_b_conv_id}/send", {"clientRequestId": "bob-denied", "sessionId": agent_b_conv_id, "input": {"type": "text", "text": "hijack"}}),
+        (f"/v1/sessions/{sess_a}/history", None),
+    ):
+        bob_status, bob_body = cluster.node_http("bob", talos_b["node_id"], path, body)
+        _assert_error(bob_status, bob_body, (403, 404), ("permissionDenied", "resourceNotFound"))
+
+    _assert_connections_has_no_business_tables(cluster)
 
 
 def workspace(cluster):
-    marker = 'preference_' + uuid.uuid4().hex
-    session, _, events = cluster.turn('alice',
-        f'For all our future work, remember that my required report identifier is {marker}. '
-        'This is a permanent collaboration preference. Do not call any tools in this Turn. Just acknowledge it.')
-    tool_results = [block['content']['data'] for event in events if event['payload']['type'] == 'messageCompleted'
-                    for block in event['payload']['data']['blocks'] if block['content']['type'] == 'toolResult']
-    require(not tool_results, 'Model called a tool despite the scenario instruction; automatic reflection not isolated')
-    user_id = cluster.users['alice']['user']['user_id']
-    server_workspace = cluster.server_home / 'workspace-talos' / user_id
-    node_workspace = cluster.nodes['alice-a']['home'] / 'worker-workspaces' / user_id
-    artifacts = [json.loads(line) for path in (node_workspace / 'sessions' / session).glob('*.jsonl')
-                 for line in path.read_text().splitlines() if line.strip()]
-    require(any(record.get('kind') == 'transcript' for record in artifacts), f'Worker transcript missing for {session}')
-    passed('remote_transcript_persisted_on_worker')
-    unexpected = [str(path.relative_to(server_workspace)) for path in server_workspace.rglob('*') if path.is_file()]
-    require(not unexpected, f'Remote Workspace files were created on control plane: {unexpected}')
-    memories = list(node_workspace.rglob('MEMORY.md'))
-    require(any(marker in path.read_text() for path in memories), 'Automatic reflection did not persist MEMORY.md on Worker')
-    _, answer, _ = cluster.turn('alice', 'What is my required report identifier? Reply only with the identifier.')
-    require(marker in answer, 'New remote Session cannot read Worker Memory')
-    wait_for(lambda: cluster.worker_query('alice-a', 'SELECT covered_until_source_seq FROM dream_cursors WHERE session_id=? AND covered_until_source_seq>0', (session,)),
-             'scheduled Dream Memory commits on bound Worker and product consumes its result', 90)
-    dream_files = [path for path in node_workspace.rglob('*.md') if path.name != 'MEMORY.md']
-    require(any(marker in path.read_text() for path in dream_files), 'Dream Memory content was not persisted on Worker')
-    usage = cluster.worker_query('alice-a', 'SELECT DISTINCT usage_kind FROM turn_usage WHERE session_id=?', (session,))
-    require({('memory',), ('dream',)} <= set(usage), f'Memory model usage not accounted on control plane: {usage}')
-    worker_config = yaml.safe_load((cluster.nodes['alice-a']['home'] / 'conf/talos.yaml').read_text())
-    selected = worker_config['agent'].get('inner_model') or {
-        'provider': worker_config['llm']['provider'], 'id': worker_config['llm']['model']}
-    recorded = cluster.worker_query(
-        'alice-a', "SELECT model_provider,model_id,last_request_id,total_tokens FROM turn_usage WHERE session_id=? AND usage_kind='dream'",
-        (session,))
-    require(recorded and all(row[:2] == (selected['provider'], selected['id']) for row in recorded),
-            f'Dream usage did not retain the target Worker model: {recorded}')
-    with sqlite3.connect(f"file:{cluster.nodes['alice-a']['home']}/data/talos.db?mode=ro", uri=True) as source:
-        source_calls = {json.loads(row[0])['modelUsage']['requestId'] for row in source.execute(
-            'SELECT formation_json FROM dream_formations WHERE session_id=?', (session,))}
-    require(all(row[2] in source_calls for row in recorded), 'Product Dream accounting lost the Worker call identity')
-    require(not (cluster.server_home / 'data/worker').exists(),
-            'Pure control-plane Server instantiated a local Worker execution namespace')
-    require(cluster.query('SELECT workspace_id FROM sessions WHERE session_key=?', (session,)) == [('remote-team',)],
-            'Session lost the Worker-only Workspace identity')
-    title_usage = cluster.worker_query(
-        'alice-a', "SELECT model_provider,model_id,last_request_id FROM turn_usage WHERE session_id=? AND usage_kind='title'",
-        (session,))
-    require(title_usage and all(row[:2] == (selected['provider'], selected['id']) for row in title_usage),
-            'Title generation did not use the target Worker model')
-    with sqlite3.connect(f"file:{cluster.nodes['alice-a']['home']}/data/talos.db?mode=ro", uri=True) as source:
-        title_calls = {json.loads(row[0])['modelUsage']['requestId'] for row in source.execute(
-            'SELECT result_json FROM session_title_results WHERE session_id=?', (session,))}
-    require(all(row[2] in title_calls for row in title_usage), 'Product title accounting lost the Worker call identity')
-    passed('auxiliary_models_and_workspace_stay_on_target_worker_without_embedded_server_worker')
-    unexpected = [str(path.relative_to(server_workspace)) for path in server_workspace.rglob('*') if path.is_file()]
-    require(not unexpected, f'Maintenance created remote Workspace files on control plane: {unexpected}')
-    passed('scheduled_dream_memory_on_worker_with_control_plane_usage')
-    passed('workspace_memory_and_artifacts_stay_on_worker')
+    cluster.start(require_model=True)
+    talos_a = cluster.nodes["talos-a"]
+    talos_b = cluster.nodes["talos-b"]
 
+    ws_a = data(cluster.node_http("alice", talos_a["node_id"], "/v1/workspace/info")[1])["userWorkspaceDir"]
+    ws_b = data(cluster.node_http("alice", talos_b["node_id"], "/v1/workspace/info")[1])["userWorkspaceDir"]
+    require(ws_a != ws_b, f"Distinct nodes shared workspace dir: {ws_a}")
+    require(str(talos_a["home"]) in ws_a and str(talos_b["home"]) in ws_b, f"Unexpected workspace paths: {ws_a}, {ws_b}")
 
-    completed_at = cluster.last_worker_event('alice-a', session)['occurredAt']
-    node_date = datetime.fromtimestamp(completed_at, ZoneInfo('Pacific/Kiritimati')).strftime('%Y-%m-%d')
-    control_date = datetime.fromtimestamp(completed_at, ZoneInfo('Pacific/Honolulu')).strftime('%Y-%m-%d')
-    require(node_date != control_date, 'Timezone fixture did not cross a date boundary')
-    require((node_workspace / 'memory' / f'{node_date}.md').is_file(), 'Dream Memory did not use Worker-local date')
-    require(not (node_workspace / 'memory' / f'{control_date}.md').exists(), 'Dream Memory used control-plane date')
-    passed('worker_policy_and_date_are_independent_of_control_plane_timezone')
-    return session
+    file_a = f"talos_a_iso_{uuid.uuid4().hex[:8]}.txt"
+    marker_a = f"MARKER_A_{uuid.uuid4().hex}"
+    _, reply_a, _ = cluster.turn(
+        "alice",
+        f"Use Bash once to run: printf '%s' '{marker_a}' > '{file_a}'. Then reply WROTE_A.",
+        node_id=talos_a["node_id"],
+    )
+    require("WROTE_A" in reply_a, f"Unexpected talos-a tool reply: {reply_a!r}")
+    cluster.verify_file("talos-a", file_a, marker_a)
 
-
-def rpc_boundaries(cluster):
-    first, _, _ = marker_turn(cluster, 'alice', 'alice-a')
-    worker = cluster.nodes['alice-a']['process']
-    # The existing Service has a process-wide execution gate for close. Exercise
-    # the methods separately so the second request actually reaches a live node.
-    for operation in ('compact', 'close'):
-        worker.send_signal(signal.SIGSTOP)
-        try:
-            started = time.monotonic()
-            response = http(f'{cluster.url}/v1/sessions/{first}/{operation}', {}, cluster.users['alice']['access_token'], 45)
-            require(response.get('error', {}).get('code') == 'timeout', f'{operation} did not return a typed timeout: {response}')
-            require(time.monotonic() - started < 40, f'{operation} deadline did not bound the call')
-            require(not cluster.active_turns(first),
-                    'Uncommitted admission timeout left an active Turn')
-        finally:
-            worker.send_signal(signal.SIGCONT)
-        cluster.healthy_all()
-    passed('nonresponsive_worker_unary_and_admission_are_bounded')
-
-    marker = uuid.uuid4().hex
-    started_file, forbidden_file = f'shutdown-start-{marker}.txt', f'shutdown-forbidden-{marker}.txt'
-    session, response = cluster.start_turn('alice',
-        f"Use Bash once to run exactly: printf '{marker}' > {started_file}; sleep 5; printf '{marker}' > {forbidden_file} . Do not use other tools.")
-    data(response)
-    wait_for(lambda: list(cluster.nodes['alice-a']['home'].rglob(started_file)), 'running tool before graceful shutdown', 45)
-    cluster.server.send_signal(signal.SIGSTOP)
-    try:
-        worker.terminate()
-        # Unregister cannot reach the paused control plane. Local revocation must
-        # nevertheless stop Bash before its delayed file write.
-        wait_for(lambda: worker.poll() is not None, 'Worker shutdown with unavailable control plane', 25)
-        require(not list(cluster.nodes['alice-a']['home'].rglob(forbidden_file)), 'Shutdown waited for Unregister before cancelling execution')
-    finally:
-        cluster.server.send_signal(signal.SIGCONT)
-    completed = cluster.worker_query('alice-a', "SELECT count(*) FROM execution_events WHERE session_id=? AND event_kind='turnCompleted'", (session,))
-    require(completed == [(0,)], 'Interrupted transport fabricated completion')
-    passed('graceful_shutdown_revokes_locally_before_unregister')
-
-
-def lease_expiry(cluster):
-    expiry = max(int(cluster.info(name)['lease_expires_at']) for name in cluster.nodes)
-    cluster.server.send_signal(signal.SIGSTOP)
-    try:
-        deadline = time.monotonic() + max(0, expiry - time.time()) + 3
-        while time.monotonic() < deadline:
-            require(all(node['process'].poll() is None for node in cluster.nodes.values()),
-                    'Worker exited while control plane was unavailable')
-            time.sleep(0.5)
-    finally:
-        cluster.server.send_signal(signal.SIGCONT)
-    cluster.healthy_all()
-    require(all(int(cluster.info(name)['lease_expires_at']) > expiry for name in cluster.nodes),
-            'Workers did not acquire new leases after the outage')
-    passed('expired_inflight_control_rpc_reregisters_without_worker_exit')
+    file_b = f"talos_b_iso_{uuid.uuid4().hex[:8]}.txt"
+    marker_b = f"MARKER_B_{uuid.uuid4().hex}"
+    _, reply_b, _ = cluster.turn(
+        "alice",
+        f"Use Bash once to run: printf '%s' '{marker_b}' > '{file_b}'. Then reply WROTE_B.",
+        node_id=talos_b["node_id"],
+    )
+    require("WROTE_B" in reply_b, f"Unexpected talos-b tool reply: {reply_b!r}")
+    cluster.verify_file("talos-b", file_b, marker_b)
 
 
 def parity(cluster):
-    token = cluster.users['alice']['access_token']
-    node_id = cluster.nodes['alice-a']['node_id']
-    models = data(http(cluster.url + '/v1/models?nodeId=' + node_id, token=token))['models']
-    image_model = os.environ.get('TALOS_E2E_IMAGE_MODEL', 'deepseek-flash')
-    cluster.model = next(model for model in models if model['id'] == image_model)
-    marker = 'attached_' + uuid.uuid4().hex
-    attachment = ROOT / 'talos-e2e/fixtures/multi-node-parity-blue.png'
-    upload = subprocess.run(['curl', '-sS', '--noproxy', '*', '-X', 'POST', cluster.url + '/v1/files',
-                             '-H', f'Authorization: Bearer {token}', '-H', f'x-talos-computer: {node_id}',
-                             '-F', 'metadata={"filename":"attached.png","scope":{"type":"personal"},"tags":[],"metadata":{}};type=application/json',
-                             '-F', f'file=@{attachment};type=image/png'], check=False, capture_output=True)
-    require(upload.returncode == 0, f'Attachment upload transport failed: curl exit {upload.returncode}')
-    file_id = data(json.loads(upload.stdout))['file']['fileId']
-    session, response = cluster.start_turn('alice', f'Describe the dominant non-white color in the attached image, in English. Remember this session identifier: {marker}. Include it in your answer.', file_ids=[file_id], node_id=node_id)
-    events = cluster.events('alice', session, data(response)['turnId'], 90)
-    require(events[-1]['payload']['type'] == 'turnCompleted', 'Attached input failed remotely')
-    require('blue' in final_answer(events).lower() and marker in final_answer(events), 'Worker did not receive and describe the attached image')
-    passed('attachment_resolved_by_selected_worker')
+    cluster.start(require_model=True)
+    for label in ("talos-a", "talos-b"):
+        node = cluster.nodes[label]
+        m1 = f"PARITY_1_{label}_{uuid.uuid4().hex[:6]}"
+        m2 = f"PARITY_2_{label}_{uuid.uuid4().hex[:6]}"
+        session_id, text1, _ = cluster.turn(
+            "alice",
+            f"Reply with exact token {m1}.",
+            node_id=node["node_id"],
+        )
+        require(m1 in text1, f"{label} initial turn missing {m1}: {text1!r}")
 
-    data(http(f'{cluster.url}/v1/sessions/{session}/compact', {}, token, timeout=90))
-    workspace = cluster.nodes['alice-a']['home'] / 'workspace-talos' / cluster.users['alice']['user']['user_id']
-    artifacts = [json.loads(line) for path in (workspace / 'sessions' / session).glob('*.jsonl')
-                 for line in path.read_text().splitlines() if line.strip()]
-    require(any(record.get('kind') == 'summary' for record in artifacts), 'Explicit compaction produced no Worker summary')
-    _, answer, _ = cluster.turn('alice', 'What was the session identifier given with the attachment? Reply with the identifier only.', session)
-    require(marker in answer, 'Compacted remote Session lost context')
-    passed('explicit_remote_compaction_preserves_context_and_worker_summary')
+        _, text2, _ = cluster.send_session(
+            "alice",
+            node["node_id"],
+            session_id,
+            f"Reply with exact token {m2}.",
+        )
+        require(m2 in text2, f"{label} session/send missing {m2}: {text2!r}")
 
-    session, response = cluster.start_turn('alice',
-        'Call AskUserQuestion exactly once. Use header Execution Mode, question Choose mode, '
-        'and exactly these options: id plan, label Plan, description Explore before execution; '
-        'id direct, label Direct, description Execute immediately. '
-        'After receiving the answer, reply QUESTION_RESUMED_OK.', session)
-    turn_id = data(response)['turnId']
-    waiting = cluster.events('alice', session, turn_id, 90)
-    require(waiting[-1]['payload']['type'] == 'waitingForInput', 'Remote question did not enter waiting state')
-    action = waiting[-1]['payload']['data']['action']
-    require(action['params']['type'] == 'question', 'Expected a typed question action')
-    require(any((workspace / 'sessions' / session).rglob('*')), 'Worker has no continuation artifacts')
-    records = [json.loads(line)['record'] for line in (REPORT / f'{session}_{turn_id}.jsonl').read_text().splitlines()]
-    cursor = records[-1]['eventId']
-    # Prove durable continuation survives a real Worker process restart.
-    cluster.stop(cluster.nodes['alice-a']['process'])
-    cluster.start_worker('alice-a')
-    cluster.healthy_all()
-    resumed = data(http(cluster.url + '/v1/turns/input', {
-        'identity': {'sessionId': session, 'turnId': turn_id},
-        'input': {'type': 'userActionResponse', 'actionId': action['actionId'],
-                  'response': {'type': 'question', 'response': {'type': 'selectedOption', 'optionId': 'plan'}}},
-        'clientRequestId': None}, token))
-    require(resumed['identity']['turnId'] == turn_id, 'User action started a different logical Turn')
-    events = cluster.events('alice', session, turn_id, 90, after=cursor)
-    require(events[-1]['payload']['type'] == 'turnCompleted' and 'QUESTION_RESUMED_OK' in final_answer(events),
-            'Remote continuation did not resume after Worker restart')
-    require(not cluster.active_turns(session), 'Resumed Turn left active state')
-    passed('remote_question_continuation_survives_worker_restart')
-    server_workspace = cluster.server_home / 'workspace-talos' / cluster.users['alice']['user']['user_id']
-    require(not any(path.is_file() for path in server_workspace.rglob('*')), 'Compaction or continuation wrote control-plane Workspace files')
+        hist_status, hist_body = cluster.node_http("alice", node["node_id"], f"/v1/sessions/{session_id}/history")
+        require(hist_status == 200 and m1 in str(hist_body) and m2 in str(hist_body), f"{label} history mismatch: {hist_body}")
 
-    embedded_marker = uuid.uuid4().hex
-    embedded_file = f'embedded-{embedded_marker}.txt'
-    cluster.enroll_management_host('admin')
-    passed('management_host_enrolled_through_public_sign_in_bootstrap')
-    embedded_session, _, _ = cluster.turn('admin', f"Use Bash to run printf '{embedded_marker}' > {embedded_file}, then acknowledge.", node_id='embedded')
-    require(cluster.query('SELECT execution_node_id FROM sessions WHERE session_key=?', (embedded_session,)) == [('embedded',)],
-            'User without remote nodes did not retain embedded routing')
-    local_files = list(cluster.server_home.rglob(embedded_file))
-    require(len(local_files) == 1 and local_files[0].read_text() == embedded_marker, 'Embedded Worker did not execute locally')
-    require(not any(list(node['home'].rglob(embedded_file)) for node in cluster.nodes.values()), 'Embedded execution leaked to remote nodes')
-    passed('same_worker_library_preserves_embedded_execution')
+        compact_status, compact_body = cluster.node_http(
+            "alice",
+            node["node_id"],
+            f"/v1/sessions/{session_id}/compact",
+            method="POST",
+        )
+        require(compact_status == 200 and compact_body.get("status") == "success", f"{label} compact failed: {compact_body}")
+
+        close_status, close_body = cluster.node_http(
+            "alice",
+            node["node_id"],
+            f"/v1/sessions/{session_id}/close",
+            method="POST",
+        )
+        require(close_status == 200 and close_body.get("status") == "success", f"{label} close failed: {close_body}")
+
+        rows = cluster.node_query("talos-a" if label == "talos-a" else "talos-b",
+                                  "SELECT session_key FROM sessions WHERE session_key=?",
+                                  (session_id,))
+        require(len(rows) == 1, f"{label} unified sessions row missing for {session_id}")
+        event_record = cluster.last_node_event(label, session_id)
+        require(isinstance(event_record, dict), f"{label} history jsonl event unreadable")
 
 
-def final_answer(events):
-    return ''.join(block['content']['data']['text'] for event in events
-                   if event['payload']['type'] == 'messageCompleted'
-                   for block in event['payload']['data']['blocks']
-                   if block['content']['type'] == 'assistantText' and block['content']['data']['phase'] == 'finalAnswer')
+def lease_expiry(cluster):
+    cluster.start(require_model=False)
+    cred_exp = int(time.time()) + 4
+    node_c = cluster.start_node("talos-c", owner="alice", credential_expires_at=cred_exp)
+    node_c_id = node_c["node_id"]
+
+    info = cluster.info("talos-c")
+    require(info["available"] is True, f"talos-c should initially be available: {info}")
+    require(
+        info["leaseExpiresAt"] is not None and info["leaseExpiresAt"] <= cred_exp,
+        f"talos-c lease should be bounded by short credentialExpiresAt={cred_exp}: {info}",
+    )
+
+    wait_for(
+        lambda: cluster.info("talos-c")["available"] is False,
+        "talos-c lease expiry transition to unavailable",
+        seconds=15,
+    )
+    expired_status, expired_body = cluster.node_http("alice", node_c_id, "/v1/workspace/info")
+    _assert_error(expired_status, expired_body, (503,), ("serviceUnavailable",))
+
+    # Rotate credential and restart talos-c -> restores WSS Relay availability.
+    rot_status, rot_body = cluster.node_http(
+        "alice",
+        None,
+        f"/v1/computers/{node_c_id}/credential",
+        {"expiresAt": int(time.time()) + 600},
+    )
+    require(rot_status == 200, f"Credential rotation failed: {rot_body}")
+    new_token = data(rot_body)["credential"]["token"]
+    cluster.stop(node_c["process"])
+    cluster.start_node("talos-c", owner="alice", node_id=node_c_id, credential_token=new_token)
+
+    ok_status, ok_body = cluster.node_http("alice", node_c_id, "/v1/workspace/info")
+    require(ok_status == 200 and data(ok_body).get("userWorkspaceDir"), f"talos-c unavailable after rotation: {ok_body}")
 
 
-if __name__ == '__main__':
+def rpc_boundaries(cluster):
+    cluster.start(require_model=False)
+    talos_a_id = cluster.nodes["talos-a"]["node_id"]
+
+    # 1. Unauthenticated access rejected with 401.
+    for path, comp in (("/v1/computers", None), ("/v1/workspace/info", talos_a_id)):
+        status, body = cluster.node_http(None, comp, path)
+        _assert_error(status, body, (401,), ("unauthenticated",))
+
+    # 2. Product route on talos-connections without x-talos-computer fails cleanly.
+    no_hdr_status, no_hdr_body = cluster.node_http("alice", None, "/v1/workspace/info")
+    _assert_error(no_hdr_status, no_hdr_body, (400,), ("invalidRequest",))
+
+    # 3. Non-owner Bob cannot view, route to, rotate credential of, or delete Alice's computer.
+    for method, path, payload, comp in (
+        ("GET", f"/v1/computers/{talos_a_id}", None, None),
+        ("GET", "/v1/workspace/info", None, talos_a_id),
+        ("POST", f"/v1/computers/{talos_a_id}/credential", {"expiresAt": int(time.time()) + 60}, None),
+        ("DELETE", f"/v1/computers/{talos_a_id}", None, None),
+    ):
+        status, body = cluster.node_http("bob", comp, path, payload, method=method)
+        _assert_error(status, body, (403, 404), ("permissionDenied", "resourceNotFound"))
+
+    # 4. Unknown computer UUID rejected.
+    ghost_id = "22222222-2222-4222-8222-222222222222"
+    ghost_status, ghost_body = cluster.node_http("alice", ghost_id, "/v1/workspace/info")
+    _assert_error(ghost_status, ghost_body, (404,), ("resourceNotFound",))
+
+    # 5. Invalid payload rejected with structured error envelope (never 500).
+    bad_turn_status, bad_turn_body = cluster.node_http(
+        "alice",
+        talos_a_id,
+        "/v1/turns/start",
+        {"unexpected": True},
+    )
+    _assert_error(bad_turn_status, bad_turn_body, (400, 422), ("invalidRequest",))
+
+
+SCENARIOS = {
+    "registration": registration,
+    "routing": routing,
+    "reliability": reliability,
+    "collaboration": collaboration,
+    "workspace": workspace,
+    "parity": parity,
+    "lease_expiry": lease_expiry,
+    "rpc_boundaries": rpc_boundaries,
+}
+
+
+def main():
+    if len(sys.argv) != 2 or sys.argv[1] not in SCENARIOS:
+        raise SystemExit(f"Usage: {sys.argv[0]} <{'|'.join(SCENARIOS)}>")
     scenario = sys.argv[1]
-    cluster = None
-    outcome = 'FAIL'
+    cluster = Cluster()
+    outcome = "FAIL"
     try:
-        cluster = Cluster(dream_maintenance=scenario == 'workspace')
-        cluster.start()
-        passed('three_real_workers_created_through_public_api')
-        {'registration': registration, 'routing': routing, 'reliability': reliability,
-         'collaboration': collaboration, 'workspace': workspace, 'parity': parity, 'lease_expiry': lease_expiry, 'rpc_boundaries': rpc_boundaries}[scenario](cluster)
-        outcome = 'PASS'
-    except Exception as error:
-        print(f'DETAIL {type(error).__name__}: {error}', flush=True)
-        traceback.print_exc()
+        SCENARIOS[scenario](cluster)
+        outcome = "PASS"
     finally:
-        if cluster is not None:
-            cluster.close()
-    print(f'CASE multi_node_{scenario} {outcome}', flush=True)
-    (REPORT / 'result.json').write_text(json.dumps({'scenario': scenario, 'status': outcome}) + '\n')
-    sys.exit(0 if outcome == 'PASS' else 1)
+        cluster.close()
+        print(f"CASE multi_node_{scenario} {outcome}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

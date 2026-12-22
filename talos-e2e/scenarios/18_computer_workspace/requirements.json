@@ -18,7 +18,7 @@
     ],
     "binaries": [
       "server",
-      "worker",
+      "connections",
       "app_server"
     ]
   },
@@ -34,10 +34,10 @@
       ],
       "checks": [
         "docker",
-        "worker_image"
+        "server_image"
       ],
       "env": [
-        "TALOS_E2E_WORKER_IMAGE"
+        "TALOS_E2E_SERVER_IMAGE"
       ],
       "binaries": [
         "server"

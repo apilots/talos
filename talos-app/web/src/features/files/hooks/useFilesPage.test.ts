@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
 
 import { createQueryWrapper } from "@/shared/test/query-wrapper";
+import { QueryClient } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { FileInfo } from "@talos/sdk-browser";
 
+import { useAppStore } from "@/shared/store/app-store";
+import { fileMetadataKey } from "../api";
 import { classifyFile, formatFileMeta, getFileExtension, useFilesPage } from "./useFilesPage";
 
 const selection = vi.hoisted(() => ({ nodeId: "embedded", cloud: { list: vi.fn(), read: vi.fn() } }));
@@ -150,6 +153,33 @@ describe("useFilesPage", () => {
       metadata: { source: "reviewed" },
     });
     expect(fileApi.delete).toHaveBeenCalledWith({ fileId: FILE.fileId });
+  });
+
+  it("closes open RightWorkspace preview tabs and clears metadata cache when deleting a previewed file", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    useAppStore.setState({
+      workspaceOwner: { scope: "test-connection", context: { kind: "files" } },
+      workspaceSnapshots: {},
+      workspaceWindows: [],
+      workspaceActiveKey: null,
+      workspaceOpen: false,
+      workspaceExpanded: false,
+    });
+    useAppStore.getState().openWorkspaceWindow({ kind: "file", fileId: FILE.fileId, nodeId: "embedded" });
+    useAppStore.getState().openWorkspaceWindow({ kind: "file", fileId: "other-file", nodeId: "embedded" });
+    queryClient.setQueryData(fileMetadataKey("test-connection", FILE.fileId, { sessionId: undefined, nodeId: "embedded" }), { file: FILE });
+
+    const { result } = renderHook(() => useFilesPage(), { wrapper: createQueryWrapper(queryClient) });
+    await waitFor(() => expect(result.current.items).toEqual([FILE]));
+
+    await act(async () => result.current.deleteFile(FILE.fileId));
+
+    expect(useAppStore.getState().workspaceWindows).toEqual([
+      { kind: "file", fileId: "other-file", nodeId: "embedded" },
+    ]);
+    expect(queryClient.getQueryData(fileMetadataKey("test-connection", FILE.fileId, { sessionId: undefined, nodeId: "embedded" }))).toBeUndefined();
+    expect(fileApi.read).not.toHaveBeenCalled();
+    queryClient.clear();
   });
 });
 

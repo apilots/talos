@@ -13,7 +13,7 @@ from delegation_watch import capture_events, collaboration_snapshot, record_even
 
 def create_journal(db):
     db.executescript("""
-        CREATE TABLE execution_sessions(session_id TEXT PRIMARY KEY,generation INTEGER,retired INTEGER,active_turn_id TEXT);
+        CREATE TABLE sessions(session_key TEXT PRIMARY KEY,generation INTEGER,retired INTEGER,active_turn_id TEXT);
         CREATE TABLE child_sessions(session_id TEXT PRIMARY KEY,agent_path TEXT);
         CREATE TABLE execution_events(event_offset INTEGER PRIMARY KEY,session_id TEXT,generation INTEGER,turn_id TEXT,
             sequence INTEGER,body_offset INTEGER,body_bytes INTEGER,event_kind TEXT,settlement_json TEXT,capture_json TEXT);
@@ -25,12 +25,12 @@ def create_journal(db):
 
 
 def add_session(db, session, path, active=None):
-    db.execute("INSERT INTO execution_sessions VALUES (?,0,0,?)", (session, active))
+    db.execute("INSERT INTO sessions VALUES (?,0,0,?)", (session, active))
     db.execute("INSERT INTO child_sessions VALUES (?,?)", (session, path))
 
 
 def add_event(db, database, session, turn, sequence, event_seq, payload, *, generation=0, settlement=None):
-    directory = database.parent / "worker/execution.sqlite.history"
+    directory = database.parent / "history"
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"{hashlib.sha256(session.encode()).hexdigest()}-{generation}.jsonl"
     event = {"identity": {"sessionId": session, "turnId": turn}, "sequence": sequence,
@@ -55,12 +55,12 @@ class DelegationWatchTest(unittest.TestCase):
                 add_session(db, "child", "/root/a/b")
                 add_event(db, database, "child", "old", 1, 1, {"type": "turnCompleted"},
                           settlement={"type": "finished"})
-                db.execute("UPDATE execution_sessions SET generation=1")
+                db.execute("UPDATE sessions SET generation=1")
                 add_event(db, database, "child", "new", 1, 2, {"type": "turnStarted"}, generation=1)
                 add_event(db, database, "child", "new", 2, 3, {"type": "turnFailed", "data": {
                     "error": {"code": "internalError", "message": "Private failure detail"}}},
                           generation=1, settlement={"type": "finished"})
-            old_log = database.parent / "worker/execution.sqlite.history" / f"{hashlib.sha256(b'child').hexdigest()}-0.jsonl"
+            old_log = database.parent / "history" / f"{hashlib.sha256(b'child').hexdigest()}-0.jsonl"
             old_log.unlink()
             self.assertEqual(collaboration_snapshot(database),
                              {"childSessions": 1, "maxDepth": 2, "childTurns": {"turnFailed": 1}})

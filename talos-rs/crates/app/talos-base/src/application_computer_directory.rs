@@ -210,9 +210,11 @@ pub(crate) async fn maintain(
             let Some(host) = host.upgrade() else {
                 return Ok(());
             };
-            if host.account_connections_allowed(&actor.user_id)
-                && host.node_type == talos_types::NodeType::Personal
-            {
+            let verified_locally = actor
+                .access_token
+                .as_deref()
+                .is_some_and(|token| host.auth_service.local_identity(token).is_ok());
+            if host.account_connections_allowed(&actor.user_id) && verified_locally {
                 host.refresh_computer_directory(&actor).await?;
             }
             Ok::<_, talos_error::TalosError>(())

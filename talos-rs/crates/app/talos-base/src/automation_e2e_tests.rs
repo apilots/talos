@@ -58,7 +58,6 @@ fn config(home: &Path) -> Config {
     let mut config = config.with_runtime_paths(paths);
     config.apply_derived_paths();
     config.gateway.auth = true;
-    config.agent_node.control_plane = None;
     config.agent_node.runner = None;
     persist(&config);
     config

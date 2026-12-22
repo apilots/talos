@@ -90,7 +90,7 @@ from automation_observation import events, worker_database
 
 database = worker_database(sys.argv[1])
 with sqlite3.connect(f"file:{database}?mode=ro", uri=True) as db:
-    active = db.execute("SELECT active_turn_id FROM execution_sessions WHERE session_id=?", (sys.argv[2],)).fetchone()
+    active = db.execute("SELECT active_turn_id FROM sessions WHERE session_key=?", (sys.argv[2],)).fetchone()
 if active and active[0]:
     print("active")
 else:
@@ -178,12 +178,12 @@ tmux send-keys -t "${TUI_SESSION_NAME}" Down Enter >/dev/null
 for _ in $(seq 1 80); do
   display="$(python3 "${TALOS_E2E_DIR}/scripts/automation_observation.py" "${TALOS_HOME}" "${session_id}")"
   effective_mode="$(json_get "${display}" "permission_mode")"
-  if [[ "${effective_mode}" == "PERMISSION_MODE_ASK_FOR_APPROVAL" ]]; then
+  if [[ "${effective_mode}" == "askForApproval" ]]; then
     break
   fi
   sleep 0.25
 done
-if [[ "${effective_mode:-}" != "PERMISSION_MODE_ASK_FOR_APPROVAL" ]]; then
+if [[ "${effective_mode:-}" != "askForApproval" ]]; then
   dump_failure_context
   echo "CASE tui_permissions_mode FAIL mode=${effective_mode:-}"
   exit 1

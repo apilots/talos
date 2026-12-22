@@ -17,7 +17,7 @@ import yaml
 from playwright.sync_api import expect, sync_playwright
 
 from automation_model_fixture import assert_selection, prepare
-from e2e_net import allocate_ephemeral_port as free_port, http_json_response, start_http_server, wait_for as _wait_for
+from e2e_net import allocate_ephemeral_port as free_port, api_data, http_json_response, start_http_server, wait_for as _wait_for
 from lifecycle import stop_processes
 from session_pinning import verify_session_pinning
 from automation_observation import definition as worker_definition, events as worker_events, worker_database
@@ -26,9 +26,26 @@ ROOT = Path(__file__).resolve().parents[2]
 REPORT = Path(os.environ['TALOS_SCENARIO_REPORT_DIR'])
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'computer_workspace'))
 from deletion_auth_fixture import Handler as ContractAuthHandler, TOKENS, USERS
-from fixture import Cluster, data, http, wait_for_enrolled_computer
 
 AUTH_TOKEN = 'e2e-automation-admin'
+
+
+def http(url, body=None, token=None, timeout=30, *, method=None):
+    return http_json_response(url, body, token=token, timeout=timeout, method=method)[1]
+
+
+def data(response):
+    return api_data(response, 'HTTP API failed')
+
+
+def wait_for_enrolled_computer(read_local_id, description):
+    def enrolled_id():
+        node_id = read_local_id()
+        return node_id if node_id and node_id != 'embedded' else None
+
+    node_id = wait_for(enrolled_id, description)
+    assert str(uuid.UUID(node_id)) == node_id, f'{description} returned non-canonical UUID: {node_id}'
+    return node_id
 
 
 def wait_for(probe, description, seconds=40):
@@ -356,7 +373,6 @@ def run(home):
     home.joinpath('.env').write_text('')
     processes = []
     logs = []
-    topology = Cluster()
     TOKENS[AUTH_TOKEN] = {**USERS['alice'], 'user_id': 'user-1', 'role': 'admin'}
     auth, _, _ = start_http_server(ContractAuthHandler)
     try:
@@ -368,6 +384,32 @@ def run(home):
             return process
         model = start('model', ['python3', str(ROOT / 'talos-e2e/scripts/automation_model_fixture.py'), 'serve', str(fixture)])
         wait_for(lambda: (fixture / 'port').exists() if model.poll() is None else False, 'controlled upstream')
+        connections_port = free_port()
+        connections_home = home / 'connections'
+        (connections_home / 'conf').mkdir(parents=True)
+        connections_config_path = connections_home / 'conf/talos.yaml'
+        connections_config = yaml.safe_load((ROOT / 'conf/talos-dev.yaml').read_text())
+        connections_config['gateway'].update(host='127.0.0.1', port=connections_port, auth=True)
+        connections_config['cloud'].update(
+            api_base_url=f'http://127.0.0.1:{auth.server_port}',
+            web_base_url=f'http://127.0.0.1:{auth.server_port}',
+            agent_base_url=f'http://127.0.0.1:{connections_port}',
+            agent_trusted_ca_file=None,
+        )
+        connections_config_path.write_text(yaml.safe_dump(connections_config, sort_keys=False))
+        connections_env = {**os.environ, 'TALOS_HOME': str(connections_home),
+                           'TALOS_CONFIG': str(connections_config_path), 'TALOS_RESOURCE_DIR': str(ROOT)}
+        connections = start('connections', [os.environ.get('TALOS_E2E_CONNECTIONS_BIN',
+                                          str(ROOT / 'talos-rs/target/debug/talos-connections'))], connections_env)
+        connections_origin = f'http://127.0.0.1:{connections_port}'
+        def connections_healthy():
+            assert connections.poll() is None, 'talos-connections exited; inspect connections.log'
+            try:
+                return urllib.request.urlopen(connections_origin + '/health', timeout=1).status == 200
+            except OSError:
+                return False
+        wait_for(connections_healthy, 'talos-connections', 30)
+
         config_path = home / 'conf/talos.yaml'
         config_path.parent.mkdir()
         prepare(ROOT / 'conf/talos-dev.yaml', config_path, int((fixture / 'port').read_text()))
@@ -379,12 +421,7 @@ def run(home):
         config['gateway'].update(host='127.0.0.1', port=port)
         config['gateway']['auth'] = True
         config['cloud']['api_base_url'] = f'http://127.0.0.1:{auth.server_port}'
-        config['cloud'].update(agent_base_url=f'https://127.0.0.1:{topology.rpc_port}',
-                               agent_trusted_ca_file=str(topology.cert))
-        config['agent_node']['control_plane'] = {
-            'bind_address': f'127.0.0.1:{topology.rpc_port}',
-            'tls_certificate_file': str(topology.cert), 'tls_private_key_file': str(topology.key),
-        }
+        config['cloud'].update(agent_base_url=connections_origin, agent_trusted_ca_file=None)
         config_path.write_text(yaml.safe_dump(config, sort_keys=False))
         env = {**os.environ, 'TALOS_HOME': str(home), 'TALOS_CONFIG': str(config_path),
                'TALOS_RESOURCE_DIR': str(ROOT), 'TALOS_WEBUI_DIR': str(ROOT / 'talos-app/web/dist')}
@@ -457,7 +494,6 @@ def run(home):
             stop_processes([process], grace=15)
         for log in logs:
             log.close()
-        topology.close()
         for name in ('errors.jsonl', 'retired-streams.jsonl'):
             if (fixture / name).exists():
                 shutil.copy2(fixture / name, REPORT / name)

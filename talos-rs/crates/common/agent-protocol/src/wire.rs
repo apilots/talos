@@ -134,8 +134,3 @@ pub struct ProfileRetentionResponse {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProfileRequest {}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProfileResponse {
-    pub profile_json: String,
-}

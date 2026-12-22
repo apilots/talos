@@ -1,8 +1,18 @@
 # syntax=docker/dockerfile:1@sha256:4edf897a3ffa55b89f906fc8cc78afdb3f1834cc9c7083565e611a8a7d5fe99e
 
+ARG NODE_IMAGE=node:24.21.0-bookworm@sha256:3d27e5c11e5786e309ec3e03f93ae536eb36e6e5eb3714d5eb3300a36157add0
 ARG RUST_IMAGE=rust:bookworm@sha256:114c7a4425406451c2866b6aafe69fe29b1b298832db1277d411ac73c82d04d6
 ARG RUNTIME_IMAGE=debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc
 ARG PRODUCT_STAGE=source
+
+FROM ${NODE_IMAGE} AS web-builder
+WORKDIR /workspace/talos
+
+RUN corepack enable && corepack prepare pnpm@9.14.4 --activate
+
+COPY talos/talos-app ./talos-app
+RUN pnpm --dir talos-app install --frozen-lockfile
+RUN pnpm --dir talos-app --filter talos-web build
 
 FROM ${RUST_IMAGE} AS rust-builder
 ARG TARGETPLATFORM
@@ -25,9 +35,11 @@ RUN --mount=type=cache,id=talos-connections-target-${TARGETPLATFORM},target=/wor
     && cp talos/talos-rs/target/release/talos-connections /artifacts/
 
 FROM rust-builder AS source
+COPY --from=web-builder /workspace/talos/talos-app/web/dist/ /artifacts/webui/
 
 FROM scratch AS packaged
 COPY talos/.release-product/bin/talos-connections /artifacts/
+COPY talos/.release-product/webui/ /artifacts/webui/
 
 FROM ${PRODUCT_STAGE} AS product
 
@@ -53,11 +65,11 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/* \
   && groupadd --gid 10001 talos \
   && useradd --uid 10001 --gid talos --create-home --shell /bin/bash talos \
-  && install -d -o talos -g talos /home/talos/.talos /opt/talos/bin /opt/talos/conf /usr/share/licenses/talos
+  && install -d -o talos -g talos /home/talos/.talos /opt/talos/bin /opt/talos/conf /opt/talos/webui /usr/share/licenses/talos
 
 COPY --chmod=755 --from=product /artifacts/talos-connections /opt/talos/bin/
+COPY --from=product /artifacts/webui/ /opt/talos/webui/
 COPY talos/conf/talos-prod.yaml /opt/talos/conf/talos.yaml
-COPY talos/conf/migrations /opt/talos/conf/migrations
 COPY talos/LICENSE talos/NOTICE talos/THIRD_PARTY_NOTICES /usr/share/licenses/talos/
 
 RUN test -s /usr/share/licenses/talos/LICENSE \

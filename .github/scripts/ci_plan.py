@@ -9,7 +9,7 @@ from ci_impact import CATEGORIES, ROOT, SERVER_TARGETS, frontend_graph, impact, 
 BINARIES = {
     'server': ('talos-server', 'talos-server', 'TALOS_E2E_SERVER_BIN'),
     'cli': ('talos-tui', 'talos', 'TALOS_E2E_CLI_BIN'),
-    'worker': ('talos-connections-bin', 'talos-connections', 'TALOS_E2E_WORKER_BIN'),
+    'connections': ('talos-connections-bin', 'talos-connections', 'TALOS_E2E_CONNECTIONS_BIN'),
     'app_server': ('app-server', 'app-server', 'TALOS_E2E_APP_SERVER_BIN'),
     'test_client': ('talos-app-server-test-client', 'talos-app-server-test-client', 'TALOS_E2E_APP_SERVER_TEST_CLIENT_BIN'),
     'sandbox': ('talos-linux-sandbox', 'talos-linux-sandbox-launcher', 'TALOS_E2E_SANDBOX_BIN'),
@@ -29,13 +29,13 @@ def scenario_task(category: str, target: str, root: Path = ROOT) -> dict:
         for key, values in requirements.items():
             values.update(runner.requirements(scenario_root, case).get(key, []))
     images = sorted(check.removesuffix('_image') for check in requirements['checks']
-                    if check in {'worker_image', 'server_image'})
-    binaries = requirements['binaries'] | ({'worker'} if images else set())
+                    if check in {'connections_image', 'server_image'})
+    binaries = requirements['binaries'] | ({'connections'} if images else set())
     if 'server' in images:
         binaries.update({'server', 'cli'})
     if binaries:
         binaries.add('sandbox')
-    node = 'server' in images or bool(requirements['commands'] & {'node', 'pnpm', 'npx'})
+    node = bool(set(images) & {'server', 'connections'}) or bool(requirements['commands'] & {'node', 'pnpm', 'npx'})
     return dict(name=target.splitlines()[0].split(':', 1)[1].replace('/', ' · '),
                 kind='e2e', category=category, targets=target, cases=sorted(set(cases)),
                 binaries=sorted(binaries), binary_pattern='ci-binary-' + ('{' + ','.join(sorted(binaries)) + '}' if len(binaries) > 1 else next(iter(binaries), 'none')), node=node, chrome='chrome' in requirements['checks'], office='soffice' in requirements['commands'],
@@ -47,7 +47,6 @@ def scenario_task(category: str, target: str, root: Path = ROOT) -> dict:
 def family(path: str) -> str:
     for prefix, name in (('talos-rs/apps/sdk', 'sdk'),
                          ('talos-rs/crates/gateway/sdk', 'sdk'),
-                         ('talos-rs/crates/common/agent-client', 'client'),
                          ('talos-rs/crates/action/skills', 'skills'),
                          ('talos-rs/crates/action/mcp', 'mcp'),
                          ('talos-rs/crates/action/tools', 'tools'),
