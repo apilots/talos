@@ -449,7 +449,7 @@ prepare_binary() {
   export "${variable}=${resolved}"
 }
 build_server_binary() { prepare_binary TALOS_E2E_SERVER_BIN talos-server talos-server; }
-build_worker_binary() { prepare_binary TALOS_E2E_WORKER_BIN talos-worker talos-worker-bin; }
+build_worker_binary() { prepare_binary TALOS_E2E_WORKER_BIN talos-connections talos-connections-bin; }
 build_cli_binary() { prepare_binary TALOS_E2E_CLI_BIN talos talos-tui; }
 build_sandbox_binary() {
   local runtime="${TALOS_E2E_SERVER_BIN:-${TALOS_E2E_CLI_BIN:-${TALOS_E2E_APP_SERVER_BIN:-${TALOS_E2E_WORKER_BIN:-}}}}" candidate

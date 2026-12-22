@@ -19,19 +19,19 @@ class ProductFeatureGateTests(unittest.TestCase):
         self.assertEqual([call.args for call in run.call_args_list[:2]], [
             worker, worker + ('--features', 'acp'),
         ])
-        checks = [call.args for call in run.call_args_list[2:7]]
+        checks = [call.args for call in run.call_args_list[2:6]]
         base = ('just', 'check', '--locked', '-p', 'talos-base', '--no-default-features', '--all-targets')
         self.assertEqual(checks, [
             base, base + ('--features', 'relay-client'), base + ('--features', 'server'),
-            base + ('--features', 'server,relay'), base + ('--features', 'server,relay,relay-client'),
+            base + ('--features', 'server,relay-client'),
         ])
-        suites = run.call_args_list[7:]
+        suites = run.call_args_list[6:]
         self.assertEqual([call.args for call in suites], [
             ('just', 'test', '--locked', '-p', 'talos-base', '--no-default-features'),
             ('just', 'test', '--locked', '-p', 'talos-base', '--no-default-features',
              '--features', 'server'),
             ('just', 'test', '--locked', '-p', 'talos-base', '--no-default-features',
-             '--features', 'server,relay,relay-client'),
+             '--features', 'server,relay-client'),
         ])
         for suite in suites:
             self.assertNotIn('TALOS_TEST_ARCHIVE', suite.kwargs['env'])

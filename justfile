@@ -145,9 +145,9 @@ docker-server-build image="talos-server:local":
     cd ..
     docker build -f build/server/Dockerfile -t "{{image}}" ..
 
-# Standalone execution image; no WebUI or Server process is included.
-docker-worker-build image="talos-worker:local":
+# Standalone connections plane image (Relay + Computer directory; zero business runtime).
+docker-connections-build image="talos-connections:local":
     #!/usr/bin/env bash
     set -euo pipefail
     cd ..
-    docker build -f build/worker/Dockerfile -t "{{image}}" ..
+    docker build -f build/connections/Dockerfile -t "{{image}}" ..

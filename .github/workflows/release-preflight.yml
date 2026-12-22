@@ -79,13 +79,13 @@ jobs:
           key: ${{ matrix.container_image }}
       - name: Fetch the committed dependency graph
         run: cargo fetch --locked --manifest-path talos-rs/Cargo.toml
-      - name: Build the preflight TUI and Worker products once
+      - name: Build the preflight TUI and Connections products once
         env:
           PROFILE: release
           CARGO_NET_OFFLINE: "true"
         run: |
           ./build.sh tui
-          ./build.sh worker
+          ./build.sh connections
       - name: Verify native installation of the preflight product
         env:
           TUI_INSTALL_PRODUCT_DIR: ${{ github.workspace }}/dist/products/release
@@ -100,10 +100,10 @@ jobs:
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: talos-worker-${{ matrix.platform }}-${{ matrix.arch }}
+          name: talos-connections-${{ matrix.platform }}-${{ matrix.arch }}
           path: |
-            dist/products/release/worker/*.tar.gz
-            dist/products/release/worker/SHA256SUMS
+            dist/products/release/connections/*.tar.gz
+            dist/products/release/connections/SHA256SUMS
           if-no-files-found: error
       - name: Preserve native evidence
         if: ${{ always() }}

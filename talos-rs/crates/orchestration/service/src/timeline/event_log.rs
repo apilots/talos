@@ -29,6 +29,13 @@ pub struct TimelineEventService {
 
 impl TimelineEventService {
     pub(crate) async fn history_generation(&self, session_id: &str) -> TalosResult<Option<u64>> {
+        if self.sessions.is_some() {
+            let (worker, _, scope) = self.worker_timeline_target(session_id).await?;
+            return Ok(worker
+                .read_session_execution_state(scope)
+                .await?
+                .map(|state| state.history_cursor.history_generation));
+        }
         let (worker, scope) = self.history_source(session_id).await?;
         Ok(worker
             .read_session_execution_state(scope)

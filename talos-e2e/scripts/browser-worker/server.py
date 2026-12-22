@@ -232,7 +232,7 @@ x.XCloseDisplay(display)
 
 def run():
     assert os.getuid() != 0, 'Acceptance must use the packaged non-root user'
-    for command in ('talos-server', 'talos-worker', 'talos', 'talos-linux-sandbox-launcher',
+    for command in ('talos-server', 'talos-connections', 'talos', 'talos-linux-sandbox-launcher',
                     'ssh', 'curl', 'dig', 'ip', 'ps', 'lsof', 'jq', 'vi'):
         assert shutil.which(command), 'Packaged command missing: ' + command
     model = ThreadingHTTPServer(('127.0.0.1', 0), fixture.Fixture)

@@ -23,16 +23,16 @@ grep -Fq "does not match Talos binary version" "${TEST_ROOT}/build.log" || {
   exit 1
 }
 
-if PRODUCT_DIR="${TEST_ROOT}/products" WORKER_PACKAGE_VERSION=invalid \
-  "${REPO_ROOT}/build.sh" worker >"${TEST_ROOT}/build.log" 2>&1; then
-  echo "Mismatched Worker package and binary versions should fail" >&2
+if PRODUCT_DIR="${TEST_ROOT}/products" CONNECTIONS_PACKAGE_VERSION=invalid \
+  "${REPO_ROOT}/build.sh" connections >"${TEST_ROOT}/build.log" 2>&1; then
+  echo "Mismatched Connections package and binary versions should fail" >&2
   exit 1
 fi
 grep -Fq "does not match Talos binary version" "${TEST_ROOT}/build.log"
 
 # Ensure a repeated native build takes only the selected binary and fresh resources.
 mkdir -p "${TEST_ROOT}/bin" "${TEST_ROOT}/target/release"
-for product in tui worker; do
+for product in tui connections; do
   mkdir -p "${TEST_ROOT}/products/${product}/bin"
   touch "${TEST_ROOT}/products/${product}/bin/stale" "${TEST_ROOT}/products/${product}/stale.tar.gz"
 done
@@ -40,7 +40,7 @@ cat >"${TEST_ROOT}/bin/cargo" <<'EOF'
 #!/bin/sh
 set -eu
 case "$*" in
-  *" -p talos-worker-bin --bin talos-worker --features acp --release") binary=talos-worker ;;
+  *" -p talos-connections-bin --bin talos-connections --release") binary=talos-connections ;;
   *" -p talos-tui --bin talos --features acp --release") binary=talos ;;
   *" --bin talos-linux-sandbox-launcher --release") binary=talos-linux-sandbox-launcher ;;
   *) echo "Unexpected native build: $*" >&2; exit 1 ;;
@@ -48,17 +48,17 @@ esac
 printf '%s\n' "${binary}" >"${CARGO_TARGET_DIR}/release/${binary}"
 EOF
 chmod 755 "${TEST_ROOT}/bin/cargo"
-for product in tui worker; do
+for product in tui connections; do
   PROFILE=release PRODUCT_DIR="${TEST_ROOT}/products" CARGO_TARGET_DIR="${TEST_ROOT}/target" \
     PATH="${TEST_ROOT}/bin:${PATH}" "${REPO_ROOT}/build.sh" "${product}"
 done
-for product in tui worker; do
+for product in tui connections; do
   PRODUCT_DIR="${TEST_ROOT}/products" "${REPO_ROOT}/build/scripts/verify-release-artifacts.sh" "${product}"
   [[ ! -e "${TEST_ROOT}/products/${product}/bin/stale" ]]
   [[ ! -e "${TEST_ROOT}/products/${product}/stale.tar.gz" ]]
 done
-[[ ! -e "${TEST_ROOT}/products/worker/bin/talos" ]]
-[[ ! -e "${TEST_ROOT}/products/tui/bin/talos-worker" ]]
+[[ ! -e "${TEST_ROOT}/products/connections/bin/talos" ]]
+[[ ! -e "${TEST_ROOT}/products/tui/bin/talos-connections" ]]
 
 # Both Desktop packages must enable ACP for the embedded app-server.
 cat >"${TEST_ROOT}/bin/pnpm" <<'EOF'

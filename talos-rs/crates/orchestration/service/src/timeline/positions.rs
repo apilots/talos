@@ -1,25 +1,20 @@
 //! Resolve public positions only on the authorized session's owning Computer.
 use super::{event_log::expired_cursor_error, TimelineEventService};
 use agent_protocol::{SessionTimeline, SessionTimelineRequest};
+use std::sync::Arc;
 use talos_agent_api::{AgentTurnRef, TimelineEventPayload, TimelineSystemNotice};
 use talos_error::{TalosError, TalosResult};
 use talos_store::session::{agent_execution::TimelinePosition, TimelineEventRecord};
 
 impl TimelineEventService {
-    pub(crate) async fn timeline(
+    pub(super) async fn worker_timeline_target(
         &self,
         id: &str,
-        mut request: SessionTimelineRequest,
-    ) -> TalosResult<SessionTimeline> {
-        #[cfg(test)]
-        if self.sessions.is_none() {
-            let journal = self.execution_store.test_journal().await;
-            let generation = self.history_generation(id).await?.unwrap_or_default();
-            talos_store::test_fixtures::seed_events(&journal.worker, id, generation, &[]).await?;
-            let result = journal.timeline(id, generation, request.clone()).await?;
-            self.probe.after_query(&request).await;
-            return Ok(result);
-        }
+    ) -> TalosResult<(
+        Arc<dyn agent_protocol::WorkerEnvironment>,
+        talos_store::session::SessionRecord,
+        agent_protocol::AgentSessionContext,
+    )> {
         let sessions = self.sessions.as_ref().ok_or_else(expired_cursor_error)?;
         let binding = sessions
             .load_binding(id)
@@ -37,10 +32,31 @@ impl TimelineEventService {
             .coordinator
             .worker_environment(&binding.execution_node_id, &binding.user_id)
             .await?;
+        Ok((worker, binding, scope))
+    }
+
+    pub(crate) async fn timeline(
+        &self,
+        id: &str,
+        mut request: SessionTimelineRequest,
+    ) -> TalosResult<SessionTimeline> {
+        #[cfg(test)]
+        if self.sessions.is_none() {
+            let journal = self.execution_store.test_journal().await;
+            let generation = self.history_generation(id).await?.unwrap_or_default();
+            talos_store::test_fixtures::seed_events(&journal.worker, id, generation, &[]).await?;
+            let result = journal.timeline(id, generation, request.clone()).await?;
+            self.probe.after_query(&request).await;
+            return Ok(result);
+        }
+        let (worker, binding, scope) = self.worker_timeline_target(id).await?;
         request.session_id = binding.id;
         request.agent_id = binding.agent_id;
         if request.acknowledge_offset.is_none() && request.settled_offset.is_none() {
-            request.generation = sessions.product_history_generation(id).await?;
+            request.generation = worker
+                .read_session_execution_state(scope.clone())
+                .await?
+                .map_or(0, |state| state.history_cursor.history_generation);
         }
         let context = agent_protocol::WorkerEnvironmentContext {
             user_id: scope.workspace.user_id,

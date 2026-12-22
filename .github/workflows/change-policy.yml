@@ -44,7 +44,7 @@ jobs:
           fi
           echo "base=${base}" >> "${GITHUB_OUTPUT}"
           echo "head=${HEAD_SHA}" >> "${GITHUB_OUTPUT}"
-          if git diff --quiet "$base" "$HEAD_SHA" -- build/server build/worker .github/workflows/release.yml; then
+          if git diff --quiet "$base" "$HEAD_SHA" -- build/server build/connections build/worker .github/workflows/release.yml; then
             echo "docker_checks=false" >> "$GITHUB_OUTPUT"
           else
             echo "docker_checks=true" >> "$GITHUB_OUTPUT"
@@ -105,7 +105,7 @@ jobs:
         if: ${{ steps.range.outputs.docker_checks == 'true' }}
         run: |
           set -euo pipefail
-          for product in server worker; do
+          for product in server connections; do
             for stage in source packaged; do
               docker buildx build --check --build-arg "PRODUCT_STAGE=${stage}" \
                 --file "build/${product}/Dockerfile" ..

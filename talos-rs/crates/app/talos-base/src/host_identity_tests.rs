@@ -29,7 +29,7 @@ async fn capability_discovery_reports_assembled_modules_without_starting_them() 
             talos_types::NodeType::Personal,
             cfg!(feature = "relay-client"),
         ),
-        (talos_types::NodeType::Managed, cfg!(feature = "relay")),
+        (talos_types::NodeType::Managed, false),
     ] {
         let response = crate::product_capability_routes(owner)
             .oneshot(

@@ -54,7 +54,7 @@ chmod +x "target/$profile/$name"
         self.assertEqual(r.returncode,0,r.stderr)
         calls=(self.root/'calls').read_text().splitlines()
         self.assertEqual(len(calls),4,calls)
-        for owner in ['talos-server','talos-worker-bin','app-server','talos-app-server-test-client']:
+        for owner in ['talos-server','talos-connections-bin','app-server','talos-app-server-test-client']:
             self.assertEqual(sum(f'-p {owner} --bin ' in call for call in calls),1)
 
     def test_missing_neighbor_builds_only_matching_profile_sandbox(self):

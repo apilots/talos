@@ -32,9 +32,9 @@ COPY talos/deploy/docker/talos-worker/chromium-seccomp.json ./talos/deploy/docke
 RUN --mount=type=cache,id=talos-worker-target-${TARGETPLATFORM},target=/workspace/talos/talos-rs/target \
     --mount=type=cache,id=talos-worker-cargo-registry,target=/usr/local/cargo/registry \
     cargo build --locked --manifest-path talos/talos-rs/Cargo.toml \
-      -p talos-server -p talos-worker-bin -p talos-linux-sandbox -p talos-tui --release \
+      -p talos-server -p talos-connections-bin -p talos-linux-sandbox -p talos-tui --release \
     && mkdir -p /artifacts \
-    && cp talos/talos-rs/target/release/talos-server talos/talos-rs/target/release/talos-worker \
+    && cp talos/talos-rs/target/release/talos-server talos/talos-rs/target/release/talos-connections \
       talos/talos-rs/target/release/talos-linux-sandbox-launcher talos/talos-rs/target/release/talos /artifacts/
 
 FROM rust-builder AS source
@@ -61,7 +61,7 @@ LABEL org.opencontainers.image.title="Talos Server" \
 RUN install -d -o talos -g talos /opt/talos/webui
 
 COPY talos/talos-rs/crates/action/browser/resources/browser_driver.py /opt/talos/browser/browser_driver.py
-COPY --chmod=755 --from=product /artifacts/talos /artifacts/talos-server /artifacts/talos-worker /artifacts/talos-linux-sandbox-launcher /opt/talos/bin/
+COPY --chmod=755 --from=product /artifacts/talos /artifacts/talos-server /artifacts/talos-connections /artifacts/talos-linux-sandbox-launcher /opt/talos/bin/
 COPY --from=product /artifacts/webui/ /opt/talos/webui/
 COPY talos/conf/talos-prod.yaml /opt/talos/conf/talos.yaml
 COPY talos/conf/migrations /opt/talos/conf/migrations
@@ -73,7 +73,7 @@ RUN test -s /usr/share/licenses/talos/LICENSE \
   && /opt/talos/bin/talos-linux-sandbox-launcher --probe-seccomp \
   && bwrap --version \
   && /opt/talos/bin/talos-server --version \
-  && /opt/talos/bin/talos-worker --version \
+  && /opt/talos/bin/talos-connections --version \
   && /opt/talos/bin/talos --version
 
 ENV HOME=/home/talos \

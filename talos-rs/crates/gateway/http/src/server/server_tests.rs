@@ -247,7 +247,9 @@ async fn state_with_journal(
                     )),
                     ..Default::default()
                 }),
-                initial_statistics: Some(agent_protocol::SessionStatistics {
+                initial_statistics: (config.worker_fixture.is_none()
+                    && config.timeline_events.is_empty())
+                .then(|| agent_protocol::SessionStatistics {
                     tokens: Some(
                         agent_protocol::generated_pb_codecs::encode_token_usage_infallible(
                             TokenUsage {
@@ -466,19 +468,27 @@ impl AgentCoordinator for TestAgentCoordinator {
     async fn clear_session(
         &self,
         params: AgentSessionContext,
-        _expected_history_cursor: talos_types::SessionHistoryCursor,
+        expected_history_cursor: talos_types::SessionHistoryCursor,
     ) -> TalosResult<()> {
-        let _ = params;
-        Ok(())
+        talos_agent::AgentHarness::clear_session(
+            self.harness.as_ref(),
+            params,
+            expected_history_cursor,
+        )
+        .await
     }
 
     async fn close_session(
         &self,
         params: AgentSessionContext,
-        _expected_history_cursor: talos_types::SessionHistoryCursor,
+        expected_history_cursor: talos_types::SessionHistoryCursor,
     ) -> TalosResult<()> {
-        let _ = params;
-        Ok(())
+        talos_agent::AgentHarness::close_session(
+            self.harness.as_ref(),
+            params,
+            expected_history_cursor,
+        )
+        .await
     }
 }
 

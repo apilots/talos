@@ -307,7 +307,7 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
             result.targets['desktop'].update(CONTAINER_CASES['desktop'])
             if path.startswith('build/worker/browser/'):
                 result.targets['server'].update(SERVER_CONTAINER_CASES)
-        elif path.startswith('build/server/'):
+        elif path.startswith(('build/server/', 'build/connections/')):
             result.targets['server'].update(SERVER_TARGETS.values())
             result.targets['server'].update(SERVER_CONTAINER_CASES)
         elif path.startswith('build/container/'):

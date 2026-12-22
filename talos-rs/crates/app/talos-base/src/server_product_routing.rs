@@ -1,19 +1,19 @@
 //! Cloud entry composition: cloud products are local, personal products relay.
 use std::sync::Arc;
 use talos_control_plane::AgentNodeService;
-#[cfg(feature = "relay")]
+#[cfg(test)]
 use talos_error::TalosResult;
 use talos_error::{ErrorCode, TalosError};
 use talos_gateway_http::{ProductRequestRouter, ProductRoute, ProductRouteFuture};
-#[cfg(feature = "relay")]
+#[cfg(test)]
 use talos_service::McpPersonalCallback;
 use talos_service::TalosService;
 use talos_types::NodeType;
 
-#[cfg(feature = "relay")]
+#[cfg(test)]
 pub(crate) struct ControlPlaneRelayAuthority(pub(crate) AgentNodeService);
 
-#[cfg(feature = "relay")]
+#[cfg(test)]
 #[async_trait::async_trait]
 impl talos_relay_server::RelayAuthority for ControlPlaneRelayAuthority {
     async fn authenticate_lease(
@@ -53,17 +53,20 @@ impl talos_relay_server::RelayAuthority for ControlPlaneRelayAuthority {
     }
 }
 
-pub(crate) struct ServerProductRouter {
-    nodes: AgentNodeService,
-    #[cfg(feature = "relay")]
+#[cfg(test)]
+struct TestRelayAttachment {
     relay: talos_relay_server::RelayServer,
-    #[cfg(feature = "relay")]
     service: Arc<TalosService>,
-    #[cfg(feature = "relay")]
     callbacks: Arc<dyn McpPersonalCallback>,
 }
+
+pub(crate) struct ServerProductRouter {
+    nodes: AgentNodeService,
+    #[cfg(test)]
+    test_relay: Option<TestRelayAttachment>,
+}
 impl ServerProductRouter {
-    #[cfg(feature = "relay")]
+    #[cfg(test)]
     pub(crate) fn with_relay(
         nodes: AgentNodeService,
         service: Arc<TalosService>,
@@ -74,9 +77,11 @@ impl ServerProductRouter {
         });
         Self {
             nodes,
-            service,
-            relay,
-            callbacks,
+            test_relay: Some(TestRelayAttachment {
+                relay,
+                service,
+                callbacks,
+            }),
         }
     }
     pub(crate) fn assemble(
@@ -85,18 +90,12 @@ impl ServerProductRouter {
         service: Arc<TalosService>,
         shutdown: tokio_util::sync::CancellationToken,
     ) -> talos_gateway_http::HttpServer {
-        #[cfg(feature = "relay")]
-        let relay = talos_relay_server::RelayServer::new(Arc::new(ControlPlaneRelayAuthority(
-            nodes.clone(),
-        )));
-        #[cfg(feature = "relay")]
-        let server = server.with_routes(relay.routes(shutdown));
-        #[cfg(not(feature = "relay"))]
         let _ = (shutdown, service);
-        #[cfg(feature = "relay")]
-        let routing = Self::with_relay(nodes, service, relay);
-        #[cfg(not(feature = "relay"))]
-        let routing = Self { nodes };
+        let routing = Self {
+            nodes,
+            #[cfg(test)]
+            test_relay: None,
+        };
         server.with_product_router(Arc::new(routing))
     }
 }
@@ -107,20 +106,20 @@ impl ProductRequestRouter for ServerProductRouter {
         request: axum::extract::Request,
     ) -> ProductRouteFuture<'a> {
         Box::pin(async move {
-            #[cfg(feature = "relay")]
-            {
-                Ok(ProductRoute::Remote(
-                    self.relay.forward_preview(&computer_id, request).await?,
-                ))
+            #[cfg(test)]
+            if let Some(attachment) = &self.test_relay {
+                return Ok(ProductRoute::Remote(
+                    attachment
+                        .relay
+                        .forward_preview(&computer_id, request)
+                        .await?,
+                ));
             }
-            #[cfg(not(feature = "relay"))]
-            {
-                let _ = (computer_id, request);
-                Err(TalosError::new(
-                    ErrorCode::ServiceUnavailable,
-                    "Personal preview relay is not assembled.",
-                ))
-            }
+            let _ = (computer_id, request);
+            Err(TalosError::new(
+                ErrorCode::ServiceUnavailable,
+                "Personal preview relay is not assembled.",
+            ))
         })
     }
     fn route<'a>(
@@ -142,16 +141,18 @@ impl ProductRequestRouter for ServerProductRouter {
                     Ok(ProductRoute::Local(request))
                 }
                 Some(NodeType::Personal) => {
-                    #[cfg(feature = "relay")]
-                    {
+                    #[cfg(test)]
+                    if let Some(attachment) = &self.test_relay {
                         let mut request = request;
                         request.extensions_mut().insert(
                             talos_app_protocol::relay::RelayCallbackOrigin(
-                                self.service.mcp_callback_origin().to_owned(),
+                                attachment.service.mcp_callback_origin().to_owned(),
                             ),
                         );
-                        let mut response =
-                            self.relay.forward(&actor, &computer_id, request).await?;
+                        let mut response = attachment
+                            .relay
+                            .forward(&actor, &computer_id, request)
+                            .await?;
                         // Only the authenticated Host's typed MCP start handler emits this marker.
                         // Both REST and generic application dispatch share that handler behavior.
                         let operation = response.headers_mut().remove("x-talos-product-operation");
@@ -184,11 +185,11 @@ impl ProductRequestRouter for ServerProductRouter {
                                     )
                                 })?;
                                 if let talos_types::ApiResponse::Success { data } = envelope {
-                                    self.service.remember_personal_mcp_callback(
+                                    attachment.service.remember_personal_mcp_callback(
                                         &actor,
                                         computer_id,
                                         &data,
-                                        &self.callbacks,
+                                        &attachment.callbacks,
                                     )?;
                                 }
                                 bytes
@@ -202,7 +203,7 @@ impl ProductRequestRouter for ServerProductRouter {
                                     )
                                 })?;
                                 if let talos_types::ApiResponse::Success { data } = &mut envelope {
-                                    if let Some(base) = self.service.file_preview_origin() {
+                                    if let Some(base) = attachment.service.file_preview_origin() {
                                         let mut origin =
                                             url::Url::parse(base).map_err(|error| {
                                                 TalosError::internal_with_source(
@@ -251,16 +252,13 @@ impl ProductRequestRouter for ServerProductRouter {
                                 axum::body::Body::from(bytes),
                             );
                         }
-                        Ok(ProductRoute::Remote(response))
+                        return Ok(ProductRoute::Remote(response));
                     }
-                    #[cfg(not(feature = "relay"))]
-                    {
-                        let _ = request;
-                        Err(TalosError::new(
-                            ErrorCode::ServiceUnavailable,
-                            "Personal Computer relay is not assembled in this Server",
-                        ))
-                    }
+                    let _ = request;
+                    Err(TalosError::new(
+                        ErrorCode::ServiceUnavailable,
+                        "Personal Computer relay is not assembled in this Server",
+                    ))
                 }
                 None => Err(TalosError::new(
                     ErrorCode::ServiceUnavailable,
@@ -270,11 +268,11 @@ impl ProductRequestRouter for ServerProductRouter {
         })
     }
 }
-#[cfg(feature = "relay")]
+#[cfg(test)]
 struct PersonalCallback {
     relay: talos_relay_server::RelayServer,
 }
-#[cfg(feature = "relay")]
+#[cfg(test)]
 #[async_trait::async_trait]
 impl McpPersonalCallback for PersonalCallback {
     async fn complete(

@@ -33,8 +33,8 @@ verify_server_config_template() {
     echo "Missing server binary in ${archive_path}" >&2
     exit 1
   fi
-  if ! tar -tzf "${archive_path}" | grep -E '^(\./)?bin/talos-worker$' >/dev/null; then
-    echo "Missing worker binary in ${archive_path}" >&2
+  if ! tar -tzf "${archive_path}" | grep -E '^(\./)?bin/talos-connections$' >/dev/null; then
+    echo "Missing connections binary in ${archive_path}" >&2
     exit 1
   fi
   if [[ "$(basename "${archive_path}")" == *linux* ]] \
@@ -181,8 +181,8 @@ case "${VERIFY_TARGET}" in
   tui)
     verify_native tui TUI talos
     ;;
-  worker)
-    verify_native worker Worker talos-worker
+  connections)
+    verify_native connections Connections talos-connections
     ;;
   desktop-mac)
     require_file "${PRODUCT_DIR}/desktop-mac/Talos-*.dmg"
@@ -208,7 +208,7 @@ case "${VERIFY_TARGET}" in
     )
     verify_server_config_template
     verify_native tui TUI talos
-    verify_native worker Worker talos-worker
+    verify_native connections Connections talos-connections
     verify_macos_app_server
     verify_linux_app_server
 

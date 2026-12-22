@@ -446,7 +446,7 @@ impl Drop for ConnectionLifetime {
     }
 }
 
-#[cfg(all(test, feature = "relay"))]
+#[cfg(all(test, feature = "server"))]
 mod tests;
 
 fn product_endpoint(endpoint: &str) -> TalosResult<String> {

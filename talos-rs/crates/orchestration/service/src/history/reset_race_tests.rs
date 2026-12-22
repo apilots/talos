@@ -159,6 +159,6 @@ async fn reset_invalidates_a_descending_history_cursor() {
             .await
             .unwrap_err()
             .error_code(),
-        talos_error::ErrorCode::InvalidRequest
+        talos_error::ErrorCode::EventCursorExpired
     );
 }

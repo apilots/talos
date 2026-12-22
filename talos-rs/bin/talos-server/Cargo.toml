@@ -10,8 +10,8 @@ name = "talos-server"
 path = "src/main.rs"
 
 [features]
-default = ["relay"]
-relay = ["talos-base/relay"]
+default = ["relay-client"]
+relay-client = ["talos-base/relay-client"]
 
 [dependencies]
 talos-base = { workspace = true, default-features = false, features = ["server"] }

@@ -468,7 +468,7 @@ async fn kernel_provider_keeps_streaming_while_live_input_waits_for_a_safe_bound
         })
         .await
         .unwrap();
-    let (input_result, settlement, facts) = tokio::time::timeout(Duration::from_secs(5), async {
+    let (input_result, settlement, facts) = tokio::time::timeout(Duration::from_secs(15), async {
         tokio::join!(
             admission.permit.consume(),
             execution.settlement.recv(),

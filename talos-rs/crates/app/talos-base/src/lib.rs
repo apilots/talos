@@ -404,7 +404,7 @@ async fn run_json_rpc_stdio_after_startup(
 pub(crate) fn product_capability_routes(owner: talos_types::NodeType) -> axum::Router {
     let relay = match owner {
         talos_types::NodeType::Personal => cfg!(feature = "relay-client"),
-        talos_types::NodeType::Managed => cfg!(feature = "relay"),
+        talos_types::NodeType::Managed => false,
     };
     axum::Router::new().route(
         "/v1/capabilities",

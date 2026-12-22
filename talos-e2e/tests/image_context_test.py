@@ -31,7 +31,7 @@ class ImageContextTest(unittest.TestCase):
 
     def test_current_source_inputs_satisfy_both_dockerfiles_without_private_files(self):
         required = set()
-        for product in ('worker', 'server'):
+        for product in ('connections', 'server'):
             for line in (ROOT / f'build/{product}/Dockerfile').read_text().splitlines():
                 if not line.startswith('COPY ') or '--from=' in line:
                     continue

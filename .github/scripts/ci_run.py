@@ -160,7 +160,7 @@ def check_product_features(packages: list[str]) -> None:
         run('just', 'check', '--locked', '-p', 'talos-connections-bin', '--bin', 'talos-connections')
     if 'talos-base' not in packages:
         return
-    for features in ('', 'relay-client', 'server', 'server,relay', 'server,relay,relay-client'):
+    for features in ('', 'relay-client', 'server', 'server,relay-client'):
         args = ['just', 'check', '--locked', '-p', 'talos-base', '--no-default-features', '--all-targets']
         if features:
             args.extend(['--features', features])
@@ -172,7 +172,7 @@ def check_product_features(packages: list[str]) -> None:
     run('just', 'test', '--locked', '-p', 'talos-base', '--no-default-features',
         '--features', 'server', env=environment)
     run('just', 'test', '--locked', '-p', 'talos-base', '--no-default-features',
-        '--features', 'server,relay,relay-client', env=environment)
+        '--features', 'server,relay-client', env=environment)
 
 
 def execute(task: dict, directory: Path) -> None:

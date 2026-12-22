@@ -344,7 +344,7 @@ mod mcp_credentials_tests;
 #[path = "mcp_oauth_tests.rs"]
 mod mcp_oauth_tests;
 
-#[cfg(all(feature = "relay", feature = "relay-client"))]
+#[cfg(all(feature = "server", feature = "relay-client"))]
 #[path = "product_relay_tests.rs"]
 mod product_relay_tests;
 
