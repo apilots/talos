@@ -1,44 +1,39 @@
 use super::*;
-use agent_protocol::{CreateNodeRequest, Deployment, NodeAuth, RegisterParams};
 use axum::{
     body::{to_bytes, Body},
     http::Request,
     routing::post,
 };
 use talos_auth::Actor;
-use talos_control_plane::AgentNodeService;
+use talos_connections::{run_migrations, ConnectionsDirectory, ConnectionsStore};
 use talos_storage::SqliteStorage;
-use talos_store::node::DatabaseAgentNodeStore;
+use talos_types::{ConnectionAuth, ConnectionRegisterRequest, CreateNodeRequest};
 use tokio_util::sync::CancellationToken;
 
 struct TestRelayFixture {
-    _home: tempfile::TempDir,
     owner: Actor,
     node_id: String,
     relay: talos_relay_server::RelayServer,
     endpoint: String,
-    lease_tx: watch::Sender<Option<AgentNodeLeaseUpdate>>,
-    leases: watch::Receiver<Option<AgentNodeLeaseUpdate>>,
+    lease_tx: watch::Sender<Option<ConnectionLeaseUpdate>>,
+    leases: watch::Receiver<Option<ConnectionLeaseUpdate>>,
     shutdown: CancellationToken,
     server: JoinHandle<()>,
 }
 
 impl TestRelayFixture {
     async fn start(owner_id: &str) -> Self {
-        let home = tempfile::tempdir().unwrap();
-        let storage = SqliteStorage::new(home.path().join("directory.db").to_str().unwrap())
+        let storage = SqliteStorage::new_with_max_connections(":memory:", 1)
             .await
             .unwrap();
-        let migrations = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../../conf/migrations/sqlite");
-        talos_store::migration::run_migrations(storage.pool(), &migrations)
-            .await
-            .unwrap();
-        let nodes = AgentNodeService::new(Arc::new(DatabaseAgentNodeStore::new(&storage)));
+        run_migrations(storage.pool()).await.unwrap();
+        let directory = Arc::new(ConnectionsDirectory::new(ConnectionsStore::new(
+            storage.pool().clone(),
+        )));
         let owner = Actor::regular(owner_id);
         let now = chrono::Utc::now().timestamp();
-        let created = nodes
-            .create_node(
+        let created = directory
+            .create_computer(
                 &owner,
                 CreateNodeRequest {
                     display_name: "Personal".into(),
@@ -49,27 +44,15 @@ impl TestRelayFixture {
             )
             .await
             .unwrap();
-        let credential = NodeAuth {
+        let credential = ConnectionAuth {
             node_id: created.credential.node_id,
             token: created.credential.token,
         };
-        let principal = nodes.authenticate_registration(&credential).await.unwrap();
-        let registration = nodes
-            .register(
-                &principal,
-                RegisterParams {
-                    node_type: talos_types::NodeType::Personal,
-                    deployments: vec![Deployment {
-                        agent_id: "default".into(),
-                    }],
-                    system_info: None,
-                },
-            )
+        let registration = directory
+            .register(&credential, ConnectionRegisterRequest { system_info: None })
             .await
             .unwrap();
-        let relay = talos_relay_server::RelayServer::new(Arc::new(
-            crate::server_product_routing::ControlPlaneRelayAuthority(nodes),
-        ));
+        let relay = talos_relay_server::RelayServer::new(directory);
         let shutdown = CancellationToken::new();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
@@ -81,17 +64,15 @@ impl TestRelayFixture {
                 .await
                 .unwrap()
         });
-        let (lease_tx, leases) = watch::channel(Some(AgentNodeLeaseUpdate {
-            auth: NodeAuth {
+        let (lease_tx, leases) = watch::channel(Some(ConnectionLeaseUpdate {
+            auth: ConnectionAuth {
                 node_id: credential.node_id.clone(),
                 token: registration.lease_token,
             },
-            owner_user_id: owner.user_id.clone(),
-            validity: registration.validity,
-            deadline: tokio::time::Instant::now() + Duration::from_secs(300),
+            owner_user_id: registration.owner_user_id,
+            lease_expires_at: registration.lease_expires_at,
         }));
         Self {
-            _home: home,
             owner,
             node_id: credential.node_id,
             relay,
@@ -123,12 +104,13 @@ async fn outbound_host_dispatches_the_existing_router_and_streams_both_windows()
             ([("x-existing-api", "local")], bytes)
         }),
     );
+    let stop = CancellationToken::new();
     let host = spawn(
         fixture.endpoint.clone(),
-        AgentTlsTrust::SystemRoots,
-        "host".into(),
+        RelayTlsTrust::default(),
         fixture.leases.clone(),
         host_router,
+        stop.clone(),
     );
     let payload = vec![b'x'; talos_app_protocol::relay::RELAY_CHUNK_BYTES * 12 + 19];
     let response = tokio::time::timeout(Duration::from_secs(10), async {
@@ -163,6 +145,7 @@ async fn outbound_host_dispatches_the_existing_router_and_streams_both_windows()
             .unwrap(),
         payload
     );
+    stop.cancel();
     fixture.stop(host).await;
 }
 
@@ -306,13 +289,14 @@ async fn outbound_host_media_stream_echoes_bidirectional_chunks_beyond_window() 
             Ok(())
         })
     });
+    let stop = CancellationToken::new();
     let host = spawn_with_media(
         fixture.endpoint.clone(),
-        AgentTlsTrust::SystemRoots,
-        "host".into(),
+        RelayTlsTrust::default(),
         fixture.leases.clone(),
         Router::new(),
         Some(media_handler),
+        stop.clone(),
     );
     let mut media = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
@@ -384,5 +368,6 @@ async fn outbound_host_media_stream_echoes_bidirectional_chunks_beyond_window() 
         "expected invalid ticket to be rejected before MediaReady"
     );
 
+    stop.cancel();
     fixture.stop(host).await;
 }

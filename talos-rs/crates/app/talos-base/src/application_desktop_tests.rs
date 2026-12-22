@@ -38,12 +38,6 @@ impl AuthService for LocalAuth {
 async fn ingress(auth: Arc<LocalAuth>) -> ApplicationDesktopIngress {
     ApplicationDesktopIngress {
         local: DesktopRelay::new(CancellationToken::new()),
-        remote: AgentNodeClient::connect(
-            "https://127.0.0.1:1",
-            agent_client::AgentTlsTrust::SystemRoots,
-        )
-        .await
-        .unwrap(),
         auth,
     }
 }

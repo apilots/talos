@@ -167,12 +167,6 @@ pub(crate) async fn build_application_runtime_with_policy(
         storage.clone(),
     ));
     #[cfg(feature = "server")]
-    let remote_publisher = super::agent_node_rpc::RemoteNodePublisher::new(
-        coordinator.clone(),
-        host_id.clone(),
-        session_store_impl.automation_store(),
-    )?;
-    #[cfg(feature = "server")]
     let node_service = (node_type == talos_types::NodeType::Managed).then(|| {
         talos_service::AgentNodeService::new(node_store.clone())
             .with_agent_catalog_store(agent_catalog.clone())
@@ -273,27 +267,16 @@ pub(crate) async fn build_application_runtime_with_policy(
     service.set_desktop_ingress(Arc::new(
         super::application_desktop::ApplicationDesktopIngress {
             local: media.clone(),
-            remote: super::application_computer_identity::gateway_client(&config).await?,
             auth: auth_service.clone(),
         },
     ))?;
     if let Some(worker) = &worker {
         if worker.browser().snapshot()?.host == talos_types::BrowserHostKind::Docker {
-            let registered = worker.registered_desktop_connector();
             worker
                 .browser()
                 .set_desktop_connector(Arc::new(move |request| {
                     let local = media.clone();
-                    let registered = registered.clone();
-                    Box::pin(async move {
-                        // Route by the trusted reservation owner; an invalid local nonce
-                        // must fail locally rather than retry through a different ingress.
-                        if local.contains_reservation(&request.binding.stream_id).await {
-                            local.attach_local_worker(request).await
-                        } else {
-                            registered(request).await
-                        }
-                    })
+                    Box::pin(async move { local.attach_local_worker(request).await })
                 }))?;
         }
     }
@@ -326,31 +309,11 @@ pub(crate) async fn build_application_runtime_with_policy(
     }
     let worker_failures = tokio::sync::watch::channel(None).0;
     // A shared home can contain another host's runner. Leave it untouched.
-    let registration = if let (
-        crate::ComputerRegistration::Enabled,
-        Some(worker),
-        Some(worker_rpc),
-        Some(runner),
-    ) = (
-        registration_policy,
-        &worker,
-        &worker_rpc,
-        &config.agent_node.runner,
-    ) {
-        let failures = worker_failures.clone();
-        match talos_worker::RegisteredWorker::attach(
-            worker,
-            worker_rpc.clone(),
-            runner,
-            node_type,
-            Some(Arc::new(move |error| {
-                talos_logging::report_error(&error);
-                failures.send_replace(Some(error.to_api_error()));
-            })),
-        )
-        .await
-        {
-            Ok(registration) => Some(registration),
+    let registration = if let (crate::ComputerRegistration::Enabled, Some(worker), Some(runner)) =
+        (registration_policy, &worker, &config.agent_node.runner)
+    {
+        match start_runner_session(&config, runner, worker.system_info().clone()) {
+            Ok(session) => Some(session),
             Err(error) => {
                 // Registration failure belongs to the cloud surface. The
                 // already assembled local management runtime remains usable.
@@ -384,14 +347,11 @@ pub(crate) async fn build_application_runtime_with_policy(
         #[cfg(feature = "relay-client")]
         product_relay: Default::default(),
         config: config.clone(),
-        #[cfg(feature = "relay-client")]
-        host_id: host_id.clone(),
         node_type,
         stores: stores.clone(),
         auth_service: auth_service.clone(),
         service: service.clone(),
         worker: worker.clone(),
-        worker_rpc: worker_rpc.clone(),
         worker_registration: worker_registration.clone(),
         worker_failures: worker_failures.clone(),
         local_owner: Default::default(),
@@ -462,8 +422,6 @@ pub(crate) async fn build_application_runtime_with_policy(
             }));
     }
     Ok(TalosApplicationRuntime {
-        #[cfg(feature = "server")]
-        remote_publisher,
         host,
         host_id,
         worker,
@@ -480,7 +438,7 @@ pub(crate) async fn build_application_runtime_with_policy(
         coordinator,
         #[cfg(feature = "server")]
         node_service,
-        #[cfg(all(test, feature = "server"))]
+        #[cfg(test)]
         session_store,
         automation,
         _native_job_host: native_job_host,
@@ -632,4 +590,18 @@ pub(crate) async fn build_product_runtime(
         auth_service,
         gateway,
     })
+}
+
+fn start_runner_session(
+    config: &Config,
+    runner: &talos_config::AgentNodeRunnerConfig,
+    system_info: talos_types::NodeSystemInfo,
+) -> TalosResult<crate::connections_session::ConnectionsSession> {
+    let client = super::application_computer_identity::runner_connections_client(config, runner)?;
+    let credential = super::application_computer_identity::read_runner_credential(runner)?;
+    Ok(crate::connections_session::ConnectionsSession::start(
+        client,
+        credential,
+        Some(system_info),
+    ))
 }

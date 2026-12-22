@@ -5,6 +5,7 @@ use agent_protocol::{AgentContext, NodeAuth};
 mod goal;
 mod management;
 mod user;
+#[cfg(test)]
 pub(crate) use management::next_due_at;
 mod scheduler;
 mod skills;
@@ -483,6 +484,9 @@ impl WorkerExecution {
         Ok(Some(mode))
     }
 }
+
+#[cfg(test)]
+mod owner_tests;
 
 #[cfg(feature = "test-support")]
 pub mod test_support;

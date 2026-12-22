@@ -1,16 +1,37 @@
-//! Production Worker RPC/Lib, Harness and journal exercised with a real SDK process.
-use super::*;
-use agent_protocol::{AgentInterruptParams, AgentRunParams, AgentSessionContext};
+//! Production Worker Harness and journal exercised with a real SDK process.
+use super::WorkerExecution;
+use agent_protocol::{
+    AgentHarness, AgentInterruptParams, AgentProgressEventReceiver, AgentRunParams,
+    AgentRunSettlementReceiver, AgentSessionContext, NodeAuth, SessionHistoryCursor,
+};
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
+use talos_agent::AgentRunSettlement;
 use talos_agent_api::{
-    AgentEvent, AgentEventPayload, AgentMessage, AgentMessageBlock, AgentMessageBlockContent,
-    AgentMessageBlockStatus, AgentMessageRole, AgentPendingInput,
+    AgentEvent, AgentEventPayload, AgentInterruptOutcome, AgentMessage, AgentMessageBlock,
+    AgentMessageBlockContent, AgentMessageBlockStatus, AgentMessageRole, AgentPendingInput,
+    AgentTurnRef,
 };
 use talos_agent_provider_acp::{AcpProvider, AcpProviderParams};
+use talos_config::{Config, TalosPaths, WorkspaceDefinition};
+use talos_error::ErrorCode;
+use talos_service::turn_test_support::{input_params, run_params, session_params, TEST_AGENT_ID};
 use talos_types::{
     AgentUserContent, ExternalPermissionResponse, UserActionResponse, UserPermissionMode,
 };
+
+async fn drain_finished(
+    mut events: AgentProgressEventReceiver,
+    settlement: AgentRunSettlementReceiver,
+) -> Result<(), talos_error::TalosError> {
+    while events.recv().await.is_some() {}
+    match settlement.recv().await.unwrap() {
+        AgentRunSettlement::Finished { result, .. } => result,
+        _ => panic!("expected finished settlement"),
+    }
+}
 
 #[path = "acp_capability_tests.rs"]
 mod capability;
@@ -337,28 +358,45 @@ fn finished(settlement: AgentRunSettlement) {
 }
 
 #[tokio::test]
-async fn acp_snapshot_is_canonical_through_worker_rpc_replay_and_history() {
+async fn acp_snapshot_is_canonical_through_worker_replay_and_history() {
     let fixture = Fixture::new().await;
-    let (remote, adapter, server) = serve(
-        tempfile::tempdir().unwrap(),
-        fixture.harness.clone(),
-        None,
-        fixture.workspace_base.clone(),
-    )
-    .await;
+    let home = tempfile::tempdir().unwrap();
+    let config = Arc::new(RwLock::new(
+        Config::default()
+            .with_runtime_paths(TalosPaths::from_home(home.path().to_owned()))
+            .with_workspace_definition(WorkspaceDefinition::new(
+                "workspace-1",
+                &fixture.workspace_base,
+            )),
+    ));
+    let execution = WorkerExecution::new(
+        "node-1".into(),
+        config,
+        vec![(TEST_AGENT_ID.into(), fixture.harness.clone())],
+    );
+    let local_auth = NodeAuth {
+        node_id: "node-1".into(),
+        token: "local-process-secret".into(),
+    };
+    execution.install_local_auth(&local_auth).unwrap();
+    let local = execution
+        .local_harness(
+            TEST_AGENT_ID.into(),
+            local_auth,
+            uuid::Uuid::new_v4().to_string(),
+            Arc::new(|_, _| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) })),
+        )
+        .unwrap();
     let params = fixture.params("session-1", "snapshot-turn", "snapshot");
     let identity = params.context.identity();
-    let (events, settlement) = invoke(&remote, params.clone()).await;
+    let (events, settlement) = invoke(local.as_ref(), params.clone()).await;
     finished(settlement);
     let mut request = agent_protocol::AgentSessionTitleParams {
         session: params.context.session.clone(),
         identity: identity.clone(),
         mode: agent_protocol::AgentSessionTitleMode::Generate,
     };
-    let title = remote
-        .generate_session_title(request.clone())
-        .await
-        .unwrap();
+    let title = local.generate_session_title(request.clone()).await.unwrap();
     assert_eq!(
         title,
         Some(agent_protocol::AgentSessionTitleResult {
@@ -401,24 +439,10 @@ async fn acp_snapshot_is_canonical_through_worker_rpc_replay_and_history() {
         new_session["params"]["cwd"].as_str().unwrap(),
         fixture.session.workspace.root.to_str().unwrap()
     );
-    let (replayed, settlement) = invoke(&remote, params).await;
+    let (replayed, settlement) = invoke(local.as_ref(), params).await;
     finished(settlement);
     assert_eq!(replayed, stored);
     assert_eq!(prompt_blocks(&fixture.requests()), prompts);
-    let local_auth = NodeAuth {
-        node_id: "node-1".into(),
-        token: "local-process-secret".into(),
-    };
-    adapter.execution().install_local_auth(&local_auth).unwrap();
-    let local = adapter
-        .execution()
-        .local_harness(
-            TEST_AGENT_ID.into(),
-            local_auth,
-            uuid::Uuid::new_v4().to_string(),
-            Arc::new(|_, _| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) })),
-        )
-        .unwrap();
     let page = local
         .read_session_events(agent_protocol::AgentSessionEventsParams {
             session: fixture.session.clone(),
@@ -430,8 +454,7 @@ async fn acp_snapshot_is_canonical_through_worker_rpc_replay_and_history() {
     assert_eq!(page.events.len(), stored.len());
     request.mode = agent_protocol::AgentSessionTitleMode::ReadRetained;
     assert_eq!(local.generate_session_title(request).await.unwrap(), title);
-    remote.shutdown(Duration::from_secs(5)).await.unwrap();
-    server.close().await;
+    local.shutdown(Duration::from_secs(5)).await.unwrap();
 }
 
 async fn check_rejected_before_prompt(

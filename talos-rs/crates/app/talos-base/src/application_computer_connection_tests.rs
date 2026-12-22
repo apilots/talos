@@ -1,10 +1,15 @@
-//! Real SDK/TLS regressions for independent dials and lifecycle-bound publication.
+//! Real HTTP/Connections regressions for independent dials and lifecycle-bound publication.
 use super::*;
-use agent_pb as pb;
+use axum::{
+    extract::{Path as AxumPath, Query, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    routing::{get, patch},
+    Json,
+};
 use std::sync::Arc;
 use talos_coordinator::AgentCoordinator;
 use talos_store::node::AgentNodeStore;
-use tonic::{Request, Response, Status};
 
 fn actor() -> talos_service::Actor {
     talos_service::Actor::regular("account").with_access_token("credential")
@@ -24,264 +29,217 @@ struct Gateway {
     created_response: Arc<std::sync::RwLock<Option<talos_types::NodeInfo>>>,
 }
 
-#[tonic::async_trait]
-impl pb::agent_node_management_server::AgentNodeManagement for Gateway {
-    async fn redeem_worker_enrollment(
-        &self,
-        _: Request<pb::RedeemWorkerEnrollmentRequest>,
-    ) -> Result<Response<pb::CreateNodeResponse>, Status> {
-        Err(Status::unimplemented("not used"))
-    }
+fn error_response<T: serde::Serialize>(error: &talos_error::TalosError) -> Response {
+    let status = match error.error_code() {
+        ErrorCode::InvalidRequest => StatusCode::BAD_REQUEST,
+        ErrorCode::Unauthenticated => StatusCode::UNAUTHORIZED,
+        ErrorCode::PermissionDenied => StatusCode::FORBIDDEN,
+        ErrorCode::ResourceNotFound => StatusCode::NOT_FOUND,
+        ErrorCode::ResourceExpired => StatusCode::GONE,
+        ErrorCode::Conflict => StatusCode::CONFLICT,
+        ErrorCode::Timeout => StatusCode::GATEWAY_TIMEOUT,
+        ErrorCode::ServiceUnavailable => StatusCode::SERVICE_UNAVAILABLE,
+        _ => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    (
+        status,
+        Json(talos_types::ApiResponse::<T>::error(error.to_api_error())),
+    )
+        .into_response()
+}
 
-    async fn get_deployments(
-        &self,
-        _: Request<pb::GetNodeRequest>,
-    ) -> Result<Response<pb::GetDeploymentsResponse>, Status> {
-        Ok(Response::new(pb::GetDeploymentsResponse {
-            result: Some(pb::get_deployments_response::Result::Deployments(
-                pb::NodeDeployments {
-                    deployments: vec![pb::Deployment {
-                        agent_id: "talos".into(),
-                    }],
-                },
+async fn list_computers_handler(
+    State(gateway): State<Gateway>,
+    Query(request): Query<talos_types::ComputerListRequest>,
+) -> Response {
+    if gateway
+        .fail_directory
+        .load(std::sync::atomic::Ordering::SeqCst)
+    {
+        return error_response::<talos_types::ComputerListResponse>(&talos_error::TalosError::new(
+            ErrorCode::ServiceUnavailable,
+            "controlled directory outage",
+        ));
+    }
+    let mut nodes = gateway.directory.read().unwrap().clone();
+    nodes.sort_by(|a, b| a.node_id.cmp(&b.node_id));
+    if gateway
+        .block_directory
+        .swap(false, std::sync::atomic::Ordering::SeqCst)
+    {
+        gateway.entered.send("directory".into()).unwrap();
+        gateway.release.acquire().await.unwrap().forget();
+    }
+    let nodes: Vec<_> = nodes
+        .into_iter()
+        .filter(|node| {
+            request
+                .cursor
+                .as_ref()
+                .is_none_or(|cursor| node.node_id > *cursor)
+        })
+        .collect();
+    let total = nodes.len() as u64;
+    let end = 2.min(nodes.len());
+    let next_cursor = (end < nodes.len()).then(|| nodes[end - 1].node_id.clone());
+    Json(talos_types::ApiResponse::success(
+        talos_types::ComputerListResponse {
+            data: nodes[..end].to_vec(),
+            next_cursor,
+            total,
+        },
+    ))
+    .into_response()
+}
+
+async fn create_computer_handler(
+    State(gateway): State<Gateway>,
+    Json(request): Json<talos_types::CreateNodeRequest>,
+) -> Response {
+    if gateway
+        .block_mutation
+        .swap(false, std::sync::atomic::Ordering::SeqCst)
+    {
+        gateway.entered.send("before-commit".into()).unwrap();
+        gateway.release.acquire().await.unwrap().forget();
+    }
+    let mut node = directory_node("created");
+    node.display_name = request.display_name;
+    node.endpoint = request.endpoint;
+    node.owner_user_id = Some(request.owner_user_id.unwrap_or_else(|| "account".into()));
+    gateway.directory.write().unwrap().push(node.clone());
+    if gateway
+        .block_response
+        .swap(false, std::sync::atomic::Ordering::SeqCst)
+    {
+        gateway.entered.send("create".into()).unwrap();
+        gateway.release.acquire().await.unwrap().forget();
+    }
+    let node = gateway
+        .created_response
+        .read()
+        .unwrap()
+        .clone()
+        .unwrap_or(node);
+    Json(talos_types::ApiResponse::success(
+        talos_types::CreatedNode {
+            node,
+            credential: talos_types::NodeCredential {
+                node_id: "created".into(),
+                token: "fixture-credential".into(),
+                expires_at: request.credential_expires_at,
+            },
+        },
+    ))
+    .into_response()
+}
+
+async fn get_computer_handler(
+    State(gateway): State<Gateway>,
+    AxumPath(node_id): AxumPath<String>,
+) -> Response {
+    if let Some(error) = gateway.get_node_failure.read().unwrap().as_ref() {
+        return error_response::<talos_types::NodeInfo>(error);
+    }
+    let node = gateway
+        .directory
+        .read()
+        .unwrap()
+        .iter()
+        .find(|node| node.node_id == node_id)
+        .cloned();
+    if node_id == "slow"
+        && gateway
+            .block_read
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+    {
+        gateway.entered.send("slow".into()).unwrap();
+        gateway.release.acquire().await.unwrap().forget();
+    }
+    if node.is_some() || ["fast", "slow", "resumed", "created"].contains(&node_id.as_str()) {
+        return match node {
+            Some(node) => Json(talos_types::ApiResponse::success(node)).into_response(),
+            None => error_response::<talos_types::NodeInfo>(&talos_error::TalosError::localized(
+                talos_error::ErrorLocalization::ComputerRegistrationRemoved,
             )),
-        }))
+        };
     }
+    if node_id.starts_with("status-") {
+        gateway.entered.send(format!("status:{node_id}")).unwrap();
+        gateway.release.acquire().await.unwrap().forget();
+    }
+    let owner = if node_id == "foreign" {
+        "other"
+    } else {
+        "account"
+    };
+    let now = chrono::Utc::now().timestamp();
+    let node = talos_types::NodeInfo {
+        display_name: node_id.clone(),
+        node_id,
+        mode: talos_types::NodeMode::Remote,
+        endpoint: None,
+        status: talos_types::NodeStatus::Enabled,
+        health: talos_types::NodeHealth::Healthy,
+        lease_expires_at: Some(now + 60),
+        last_heartbeat_at: Some(now),
+        created_at: now,
+        updated_at: now,
+        owner_user_id: Some(owner.into()),
+        available: true,
+        credential_expires_at: None,
+        system_info: None,
+    };
+    Json(talos_types::ApiResponse::success(node)).into_response()
+}
 
-    async fn delete_computer(
-        &self,
-        request: Request<pb::GetNodeRequest>,
-    ) -> Result<Response<pb::DeleteComputerResponse>, Status> {
-        let id = request.into_inner().node_id;
-        self.directory
-            .write()
-            .unwrap()
-            .retain(|node| node.node_id != id);
-        Ok(Response::new(pb::DeleteComputerResponse {
-            result: Some(pb::delete_computer_response::Result::NodeId(id)),
-        }))
+async fn delete_computer_handler(
+    State(gateway): State<Gateway>,
+    AxumPath(node_id): AxumPath<String>,
+) -> Response {
+    gateway
+        .directory
+        .write()
+        .unwrap()
+        .retain(|node| node.node_id != node_id);
+    Json(talos_types::ApiResponse::success(
+        talos_types::DeleteComputerResponse { node_id },
+    ))
+    .into_response()
+}
+
+async fn rename_computer_handler(
+    State(gateway): State<Gateway>,
+    AxumPath(node_id): AxumPath<String>,
+    Json(request): Json<talos_types::RenameComputerRequest>,
+) -> Response {
+    if gateway
+        .block_mutation
+        .swap(false, std::sync::atomic::Ordering::SeqCst)
+    {
+        gateway.entered.send("before-commit".into()).unwrap();
+        gateway.release.acquire().await.unwrap().forget();
     }
-    async fn create_node(
-        &self,
-        request: Request<pb::CreateNodeRequest>,
-    ) -> Result<Response<pb::CreateNodeResponse>, Status> {
-        let request = request.into_inner();
-        if self
-            .block_mutation
-            .swap(false, std::sync::atomic::Ordering::SeqCst)
-        {
-            self.entered.send("before-commit".into()).unwrap();
-            self.release.acquire().await.unwrap().forget();
-        }
-        let mut node = directory_node("created");
+    let node = {
+        let mut nodes = gateway.directory.write().unwrap();
+        let Some(node) = nodes.iter_mut().find(|node| node.node_id == node_id) else {
+            return error_response::<talos_types::NodeInfo>(&talos_error::TalosError::new(
+                ErrorCode::ResourceNotFound,
+                "Computer",
+            ));
+        };
         node.display_name = request.display_name;
-        node.endpoint = request.endpoint;
-        node.owner_user_id = Some(request.owner_user_id.unwrap_or_else(|| "account".into()));
-        self.directory.write().unwrap().push(node.clone());
-        if self
-            .block_response
-            .swap(false, std::sync::atomic::Ordering::SeqCst)
-        {
-            self.entered.send("create".into()).unwrap();
-            self.release.acquire().await.unwrap().forget();
-        }
-        let node = self
-            .created_response
-            .read()
-            .unwrap()
-            .clone()
-            .unwrap_or(node);
-        Ok(Response::new(pb::CreateNodeResponse {
-            result: Some(pb::create_node_response::Result::Created(Box::new(
-                pb::CreatedNode {
-                    node: Some(agent_protocol::node_pb::encode_info(node)),
-                    credential: Some(pb::NodeCredential {
-                        node_id: "created".into(),
-                        token: "fixture-credential".into(),
-                        expires_at: request.credential_expires_at,
-                    }),
-                },
-            ))),
-        }))
+        node.updated_at += 1;
+        node.clone()
+    };
+    if gateway
+        .block_response
+        .swap(false, std::sync::atomic::Ordering::SeqCst)
+    {
+        gateway.entered.send("rename".into()).unwrap();
+        gateway.release.acquire().await.unwrap().forget();
     }
-    async fn get_node(
-        &self,
-        request: Request<pb::GetNodeRequest>,
-    ) -> Result<Response<pb::GetNodeResponse>, Status> {
-        let node_id = request.into_inner().node_id;
-        if let Some(error) = self.get_node_failure.read().unwrap().as_ref() {
-            return Ok(Response::new(pb::GetNodeResponse {
-                result: Some(pb::get_node_response::Result::Failure(Box::new(
-                    agent_protocol::error_pb::encode_failure(error),
-                ))),
-            }));
-        }
-        let node = self
-            .directory
-            .read()
-            .unwrap()
-            .iter()
-            .find(|node| node.node_id == node_id)
-            .cloned();
-        if node_id == "slow"
-            && self
-                .block_read
-                .swap(false, std::sync::atomic::Ordering::SeqCst)
-        {
-            self.entered.send("slow".into()).unwrap();
-            self.release.acquire().await.unwrap().forget();
-        }
-        if node.is_some() || ["fast", "slow", "resumed", "created"].contains(&node_id.as_str()) {
-            return Ok(Response::new(pb::GetNodeResponse {
-                result: Some(match node {
-                    Some(node) => pb::get_node_response::Result::Node(Box::new(
-                        agent_protocol::node_pb::encode_info(node),
-                    )),
-                    None => pb::get_node_response::Result::Failure(Box::new(
-                        agent_protocol::error_pb::encode_failure(
-                            &talos_error::TalosError::localized(
-                                talos_error::ErrorLocalization::ComputerRegistrationRemoved,
-                            ),
-                        ),
-                    )),
-                }),
-            }));
-        }
-        if node_id.starts_with("status-") {
-            self.entered.send(format!("status:{node_id}")).unwrap();
-            self.release.acquire().await.unwrap().forget();
-        }
-        let owner = if node_id == "foreign" {
-            "other"
-        } else {
-            "account"
-        };
-        let now = chrono::Utc::now().timestamp();
-        let node = talos_types::NodeInfo {
-            display_name: node_id.clone(),
-            node_id,
-            mode: talos_types::NodeMode::Remote,
-            endpoint: None,
-            status: talos_types::NodeStatus::Enabled,
-            health: talos_types::NodeHealth::Healthy,
-            lease_expires_at: Some(now + 60),
-            last_heartbeat_at: Some(now),
-            created_at: now,
-            updated_at: now,
-            owner_user_id: Some(owner.into()),
-            available: true,
-            credential_expires_at: None,
-            system_info: None,
-        };
-        Ok(Response::new(pb::GetNodeResponse {
-            result: Some(pb::get_node_response::Result::Node(Box::new(
-                agent_protocol::node_pb::encode_info(node),
-            ))),
-        }))
-    }
-    async fn verify_saved_registration(
-        &self,
-        _: Request<pb::VerifySavedRegistrationRequest>,
-    ) -> Result<Response<pb::GetNodeResponse>, Status> {
-        Err(Status::unimplemented("legacy Gateway"))
-    }
-    async fn list_nodes(
-        &self,
-        request: Request<pb::ListNodesRequest>,
-    ) -> Result<Response<pb::ListNodesResponse>, Status> {
-        let request = request.into_inner();
-        assert!(request.owner_only);
-        if self
-            .fail_directory
-            .load(std::sync::atomic::Ordering::SeqCst)
-        {
-            return Err(Status::unavailable("controlled directory outage"));
-        }
-        let mut nodes = self.directory.read().unwrap().clone();
-        nodes.sort_by(|a, b| a.node_id.cmp(&b.node_id));
-        if self
-            .block_directory
-            .swap(false, std::sync::atomic::Ordering::SeqCst)
-        {
-            self.entered.send("directory".into()).unwrap();
-            self.release.acquire().await.unwrap().forget();
-        }
-        let nodes: Vec<_> = nodes
-            .into_iter()
-            .filter(|node| {
-                request
-                    .cursor
-                    .as_ref()
-                    .is_none_or(|cursor| node.node_id > *cursor)
-            })
-            .collect();
-        let end = 2.min(nodes.len());
-        let next_cursor = (end < nodes.len()).then(|| nodes[end - 1].node_id.clone());
-        Ok(Response::new(pb::ListNodesResponse {
-            result: Some(pb::list_nodes_response::Result::Page(pb::NodePage {
-                data: nodes[..end]
-                    .iter()
-                    .cloned()
-                    .map(agent_protocol::node_pb::encode_info)
-                    .collect(),
-                next_cursor,
-            })),
-        }))
-    }
-
-    async fn update_node(
-        &self,
-        _: Request<pb::UpdateNodeRequest>,
-    ) -> Result<Response<pb::GetNodeResponse>, Status> {
-        Err(Status::unimplemented("unused fixture RPC"))
-    }
-    async fn rename_computer(
-        &self,
-        request: Request<pb::RenameComputerRequest>,
-    ) -> Result<Response<pb::GetNodeResponse>, Status> {
-        let request = request.into_inner();
-        if self
-            .block_mutation
-            .swap(false, std::sync::atomic::Ordering::SeqCst)
-        {
-            self.entered.send("before-commit".into()).unwrap();
-            self.release.acquire().await.unwrap().forget();
-        }
-        let node = {
-            let mut nodes = self.directory.write().unwrap();
-            let node = nodes
-                .iter_mut()
-                .find(|node| node.node_id == request.node_id)
-                .ok_or_else(|| Status::not_found("Computer"))?;
-            node.display_name = request.display_name;
-            node.updated_at += 1;
-            node.clone()
-        };
-        if self
-            .block_response
-            .swap(false, std::sync::atomic::Ordering::SeqCst)
-        {
-            self.entered.send("rename".into()).unwrap();
-            self.release.acquire().await.unwrap().forget();
-        }
-        Ok(Response::new(pb::GetNodeResponse {
-            result: Some(pb::get_node_response::Result::Node(Box::new(
-                agent_protocol::node_pb::encode_info(node),
-            ))),
-        }))
-    }
-    async fn set_computer_status(
-        &self,
-        _: Request<pb::SetComputerStatusRequest>,
-    ) -> Result<Response<pb::GetNodeResponse>, Status> {
-        Err(Status::unimplemented("unused fixture RPC"))
-    }
-    async fn rotate_credential(
-        &self,
-        _: Request<pb::RotateCredentialRequest>,
-    ) -> Result<Response<pb::CredentialResponse>, Status> {
-        Err(Status::unimplemented("unused fixture RPC"))
-    }
+    Json(talos_types::ApiResponse::success(node)).into_response()
 }
 
 struct FixtureRuntime(Option<crate::TalosApplicationRuntime>);
@@ -365,12 +323,9 @@ impl Fixture {
                     "entitlement":{"can_use":true,"plan":"free","reason":null},"expires_at_ms":null}))
             }))).await.unwrap();
         });
-        let certificate = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
-        let cert = home.path().join("gateway.pem");
-        std::fs::write(&cert, certificate.cert.pem()).unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        config.cloud.agent_base_url = format!("https://{}", listener.local_addr().unwrap());
-        config.cloud.agent_trusted_ca_file = Some(cert);
+        config.cloud.agent_base_url = format!("http://{}", listener.local_addr().unwrap());
+        config.cloud.agent_trusted_ca_file = None;
         crate::tests::persist_fixture_config(&config);
         let (entered, observed) = tokio::sync::mpsc::unbounded_channel();
         let release = Arc::new(tokio::sync::Semaphore::new(0));
@@ -399,23 +354,22 @@ impl Fixture {
             get_node_failure: get_node_failure.clone(),
             created_response: created_response.clone(),
         };
+        let gateway_router = Router::new()
+            .route(
+                "/v1/computers",
+                get(list_computers_handler).post(create_computer_handler),
+            )
+            .route(
+                "/v1/computers/:node_id",
+                get(get_computer_handler).delete(delete_computer_handler),
+            )
+            .route(
+                "/v1/computers/:node_id/name",
+                patch(rename_computer_handler),
+            )
+            .with_state(service);
         let gateway = tokio::spawn(async move {
-            tonic::transport::Server::builder()
-                .tls_config(tonic::transport::ServerTlsConfig::new().identity(
-                    tonic::transport::Identity::from_pem(
-                        certificate.cert.pem(),
-                        certificate.signing_key.serialize_pem(),
-                    ),
-                ))
-                .unwrap()
-                .add_service(
-                    pb::agent_node_management_server::AgentNodeManagementServer::new(
-                        service.clone(),
-                    ),
-                )
-                .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener))
-                .await
-                .unwrap();
+            axum::serve(listener, gateway_router).await.unwrap();
         });
         let runtime = crate::application_runtime::build_application_runtime_with_policy(
             config,
@@ -544,29 +498,6 @@ async fn connection_admission_uses_server_authority_and_rejects_foreign_computer
         .worker_environment("deleted", "account")
         .await
         .is_err());
-    fixture.finish().await;
-}
-
-#[tokio::test]
-async fn legacy_gateway_cannot_confirm_a_saved_registration() {
-    let fixture = Fixture::start().await;
-    let error = fixture
-        .runtime
-        .host
-        .gateway_client()
-        .await
-        .unwrap()
-        .verify_saved_registration(
-            "credential",
-            agent_protocol::NodeAuth {
-                node_id: "fast".into(),
-                token: "saved-worker-credential".into(),
-            },
-        )
-        .await
-        .unwrap_err();
-    assert!(error.is_code(talos_error::ErrorCode::ServiceUnavailable));
-    assert!(std::error::Error::source(&error).is_some());
     fixture.finish().await;
 }
 

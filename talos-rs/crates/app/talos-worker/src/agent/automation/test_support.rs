@@ -138,8 +138,8 @@ impl AutomationWorker {
             .await
     }
     pub async fn scan_all(&self, now: i64) -> TalosResult<()> {
-        let binder: crate::ingress::AgentInvocationResourceBinder =
-            Arc::new(|_, _, _| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) }));
+        let binder: crate::ingress::LocalResourceBinder =
+            Arc::new(|_, _| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) }));
         self.worker
             .scan_automation_at(&binder, &self.auth, now)
             .await

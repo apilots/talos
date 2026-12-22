@@ -6,7 +6,6 @@ use agent_protocol::{
     WorkerPluginUpdate,
 };
 pub(super) use managed_files::Uploads;
-pub(crate) use managed_files::UPLOAD_END;
 use talos_types::*;
 
 macro_rules! store_method {

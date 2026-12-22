@@ -55,7 +55,7 @@ async fn running_parent(
     let host = Arc::new(WorkerRpcHost {
         execution,
         resources: None,
-        binder: Arc::new(|_, _, _| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) })),
+        binder: Arc::new(|_, _| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) })),
         finished: CancellationToken::new(),
     });
     let client = host

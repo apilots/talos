@@ -21,8 +21,9 @@ pub(crate) struct DesktopApplication {
     pub(crate) store: YamlConfigStore,
     pub(crate) account: AccountService,
     pub(crate) auth: Arc<dyn AuthService>,
-    pub(crate) worker: Arc<Mutex<Option<talos_worker::RegisteredWorker>>>,
+    pub(crate) worker: Arc<Mutex<Option<crate::connections_session::ConnectionsSession>>>,
     pub(crate) execution: talos_worker::TalosWorker,
+    #[cfg(all(test, feature = "relay-client"))]
     pub(crate) rpc: Arc<talos_worker::WorkerRpcHost>,
     pub(crate) device_name: String,
     pub(crate) worker_failures: tokio::sync::watch::Sender<Option<talos_error::ApiError>>,
@@ -52,6 +53,7 @@ impl DesktopApplication {
                 .worker
                 .clone()
                 .expect("Desktop composition owns its embedded Worker"),
+            #[cfg(all(test, feature = "relay-client"))]
             rpc: runtime
                 .worker_rpc
                 .clone()

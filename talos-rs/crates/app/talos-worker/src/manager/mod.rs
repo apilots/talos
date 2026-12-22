@@ -12,7 +12,6 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 
 pub(crate) mod definitions;
 mod environment;
-pub(crate) use environment::UPLOAD_END;
 mod history;
 
 pub struct Manager {

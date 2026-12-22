@@ -20,8 +20,6 @@ mod admission;
 mod environment;
 #[path = "execution_state.rs"]
 mod execution_state;
-#[path = "rpc.rs"]
-pub(crate) mod rpc;
 #[path = "session_gate.rs"]
 mod session_gate;
 
@@ -45,14 +43,6 @@ enum SessionMaintenance {
     Retire,
     Close,
 }
-pub type ManagedDesktopAdmission = Arc<
-    dyn Fn(
-            agent_protocol::RegistrationAdmission,
-            CancellationToken,
-        ) -> agent_protocol::AgentFuture<'static, TalosResult<()>>
-        + Send
-        + Sync,
->;
 
 use crate::agent::session::BoundSession;
 
@@ -64,6 +54,7 @@ struct ActiveInterrupt {
 #[derive(Clone, PartialEq, Eq)]
 enum AuthorizationOwner {
     Host,
+    #[allow(dead_code)]
     User(String),
 }
 
@@ -112,8 +103,6 @@ pub struct WorkerExecution {
     pub(crate) automation_mutations: Arc<tokio::sync::RwLock<()>>,
     pub(crate) automation:
         Arc<std::sync::OnceLock<crate::agent::automation::SessionAutomationService>>,
-    automation_lease:
-        Arc<Mutex<Option<tokio::sync::watch::Receiver<Option<super::AgentNodeLeaseUpdate>>>>>,
     #[cfg(feature = "test-support")]
     queue_delivery: Option<Arc<dyn Fn(bool) -> TalosResult<()> + Send + Sync>>,
     pub(crate) message_queue: crate::agent::message_queue::SessionMessageQueueService,
@@ -124,7 +113,6 @@ pub struct WorkerExecution {
     pub(crate) execution_store: Option<Arc<talos_store::WorkerExecutionStore>>,
     pub(crate) environment: Option<Arc<dyn agent_protocol::WorkerEnvironment>>,
     registration_revoked: Option<Arc<dyn Fn() + Send + Sync>>,
-    managed_desktop_admission: Option<ManagedDesktopAdmission>,
     config: Arc<std::sync::RwLock<Config>>,
     worktrees: Option<Arc<crate::workspace::WorkerWorktreeService>>,
     router: talos_agent::AgentRouter,
@@ -137,17 +125,6 @@ pub struct WorkerExecution {
 }
 
 impl WorkerExecution {
-    pub(crate) fn automation_auth(&self, owner: &str) -> Option<NodeAuth> {
-        let current = self.automation_lease.lock().expect("lease observer");
-        let update = current.as_ref()?.borrow();
-        let lease = update.as_ref()?;
-        (lease.owner_user_id == owner && lease.deadline > Instant::now())
-            .then(|| lease.auth.clone())
-    }
-    pub(crate) fn has_queued_messages(&self) -> bool {
-        self.message_queue.has_messages()
-    }
-
     pub(crate) fn with_queue_write<T>(
         &self,
         auth: &NodeAuth,
@@ -355,7 +332,6 @@ impl WorkerExecution {
             queue_dispatch: Default::default(),
             automation_mutations: Default::default(),
             automation: Default::default(),
-            automation_lease: Default::default(),
             session_gate: session_gate::SessionGate::new(data_dir.join("execution-admission")),
             session_owner: talos_run_control::SessionOwner::new(
                 data_dir.join("session-locks"),
@@ -366,7 +342,6 @@ impl WorkerExecution {
             worktrees: None,
             environment: None,
             registration_revoked: None,
-            managed_desktop_admission: None,
             config,
             router: talos_agent::AgentRouter::new(harnesses),
             lease: Arc::new(Mutex::new(None)),
@@ -663,16 +638,6 @@ impl WorkerExecution {
             self.router.remove_if_same(agent_id, &harness);
         }
         result
-    }
-
-    /// Attach the Worker desktop check to the existing registration fence.
-    #[must_use]
-    pub(crate) fn with_managed_desktop_admission(
-        mut self,
-        admission: ManagedDesktopAdmission,
-    ) -> Self {
-        self.managed_desktop_admission = Some(admission);
-        self
     }
 
     /// Hosts attach node-local authorization cancellation to the existing lease lifecycle.

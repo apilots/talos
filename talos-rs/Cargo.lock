@@ -6166,8 +6166,6 @@ dependencies = [
 name = "talos-base"
 version = "0.1.24-SNAPSHOT"
 dependencies = [
- "agent-client",
- "agent-pb",
  "agent-protocol",
  "async-trait",
  "axum 0.7.9",
@@ -6178,7 +6176,6 @@ dependencies = [
  "chrono",
  "futures-util",
  "opendal",
- "prost",
  "rcgen",
  "reqwest 0.12.28",
  "reqwest-websocket",
@@ -6219,9 +6216,7 @@ dependencies = [
  "talos-worker",
  "tempfile",
  "tokio",
- "tokio-stream",
  "tokio-util",
- "tonic",
  "tower 0.4.13",
  "tracing",
  "tungstenite 0.27.0",
@@ -7155,8 +7150,6 @@ dependencies = [
 name = "talos-worker"
 version = "0.1.24-SNAPSHOT"
 dependencies = [
- "agent-client",
- "agent-pb",
  "agent-protocol",
  "async-trait",
  "base64 0.22.1",
@@ -7166,7 +7159,6 @@ dependencies = [
  "flate2",
  "futures-util",
  "http 1.4.0",
- "prost",
  "rcgen",
  "rustls",
  "serde",
@@ -7215,9 +7207,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-rustls",
- "tokio-stream",
  "tokio-util",
- "tonic",
  "tracing",
  "tracing-subscriber",
  "url",

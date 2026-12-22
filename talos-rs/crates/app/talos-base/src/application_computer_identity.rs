@@ -1,7 +1,8 @@
 //! Current-host aliases and live Gateway reachability, using original Computer DTOs.
 use super::application_host::ApplicationHost;
 use super::desktop_worker::validate_saved_node;
-use agent_client::{AgentNodeClient, AgentTlsTrust};
+use crate::connections_client::ConnectionsClient;
+use crate::connections_session::ConnectionsSession;
 use talos_auth::{RequestIdentity, UserRole};
 use talos_config::{AgentNodeRunnerConfig, Config};
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -19,8 +20,8 @@ impl ApplicationHost {
             .await?
             .or_else(|| (actor.auth_disabled && self.worker.is_some()).then(|| "embedded".into())))
     }
-    pub(crate) async fn gateway_client(&self) -> TalosResult<AgentNodeClient> {
-        gateway_client(&self.config).await
+    pub(crate) fn connections_client(&self) -> TalosResult<ConnectionsClient> {
+        connections_client(&self.config)
     }
     /// A saved UUID is identity, never proof of ownership for a newly logged-in account.
     pub(crate) async fn owns_local_computer(&self, actor: &Actor) -> TalosResult<bool> {
@@ -137,9 +138,10 @@ impl ApplicationHost {
         else {
             return Err(local_computer_denied(actor, selector));
         };
+        let system_info = self.worker.as_ref().map(|w| w.system_info().clone());
         // The request owns this read-only check and its original typed error.
         // The background task can maintain the same registration independently.
-        match verify_saved_computer(&config, &verified, runner).await {
+        match verify_saved_computer(&config, &verified, runner, system_info).await {
             Err(error) if selector == "embedded" && error.is_code(ErrorCode::ResourceNotFound) => {
                 return Err(local_computer_denied(actor, selector));
             }
@@ -208,22 +210,14 @@ async fn verify_saved_computer(
     config: &Config,
     actor: &RequestIdentity,
     runner: &AgentNodeRunnerConfig,
+    system_info: Option<talos_types::NodeSystemInfo>,
 ) -> TalosResult<()> {
     let token = actor.access_token.as_deref().expect("verified token");
-    if runner.control_plane_endpoint != config.cloud.agent_base_url {
-        return Err(TalosError::new(
-            ErrorCode::Conflict,
-            "Saved Worker belongs to another control plane",
-        ));
-    }
-    let node = talos_worker::RegisteredWorker::verify_saved_credential(
-        config,
-        runner,
-        token,
-        &actor.user_id,
-    )
-    .await?;
-    validate_saved_node(actor, &node)
+    let client = runner_connections_client(config, runner)?;
+    let node = client.get_computer(token, &runner.node_id).await?;
+    validate_saved_node(actor, &node)?;
+    let credential = read_runner_credential(runner)?;
+    ConnectionsSession::verify_saved_credential(&client, &credential, system_info).await
 }
 
 fn local_computer_denied(actor: &Actor, computer_id: &str) -> TalosError {
@@ -237,22 +231,48 @@ fn local_computer_denied(actor: &Actor, computer_id: &str) -> TalosError {
     )
 }
 
-pub(crate) async fn gateway_client(config: &talos_config::Config) -> TalosResult<AgentNodeClient> {
-    let certificate = config
-        .cloud
-        .agent_trusted_ca_file
-        .as_ref()
-        .map(std::fs::read)
-        .transpose()
-        .map_err(|error| {
-            TalosError::internal_with_source(
-                "Read Agent CA; technical details were withheld.",
-                error,
-            )
-        })?;
-    AgentNodeClient::connect(
+pub(crate) fn connections_client(config: &talos_config::Config) -> TalosResult<ConnectionsClient> {
+    ConnectionsClient::from_ca_file(
         &config.cloud.agent_base_url,
-        certificate.map_or(AgentTlsTrust::SystemRoots, AgentTlsTrust::Certificate),
+        config.cloud.agent_trusted_ca_file.as_deref(),
     )
-    .await
+}
+
+pub(crate) fn runner_connections_client(
+    config: &Config,
+    runner: &AgentNodeRunnerConfig,
+) -> TalosResult<ConnectionsClient> {
+    if runner.control_plane_endpoint != config.cloud.agent_base_url {
+        return Err(TalosError::new(
+            ErrorCode::Conflict,
+            "Saved Worker belongs to another control plane",
+        ));
+    }
+    let ca_file = runner
+        .trusted_ca_file
+        .as_deref()
+        .or(config.cloud.agent_trusted_ca_file.as_deref());
+    ConnectionsClient::from_ca_file(&runner.control_plane_endpoint, ca_file)
+}
+
+pub(crate) fn read_runner_credential(
+    runner: &AgentNodeRunnerConfig,
+) -> TalosResult<talos_types::ConnectionAuth> {
+    let secret = std::fs::read_to_string(&runner.credential_file).map_err(|error| {
+        TalosError::internal_with_source(
+            "Read Worker credential; technical details were withheld.",
+            error,
+        )
+    })?;
+    let token = secret.trim();
+    if token.is_empty() {
+        return Err(TalosError::new(
+            ErrorCode::Unauthenticated,
+            "Worker credential file is empty.",
+        ));
+    }
+    Ok(talos_types::ConnectionAuth {
+        node_id: runner.node_id.clone(),
+        token: token.to_owned(),
+    })
 }

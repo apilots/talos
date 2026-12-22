@@ -16,13 +16,13 @@ pub(crate) enum RefreshPhase {
 }
 
 pub(crate) struct AccountCredential {
-    #[cfg(test)]
+    #[cfg(all(test, feature = "server"))]
     token: String,
     _lease: talos_auth::AccessTokenLease,
 }
 
 impl ApplicationHost {
-    #[cfg(test)]
+    #[cfg(all(test, feature = "server"))]
     pub(crate) fn token_for_owner(&self, owner: &str) -> TalosResult<String> {
         let credential = self
             .tokens
@@ -78,7 +78,7 @@ impl ApplicationHost {
     ) -> TalosResult<Arc<std::sync::RwLock<AccountCredential>>> {
         let token = actor.access_token.as_deref().expect("verified token");
         let credential = AccountCredential {
-            #[cfg(test)]
+            #[cfg(all(test, feature = "server"))]
             token: token.to_owned(),
             _lease: self.auth_service.retain_access_token(token)?,
         };
@@ -234,13 +234,8 @@ impl ApplicationHost {
             .expect("local computer owner lock")
             .as_deref()
             == Some(&actor.user_id);
-        let finished = self
-            .worker_registration
-            .lock()
-            .await
-            .as_ref()
-            .is_none_or(talos_worker::RegisteredWorker::is_finished);
-        if (!owner_matches || finished) && self.can_enroll_local_worker(actor).await? {
+        let inactive = self.worker_registration.lock().await.is_none();
+        if (!owner_matches || inactive) && self.can_enroll_local_worker(actor).await? {
             let name = std::env::var("TALOS_DESKTOP_HOSTNAME")
                 .unwrap_or_else(|_| self.config.agent.name.clone());
             let enrollment = super::desktop_worker::WorkerEnrollment {
@@ -254,10 +249,6 @@ impl ApplicationHost {
                     .worker
                     .as_ref()
                     .expect("Enrollment requires a local Worker"),
-                rpc: self
-                    .worker_rpc
-                    .as_ref()
-                    .expect("Enrollment requires a local Worker transport"),
                 device_name: &name,
                 worker_failures: &self.worker_failures,
             }

@@ -1,7 +1,5 @@
 use std::{sync::Arc, time::Duration};
 
-use agent_client::AgentTlsTrust;
-use agent_protocol::{LeaseValidity, NodeAuth};
 use axum::{
     extract::Extension,
     http::StatusCode,
@@ -24,12 +22,12 @@ use talos_types::{
     ApiResponse, BrowserInputMode, ConnectionAuth, ConnectionRegisterRequest, CreateNodeRequest,
     DesktopOpenRequest, DesktopViewGrant, NodeHealth, NodeOperatingSystem, NodeSystemInfo,
 };
-use talos_worker::AgentNodeLeaseUpdate;
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
     connections_client::ConnectionsClient,
+    connections_session::{ConnectionLeaseUpdate, RelayTlsTrust},
     relay_host::{spawn_with_media, RelayMediaHandler},
 };
 
@@ -244,17 +242,10 @@ async fn connections_server_client_and_relay_host_work_end_to_end() {
     assert!(hb.lease_expires_at >= renewed.lease_expires_at);
     assert!(server.directory().is_online(&node_id).await);
 
-    let (lease_tx, leases) = tokio::sync::watch::channel(Some(AgentNodeLeaseUpdate {
-        auth: NodeAuth {
-            node_id: node_id.clone(),
-            token: lease_auth.token.clone(),
-        },
+    let (lease_tx, leases) = tokio::sync::watch::channel(Some(ConnectionLeaseUpdate {
+        auth: lease_auth.clone(),
         owner_user_id: renewed.owner_user_id,
-        validity: LeaseValidity {
-            expires_at: renewed.lease_expires_at,
-            server_at: chrono::Utc::now().timestamp(),
-        },
-        deadline: tokio::time::Instant::now() + Duration::from_secs(60),
+        lease_expires_at: renewed.lease_expires_at,
     }));
 
     let host_router = Router::new()
@@ -282,13 +273,14 @@ async fn connections_server_client_and_relay_host_work_end_to_end() {
             Ok(())
         })
     });
+    let relay_stop = CancellationToken::new();
     let host = spawn_with_media(
         base_url.clone(),
-        AgentTlsTrust::SystemRoots,
-        "e2e-host".into(),
+        RelayTlsTrust::default(),
         leases,
         host_router,
         Some(media_handler),
+        relay_stop.clone(),
     );
 
     let http = reqwest::Client::builder()
@@ -434,6 +426,7 @@ async fn connections_server_client_and_relay_host_work_end_to_end() {
     }
     assert_eq!(after_unregister, StatusCode::SERVICE_UNAVAILABLE);
 
+    relay_stop.cancel();
     let _ = lease_tx.send(None);
     host.abort();
     let _ = host.await;

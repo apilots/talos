@@ -579,16 +579,26 @@ async fn definition_publication_updates_an_existing_execution_entry() {
         .await
         .unwrap();
     let coordinator = uuid::Uuid::new_v4().to_string();
-    assert!(worker
+    let mut session = run(&worker, "default", "publication-check").context.session;
+    session.agent_id = "agent-id".into();
+    let before = worker
         .local_harness(&host, "agent-id", &auth, &coordinator)
+        .unwrap();
+    assert!(before
+        .close_session(session.clone(), Default::default())
+        .await
         .err()
         .unwrap()
         .is_code(ErrorCode::ResourceNotFound));
     let definitions = worker.agent_definitions();
     let created = definitions.create(context(), create()).await.unwrap();
-    assert!(worker
+    let active = worker
         .local_harness(&host, &created.agent_id, &auth, &coordinator)
-        .is_ok());
+        .unwrap();
+    active
+        .close_session(session.clone(), Default::default())
+        .await
+        .unwrap();
     definitions
         .delete(
             context(),
@@ -599,8 +609,12 @@ async fn definition_publication_updates_an_existing_execution_entry() {
         )
         .await
         .unwrap();
-    assert!(worker
+    let after = worker
         .local_harness(&host, &created.agent_id, &auth, &coordinator)
+        .unwrap();
+    assert!(after
+        .close_session(session, Default::default())
+        .await
         .err()
         .unwrap()
         .is_code(ErrorCode::ResourceNotFound));

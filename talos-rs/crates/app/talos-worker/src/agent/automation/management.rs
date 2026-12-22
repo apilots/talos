@@ -140,6 +140,7 @@ fn snapshot_revision(snapshot: &SessionAutomationSnapshot) -> TalosResult<u64> {
     Ok(hash.finish())
 }
 
+#[cfg(test)]
 pub(crate) fn next_due_at(snapshot: &SessionAutomationSnapshot) -> Option<i64> {
     let goal = snapshot
         .goal

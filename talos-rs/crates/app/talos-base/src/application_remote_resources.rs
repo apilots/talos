@@ -7,8 +7,8 @@ pub(crate) struct GatewayComputerManagement {
     pub config: talos_config::Config,
 }
 impl GatewayComputerManagement {
-    async fn gateway(&self) -> TalosResult<agent_client::AgentNodeClient> {
-        super::application_computer_identity::gateway_client(&self.config).await
+    fn connections(&self) -> TalosResult<crate::connections_client::ConnectionsClient> {
+        super::application_computer_identity::connections_client(&self.config)
     }
     async fn confirmed_computer(
         &self,
@@ -121,9 +121,8 @@ impl talos_service::ComputerManagement for GatewayComputerManagement {
                 _ => None,
             };
             let response = self
-                .gateway()
-                .await?
-                .delete_computer(management_token(actor)?, request)
+                .connections()?
+                .delete_computer(management_token(actor)?, &request.node_id)
                 .await?;
             if let (Some(host), Some(local_actor)) = (&host, local_actor) {
                 host.observe_registration_removal(&local_actor, &response.node_id)
@@ -153,9 +152,8 @@ impl talos_service::ComputerManagement for GatewayComputerManagement {
             }
             let started = Instant::now();
             let mut created = self
-                .gateway()
-                .await?
-                .create_node(management_token(actor)?, request.clone())
+                .connections()?
+                .create_computer(management_token(actor)?, &request)
                 .await?;
             // Validate the committed response before treating cache publication as
             // an independent effect. Never deliver a mismatched owner's secret.
@@ -197,17 +195,31 @@ impl talos_service::ComputerManagement for GatewayComputerManagement {
         Box::pin(async move {
             let id = request.node_id.clone();
             let started = Instant::now();
-            let info = self
-                .gateway()
-                .await?
-                .update_node(
-                    actor.access_token.as_deref().ok_or_else(|| {
-                        TalosError::new(
-                            ErrorCode::Unauthenticated,
-                            "Sign in before managing Computers.",
-                        )
-                    })?,
-                    request,
+            let token = actor.access_token.as_deref().ok_or_else(|| {
+                TalosError::new(
+                    ErrorCode::Unauthenticated,
+                    "Sign in before managing Computers.",
+                )
+            })?;
+            let client = self.connections()?;
+            let _ = client
+                .rename_computer(
+                    token,
+                    &id,
+                    &talos_types::RenameComputerRequest {
+                        node_id: id.clone(),
+                        display_name: request.display_name,
+                    },
+                )
+                .await?;
+            let info = client
+                .set_computer_status(
+                    token,
+                    &id,
+                    &talos_types::SetComputerStatusRequest {
+                        node_id: id.clone(),
+                        status: request.status,
+                    },
                 )
                 .await?;
             self.confirmed_computer(actor, &id, info, started).await
@@ -222,9 +234,8 @@ impl talos_service::ComputerManagement for GatewayComputerManagement {
             let id = request.node_id.clone();
             let started = Instant::now();
             let info = self
-                .gateway()
-                .await?
-                .rename_computer(management_token(actor)?, request)
+                .connections()?
+                .rename_computer(management_token(actor)?, &id, &request)
                 .await?;
             self.confirmed_computer(actor, &id, info, started).await
         })
@@ -238,9 +249,8 @@ impl talos_service::ComputerManagement for GatewayComputerManagement {
             let id = request.node_id.clone();
             let started = Instant::now();
             let info = self
-                .gateway()
-                .await?
-                .set_computer_status(management_token(actor)?, request)
+                .connections()?
+                .set_computer_status(management_token(actor)?, &id, &request)
                 .await?;
             self.confirmed_computer(actor, &id, info, started).await
         })
@@ -251,9 +261,9 @@ impl talos_service::ComputerManagement for GatewayComputerManagement {
         request: talos_types::RotateCredentialRequest,
     ) -> AgentFuture<'a, TalosResult<talos_types::NodeCredential>> {
         Box::pin(async move {
-            self.gateway()
-                .await?
-                .rotate_credential(management_token(actor)?, request)
+            let id = request.node_id.clone();
+            self.connections()?
+                .rotate_computer_credential(management_token(actor)?, &id, &request)
                 .await
         })
     }

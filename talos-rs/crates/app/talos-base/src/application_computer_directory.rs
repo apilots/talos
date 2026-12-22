@@ -272,7 +272,7 @@ impl ApplicationHost {
                         "Computer management requires a signed-in account.",
                     )
                 })?;
-                self.gateway_client().await?.get_node(token, id).await
+                self.connections_client()?.get_computer(token, id).await
             })
             .await
             .map_err(|error| {
@@ -350,7 +350,7 @@ impl ApplicationHost {
     pub(crate) async fn refresh_computer_directory(&self, actor: &Actor) -> TalosResult<()> {
         let verified = self.verified_actor(actor).await?;
         let local = self.local_computer(actor).await?;
-        let client = self.gateway_client().await?;
+        let client = self.connections_client()?;
         let started = Instant::now();
         let mut cursor = None;
         let mut cursors = HashSet::new();
@@ -362,11 +362,16 @@ impl ApplicationHost {
                 .acquire()
                 .await
                 .expect("directory semaphore");
+            let request = talos_types::ComputerListRequest {
+                query: None,
+                cursor,
+                limit: None,
+            };
             let page = tokio::time::timeout(
                 RPC_TIMEOUT,
                 client.list_computers(
                     verified.access_token.as_deref().expect("verified token"),
-                    cursor,
+                    &request,
                 ),
             )
             .await

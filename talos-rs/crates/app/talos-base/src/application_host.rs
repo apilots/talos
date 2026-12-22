@@ -12,6 +12,12 @@ pub(crate) struct ApplicationStores {
     pub nodes: Arc<DatabaseAgentNodeStore>,
 }
 
+#[cfg(feature = "relay-client")]
+pub(crate) struct ProductRelayTask {
+    pub handle: tokio::task::JoinHandle<()>,
+    pub stop: tokio_util::sync::CancellationToken,
+}
+
 pub(crate) struct ApplicationHost {
     pub registration_policy: crate::ComputerRegistration,
     pub self_weak: std::sync::Weak<Self>,
@@ -20,17 +26,15 @@ pub(crate) struct ApplicationHost {
     #[cfg(feature = "relay-client")]
     pub product_router: axum::Router,
     #[cfg(feature = "relay-client")]
-    pub product_relay: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+    pub product_relay: tokio::sync::Mutex<Option<ProductRelayTask>>,
     pub config: talos_config::Config,
-    #[cfg(feature = "relay-client")]
-    pub host_id: String,
     pub node_type: talos_types::NodeType,
     pub stores: Arc<ApplicationStores>,
     pub auth_service: Arc<dyn talos_auth::AuthService>,
     pub service: Arc<talos_service::TalosService>,
     pub worker: Option<talos_worker::TalosWorker>,
-    pub worker_rpc: Option<Arc<talos_worker::WorkerRpcHost>>,
-    pub worker_registration: Arc<tokio::sync::Mutex<Option<talos_worker::RegisteredWorker>>>,
+    pub worker_registration:
+        Arc<tokio::sync::Mutex<Option<crate::connections_session::ConnectionsSession>>>,
     pub worker_failures: tokio::sync::watch::Sender<Option<talos_error::ApiError>>,
     pub local_owner: std::sync::RwLock<Option<String>>,
     pub tokens: std::sync::RwLock<
@@ -50,8 +54,9 @@ impl Drop for ApplicationHost {
             task.abort();
         }
         #[cfg(feature = "relay-client")]
-        if let Some(task) = self.product_relay.get_mut().take() {
-            task.abort();
+        if let Some(relay) = self.product_relay.get_mut().take() {
+            relay.stop.cancel();
+            relay.handle.abort();
         }
     }
 }
@@ -73,9 +78,9 @@ impl crate::TalosApplicationRuntime {
 impl ApplicationHost {
     #[cfg(feature = "relay-client")]
     pub(crate) async fn stop_product_relay(&self) {
-        if let Some(task) = self.product_relay.lock().await.take() {
-            task.abort();
-            if let Err(error) = task.await {
+        if let Some(relay) = self.product_relay.lock().await.take() {
+            relay.stop.cancel();
+            if let Err(error) = relay.handle.await {
                 if !error.is_cancelled() {
                     talos_logging::report_error(&TalosError::internal_with_source(
                         "Product relay task failed.",
@@ -92,7 +97,10 @@ impl ApplicationHost {
             return Ok(());
         }
         let mut task = self.product_relay.lock().await;
-        if task.as_ref().is_some_and(|task| !task.is_finished()) {
+        if task
+            .as_ref()
+            .is_some_and(|relay| !relay.handle.is_finished())
+        {
             return Ok(());
         }
         let Some(leases) = self
@@ -108,26 +116,24 @@ impl ApplicationHost {
         let Some(runner) = config.agent_node.runner else {
             return Ok(());
         };
-        let certificate = talos_service::read_worker_trusted_ca(
+        let tls = crate::connections_session::RelayTlsTrust::from_ca_file(
             runner
                 .trusted_ca_file
                 .as_deref()
                 .or(config.cloud.agent_trusted_ca_file.as_deref()),
         )?;
-        let trust = certificate.map_or(
-            agent_client::AgentTlsTrust::SystemRoots,
-            agent_client::AgentTlsTrust::Certificate,
-        );
-        *task = Some(crate::relay_host::spawn_with_media(
+        let stop = tokio_util::sync::CancellationToken::new();
+        let handle = crate::relay_host::spawn_with_media(
             config.cloud.agent_base_url,
-            trust,
-            self.host_id.clone(),
+            tls,
             leases,
             self.product_router.clone(),
             Some(crate::relay_host::desktop_media_handler(
                 self.service.clone(),
             )),
-        ));
+            stop.clone(),
+        );
+        *task = Some(ProductRelayTask { handle, stop });
         Ok(())
     }
 
@@ -185,9 +191,8 @@ impl ApplicationHost {
             .expect("Verified account token");
         let started = std::time::Instant::now();
         let node = self
-            .gateway_client()
-            .await?
-            .get_node(token, computer_id)
+            .connections_client()?
+            .get_computer(token, computer_id)
             .await?;
         if node.node_id != computer_id
             || node.owner_user_id.as_deref() != Some(actor.user_id.as_str())

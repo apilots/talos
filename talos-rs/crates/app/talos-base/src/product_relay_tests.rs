@@ -1,14 +1,13 @@
 //! Local two-product acceptance: real product routers over the outbound relay socket.
 use super::*;
+use crate::connections_session::{ConnectionLeaseUpdate, RelayTlsTrust};
 use crate::TalosApplicationRuntime;
-use agent_client::AgentTlsTrust;
 use agent_protocol::{CreateNodeRequest, Deployment, NodeAuth, RegisterParams};
 use axum::{
     body::{to_bytes, Body},
     http::Request,
 };
 use std::fs;
-use talos_worker::AgentNodeLeaseUpdate;
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
@@ -187,23 +186,24 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
             .await
             .unwrap()
     });
-    let (leases_tx, leases) = tokio::sync::watch::channel(Some(AgentNodeLeaseUpdate {
-        auth: NodeAuth {
+    let (leases_tx, leases) = tokio::sync::watch::channel(Some(ConnectionLeaseUpdate {
+        auth: ConnectionAuth {
             node_id: credential.node_id.clone(),
             token: registration.lease_token,
         },
         owner_user_id: actor.user_id.clone(),
-        validity: registration.validity,
-        deadline: tokio::time::Instant::now() + Duration::from_secs(300),
+        lease_expires_at: registration.validity.expires_at,
     }));
     // The fixture creates the registration directly; mirror its admitted local account.
     *host.host.local_owner.write().unwrap() = Some(actor.user_id.clone());
-    let mut client = crate::relay_host::spawn(
+    let mut relay_stop = CancellationToken::new();
+    let mut client = crate::relay_host::spawn_with_media(
         endpoint.clone(),
-        AgentTlsTrust::SystemRoots,
-        host.host_id.clone(),
+        RelayTlsTrust::default(),
         leases,
         http(&host, "native-token").router(),
+        None,
+        relay_stop.clone(),
     );
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
@@ -765,6 +765,7 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
         assert!(fs::read_dir(host_credentials).unwrap().next().is_some());
     }
     // Reattach the same registered Host without copying personal state to the Server.
+    relay_stop.cancel();
     client.abort();
     let _ = client.await;
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -791,12 +792,14 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
         )
         .await
         .is_err());
-    client = crate::relay_host::spawn(
+    relay_stop = CancellationToken::new();
+    client = crate::relay_host::spawn_with_media(
         endpoint.clone(),
-        AgentTlsTrust::SystemRoots,
-        host.host_id.clone(),
+        RelayTlsTrust::default(),
         leases_tx.subscribe(),
         http(&host, "native-token").router(),
+        None,
+        relay_stop.clone(),
     );
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
@@ -917,6 +920,10 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
         retained_file.file_id
     );
     let lease = leases_tx.borrow().as_ref().unwrap().auth.clone();
+    let lease = NodeAuth {
+        node_id: lease.node_id,
+        token: lease.token,
+    };
     let principal = server
         .node_service
         .as_ref()
@@ -958,6 +965,7 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
         b"\x89PNG\r\n\x1a\n"
     );
     leases_tx.send(None).unwrap();
+    relay_stop.cancel();
     client.abort();
     shutdown.cancel();
     listener_task.await.unwrap();

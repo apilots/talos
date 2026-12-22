@@ -11,11 +11,8 @@ pub struct TalosServerRuntime {
     auth_service: Arc<dyn AuthService>,
     service: Arc<TalosService>,
     pub(super) host: Arc<application_host::ApplicationHost>,
-    #[cfg(test)]
-    pub(super) coordinator: Arc<CoordinatorImpl>,
     http_server: HttpServer,
     channel_server: Option<ChannelServer>,
-    node_rpc_server: Option<agent_node_rpc::NodeRpcServer>,
     gateway_url: String,
     shutdown_token: CancellationToken,
     lifecycle: Arc<ServerLifecycle>,
@@ -24,7 +21,8 @@ pub struct TalosServerRuntime {
     worker_rpc: Option<Arc<talos_worker::WorkerRpcHost>>,
     resource_stop: tokio_util::sync::CancellationToken,
     _resource_stop_guard: Arc<tokio_util::sync::DropGuard>,
-    worker_registration: Arc<tokio::sync::Mutex<Option<talos_worker::RegisteredWorker>>>,
+    worker_registration:
+        Arc<tokio::sync::Mutex<Option<crate::connections_session::ConnectionsSession>>>,
 }
 
 // Allow cooperative Worker source/Browser preparation to finish before the
@@ -112,7 +110,6 @@ impl TalosServerRuntime {
             host,
             http_server,
             channel_server,
-            node_rpc_server,
             gateway_url: _,
             shutdown_token,
             lifecycle,
@@ -145,10 +142,6 @@ impl TalosServerRuntime {
         tasks.spawn(async move { http_server.run_with_shutdown(shutdown_token_for_http).await });
         if let Some(channel_server) = channel_server {
             tasks.spawn(async move { channel_server.run().await });
-        }
-        if let Some(node_rpc_server) = node_rpc_server {
-            let shutdown_token_for_rpc = shutdown_token.clone();
-            tasks.spawn(async move { node_rpc_server.run(shutdown_token_for_rpc).await });
         }
         if let Some(transport) = worker_rpc.clone() {
             tasks.spawn(async move {
@@ -229,27 +222,6 @@ pub(super) async fn start_server_after_startup(
         .as_ref()
         .expect("Server product owns the control plane");
 
-    let node_rpc_server = config
-        .agent_node
-        .control_plane
-        .as_ref()
-        .map(|node_config| {
-            agent_node_rpc::NodeRpcServer::new(
-                node_config,
-                nodes.clone(),
-                runtime.auth_service.clone(),
-                runtime.remote_publisher.clone(),
-            )
-            .and_then(|server| {
-                let server = match &runtime.worker_rpc {
-                    Some(rpc) => server.with_worker_adapter(rpc.adapter()),
-                    None => server,
-                };
-                server.with_coordinator_id(runtime.host_id.as_str().into())
-            })
-        })
-        .transpose()?;
-
     let mut http_server = HttpServer::new(
         runtime.service.clone(),
         runtime.event_service.clone(),
@@ -298,8 +270,6 @@ pub(super) async fn start_server_after_startup(
         auth_service: runtime.auth_service,
         service: runtime.service,
         host: runtime.host,
-        #[cfg(test)]
-        coordinator: runtime.coordinator,
         gateway_url: format!("http://{}:{}", config.gateway.host, config.gateway.port),
         shutdown_token,
         lifecycle: http_server.lifecycle(),
@@ -311,7 +281,6 @@ pub(super) async fn start_server_after_startup(
         worker_registration: runtime.worker_registration,
         http_server,
         channel_server,
-        node_rpc_server,
     })
 }
 

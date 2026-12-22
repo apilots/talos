@@ -51,6 +51,7 @@ impl DesktopRelay {
 
     /// Trusted composition selects a route before validating its nonce. A failed
     /// local admission must never fall through to a different media authority.
+    #[cfg(test)]
     pub(crate) async fn contains_reservation(&self, stream: &str) -> bool {
         self.reservations.lock().await.contains_key(stream)
     }
@@ -160,7 +161,7 @@ impl DesktopRelay {
     }
 
     /// Network adapters must pass their verified lease owner and node identity.
-    #[cfg(any(feature = "server", test))]
+    #[cfg(test)]
     pub(crate) async fn worker(
         &self,
         owner: &str,

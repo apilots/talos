@@ -63,14 +63,6 @@ impl SessionMessageQueueService {
         })
     }
 
-    pub(crate) fn has_messages(&self) -> bool {
-        self.inner.queues.read().map_or(true, |queues| {
-            queues
-                .values()
-                .any(|queue| queue.lock().map_or(true, |q| !q.messages.is_empty()))
-        })
-    }
-
     pub fn add(&self, session_id: &str, input: AgentUserInput) -> TalosResult<MessageQueue> {
         self.add_from(session_id, input, talos_types::QueuedMessageSource::User)
     }

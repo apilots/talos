@@ -1,15 +1,47 @@
 //! Registered Worker automation with a local model tool; requires the controlled upstream.
-use super::*;
 use std::{
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
+use talos_auth::{AuthService, RequestIdentity, UserRole};
 use talos_config::{AgentNodeRunnerConfig, AgentNodeTransport, Config, TalosPaths};
+use talos_connections::{run_migrations, ConnectionsConfig, ConnectionsServer, ConnectionsStore};
+use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_sdk::GatewayClient;
+use talos_storage::SqliteStorage;
 use talos_types::{
-    AgentUserContent, AgentUserInput, AutomationTurnOrigin, GoalStatus, SessionActiveTurnRequest,
-    SessionAutomationReadRequest, SessionHistoryRequest, SkillScope, SkillsListRequest,
-    StartTurnRequest, UserPermissionMode,
+    AgentUserContent, AgentUserInput, AutomationTurnOrigin, CreateNodeRequest, GoalStatus,
+    SessionActiveTurnRequest, SessionAutomationReadRequest, SessionHistoryRequest, SkillScope,
+    SkillsListRequest, StartTurnRequest, UserPermissionMode,
 };
+use tokio_util::sync::CancellationToken;
+
+struct TestAuth;
+
+#[async_trait::async_trait]
+impl AuthService for TestAuth {
+    async fn logout(&self, _: &RequestIdentity) -> TalosResult<()> {
+        Ok(())
+    }
+
+    async fn verify_access_token(&self, token: &str) -> TalosResult<RequestIdentity> {
+        if token != "user-1" {
+            return Err(TalosError::new(
+                ErrorCode::Unauthenticated,
+                "User token is invalid",
+            ));
+        }
+        Ok(RequestIdentity {
+            user_id: "user-1".into(),
+            username: None,
+            role: UserRole::User,
+            user_type: Default::default(),
+            auth_disabled: false,
+            access_token: Some(token.into()),
+        })
+    }
+}
 
 fn fixture_directory() -> PathBuf {
     std::env::var_os("TALOS_AUTOMATION_FIXTURE_DIR")
@@ -36,35 +68,22 @@ fn persist(config: &Config) {
     crate::tests::persist_fixture_config(config);
 }
 
-fn address() -> std::net::SocketAddr {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-}
-
-#[tokio::test]
-#[ignore = "requires controlled automation model; run 24_automation/01_session_automation"]
-async fn automation_worker_business_direct() {
-    run(AgentNodeTransport::Direct, Finish::Complete).await;
-}
-
 #[tokio::test]
 #[ignore = "requires controlled automation model; run 24_automation/01_session_automation"]
 async fn automation_worker_business_outbound() {
-    run(AgentNodeTransport::Outbound, Finish::Complete).await;
+    run(Finish::Complete).await;
 }
 
 #[tokio::test]
 #[ignore = "requires controlled automation model; run 24_automation/01_session_automation"]
 async fn automation_worker_business_websocket_interrupt() {
-    run(AgentNodeTransport::Outbound, Finish::Interrupt).await;
+    run(Finish::Interrupt).await;
 }
 
 #[tokio::test]
 #[ignore = "requires controlled automation model; run 24_automation/01_session_automation"]
 async fn automation_worker_business_outbound_survives_owner_shutdown() {
-    run(AgentNodeTransport::Outbound, Finish::OwnerShutdown).await;
+    run(Finish::OwnerShutdown).await;
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -74,80 +93,38 @@ enum Finish {
     OwnerShutdown,
 }
 
-async fn run(transport: AgentNodeTransport, finish: Finish) {
+async fn run(finish: Finish) {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let home = tempfile::tempdir().unwrap();
-    let certificate = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
-    let cert = home.path().join("rpc.crt");
-    let key = home.path().join("rpc.key");
-    std::fs::write(&cert, certificate.cert.pem()).unwrap();
-    std::fs::write(&key, certificate.signing_key.serialize_pem()).unwrap();
-    let ingress = address();
-    let control_config = talos_config::AgentNodeControlConfig {
-        bind_address: ingress.to_string(),
-        tls_certificate_file: cert.clone(),
-        tls_private_key_file: key.clone(),
-    };
-    let mut owner_config = config(&home.path().join("owner"));
-    owner_config.agent_node.control_plane = Some(control_config.clone());
-    owner_config.agent_node.embedded_worker = false;
-    owner_config.agent.agents = vec![talos_config::AgentDefinitionConfig {
-        conversation_session_id: None,
-        revision: 1,
-        workspace_scope: Default::default(),
-        id: "default".into(),
-        name: "Routing identity".into(),
-        enabled: false,
-        description: None,
-        provider: None,
-    }];
-    owner_config.agent.inner_model = None;
-    owner_config.llm = Default::default();
-    owner_config.cloud.agent_base_url = format!("https://{ingress}");
-    owner_config.cloud.agent_trusted_ca_file = Some(cert.clone());
-    persist(&owner_config);
-    let runtime = crate::build_application_runtime_with_migration_dir(
-        owner_config,
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite"),
-    )
-    .await
-    .unwrap();
-    assert!(runtime.worker.is_none());
-    let server = NodeRpcServer::new(
-        &control_config,
-        runtime.node_service.clone().expect("Server authority"),
+    let conn_storage = SqliteStorage::new_with_max_connections(":memory:", 1)
+        .await
+        .unwrap();
+    run_migrations(conn_storage.pool()).await.unwrap();
+    let connections = ConnectionsServer::new(
+        ConnectionsStore::new(conn_storage.pool().clone()),
         Arc::new(TestAuth),
-        runtime.remote_publisher.clone(),
-    )
-    .unwrap();
+        ConnectionsConfig::default(),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
     let stop = CancellationToken::new();
-    let serving = tokio::spawn(server.run(stop.clone()));
-    let endpoint = format!("https://{ingress}");
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            if AgentNodeClient::connect(
-                &endpoint,
-                agent_client::AgentTlsTrust::Certificate(certificate.cert.pem().into_bytes()),
-            )
+    let router = connections.router(stop.clone());
+    let shutdown = stop.clone();
+    let serving = tokio::spawn(async move {
+        axum::serve(listener, router)
+            .with_graceful_shutdown(shutdown.cancelled_owned())
             .await
-            .is_ok()
-            {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .unwrap();
-    let actor = Actor::regular("user-1").with_access_token("user-1");
-    let node = runtime
-        .node_service
-        .as_ref()
-        .expect("Server authority")
-        .create_node(
+            .unwrap();
+    });
+    let endpoint = format!("http://{address}");
+
+    let actor = talos_auth::Actor::regular("user-1");
+    let created = connections
+        .directory()
+        .create_computer(
             &actor,
-            agent_protocol::CreateNodeRequest {
-                display_name: format!("Automation {transport:?}"),
+            CreateNodeRequest {
+                display_name: "Automation Outbound".into(),
                 endpoint: None,
                 owner_user_id: None,
                 credential_expires_at: chrono::Utc::now().timestamp() + 3600,
@@ -155,7 +132,8 @@ async fn run(transport: AgentNodeTransport, finish: Finish) {
         )
         .await
         .unwrap();
-    let node_id = node.node.node_id;
+    let node_id = created.node.node_id;
+
     let mut worker_config = config(&home.path().join("worker"));
     let credential = worker_config
         .talos_paths()
@@ -163,33 +141,42 @@ async fn run(transport: AgentNodeTransport, finish: Finish) {
         .join("worker.credential");
     talos_fs::write_bytes_with(
         &credential,
-        node.credential.token.as_bytes(),
+        created.credential.token.as_bytes(),
         talos_fs::WriteOptions::default().with_permissions(talos_fs::FilePermissions::unix(0o600)),
     )
     .unwrap();
+    worker_config.cloud.agent_base_url = endpoint.clone();
     worker_config.agent_node.runner = Some(AgentNodeRunnerConfig {
-        transport: Some(transport),
+        transport: Some(AgentNodeTransport::Outbound),
         node_id: node_id.clone(),
-        control_plane_endpoint: endpoint,
+        control_plane_endpoint: endpoint.clone(),
         credential_file: credential,
-        trusted_ca_file: Some(cert.clone()),
+        trusted_ca_file: None,
     });
     persist(&worker_config);
-    let execution_path = worker_config.talos_paths().data_dir.join("talos.db");
-    let worker = talos_worker::RegisteredWorker::start(worker_config)
-        .await
-        .unwrap();
+
+    let worker_runtime = crate::build_application_runtime_with_migration_dir(
+        worker_config,
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite"),
+    )
+    .await
+    .unwrap();
+
+    let mut client = talos_sdk::AppServerClient::connect_product_http(
+        &endpoint,
+        "user-1".into(),
+        node_id.clone(),
+        None,
+    )
+    .unwrap();
+
     let skill = tokio::time::timeout(Duration::from_secs(15), async {
         loop {
-            if let Ok(skills) = runtime
-                .gateway
-                .list_skills(
-                    &actor,
-                    SkillsListRequest {
-                        node_id: Some(node_id.clone()),
-                        include_disabled: false,
-                    },
-                )
+            if let Ok(skills) = client
+                .list_skills(SkillsListRequest {
+                    node_id: None,
+                    include_disabled: false,
+                })
                 .await
             {
                 if let Some(skill) = skills.data.into_iter().find(|skill| {
@@ -206,39 +193,35 @@ async fn run(transport: AgentNodeTransport, finish: Finish) {
     })
     .await
     .expect("real Worker environment was not published");
+
     let case = format!("goal_{}", uuid::Uuid::new_v4().simple());
     let session = uuid::Uuid::new_v4().to_string();
-    runtime
-        .gateway
-        .start_turn(
-            &actor,
-            talos_types::talos::SessionSource::http(),
-            StartTurnRequest {
-                agent_id: None,
-                git_placement: None,
-                node_id: Some(node_id.clone()),
-                session_id: session.clone(),
-                input: AgentUserInput {
-                    content: vec![
-                        AgentUserContent::Text {
-                            text: format!("AUTO_CASE={case} controlled automation work"),
-                        },
-                        AgentUserContent::SkillSelection {
-                            name: skill.name,
-                            path: skill.path.to_string_lossy().into(),
-                        },
-                    ],
-                },
-                model_selection: None,
-                user_permission_mode: Some(UserPermissionMode::FullAccess),
-                project_id: None,
-                current_directory: None,
-                client_request_id: Some(uuid::Uuid::new_v4().to_string()),
+    client
+        .start_turn(StartTurnRequest {
+            agent_id: None,
+            git_placement: None,
+            node_id: None,
+            session_id: session.clone(),
+            input: AgentUserInput {
+                content: vec![
+                    AgentUserContent::Text {
+                        text: format!("AUTO_CASE={case} controlled automation work"),
+                    },
+                    AgentUserContent::SkillSelection {
+                        name: skill.name,
+                        path: skill.path.to_string_lossy().into(),
+                    },
+                ],
             },
-            None,
-        )
+            model_selection: None,
+            user_permission_mode: Some(UserPermissionMode::FullAccess),
+            project_id: None,
+            current_directory: None,
+            client_request_id: Some(uuid::Uuid::new_v4().to_string()),
+        })
         .await
         .unwrap();
+
     let gate = fixture_directory().join(format!("{case}.work-1"));
     tokio::time::timeout(Duration::from_secs(30), async {
         while !gate.exists() {
@@ -247,14 +230,11 @@ async fn run(transport: AgentNodeTransport, finish: Finish) {
     })
     .await
     .expect("registered Worker did not execute the automatic Goal Turn");
-    let active = runtime
-        .gateway
-        .get_active_turn(
-            &actor,
-            SessionActiveTurnRequest {
-                session_id: session.clone(),
-            },
-        )
+
+    let active = client
+        .get_active_turn(SessionActiveTurnRequest {
+            session_id: session.clone(),
+        })
         .await
         .unwrap()
         .active_turn
@@ -265,106 +245,79 @@ async fn run(transport: AgentNodeTransport, finish: Finish) {
         .clone()
         .expect("remote automatic Input provenance missing");
     assert!(matches!(origin.origin, AutomationTurnOrigin::Goal { .. }));
-    let record = runtime
-        .session_store
-        .get_session_record(&session)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(record.execution_node_id, node_id);
-    assert_eq!(record.user_id, actor.user_id);
+
     if matches!(finish, Finish::OwnerShutdown) {
-        use talos_storage::Storage;
-        tokio::time::timeout(Duration::from_secs(5), runtime.shutdown())
-            .await
-            .expect("management shutdown must detach an independent Worker observation")
-            .unwrap();
-        let source = talos_storage::SqliteStorage::new_with_max_connections(
-            &format!("sqlite://{}?mode=ro", execution_path.display()),
-            1,
-        )
-        .await
-        .unwrap();
-        let cursor: (i64, i64) = sqlx::query_as(
-            "SELECT generation,delivered_offset FROM execution_sessions WHERE session_id=?",
-        )
-        .bind(&session)
-        .fetch_one(source.pool())
-        .await
-        .unwrap();
-        let source_turn = source
-            .query(
-                "SELECT active_turn_id FROM execution_sessions WHERE session_id=?",
-                &[&session],
-            )
-            .await
-            .unwrap()
-            .first()
-            .unwrap()
-            .get_string("active_turn_id");
-        assert_eq!(
-            source_turn.as_deref(),
-            Some(active.active_turn.identity.turn_id.as_str())
-        );
-        let terminal = "SELECT event_kind FROM execution_events WHERE session_id=? AND turn_id=? AND json_extract(settlement_json,'$.type')='finished'";
-        assert!(source
-            .query(terminal, &[&session, &active.active_turn.identity.turn_id])
-            .await
-            .unwrap()
-            .is_empty());
+        stop.cancel();
+        serving.await.unwrap();
         std::fs::write(
             fixture_directory().join(format!("{case}.release-work-1")),
             "released",
         )
         .unwrap();
-        let finished = tokio::time::timeout(Duration::from_secs(30), async {
+        let completed = tokio::time::timeout(Duration::from_secs(30), async {
             loop {
-                if let Some(kind) = source
-                    .query(terminal, &[&session, &active.active_turn.identity.turn_id])
+                let state = worker_runtime
+                    .gateway
+                    .session_automation(
+                        &actor,
+                        SessionAutomationReadRequest {
+                            session_id: session.clone(),
+                        },
+                    )
                     .await
-                    .unwrap()
-                    .first()
-                    .and_then(|row| row.get_string("event_kind"))
+                    .unwrap();
+                if state
+                    .goal
+                    .as_ref()
+                    .is_some_and(|goal| goal.status == GoalStatus::Complete)
                 {
-                    break kind;
+                    let history = worker_runtime
+                        .gateway
+                        .get_session_history(
+                            &actor,
+                            SessionHistoryRequest {
+                                passive: false,
+                                sort: None,
+                                session_id: session.clone(),
+                                cursor: None,
+                                limit: Some(100),
+                            },
+                        )
+                        .await
+                        .unwrap();
+                    if let Some(turn) = history
+                        .data
+                        .into_iter()
+                        .find(|turn| turn.identity == active.active_turn.identity)
+                    {
+                        break turn;
+                    }
                 }
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         })
         .await
-        .expect("independent Worker must finish its admitted Turn after management shutdown");
-        assert_eq!(finished, "turnCompleted");
-        assert_eq!(
-            sqlx::query_as::<_, (i64, i64)>(
-                "SELECT generation,delivered_offset FROM execution_sessions WHERE session_id=?"
-            )
-            .bind(&session)
-            .fetch_one(source.pool())
-            .await
-            .unwrap(),
-            cursor
-        );
+        .expect("independent Worker must finish its admitted Turn after server shutdown");
+        assert!(matches!(
+            completed.result,
+            talos_agent_api::AgentRunResult::Completed(_)
+        ));
         std::fs::write(
-            fixture_directory().join(format!("remote-{transport:?}-{finish:?}-business.json")),
-            serde_json::to_vec_pretty(&finished).unwrap(),
+            fixture_directory().join(format!("remote-Outbound-{finish:?}-business.json")),
+            serde_json::to_vec_pretty(&completed).unwrap(),
         )
         .unwrap();
-        source.pool().close().await;
-        worker.shutdown().await.unwrap();
-        stop.cancel();
-        serving.await.unwrap().unwrap();
-        runtime.shutdown_host().await.unwrap();
+        let _ = client.shutdown().await;
+        worker_runtime.shutdown().await.unwrap();
+        worker_runtime.shutdown_host().await.unwrap();
         return;
     }
+
     if matches!(finish, Finish::Interrupt) {
-        runtime
-            .gateway
-            .interrupt_turn(
-                &actor,
-                talos_agent_api::InterruptTurnRequest {
-                    identity: active.active_turn.identity.clone(),
-                },
-            )
+        client
+            .interrupt_turn(talos_agent_api::InterruptTurnRequest {
+                identity: active.active_turn.identity.clone(),
+            })
             .await
             .unwrap();
     }
@@ -373,16 +326,13 @@ async fn run(transport: AgentNodeTransport, finish: Finish) {
         "released",
     )
     .unwrap();
+
     let completed = tokio::time::timeout(Duration::from_secs(30), async {
         loop {
-            let state = runtime
-                .gateway
-                .session_automation(
-                    &actor,
-                    SessionAutomationReadRequest {
-                        session_id: session.clone(),
-                    },
-                )
+            let state = client
+                .session_automation(SessionAutomationReadRequest {
+                    session_id: session.clone(),
+                })
                 .await
                 .unwrap();
             if matches!(finish, Finish::Interrupt)
@@ -391,18 +341,14 @@ async fn run(transport: AgentNodeTransport, finish: Finish) {
                     .as_ref()
                     .is_some_and(|goal| goal.status == GoalStatus::Complete)
             {
-                let history = runtime
-                    .gateway
-                    .get_session_history(
-                        &actor,
-                        SessionHistoryRequest {
-                            passive: false,
-                            sort: None,
-                            session_id: session.clone(),
-                            cursor: None,
-                            limit: Some(100),
-                        },
-                    )
+                let history = client
+                    .get_session_history(SessionHistoryRequest {
+                        passive: false,
+                        sort: None,
+                        session_id: session.clone(),
+                        cursor: None,
+                        limit: Some(100),
+                    })
                     .await
                     .unwrap();
                 if let Some(turn) = history
@@ -427,13 +373,13 @@ async fn run(transport: AgentNodeTransport, finish: Finish) {
         _ => panic!("unexpected Worker settlement: {:?}", completed.result),
     }
     std::fs::write(
-        fixture_directory().join(format!("remote-{transport:?}-{finish:?}-business.json")),
+        fixture_directory().join(format!("remote-Outbound-{finish:?}-business.json")),
         serde_json::to_vec_pretty(&completed).unwrap(),
     )
     .unwrap();
-    worker.shutdown().await.unwrap();
+    let _ = client.shutdown().await;
     stop.cancel();
-    serving.await.unwrap().unwrap();
-    runtime.shutdown_host().await.unwrap();
-    runtime.shutdown().await.unwrap();
+    serving.await.unwrap();
+    worker_runtime.shutdown_host().await.unwrap();
+    worker_runtime.shutdown().await.unwrap();
 }

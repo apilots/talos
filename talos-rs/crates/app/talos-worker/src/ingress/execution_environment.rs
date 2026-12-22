@@ -1,7 +1,9 @@
 //! The host owns environment reservations and lease lifetime for both entry points.
 use super::*;
+// `agent_protocol::for_each_submit_rpc!` emits `agent_pb::*` for public wire types re-exported by `agent_protocol`.
+use agent_protocol as agent_pb;
 use agent_protocol::{AgentFuture, AgentResult, WorkerEnvironment, WorkerEnvironmentContext};
-use tokio_stream::StreamExt;
+use futures_util::StreamExt;
 
 struct LocalEnvironment {
     host: WorkerExecution,
@@ -245,5 +247,8 @@ pub(super) fn leased_worktree_updates(
             }
         }
     });
-    Box::pin(tokio_stream::wrappers::ReceiverStream::new(receiver))
+    Box::pin(futures_util::stream::unfold(
+        receiver,
+        |mut receiver| async move { receiver.recv().await.map(|update| (update, receiver)) },
+    ))
 }

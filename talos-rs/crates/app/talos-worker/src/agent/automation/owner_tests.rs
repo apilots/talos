@@ -2,8 +2,45 @@
 use super::*;
 use crate::manager::{plugins::PluginManagerService, Manager};
 use crate::WorkerRpcHost;
-use agent_protocol::{WorkerAutomationAction as Action, WorkerAutomationCommand};
+use agent_protocol::{AgentHarness, WorkerAutomationAction as Action, WorkerAutomationCommand};
+use std::sync::RwLock;
+use std::time::Duration;
+use talos_config::{Config, TalosPaths, WorkspaceDefinition};
+use talos_service::create_agent_harness;
+use talos_service::turn_test_support::{
+    context, open_journal, run_params, FakeMode, FakeProvider, TEST_AGENT_ID,
+};
 use talos_types::{AutomationAction, AutomationTurnOrigin, GoalAction};
+use tokio_util::sync::CancellationToken;
+
+fn config(home: &std::path::Path) -> Arc<RwLock<Config>> {
+    Arc::new(RwLock::new(
+        Config::default()
+            .with_runtime_paths(TalosPaths::from_home(home.to_owned()))
+            .with_workspace_definition(WorkspaceDefinition::new("workspace-1", "/tmp")),
+    ))
+}
+
+fn embedded_auth() -> NodeAuth {
+    NodeAuth {
+        node_id: "embedded".into(),
+        token: "private-process-credential".into(),
+    }
+}
+
+async fn wait_until<F, Fut>(mut ready: F)
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !ready().await {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
 
 fn worker(
     home: &tempfile::TempDir,
@@ -43,7 +80,7 @@ fn worker(
     let host = Arc::new(WorkerRpcHost {
         execution,
         resources: None,
-        binder: Arc::new(|_, _, _| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) })),
+        binder: Arc::new(|_, _| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) })),
         finished: CancellationToken::new(),
     });
     (host, provider)
@@ -65,55 +102,19 @@ fn create_goal() -> WorkerAutomationCommand {
     }))
 }
 
-async fn exercise(remote: bool) {
+async fn exercise_local() {
     let home = tempfile::tempdir().unwrap();
     let store = open_journal(home.path()).await;
     let (host, provider) = worker(&home, store.clone(), TEST_AGENT_ID);
-    let adapter = host.adapter();
-    let (lease_tx, lease_rx) = tokio::sync::watch::channel(None);
-    adapter.observe_automation_lease(lease_rx);
-    let mut server = None;
-    let client: Arc<dyn AgentHarness> = if remote {
-        adapter
-            .install_node_registration(
-                &auth().node_id,
-                Registration {
-                    lease_token: auth().token,
-                    validity: LeaseValidity {
-                        expires_at: 90,
-                        server_at: 0,
-                    },
-                    owner_user_id: "user-1".into(),
-                },
-                Instant::now() + Duration::from_secs(90),
-            )
-            .unwrap();
-        lease_tx.send_replace(Some(crate::ingress::AgentNodeLeaseUpdate {
-            auth: auth(),
-            owner_user_id: "user-1".into(),
-            validity: LeaseValidity {
-                expires_at: 90,
-                server_at: 0,
-            },
-            deadline: Instant::now() + Duration::from_secs(90),
-        }));
-        let tls = TlsServer::start(home, |builder| {
-            builder.add_service(AgentHarnessRpcServer::new(adapter))
-        })
-        .await;
-        let remote = tls.client(auth()).await;
-        server = Some(tls);
-        Arc::new(remote)
-    } else {
-        host.execution
-            .local_harness(
-                TEST_AGENT_ID.into(),
-                embedded_auth(),
-                uuid::Uuid::new_v4().to_string(),
-                host.local_resources(),
-            )
-            .unwrap()
-    };
+    let client: Arc<dyn AgentHarness> = host
+        .execution
+        .local_harness(
+            TEST_AGENT_ID.into(),
+            embedded_auth(),
+            uuid::Uuid::new_v4().to_string(),
+            host.local_resources(),
+        )
+        .unwrap();
     let initial = context(AgentTurnRef::new("autonomous", ""));
     let reply = client.automation(initial, create_goal()).await.unwrap();
     let goal = reply.snapshot.goal.as_ref().unwrap();
@@ -122,36 +123,34 @@ async fn exercise(remote: bool) {
         Some(goal.created_at + talos_types::AUTOMATION_INITIAL_DELAY_SECONDS)
     );
     let service = host.execution.automation_service().unwrap();
-    if !remote {
-        // Exercise an idle settings change and generation reset without
-        // deleting the definition or manually scheduling its next Turn.
-        let mut changed = context(AgentTurnRef::new("autonomous", ""));
-        changed.permission_mode = Some(talos_types::UserPermissionMode::AskForApproval);
-        client
-            .message_queue(
-                changed.clone(),
-                agent_protocol::QueueCommand::RefreshBinding,
-            )
-            .await
-            .unwrap();
-        let saved = service
-            .store
-            .binding("autonomous")
-            .await
-            .unwrap()
-            .unwrap()
-            .1;
-        assert_eq!(saved.permission_mode, changed.permission_mode);
-        client
-            .clear_session(changed.session, Default::default())
-            .await
-            .unwrap();
-        assert!(store
-            .active_turn_state("autonomous")
-            .await
-            .unwrap()
-            .is_none());
-    }
+    // Exercise an idle settings change and generation reset without
+    // deleting the definition or manually scheduling its next Turn.
+    let mut changed = context(AgentTurnRef::new("autonomous", ""));
+    changed.permission_mode = Some(talos_types::UserPermissionMode::AskForApproval);
+    client
+        .message_queue(
+            changed.clone(),
+            agent_protocol::QueueCommand::RefreshBinding,
+        )
+        .await
+        .unwrap();
+    let saved = service
+        .store
+        .binding("autonomous")
+        .await
+        .unwrap()
+        .unwrap()
+        .1;
+    assert_eq!(saved.permission_mode, changed.permission_mode);
+    client
+        .clear_session(changed.session, Default::default())
+        .await
+        .unwrap();
+    assert!(store
+        .active_turn_state("autonomous")
+        .await
+        .unwrap()
+        .is_none());
     drop(client);
     host.start_automation(embedded_auth());
     let identity = tokio::time::timeout(Duration::from_secs(18), async {
@@ -172,7 +171,7 @@ async fn exercise(remote: bool) {
         .origin;
     assert!(matches!(origin, AutomationTurnOrigin::Goal { goal_id, .. } if goal_id == goal.id));
     let (_, _, registered, peer) = service.store.binding("autonomous").await.unwrap().unwrap();
-    assert_eq!(registered, remote);
+    assert!(!registered);
     assert_eq!(
         host.execution
             .durable_state(&context(identity.clone()).session)
@@ -193,17 +192,10 @@ async fn exercise(remote: bool) {
             .is_empty()
     })
     .await;
-    if let Some(tls) = server {
-        tls.close().await;
-    }
 }
 #[tokio::test]
 async fn local_worker_advances_a_goal_without_management_requests() {
-    exercise(false).await;
-}
-#[tokio::test]
-async fn registered_worker_advances_a_goal_without_management_requests() {
-    exercise(true).await;
+    exercise_local().await;
 }
 
 #[tokio::test]

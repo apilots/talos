@@ -78,6 +78,13 @@ impl WorkerStartup {
         tokio::spawn(async move {
             let path = self.database;
             let store = if self.maintenance {
+                let legacy_lock = path.with_file_name("worker").join("execution.lock");
+                if legacy_lock.try_exists().map_err(|error| {
+                    TalosError::internal_with_source("Inspect legacy Worker lock.", error)
+                })? && std_fs().try_file_lock(&legacy_lock)?.is_none()
+                {
+                    return Err(held());
+                }
                 talos_upgrade::prepare_execution_database(&path).await?;
                 let store = WorkerExecutionStore::open(&path).await?;
                 store.set_profile_timezone(&self.timezone)?;

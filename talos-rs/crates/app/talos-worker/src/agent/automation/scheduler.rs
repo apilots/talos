@@ -33,7 +33,7 @@ impl WorkerRpcHost {
 impl WorkerExecution {
     pub(super) async fn scan_automation_at(
         &self,
-        binder: &crate::ingress::AgentInvocationResourceBinder,
+        binder: &crate::ingress::LocalResourceBinder,
         local: &NodeAuth,
         now: i64,
     ) -> TalosResult<()> {
@@ -64,36 +64,19 @@ impl WorkerExecution {
             }
             let result: TalosResult<()> = async {
                 let _mutation = worker.automation_mutations.read().await;
-                let Some((owner, context, remote, peer)) = service.store.binding(&id).await? else {
+                let Some((_owner, context, _remote, peer)) = service.store.binding(&id).await?
+                else {
                     return Ok(());
                 };
                 if service.execution.is_retired(&id).await? {
                     return Ok(());
                 }
-                let auth = if remote {
-                    let Some(auth) = worker.automation_auth(&owner) else {
-                        return Ok(());
-                    };
-                    auth
-                } else {
-                    local.clone()
-                };
+                let auth = local.clone();
                 worker.authorize_queue(&auth, &context.session)?;
                 let binding = worker.automation_binding(&auth, context, &peer)?;
-                let project_id = binding.context().project_id.clone();
-                let peer = binding.peer.clone();
                 let binder = binder.clone();
-                let bind: QueueResourceBinder = Arc::new(move |auth, session, turn_id| {
-                    let caller = agent_pb::CoordinatorCallContext {
-                        coordinator_id: peer.clone(),
-                        session: Some(agent_protocol::harness_pb::encode_session_context(
-                            session.clone(),
-                        )),
-                        turn_id: Some(turn_id.to_owned()),
-                        project_id: project_id.clone(),
-                    };
-                    binder(auth, session, Some(&caller))
-                });
+                let bind: QueueResourceBinder =
+                    Arc::new(move |auth, session, _turn_id| binder(auth, session));
                 worker.run_automation(&auth, &binding, &bind, now).await
             }
             .await;

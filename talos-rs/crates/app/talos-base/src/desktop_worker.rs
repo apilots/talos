@@ -1,11 +1,17 @@
 //! Personal Worker identity provisioning and registration for management hosts.
+use crate::application_computer_identity::{
+    connections_client, read_runner_credential, runner_connections_client,
+};
+use crate::connections_client::ConnectionsClient;
+use crate::connections_session::ConnectionsSession;
 use crate::desktop_application::DesktopApplication;
-use agent_client::{AgentNodeClient, AgentTlsTrust};
-use agent_protocol::{CreateNodeRequest, NodeMode, RotateCredentialRequest};
 use talos_auth::{CloudSessionCache, RequestIdentity};
 use talos_config::{AgentNodeRunnerConfig, AgentNodeTransport, Config};
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_types::{DesktopWorkerIdentityResponse, NodeInfo};
+use talos_types::{
+    CreateNodeRequest, DesktopWorkerIdentityResponse, NodeInfo, NodeMode, NodeStatus,
+    RotateCredentialRequest,
+};
 
 // Registration credentials have an explicit lifetime; expired credentials require owner recovery.
 const CREDENTIAL_LIFETIME_SECONDS: i64 = 365 * 24 * 60 * 60;
@@ -17,9 +23,8 @@ pub(crate) struct WorkerEnrollment<'a> {
     pub store: &'a talos_config::YamlConfigStore,
     pub account: &'a talos_service::AccountService,
     pub auth: &'a std::sync::Arc<dyn talos_auth::AuthService>,
-    pub worker: &'a std::sync::Arc<tokio::sync::Mutex<Option<talos_worker::RegisteredWorker>>>,
+    pub worker: &'a std::sync::Arc<tokio::sync::Mutex<Option<ConnectionsSession>>>,
     pub execution: &'a talos_worker::TalosWorker,
-    pub rpc: &'a std::sync::Arc<talos_worker::WorkerRpcHost>,
     pub device_name: &'a str,
     pub worker_failures: &'a tokio::sync::watch::Sender<Option<talos_error::ApiError>>,
 }
@@ -49,7 +54,6 @@ impl DesktopApplication {
             auth: &self.auth,
             worker: &self.worker,
             execution: &self.execution,
-            rpc: &self.rpc,
             device_name: &self.device_name,
             worker_failures: &self.worker_failures,
         }
@@ -108,9 +112,12 @@ impl WorkerEnrollment<'_> {
             .prepare_worker_identity(recover_node_id, signed_in, expected_token)
             .await;
         if intentional
-            && result
-                .as_ref()
-                .is_err_and(|error| error.is_code(ErrorCode::ResourceExpired))
+            && result.as_ref().is_err_and(|error| {
+                matches!(
+                    error.error_code(),
+                    ErrorCode::ResourceExpired | ErrorCode::ResourceNotFound
+                )
+            })
             && self.store.removed_registration_owner()?.is_some()
         {
             if let Some(worker) = active.take() {
@@ -120,8 +127,8 @@ impl WorkerEnrollment<'_> {
                 .prepare_worker_identity(None, None, expected_token)
                 .await;
         }
-        let config = match result {
-            Ok(config) => config,
+        let (config, issued_new_credential) = match result {
+            Ok(prepared) => prepared,
             Err(error) => {
                 // A rejected competing central claim cannot stop its current owner's Worker.
                 if self.host.node_type == talos_types::NodeType::Personal {
@@ -134,47 +141,41 @@ impl WorkerEnrollment<'_> {
                 return Err(error);
             }
         };
-        if previous_runner
-            .as_ref()
-            .map(AgentNodeRunnerConfig::transport)
+        if previous_runner.as_ref().map(|runner| &runner.node_id)
             != config
                 .agent_node
                 .runner
                 .as_ref()
-                .map(AgentNodeRunnerConfig::transport)
-        {
-            if let Some(worker) = active.take() {
-                worker.shutdown().await?;
-            }
-        }
-        if active
-            .as_ref()
-            .is_some_and(talos_worker::RegisteredWorker::is_finished)
+                .map(|runner| &runner.node_id)
         {
             if let Some(worker) = active.take() {
                 worker.shutdown().await?;
             }
         }
         if active.is_none() {
-            self.worker_failures.send_replace(None);
-            let failures = self.worker_failures.clone();
-            *active = Some(
-                talos_worker::RegisteredWorker::attach(
-                    self.execution,
-                    self.rpc.clone(),
-                    config
-                        .agent_node
-                        .runner
-                        .as_ref()
-                        .expect("prepared identity"),
-                    self.host.node_type,
-                    Some(std::sync::Arc::new(move |error| {
-                        talos_logging::report_error(&error);
-                        failures.send_replace(Some(error.to_api_error()));
-                    })),
+            let runner = config
+                .agent_node
+                .runner
+                .as_ref()
+                .expect("prepared identity");
+            let client = runner_connections_client(&config, runner)?;
+            let credential = read_runner_credential(runner)?;
+            let system_info = Some(self.execution.system_info().clone());
+            if !issued_new_credential {
+                if let Err(error) = ConnectionsSession::verify_saved_credential(
+                    &client,
+                    &credential,
+                    system_info.clone(),
                 )
-                .await?,
-            );
+                .await
+                {
+                    self.worker_failures
+                        .send_replace(Some(error.to_api_error()));
+                    return Err(error);
+                }
+            }
+            self.worker_failures.send_replace(None);
+            *active = Some(ConnectionsSession::start(client, credential, system_info));
         }
         let runner = config.agent_node.runner.expect("prepared identity");
         Ok(DesktopWorkerIdentityResponse {
@@ -190,7 +191,7 @@ impl WorkerEnrollment<'_> {
         recover_node_id: Option<String>,
         signed_in: Option<&talos_auth::RequestIdentity>,
         expected_token: Option<&str>,
-    ) -> TalosResult<talos_config::Config> {
+    ) -> TalosResult<(talos_config::Config, bool)> {
         let cache = CloudSessionCache::for_talos_home(self.config.talos_paths().talos_home);
         let session = if signed_in.is_none() {
             let saved = cache
@@ -286,21 +287,24 @@ impl WorkerEnrollment<'_> {
             ));
         }
         let endpoint = config.cloud.agent_base_url.clone();
-        let mut existing = self.store.load_agent_node()?.runner;
+        let existing = self.store.load_agent_node()?.runner;
         let central = self.host.node_type == talos_types::NodeType::Managed;
-        let direct_endpoint = central.then(|| endpoint.clone());
-        let mut transport_changed = false;
         let directory_started = std::time::Instant::now();
-        let client = enrollment_gateway(&config, existing.as_ref()).await?;
+        let client = enrollment_connections(&config, existing.as_ref())?;
         let expires_at = CloudSessionCache::now_ms() / 1000 + CREDENTIAL_LIFETIME_SECONDS;
         let node_id = recover_node_id
             .as_ref()
             .or(existing.as_ref().map(|runner| &runner.node_id))
             .cloned();
         let (node, credential) = if let Some(node_id) = node_id.as_ref() {
-            let mut node = match client.get_node(token, node_id).await {
+            let node = match client.get_computer(token, node_id).await {
                 Ok(node) => node,
-                Err(error) if error.is_code(ErrorCode::ResourceExpired) => {
+                Err(error)
+                    if matches!(
+                        error.error_code(),
+                        ErrorCode::ResourceExpired | ErrorCode::ResourceNotFound
+                    ) =>
+                {
                     self.host
                         .observe_registration_removal(&actor, node_id)
                         .await?;
@@ -318,37 +322,16 @@ impl WorkerEnrollment<'_> {
                     "Recovery must use the saved computer UUID",
                 ));
             }
-            // A saved UUID always retries registration with its existing credential.
-            // Successful lease observation clears any interrupted-save marker;
-            // rejected/missing credentials still require recovery of this UUID.
-            if central {
-                if node.endpoint != direct_endpoint {
-                    node = client
-                        .update_node(
-                            token,
-                            talos_types::UpdateNodeRequest {
-                                node_id: node.node_id.clone(),
-                                display_name: node.display_name.clone(),
-                                endpoint: direct_endpoint.clone(),
-                                status: node.status,
-                            },
-                        )
-                        .await?;
-                }
-                if let Some(saved) = existing.as_mut() {
-                    transport_changed = saved.transport() != AgentNodeTransport::Direct;
-                    saved.transport = Some(AgentNodeTransport::Direct);
-                }
-            }
             let credential = if recover_node_id.is_some() {
                 if !self.store.node_enrollment_pending()? {
                     self.store.begin_node_enrollment(Some(node_id))?;
                 }
                 Some(
                     client
-                        .rotate_credential(
+                        .rotate_computer_credential(
                             token,
-                            RotateCredentialRequest {
+                            node_id,
+                            &RotateCredentialRequest {
                                 node_id: node_id.clone(),
                                 expires_at,
                             },
@@ -363,11 +346,11 @@ impl WorkerEnrollment<'_> {
         } else {
             self.store.begin_node_enrollment(None)?;
             let created = client
-                .create_node(
+                .create_computer(
                     token,
-                    CreateNodeRequest {
+                    &CreateNodeRequest {
                         display_name: self.device_name.to_owned(),
-                        endpoint: direct_endpoint.clone(),
+                        endpoint: None,
                         owner_user_id: None,
                         credential_expires_at: expires_at,
                     },
@@ -392,7 +375,7 @@ impl WorkerEnrollment<'_> {
             };
             if created.node.owner_user_id.as_deref() != Some(&actor.user_id)
                 || created.node.mode != NodeMode::Remote
-                || created.node.endpoint != direct_endpoint
+                || created.node.endpoint.is_some()
             {
                 return Err(TalosError::internal(
                     "Control plane returned an invalid Worker ownership or transport",
@@ -401,11 +384,7 @@ impl WorkerEnrollment<'_> {
             (created.node, Some(created.credential))
         };
         let runner = existing.unwrap_or_else(|| AgentNodeRunnerConfig {
-            transport: Some(if central {
-                AgentNodeTransport::Direct
-            } else {
-                AgentNodeTransport::Outbound
-            }),
+            transport: Some(AgentNodeTransport::Outbound),
             node_id: node.node_id.clone(),
             control_plane_endpoint: endpoint,
             credential_file: config
@@ -414,6 +393,7 @@ impl WorkerEnrollment<'_> {
                 .join(format!("{}.credential", node.node_id)),
             trusted_ca_file: config.cloud.agent_trusted_ca_file.clone(),
         });
+        let issued_new_credential = credential.is_some();
         if let Some(credential) = credential {
             if credential.node_id != node.node_id {
                 return Err(TalosError::internal(
@@ -421,16 +401,6 @@ impl WorkerEnrollment<'_> {
                 ));
             }
             self.store.save_node_identity(&runner, &credential.token)?;
-        } else if transport_changed {
-            // Preserve the Server-issued UUID and protected credential when retiring
-            // an old WSS registration in favor of central gRPC Connect.
-            let token = std::fs::read_to_string(&runner.credential_file).map_err(|error| {
-                TalosError::internal_with_source(
-                    "Read existing Worker credential; technical details were withheld.",
-                    error,
-                )
-            })?;
-            self.store.save_node_identity(&runner, token.trim())?;
         }
         if !central {
             self.host
@@ -446,39 +416,22 @@ impl WorkerEnrollment<'_> {
                 .await?;
         }
         config.agent_node.runner = Some(runner);
-        Ok(config)
+        Ok((config, issued_new_credential))
     }
 }
 
-async fn enrollment_gateway(
+fn enrollment_connections(
     config: &Config,
     runner: Option<&AgentNodeRunnerConfig>,
-) -> TalosResult<AgentNodeClient> {
-    let endpoint = &config.cloud.agent_base_url;
-    if runner.is_some_and(|runner| &runner.control_plane_endpoint != endpoint) {
-        return Err(TalosError::new(
-            ErrorCode::Conflict,
-            "Saved Worker belongs to another control plane",
-        ));
+) -> TalosResult<ConnectionsClient> {
+    match runner {
+        Some(runner) => runner_connections_client(config, runner),
+        None => connections_client(config),
     }
-    let ca_file = runner
-        .and_then(|runner| runner.trusted_ca_file.as_ref())
-        .or(config.cloud.agent_trusted_ca_file.as_ref());
-    let trust = ca_file
-        .map(std::fs::read)
-        .transpose()
-        .map_err(|error| {
-            TalosError::internal_with_source(
-                "Read Worker control-plane CA; technical details were withheld.",
-                error,
-            )
-        })?
-        .map_or(AgentTlsTrust::SystemRoots, AgentTlsTrust::Certificate);
-    AgentNodeClient::connect(endpoint, trust).await
 }
 
 pub(crate) fn validate_saved_node(actor: &RequestIdentity, node: &NodeInfo) -> TalosResult<()> {
-    if node.status == agent_protocol::NodeStatus::Disabled {
+    if node.status == NodeStatus::Disabled {
         return Err(TalosError::new(
             ErrorCode::PermissionDenied,
             "Enable this computer before registering its Worker",
@@ -512,3 +465,7 @@ fn enrollment_account_mismatch() -> TalosError {
         "Enrollment credentials do not match the Desktop login",
     )
 }
+
+#[cfg(all(test, feature = "relay-client"))]
+#[path = "desktop_registration_tests.rs"]
+mod registration_tests;

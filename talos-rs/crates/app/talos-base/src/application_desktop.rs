@@ -1,7 +1,6 @@
 //! Compose local and registered desktop media through the same relay contract.
 use std::sync::Arc;
 
-use agent_client::AgentNodeClient;
 use agent_protocol::AgentFuture;
 use agent_protocol::DesktopTransport;
 use talos_auth::AuthService;
@@ -13,7 +12,6 @@ use crate::desktop_relay::{guard_transport, DesktopRelay};
 
 pub(crate) struct ApplicationDesktopIngress {
     pub(crate) local: DesktopRelay,
-    pub(crate) remote: AgentNodeClient,
     pub(crate) auth: Arc<dyn AuthService>,
 }
 
@@ -31,9 +29,7 @@ impl DesktopIngress for ApplicationDesktopIngress {
                     .reserve(actor.user_id.clone(), node_id, binding)
                     .await
             } else {
-                self.remote
-                    .reserve_desktop(remote_token(actor)?, node_id, binding)
-                    .await
+                Err(remote_desktop_error(actor))
             }
         })
     }
@@ -51,9 +47,7 @@ impl DesktopIngress for ApplicationDesktopIngress {
                     .cancel(&actor.user_id, &node_id, &stream_id, &ticket)
                     .await
             } else {
-                self.remote
-                    .cancel_desktop(remote_token(actor)?, node_id, stream_id, ticket)
-                    .await
+                Err(remote_desktop_error(actor))
             }
         })
     }
@@ -67,10 +61,7 @@ impl DesktopIngress for ApplicationDesktopIngress {
     ) -> AgentFuture<'a, TalosResult<DesktopTransport>> {
         Box::pin(async move {
             if node_id != "embedded" {
-                return self
-                    .remote
-                    .view_desktop(remote_token(actor)?, node_id, stream_id, ticket)
-                    .await;
+                return Err(remote_desktop_error(actor));
             }
             authorize_local(self.auth.as_ref(), actor)?;
             let transport = self
@@ -112,6 +103,16 @@ fn remote_token(actor: &Actor) -> TalosResult<&str> {
             "Sign in before opening a remote desktop.",
         )
     })
+}
+
+fn remote_desktop_error(actor: &Actor) -> TalosError {
+    if let Err(error) = remote_token(actor) {
+        return error;
+    }
+    TalosError::new(
+        ErrorCode::InvalidRequest,
+        "Remote desktop media must use the Connections relay.",
+    )
 }
 
 fn denied() -> TalosError {

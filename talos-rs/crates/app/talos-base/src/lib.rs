@@ -4,8 +4,6 @@ pub mod channel_server;
 mod server_product_routing;
 #[cfg(feature = "server")]
 mod server_runtime;
-#[cfg(all(test, feature = "server"))]
-use server_runtime::start_server_after_startup;
 #[cfg(feature = "server")]
 pub use server_runtime::{run_server, TalosServerHandle, TalosServerRuntime};
 mod webui;
@@ -34,14 +32,7 @@ use tracing::info;
 #[cfg(feature = "server")]
 const TALOS_WEBUI_DIR_ENV: &str = "TALOS_WEBUI_DIR";
 
-#[cfg(feature = "server")]
-mod agent_node_rpc;
 mod agent_resource_authorization;
-mod application_native_jobs;
-mod desktop_relay;
-mod native_job_controls;
-#[cfg(feature = "server")]
-pub use agent_node_rpc::{NodeRpcServer, RemoteNodePublisher};
 mod application_account_refresh;
 mod application_automation;
 mod application_computer_directory;
@@ -50,24 +41,24 @@ mod application_computer_retirement;
 mod application_desktop;
 mod application_host;
 mod application_management_host;
+mod application_native_jobs;
 mod application_remote_resources;
 mod application_runtime;
 mod application_storage;
-#[cfg(feature = "relay-client")]
 pub mod connections_client;
 #[cfg(all(test, feature = "relay-client"))]
 mod connections_e2e_tests;
+pub mod connections_session;
 mod desktop_application;
 mod desktop_cloud;
 mod desktop_media;
+mod desktop_relay;
 mod desktop_worker;
 mod dream_memory_maintenance;
 mod host_identity;
+mod native_job_controls;
 #[cfg(feature = "relay-client")]
 pub mod relay_host;
-#[cfg(all(test, feature = "server"))]
-#[path = "application_server_registration_tests.rs"]
-mod server_registration_tests;
 mod startup;
 
 #[cfg(test)]
@@ -135,15 +126,14 @@ pub struct EmbeddedProductServer {
 
 #[derive(Clone)]
 pub struct TalosApplicationRuntime {
-    #[cfg(feature = "server")]
-    pub(crate) remote_publisher: agent_node_rpc::RemoteNodePublisher,
     pub(crate) host: Arc<application_host::ApplicationHost>,
     pub(crate) host_id: String,
     pub(crate) worker: Option<talos_worker::TalosWorker>,
     pub(crate) worker_rpc: Option<Arc<talos_worker::WorkerRpcHost>>,
     pub(crate) resource_stop: tokio_util::sync::CancellationToken,
     _resource_stop_guard: Arc<tokio_util::sync::DropGuard>,
-    pub(crate) worker_registration: Arc<tokio::sync::Mutex<Option<talos_worker::RegisteredWorker>>>,
+    pub(crate) worker_registration:
+        Arc<tokio::sync::Mutex<Option<crate::connections_session::ConnectionsSession>>>,
     pub(crate) worker_failures: tokio::sync::watch::Sender<Option<talos_error::ApiError>>,
     pub config: Config,
     pub service: Arc<TalosService>,
@@ -153,7 +143,7 @@ pub struct TalosApplicationRuntime {
     pub coordinator: Arc<CoordinatorImpl>,
     #[cfg(feature = "server")]
     pub node_service: Option<AgentNodeService>,
-    #[cfg(all(test, feature = "server"))]
+    #[cfg(test)]
     pub(crate) session_store: Arc<dyn talos_store::session::SessionStore>,
     automation: Automation,
     _native_job_host: Arc<dyn talos_service::NativeJobHost>,

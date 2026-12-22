@@ -1,6 +1,5 @@
 //! Immutable product capability handles for each accepted Worker invocation.
 use crate::{resource_tools::ResourceTools, TalosWorker, TalosWorkerResources};
-use agent_client::AgentSessionDataClient;
 use agent_protocol::{AgentSessionContext, NodeAuth};
 use std::{
     collections::HashMap,
@@ -57,7 +56,6 @@ pub(crate) struct ResourceBindings {
     history: Arc<crate::agent::execution_history::WorkerExecutionHistory>,
     active: Arc<RwLock<HashMap<Key, BoundResources>>>,
     local: Arc<RwLock<Option<LocalResolver>>>,
-    remote: Arc<RwLock<Option<AgentSessionDataClient>>>,
 }
 impl ResourceBindings {
     pub(crate) fn new(
@@ -69,7 +67,6 @@ impl ResourceBindings {
             history,
             active: Arc::default(),
             local: Arc::default(),
-            remote: Arc::default(),
         }
     }
 
@@ -133,7 +130,6 @@ impl ResourceBindings {
         &self,
         auth: &NodeAuth,
         context: &AgentSessionContext,
-        caller: Option<&agent_pb::CoordinatorCallContext>,
     ) -> TalosResult<Box<dyn Send>> {
         let local = self
             .local
@@ -150,15 +146,6 @@ impl ResourceBindings {
         let resources = if let Some(local) = local.filter(|_| owner.is_none()) {
             local(context.clone()).await?
         } else {
-            if let Some(caller) = caller {
-                let scope = agent_protocol::harness_pb::encode_session_context(context.clone());
-                if caller.session.as_ref() != Some(&scope) {
-                    return Err(TalosError::new(
-                        ErrorCode::PermissionDenied,
-                        "Resource callback scope does not match Session",
-                    ));
-                }
-            }
             let owner = owner.ok_or_else(TalosError::authorization_denied)?;
             let service = self
                 .files
@@ -298,37 +285,15 @@ impl Drop for ResourceGuard {
     }
 }
 impl TalosWorker {
-    /// Connect media only to the current registered ingress. Host composition may
-    /// select this connector after excluding its own local reservations; no local
-    /// or arbitrary endpoint fallback is performed here.
-    pub fn registered_desktop_connector(&self) -> talos_browser::DesktopConnector {
-        let bindings = self.resource_bindings.clone();
-        Arc::new(move |request| {
-            let client = bindings
-                .remote
-                .read()
-                .map_err(|_| TalosError::internal("Worker resource state is poisoned."))
-                .and_then(|client| {
-                    client.clone().ok_or_else(|| {
-                        TalosError::new(
-                            ErrorCode::ServiceUnavailable,
-                            "The registered desktop ingress is unavailable.",
-                        )
-                    })
-                });
-            Box::pin(async move { client?.open_desktop_media(request).await })
-        })
-    }
-
-    pub(crate) fn resource_binder(&self) -> crate::ingress::AgentInvocationResourceBinder {
+    pub(crate) fn resource_binder(&self) -> crate::ingress::LocalResourceBinder {
         let resources = self.resource_bindings.clone();
         let namespace = self.execution_namespace.clone();
-        Arc::new(move |auth, session, caller| {
+        Arc::new(move |auth, session| {
             let resources = resources.clone();
             let namespace = namespace.clone();
-            let (auth, session, caller) = (auth.clone(), session.clone(), caller.cloned());
+            let (auth, session) = (auth.clone(), session.clone());
             Box::pin(async move {
-                let resources = resources.bind(&auth, &session, caller.as_ref()).await?;
+                let resources = resources.bind(&auth, &session).await?;
                 Ok(Box::new((resources, namespace)) as Box<dyn Send>)
             })
         })
@@ -349,13 +314,6 @@ impl TalosWorker {
             .local
             .write()
             .expect("Worker resource lock poisoned") = Some(Arc::new(resolver));
-    }
-    pub(crate) fn use_remote_resource_rpc(&self, client: AgentSessionDataClient) {
-        *self
-            .resource_bindings
-            .remote
-            .write()
-            .expect("Worker resource lock poisoned") = Some(client);
     }
 }
 
@@ -452,7 +410,6 @@ mod tests {
                     token: "embedded-boundary".into(),
                 },
                 &context,
-                None,
             )
             .await
             .unwrap();
@@ -509,7 +466,6 @@ mod tests {
                     token: "registered-boundary".into(),
                 },
                 &context,
-                None,
             )
             .await
             .unwrap();
@@ -642,7 +598,6 @@ mod tests {
                     token: "local".into(),
                 },
                 &root,
-                None,
             )
             .await
             .unwrap();

@@ -2,7 +2,7 @@
 mod request;
 mod state;
 
-use agent_client::AgentTlsTrust;
+use crate::connections_session::{ConnectionLeaseUpdate, RelayTlsTrust};
 use axum::Router;
 use futures_util::{SinkExt, StreamExt};
 use reqwest_websocket::{Message, RequestBuilderExt};
@@ -16,7 +16,7 @@ use std::{
 };
 use talos_app_protocol::relay::{HostToRelay, RelayToHost, RELAY_MAX_FRAME_BYTES, RELAY_VERSION};
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_worker::AgentNodeLeaseUpdate;
+use talos_types::ConnectionAuth;
 use tokio::{sync::watch, task::JoinHandle};
 
 pub struct RelayHostMediaChannel {
@@ -168,23 +168,23 @@ struct HostDispatch {
 #[cfg(test)]
 pub(crate) fn spawn(
     endpoint: String,
-    trust: AgentTlsTrust,
-    host_id: String,
-    leases: watch::Receiver<Option<AgentNodeLeaseUpdate>>,
+    trust: RelayTlsTrust,
+    leases: watch::Receiver<Option<ConnectionLeaseUpdate>>,
     router: Router,
+    stop: tokio_util::sync::CancellationToken,
 ) -> JoinHandle<()> {
-    spawn_with_media(endpoint, trust, host_id, leases, router, None)
+    spawn_with_media(endpoint, trust, leases, router, None, stop)
 }
 
 /// Reconnect delivery independently of the local Worker and its admitted turns.
 /// Lease changes invalidate only this transport and its open HTTP and media streams.
 pub fn spawn_with_media(
     endpoint: String,
-    trust: AgentTlsTrust,
-    host_id: String,
-    mut leases: watch::Receiver<Option<AgentNodeLeaseUpdate>>,
+    trust: RelayTlsTrust,
+    mut leases: watch::Receiver<Option<ConnectionLeaseUpdate>>,
     router: Router,
     media: Option<RelayMediaHandler>,
+    stop: tokio_util::sync::CancellationToken,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
         let result = client(&trust);
@@ -203,17 +203,27 @@ pub fn spawn_with_media(
             }
         };
         loop {
+            if stop.is_cancelled() {
+                break;
+            }
             let lease = leases.borrow_and_update().clone();
-            let Some(lease) = lease.filter(|lease| lease.deadline > tokio::time::Instant::now())
-            else {
-                if leases.changed().await.is_err() {
-                    break;
+            let Some((lease, mut deadline)) = lease.and_then(|lease| {
+                lease_deadline(lease.lease_expires_at).map(|deadline| (lease, deadline))
+            }) else {
+                tokio::select! {
+                    _ = stop.cancelled() => break,
+                    changed = leases.changed() => {
+                        if changed.is_err() {
+                            break;
+                        }
+                    }
                 }
                 continue;
             };
             let (connection, receivers) =
                 Connection::new(lease.owner_user_id.clone(), lease.auth.node_id.clone());
             let _lifetime = ConnectionLifetime(connection.cancel.clone());
+            let host_id = lease.auth.node_id.clone();
             let session = connected(
                 &http,
                 &endpoint,
@@ -227,45 +237,76 @@ pub fn spawn_with_media(
                 receivers,
             );
             tokio::pin!(session);
-            let mut deadline = lease.deadline;
             loop {
                 tokio::select! {
-                    changed=leases.changed()=>{
-                        if changed.is_err() { break; }
+                    _ = stop.cancelled() => break,
+                    changed = leases.changed() => {
+                        if changed.is_err() {
+                            break;
+                        }
                         let current = leases.borrow_and_update().clone();
-                        if let Some(current) = current.filter(|current| current.auth.node_id == lease.auth.node_id && current.auth.token == lease.auth.token && current.owner_user_id == lease.owner_user_id && current.deadline > tokio::time::Instant::now()) {
-                            deadline = current.deadline;
-                        } else { break; }
+                        if let Some(next_deadline) = current
+                            .filter(|current| {
+                                current.auth.node_id == lease.auth.node_id
+                                    && current.auth.token == lease.auth.token
+                                    && current.owner_user_id == lease.owner_user_id
+                            })
+                            .and_then(|current| lease_deadline(current.lease_expires_at))
+                        {
+                            deadline = next_deadline;
+                        } else {
+                            break;
+                        }
                     },
-                    _=tokio::time::sleep_until(deadline)=>break,
-                    result=&mut session=>{
-                        if let Err(error)=result { talos_logging::report_error(&error); }
+                    _ = tokio::time::sleep_until(deadline) => break,
+                    result = &mut session => {
+                        if let Err(error) = result {
+                            talos_logging::report_error(&error);
+                        }
                         break;
                     },
                 }
             }
             connection.fail_all().await;
             tokio::select! {
-                changed=leases.changed()=>if changed.is_err(){break},
-                _=tokio::time::sleep(Duration::from_secs(1))=>{},
+                _ = stop.cancelled() => break,
+                changed = leases.changed() => if changed.is_err() { break },
+                _ = tokio::time::sleep(Duration::from_secs(1)) => {},
             }
         }
     })
 }
-fn client(trust: &AgentTlsTrust) -> TalosResult<reqwest::Client> {
+
+fn lease_deadline(lease_expires_at: i64) -> Option<tokio::time::Instant> {
+    let remaining = lease_expires_at.checked_sub(chrono::Utc::now().timestamp())?;
+    if remaining <= 0 {
+        return None;
+    }
+    Some(tokio::time::Instant::now() + Duration::from_secs(remaining as u64))
+}
+
+fn client(trust: &RelayTlsTrust) -> TalosResult<reqwest::Client> {
     let mut builder = reqwest::Client::builder()
         .http1_only()
         .connect_timeout(Duration::from_secs(10))
         .redirect(reqwest::redirect::Policy::none());
-    if let AgentTlsTrust::Certificate(pem) = trust {
-        builder = builder.tls_built_in_root_certs(false);
-        for certificate in reqwest::Certificate::from_pem_bundle(pem).map_err(|error| {
-            TalosError::from_source(
+    if let Some(pem) = trust.ca_pem() {
+        let certificates =
+            reqwest::Certificate::from_pem_bundle(pem.as_bytes()).map_err(|error| {
+                TalosError::from_source(
+                    ErrorCode::InvalidRequest,
+                    "Product relay CA is invalid.",
+                    error,
+                )
+            })?;
+        if certificates.is_empty() {
+            return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
-                "Product relay CA is invalid.",
-                error,
-            )
-        })? {
+                "Product relay CA contains no certificates.",
+            ));
+        }
+        builder = builder.tls_built_in_root_certs(false);
+        for certificate in certificates {
             builder = builder.add_root_certificate(certificate);
         }
     }
@@ -276,7 +317,7 @@ fn client(trust: &AgentTlsTrust) -> TalosResult<reqwest::Client> {
 async fn connected(
     http: &reqwest::Client,
     endpoint: &str,
-    auth: agent_protocol::NodeAuth,
+    auth: ConnectionAuth,
     host_id: &str,
     dispatch: HostDispatch,
     connection: Arc<Connection>,
@@ -308,10 +349,7 @@ async fn connected(
         .send(Message::Text(
             serde_json::to_string(&HostToRelay::Hello {
                 version: RELAY_VERSION,
-                auth: talos_types::ConnectionAuth {
-                    node_id: auth.node_id,
-                    token: auth.token,
-                },
+                auth,
                 host_id: host_id.to_owned(),
             })
             .map_err(|error| {
@@ -446,7 +484,7 @@ impl Drop for ConnectionLifetime {
     }
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests;
 
 fn product_endpoint(endpoint: &str) -> TalosResult<String> {

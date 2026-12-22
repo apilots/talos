@@ -21,9 +21,6 @@ test-support = []
 talos-files.workspace = true
 talos-run-control.workspace = true
 subtle = "2.6"
-tonic.workspace = true
-tokio-stream.workspace = true
-prost.workspace = true
 talos-store.workspace = true
 http = "1"
 talos-file-preview.workspace = true
@@ -42,8 +39,6 @@ talos-system-info = { workspace = true }
 serde_json = { workspace = true }
 serde.workspace = true
 talos-memory = { workspace = true }
-agent-client = { workspace = true }
-agent-pb = { workspace = true, features = ["grpc"] }
 agent-protocol = { workspace = true }
 async-trait = { workspace = true }
 talos-agent-api = { workspace = true }

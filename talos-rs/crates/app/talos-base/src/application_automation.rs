@@ -219,3 +219,7 @@ pub(super) async fn shutdown_server(
     lifecycle.store(ServerLifecycleState::Stopped);
     result
 }
+
+#[cfg(all(test, feature = "relay-client"))]
+#[path = "application_automation_worker_tests.rs"]
+mod worker_tests;

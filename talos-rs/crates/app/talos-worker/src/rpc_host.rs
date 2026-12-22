@@ -1,6 +1,6 @@
 //! In-process boundary lifecycle for an existing Worker runtime.
 
-use crate::ingress::{AgentHarnessRpcAdapter, AgentInvocationResourceBinder, WorkerExecution};
+use crate::ingress::{LocalResourceBinder, WorkerExecution};
 use agent_protocol::NodeAuth;
 use std::sync::Arc;
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -13,10 +13,10 @@ pub(crate) struct WorkerBoundary {
     kind: talos_error::SessionOwnerKind,
 }
 
-/// Local and remote entries share one execution owner and its resource ports.
+/// Local host execution boundary owning one Worker execution instance and its resource ports.
 pub struct WorkerRpcHost {
     pub(crate) execution: WorkerExecution,
-    pub(crate) binder: AgentInvocationResourceBinder,
+    pub(crate) binder: LocalResourceBinder,
     pub(crate) resources: Option<crate::resource_binding::ResourceBindings>,
     pub(crate) finished: CancellationToken,
 }
@@ -27,8 +27,7 @@ impl WorkerRpcHost {
     }
 
     pub(crate) fn local_resources(&self) -> crate::ingress::LocalResourceBinder {
-        let bind = self.binder.clone();
-        Arc::new(move |auth, session| bind(auth, session, None))
+        self.binder.clone()
     }
 
     pub(crate) fn child_resources(
@@ -45,11 +44,6 @@ impl WorkerRpcHost {
                 .and_then(|owner| resources.inherit(&parent, auth, session, owner.as_deref()));
             Box::pin(std::future::ready(result))
         })
-    }
-
-    pub fn adapter(&self) -> AgentHarnessRpcAdapter {
-        AgentHarnessRpcAdapter::new(self.execution.clone())
-            .with_resource_binder(self.binder.clone())
     }
 
     /// Observe local shutdown; embedded execution has no network listener task.
@@ -261,12 +255,12 @@ pub(crate) mod tests {
             .err()
             .unwrap()
             .is_code(ErrorCode::Conflict));
-        let adapter = first.adapter();
+        let retained = first.local_resources();
         drop(first);
         drop(second);
         drop(worker);
         assert!(talos_fs::std_fs().try_file_lock(&lock).unwrap().is_none());
-        drop(adapter);
+        drop(retained);
         assert!(talos_fs::std_fs().try_file_lock(&lock).unwrap().is_some());
     }
     #[tokio::test]
