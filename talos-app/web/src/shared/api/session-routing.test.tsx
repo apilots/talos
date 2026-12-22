@@ -191,16 +191,16 @@ it("keeps the current Host's registered UUID on local detail and mutation respon
   expect(http).not.toHaveBeenCalled();
 });
 
-it("preserves a cloud Worker's actual UUID in detail, list and Project responses", async () => {
+it("preserves a remote Computer's actual UUID in detail, list and Project responses", async () => {
   const { http } = account(true);
   http.mockImplementation(() => Promise.resolve(Response.json({ status: "success", data: {
-    session: { id: "session", nodeId: "cloud-worker-uuid" },
-    sessions: [{ id: "session", nodeId: "cloud-worker-uuid" }],
-    projects: [{ project_id: "project", nodeId: "cloud-worker-uuid", name: "Project", directory: "/project" }],
+    session: { id: "session", nodeId: "remote-computer-uuid" },
+    sessions: [{ id: "session", nodeId: "remote-computer-uuid" }],
+    projects: [{ project_id: "project", nodeId: "remote-computer-uuid", name: "Project", directory: "/project" }],
   } })));
-  expect((await getSession("session", "cloud-worker-uuid")).session.nodeId).toBe("cloud-worker-uuid");
-  expect((await listSessions("cloud-worker-uuid"))[0].nodeId).toBe("cloud-worker-uuid");
-  expect((await listProjects("cloud-worker-uuid"))[0].nodeId).toBe("cloud-worker-uuid");
+  expect((await getSession("session", "remote-computer-uuid")).session.nodeId).toBe("remote-computer-uuid");
+  expect((await listSessions("remote-computer-uuid"))[0].nodeId).toBe("remote-computer-uuid");
+  expect((await listProjects("remote-computer-uuid"))[0].nodeId).toBe("remote-computer-uuid");
 });
 
 it("keeps prepared preview URL and path helpers synchronous without resolving a Computer", () => {

@@ -40,7 +40,7 @@ beforeEach(() => {
   mocks.desktop.mockReturnValue(undefined);
   mocks.read.mockImplementation((id: string) => ({ data: topologyNodes.find((node) => node.nodeId === id), error: null }));
   mocks.computers.mockReturnValue({
-    scope: "fixture", selectedId: "manager-a", localId: "manager-a", serverWorkerId: "manager-a",
+    scope: "fixture", selectedId: "manager-a", localId: "manager-a",
     total: 9, nodes: topologyNodes, list: { data: { pages: [{ total: 9 }] } }, select: mocks.select,
   });
   useAppStore.setState({

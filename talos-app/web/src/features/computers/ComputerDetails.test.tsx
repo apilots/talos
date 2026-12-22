@@ -20,7 +20,7 @@ it.each(["en", "zh-CN"])("retains metadata and field layout when unavailable or 
     graphics: [], networkInterfaces: [{ name: "eth0", macAddress: "00:11:22:33:44:55" }], workerVersion: "0.1.18",
   };
   let node = { ...topologyNodes[0], systemInfo } as AppProtocol.NodeInfo;
-  const show = () => <I18nextProvider i18n={i18n}><ComputerDetails node={node} controlPlane="https://control.example" /></I18nextProvider>;
+  const show = () => <I18nextProvider i18n={i18n}><ComputerDetails node={node} connectionsHub="https://control.example" /></I18nextProvider>;
   const { container, rerender } = render(show());
   const labels = () => [...container.querySelectorAll("div > dl > div > dt")].map((row) => row.textContent);
   const originalLabels = labels();

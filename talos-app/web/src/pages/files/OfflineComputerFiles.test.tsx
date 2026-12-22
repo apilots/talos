@@ -21,7 +21,7 @@ afterEach(() => {
   useAppStore.setState(useAppStore.getInitialState());
 });
 
-function offlineOrdinaryWorker(localComputer: boolean = true) {
+function offlineLocalComputer(localComputer: boolean = true) {
   const invoke = vi.fn();
   Object.defineProperty(window, "talos", { configurable: true, value: { invoke } });
   const http = vi.fn();
@@ -65,7 +65,7 @@ function offlineOrdinaryWorker(localComputer: boolean = true) {
 }
 
 it("lists and uploads Files for a current Computer after an offline restart", async () => {
-  const { file, wrapper, invoke, http } = offlineOrdinaryWorker(true);
+  const { file, wrapper, invoke, http } = offlineLocalComputer(true);
   const { container } = render(<MemoryRouter><FilesPage /></MemoryRouter>, { wrapper });
   await screen.findByText(file.originalFilename);
   fireEvent.click(screen.getByRole("button", { name: "Upload" }));
@@ -77,7 +77,7 @@ it("lists and uploads Files for a current Computer after an offline restart", as
 });
 
 it("stages a project attachment in a saved standard chat without prior online Computer verification", async () => {
-  const { file, wrapper, invoke, sessionId } = offlineOrdinaryWorker(true);
+  const { file, wrapper, invoke, sessionId } = offlineLocalComputer(true);
   const { container } = render(<MemoryRouter><ChatSessionContent sessionId={sessionId} /></MemoryRouter>, { wrapper });
   await waitFor(() => expect((screen.getByRole<HTMLButtonElement>("button", { name: "Add" })).disabled).toBe(false), { timeout: 4_000 });
   fireEvent.click(screen.getByRole<HTMLButtonElement>("button", { name: "Add" }));
@@ -92,7 +92,7 @@ it("stages a project attachment in a saved standard chat without prior online Co
 });
 
 it("does not serve a remote Computer's files from a local copy when Server is offline", async () => {
- const {http,invoke,wrapper}=offlineOrdinaryWorker(false);
+ const {http,invoke,wrapper}=offlineLocalComputer(false);
  render(<MemoryRouter><FilesPage /></MemoryRouter>,{wrapper});
  await waitFor(()=>expect(http).toHaveBeenCalled());
  expect(invoke.mock.calls.some(([method])=>method==="file/list")).toBe(false);

@@ -8,7 +8,6 @@ export async function prepareAutomationMessage(
   text: string,
   mode: AutomationMode | undefined,
   nodeId?: string,
-  managedTalo = false,
 ) {
   const command = text.trimStart().startsWith("/")
     ? (await (await getTalosClient({ nodeId })).automation.resolveCommand({ text })).command : null;
@@ -21,14 +20,6 @@ export async function prepareAutomationMessage(
   }
   const selectedMode = command?.type === "activate" ? command.mode : mode;
   if (selectedMode && !nodeId) throw automationRequestError("computerRequired");
-  // Server admission resolves the protected Skill on Talo, waking it when needed.
-  if (managedTalo && selectedMode) {
-    return {
-      kind: "message" as const,
-      prompt: text,
-      skillSelection: { name: selectedMode, path: "" },
-    };
-  }
   return { kind: "message" as const, prompt: command?.type === "activate" ? command.prompt : text,
     skillSelection: selectedMode && nodeId ? await automationSkill(selectedMode, nodeId) : undefined };
 }

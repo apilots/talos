@@ -273,12 +273,7 @@ impl LocalAgentHarness {
             return Err(invalid_request());
         }
         // Resolve paths at the owning Worker, exactly as the external adapter does.
-        session.workspace = self
-            .host
-            .config
-            .read()
-            .expect("Worker config lock")
-            .resolve_workspace(&session.workspace.workspace_id, &session.workspace.user_id)?;
+        session.workspace = self.host.resolve_session_workspace(&session)?;
         Ok(session)
     }
 }

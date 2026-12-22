@@ -34,30 +34,30 @@ function desktopAccount() {
 
 it.each([
   ["default", () => getTalosClient()],
-  ["selected Worker", () => getTalosClient("embedded")],
-  ["resolved Worker", () => getTalosClient({ nodeId: "embedded" })],
+  ["selected Computer", () => getTalosClient("embedded")],
+  ["resolved Computer", () => getTalosClient({ nodeId: "embedded" })],
   ["explicit Server", () => getTalosClient({ service: "server" })],
 ] satisfies [string, () => TalosWebClient | Promise<TalosWebClient>][])(
   "uses the account Server directory for %s client reads and mutations",
   async (_name, clientForTarget) => {
     const { http, invoke } = desktopAccount();
-    const directory = { data: [{ nodeId: "cloud-worker", displayName: "Server name" }], nextCursor: null, total: 1 };
+    const directory = { data: [{ nodeId: "remote-computer", displayName: "Server name" }], nextCursor: null, total: 1 };
     http.mockResolvedValue(Response.json({ status: "success", data: directory }));
     const client = await clientForTarget();
 
     expect(await client.computers.list({ query: "Server name", limit: 10 })).toEqual(directory);
     http.mockImplementation(() => Promise.resolve(Response.json({ status: "success", data: directory.data[0] })));
-    expect(await client.computers.read({ nodeId: "cloud-worker" })).toEqual(directory.data[0]);
-    await client.computers.rename({ nodeId: "cloud-worker", displayName: "Renamed" });
-    await client.computers.setStatus({ nodeId: "cloud-worker", status: "disabled" });
-    await client.computers.delete({ nodeId: "cloud-worker" });
+    expect(await client.computers.read({ nodeId: "remote-computer" })).toEqual(directory.data[0]);
+    await client.computers.rename({ nodeId: "remote-computer", displayName: "Renamed" });
+    await client.computers.setStatus({ nodeId: "remote-computer", status: "disabled" });
+    await client.computers.delete({ nodeId: "remote-computer" });
 
     expect(http.mock.calls.map(([url, init]) => [url, init?.method ?? "GET"])).toEqual([
       [DESKTOP_CLOUD_ORIGIN + "/v1/computers?query=Server+name&limit=10", "GET"],
-      [DESKTOP_CLOUD_ORIGIN + "/v1/computers/cloud-worker", "GET"],
-      [DESKTOP_CLOUD_ORIGIN + "/v1/computers/cloud-worker/name", "PATCH"],
-      [DESKTOP_CLOUD_ORIGIN + "/v1/computers/cloud-worker/status", "PUT"],
-      [DESKTOP_CLOUD_ORIGIN + "/v1/computers/cloud-worker", "DELETE"],
+      [DESKTOP_CLOUD_ORIGIN + "/v1/computers/remote-computer", "GET"],
+      [DESKTOP_CLOUD_ORIGIN + "/v1/computers/remote-computer/name", "PATCH"],
+      [DESKTOP_CLOUD_ORIGIN + "/v1/computers/remote-computer/status", "PUT"],
+      [DESKTOP_CLOUD_ORIGIN + "/v1/computers/remote-computer", "DELETE"],
     ]);
     for (const [, init] of http.mock.calls) {
       expect(init?.headers).toMatchObject({ Authorization: "Bearer alice-token" });
@@ -73,7 +73,7 @@ it.each(["list", "read"] as const)(
     const { http, invoke } = desktopAccount();
     http.mockImplementation(() => new Promise(() => {}));
     const { computers } = getTalosClient();
-    const pending = method === "list" ? computers.list() : computers.read({ nodeId: "cloud-worker" });
+    const pending = method === "list" ? computers.list() : computers.read({ nodeId: "remote-computer" });
     const rejected = expect(pending).rejects.toMatchObject({ code: AppProtocol.ErrorCode.Timeout });
     await vi.advanceTimersByTimeAsync(MANAGEMENT_LOOKUP_TIMEOUT_MS);
     await rejected;
@@ -88,9 +88,9 @@ it.each(["list", "read"] as const)("preserves caller cancellation for directory 
   const controller = new AbortController();
   const { computers } = getTalosClient();
   if (method === "list") await computers.list({}, controller.signal);
-  else await computers.read({ nodeId: "cloud-worker" }, controller.signal);
+  else await computers.read({ nodeId: "remote-computer" }, controller.signal);
   expect(http).toHaveBeenLastCalledWith(
-    DESKTOP_CLOUD_ORIGIN + (method === "list" ? "/v1/computers" : "/v1/computers/cloud-worker"),
+    DESKTOP_CLOUD_ORIGIN + (method === "list" ? "/v1/computers" : "/v1/computers/remote-computer"),
     expect.objectContaining({ signal: controller.signal }),
   );
 });
@@ -100,16 +100,16 @@ it("propagates authoritative Server directory errors without a local fallback", 
   http.mockRejectedValue(new TalosApiError({
     code: AppProtocol.ErrorCode.ResourceNotFound, message: "Computer not found.", localization: null,
   }));
-  await expect(getTalosClient().computers.read({ nodeId: "removed-worker" })).rejects.toMatchObject({
+  await expect(getTalosClient().computers.read({ nodeId: "removed-computer" })).rejects.toMatchObject({
     code: AppProtocol.ErrorCode.ResourceNotFound,
   });
   expect(invoke).not.toHaveBeenCalled();
 });
 
-it("opens a remote desktop through the authenticated Server SDK and keeps the selected local Worker on stdio", async () => {
+it("opens a remote desktop through the authenticated Server SDK and keeps the selected local Computer on stdio", async () => {
   const { http, invoke } = desktopAccount();
-  const grant = await getTalosClient("cloud-worker").desktop.open({
-    nodeId: "cloud-worker", targetId: "managed", viewerId: "viewer", generation: "1", inputMode: "readOnly", controllerId: null, inputEpoch: null,
+  const grant = await getTalosClient("remote-computer").desktop.open({
+    nodeId: "remote-computer", targetId: "managed", viewerId: "viewer", generation: "1", inputMode: "readOnly", controllerId: null, inputEpoch: null,
   });
   expect(grant.ticket).toBe("server:one-use");
   expect(http).toHaveBeenCalledWith(DESKTOP_CLOUD_ORIGIN + "/v1/desktop/open", expect.objectContaining({
@@ -122,12 +122,12 @@ it("opens a remote desktop through the authenticated Server SDK and keeps the se
 it("prepares an attachment on its Server and uses the issued native grant for presentation and release", async () => {
   const { invoke, prepareCloud } = desktopAccount();
   const scope = connectionScope(useAppStore.getState().connection);
-  useAppStore.getState().selectComputer(scope, "cloud-worker");
-  productQueries.setQueryData(sessionDetailKey(scope, "cloud-chat"), { session: { id: "cloud-chat", nodeId: "cloud-worker" } });
+  useAppStore.getState().selectComputer(scope, "remote-computer");
+  productQueries.setQueryData(sessionDetailKey(scope, "cloud-chat"), { session: { id: "cloud-chat", nodeId: "remote-computer" } });
   const { files } = await getTalosClient({ sessionId: "cloud-chat", readOnly: true });
   const source = { kind: "file", fileId: "cloud-file" } satisfies AppProtocol.FilePreviewSource;
   const descriptor = await files.preview.prepare({ source });
-  expect(prepareCloud).toHaveBeenCalledWith({ source: { ...source, nodeId: "cloud-worker" } }, { credential: { type: "existing_session_token", token: "alice-token" } }, "cloud-worker");
+  expect(prepareCloud).toHaveBeenCalledWith({ source: { ...source, nodeId: "remote-computer" } }, { credential: { type: "existing_session_token", token: "alice-token" } }, "remote-computer");
   expect(files.preview.resourceUrl(descriptor)).toBe("talos-preview://server-preview/report.pdf");
   await files.preview.close({ previewId: descriptor.previewId });
   expect(invoke).toHaveBeenCalledWith("file/preview/close", { previewId: "server-preview" }, expect.anything());

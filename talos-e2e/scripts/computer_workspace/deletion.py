@@ -9,7 +9,7 @@ import urllib.error
 import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'multi_node'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'multi_computer'))
 from e2e_net import http_json_response
 from fixture import Cluster, ROOT, REPORT, data, free_port, require, wait_for
 from playwright.sync_api import sync_playwright, expect

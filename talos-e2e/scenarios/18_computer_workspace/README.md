@@ -35,7 +35,7 @@ Independent control planes share business metadata through Sync, covered by grou
 Outbound execution becomes available only after Connect
 publication and a healthy heartbeat.
 
-Execution reuses the existing multi-node scenario helpers with outbound node
+Execution reuses the existing multi-computer scenario helpers with outbound node
 configuration: Workers expose authenticated loopback RPC; remote execution uses
 outbound Connect without public inbound access. File observations remain on Worker homes; persistent product
 state and Timeline observations remain on the control plane.
@@ -43,7 +43,7 @@ state and Timeline observations remain on the control plane.
 Evidence lives under `reports/18_computer_workspace/<scenario>/`. Raw credentials
 travel only through in-memory API responses and protected temporary home files,
 never the report. SQLite assertions are read-only. Shared setup owns cleanup;
-`TALOS_MULTI_NODE_KEEP_TMP=1` retains homes containing test credentials.
+`TALOS_MULTI_COMPUTER_KEEP_TMP=1` retains homes containing test credentials.
 
 To run registration alone: `just e2e-case 18_computer_workspace/01_registration`.
 Registration and all execution/environment slices have passed with real services

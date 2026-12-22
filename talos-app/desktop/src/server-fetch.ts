@@ -14,12 +14,12 @@ export function trustedServerUrl(value: string): URL {
 }
 
 /** The shared SDK supplies the API path, body and credentials. The host supplies the destination and TLS trust. */
-export function controlPlaneFetch(runtime: DesktopAppServerController): typeof fetch {
+export function serverFetch(runtime: DesktopAppServerController): typeof fetch {
   let configured: Promise<{ origin: URL; dispatcher?: Agent }> | undefined;
   function connection() {
     return configured ??= runtime.invoke<AppProtocol.DesktopWorkerIdentityResponse>("desktop/workerIdentity", null)
       .then(identity => {
-        if (!identity.controlPlaneEndpoint) throw new Error("The Desktop control plane is unavailable.");
+        if (!identity.controlPlaneEndpoint) throw new Error("The Desktop Server is unavailable.");
         const origin = trustedServerUrl(identity.controlPlaneEndpoint);
         const ca = identity.controlPlaneTrustedCaPem;
         // Deployments may trust their self-signed server certificate directly.
@@ -34,7 +34,7 @@ export function controlPlaneFetch(runtime: DesktopAppServerController): typeof f
     // Stripping a retired routing header would turn a remote operation into a local one.
     if (request.headers.has("x-talos-source-peer")) throw new Error("Unsupported Desktop routing header.");
     if (url.protocol + "//" + url.host !== DESKTOP_CLOUD_ORIGIN || (!url.pathname.startsWith("/v1/") && !publicHealth)) {
-      throw new Error("Invalid Desktop control-plane resource.");
+      throw new Error("Invalid Desktop Server resource.");
     }
     try {
       const { origin, dispatcher } = await connection();
@@ -55,7 +55,7 @@ export function controlPlaneFetch(runtime: DesktopAppServerController): typeof f
       return await fetch(target, options);
     } catch (error) {
       if (request.signal.aborted) throw error;
-      console.error("Desktop control-plane request failed", error);
+      console.error("Desktop Server request failed", error);
       const apiError = error instanceof TalosApiError ? error.apiError : {
         code: AppProtocol.ErrorCode.ServiceUnavailable, message: "The Talos Server is unavailable.", localization: null,
       };

@@ -48,7 +48,7 @@ it.each([
           : method === "config/get" ? { type: "sessionMessageSendPolicy", policy: "queue" }
             : modelCatalog }));
   Object.defineProperty(window, "talos", { configurable: true, value: { invoke } });
-  useAppStore.getState().setConnection({ userId: "alice", authStatus: "authenticated", authToken: "token", workerRuntimeState: { kind: "ready", message: null } });
+  useAppStore.getState().setConnection({ userId: "alice", authStatus: "authenticated", authToken: "token", desktopRuntimeState: { kind: "ready", message: null } });
   const scope = connectionScope(useAppStore.getState().connection);
   useAppStore.getState().selectComputer(scope, "other-personal");
   const http = vi.fn<typeof fetch>().mockImplementation(url => {

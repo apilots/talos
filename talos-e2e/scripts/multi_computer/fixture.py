@@ -1,4 +1,4 @@
-"""Real talos-connections + multi-node talos-server fixture over HTTP/WSS Relay."""
+"""Real talos-connections + multi-computer talos-server fixture over HTTP/WSS Relay."""
 
 from copy import deepcopy
 import hashlib
@@ -25,6 +25,7 @@ sys.path.insert(0, str(ROOT / "talos-e2e/scripts"))
 from e2e_net import (
     allocate_ephemeral_port,
     api_data,
+    caddy_env,
     create_test_server_certificate,
     http_json_response,
     require as net_require,
@@ -128,16 +129,17 @@ class Cluster:
         REPORT.mkdir(parents=True, exist_ok=True)
         temporary = Path(os.environ.get("TALOS_E2E_TMP_ROOT", ROOT / "talos-e2e/.tmp"))
         temporary.mkdir(parents=True, exist_ok=True)
-        self.root = Path(tempfile.mkdtemp(prefix="multi-node-", dir=temporary))
+        self.root = Path(tempfile.mkdtemp(prefix="multi-computer-", dir=temporary))
         self.processes = []
         self.nodes = {}
         self.users = {}
         self.connections_port = free_port()
+        self.tls_port = free_port()
         self.http_port = self.connections_port
         self.rpc_port = self.connections_port
         self.cloud_port = free_port()
         self.url = f"http://127.0.0.1:{self.connections_port}"
-        self.connections_url = self.url
+        self.connections_url = f"https://127.0.0.1:{self.tls_port}"
         self.cloud_url = f"http://127.0.0.1:{self.cloud_port}"
         self.connections_home = self.root / "connections"
         self.server_home = self.connections_home
@@ -195,7 +197,7 @@ class Cluster:
             api_base_url=self.cloud_url,
             web_base_url=self.cloud_url,
             agent_base_url=self.connections_url,
-            agent_trusted_ca_file=None,
+            agent_trusted_ca_file=str(self.cert),
         )
         document["agent_node"] = deepcopy(overrides.get("agent_node", {"runner": None})) if overrides else {"runner": None}
         if overrides:
@@ -280,7 +282,7 @@ class Cluster:
         self.server_env = self.connections_env
         connections_bin = _resolve_binary(
             "TALOS_E2E_CONNECTIONS_BIN",
-            "talos-rs/target/debug/talos-connections-bin",
+            "talos-rs/target/debug/talos-connections",
         )
         self.connections = self.start_process("connections", [connections_bin], self.connections_env)
         self.server = self.connections
@@ -288,6 +290,33 @@ class Cluster:
         require(
             health.get("cloud_auth_url") == self.cloud_url,
             f"talos-connections advertised unexpected cloud_auth_url: {health}",
+        )
+        caddyfile = self.root / "Caddyfile"
+        caddyfile.write_text(
+            f"""{{
+    admin off
+    auto_https off
+}}
+https://127.0.0.1:{self.tls_port} {{
+    tls {self.cert} {self.key}
+    reverse_proxy http://127.0.0.1:{self.connections_port} {{
+        flush_interval -1
+    }}
+}}
+"""
+        )
+        caddy_bin = os.environ.get("TALOS_E2E_CADDY_BIN", "caddy")
+        self.start_process(
+            "ingress",
+            [caddy_bin, "run", "--config", str(caddyfile)],
+            caddy_env(self.root),
+        )
+        wait_for(
+            lambda: http_json_response(
+                self.connections_url + "/health",
+                cafile=str(self.cert),
+            )[1].get("cloud_auth_url") == self.cloud_url,
+            "talos-connections TLS ingress startup",
         )
         return self.connections
 
@@ -300,9 +329,11 @@ class Cluster:
         self.start_connections()
 
     def enroll_node(self, user, display_name, credential_expires_at=None):
-        body = {"displayName": display_name}
-        if credential_expires_at is not None:
-            body["credentialExpiresAt"] = int(credential_expires_at)
+        expires_at = int(time.time()) + 3600 if credential_expires_at is None else int(credential_expires_at)
+        body = {
+            "displayName": display_name,
+            "credentialExpiresAt": expires_at,
+        }
         created = data(
             http(
                 self.url + "/v1/computers",
@@ -348,7 +379,7 @@ class Cluster:
                     "node_id": node_id,
                     "control_plane_endpoint": self.connections_url,
                     "credential_file": str(cred_file),
-                    "trusted_ca_file": None,
+                    "trusted_ca_file": str(self.cert),
                 }
             }
         }
@@ -378,6 +409,7 @@ class Cluster:
                 lambda: bool(self.info(name, owner).get("available")),
                 f"{name} outbound WSS relay registration",
             )
+            data(http(node_url + "/v1/user", token=self.users[owner]["access_token"]))
         return record
 
     def start_worker(self, name):
@@ -447,6 +479,7 @@ class Cluster:
         node_id=None,
         project_id=None,
         via=None,
+        agent_id=None,
     ):
         if node_id is None and session is None:
             node_id = next(node["node_id"] for node in self.nodes.values() if node["owner"] == user)
@@ -461,6 +494,8 @@ class Cluster:
                 + [{"type": "file", "fileId": file_id} for file_id in file_ids]
             },
         }
+        if agent_id is not None:
+            payload["agentId"] = agent_id
         if target_id is not None:
             payload["nodeId"] = target_id
         if project_id is not None:
@@ -474,7 +509,7 @@ class Cluster:
         )
         return session, response
 
-    def turn(self, user, prompt, session=None, timeout=90, node_id=None, project_id=None, via=None):
+    def turn(self, user, prompt, session=None, timeout=90, node_id=None, project_id=None, via=None, agent_id=None):
         target_id = self.resolve_node_id(node_id) if node_id is not None else None
         session, response = self.start_turn(
             user,
@@ -483,6 +518,7 @@ class Cluster:
             node_id=target_id,
             project_id=project_id,
             via=via,
+            agent_id=agent_id,
         )
         ack = data(response)
         events = self.events(user, session, ack["turnId"], timeout, node_id=target_id, via=via)
@@ -724,7 +760,7 @@ class Cluster:
     def close(self):
         for process in reversed(self.processes):
             self.stop(process)
-        if os.environ.get("TALOS_MULTI_NODE_KEEP_TMP") == "1":
+        if os.environ.get("TALOS_MULTI_COMPUTER_KEEP_TMP") == "1":
             print(f"DETAIL retained_fixture={self.root}", flush=True)
         else:
             shutil.rmtree(self.root, ignore_errors=True)

@@ -60,17 +60,17 @@ it("uses the existing computer rows and selects even an offline computer without
 it.each(["starting", "restarting", "stopped", "error", "ready"] as const)("shows current Desktop runtime %s in the home picker despite stale directory availability", async (kind) => {
   desktop.active = true;
   list.mockResolvedValue({ data: [{ ...topologyNodes[0], nodeId: "desktop-local", available: kind !== "ready", status: "disabled" }], total: 1, nextCursor: null });
-  useAppStore.getState().setConnection({ workerRuntimeState: { kind, message: null } });
+  useAppStore.getState().setConnection({ desktopRuntimeState: { kind, message: null } });
   show();
   const label = `Studio · ${i18n.t("computers:local")} · ${i18n.t(`computers:localRuntime.${kind}`)} · ${i18n.t("computers:remoteDisabled")}`;
   expect(await screen.findByRole("button", { name: label })).toBeVisible();
-  act(() => useAppStore.getState().setConnection({ workerRuntimeState: { kind: "restarting", message: null } }));
+  act(() => useAppStore.getState().setConnection({ desktopRuntimeState: { kind: "restarting", message: null } }));
   expect(screen.getByRole("button", { name: `Studio · ${i18n.t("computers:local")} · ${i18n.t("computers:localRuntime.restarting")} · ${i18n.t("computers:remoteDisabled")}` })).toBeVisible();
 });
 
 it("keeps Web host Computers under Server status authority", async () => {
   localComputer.mockResolvedValue({ nodeId: topologyNodes[0].nodeId });
-  useAppStore.getState().setConnection({ workerRuntimeState: { kind: "restarting", message: null } });
+  useAppStore.getState().setConnection({ desktopRuntimeState: { kind: "restarting", message: null } });
   show();
   await waitFor(() => expect(useAppStore.getState().selectedComputers[connectionScope(useAppStore.getState().connection)]).toBe(topologyNodes[0].nodeId));
   expect(await screen.findByRole("button", { name: "Studio · Online" })).toBeVisible();
@@ -105,7 +105,7 @@ it("does not confuse directory loading or failure with zero registered computers
 
 it.each([false, true])("hides cached remotes after directory failure while preserving the local Desktop (Desktop=%s)", async (native) => {
   desktop.active = native;
-  useAppStore.getState().setConnection({ workerRuntimeState: { kind: "ready", message: null } });
+  useAppStore.getState().setConnection({ desktopRuntimeState: { kind: "ready", message: null } });
   show();
   await screen.findByRole("button", { name: "Studio · Online" });
   const scope = connectionScope(useAppStore.getState().connection);
@@ -128,7 +128,7 @@ it.each([false, true])("hides cached remotes after directory failure while prese
 
 it.each([false, true])("keeps this Desktop selectable when an empty cloud directory fails (cached=%s)", async (cached) => {
   desktop.active = true;
-  useAppStore.getState().setConnection({ workerRuntimeState: { kind: "starting", message: null } });
+  useAppStore.getState().setConnection({ desktopRuntimeState: { kind: "starting", message: null } });
   list.mockImplementation(() => cached ? Promise.resolve({ data: [], total: 0, nextCursor: null }) : Promise.reject(new TypeError("Offline")));
   show();
   if (cached) {

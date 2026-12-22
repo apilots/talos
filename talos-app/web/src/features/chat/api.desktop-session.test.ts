@@ -54,11 +54,11 @@ describe("Desktop session routing", () => {
     const denied = { code: "permissionDenied", message: "Server read denied.", localization: null };
     http.mockResolvedValue(Response.json({ status: "error", error: denied }, { status: 403 }));
 
-    await expect(updateSessionPermissionMode("former-talo", "approveForMe")).rejects.toMatchObject({ apiError: denied });
+    await expect(updateSessionPermissionMode("remote-chat", "approveForMe")).rejects.toMatchObject({ apiError: denied });
 
     expect(invoke.mock.calls.map(([method]) => method)).toEqual(["desktop/workerIdentity"]);
     expect(http).toHaveBeenCalledTimes(1);
-    expect(http).toHaveBeenCalledWith(DESKTOP_CLOUD_ORIGIN + "/v1/sessions/former-talo", expect.objectContaining({
+    expect(http).toHaveBeenCalledWith(DESKTOP_CLOUD_ORIGIN + "/v1/sessions/remote-chat", expect.objectContaining({
       method: "PATCH", headers: expect.objectContaining({ Authorization: "Bearer alice-token" }) as unknown,
     }));
   });

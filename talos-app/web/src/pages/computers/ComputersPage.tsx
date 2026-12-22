@@ -26,13 +26,13 @@ export function ComputersPage() {
   const [inspection, setInspection] = useState<ComputerInspection>();
   const {
     computers, query, list,
-    controlPlane, controlPlaneHealth, localNode, directoryNodes, nodes, accountTotal, matchedTotal,
+    connectionsHub, connectionsHubHealth, localNode, directoryNodes, nodes, accountTotal, matchedTotal,
     personal,
   } = useComputerTopology(search);
   const inspectedId = inspectedComputerId(inspection, computers.scope, nodes, computers.localId, Boolean(list.error));
   const inspect = (nodeId: string | null) => setInspection({
     scope: computers.scope,
-    target: nodeId === null ? { kind: "controlPlane" } : { kind: "computer", nodeId },
+    target: nodeId === null ? { kind: "connectionsHub" } : { kind: "computer", nodeId },
   });
   const open = (id: string) => {
     computers.select(id);
@@ -151,11 +151,11 @@ export function ComputersPage() {
               localId={localNode?.nodeId}
               localRuntime={computers.runtime}
               selectedId={inspectedId}
-              controlPlaneSelected={!inspectedId}
-              controlPlane={controlPlane}
-              controlPlaneStatus={controlPlaneHealth.status}
+              connectionsHubSelected={!inspectedId}
+              connectionsHub={connectionsHub}
+              connectionsHubStatus={connectionsHubHealth.status}
               onInspect={inspect}
-              onInspectControlPlane={() => inspect(null)}
+              onInspectConnectionsHub={() => inspect(null)}
             />
           ) : (
             <ComputerTopologyList
@@ -192,12 +192,12 @@ export function ComputersPage() {
               localId={localNode?.nodeId}
               localNode={localNode}
               localRuntime={computers.runtime}
-              controlPlane={controlPlane ?? "—"}
+              connectionsHub={connectionsHub ?? "—"}
               onOpen={open}
               onDeleted={() => inspect(null)}
             />
           ) : (
-            <ComputerServiceDetails controlPlane={controlPlane} health={controlPlaneHealth} />
+            <ComputerServiceDetails connectionsHub={connectionsHub} health={connectionsHubHealth} />
           )}
         </aside>
       </div>

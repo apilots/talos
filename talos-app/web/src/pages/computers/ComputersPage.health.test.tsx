@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 import { mocks, show } from "./ComputersPage.test-support";
 import { useAppStore } from "@/shared/store/app-store";
 
-it("shows the selected Control Plane's online status and reported service details", async () => {
+it("shows Talos Connections' online status and reported service details", async () => {
   useAppStore.getState().setConnection({ controlPlaneEndpoint: "https://control.example" });
   mocks.fetch.mockResolvedValueOnce(Response.json({
     status: "healthy",
@@ -26,7 +26,7 @@ it("shows the selected Control Plane's online status and reported service detail
   expect(mocks.fetch).toHaveBeenCalledWith("https://control.example/health", expect.anything());
 });
 
-it("shows an unreachable Control Plane as offline", async () => {
+it("shows an unreachable Talos Connections hub as offline", async () => {
   await show();
   const control = screen.getByRole("button", { name: "Inspect Talos Connections" });
   fireEvent.click(control);
@@ -35,7 +35,7 @@ it("shows an unreachable Control Plane as offline", async () => {
   expect(within(control).getByText("Offline")).toBeVisible();
 });
 
-it("shows an unconfigured Desktop Control Plane without sending a probe", async () => {
+it("shows an unconfigured Desktop Talos Connections hub without sending a probe", async () => {
   mocks.desktop.mockReturnValue({});
   await show();
   fireEvent.click(screen.getByRole("button", { name: "Inspect Talos Connections" }));
@@ -44,7 +44,7 @@ it("shows an unconfigured Desktop Control Plane without sending a probe", async 
   expect(mocks.fetch).not.toHaveBeenCalled();
 });
 
-it("checks the Desktop Control Plane through its native transport", async () => {
+it("checks the Desktop Talos Connections hub through its native transport", async () => {
   mocks.desktop.mockReturnValue({});
   useAppStore.getState().setConnection({ controlPlaneEndpoint: "https://control.example" });
   mocks.fetch.mockReturnValue(new Promise(() => {}));

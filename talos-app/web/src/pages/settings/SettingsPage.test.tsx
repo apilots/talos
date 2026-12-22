@@ -115,7 +115,8 @@ describe("SettingsPage", () => {
     renderSettings("/settings");
 
     expect(screen.getByText("Profile content")).toBeTruthy();
-    expect(screen.getByText("Models")).toBeTruthy();
+    expect(screen.getByText("Model Provider")).toBeTruthy();
+    expect(screen.getByText("Agent Provider")).toBeTruthy();
     expect(screen.queryByText("Private")).toBeNull();
   });
 
@@ -150,7 +151,7 @@ describe("SettingsPage", () => {
     renderSettings("/settings/models", "open", "user");
 
     expect(screen.getByText("Models content")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Models" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("link", { name: "Model Provider" }).getAttribute("aria-current")).toBe("page");
   });
 
   it("redirects users who do not own the selected Computer away from config management sections", () => {
@@ -169,7 +170,8 @@ describe("SettingsPage", () => {
   it("renders the general settings section", () => {
     renderSettings("/settings/general", "authenticated", "user");
 
-    expect(screen.getByRole("link", { name: "Models" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Model Provider" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Agent Provider" })).toBeTruthy();
     expect(screen.getByText("General content")).toBeTruthy();
   });
 

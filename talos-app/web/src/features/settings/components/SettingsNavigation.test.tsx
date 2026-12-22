@@ -101,7 +101,8 @@ describe("SettingsNavigation", () => {
       </MemoryRouter>,
     );
 
-    expect(screen.queryByRole("link", { name: "Models" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Model Provider" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Agent Provider" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Web Search" })).toBeNull();
   });
 });

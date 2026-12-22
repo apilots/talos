@@ -4,7 +4,7 @@ import { expect, it, vi } from "vitest";
 import { createBrowserTalosClient, type FileUploadProgress } from "@talos/sdk-browser";
 import { DESKTOP_CLOUD_ORIGIN } from "@talos/sdk-app-server/desktop";
 import type { DesktopAppServerController } from "./app-server-controller";
-import { controlPlaneFetch } from "./control-plane";
+import { serverFetch } from "./server-fetch";
 
 it("reads public health through the configured Desktop Server transport", async () => {
   const server = createServer((request, response) => {
@@ -17,12 +17,12 @@ it("reads public health through the configured Desktop Server transport", async 
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("The local Server did not bind a TCP port.");
     const invoke = vi.fn().mockResolvedValue({ controlPlaneEndpoint: `http://127.0.0.1:${address.port}` });
-    const transport = controlPlaneFetch({ invoke } as unknown as DesktopAppServerController);
+    const transport = serverFetch({ invoke } as unknown as DesktopAppServerController);
     const endpoint = `${DESKTOP_CLOUD_ORIGIN}/health`;
     const response = await transport(endpoint, { headers: { Authorization: "Bearer fixture" } });
     expect(await response.json()).toEqual({ method: "GET", path: "/health", authorization: null });
-    await expect(transport(endpoint, { method: "POST" })).rejects.toThrow("Invalid Desktop control-plane resource.");
-    await expect(transport(`${endpoint}/extra`)).rejects.toThrow("Invalid Desktop control-plane resource.");
+    await expect(transport(endpoint, { method: "POST" })).rejects.toThrow("Invalid Desktop Server resource.");
+    await expect(transport(`${endpoint}/extra`)).rejects.toThrow("Invalid Desktop Server resource.");
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
@@ -31,7 +31,7 @@ it("reads public health through the configured Desktop Server transport", async 
 
 it("rejects retired routing before a file operation can reach the default Computer", async () => {
   const invoke = vi.fn();
-  const transport = controlPlaneFetch({ invoke } as unknown as DesktopAppServerController);
+  const transport = serverFetch({ invoke } as unknown as DesktopAppServerController);
   await expect(transport(`${DESKTOP_CLOUD_ORIGIN}/v1/files/file-a`, {
     method: "DELETE", headers: { "x-talos-source-peer": "old-host" },
   })).rejects.toThrow("Unsupported Desktop routing header.");
@@ -69,7 +69,7 @@ it("reports the encoded bytes delivered through the fixed Desktop Server transpo
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("The local Server did not bind a TCP port.");
     const invoke = vi.fn().mockResolvedValue({ controlPlaneEndpoint: `http://127.0.0.1:${address.port}`, controlPlaneTrustedCaPem: null });
-    const transport = controlPlaneFetch({ invoke } as unknown as DesktopAppServerController);
+    const transport = serverFetch({ invoke } as unknown as DesktopAppServerController);
     const client = createBrowserTalosClient({ baseUrl: DESKTOP_CLOUD_ORIGIN,
       fetch: (input, init) => {
         const headers = new Headers(init?.headers);

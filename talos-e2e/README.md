@@ -216,7 +216,7 @@ the existing client to exercise model listing, Session creation, configuration,
 Workspace/Memory API reads, and Personal Agent management without executing a
 model. The Agent scenario checks that create and update return the complete
 Agent in JSON-RPC `result.data` and that reads preserve the saved data. Scenarios `11_auth`,
-`17_multi_node`, and `18_computer_workspace` still
+`17_multi_computer`, and `18_computer_workspace` still
 use the configured Cloud fixture executable for isolated account setup.
 `11_auth/cloud_gateway` uses real device approval and personal Computer registration
 before restoring App-server/CLI sessions. It checks that terminal execution
@@ -353,7 +353,7 @@ maintainer-owned; it does not run automatically for each outside contribution.
 Each scenario owns its preflight and reports missing variables or tools. Read
 the selected script before running a credentialed or external-service group.
 
-`just e2e-group 17_multi_node` starts a real Cloud Auth fixture, one Talos Server,
+`just e2e-group 17_multi_computer` starts a real Cloud Auth fixture, one Talos Server,
 and three Talos Workers in isolated homes. Set `TALOS_CLOUD_SERVER_BIN` to the
 fixture executable or make `cloud-server` available on `PATH`; no Cloud source
 checkout is required. It also needs `protoc`, Python `grpcio`, `protobuf` and
@@ -362,7 +362,7 @@ scenario uses `deepseek-flash` by default; `TALOS_E2E_IMAGE_MODEL`
 can select another configured, accessible vision model.
 Management uses the existing protobuf descriptors and public RPCs; SQLite is
 opened read-only for persistence assertions. No fake Provider or direct database
-registration is used. Set `TALOS_MULTI_NODE_KEEP_TMP=1` to retain fixture data
+registration is used. Set `TALOS_MULTI_COMPUTER_KEEP_TMP=1` to retain fixture data
 for diagnosis; retained homes contain test credentials. A failed acceptance
 scenario is reported as FAIL even when it exposes a known implementation bug.
 

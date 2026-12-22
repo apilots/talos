@@ -42,7 +42,7 @@ async function show(locale = "en", props: Partial<ComponentProps<typeof Computer
   });
   const onOpen = vi.fn();
   const result = render(<QueryClientProvider client={queries}><I18nextProvider i18n={i18n}>
-    <ComputerInspector nodeId={node.nodeId} localId="manager-a" controlPlane="https://server.example" onOpen={onOpen} onDeleted={vi.fn()} {...props} />
+    <ComputerInspector nodeId={node.nodeId} localId="manager-a" connectionsHub="https://server.example" onOpen={onOpen} onDeleted={vi.fn()} {...props} />
   </I18nextProvider></QueryClientProvider>);
   return { ...result, onOpen };
 }

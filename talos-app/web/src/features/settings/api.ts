@@ -43,14 +43,12 @@ export async function updateAgentProviderDefaults(
   );
 }
 
-export async function getLlmConfig(nodeId?: string): Promise<LlmConfigResponse> {
-  const client = await resolveClient(nodeId);
-  return expectConfigResponse(await client.llm.get(), "llm", "llm");
+export async function getLlmConfig(): Promise<LlmConfigResponse> {
+  return expectConfigResponse(await getTalosClient().llm.get(), "llm", "llm");
 }
 
-export async function updateLlmConfig(config: LlmConfig, nodeId?: string): Promise<LlmConfigResponse> {
-  const client = await resolveClient(nodeId);
-  return expectConfigResponse(await client.llm.update(config), "llm", "llm");
+export async function updateLlmConfig(config: LlmConfig): Promise<LlmConfigResponse> {
+  return expectConfigResponse(await getTalosClient().llm.update(config), "llm", "llm");
 }
 
 export async function getWebSearchConfig(): Promise<WebSearchConfigResponse> {

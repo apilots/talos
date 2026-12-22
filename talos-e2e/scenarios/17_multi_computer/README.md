@@ -1,6 +1,6 @@
 # 多节点注册与跨节点协同验收
 
-运行：`just e2e-group 17_multi_node`。
+运行：`just e2e-group 17_multi_computer`。
 
 每个场景启动真实 Cloud Auth、一个独立 `talos-connections`（中继与节点注册平面），以及两个完整 `talos-server` 实例（`talos-a` 与 `talos-b`），分别使用隔离的 HOME、Workspace、端口、`data/talos.db` 和日志。两个 `talos-server` 实例均通过出站 WSS Relay（`/talos/product/connect`）注册到 `talos-connections`。首个 Cloud 管理员账号仅用于完成新实例引导，业务节点与孤立校验均基于普通账号 `alice` 与 `bob`。
 
@@ -15,4 +15,4 @@
 | `07_lease_expiry` | 短凭证租约到期后节点自动转为不可用且路由拒绝；轮换 `/v1/computers/:id/credential` 并重启节点后恢复 WSS 中继可用性 |
 | `08_rpc_boundaries` | 未鉴权 401、缺少 `x-talos-computer` 400、跨用户 `bob` 访问 `alice` 电脑 403/404、未知 UUID 404、非法请求载荷返回规范 JSON 错误信封而非 500 |
 
-前置条件见 [E2E README](../../README.md)。设置 `TALOS_MULTI_NODE_KEEP_TMP=1` 可保留临时环境用于诊断；其中包含测试凭证。日志、带接收时间的 SSE 和结果保存在 `talos-e2e/reports/17_multi_node/`。
+前置条件见 [E2E README](../../README.md)。设置 `TALOS_MULTI_COMPUTER_KEEP_TMP=1` 可保留临时环境用于诊断；其中包含测试凭证。日志、带接收时间的 SSE 和结果保存在 `talos-e2e/reports/17_multi_computer/`。

@@ -4,16 +4,16 @@ import { getDesktopBridge } from "@/shared/api/desktop-client";
 import { resolveServerBaseUrl } from "@/shared/api/server-base-url";
 import { useComputerList, useComputers } from "../hooks";
 import { mergeLocalComputer } from "../computer-model";
-import { useControlPlaneHealth } from "./control-plane-health";
+import { useConnectionsHubHealth } from "./connections-hub-health";
 
 export function useComputerTopology(search: string) {
   const computers = useComputers();
   const query = search.trim();
   const list = useComputerList(query);
   const connection = useAppStore((state) => state.connection);
-  const controlPlane = connection.controlPlaneEndpoint?.trim()
+  const connectionsHub = connection.controlPlaneEndpoint?.trim()
     || (getDesktopBridge() ? undefined : resolveServerBaseUrl());
-  const controlPlaneHealth = useControlPlaneHealth(controlPlane);
+  const connectionsHubHealth = useConnectionsHubHealth(connectionsHub);
   const directoryNodes = list.data?.pages.flatMap((page) => page.data) ?? [];
   const localObservation = computers.localNode;
   const directoryLocal = directoryNodes.find((node) => node.nodeId === localObservation?.nodeId);
@@ -26,18 +26,17 @@ export function useComputerTopology(search: string) {
   const accountTotal = computers.list.data && !computers.list.error
     ? computers.total
     : undefined;
-  const directoryTotal = list.data && !list.error ? list.data.pages[0]?.total : undefined;
-  const matchedTotal = directoryTotal === undefined ? undefined : directoryTotal;
+  const matchedTotal = list.data && !list.error ? list.data.pages[0]?.total : undefined;
   return {
     computers, query, list,
-    controlPlane, controlPlaneHealth, localNode, directoryNodes, nodes, accountTotal, matchedTotal,
+    connectionsHub, connectionsHubHealth, localNode, directoryNodes, nodes, accountTotal, matchedTotal,
     personal: nodes,
   };
 }
 
 export interface ComputerInspection {
   scope: string;
-  target: { kind: "controlPlane" } | { kind: "computer"; nodeId: string };
+  target: { kind: "connectionsHub" } | { kind: "computer"; nodeId: string };
 }
 
 export function inspectedComputerId(
@@ -48,7 +47,7 @@ export function inspectedComputerId(
   directoryFailed: boolean,
 ) {
   const target = inspection?.scope === scope ? inspection.target : undefined;
-  if (target?.kind === "controlPlane") return undefined;
+  if (target?.kind === "connectionsHub") return undefined;
   if (target?.kind === "computer" && (!directoryFailed || nodes.some((node) => node.nodeId === target.nodeId))) {
     return target.nodeId;
   }

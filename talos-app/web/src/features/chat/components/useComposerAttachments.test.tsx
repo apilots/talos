@@ -78,7 +78,7 @@ describe("useComposerAttachments", () => {
           scope: { type: "project", projectId: "project-1" },
           supportedKinds: ["image", "file"],
         }),
-      { wrapper: createWrapper("talo-chat") },
+      { wrapper: createWrapper("chat-1") },
     );
     act(() => result.current.select(PROJECT_FILE));
     const image = new File(["png"], "pasted.png", { type: "image/png" });
@@ -98,7 +98,7 @@ describe("useComposerAttachments", () => {
         onProgress: expect.any(Function) as unknown,
       },
     );
-    expect(fileApi.selectClient).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "talo-chat" }));
+    expect(fileApi.selectClient).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "chat-1" }));
     expect(result.current.fileIds).toEqual(["project-file", "personal-image"]);
   });
 
@@ -267,7 +267,7 @@ describe("useComposerAttachments", () => {
           scope: { type: "project", projectId: "project-1" },
           supportedKinds: ["image", "file"],
         }),
-      { wrapper: createWrapper("talo-chat") },
+      { wrapper: createWrapper("chat-1") },
     );
 
     await act(async () => result.current.loadAvailable());

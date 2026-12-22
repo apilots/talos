@@ -22,12 +22,12 @@ export function AppProviders() {
   useAppIconEffects();
   useEffect(() => {
     let restartingScope: string | undefined;
-    return getDesktopBridge()?.onRuntimeState?.((workerRuntimeState) => {
+    return getDesktopBridge()?.onRuntimeState?.((desktopRuntimeState) => {
       const { connection, setConnection } = useAppStore.getState();
       const scope = connectionScope(connection);
-      setConnection({ workerRuntimeState });
-      if (workerRuntimeState.kind === "restarting") restartingScope = scope;
-      if (workerRuntimeState.kind !== "ready" || restartingScope === undefined) return;
+      setConnection({ desktopRuntimeState });
+      if (desktopRuntimeState.kind === "restarting") restartingScope = scope;
+      if (desktopRuntimeState.kind !== "ready" || restartingScope === undefined) return;
       const sameAccount = restartingScope === scope;
       restartingScope = undefined;
       if (!sameAccount) return;

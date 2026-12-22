@@ -110,3 +110,258 @@ async fn history_reads_session_input_provenance_from_the_worker() {
     assert_eq!(turn.identity, sent.turn);
     assert_eq!(turn.session_inputs.unwrap()[0].message_id, sent.message_id);
 }
+
+#[tokio::test]
+async fn send_session_message_succeeds_for_personal_agent_scoped_workspace_and_preserves_auth() {
+    use talos_router::Router;
+    use talos_store::node::NodeStore;
+    use talos_types::{
+        AgentAvatar, AgentAvatarColor, AgentAvatarShape, AgentCreateRequest, AgentProviderKind,
+        AgentRef, NodeStatus, NodeType,
+    };
+
+    let home = tempfile::tempdir().unwrap();
+    let mut config = configured_test_config()
+        .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().to_owned()));
+    config.apply_derived_paths();
+    config.llm.anthropic.api_key = None;
+    crate::runtime::test_support::configure_model(&mut config);
+    std::fs::create_dir_all(config.source_path().parent().unwrap()).unwrap();
+    let mut value = serde_json::to_value(&config).unwrap();
+    value["logging"].as_object_mut().unwrap().remove("file");
+    value["storage"]
+        .as_object_mut()
+        .unwrap()
+        .remove("connection_string");
+    std::fs::write(config.source_path(), serde_json::to_vec(&value).unwrap()).unwrap();
+
+    let worker = crate::runtime::ExecutionRuntime::build(
+        config.clone(),
+        crate::runtime::SessionResources {
+            attachment_reader: Arc::new(crate::runtime::host::tests::UnusedFiles),
+            tool_image_store: Arc::new(crate::runtime::host::tests::UnusedFiles),
+            session_owner: None,
+        },
+    )
+    .await
+    .unwrap();
+    worker.use_local_resources(|session| {
+        Box::pin(async move {
+            Ok(crate::runtime::SessionResources {
+                attachment_reader: Arc::new(crate::runtime::host::tests::UnusedFiles),
+                tool_image_store: Arc::new(crate::runtime::host::tests::UnusedFiles),
+                session_owner: Some(session.workspace.user_id),
+            })
+        })
+    });
+    let host = worker
+        .start(talos_error::SessionOwnerKind::Server)
+        .await
+        .unwrap();
+
+    let storage = Arc::new(
+        SqliteStorage::new_with_max_connections(":memory:", 1)
+            .await
+            .unwrap(),
+    );
+    run_test_migrations(storage.pool()).await;
+    let session_store = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
+    let node_store = Arc::new(talos_store::node::SqliteNodeStore::new(&storage));
+    node_store
+        .upsert_embedded(NodeStatus::Enabled, 1)
+        .await
+        .unwrap();
+    let project_store = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
+    let event_service = Arc::new(TimelineEventService::new(session_store.clone()));
+    let router = Arc::new(talos_router::RouterImpl::new());
+    router
+        .add_binding(talos_router::Binding {
+            id: "default_binding".into(),
+            agent_id: "default".into(),
+            rule: talos_router::MatchRule::Default,
+            priority: 1,
+        })
+        .await
+        .unwrap();
+    let coordinator = Arc::new(crate::coordinator::Coordinator::new(
+        router,
+        session_store.clone(),
+        node_store.clone(),
+    ));
+    let coordinator_id = uuid::Uuid::new_v4().to_string();
+    let harness_factory: crate::coordinator::HarnessFactory = Arc::new({
+        let worker = worker.clone();
+        let host = host.clone();
+        let coordinator_id = coordinator_id.clone();
+        move |agent_id| worker.local_harness(&host, agent_id, &coordinator_id)
+    });
+    coordinator
+        .register_worker(
+            "embedded".into(),
+            harness_factory,
+            worker.local_environment(&host).unwrap(),
+            worker.deployments(),
+        )
+        .await
+        .unwrap();
+
+    let auth = Arc::new(TestAuthService);
+    let auth_service: Arc<dyn AuthService> = auth.clone();
+    let user_service: Arc<dyn UserService> = auth;
+    let service = TalosService::new(
+        coordinator.clone(),
+        crate::NodeAccess::local(node_store, Default::default()),
+        session_store,
+        project_store,
+        event_service,
+        config.clone(),
+        auth_service,
+        user_service,
+    )
+    .with_node_type(NodeType::Managed)
+    .with_agent_management(Arc::new(talos_store::agent::SqliteAgentStore::new(storage)));
+
+    let alice = Actor::regular("alice").with_access_token("alice");
+    let bob = Actor::regular("bob").with_access_token("bob");
+    let agent_id = "personal-helper";
+    let created = service
+        .create_agent(
+            &alice,
+            AgentCreateRequest {
+                agent_ref: AgentRef {
+                    node_id: "embedded".into(),
+                    agent_id: agent_id.into(),
+                },
+                name: "Personal Helper".into(),
+                enabled: true,
+                description: "Personal agent".into(),
+                provider_kind: AgentProviderKind::Kernel,
+                avatar: AgentAvatar::Preset {
+                    shape: AgentAvatarShape::Orbit,
+                    color: AgentAvatarColor::Blue,
+                },
+                model_selection: None,
+            },
+        )
+        .await
+        .unwrap();
+    let session_id = created.definition.conversation_session_id.unwrap();
+
+    let mut initial = start_turn_request(&session_id, "hello personal agent");
+    initial.agent_id = Some(agent_id.into());
+    initial.node_id = Some("embedded".into());
+    service
+        .start_turn(&alice, request_source(), initial, None)
+        .await
+        .unwrap();
+
+    let expected_workspace = config
+        .resolve_scoped_agent_workspace(
+            config.default_workspace_id(),
+            &alice.user_id,
+            agent_id,
+            talos_config::AgentWorkspaceScope::Agent,
+        )
+        .unwrap();
+    let saved_scope = worker
+        .execution_store()
+        .session_scope(&session_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved_scope.workspace, expected_workspace);
+
+    let sent = service
+        .send_session_message(
+            &alice,
+            SessionSendRequest {
+                client_request_id: "personal-send-1".into(),
+                session_id: session_id.clone(),
+                input: SessionSendInput::Text {
+                    text: "follow up".into(),
+                },
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(sent.turn.session_id, session_id);
+
+    let foreign = service
+        .send_session_message(
+            &bob,
+            SessionSendRequest {
+                client_request_id: "foreign-send".into(),
+                session_id: session_id.clone(),
+                input: SessionSendInput::Text {
+                    text: "unauthorized".into(),
+                },
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(foreign.is_code(ErrorCode::ResourceNotFound), "{foreign}");
+
+    let harness = worker
+        .local_harness(&host, agent_id, &coordinator_id)
+        .unwrap();
+    for (owner, workspace_id, workspace_user_id, expected) in [
+        (
+            "bob",
+            config.default_workspace_id(),
+            "alice",
+            ErrorCode::PermissionDenied,
+        ),
+        ("alice", "other-workspace", "alice", ErrorCode::Conflict),
+        (
+            "alice",
+            config.default_workspace_id(),
+            "bob",
+            ErrorCode::Conflict,
+        ),
+    ] {
+        let mut wrong_context = AgentContext {
+            tree_identity: talos_types::SessionTreeIdentity::Primary,
+            history_cursor: None,
+            session: AgentSessionContext::from_saved_ids(
+                agent_id.into(),
+                session_id.clone(),
+                workspace_id.into(),
+                workspace_user_id.into(),
+            ),
+            turn_id: String::new(),
+            project_id: None,
+            working_directory: None,
+            environment: None,
+            model: None,
+            model_selection: talos_types::ModelSelection::without_reasoning(
+                talos_types::ModelRef {
+                    provider: config.llm.provider.clone(),
+                    id: "test-model".into(),
+                },
+            ),
+            permission_mode: None,
+        };
+        wrong_context.session.workspace.root = expected_workspace.root.clone();
+        let error = harness
+            .session_send(
+                wrong_context,
+                owner.into(),
+                SessionSendRequest {
+                    client_request_id: format!("bad-{owner}-{workspace_id}-{workspace_user_id}"),
+                    session_id: session_id.clone(),
+                    input: SessionSendInput::Text {
+                        text: "unauthorized".into(),
+                    },
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            error.is_code(expected),
+            "{owner}/{workspace_id}/{workspace_user_id}: {error}"
+        );
+    }
+
+    host.shutdown().await.unwrap();
+    worker.shutdown().await.unwrap();
+}

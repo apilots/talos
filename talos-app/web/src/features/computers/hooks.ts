@@ -124,7 +124,7 @@ export function useComputer(nodeId: string | undefined, listedNode?: AppProtocol
 export function useLocalComputer() {
   const scope = useProductScope();
   const bridge = getDesktopBridge();
-  const runtime = useAppStore((state) => state.connection.workerRuntimeState);
+  const runtime = useAppStore((state) => state.connection.desktopRuntimeState);
   const identity = useQuery({ queryKey: ["talos", scope, "local-computer"], enabled: Boolean(bridge),
     queryFn: () => createElectronAppServerClient(getDesktopBridge()!).desktop.workerIdentity(), refetchInterval: 5_000, retry: false });
   return { nodeId: bridge && identity.data ? identity.data.nodeId ?? "embedded" : undefined, runtime, identity };
@@ -183,7 +183,7 @@ export function useComputers() {
     .filter((node): node is AppProtocol.NodeInfo => node != null)
     .map((node) => [node.nodeId, node])).values()]
     .sort((a, b) => Number(b.nodeId === localId) - Number(a.nodeId === localId)).slice(0, 3);
-  return { scope, selectedId, selected: selectedNode, localId, serverWorkerId: webHostId, localNode: local, nodes, quickNodes,
+  return { scope, selectedId, selected: selectedNode, localId, localNode: local, nodes, quickNodes,
     total: list.data?.pages[0]?.total ?? nodes.length, list, runtime, identity,
     error: list.error ?? selected.error ?? identity.error,
     select: (nodeId: string) => select(scope, nodeId),

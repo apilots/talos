@@ -61,7 +61,7 @@ export function useProjectsQuery(nodeId?: string, available?: boolean, view: "se
     queryKey: chatKeys.projects(JSON.stringify([scope, target])),
     queryFn: available !== false && target ? () => listProjects(target) : skipToken,
     select: projects => view === "sidebar" ? projects : projects.filter(project => !isProjectRemovalPending(project)),
-    // A local Worker may still be registering when its Computer first appears.
+    // A local Computer may still be registering when it first appears.
     refetchInterval: query => available && isServiceUnavailable(query.state.error) ? 5_000 : false,
   });
 }
@@ -84,7 +84,7 @@ export function useSessionQuery(sessionId: string, enabled = true, { includeAgen
   const connectionKey = useConnectionKey();
   const computerId = sessionRouteComputer(sessionId);
   const opened = useRef<string | undefined>(undefined);
-  // Only the first read of a visit and explicit retries may wake the Worker.
+  // Only the first read of a visit and explicit retries may wake the Computer.
   function readDetail() {
     const visit = JSON.stringify([connectionKey, computerId, sessionId]);
     const passive = !enabled || opened.current === visit;

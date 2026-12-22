@@ -5,7 +5,8 @@ import type { CustomProviderConfig, LlmConfig, ProviderConfig } from "@talos/sdk
 import { useTranslation } from "react-i18next";
 
 import { updateLlmConfig, type LlmConfigResponse } from "@/features/settings/api";
-import { llmConfigKey, useLlmConfigQuery, useLlmEnvironmentKey } from "@/features/settings/hooks/useLlmConfigQuery";
+import { llmConfigKey, useLlmConfigQuery } from "@/features/settings/hooks/useLlmConfigQuery";
+import { useEnvironmentKey } from "@/features/computers";
 import { chatKeys } from "@/features/chat";
 import { Panel } from "@/shared/ui/Panel";
 import { createUuid } from "@/shared/lib/uuid";
@@ -50,21 +51,21 @@ const PROVIDERS = Object.entries(PROVIDER_LABELS).map(([key, label]) => ({
 
 // ─── Main section ─────────────────────────────────────────────────────────────
 
-export function SettingsLlmConfigEditor({ nodeId }: { nodeId?: string } = {}) {
+export function SettingsLlmConfigEditor() {
   const { t } = useTranslation("settings");
-  const connectionKey = useLlmEnvironmentKey(nodeId);
+  const connectionKey = useEnvironmentKey();
   const queryClient = useQueryClient();
   const [activeProvider, setActiveProvider] = useState<string>("anthropic");
   const [providerModal, setProviderModal] = useState<"add" | "edit" | null>(null);
   const [providerToDelete, setProviderToDelete] = useState<{ id: string; name: string } | null>(null);
   const customTriggerRef = useRef<HTMLButtonElement>(null);
 
-  const { data: serverRead, isLoading, error } = useLlmConfigQuery(nodeId);
+  const { data: serverRead, isLoading, error } = useLlmConfigQuery();
   const serverConfig = serverRead?.config;
   const { draft, setDraft, mutation, isDirty } = useServerConfigEditor<LlmConfig, LlmConfigResponse>({
     serverConfig,
     queryKey: llmConfigKey(connectionKey),
-    mutationFn: (config) => (nodeId ? updateLlmConfig(config, nodeId) : updateLlmConfig(config)),
+    mutationFn: (config) => updateLlmConfig(config),
     onAfterSave: () => {
       void queryClient.invalidateQueries({ queryKey: chatKeys.models(connectionKey) });
     },

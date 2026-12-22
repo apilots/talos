@@ -8,7 +8,7 @@ import { Laptop, Layers } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { computerPlatform, computerStatus } from "../computer-model";
-import type { ControlPlaneHealth } from "./control-plane-health";
+import type { ConnectionsHubHealth } from "./connections-hub-health";
 import "@xyflow/react/dist/style.css";
 
 interface ComputerGraphProps {
@@ -16,12 +16,12 @@ interface ComputerGraphProps {
   localId?: string;
   localRuntime?: TalosRuntimeState;
   selectedId?: string;
-  controlPlaneSelected: boolean;
-  controlPlane?: string;
-  controlPlaneStatus: ControlPlaneHealth["status"];
+  connectionsHubSelected: boolean;
+  connectionsHub?: string;
+  connectionsHubStatus: ConnectionsHubHealth["status"];
   directoryAvailable: boolean;
   onInspect: (id: string) => void;
-  onInspectControlPlane: () => void;
+  onInspectConnectionsHub: () => void;
 }
 
 type CardData = {
@@ -79,12 +79,12 @@ function topologyLayout(narrow: boolean) {
 }
 
 const nodeTypes = { card: TopologyCard, heading: TopologyGroup };
-const controlId = "control-plane";
+const hubId = "connections-hub";
 const fitOptions = { padding: "20px", maxZoom: 1 } as const;
 
 export function ComputerGraph({
-  personal, localId, localRuntime, selectedId, controlPlaneSelected,
-  controlPlane, controlPlaneStatus, directoryAvailable, onInspect, onInspectControlPlane,
+  personal, localId, localRuntime, selectedId, connectionsHubSelected,
+  connectionsHub, connectionsHubStatus, directoryAvailable, onInspect, onInspectConnectionsHub,
 }: ComputerGraphProps) {
   const { t } = useTranslation("computers");
   const root = useRef<HTMLDivElement>(null);
@@ -100,15 +100,15 @@ export function ComputerGraph({
   return <div className="cmp-topology" ref={root} role="region" aria-label={t("topologyTitle")}
     style={{ height: Math.min(560, 320 + Math.max(0, personal.length - 1) * 68 + (narrow ? 60 : 0)) }}>
     <TopologyCanvas key={narrow ? "narrow" : "wide"} {...{
-      personal, localId, localRuntime, selectedId, controlPlaneSelected,
-      controlPlane, controlPlaneStatus, directoryAvailable, onInspect, onInspectControlPlane, narrow,
+      personal, localId, localRuntime, selectedId, connectionsHubSelected,
+      connectionsHub, connectionsHubStatus, directoryAvailable, onInspect, onInspectConnectionsHub, narrow,
     }} />
   </div>;
 }
 
 function TopologyCanvas({
-  personal, localId, localRuntime, selectedId, controlPlaneSelected,
-  controlPlane, controlPlaneStatus, directoryAvailable, onInspect, onInspectControlPlane, narrow,
+  personal, localId, localRuntime, selectedId, connectionsHubSelected,
+  connectionsHub, connectionsHubStatus, directoryAvailable, onInspect, onInspectConnectionsHub, narrow,
 }: ComputerGraphProps & { narrow: boolean }) {
   const { t } = useTranslation("computers");
   const [nodes, setNodes, onNodesChange] = useNodesState<TopologyNode>([]);
@@ -119,16 +119,16 @@ function TopologyCanvas({
     const rowCount = personal.length;
     const hubName = t("connectionsHub");
     const nodes: TopologyNode[] = [{
-      id: controlId,
+      id: hubId,
       type: "card",
       width,
       height,
       position: layout.control,
       data: {
-        kind: "control", narrow, name: hubName, subtitle: controlPlane ?? "—",
+        kind: "control", narrow, name: hubName, subtitle: connectionsHub ?? "—",
         label: t("inspectService", { name: hubName }),
-        selected: controlPlaneSelected, inspect: onInspectControlPlane,
-        status: t(controlPlaneStatus), ready: controlPlaneStatus === "online", offline: controlPlaneStatus === "offline",
+        selected: connectionsHubSelected, inspect: onInspectConnectionsHub,
+        status: t(connectionsHubStatus), ready: connectionsHubStatus === "online", offline: connectionsHubStatus === "offline",
       },
     }];
     const edges: Edge[] = [];
@@ -155,14 +155,14 @@ function TopologyCanvas({
       const linked = directoryAvailable && status.ready;
       const marker = { type: MarkerType.ArrowClosed, color: linked ? "var(--cmp-edge)" : "var(--cmp-edge-muted)" };
       edges.push({
-        id, source: controlId, sourceHandle: "personal", target: id, type: "default",
+        id, source: hubId, sourceHandle: "personal", target: id, type: "default",
         className: linked ? "cmp-execution-edge" : "cmp-execution-edge is-offline",
         markerStart: marker, markerEnd: marker,
       });
     });
     return { nodes, edges, rowCount };
-  }, [personal, localId, localRuntime, selectedId, controlPlaneSelected,
-    controlPlane, controlPlaneStatus, directoryAvailable, onInspect, onInspectControlPlane, narrow, t]);
+  }, [personal, localId, localRuntime, selectedId, connectionsHubSelected,
+    connectionsHub, connectionsHubStatus, directoryAvailable, onInspect, onInspectConnectionsHub, narrow, t]);
   useEffect(() => {
     setNodes((previous) => {
       const byId = new Map(previous.map((node) => [node.id, node]));

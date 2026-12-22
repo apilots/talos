@@ -1,7 +1,7 @@
 import { getTalosClient } from "./client";
 import { sessionCheckoutKey } from "./product-queries";
 
-/** The session workspace reads the owning Worker's checkout. */
+/** The session workspace reads the owning Computer's checkout. */
 export function sessionCheckoutQuery(scope: string, sessionId: string) {
   return {
     queryKey: sessionCheckoutKey(scope, sessionId),

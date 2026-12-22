@@ -83,7 +83,7 @@ async function command(request) {
       await cdp.call("Page.bringToFront");
       // AuthPage must poll and save identity itself; do not inject a token or reload around it.
       await waitForExpression(cdp, 'Boolean(document.querySelector("[data-computer-id]"))', 60_000);
-      return web ? true : evaluate(cdp, 'window.talos.workerIdentity().then(r=>r.data)');
+      return web ? true : evaluate(cdp, 'window.talos.invoke("desktop/workerIdentity", null).then(r=>r.data)');
     }
     case "draft": {
       await waitForExpression(cdp, 'Boolean(document.querySelector("textarea:not(:disabled)"))', 30_000);

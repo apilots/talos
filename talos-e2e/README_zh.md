@@ -110,13 +110,13 @@ TALO_TEST_WORKER_IMAGE=talos-worker-fixture:local \
 | `18` | Computer workspace：真实 Desktop 登录、持久 UUID、出站注册续租及产品 UI |
 | `20` | Browser MCP 与资源工作区：Web/Desktop Tabs、Markdown、原生浏览器与 Docker 桌面/媒体 |
 
-运行 `just e2e-group 17_multi_node` 会启动 Cloud Auth fixture、一个 Server 和三个 Worker，
+运行 `just e2e-group 17_multi_computer` 会启动 Cloud Auth fixture、一个 Server 和三个 Worker，
 使用独立 HOME 和端口。通过 `TALOS_CLOUD_SERVER_BIN` 指定 fixture 可执行文件，或将
 `cloud-server` 放入 `PATH`；不需要 Cloud 源码仓库。还需要 `protoc`、Python `grpcio` /
 `protobuf` / `PyYAML`；执行场景还需要 `.env` 中的真实模型密钥。
 附件场景默认使用 `deepseek-flash`，可用 `TALOS_E2E_IMAGE_MODEL` 指定已配置、可访问的视觉模型。
 节点创建和状态修改走公开 RPC，数据库仅用于只读验收。具体场景见
-[多节点验收说明](scenarios/17_multi_node/README.md)。已知缺陷也必须报告 FAIL，不能跳过。
+[多节点验收说明](scenarios/17_multi_computer/README.md)。已知缺陷也必须报告 FAIL，不能跳过。
 
 当前 case 清单以 `scenarios/` 为事实来源。
 当前 Group `04` 和 `10` 未分配；应以场景目录为准，不要假设 Group 编号连续。前端单元测试由前端质量工作流负责，
@@ -157,7 +157,7 @@ Session 中执行 On→Off 的实际 Bash 工具闭环；Chat 额外覆盖四种
 凭据的完整 `09_app_server` 执行、MCP、Memory和Skills场景。公开app-server smoke
 复用原客户端，实际验证模型列表、Session 创建、配置、Workspace/Memory API 读取
 和个人 Agent 管理，且无需执行模型。Agent 场景验证创建和更新在 JSON-RPC 的
-`result.data` 中返回完整 Agent，以及读取能返回已保存的数据。`11_auth`、`17_multi_node` 和 `18_computer_workspace` 使用配置好的 Cloud fixture
+`result.data` 中返回完整 Agent，以及读取能返回已保存的数据。`11_auth`、`17_multi_computer` 和 `18_computer_workspace` 使用配置好的 Cloud fixture
 可执行文件启动本地隔离服务。上述排除项
 均明确记录，不得声称已在 GitHub CI 通过。
 

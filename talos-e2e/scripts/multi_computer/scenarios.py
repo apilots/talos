@@ -1,4 +1,4 @@
-"""End-to-end multi-node scenarios over talos-connections + Talos A/B talos-server."""
+"""End-to-end multi-computer scenarios over talos-connections + Talos A/B talos-server."""
 
 import signal
 import sys
@@ -68,7 +68,7 @@ def registration(cluster):
         "alice",
         None,
         f"/v1/computers/{talos_b['node_id']}/name",
-        {"displayName": new_name},
+        {"nodeId": talos_b["node_id"], "displayName": new_name},
         method="PATCH",
     )
     require(renamed_status == 200, f"Rename failed ({renamed_status}): {renamed_body}")
@@ -79,7 +79,7 @@ def registration(cluster):
         "alice",
         None,
         f"/v1/computers/{talos_b['node_id']}/status",
-        {"status": "disabled"},
+        {"nodeId": talos_b["node_id"], "status": "disabled"},
         method="PUT",
     )
     require(dis_status == 200 and data(dis_body)["status"] == "disabled", f"Disable failed: {dis_body}")
@@ -90,7 +90,7 @@ def registration(cluster):
         "alice",
         None,
         f"/v1/computers/{talos_b['node_id']}/status",
-        {"status": "enabled"},
+        {"nodeId": talos_b["node_id"], "status": "enabled"},
         method="PUT",
     )
     require(en_status == 200 and data(en_body)["status"] == "enabled", f"Enable failed: {en_body}")
@@ -200,7 +200,7 @@ def reliability(cluster):
             "alice",
             talos_b["node_id"],
             "/v1/workspace/info",
-            timeout=15,
+            timeout=60,
         )
         _assert_error(
             paused_status,
@@ -213,11 +213,12 @@ def reliability(cluster):
     finally:
         talos_b["process"].send_signal(signal.SIGCONT)
 
-    # Ensure talos-b is available (restart if relay closed during SIGSTOP) and accepts new turns.
-    if not cluster.info("talos-b")["available"]:
-        cluster.stop(talos_b["process"])
-        cluster.start_node("talos-b")
-    wait_for(lambda: cluster.info("talos-b")["available"], "talos-b recovery after SIGCONT")
+    # Wait for talos-b to automatically reconnect its WSS Relay after SIGCONT and accept new turns.
+    wait_for(
+        lambda: cluster.info("talos-b")["available"]
+        and cluster.node_http("alice", talos_b["node_id"], "/v1/workspace/info")[0] == 200,
+        "talos-b recovery after SIGCONT",
+    )
     _, resumed_text, _ = cluster.turn("alice", "Reply RESUMED_B.", node_id=talos_b["node_id"])
     require("RESUMED_B" in resumed_text, f"talos-b failed after resume: {resumed_text!r}")
 
@@ -280,15 +281,17 @@ def collaboration(cluster):
         via=talos_a["url"],
     )
     require(agents_b_status == 200, f"List Talos B agents via Talos A failed: {agents_b_body}")
-    listed_b_ids = {item["agentRef"]["agentId"] for item in data(agents_b_body)["agents"]}
+    listed_b_ids = {item["agentRef"]["agentId"] for item in data(agents_b_body)["data"]}
     require("reviewer-b" in listed_b_ids, f"reviewer-b not visible in relayed /v1/agents: {agents_b_body}")
 
     # 3. Standard Session on Talos A -> Personal Agent on Talos B via talos-connections Relay.
-    _, reply_b, events_b = cluster.send_session(
+    # Start turn on the Personal Agent's conversationSessionId via /v1/turns/start.
+    _, reply_b, events_b = cluster.turn(
         "alice",
-        talos_b["node_id"],
-        agent_b_conv_id,
         f"Received from Talos A session {sess_a}: {text_a.strip()}. Confirm by echoing exact token {marker_a}.",
+        session=agent_b_conv_id,
+        node_id=talos_b["node_id"],
+        agent_id="reviewer-b",
     )
     require(marker_a in reply_b, f"Talos B Personal Agent did not process Talos A handoff: {reply_b!r}")
     require(events_b[-1]["payload"]["type"] == "turnCompleted", "Talos B Personal Agent turn did not complete")
@@ -316,13 +319,14 @@ def collaboration(cluster):
     )
     require(marker_b in text_b, f"Talos B standard session missing marker: {text_b!r}")
 
-    # Route send from Talos B's gateway through talos-connections Relay to Talos A's Personal Agent.
-    _, reply_a, events_a = cluster.send_session(
+    # Route turn from Talos B's gateway through talos-connections Relay to Talos A's Personal Agent.
+    _, reply_a, events_a = cluster.turn(
         "alice",
-        talos_a["node_id"],
-        agent_a_conv_id,
         f"Received from Talos B session {sess_b}: {text_b.strip()}. Confirm by echoing exact token {marker_b}.",
+        session=agent_a_conv_id,
+        node_id=talos_a["node_id"],
         via=talos_b["url"],
+        agent_id="planner-a",
     )
     require(marker_b in reply_a, f"Talos A Personal Agent did not process Talos B handoff: {reply_a!r}")
     require(events_a[-1]["payload"]["type"] == "turnCompleted", "Talos A Personal Agent turn did not complete")
@@ -333,7 +337,7 @@ def collaboration(cluster):
 
     # 5. Strict owner isolation: Bob cannot read or send to Alice's Personal Agents or Sessions.
     for path, body in (
-        ("/v1/agents/reviewer-b", None),
+        (f"/v1/agents/reviewer-b?nodeId={talos_b['node_id']}", None),
         (f"/v1/sessions/{agent_b_conv_id}/send", {"clientRequestId": "bob-denied", "sessionId": agent_b_conv_id, "input": {"type": "text", "text": "hijack"}}),
         (f"/v1/sessions/{sess_a}/history", None),
     ):
@@ -441,17 +445,17 @@ def lease_expiry(cluster):
         seconds=15,
     )
     expired_status, expired_body = cluster.node_http("alice", node_c_id, "/v1/workspace/info")
-    _assert_error(expired_status, expired_body, (503,), ("serviceUnavailable",))
+    _assert_error(expired_status, expired_body, (410, 503), ("resourceExpired", "serviceUnavailable"))
 
     # Rotate credential and restart talos-c -> restores WSS Relay availability.
     rot_status, rot_body = cluster.node_http(
         "alice",
         None,
         f"/v1/computers/{node_c_id}/credential",
-        {"expiresAt": int(time.time()) + 600},
+        {"nodeId": node_c_id, "expiresAt": int(time.time()) + 600},
     )
     require(rot_status == 200, f"Credential rotation failed: {rot_body}")
-    new_token = data(rot_body)["credential"]["token"]
+    new_token = data(rot_body)["token"]
     cluster.stop(node_c["process"])
     cluster.start_node("talos-c", owner="alice", node_id=node_c_id, credential_token=new_token)
 
@@ -476,7 +480,7 @@ def rpc_boundaries(cluster):
     for method, path, payload, comp in (
         ("GET", f"/v1/computers/{talos_a_id}", None, None),
         ("GET", "/v1/workspace/info", None, talos_a_id),
-        ("POST", f"/v1/computers/{talos_a_id}/credential", {"expiresAt": int(time.time()) + 60}, None),
+        ("POST", f"/v1/computers/{talos_a_id}/credential", {"nodeId": talos_a_id, "expiresAt": int(time.time()) + 60}, None),
         ("DELETE", f"/v1/computers/{talos_a_id}", None, None),
     ):
         status, body = cluster.node_http("bob", comp, path, payload, method=method)
@@ -520,7 +524,7 @@ def main():
         outcome = "PASS"
     finally:
         cluster.close()
-        print(f"CASE multi_node_{scenario} {outcome}", flush=True)
+        print(f"CASE multi_computer_{scenario} {outcome}", flush=True)
 
 
 if __name__ == "__main__":

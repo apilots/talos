@@ -8,7 +8,7 @@ import { apiErrorMessage, userVisibleError, userVisibleErrorMessage } from "@/sh
 import { snapshotTasks, type AutomationTask } from "./model";
 import { automationRequestError } from "./automationErrors";
 
-export function useSessionAutomation(sessionId: string, enabled: boolean, managed = false) {
+export function useSessionAutomation(sessionId: string, enabled: boolean) {
   const scope = useProductScope();
   const client = useQueryClient();
   const owner = JSON.stringify([scope, sessionId]);
@@ -23,8 +23,7 @@ export function useSessionAutomation(sessionId: string, enabled: boolean, manage
   const setEditing = (task: AutomationTask | undefined) => { if (ownerRef.current === owner) saveEditing(task); };
   const query = useQuery({ queryKey: ["talos", scope, "automation", sessionId],
     queryFn: async () => (await getTalosClient({ sessionId, readOnly: true })).automation.read({ sessionId }), enabled,
-    // Managed reads can wake a sleeping Worker. Timeline notifications refresh its snapshot.
-    refetchInterval: managed ? false : 5_000, refetchOnReconnect: !managed, retry: false });
+    refetchInterval: 5_000, retry: false });
   const catalog = useQuery({ queryKey: ["talos", scope, "automation-commands", sessionId],
     queryFn: async () => (await getTalosClient({ sessionId, readOnly: true })).automation.commandCatalog({}), enabled, staleTime: Infinity });
   const refresh = async () => {

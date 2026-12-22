@@ -16,7 +16,7 @@ vi.mock("react-router-dom", () => ({ RouterProvider: () => <ActorSettings /> }))
 let client: QueryClient;
 const pending: Array<() => void> = [];
 function settingsKeys(scope: string) {
-  const environment = JSON.stringify([scope, "worker"]);
+  const environment = JSON.stringify([scope, "computer"]);
   return [llmConfigKey(environment), webSearchConfigKey(environment), profileKey(scope)];
 }
 function ActorSettings() {

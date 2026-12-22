@@ -24,7 +24,7 @@ interface Props {
   localNode?: AppProtocol.NodeInfo;
   listedNode?: AppProtocol.NodeInfo;
   localRuntime?: TalosRuntimeState;
-  controlPlane: string;
+  connectionsHub: string;
   onOpen: (id: string) => void;
   onDeleted: () => void;
 }
@@ -36,7 +36,7 @@ export function ComputerInspector({
   localNode,
   listedNode,
   localRuntime,
-  controlPlane,
+  connectionsHub,
   onOpen,
   onDeleted,
 }: Props) {
@@ -115,7 +115,7 @@ export function ComputerInspector({
         <ComputerDesktopButton nodeId={node.nodeId} online={node.available} />
       </div>
       <ComputerAgentProviders nodeId={node.nodeId} online={node.available} />
-      <ComputerDetails node={node} controlPlane={controlPlane} />
+      <ComputerDetails node={node} connectionsHub={connectionsHub} />
       {personal ? (
         <div className="mt-5 space-y-3">
           <label className="block text-xs text-muted">

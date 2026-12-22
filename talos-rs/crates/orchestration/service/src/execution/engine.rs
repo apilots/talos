@@ -178,6 +178,27 @@ impl ExecutionEngine {
         self.bind_session(context, peer)
     }
 
+    pub(crate) fn resolve_session_workspace(
+        &self,
+        session: &agent_protocol::AgentSessionContext,
+    ) -> TalosResult<talos_config::EffectiveWorkspace> {
+        let config = self.config.read().expect("Worker config lock");
+        let scope = config
+            .agent
+            .agents
+            .iter()
+            .find(|definition| definition.id.trim() == session.agent_id)
+            .map_or(talos_config::AgentWorkspaceScope::User, |definition| {
+                definition.workspace_scope
+            });
+        config.resolve_scoped_agent_workspace(
+            &session.workspace.workspace_id,
+            &session.workspace.user_id,
+            &session.agent_id,
+            scope,
+        )
+    }
+
     /// Resolve trusted Session policy even when the Session has no Turn yet.
     pub fn bind_session(
         &self,
@@ -189,11 +210,7 @@ impl ExecutionEngine {
             return Err(invalid_request());
         }
         self.check_management_agent(&context.session.agent_id)?;
-        let config = self.config.read().expect("Worker config lock");
-        context.session.workspace = config.resolve_workspace(
-            &context.session.workspace.workspace_id,
-            &context.session.workspace.user_id,
-        )?;
+        context.session.workspace = self.resolve_session_workspace(&context.session)?;
         self.bind_resolved_session(context, peer)
     }
 

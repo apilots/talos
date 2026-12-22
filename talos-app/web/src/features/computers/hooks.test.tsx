@@ -77,7 +77,7 @@ it("waits for the initial directory before reading host identity once", async ()
   expect(computers.local).not.toHaveBeenCalled();
 
   act(() => { release({ data: nodes, total: 2, nextCursor: null }); });
-  await waitFor(() => expect(result.current.serverWorkerId).toBe("server-worker"));
+  await waitFor(() => expect(result.current.localId).toBe("server-worker"));
   expect(computers.local).toHaveBeenCalledOnce();
 });
 
@@ -90,7 +90,7 @@ it("reads host identity when the loaded directory is empty", async () => {
 it("refreshes host identity on directory membership changes rather than heartbeat refreshes", async () => {
   computers.local.mockResolvedValue({ nodeId: "server-worker" });
   const { result } = show();
-  await waitFor(() => expect(result.current.serverWorkerId).toBe("server-worker"));
+  await waitFor(() => expect(result.current.localId).toBe("server-worker"));
   const identityReads = computers.local.mock.calls.length;
   await act(async () => { await result.current.list.refetch(); });
   expect(computers.local).toHaveBeenCalledTimes(identityReads);
@@ -98,7 +98,7 @@ it("refreshes host identity on directory membership changes rather than heartbea
   computers.local.mockResolvedValue({ nodeId: "new-server-worker" });
   computers.list.mockResolvedValue({ data: [...nodes, { nodeId: "new-server-worker" }], total: 3, nextCursor: null });
   await act(async () => { await result.current.list.refetch(); });
-  await waitFor(() => expect(result.current.serverWorkerId).toBe("new-server-worker"));
+  await waitFor(() => expect(result.current.localId).toBe("new-server-worker"));
 });
 
 it("does not inject a shared Server's private Worker into another account's Computer list", async () => {

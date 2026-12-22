@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "multi_node"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "multi_computer"))
 from e2e_net import JsonFixtureHandler
 from fixture import Cluster, data, http, require, wait_for
 

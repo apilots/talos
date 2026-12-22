@@ -21,7 +21,7 @@ const fileApi = vi.hoisted(() => ({
 }));
 
 vi.mock("@/shared/api/client", () => ({
-  getTalosClient: (target?: { nodeId?: string }) => ({ files: target?.nodeId === "my-talo" ? selection.cloud : fileApi }),
+  getTalosClient: (target?: { nodeId?: string }) => ({ files: target?.nodeId === "remote-computer" ? selection.cloud : fileApi }),
 }));
 
 vi.mock("@/features/computers", () => ({ useSelectedComputerId: () => selection.nodeId }));
@@ -63,14 +63,14 @@ describe("useFilesPage", () => {
     expect(fileApi.read).toHaveBeenCalledWith({ fileId: FILE.fileId });
   });
 
-  it("opens the personal Talo file library after browsing this computer's files", async () => {
-    const report = { ...FILE, fileId: "talo-report", originalFilename: "cloud-report.png" };
+  it("opens a remote Computer file library after browsing this computer's files", async () => {
+    const report = { ...FILE, fileId: "remote-report", originalFilename: "cloud-report.png" };
     selection.cloud.list.mockResolvedValue({ data: [report], nextCursor: null });
     selection.cloud.read.mockResolvedValue({ file: report });
     const { result, rerender } = renderHook(() => useFilesPage(), { wrapper: createQueryWrapper() });
     await waitFor(() => expect(result.current.items).toEqual([FILE]));
 
-    selection.nodeId = "my-talo";
+    selection.nodeId = "remote-computer";
     rerender();
     await waitFor(() => expect(result.current.items).toEqual([report]));
     act(() => result.current.selectFile(report.fileId));

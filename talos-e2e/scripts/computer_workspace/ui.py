@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 import yaml
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'multi_node'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'multi_computer'))
 from fixture import ROOT, REPORT, data, free_port, http, require, wait_for
 from environment import EnvironmentCluster
 from registration import start_ingress, public

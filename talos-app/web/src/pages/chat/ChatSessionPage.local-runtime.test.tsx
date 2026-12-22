@@ -42,7 +42,7 @@ beforeEach(() => {
       ...useAppStore.getInitialState().connection,
       authStatus: "authenticated",
       userId: "alice",
-      workerRuntimeState: { kind: "ready", message: null },
+      desktopRuntimeState: { kind: "ready", message: null },
     },
   });
 });
@@ -58,7 +58,7 @@ it.each([
   const mocks = getChatSessionPageMocks();
   mocks.session = { ...mocks.session as object, nodeId, sessionKind: "standard" };
   useAppStore.setState({ connection: {
-    ...useAppStore.getState().connection, workerRuntimeState: { kind, message: null },
+    ...useAppStore.getState().connection, desktopRuntimeState: { kind, message: null },
   } });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}>

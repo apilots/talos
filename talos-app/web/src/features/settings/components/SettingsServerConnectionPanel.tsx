@@ -36,7 +36,7 @@ export function SettingsServerConnectionPanel({
       <SectionHeader
         icon={<ServerCog size={18} />}
         subtitle={desktopRuntime
-          ? t(`settings:desktopConnection.status.${connection.workerRuntimeState?.kind ?? "unknown"}`)
+          ? t(`settings:desktopConnection.status.${connection.desktopRuntimeState?.kind ?? "unknown"}`)
           : t("settings:serverDetail")}
         title={t(desktopRuntime ? "settings:desktopConnection.title" : "settings:serverTitle")}
       />

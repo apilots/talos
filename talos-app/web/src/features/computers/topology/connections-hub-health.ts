@@ -3,15 +3,15 @@ import { DESKTOP_CLOUD_ORIGIN } from "@talos/sdk-app-server/desktop";
 import { readGatewayHealth } from "@/features/auth/api";
 import { getDesktopBridge } from "@/shared/api/desktop-client";
 
-export function useControlPlaneHealth(endpoint?: string) {
+export function useConnectionsHubHealth(endpoint?: string) {
   const query = useQuery({
-    queryKey: ["control-plane-health", endpoint],
+    queryKey: ["connections-hub-health", endpoint],
     enabled: Boolean(endpoint),
     queryFn: async ({ signal }) => {
       const origin = getDesktopBridge() ? DESKTOP_CLOUD_ORIGIN : endpoint!;
       const health = await readGatewayHealth(origin, AbortSignal.any([signal, AbortSignal.timeout(5_000)]));
       if (health?.status !== "healthy" && health?.status !== "ok") {
-        throw new Error("The Control Plane did not report a healthy status.");
+        throw new Error("Talos Connections did not report a healthy status.");
       }
       return health;
     },
@@ -24,4 +24,4 @@ export function useControlPlaneHealth(endpoint?: string) {
   return { status, reported: query.data, lastSuccessfulCheck: query.dataUpdatedAt };
 }
 
-export type ControlPlaneHealth = ReturnType<typeof useControlPlaneHealth>;
+export type ConnectionsHubHealth = ReturnType<typeof useConnectionsHubHealth>;

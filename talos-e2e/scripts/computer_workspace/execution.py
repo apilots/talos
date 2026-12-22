@@ -1,8 +1,8 @@
-"""Real model execution and callbacks through outbound Workers, reusing multi-node scenarios."""
+"""Real model execution and callbacks through outbound Workers, reusing multi-computer scenarios."""
 from pathlib import Path
 import subprocess
 import sys
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'multi_node'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'multi_computer'))
 from fixture import Cluster, require
 from scenarios import routing, reliability, collaboration, parity
 from workspace import WorkspaceCluster, workspace

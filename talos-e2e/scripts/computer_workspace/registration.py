@@ -12,7 +12,7 @@ import urllib.error
 import urllib.request
 import uuid
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'multi_node'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'multi_computer'))
 from fixture import Cluster, REPORT, ROOT, data, free_port, http, require, wait_for
 from e2e_net import caddy_env, write_ingress_caddyfile
 
