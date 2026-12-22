@@ -28,8 +28,17 @@ impl WorkerExecutionStore {
             ));
         }
         sqlx::query(
-            "INSERT INTO project_details(project_id,user_id,name,directory,created_at,updated_at)
-            VALUES(?,?,?,?,?,?) ON CONFLICT(project_id) DO NOTHING",
+            "INSERT INTO projects(project_id,user_id,name,directory,created_at,updated_at)
+            VALUES(?,?,?,?,?,?)
+            ON CONFLICT(project_id) DO UPDATE SET
+                name=excluded.name,
+                directory=excluded.directory,
+                created_at=excluded.created_at,
+                updated_at=excluded.updated_at
+            WHERE projects.user_id=excluded.user_id
+              AND projects.directory IS NULL
+              AND projects.state='pending'
+              AND projects.updated_at=0",
         )
         .bind(&project.project_id)
         .bind(user)
@@ -73,10 +82,10 @@ impl WorkerExecutionStore {
         } else {
             self.storage.with_write_tx(async |tx| {
             sqlx::query_scalar(
-                "INSERT INTO project_details(project_id,user_id,created_at,updated_at)
-                 SELECT value,?,0,0 FROM json_each(?) WHERE value IN (SELECT value FROM json_each(?))
-                 ON CONFLICT(project_id) DO UPDATE SET directory=NULL
-                 WHERE project_details.user_id=excluded.user_id AND project_details.directory IS NULL
+                "INSERT INTO projects(project_id,user_id,state,created_at,updated_at)
+                 SELECT value,?,'retiring',0,-1 FROM json_each(?) WHERE value IN (SELECT value FROM json_each(?))
+                 ON CONFLICT(project_id) DO UPDATE SET name=NULL,directory=NULL,updated_at=-1
+                 WHERE projects.user_id=excluded.user_id AND projects.directory IS NULL
                  RETURNING project_id",
             )
             .bind(user)
@@ -87,7 +96,7 @@ impl WorkerExecutionStore {
             .map_err(database_error)
             }).await?
         };
-        let rows = sqlx::query_as("SELECT project_id,name,directory,created_at,updated_at FROM project_details
+        let rows = sqlx::query_as("SELECT project_id,name,directory,created_at,updated_at FROM projects
             WHERE user_id=? AND directory IS NOT NULL AND project_id IN (SELECT value FROM json_each(?))
             ORDER BY created_at DESC,project_id")
             .bind(user).bind(encode(&query.ids)?).fetch_all(&self.pool).await.map_err(database_error)?;
@@ -118,7 +127,7 @@ impl WorkerExecutionStore {
         user: &str,
         id: &str,
     ) -> TalosResult<ProjectDetails> {
-        let (name,directory,created_at,updated_at) = sqlx::query_as("SELECT name,directory,created_at,updated_at FROM project_details WHERE project_id=? AND user_id=? AND directory IS NOT NULL")
+        let (name,directory,created_at,updated_at) = sqlx::query_as("SELECT name,directory,created_at,updated_at FROM projects WHERE project_id=? AND user_id=? AND directory IS NOT NULL")
             .bind(id).bind(user).fetch_optional(db).await.map_err(database_error)?
             .ok_or_else(|| TalosError::new(ErrorCode::ResourceNotFound,"Project not found."))?;
         Ok(ProjectDetails {
@@ -136,7 +145,7 @@ impl WorkerExecutionStore {
         id: &str,
         name: &str,
     ) -> TalosResult<ProjectDetails> {
-        sqlx::query("UPDATE project_details SET name=?, updated_at=? WHERE project_id=? AND user_id=? AND directory IS NOT NULL AND name<>?")
+        sqlx::query("UPDATE projects SET name=?, updated_at=? WHERE project_id=? AND user_id=? AND directory IS NOT NULL AND name<>?")
             .bind(name).bind(chrono::Utc::now().timestamp_millis()).bind(id).bind(user).bind(name)
             .execute(&self.pool).await.map_err(database_error)?;
         self.read_project(user, id).await
@@ -148,9 +157,9 @@ impl WorkerExecutionStore {
                 // A failed file check rolls back the tombstone. Upload admission
                 // takes the same SQLite writer lock before checking the Project.
                 let retired = sqlx::query(
-                    "INSERT INTO project_details(project_id,user_id,created_at,updated_at)
-                 VALUES(?,?,0,0) ON CONFLICT(project_id) DO UPDATE SET name=NULL,directory=NULL
-                 WHERE project_details.user_id=excluded.user_id",
+                    "INSERT INTO projects(project_id,user_id,state,created_at,updated_at)
+                 VALUES(?,?,'retiring',0,0) ON CONFLICT(project_id) DO UPDATE SET name=NULL,directory=NULL,state='retiring'
+                 WHERE projects.user_id=excluded.user_id",
                 )
                 .bind(id)
                 .bind(user)

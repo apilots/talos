@@ -21,7 +21,7 @@ async-trait = "0.1"
 
 [dev-dependencies]
 talos-worker.workspace = true
-talos-service = { workspace = true, features = ["product", "control-plane"] }
+talos-service = { workspace = true, features = ["product"] }
 mockall = "0.12"
 agent-protocol = { workspace = true }
 talos-agent = { path = "../../agent/harness" }

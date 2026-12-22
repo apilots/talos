@@ -53,7 +53,7 @@ impl WorkerExecutionStore {
             "SELECT json_set(json_extract(binding_json, '$._cleared_context'),
                         '$.session', json_remove(binding_json, '$._cleared_context', '$._execution_scope'),
                         '$.turn_id', '')
-             FROM execution_sessions WHERE session_id=? AND generation=? AND retired=0
+             FROM sessions WHERE session_key=? AND generation=? AND retired=0 AND binding_json IS NOT NULL
                AND json_type(binding_json, '$._cleared_context')='object'",
         )
         .bind(id)
@@ -143,8 +143,8 @@ impl WorkerExecutionStore {
         }
         if let Some((turn, generation)) = &origin.source {
             let live: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM execution_sessions
-                 WHERE session_id=? AND generation=? AND retired=0)",
+                "SELECT EXISTS(SELECT 1 FROM sessions
+                 WHERE session_key=? AND generation=? AND retired=0 AND binding_json IS NOT NULL)",
             )
             .bind(&turn.session_id)
             .bind(*generation as i64)

@@ -72,46 +72,11 @@ pub(super) async fn registered_node(
     actor: &Actor,
     node_type: talos_types::NodeType,
 ) -> String {
-    let registered = service
-        .nodes
-        .create_node(
-            actor,
-            crate::CreateNodeRequest {
-                display_name: "Offline Worker".into(),
-                endpoint: None,
-                owner_user_id: None,
-                credential_expires_at: chrono::Utc::now().timestamp() + 3600,
-            },
-        )
-        .await
-        .unwrap();
-    let principal = service
-        .nodes
-        .server()
-        .unwrap()
-        .authenticate_registration(&agent_protocol::NodeAuth {
-            node_id: registered.node.node_id.clone(),
-            token: registered.credential.token,
-        })
-        .await
-        .unwrap();
     service
         .nodes
-        .server()
-        .unwrap()
-        .register(
-            &principal,
-            agent_protocol::RegisterParams {
-                node_type,
-                system_info: None,
-                deployments: vec![agent_protocol::Deployment {
-                    agent_id: "default".into(),
-                }],
-            },
-        )
+        .seed_remote_node_for_test(actor, "Offline Worker", Some(node_type), false)
         .await
-        .unwrap();
-    registered.node.node_id
+        .unwrap()
 }
 
 #[tokio::test]

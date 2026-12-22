@@ -113,19 +113,19 @@ impl WorkerExecutionStore {
             })?;
             let now = chrono::Utc::now().timestamp();
             if revision == 0 {
-                sqlx::query("INSERT INTO agent_presentation(user_id,agent_id,shape,color,file_id,model_selection,revision,created_at,updated_at)
-                    VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,agent_id) DO NOTHING")
-                    .bind(user).bind(&agent_id).bind(&value.shape).bind(&value.color).bind(&value.file_id).bind(model)
+                sqlx::query("INSERT INTO agents(node_id,agent_id,user_id,shape,color,file_id,model_selection,revision,created_at,updated_at)
+                    VALUES('embedded',?,?,?,?,?,?,?,?,?) ON CONFLICT(node_id,agent_id,user_id) WHERE pending=0 DO NOTHING")
+                    .bind(&agent_id).bind(user).bind(&value.shape).bind(&value.color).bind(&value.file_id).bind(model)
                     .bind(1).bind(now).bind(now)
                     .execute(&mut *tx).await.map_err(database_error)?;
             } else {
-                sqlx::query("UPDATE agent_presentation SET shape=?,color=?,file_id=?,model_selection=?,revision=revision+1,updated_at=?
-                    WHERE user_id=? AND agent_id=? AND revision=?")
+                sqlx::query("UPDATE agents SET shape=?,color=?,file_id=?,model_selection=?,revision=revision+1,updated_at=?
+                    WHERE node_id='embedded' AND user_id=? AND agent_id=? AND pending=0 AND revision=?")
                     .bind(&value.shape).bind(&value.color).bind(&value.file_id).bind(model).bind(now)
                     .bind(user).bind(&agent_id).bind(revision).execute(&mut *tx).await.map_err(database_error)?;
             }
         }
-        let row = sqlx::query("SELECT * FROM agent_presentation WHERE user_id=? AND agent_id=?")
+        let row = sqlx::query("SELECT shape,color,file_id,model_selection,revision,created_at,updated_at FROM agents WHERE node_id='embedded' AND user_id=? AND agent_id=? AND pending=0 AND revision>0")
             .bind(user)
             .bind(&agent_id)
             .fetch_optional(&mut *tx)
@@ -133,14 +133,17 @@ impl WorkerExecutionStore {
             .map_err(database_error)?;
         let value = row
             .map(|row| -> TalosResult<_> {
+                let model_raw: Option<String> = row.get("model_selection");
                 Ok(AgentPresentation {
-                    shape: row.get("shape"),
-                    color: row.get("color"),
-                    file_id: row.get("file_id"),
-                    model_selection: decode::<Option<talos_types::ModelSelection>>(
-                        row.get("model_selection"),
-                    )?
-                    .map(encode_model_selection),
+                    shape: row.get::<Option<String>, _>("shape").unwrap_or_default(),
+                    color: row.get::<Option<String>, _>("color").unwrap_or_default(),
+                    file_id: row.get::<Option<String>, _>("file_id").unwrap_or_default(),
+                    model_selection: model_raw
+                        .as_deref()
+                        .map(decode::<Option<talos_types::ModelSelection>>)
+                        .transpose()?
+                        .flatten()
+                        .map(encode_model_selection),
                     revision: row.get::<i64, _>("revision") as u64,
                     created_at: row.get("created_at"),
                     updated_at: row.get("updated_at"),

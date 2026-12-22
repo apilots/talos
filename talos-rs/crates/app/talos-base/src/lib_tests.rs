@@ -365,8 +365,7 @@ async fn product_management_assembly_does_not_open_the_live_worker_namespace() {
     )
     .await
     .unwrap();
-    #[cfg(feature = "server")]
-    assert!(runtime.service.nodes.server().is_err());
+    assert!(!runtime.service.nodes.is_local());
     assert!(!execution_dir.join("execution.sqlite").exists());
     assert!(!execution_dir.join("execution-admission").exists());
     // Session definition queries use product persistence even while another executor is live.
@@ -441,12 +440,7 @@ async fn personal_product_assembly_has_no_registration_authority() {
     )
     .await
     .unwrap();
-    #[cfg(feature = "server")]
-    {
-        assert!(runtime.node_service.is_none());
-        #[cfg(feature = "server")]
-        assert!(runtime.service.nodes.server().is_err());
-    }
+    assert!(!runtime.service.nodes.is_local());
     assert!(runtime.worker.is_some());
     let denied = runtime
         .service
@@ -491,13 +485,10 @@ async fn server_product_assembly_shares_control_plane_admission_with_product_ope
     )
     .await
     .unwrap();
-    let server = runtime.node_service.as_ref().unwrap();
-    assert!(runtime.service.nodes.server().is_ok());
-    assert!(Arc::ptr_eq(
-        &server.admission_gates(),
-        &runtime.service.nodes.admission_gates()
-    ));
-    let read = server
+    assert!(runtime.service.nodes.is_local());
+    let read = runtime
+        .service
+        .nodes
         .admission_gates()
         .for_node("embedded")
         .read_owned()

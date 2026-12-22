@@ -20,7 +20,7 @@ type StoredExecutionEvent = (
 impl WorkerExecutionStore {
     /// Includes waiting Turns: removing their definition would strand a live interaction.
     pub async fn has_unfinished_agent_turns(&self, agent_id: &str) -> TalosResult<bool> {
-        let exists: i64 = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM execution_sessions WHERE active_turn_id IS NOT NULL AND json_extract(binding_json, '$.agent_id') = ?)")
+        let exists: i64 = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM sessions WHERE binding_json IS NOT NULL AND active_turn_id IS NOT NULL AND json_extract(binding_json, '$.agent_id') = ?)")
             .bind(agent_id).fetch_one(&self.pool).await.map_err(database_error)?;
         Ok(exists != 0)
     }
@@ -30,12 +30,13 @@ impl WorkerExecutionStore {
         session: &AgentSessionContext,
     ) -> TalosResult<Option<agent_protocol::SessionExecutionState>> {
         let _reader = self.session_gate(&session.session_id)?.read_owned().await;
-        let exists: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM execution_sessions WHERE session_id = ?")
-                .bind(&session.session_id)
-                .fetch_one(&self.pool)
-                .await
-                .map_err(database_error)?;
+        let exists: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sessions WHERE session_key = ? AND binding_json IS NOT NULL",
+        )
+        .bind(&session.session_id)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(database_error)?;
         if exists == 0 {
             return Ok(None);
         }
@@ -67,12 +68,13 @@ impl WorkerExecutionStore {
             .session_gate(&params.session.session_id)?
             .read_owned()
             .await;
-        let exists: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM execution_sessions WHERE session_id=?")
-                .bind(&params.session.session_id)
-                .fetch_one(&self.pool)
-                .await
-                .map_err(database_error)?;
+        let exists: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sessions WHERE session_key=? AND binding_json IS NOT NULL",
+        )
+        .bind(&params.session.session_id)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(database_error)?;
         if exists == 0 {
             if params.after_cursor.as_ref().is_some_and(|cursor| {
                 cursor.session_id != params.session.session_id
@@ -188,7 +190,7 @@ impl WorkerExecutionStore {
     ) -> TalosResult<Option<Vec<AgentEvent>>> {
         let _reader = self.session_gate(&identity.session_id)?.read_owned().await;
         let input_id = super::command_key(request)?;
-        let row: Option<(String, i64, i64)> = sqlx::query_as("SELECT request_json, first_offset, last_offset FROM turn_admissions WHERE session_id = ? AND generation = COALESCE((SELECT generation FROM execution_sessions WHERE session_id = ?), 0) AND input_id = ?")
+        let row: Option<(String, i64, i64)> = sqlx::query_as("SELECT request_json, first_offset, last_offset FROM turn_admissions WHERE session_id = ? AND generation = COALESCE((SELECT generation FROM sessions WHERE session_key = ? AND binding_json IS NOT NULL), 0) AND input_id = ?")
             .bind(&identity.session_id).bind(&identity.session_id).bind(input_id)
             .fetch_optional(&self.pool).await.map_err(database_error)?;
         let Some((original, first, last)) = row else {
@@ -215,12 +217,13 @@ impl WorkerExecutionStore {
     }
 
     pub async fn is_retired(&self, session_id: &str) -> TalosResult<bool> {
-        let value: Option<i64> =
-            sqlx::query_scalar("SELECT retired FROM execution_sessions WHERE session_id=?")
-                .bind(session_id)
-                .fetch_optional(&self.pool)
-                .await
-                .map_err(database_error)?;
+        let value: Option<i64> = sqlx::query_scalar(
+            "SELECT retired FROM sessions WHERE session_key=? AND binding_json IS NOT NULL",
+        )
+        .bind(session_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(database_error)?;
         Ok(value == Some(1))
     }
 
@@ -229,12 +232,13 @@ impl WorkerExecutionStore {
         &self,
         session_id: &str,
     ) -> TalosResult<Option<AgentSessionContext>> {
-        let value: Option<String> =
-            sqlx::query_scalar("SELECT binding_json FROM execution_sessions WHERE session_id=?")
-                .bind(session_id)
-                .fetch_optional(&self.pool)
-                .await
-                .map_err(database_error)?;
+        let value: Option<String> = sqlx::query_scalar(
+            "SELECT binding_json FROM sessions WHERE session_key=? AND binding_json IS NOT NULL",
+        )
+        .bind(session_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(database_error)?;
         value.as_deref().map(decode).transpose()
     }
 
@@ -242,7 +246,7 @@ impl WorkerExecutionStore {
         &self,
         identity: &AgentTurnRef,
     ) -> TalosResult<Option<talos_types::AutomationInputOrigin>> {
-        let row: Option<(Option<String>, Option<String>, i64)> = sqlx::query_as("SELECT CASE WHEN length(CAST(COALESCE(activated_goal_json,json_extract(request_json,'$.params.automation_origin')) AS BLOB))<=? THEN COALESCE(activated_goal_json,json_extract(request_json,'$.params.automation_origin')) END, CASE WHEN length(CAST(json_extract(request_json,'$.params.input.messageId') AS BLOB))<=? THEN json_extract(request_json,'$.params.input.messageId') END, COALESCE(length(CAST(COALESCE(activated_goal_json,json_extract(request_json,'$.params.automation_origin')) AS BLOB)),0)+COALESCE(length(CAST(json_extract(request_json,'$.params.input.messageId') AS BLOB)),0) FROM turn_admissions WHERE session_id=? AND turn_id=? AND generation=(SELECT generation FROM execution_sessions WHERE session_id=?) ORDER BY first_offset LIMIT 1")
+        let row: Option<(Option<String>, Option<String>, i64)> = sqlx::query_as("SELECT CASE WHEN length(CAST(COALESCE(activated_goal_json,json_extract(request_json,'$.params.automation_origin')) AS BLOB))<=? THEN COALESCE(activated_goal_json,json_extract(request_json,'$.params.automation_origin')) END, CASE WHEN length(CAST(json_extract(request_json,'$.params.input.messageId') AS BLOB))<=? THEN json_extract(request_json,'$.params.input.messageId') END, COALESCE(length(CAST(COALESCE(activated_goal_json,json_extract(request_json,'$.params.automation_origin')) AS BLOB)),0)+COALESCE(length(CAST(json_extract(request_json,'$.params.input.messageId') AS BLOB)),0) FROM turn_admissions WHERE session_id=? AND turn_id=? AND generation=(SELECT generation FROM sessions WHERE session_key=? AND binding_json IS NOT NULL) ORDER BY first_offset LIMIT 1")
             .bind(agent_protocol::MAX_EXECUTION_EVENT_BYTES as i64).bind(agent_protocol::MAX_EXECUTION_EVENT_BYTES as i64).bind(&identity.session_id).bind(&identity.turn_id).bind(&identity.session_id).fetch_optional(&self.pool).await.map_err(database_error)?;
         match row {
             Some((_, _, bytes)) if bytes as usize > agent_protocol::MAX_EXECUTION_EVENT_BYTES => {
@@ -482,7 +486,7 @@ impl WorkerExecutionStore {
 
     pub async fn memory_progress(&self, session_id: &str) -> TalosResult<u64> {
         let value: Option<i64> = sqlx::query_scalar(
-            "SELECT memory_processed_until FROM execution_sessions WHERE session_id = ?",
+            "SELECT memory_processed_until FROM sessions WHERE session_key = ? AND binding_json IS NOT NULL",
         )
         .bind(session_id)
         .fetch_optional(&self.pool)
@@ -502,7 +506,7 @@ impl WorkerExecutionStore {
         &self,
         identity: &AgentTurnRef,
     ) -> TalosResult<Option<SessionHistorySupplement>> {
-        let value: Option<String> = sqlx::query_scalar("SELECT supplement_json FROM session_history_supplements WHERE session_id = ? AND turn_id = ? AND generation = (SELECT generation FROM execution_sessions WHERE session_id = ?)")
+        let value: Option<String> = sqlx::query_scalar("SELECT supplement_json FROM session_history_supplements WHERE session_id = ? AND turn_id = ? AND generation = (SELECT generation FROM sessions WHERE session_key = ? AND binding_json IS NOT NULL)")
             .bind(&identity.session_id).bind(&identity.turn_id).bind(&identity.session_id).fetch_optional(&self.pool).await.map_err(database_error)?;
         value.as_deref().map(decode).transpose()
     }

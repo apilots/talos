@@ -20,7 +20,7 @@ async fn catalog() -> (DatabaseFileStore, talos_storage::SqliteStorage) {
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO project_details(project_id,user_id,name,directory,created_at,updated_at) VALUES ('project-1','user-1','Project','/project',1,1)")
+    sqlx::query("INSERT INTO projects(project_id,user_id,name,directory,created_at,updated_at) VALUES ('project-1','user-1','Project','/project',1,1)")
         .execute(&pool)
         .await
         .unwrap();

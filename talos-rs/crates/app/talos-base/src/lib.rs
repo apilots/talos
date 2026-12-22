@@ -22,8 +22,6 @@ use talos_coordinator::CoordinatorImpl;
 use talos_error::{TalosError, TalosResult};
 use talos_gateway::Gateway;
 use talos_logging::LogGuard;
-#[cfg(feature = "server")]
-use talos_service::AgentNodeService;
 use talos_service::{TalosService, TimelineEventService};
 
 pub use talos_upgrade::{ClientAccess, LocalProduct};
@@ -141,8 +139,6 @@ pub struct TalosApplicationRuntime {
     pub auth_service: Arc<dyn AuthService>,
     pub gateway: Arc<dyn Gateway>,
     pub coordinator: Arc<CoordinatorImpl>,
-    #[cfg(feature = "server")]
-    pub node_service: Option<AgentNodeService>,
     #[cfg(test)]
     pub(crate) session_store: Arc<dyn talos_store::session::SessionStore>,
     automation: Automation,

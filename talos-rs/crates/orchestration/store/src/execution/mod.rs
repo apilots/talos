@@ -38,19 +38,9 @@ pub use session_title::ExecutionTitleText;
 pub use turn::{RecordRange, TurnLog};
 pub use worktree::{WorktreeOperationRecord, WorktreeRemoval};
 
-pub const EXECUTION_ACTIVATION: &str =
-    "CREATE TRIGGER reset_delivery AFTER UPDATE OF generation ON execution_sessions
-WHEN NEW.generation <> OLD.generation BEGIN
-    UPDATE execution_sessions SET delivered_offset=0 WHERE session_id=NEW.session_id;
-END;
-
-CREATE TRIGGER append_timeline AFTER INSERT ON execution_events BEGIN
-    INSERT INTO timeline(session_id,generation,turn_id,worker_offset)
-    VALUES(NEW.session_id,NEW.generation,NEW.turn_id,NEW.event_offset);
-END;
-
-PRAGMA user_version = 1;";
-pub const EXECUTION_SCHEMA: &str = concat!(include_str!("schema.sql"), include_str!("files.sql"),);
+pub const EXECUTION_ACTIVATION: &str = "PRAGMA user_version = 1;";
+pub const EXECUTION_SCHEMA: &str =
+    include_str!("../../../../../../conf/migrations/sqlite/0001_init.sql");
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OpenMode {
@@ -135,7 +125,7 @@ impl WorkerExecutionStore {
         session: &AgentSessionContext,
     ) -> TalosResult<(u64, Option<String>)> {
         let row: Option<(String, i64, Option<String>)> = sqlx::query_as(
-            "SELECT binding_json, generation, active_turn_id FROM execution_sessions WHERE session_id = ?",
+            "SELECT binding_json, generation, active_turn_id FROM sessions WHERE session_key = ? AND binding_json IS NOT NULL",
         )
         .bind(&session.session_id)
         .fetch_optional(&mut **tx)
@@ -160,7 +150,7 @@ impl WorkerExecutionStore {
         tx: &mut Transaction<'_, Sqlite>,
         session: &AgentSessionContext,
     ) -> TalosResult<(u64, Option<String>)> {
-        sqlx::query("UPDATE execution_sessions SET generation = generation WHERE session_id = ?")
+        sqlx::query("UPDATE sessions SET generation = generation WHERE session_key = ?")
             .bind(&session.session_id)
             .execute(&mut **tx)
             .await

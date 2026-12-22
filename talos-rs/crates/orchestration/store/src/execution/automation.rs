@@ -56,7 +56,7 @@ impl WorkerAutomationStore {
         saved.model = None;
         let id = &context.session.session_id;
         let result=sqlx::query("INSERT INTO automation_sessions(session_id,owner,context_json,remote,coordinator_id)
-            SELECT ?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM execution_sessions WHERE session_id=? AND retired=1)
+            SELECT ?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM sessions WHERE session_key=? AND binding_json IS NOT NULL AND retired=1)
               AND NOT EXISTS(SELECT 1 FROM child_sessions WHERE session_id=?)
             ON CONFLICT(session_id) DO UPDATE SET context_json=excluded.context_json,coordinator_id=excluded.coordinator_id
             WHERE owner=excluded.owner AND remote=excluded.remote
@@ -113,7 +113,7 @@ impl WorkerAutomationStore {
             return Ok(None);
         };
         let row:Option<(Option<String>,)>=sqlx::query_as("SELECT json_extract(a.request_json,'$.params.input.messageId') FROM turn_admissions a
-            JOIN execution_sessions s USING(session_id,generation) WHERE a.session_id=? AND a.turn_id=? AND s.active_turn_id=a.turn_id ORDER BY a.first_offset LIMIT 1")
+            JOIN sessions s ON s.session_key=a.session_id AND s.generation=a.generation WHERE a.session_id=? AND a.turn_id=? AND s.active_turn_id=a.turn_id ORDER BY a.first_offset LIMIT 1")
             .bind(id).bind(&turn.turn_id).fetch_optional(&self.history.pool).await.map_err(database_error)?;
         Ok(row.map(|(message,)| (turn, state, message)))
     }

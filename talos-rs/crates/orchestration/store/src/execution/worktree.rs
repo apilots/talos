@@ -88,10 +88,10 @@ impl WorkerExecutionStore {
     /// Read the first command of each current invocation through its owning schema.
     pub async fn active_worktree_contexts(&self) -> TalosResult<Vec<agent_protocol::AgentContext>> {
         let rows: Vec<String> = sqlx::query_scalar(
-            "SELECT a.request_json FROM execution_sessions s JOIN turn_admissions a
-             ON a.session_id=s.session_id AND a.turn_id=s.active_turn_id AND a.generation=s.generation
+            "SELECT a.request_json FROM sessions s JOIN turn_admissions a
+             ON a.session_id=s.session_key AND a.turn_id=s.active_turn_id AND a.generation=s.generation
              WHERE a.first_offset=(SELECT MIN(first_offset) FROM turn_admissions
-               WHERE session_id=s.session_id AND turn_id=s.active_turn_id AND generation=s.generation)",
+               WHERE session_id=s.session_key AND turn_id=s.active_turn_id AND generation=s.generation)",
         ).fetch_all(&self.pool).await.map_err(database_error)?;
         rows.into_iter()
             .filter_map(
@@ -180,7 +180,7 @@ impl WorkerExecutionStore {
         .await
         .map_err(database_error)?;
         let retired: i64 = sqlx::query_scalar(
-            "SELECT COALESCE((SELECT retired FROM execution_sessions WHERE session_id=?),0)",
+            "SELECT COALESCE((SELECT retired FROM sessions WHERE session_key=? AND binding_json IS NOT NULL),0)",
         )
         .bind(&request.session_id)
         .fetch_one(&mut *tx)

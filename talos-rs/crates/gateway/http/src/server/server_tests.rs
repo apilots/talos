@@ -152,6 +152,7 @@ struct TestStateConfig {
     plugins: Option<talos_worker::manager::plugins::PluginManagerService>,
     worker_fixture: Option<WorkerFixture>,
     held_turn: Option<Arc<tokio::sync::Notify>>,
+    nodes: Option<talos_service::ProductNodeAccess>,
 }
 
 impl Default for TestStateConfig {
@@ -167,6 +168,7 @@ impl Default for TestStateConfig {
             plugins: None,
             worker_fixture: None,
             held_turn: None,
+            nodes: None,
         }
     }
 }
@@ -190,7 +192,8 @@ async fn state_with_journal(
     Arc<talos_store::WorkerExecutionStore>,
 ) {
     let (auth_service, user_service) = test_auth_services();
-    let (store, nodes) = test_session_store().await;
+    let (store, default_nodes) = test_session_store().await;
+    let nodes = config.nodes.unwrap_or(default_nodes);
     let event_service = Arc::new(TimelineEventService::new());
     let project_store = match config.project_store {
         Some(store) => store,

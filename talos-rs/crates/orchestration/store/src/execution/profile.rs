@@ -151,12 +151,13 @@ impl WorkerExecutionStore {
 
     async fn profile_counts(&self, user: &str) -> TalosResult<(u64, u64, u64)> {
         let bindings: Vec<(String, String, i64)> = sqlx::query_as(
-            "SELECT d.session_id,d.agent_id,d.generation FROM session_display d
-             LEFT JOIN execution_sessions s ON s.session_id=d.session_id
-             WHERE d.user_id=? AND (s.session_id IS NULL OR (s.retired=0
-               AND s.generation=d.generation
-               AND json_extract(s.binding_json,'$.workspace.user_id')=?
-               AND json_extract(s.binding_json,'$._execution_scope.tree_identity.type')='primary'))"
+            "SELECT s.session_key,s.agent_id,s.generation FROM sessions s
+             WHERE COALESCE(s.workspace_user_id,s.user_id)=?
+               AND (s.settings IS NOT NULL OR s.initial_statistics IS NOT NULL
+                    OR s.registered=1 OR NULLIF(s.title,'') IS NOT NULL OR s.pinned<>0)
+               AND (s.binding_json IS NULL OR (s.retired=0
+                 AND json_extract(s.binding_json,'$.workspace.user_id')=?
+                 AND json_extract(s.binding_json,'$._execution_scope.tree_identity.type')='primary'))"
         ).bind(user).bind(user).fetch_all(&self.pool).await.map_err(database_error)?;
         let session_count = bindings.len() as u64;
         let page = self
@@ -185,7 +186,7 @@ impl WorkerExecutionStore {
             .map(|statistics| statistics.message_count)
             .sum();
         let project_count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM project_details WHERE user_id=? AND directory IS NOT NULL",
+            "SELECT COUNT(*) FROM projects WHERE user_id=? AND directory IS NOT NULL",
         )
         .bind(user)
         .fetch_one(&self.pool)
@@ -199,7 +200,6 @@ impl WorkerExecutionStore {
 mod tests {
     use super::*;
     use chrono::TimeZone;
-    use prost::Message;
 
     #[tokio::test]
     async fn profile_api_preserves_timezone_counts_and_account_isolation() {
@@ -208,10 +208,20 @@ mod tests {
             .await
             .unwrap();
         for (user, id) in [("alice", "local"), ("other", "private")] {
-            sqlx::query("INSERT INTO session_display(session_id,user_id,agent_id,generation,pinned,initial_statistics) VALUES(?,?,'agent',0,0,?)")
-                .bind(id).bind(user).bind(agent_protocol::SessionStatistics { message_count:2, ..Default::default() }.encode_to_vec())
+            sqlx::query("INSERT INTO sessions(session_key,user_id,agent_id,generation,pinned,initial_statistics,registered) VALUES(?,?,'agent',0,0,?,0)")
+                .bind(id)
+                .bind(user)
+                .bind(
+                    super::super::catalog::encode_initial_statistics(
+                        &agent_protocol::SessionStatistics {
+                            message_count: 2,
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap(),
+                )
                 .execute(&store.pool).await.unwrap();
-            sqlx::query("INSERT INTO project_details(project_id,user_id,name,directory,created_at,updated_at) VALUES(?,?,'Project',?,1,1)")
+            sqlx::query("INSERT INTO projects(project_id,user_id,name,directory,created_at,updated_at) VALUES(?,?,'Project',?,1,1)")
                 .bind(id).bind(user).bind(format!("/{id}")).execute(&store.pool).await.unwrap();
         }
         store.set_profile_timezone("Asia/Shanghai").unwrap();
@@ -245,7 +255,7 @@ mod tests {
         let second = WorkerExecutionStore::open(&directory.path().join("second.sqlite"))
             .await
             .unwrap();
-        sqlx::query("INSERT INTO project_details(project_id,user_id,name,directory,created_at,updated_at) VALUES('p','alice','Project','/first',1,1)")
+        sqlx::query("INSERT INTO projects(project_id,user_id,name,directory,created_at,updated_at) VALUES('p','alice','Project','/first',1,1)")
             .execute(&first.pool).await.unwrap();
         for (store, count) in [(first, 1), (second, 0)] {
             let response = store

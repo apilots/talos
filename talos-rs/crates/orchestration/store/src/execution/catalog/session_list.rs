@@ -150,12 +150,12 @@ impl WorkerExecutionStore {
                 CASE WHEN c.turn_id IS NOT NULL THEN c.waiting_sequence IS NOT NULL AND c.waiting_sequence = c.last_sequence END,
                 CASE WHEN ? THEN COALESCE((
                     SELECT MAX(event_offset) FROM execution_events e
-                    WHERE e.session_id = s.session_id AND e.generation = s.generation
+                    WHERE e.session_id = s.session_key AND e.generation = s.generation
                       AND json_extract(e.settlement_json, '$.type') = 'finished'
                 ), 0) ELSE 0 END
-             FROM execution_sessions s LEFT JOIN turn_checkpoints c ON c.session_id=s.session_id
+             FROM sessions s LEFT JOIN turn_checkpoints c ON c.session_id=s.session_key
                AND c.generation=s.generation AND c.turn_id=s.active_turn_id
-             WHERE s.session_id = ?",
+             WHERE s.session_key = ? AND s.binding_json IS NOT NULL",
         )
         .bind(include_history)
         .bind(session_id)
@@ -243,11 +243,11 @@ impl WorkerExecutionStore {
         // input's creation time without opening any execution log.
         let rows: Vec<(String, bool, i64, String)> = sqlx::query_as(
             "WITH candidates AS MATERIALIZED (
-                SELECT s.session_id, s.generation, s.active_turn_id,
+                SELECT s.session_key AS session_id, s.generation, s.active_turn_id, s.title,
                        COALESCE(json_extract(s.binding_json, '$._execution_scope.last_activity'),
                            json_extract((
                                SELECT a.request_json FROM turn_admissions a
-                               WHERE a.session_id = s.session_id AND a.generation = s.generation
+                               WHERE a.session_id = s.session_key AND a.generation = s.generation
                                  AND json_extract(a.request_json, '$.type') IN ('run', 'input')
                                ORDER BY a.first_offset DESC LIMIT 1
                            ), '$.params.input.createdAt'), 0) AS last_activity,
@@ -257,19 +257,19 @@ impl WorkerExecutionStore {
                                WHEN 'compaction' THEN json_extract(a.request_json, '$.context')
                            END
                            FROM turn_admissions a
-                           WHERE a.session_id = s.session_id AND a.generation = s.generation
+                           WHERE a.session_id = s.session_key AND a.generation = s.generation
                              AND json_extract(a.request_json, '$.type') IN ('run','compaction')
                            ORDER BY a.first_offset LIMIT 1
                        )) AS scope
-                FROM execution_sessions s
-                WHERE s.retired = 0
-                  AND json_extract(s.binding_json, '$.session_id') = s.session_id
+                FROM sessions s
+                WHERE s.binding_json IS NOT NULL
+                  AND s.retired = 0
+                  AND json_extract(s.binding_json, '$.session_id') = s.session_key
                   AND json_extract(s.binding_json, '$.workspace.user_id') = ?1
-                  AND (?2 IS NULL OR s.session_id = ?2)
+                  AND (?2 IS NULL OR s.session_key = ?2)
             ), primary_sessions AS (
                 SELECT session_id, active_turn_id IS NOT NULL AS active, last_activity,
-                       COALESCE((SELECT d.title FROM session_display d
-                           WHERE d.session_id=c.session_id AND d.generation=c.generation AND d.user_id=?1), (
+                       COALESCE(NULLIF(c.title, ''), (
                            SELECT json_extract(t.result_json, '$.outcome.title')
                            FROM session_title_results t
                            WHERE t.session_id = c.session_id AND t.generation = c.generation

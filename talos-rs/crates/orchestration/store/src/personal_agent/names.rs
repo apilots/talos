@@ -18,9 +18,9 @@ impl StorageAgentMetadataStore {
         let conflicting = transaction
             .query(
                 "SELECT 1 AS occupied
-                 FROM agent_bindings a
+                 FROM agents a
                  JOIN agent_nodes n ON n.node_id=a.node_id
-                 WHERE n.revoked=0 AND a.node_id=? AND a.retired=0 AND a.system=0 AND a.name_key=lower(trim(?))
+                 WHERE n.revoked=0 AND a.node_id=? AND a.user_id='' AND a.retired=0 AND a.system=0 AND a.name_key=lower(trim(?))
                    AND a.agent_id<>?
                  LIMIT 1",
                 &[node_id, name, agent_id],
@@ -54,7 +54,7 @@ impl StorageAgentMetadataStore {
         }
         let inserted = transaction
             .execute(
-                "INSERT INTO agent_bindings(name_key,node_id,agent_id,system,retired,created_at,pending,lease_token_hash)
+                "INSERT INTO agents(name_key,node_id,agent_id,system,retired,created_at,pending,lease_token_hash)
                  SELECT lower(?),?,?,0,0,0,1,lease_token_hash FROM agent_nodes WHERE node_id=? AND revoked=0
                  ON CONFLICT(node_id,agent_id,name_key) WHERE pending=1 DO NOTHING",
                 &[name, &target.node_id, &target.agent_id, &target.node_id],
@@ -65,10 +65,10 @@ impl StorageAgentMetadataStore {
         } else {
             let updated = transaction
                 .execute(
-                    "UPDATE agent_bindings
+                    "UPDATE agents
                      SET lease_token_hash=(SELECT lease_token_hash FROM agent_nodes WHERE node_id=?)
                      WHERE pending=1 AND name_key=lower(?) AND node_id=? AND agent_id=?
-                       AND EXISTS(SELECT 1 FROM agent_nodes n WHERE n.node_id=agent_bindings.node_id AND n.revoked=0)",
+                       AND EXISTS(SELECT 1 FROM agent_nodes n WHERE n.node_id=agents.node_id AND n.revoked=0)",
                     &[&target.node_id, name, &target.node_id, &target.agent_id],
                 )
                 .await?;
@@ -87,7 +87,7 @@ impl StorageAgentMetadataStore {
     pub async fn release_name(&self, target: &AgentRef, name: &str) -> TalosResult<()> {
         self.storage
             .execute(
-                "DELETE FROM agent_bindings
+                "DELETE FROM agents
                  WHERE pending=1 AND name_key=lower(?) AND node_id=? AND agent_id=?",
                 &[name.trim(), &target.node_id, &target.agent_id],
             )
@@ -104,13 +104,13 @@ impl StorageAgentMetadataStore {
     ) -> TalosResult<()> {
         transaction
             .execute(
-                "DELETE FROM agent_bindings AS r WHERE r.pending=1 AND r.node_id=? AND (
+                "DELETE FROM agents AS r WHERE r.pending=1 AND r.node_id=? AND (
                      EXISTS (
                          SELECT 1 FROM agent_nodes n WHERE n.node_id=r.node_id
                            AND (n.mode='embedded' OR n.lease_token_hash IS NOT r.lease_token_hash)
                      ) OR EXISTS (
-                         SELECT 1 FROM agent_bindings a
-                         WHERE a.node_id=r.node_id AND a.agent_id=r.agent_id
+                         SELECT 1 FROM agents a
+                         WHERE a.node_id=r.node_id AND a.agent_id=r.agent_id AND a.user_id=''
                            AND a.pending=0 AND a.retired=0 AND a.system=0 AND a.name_key=r.name_key
                      )
                  )",
@@ -129,7 +129,7 @@ impl StorageAgentMetadataStore {
     ) -> TalosResult<()> {
         transaction
             .execute(
-                "DELETE FROM agent_bindings
+                "DELETE FROM agents
                  WHERE pending=1 AND name_key=lower(?) AND node_id=? AND agent_id=?",
                 &[name.trim(), &target.node_id, &target.agent_id],
             )

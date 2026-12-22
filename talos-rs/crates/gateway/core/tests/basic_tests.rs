@@ -101,8 +101,13 @@ async fn test_worker_coordinator(
     journal: Arc<talos_store::WorkerExecutionStore>,
 ) -> Arc<CoordinatorImpl> {
     let nodes = Arc::new(talos_store::node::DatabaseAgentNodeStore::new(storage));
-    talos_service::AgentNodeService::new(nodes.clone())
-        .register_embedded(true)
+    use talos_store::node::AgentNodeStore;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    nodes
+        .upsert_embedded(talos_types::NodeStatus::Enabled, now)
         .await
         .unwrap();
     let router = talos_router::RouterImpl::new();
@@ -244,9 +249,10 @@ async fn test_gateway_with_coordinator(
     store: Arc<DatabaseSessionStore>,
     coordinator: Arc<dyn AgentCoordinator>,
 ) -> ServiceGateway {
-    let nodes = talos_service::AgentNodeService::new(Arc::new(
-        talos_store::node::DatabaseAgentNodeStore::new(&storage),
-    ));
+    let nodes = talos_service::ProductNodeAccess::local(
+        Arc::new(talos_store::node::DatabaseAgentNodeStore::new(&storage)),
+        Default::default(),
+    );
     let project_store_impl = Arc::new(StorageProjectStore::new(storage).await.unwrap());
     let session_store: Arc<dyn SessionStore> = store.clone();
     let project_store: Arc<dyn ProjectStore> = project_store_impl.clone();

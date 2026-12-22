@@ -261,7 +261,7 @@ async fn only_directory_refresh_can_supersede_legacy_sync_revocation() {
         .unwrap();
     assert!(nodes.get("cached").await.unwrap().is_some());
 
-    sqlx::query("INSERT INTO agent_bindings(node_id,agent_id,name_key,system,retired,created_at,pending) VALUES('cached','agent','claimed',0,0,10,0),('cached','agent','pending',0,0,10,1)")
+    sqlx::query("INSERT INTO agents(node_id,agent_id,name_key,system,retired,created_at,pending) VALUES('cached','agent','claimed',0,0,10,0),('cached','agent','pending',0,0,10,1)")
         .execute(storage.pool())
         .await
         .unwrap();
@@ -269,12 +269,11 @@ async fn only_directory_refresh_can_supersede_legacy_sync_revocation() {
         .reconcile_deleted_registration("cached", "owner")
         .await
         .unwrap();
-    let bindings: Vec<(String, i64, i64)> = sqlx::query_as(
-        "SELECT name_key,retired,pending FROM agent_bindings WHERE node_id='cached'",
-    )
-    .fetch_all(storage.pool())
-    .await
-    .unwrap();
+    let bindings: Vec<(String, i64, i64)> =
+        sqlx::query_as("SELECT name_key,retired,pending FROM agents WHERE node_id='cached'")
+            .fetch_all(storage.pool())
+            .await
+            .unwrap();
     assert_eq!(bindings, vec![(String::new(), 1, 0)]);
     nodes.confirm_remote_computer(&computer).await.unwrap();
     nodes

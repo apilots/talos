@@ -144,12 +144,11 @@ impl WorkerExecutionStore {
             ));
         }
         self.reclaim_retired_logs().await?;
-        let sessions: Vec<(String, i64, i64)> = sqlx::query_as(
-            "SELECT session_id,generation,log_end FROM execution_sessions WHERE log_end > 0",
-        )
-        .fetch_all(&self.pool)
-        .await
-        .map_err(database_error)?;
+        let sessions: Vec<(String, i64, i64)> =
+            sqlx::query_as("SELECT session_key,generation,log_end FROM sessions WHERE log_end > 0")
+                .fetch_all(&self.pool)
+                .await
+                .map_err(database_error)?;
         self.spawn_log_task(move |log| log.recover(sessions))
             .await
             .map_err(|error| TalosError::internal_with_source("Recover Worker Turn logs.", error))?
@@ -167,7 +166,7 @@ impl WorkerExecutionStore {
     async fn reclaim_retired_logs(&self) -> TalosResult<()> {
         loop {
             let sessions: Vec<String> = sqlx::query_scalar(
-                "SELECT session_id FROM execution_sessions WHERE retired_log_generation IS NOT NULL LIMIT 128",
+                "SELECT session_key FROM sessions WHERE retired_log_generation IS NOT NULL LIMIT 128",
             )
             .fetch_all(&self.pool)
             .await
@@ -188,7 +187,7 @@ impl WorkerExecutionStore {
         lease: WriteLease,
     ) -> TalosResult<()> {
         let generation: Option<i64> = sqlx::query_scalar(
-            "SELECT retired_log_generation FROM execution_sessions WHERE session_id=? AND retired_log_generation IS NOT NULL",
+            "SELECT retired_log_generation FROM sessions WHERE session_key=? AND retired_log_generation IS NOT NULL",
         )
         .bind(session)
         .fetch_optional(&self.pool)
@@ -205,7 +204,7 @@ impl WorkerExecutionStore {
         .await
         .map_err(|error| TalosError::internal_with_source("Reclaim Worker Turn log.", error))??;
         sqlx::query(
-            "UPDATE execution_sessions SET retired_log_generation=NULL WHERE session_id=? AND retired_log_generation=?",
+            "UPDATE sessions SET retired_log_generation=NULL WHERE session_key=? AND retired_log_generation=?",
         )
         .bind(session)
         .bind(generation)
@@ -216,12 +215,13 @@ impl WorkerExecutionStore {
     }
 
     pub(in crate::execution) async fn current_generation(&self, session: &str) -> TalosResult<u64> {
-        let generation: Option<i64> =
-            sqlx::query_scalar("SELECT generation FROM execution_sessions WHERE session_id = ?")
-                .bind(session)
-                .fetch_optional(&self.pool)
-                .await
-                .map_err(database_error)?;
+        let generation: Option<i64> = sqlx::query_scalar(
+            "SELECT generation FROM sessions WHERE session_key = ? AND binding_json IS NOT NULL",
+        )
+        .bind(session)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(database_error)?;
         Ok(generation.unwrap_or_default() as u64)
     }
 
@@ -266,7 +266,7 @@ impl WorkerExecutionStore {
             return Err(conflict());
         }
         let row: Option<SessionLogHead> = sqlx::query_as(
-            "SELECT binding_json,generation,log_end,active_turn_id,retired FROM execution_sessions WHERE session_id=?",
+            "SELECT binding_json,generation,log_end,active_turn_id,retired FROM sessions WHERE session_key=? AND binding_json IS NOT NULL",
         )
         .bind(&session.session_id)
         .fetch_optional(&self.pool)

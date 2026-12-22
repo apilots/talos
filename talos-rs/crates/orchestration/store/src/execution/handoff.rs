@@ -67,9 +67,9 @@ impl WorkerExecutionStore {
                 }
                 "tree" => Self::import_tree(&mut tx, owner, &id, &data).await?,
                 "agent" => {
-                    sqlx::query("INSERT INTO agent_presentation(user_id,agent_id,shape,color,file_id,model_selection,revision,created_at,updated_at)
-                     VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,agent_id) DO NOTHING")
-                    .bind(owner).bind(&id).bind(text(&data,"shape")?).bind(text(&data,"color")?).bind(text(&data,"file")?)
+                    sqlx::query("INSERT INTO agents(node_id,agent_id,user_id,shape,color,file_id,model_selection,revision,created_at,updated_at)
+                     VALUES('embedded',?,?,?,?,?,?,?,?,?) ON CONFLICT(node_id,agent_id,user_id) WHERE pending=0 DO NOTHING")
+                    .bind(&id).bind(owner).bind(text(&data,"shape")?).bind(text(&data,"color")?).bind(text(&data,"file")?)
                     .bind(text(&data,"model")?).bind(number(&data,"revision")?).bind(number(&data,"created")?).bind(number(&data,"updated")?)
                     .execute(&mut *tx).await.map_err(database_error)?;
                 }

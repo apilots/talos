@@ -13,6 +13,7 @@ const FORBIDDEN_TABLES: &[&str] = &[
     "session_display",
     "projects",
     "project_details",
+    "agents",
     "agent_bindings",
     "agent_presentation",
     "agent_events",

@@ -80,8 +80,8 @@ impl DatabaseSessionStore {
     pub async fn has_owner_outside_anonymous_scope(&self, user_id: &str) -> TalosResult<bool> {
         self.storage
             .exists(
-                "SELECT 1 FROM sessions WHERE user_id IS NULL
-                 OR user_id NOT IN (?, 'anonymous', 'embedded') LIMIT 1",
+                "SELECT 1 FROM sessions WHERE registered = 1 AND (user_id IS NULL
+                 OR user_id NOT IN (?, 'anonymous', 'embedded')) LIMIT 1",
                 &[user_id],
             )
             .await
@@ -99,10 +99,12 @@ impl DatabaseSessionStore {
             .opt_str("tree_root_session_id", record.tree_root_session_id.clone())
             .num("created_at", record.created_at)
             .str("workspace_id", &record.workspace_id)
-            .opt_str("project_id", record.project_id.clone());
-        if workspace_owner != record.user_id {
-            row.str("workspace_user_id", workspace_owner);
-        }
+            .opt_str("project_id", record.project_id.clone())
+            .opt_str(
+                "workspace_user_id",
+                (workspace_owner != record.user_id).then(|| workspace_owner.to_owned()),
+            )
+            .num("registered", 1);
         Ok(row)
     }
 
@@ -131,7 +133,7 @@ impl SessionStore for DatabaseSessionStore {
     async fn is_personal_agent_conversation(&self, record: &SessionRecord) -> TalosResult<bool> {
         self.storage
             .exists(
-                "SELECT 1 FROM agent_bindings WHERE pending=0 AND node_id=? AND agent_id=? AND conversation_session_id=? LIMIT 1",
+                "SELECT 1 FROM agents WHERE pending=0 AND user_id='' AND node_id=? AND agent_id=? AND conversation_session_id=? LIMIT 1",
                 &[&record.execution_node_id, &record.agent_id, &record.id],
             )
             .await
@@ -141,7 +143,7 @@ impl SessionStore for DatabaseSessionStore {
         Ok(self
             .storage
             .query(
-                "SELECT workspace_user_id AS namespace FROM sessions WHERE session_key = ?",
+                "SELECT workspace_user_id AS namespace FROM sessions WHERE session_key = ? AND registered = 1",
                 &[session_id],
             )
             .await?
@@ -153,7 +155,7 @@ impl SessionStore for DatabaseSessionStore {
         let rows = self
             .storage
             .query(
-                "SELECT read_only FROM sessions WHERE session_key = ?",
+                "SELECT read_only FROM sessions WHERE session_key = ? AND registered = 1",
                 &[session_id],
             )
             .await?;
@@ -184,7 +186,7 @@ impl SessionStore for DatabaseSessionStore {
         workspace_owner: &str,
     ) -> TalosResult<()> {
         let row = Self::session_row(record, workspace_owner)?;
-        let (sql, params) = row.build_insert("sessions", " ON CONFLICT(session_key) DO NOTHING");
+        let (sql, params) = row.build_insert("sessions", SESSION_UPSERT_SUFFIX);
         let mut transaction = self.storage.begin_transaction().await?;
         if let Some(id) = record.project_id.as_deref() {
             if !transaction.exists("SELECT 1 FROM projects WHERE project_id=? AND user_id=? AND execution_node_id=? AND state='active'", &[id,&record.user_id,&record.execution_node_id]).await? {
@@ -217,7 +219,7 @@ impl SessionStore for DatabaseSessionStore {
             .query(
                 "SELECT 1 FROM sessions WHERE session_key=? AND user_id=? AND execution_node_id=?
              AND workspace_id=? AND COALESCE(workspace_user_id, user_id)=?
-             AND tree_root_session_id IS NULL",
+             AND tree_root_session_id IS NULL AND registered=1",
                 &[
                     &root.id,
                     &root.user_id,
@@ -236,7 +238,7 @@ impl SessionStore for DatabaseSessionStore {
             .collect::<Vec<_>>();
         let placeholders = vec!["?"; keys.len()].join(",");
         let sql = format!(
-            "SELECT {} FROM sessions WHERE session_key IN ({placeholders})",
+            "SELECT {} FROM sessions WHERE session_key IN ({placeholders}) AND registered=1",
             record::SESSION_COLUMNS
         );
         let mut saved = std::collections::HashMap::new();
@@ -267,8 +269,11 @@ impl SessionStore for DatabaseSessionStore {
                 continue;
             }
             let row = Self::session_row(child, workspace_owner)?;
-            let (sql, params) = row.build_insert("sessions", "");
-            tx.execute(&sql, &params).await?;
+            let (sql, params) = row.build_insert("sessions", SESSION_UPSERT_SUFFIX);
+            let inserted = tx.execute(&sql, &params).await?;
+            if inserted == 0 {
+                return Err(TalosError::authorization_denied());
+            }
         }
         tx.commit().await
     }
@@ -353,7 +358,10 @@ impl SessionStore for DatabaseSessionStore {
     async fn delete_session_record(&self, session_id: &str) -> TalosResult<bool> {
         let mut transaction = self.storage.begin_transaction().await?;
         let affected = transaction
-            .execute("DELETE FROM sessions WHERE session_key = ?", &[session_id])
+            .execute(
+                "DELETE FROM sessions WHERE session_key = ? AND registered = 1",
+                &[session_id],
+            )
             .await?;
         transaction.commit().await?;
         Ok(affected > 0)
@@ -361,7 +369,7 @@ impl SessionStore for DatabaseSessionStore {
 
     async fn discard_unstarted_session(&self, session_id: &str) -> TalosResult<bool> {
         let mut transaction = self.storage.begin_transaction().await?;
-        let query = "DELETE FROM sessions WHERE session_key = ?1
+        let query = "DELETE FROM sessions WHERE session_key = ?1 AND registered = 1
             AND NOT EXISTS (SELECT 1 FROM sessions AS child
                             WHERE child.tree_root_session_id = ?1 AND child.session_key <> ?1)";
         let affected = transaction.execute(query, &[session_id]).await?;
@@ -373,7 +381,7 @@ impl SessionStore for DatabaseSessionStore {
         let mut transaction = self.storage.begin_transaction().await?;
         let affected = transaction
             .execute(
-                "DELETE FROM sessions WHERE session_key = ? OR tree_root_session_id = ?",
+                "DELETE FROM sessions WHERE registered = 1 AND (session_key = ? OR tree_root_session_id = ?)",
                 &[tree_root_session_id, tree_root_session_id],
             )
             .await?;
@@ -382,8 +390,25 @@ impl SessionStore for DatabaseSessionStore {
     }
 }
 
+const SESSION_UPSERT_SUFFIX: &str = " ON CONFLICT(session_key) DO UPDATE SET
+    session_kind = excluded.session_kind,
+    user_id = excluded.user_id,
+    source_type = excluded.source_type,
+    source_provider = excluded.source_provider,
+    agent_id = excluded.agent_id,
+    execution_node_id = excluded.execution_node_id,
+    tree_root_session_id = excluded.tree_root_session_id,
+    created_at = excluded.created_at,
+    workspace_id = excluded.workspace_id,
+    project_id = excluded.project_id,
+    workspace_user_id = excluded.workspace_user_id,
+    registered = 1
+    WHERE sessions.registered = 0
+      AND COALESCE(sessions.workspace_user_id, sessions.user_id) = COALESCE(excluded.workspace_user_id, excluded.user_id)
+      AND sessions.agent_id = excluded.agent_id";
+
 fn append_session_filters(query: &SessionQuery, sql: &mut String, params: &mut Vec<String>) {
-    let mut clauses = Vec::new();
+    let mut clauses = vec!["registered = 1"];
     // Explicit tree cleanup must still fence and settle every retired child.
     if !matches!(query.tree_scope, SessionTreeScope::SubagentTree { .. }) {
         clauses.push("NOT EXISTS (SELECT 1 FROM agent_nodes d WHERE d.revoked<>0 AND d.node_id=sessions.execution_node_id AND d.owner_user_id=sessions.user_id)");

@@ -2,9 +2,7 @@ use super::TalosService;
 use crate::Actor;
 use agent_protocol::WorkerEnvironment;
 use std::sync::Arc;
-use talos_error::TalosResult;
-#[cfg(not(feature = "control-plane"))]
-use talos_error::{ErrorCode, TalosError};
+use talos_error::{ErrorCode, TalosError, TalosResult};
 use tokio::sync::OwnedRwLockWriteGuard;
 
 impl TalosService {
@@ -16,26 +14,15 @@ impl TalosService {
     }
 
     pub(super) async fn lock_agent_inventory(&self, node_id: &str) -> OwnedRwLockWriteGuard<()> {
-        #[cfg(feature = "control-plane")]
-        if let Ok(server) = self.nodes.server() {
-            return server.lock_lifecycle(node_id).await;
-        }
         self.execution_gate.for_node(node_id).write_owned().await
     }
 
     pub(super) async fn refresh_agent_inventory_locked(&self, node_id: &str) -> TalosResult<()> {
         let coordinator = self.access.coordinator();
         if node_id != "embedded" {
-            #[cfg(feature = "control-plane")]
-            return self
-                .nodes
-                .server()?
-                .refresh_agent_inventory_locked(coordinator, node_id)
-                .await;
-            #[cfg(not(feature = "control-plane"))]
             return Err(TalosError::new(
                 ErrorCode::ServiceUnavailable,
-                "Remote Agent inventory requires the Server control plane.",
+                "Remote Agent inventory is not available in single-node mode.",
             ));
         }
         let inventory = coordinator

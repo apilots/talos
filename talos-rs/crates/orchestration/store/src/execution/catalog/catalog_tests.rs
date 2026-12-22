@@ -64,8 +64,15 @@ async fn activity_uses_initial_display_only_when_no_execution_binding_exists() {
     );
     store.retire(&session).await.unwrap();
     for id in ["new", "session"] {
-        sqlx::query("INSERT INTO session_display(session_id,user_id,agent_id,generation,pinned,initial_statistics) VALUES(?,'alice','agent',3,0,?)")
-            .bind(id).bind(prost::Message::encode_to_vec(&agent_protocol::SessionStatistics{last_activity:1234,..Default::default()}))
+        sqlx::query("INSERT INTO sessions(session_key,user_id,agent_id,generation,pinned,initial_statistics,registered) VALUES(?,'alice','agent',3,0,?,0) ON CONFLICT(session_key) DO NOTHING")
+            .bind(id)
+            .bind(
+                encode_initial_statistics(&agent_protocol::SessionStatistics {
+                    last_activity: 1234,
+                    ..Default::default()
+                })
+                .unwrap(),
+            )
             .execute(&store.pool).await.unwrap();
     }
     let ids = [

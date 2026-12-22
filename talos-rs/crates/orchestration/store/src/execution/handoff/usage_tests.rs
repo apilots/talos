@@ -52,7 +52,7 @@ async fn authority_keeps_pending_effects_and_retries_the_same_receipt() {
     for _ in 0..2 {
         store.import_handoff("alice", batch.clone()).await.unwrap();
     }
-    let state: (i64, bool) = sqlx::query_as("SELECT s.delivered_offset,e.settled FROM execution_sessions s JOIN execution_events e USING(session_id) WHERE e.event_offset=?")
+    let state: (i64, bool) = sqlx::query_as("SELECT s.delivered_offset,e.settled FROM sessions s JOIN execution_events e ON e.session_id=s.session_key WHERE e.event_offset=?")
         .bind(offset).fetch_one(&store.pool).await.unwrap();
     assert_eq!(state, (offset, false));
     let display = store

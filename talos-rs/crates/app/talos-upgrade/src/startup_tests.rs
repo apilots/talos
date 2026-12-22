@@ -60,7 +60,11 @@ async fn fresh_startup_initializes_cleanly_and_is_idempotent_in_either_order() {
         .await
         .expect("initial run_startup_upgrades");
 
-        assert_eq!(first.database.applied_versions, vec![1]);
+        if worker_first {
+            assert!(first.database.applied_versions.is_empty());
+        } else {
+            assert_eq!(first.database.applied_versions, vec![1]);
+        }
         assert_eq!(first.database.total_applied_count, 1);
         assert!(first.product.fresh_install);
         assert_eq!(first.workspace_prefix, paths.workspace_prefix());
@@ -99,12 +103,12 @@ async fn fresh_startup_initializes_cleanly_and_is_idempotent_in_either_order() {
         let table_count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM sqlite_master
              WHERE type = 'table'
-               AND name IN ('execution_sessions', 'sessions', 'files', 'file_tags')",
+               AND name IN ('sessions', 'projects', 'agents', 'files', 'file_tags', 'execution_events', 'timeline')",
         )
         .fetch_one(storage.pool())
         .await
         .expect("inspect initialized tables");
-        assert_eq!(table_count, 4);
+        assert_eq!(table_count, 7);
         assert!(!paths.data_dir.join("worker/execution.sqlite").exists());
     }
 }
@@ -163,6 +167,31 @@ async fn legacy_worker_execution_sqlite_is_rejected_without_modifying_bytes() {
 async fn legacy_talos_db_is_rejected_with_conflict_and_bit_for_bit_unchanged() {
     let migrations = migrations_dir();
     let cases = [
+        (
+            "execution_sessions",
+            "CREATE TABLE execution_sessions (session_id TEXT PRIMARY KEY);
+             INSERT INTO execution_sessions VALUES ('legacy');",
+        ),
+        (
+            "session_display",
+            "CREATE TABLE session_display (session_id TEXT PRIMARY KEY);
+             INSERT INTO session_display VALUES ('legacy');",
+        ),
+        (
+            "project_details",
+            "CREATE TABLE project_details (project_id TEXT PRIMARY KEY);
+             INSERT INTO project_details VALUES ('legacy');",
+        ),
+        (
+            "agent_presentation",
+            "CREATE TABLE agent_presentation (user_id TEXT NOT NULL, agent_id TEXT NOT NULL);
+             INSERT INTO agent_presentation VALUES ('u', 'a');",
+        ),
+        (
+            "agent_bindings",
+            "CREATE TABLE agent_bindings (node_id TEXT NOT NULL, agent_id TEXT NOT NULL);
+             INSERT INTO agent_bindings VALUES ('embedded', 'a');",
+        ),
         (
             "agent_events",
             "CREATE TABLE agent_events (session_id TEXT NOT NULL, event_json TEXT NOT NULL);

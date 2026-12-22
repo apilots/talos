@@ -287,7 +287,7 @@ impl WorkerExecutionStore {
         tool_names: &[&str],
     ) -> TalosResult<bool> {
         let exists: i64 = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM execution_events e JOIN agent_event_tools tool ON tool.event_offset=e.event_offset
-            WHERE e.session_id=? AND e.turn_id=? AND e.generation=(SELECT generation FROM execution_sessions WHERE session_id=?)
+            WHERE e.session_id=? AND e.turn_id=? AND e.generation=(SELECT generation FROM sessions WHERE session_key=?)
               AND tool.successful_tool_name IN (SELECT value FROM json_each(?)))")
             .bind(&identity.session_id).bind(&identity.turn_id).bind(&identity.session_id).bind(super::encode(&tool_names)?).fetch_one(&self.pool).await.map_err(database_error)?;
         Ok(exists != 0)
@@ -313,7 +313,7 @@ impl WorkerExecutionStore {
 
     /// Metrics are bounded independently from the potentially large message list.
     pub async fn history_metrics(&self, identity: &AgentTurnRef) -> TalosResult<AgentRunMetrics> {
-        let row: Option<(Option<String>,)> = sqlx::query_as("SELECT CASE WHEN length(CAST(metrics_json AS BLOB))<=? THEN metrics_json END FROM turn_checkpoints WHERE session_id=? AND turn_id=? AND generation=(SELECT generation FROM execution_sessions WHERE session_id=?)")
+        let row: Option<(Option<String>,)> = sqlx::query_as("SELECT CASE WHEN length(CAST(metrics_json AS BLOB))<=? THEN metrics_json END FROM turn_checkpoints WHERE session_id=? AND turn_id=? AND generation=(SELECT generation FROM sessions WHERE session_key=?)")
             .bind(agent_protocol::MAX_EXECUTION_EVENT_BYTES as i64).bind(&identity.session_id)
             .bind(&identity.turn_id).bind(&identity.session_id).fetch_optional(&self.pool).await.map_err(database_error)?;
         let (body,) =

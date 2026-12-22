@@ -50,7 +50,9 @@ impl DatabaseSessionStore {
     }
 
     pub(super) async fn fetch_session_row(&self, session_key: &str) -> TalosResult<Option<Row>> {
-        let sql = format!("SELECT {SESSION_COLUMNS} FROM sessions WHERE session_key = ?");
+        let sql = format!(
+            "SELECT {SESSION_COLUMNS} FROM sessions WHERE session_key = ? AND registered = 1"
+        );
         self.storage.query_opt(&sql, &[session_key]).await
     }
 }

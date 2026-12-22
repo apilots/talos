@@ -43,7 +43,7 @@ async fn confirmed_removal_retires_inventory_and_preserves_binding() {
         .unwrap();
     assert!(page.is_empty());
     let retired: i64 = sqlx::query_scalar(
-        "SELECT retired FROM agent_bindings WHERE node_id='node-a' AND agent_id='reviewer'",
+        "SELECT retired FROM agents WHERE node_id='node-a' AND agent_id='reviewer' AND user_id='' AND pending=0",
     )
     .fetch_one(storage.pool())
     .await

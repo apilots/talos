@@ -11,7 +11,7 @@ pub(super) async fn apply(
     let id = &request.session_id;
     let generation = request.generation as i64;
     let current: i64 = sqlx::query_scalar(
-        "SELECT delivered_offset FROM execution_sessions WHERE session_id=? AND generation=?",
+        "SELECT delivered_offset FROM sessions WHERE session_key=? AND generation=? AND binding_json IS NOT NULL",
     )
     .bind(id)
     .bind(generation)
@@ -29,7 +29,7 @@ pub(super) async fn apply(
             ));
         }
         if end > current {
-            let changed=sqlx::query("UPDATE execution_sessions SET delivered_offset=?1 WHERE session_id=?2 AND generation=?3
+            let changed=sqlx::query("UPDATE sessions SET delivered_offset=?1 WHERE session_key=?2 AND generation=?3 AND binding_json IS NOT NULL
                 AND EXISTS(SELECT 1 FROM execution_events WHERE session_id=?2 AND generation=?3 AND event_offset=?1)")
                 .bind(end).bind(id).bind(generation).execute(&mut **tx).await.map_err(database_error)?;
             if changed.rows_affected() != 1 {

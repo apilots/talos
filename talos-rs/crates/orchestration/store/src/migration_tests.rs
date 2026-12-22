@@ -54,16 +54,24 @@ async fn fresh_database_applies_init_migration_and_is_idempotent() {
     .collect();
     for expected in [
         "_sqlx_migrations",
-        "agent_bindings",
+        "agents",
         "agent_nodes",
+        "execution_events",
         "file_tags",
         "files",
         "management_host_identity",
         "projects",
         "sessions",
+        "timeline",
+        "turn_usage",
     ] {
         assert!(tables.contains(expected), "missing table {expected}");
     }
+    let user_version: i64 = sqlx::query_scalar("PRAGMA user_version")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(user_version, 1);
 
     let ledger: Vec<(i64, bool)> =
         sqlx::query_as("SELECT version, success FROM _sqlx_migrations ORDER BY version")
@@ -91,6 +99,11 @@ async fn fresh_database_applies_init_migration_and_is_idempotent() {
 #[tokio::test]
 async fn legacy_tables_are_rejected_without_touching_disk_bytes() {
     let legacy_tables = [
+        "execution_sessions",
+        "session_display",
+        "project_details",
+        "agent_presentation",
+        "agent_bindings",
         "agent_events",
         "worker_event_projection",
         "managed_workers",

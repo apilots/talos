@@ -69,14 +69,14 @@ impl WorkerExecutionStore {
             key: &request.key,
         })?;
         let (authorized, original): (bool, Option<String>) = sqlx::query_as(
-            "SELECT CASE WHEN s.session_id IS NOT NULL THEN
+            "SELECT CASE WHEN s.binding_json IS NOT NULL THEN
                 s.retired=0 AND json_extract(s.binding_json,'$.workspace.user_id')=?2
                 AND json_extract(s.binding_json,'$.agent_id')=?3
-             WHEN d.session_id IS NOT NULL THEN d.user_id=?2 AND d.agent_id=?3
+             WHEN s.session_key IS NOT NULL THEN
+                s.retired=0 AND COALESCE(s.workspace_user_id,s.user_id)=?2 AND s.agent_id=?3
              ELSE 1 END, a.request_json
-             FROM (SELECT ?1 AS session_id) b LEFT JOIN execution_sessions s USING(session_id)
-             LEFT JOIN session_display d USING(session_id)
-             LEFT JOIN turn_admissions a ON a.session_id=s.session_id
+             FROM (SELECT ?1 AS session_key) b LEFT JOIN sessions s USING(session_key)
+             LEFT JOIN turn_admissions a ON a.session_id=s.session_key
                 AND a.generation=s.generation AND a.input_id=?4",
         )
         .bind(&request.session_id)

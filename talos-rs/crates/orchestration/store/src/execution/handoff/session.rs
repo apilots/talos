@@ -1,6 +1,5 @@
 use super::*;
 use agent_protocol::{generated_pb_codecs as pb, harness_pb, SessionSettings, SessionStatistics};
-use prost::Message;
 
 pub(super) async fn import(
     tx: &mut Transaction<'_, Sqlite>,
@@ -56,13 +55,18 @@ pub(super) async fn import(
         created_at: number(data, "created")? as u64,
         last_activity: number(data, "activity")? as u64,
     };
-    let result=sqlx::query("INSERT INTO session_display(session_id,user_id,agent_id,generation,title,pinned,settings,initial_statistics)
-        SELECT ?1,?2,?3,?4,NULLIF(?5,''),?6,?7,?8 WHERE NOT EXISTS(SELECT 1 FROM execution_sessions WHERE session_id=?1 AND
+    let encoded_settings = crate::execution::catalog::encode_session_settings(&settings)?;
+    let encoded_stats = crate::execution::catalog::encode_initial_statistics(&stats)?;
+    let result=sqlx::query("INSERT INTO sessions(session_key,user_id,agent_id,generation,title,pinned,settings,initial_statistics,registered)
+        SELECT ?1,?2,?3,?4,COALESCE(NULLIF(?5,''),''),?6,?7,?8,0 WHERE NOT EXISTS(SELECT 1 FROM sessions WHERE session_key=?1 AND binding_json IS NOT NULL AND
           (retired=1 OR generation<>?4 OR json_extract(binding_json,'$.workspace.user_id')<>?2 OR json_extract(binding_json,'$.agent_id')<>?3))
-        ON CONFLICT(session_id) DO UPDATE SET settings=COALESCE(settings,excluded.settings),initial_statistics=COALESCE(initial_statistics,excluded.initial_statistics)
-        WHERE user_id=?2 AND agent_id=?3 AND generation=?4")
+        ON CONFLICT(session_key) DO UPDATE SET
+          title=COALESCE(NULLIF(sessions.title,''),excluded.title),
+          settings=COALESCE(sessions.settings,excluded.settings),
+          initial_statistics=COALESCE(sessions.initial_statistics,excluded.initial_statistics)
+        WHERE COALESCE(sessions.workspace_user_id,sessions.user_id)=?2 AND sessions.agent_id=?3 AND sessions.generation=?4")
         .bind(id).bind(user).bind(agent).bind(generation).bind(text(data,"title")?).bind(number(data,"pinned")?)
-        .bind(settings.encode_to_vec()).bind(stats.encode_to_vec()).execute(&mut **tx).await.map_err(database_error)?;
+        .bind(encoded_settings).bind(encoded_stats).execute(&mut **tx).await.map_err(database_error)?;
     if result.rows_affected() != 1 {
         return Err(invalid());
     }

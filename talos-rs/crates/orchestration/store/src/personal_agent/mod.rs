@@ -49,13 +49,13 @@ impl StorageAgentMetadataStore {
         let mut transaction = self.storage.begin_transaction().await?;
         transaction
             .execute(
-                "UPDATE agent_bindings SET retired=1,name_key='' WHERE pending=0 AND node_id=? AND agent_id=?",
+                "UPDATE agents SET retired=1,name_key='' WHERE pending=0 AND user_id='' AND node_id=? AND agent_id=?",
                 &[&target.node_id, &target.agent_id],
             )
             .await?;
         transaction
             .execute(
-                "DELETE FROM agent_bindings WHERE pending=1 AND node_id=? AND agent_id=?",
+                "DELETE FROM agents WHERE pending=1 AND node_id=? AND agent_id=?",
                 &[&target.node_id, &target.agent_id],
             )
             .await?;
@@ -73,7 +73,7 @@ impl StorageAgentMetadataStore {
         let mut transaction = self.storage.begin_transaction().await?;
         transaction
             .execute(
-                "UPDATE agent_bindings SET retired=1,name_key='' WHERE pending=0 AND node_id=?",
+                "UPDATE agents SET retired=1,name_key='' WHERE pending=0 AND user_id='' AND node_id=?",
                 &[node_id],
             )
             .await?;
@@ -106,9 +106,9 @@ async fn upsert_observation(
     }
     let updated = transaction
         .execute(
-            "INSERT INTO agent_bindings(node_id,agent_id,conversation_session_id,name_key,system,retired,created_at)
-             SELECT ?,?,?,lower(?),?,0,? FROM agent_nodes WHERE node_id=? AND revoked=0
-             ON CONFLICT(node_id,agent_id) WHERE pending=0 DO UPDATE SET conversation_session_id=excluded.conversation_session_id,
+            "INSERT INTO agents(node_id,agent_id,user_id,conversation_session_id,name_key,system,retired,created_at)
+             SELECT ?,?,'',?,lower(?),?,0,? FROM agent_nodes WHERE node_id=? AND revoked=0
+             ON CONFLICT(node_id,agent_id,user_id) WHERE pending=0 DO UPDATE SET conversation_session_id=excluded.conversation_session_id,
                name_key=excluded.name_key,system=excluded.system,retired=0",
             &[node_id,&value.agent_id,value.conversation_session_id.as_deref().unwrap_or(""),
               if value.system { "" } else { value.name.trim() },if value.system {"1"} else {"0"},now,node_id],

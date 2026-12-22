@@ -47,40 +47,17 @@ async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes()
     let storage = talos_store::in_memory_storage_with_max_connections(5)
         .await
         .unwrap();
-    let nodes = crate::AgentNodeService::new(Arc::new(
-        talos_store::node::DatabaseAgentNodeStore::new(&storage),
-    ));
+    let nodes = crate::ProductNodeAccess::local(
+        Arc::new(talos_store::node::DatabaseAgentNodeStore::new(&storage)),
+        Default::default(),
+    );
     let actor = crate::Actor::regular("user-1");
-    let created = nodes
-        .create_node(
+    let node_id = nodes
+        .seed_remote_node_for_test(
             &actor,
-            crate::CreateNodeRequest {
-                display_name: "Catalog Worker".into(),
-                endpoint: None,
-                owner_user_id: None,
-                credential_expires_at: chrono::Utc::now().timestamp() + 3600,
-            },
-        )
-        .await
-        .unwrap();
-    let node_id = created.node.node_id;
-    let principal = nodes
-        .authenticate_registration(&agent_protocol::NodeAuth {
-            node_id: node_id.clone(),
-            token: created.credential.token,
-        })
-        .await
-        .unwrap();
-    nodes
-        .register(
-            &principal,
-            agent_protocol::RegisterParams {
-                node_type: talos_types::NodeType::Managed,
-                system_info: None,
-                deployments: vec![agent_protocol::Deployment {
-                    agent_id: "default".into(),
-                }],
-            },
+            "Catalog Worker",
+            Some(talos_types::NodeType::Managed),
+            false,
         )
         .await
         .unwrap();
@@ -90,7 +67,7 @@ async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes()
         Arc::new(StorageProjectStore::new(storage).await.unwrap()),
         coordinator,
     )
-    .with_managed_nodes(nodes.into());
+    .with_managed_nodes(nodes);
     let record = service
         .create_session(CreateSessionParams {
             session_id: Some("remote-session".into()),

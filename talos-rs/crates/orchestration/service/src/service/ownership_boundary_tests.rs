@@ -8,21 +8,13 @@ async fn send_policy_never_falls_back_to_server_config_for_an_inaccessible_compu
     };
 
     let (service, _) = test_application_mode(TestAgentExecutionMode::Accepted).await;
-    let computer = service
+    let node_id = service
         .nodes
-        .create_node(
-            &Actor::regular("owner"),
-            crate::CreateNodeRequest {
-                display_name: "Private Computer".into(),
-                endpoint: None,
-                owner_user_id: None,
-                credential_expires_at: chrono::Utc::now().timestamp() + 3600,
-            },
-        )
+        .seed_remote_node_for_test(&Actor::regular("owner"), "Private Computer", None, false)
         .await
         .unwrap();
     for (actor, node) in [
-        (Actor::regular("other"), computer.node.node_id),
+        (Actor::regular("other"), node_id),
         (
             Actor::regular("admin").with_role(talos_auth::UserRole::Admin),
             "missing-computer".into(),
@@ -59,47 +51,18 @@ async fn product_ownership_rejects_personal_worker_without_relay_scope() {
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     let (service, store) = test_application_with_remote_worker(storage).await;
     let actor = Actor::regular("member-user");
-    let created = service
+    let created_node_id = service
         .nodes
-        .create_node(
+        .seed_remote_node_for_test(
             &actor,
-            crate::CreateNodeRequest {
-                display_name: "Personal Computer".into(),
-                endpoint: None,
-                owner_user_id: None,
-                credential_expires_at: chrono::Utc::now().timestamp() + 3600,
-            },
-        )
-        .await
-        .unwrap();
-    let principal = service
-        .nodes
-        .server()
-        .unwrap()
-        .authenticate_registration(&agent_protocol::NodeAuth {
-            node_id: created.node.node_id.clone(),
-            token: created.credential.token,
-        })
-        .await
-        .unwrap();
-    service
-        .nodes
-        .server()
-        .unwrap()
-        .register(
-            &principal,
-            agent_protocol::RegisterParams {
-                node_type: talos_types::NodeType::Personal,
-                system_info: None,
-                deployments: vec![agent_protocol::Deployment {
-                    agent_id: "default".into(),
-                }],
-            },
+            "Personal Computer",
+            Some(talos_types::NodeType::Personal),
+            false,
         )
         .await
         .unwrap();
     let mut request = create_session_params("personal-without-relay", request_source(), None);
-    request.node_id = Some(created.node.node_id.clone());
+    request.node_id = Some(created_node_id.clone());
     let error = service.create_session(&actor, request).await.unwrap_err();
     assert!(error.is_code(talos_error::ErrorCode::PermissionDenied));
     assert!(store
@@ -108,7 +71,7 @@ async fn product_ownership_rejects_personal_worker_without_relay_scope() {
         .unwrap()
         .is_none());
     let mut request = start_turn_request("personal-turn-without-relay", "hello");
-    request.node_id = Some(created.node.node_id.clone());
+    request.node_id = Some(created_node_id.clone());
     assert!(service
         .start_turn(&actor, request_source(), request, None)
         .await
@@ -144,22 +107,22 @@ async fn product_ownership_rejects_personal_worker_without_relay_scope() {
     record.id = "persisted-personal-binding".into();
     assert!(service
         .access
-        .worker_environment(&actor, &created.node.node_id)
+        .worker_environment(&actor, &created_node_id)
         .await
         .err()
         .unwrap()
         .is_code(talos_error::ErrorCode::PermissionDenied));
     assert!(service
         .access
-        .desktop_environment(&actor, &created.node.node_id)
+        .desktop_environment(&actor, &created_node_id)
         .await
         .is_ok());
     assert!(service
         .access
-        .desktop_environment(&Actor::regular("other-owner"), &created.node.node_id)
+        .desktop_environment(&Actor::regular("other-owner"), &created_node_id)
         .await
         .is_err());
-    record.execution_node_id = created.node.node_id;
+    record.execution_node_id = created_node_id;
     store.insert_session_record(&record).await.unwrap();
     assert!(service
         .get_session(&actor, &record.id)
@@ -190,72 +153,24 @@ async fn permanently_removed_cloud_worker_blocks_detail_reads_but_permits_cleanu
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     let (service, store) = test_application_with_remote_worker(storage.clone()).await;
     let actor = Actor::regular("member-user");
-    let node = service
+    let node_id = service
         .nodes
-        .create_node(
+        .seed_remote_node_for_test(
             &actor,
-            crate::CreateNodeRequest {
-                display_name: "Removed Cloud Worker".into(),
-                endpoint: None,
-                owner_user_id: None,
-                credential_expires_at: chrono::Utc::now().timestamp() + 3600,
-            },
-        )
-        .await
-        .unwrap();
-    let principal = service
-        .nodes
-        .server()
-        .unwrap()
-        .authenticate_registration(&agent_protocol::NodeAuth {
-            node_id: node.node.node_id.clone(),
-            token: node.credential.token,
-        })
-        .await
-        .unwrap();
-    let registration = service
-        .nodes
-        .server()
-        .unwrap()
-        .register(
-            &principal,
-            agent_protocol::RegisterParams {
-                node_type: talos_types::NodeType::Managed,
-                system_info: None,
-                deployments: vec![agent_protocol::Deployment {
-                    agent_id: "default".into(),
-                }],
-            },
-        )
-        .await
-        .unwrap();
-    service
-        .nodes
-        .server()
-        .unwrap()
-        .mark_registration_published(
-            &agent_protocol::NodeAuth {
-                node_id: node.node.node_id.clone(),
-                token: registration.lease_token,
-            },
-            Arc::new(|| Box::pin(async {})),
-            Arc::new(|_| Box::pin(async { Ok(()) })),
+            "Removed Cloud Worker",
+            Some(talos_types::NodeType::Managed),
+            true,
         )
         .await
         .unwrap();
     let mut request = create_session_params("retained-cloud-history", request_source(), None);
-    request.node_id = Some(node.node.node_id.clone());
+    request.node_id = Some(node_id.clone());
     let session = service.create_session(&actor, request).await.unwrap();
     sqlx::query("INSERT INTO projects(project_id,user_id,execution_node_id,state) VALUES('removed-project',?,?,'active')")
-        .bind(&actor.user_id).bind(&node.node.node_id).execute(storage.pool()).await.unwrap();
+        .bind(&actor.user_id).bind(&node_id).execute(storage.pool()).await.unwrap();
     service
         .nodes
-        .delete_computer(
-            &actor,
-            talos_types::DeleteComputerRequest {
-                node_id: node.node.node_id,
-            },
-        )
+        .delete_remote_node_for_test(&actor, &node_id)
         .await
         .unwrap();
     assert!(service

@@ -33,7 +33,7 @@ impl WorkerExecutionStore {
         let second = Arc::new(self.session_gate(sessions[1])?.write_owned().await);
 
         let existing: Option<(String, Option<String>, Option<String>, bool)> = sqlx::query_as(
-            "SELECT binding_json,forked_from_session_id,forked_at_turn_id,retired FROM execution_sessions WHERE session_id=?",
+            "SELECT binding_json,forked_from_session_id,forked_at_turn_id,retired FROM sessions WHERE session_key=? AND binding_json IS NOT NULL",
         )
         .bind(&target.session_id)
         .fetch_optional(&self.pool)
@@ -56,12 +56,13 @@ impl WorkerExecutionStore {
 
         let mut snapshot = self.pool.begin().await.map_err(database_error)?;
         let (generation, _) = Self::binding(&mut snapshot, source).await?;
-        let source_binding_json: String =
-            sqlx::query_scalar("SELECT binding_json FROM execution_sessions WHERE session_id = ?")
-                .bind(&source.session_id)
-                .fetch_one(&mut *snapshot)
-                .await
-                .map_err(database_error)?;
+        let source_binding_json: String = sqlx::query_scalar(
+            "SELECT binding_json FROM sessions WHERE session_key = ? AND binding_json IS NOT NULL",
+        )
+        .bind(&source.session_id)
+        .fetch_one(&mut *snapshot)
+        .await
+        .map_err(database_error)?;
         let boundary: Option<i64> = sqlx::query_scalar(
             "SELECT event_offset FROM execution_events
              WHERE session_id=? AND generation=? AND turn_id=? AND json_extract(settlement_json,'$.type')='finished'
@@ -149,10 +150,22 @@ impl WorkerExecutionStore {
 
         let mut tx = self.pool.begin().await.map_err(database_error)?;
         sqlx::query(
-            "INSERT INTO execution_sessions(session_id,binding_json,forked_from_session_id,forked_at_turn_id,log_end)
-             VALUES (?,?,?,?,?)",
+            "INSERT INTO sessions(session_key,user_id,agent_id,workspace_id,binding_json,forked_from_session_id,forked_at_turn_id,log_end,registered)
+             VALUES (?,?,?,?,?,?,?,?,0)
+             ON CONFLICT(session_key) DO UPDATE SET
+                 binding_json=excluded.binding_json,
+                 workspace_id=CASE WHEN sessions.registered=0 THEN excluded.workspace_id ELSE sessions.workspace_id END,
+                 forked_from_session_id=excluded.forked_from_session_id,
+                 forked_at_turn_id=excluded.forked_at_turn_id,
+                 log_end=excluded.log_end
+             WHERE sessions.binding_json IS NULL
+               AND COALESCE(sessions.workspace_user_id,sessions.user_id)=excluded.user_id
+               AND sessions.agent_id=excluded.agent_id",
         )
         .bind(&target.session_id)
+        .bind(&target.workspace.user_id)
+        .bind(&target.agent_id)
+        .bind(&target.workspace.workspace_id)
         .bind(super::super::session_list::attach_stored_session_scope(
             target,
             source_scope.as_ref(),
@@ -243,7 +256,7 @@ impl WorkerExecutionStore {
         let copied_through = *offsets.get(&cutoff).ok_or_else(conflict)?;
         sqlx::query("UPDATE execution_events SET settled=1 WHERE session_id=? AND event_offset<=? AND settlement_json IS NOT NULL")
             .bind(&target.session_id).bind(copied_through).execute(&mut *tx).await.map_err(database_error)?;
-        sqlx::query("UPDATE execution_sessions SET memory_processed_until=? WHERE session_id=?")
+        sqlx::query("UPDATE sessions SET memory_processed_until=? WHERE session_key=?")
             .bind(copied_through)
             .bind(&target.session_id)
             .execute(&mut *tx)

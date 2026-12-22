@@ -35,8 +35,6 @@ mod test_support;
 pub use access::Actor;
 #[cfg(feature = "product")]
 pub use account::AccountService;
-#[cfg(feature = "control-plane")]
-pub use agent_node::{AgentNodeRevocationHook, AgentNodeService, NodePrincipal};
 #[cfg(feature = "product")]
 pub use agent_node::{
     CreateNodeRequest, GetNodeRequest, ListNodesRequest, ProductNodeAccess,

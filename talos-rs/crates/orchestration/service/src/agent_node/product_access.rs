@@ -1,9 +1,17 @@
-//! Thin product capability adapter. Registration and managed state exist only in Server.
+//! Thin product capability adapter for personal Computers and single-node Server storage.
 use super::ComputerManagement;
 use crate::Actor;
-use agent_protocol::NodeAdmissionGates;
+use agent_protocol::{AgentDefinitionObservation, NodeAdmissionGates};
 use std::sync::{Arc, RwLock};
+use talos_auth::UserRole;
 use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_store::{
+    node::{
+        AgentNodeStore, ListNodesParams, NodeListScope, NodeRecord, RenameNodeParams,
+        SetNodeStatusParams,
+    },
+    personal_agent::StorageAgentMetadataStore,
+};
 use talos_types::*;
 
 #[derive(Clone)]
@@ -11,31 +19,22 @@ pub struct ProductNodeAccess {
     kind: ProductNodes,
     admission: Arc<NodeAdmissionGates>,
 }
+
 #[derive(Clone)]
 enum ProductNodes {
     Computer {
         embedded: Arc<NodeInfo>,
         management: Arc<RwLock<Option<Arc<dyn ComputerManagement>>>>,
     },
-    #[cfg(feature = "control-plane")]
-    Server(talos_control_plane::AgentNodeService),
+    Local {
+        store: Arc<dyn AgentNodeStore>,
+        agent_catalog: Option<Arc<StorageAgentMetadataStore>>,
+        #[cfg(test)]
+        test_available_nodes: Arc<RwLock<std::collections::HashSet<String>>>,
+    },
 }
 
 impl ProductNodeAccess {
-    pub(crate) async fn available_node_ids(&self) -> std::collections::HashSet<String> {
-        match &self.kind {
-            #[cfg(feature = "control-plane")]
-            ProductNodes::Server(server) => server.available_node_ids().await,
-            ProductNodes::Computer { embedded, .. } => {
-                if embedded.available {
-                    [embedded.node_id.clone()].into_iter().collect()
-                } else {
-                    Default::default()
-                }
-            }
-        }
-    }
-
     /// Assemble local product access without allocating a registration or managed lifecycle owner.
     pub fn computer(embedded: NodeInfo, admission: Arc<NodeAdmissionGates>) -> Self {
         Self {
@@ -46,18 +45,108 @@ impl ProductNodeAccess {
             admission,
         }
     }
+
+    /// Assemble single-node Server access backed directly by the local node directory store.
+    pub fn local(store: Arc<dyn AgentNodeStore>, admission: Arc<NodeAdmissionGates>) -> Self {
+        Self {
+            kind: ProductNodes::Local {
+                store,
+                agent_catalog: None,
+                #[cfg(test)]
+                test_available_nodes: Default::default(),
+            },
+            admission,
+        }
+    }
+
+    #[must_use]
+    pub fn with_agent_catalog_store(mut self, catalog: Arc<StorageAgentMetadataStore>) -> Self {
+        if let ProductNodes::Local { agent_catalog, .. } = &mut self.kind {
+            *agent_catalog = Some(catalog);
+        }
+        self
+    }
+
+    pub fn is_local(&self) -> bool {
+        matches!(self.kind, ProductNodes::Local { .. })
+    }
+
+    pub async fn local_node(&self) -> TalosResult<Option<NodeInfo>> {
+        match &self.kind {
+            ProductNodes::Computer { embedded, .. } => Ok(Some(embedded.as_ref().clone())),
+            ProductNodes::Local { store, .. } => {
+                Ok(store.get("embedded").await?.map(NodeRecord::into_info))
+            }
+        }
+    }
+
+    pub async fn observe_agent_inventory(
+        &self,
+        node_id: &str,
+        observations: &[AgentDefinitionObservation],
+    ) -> TalosResult<()> {
+        match &self.kind {
+            ProductNodes::Local {
+                agent_catalog: Some(catalog),
+                ..
+            } => catalog.observe(node_id, observations).await,
+            ProductNodes::Local {
+                agent_catalog: None,
+                ..
+            }
+            | ProductNodes::Computer { .. } => Err(unavailable()),
+        }
+    }
+
+    pub(crate) async fn available_node_ids(&self) -> std::collections::HashSet<String> {
+        match &self.kind {
+            ProductNodes::Local {
+                store,
+                #[cfg(test)]
+                test_available_nodes,
+                ..
+            } => {
+                let mut ids = std::collections::HashSet::new();
+                if let Ok(Some(record)) = store.get("embedded").await {
+                    if record.mode == NodeMode::Embedded && record.status == NodeStatus::Enabled {
+                        ids.insert(record.node_id);
+                    }
+                }
+                #[cfg(test)]
+                {
+                    ids.extend(
+                        test_available_nodes
+                            .read()
+                            .expect("test available nodes lock")
+                            .iter()
+                            .cloned(),
+                    );
+                }
+                ids
+            }
+            ProductNodes::Computer { embedded, .. } => {
+                if embedded.available {
+                    [embedded.node_id.clone()].into_iter().collect()
+                } else {
+                    Default::default()
+                }
+            }
+        }
+    }
+
     pub fn admission_gates(&self) -> Arc<NodeAdmissionGates> {
         self.admission.clone()
     }
+
     pub fn set_remote_management(&self, remote: Arc<dyn ComputerManagement>) {
         match &self.kind {
             ProductNodes::Computer { management, .. } => {
                 *management.write().expect("Computer management lock") = Some(remote);
             }
-            #[cfg(feature = "control-plane")]
-            ProductNodes::Server(_) => {}
+            ProductNodes::Local { .. } => {}
         }
     }
+
     fn management(&self) -> TalosResult<Arc<dyn ComputerManagement>> {
         match &self.kind {
             ProductNodes::Computer { management, .. } => management
@@ -65,32 +154,50 @@ impl ProductNodeAccess {
                 .expect("Computer management lock")
                 .clone()
                 .ok_or_else(unavailable),
-            #[cfg(feature = "control-plane")]
-            ProductNodes::Server(_) => Err(unavailable()),
+            ProductNodes::Local { .. } => Err(unavailable()),
         }
     }
-    #[cfg(feature = "control-plane")]
-    pub fn server(&self) -> TalosResult<&talos_control_plane::AgentNodeService> {
-        match &self.kind {
-            ProductNodes::Server(server) => Ok(server),
-            ProductNodes::Computer { .. } => Err(unavailable()),
-        }
-    }
+
     pub async fn list_computers_excluding(
         &self,
         actor: &Actor,
         request: ComputerListRequest,
         excluded: Option<String>,
     ) -> TalosResult<ComputerListResponse> {
-        let _ = &excluded;
         match &self.kind {
-            #[cfg(feature = "control-plane")]
-            ProductNodes::Server(server) => {
-                server
-                    .list_computers_excluding(actor, request, excluded)
-                    .await
+            ProductNodes::Local { store, .. } => {
+                if !actor.auth_disabled {
+                    ensure_management_actor(actor)?;
+                }
+                let scope = if actor.auth_disabled {
+                    NodeListScope::Embedded
+                } else {
+                    NodeListScope::Owner {
+                        user_id: actor.user_id.clone(),
+                        include_embedded: excluded.is_some(),
+                    }
+                };
+                let query = request
+                    .query
+                    .map(|value| value.trim().to_owned())
+                    .filter(|value| !value.is_empty());
+                let page = store
+                    .list(ListNodesParams {
+                        exclude_node_id: excluded.filter(|id| id != "embedded"),
+                        scope,
+                        query,
+                        cursor: request.cursor,
+                        limit: request.limit.unwrap_or(50).clamp(1, 200),
+                    })
+                    .await?;
+                Ok(ComputerListResponse {
+                    data: page.data.into_iter().map(NodeRecord::into_info).collect(),
+                    next_cursor: page.next_cursor,
+                    total: page.total,
+                })
             }
             ProductNodes::Computer { embedded, .. } => {
+                let _ = &excluded;
                 if !actor.auth_disabled {
                     return self.management()?.list(actor, request).await;
                 }
@@ -118,6 +225,7 @@ impl ProductNodeAccess {
             }
         }
     }
+
     pub async fn list_computers(
         &self,
         actor: &Actor,
@@ -125,14 +233,26 @@ impl ProductNodeAccess {
     ) -> TalosResult<ComputerListResponse> {
         self.list_computers_excluding(actor, request, None).await
     }
+
     pub async fn read_computer(
         &self,
         actor: &Actor,
         request: GetNodeRequest,
     ) -> TalosResult<NodeInfo> {
         match &self.kind {
-            #[cfg(feature = "control-plane")]
-            ProductNodes::Server(server) => server.read_computer(actor, request).await,
+            ProductNodes::Local { store, .. } => {
+                if !actor.auth_disabled {
+                    ensure_management_actor(actor)?;
+                }
+                let record = store.get(&request.node_id).await?.ok_or_else(not_found)?;
+                if record.mode != NodeMode::Embedded
+                    && (actor.auth_disabled
+                        || record.owner_user_id.as_deref() != Some(actor.user_id.as_str()))
+                {
+                    return Err(not_found());
+                }
+                Ok(record.into_info())
+            }
             ProductNodes::Computer { embedded, .. } => {
                 if request.node_id == "embedded" {
                     if !actor.auth_disabled && actor.user_id.trim().is_empty() {
@@ -150,149 +270,334 @@ impl ProductNodeAccess {
             }
         }
     }
+
     pub async fn get_node(&self, actor: &Actor, request: GetNodeRequest) -> TalosResult<NodeInfo> {
-        #[cfg(feature = "control-plane")]
-        if let ProductNodes::Server(server) = &self.kind {
-            return server.get_node(actor, request).await;
+        match &self.kind {
+            ProductNodes::Local { store, .. } => {
+                if !actor.auth_disabled
+                    && store.deletion_owner(&request.node_id).await?.as_deref()
+                        == Some(&actor.user_id)
+                {
+                    return Err(TalosError::localized(
+                        talos_error::ErrorLocalization::ComputerRegistrationRemoved,
+                    ));
+                }
+                let record = if actor.role == UserRole::Admin {
+                    ensure_management_actor(actor)?;
+                    store.get(&request.node_id).await?.ok_or_else(not_found)?
+                } else {
+                    owned_node(store.as_ref(), actor, &request.node_id).await?
+                };
+                Ok(record.into_info())
+            }
+            ProductNodes::Computer { .. } => self.read_computer(actor, request).await,
         }
-        self.read_computer(actor, request).await
     }
+
     pub async fn issue_worker_enrollment(
         &self,
         actor: &Actor,
     ) -> TalosResult<WorkerEnrollmentResponse> {
         let _ = actor;
-        match &self.kind {
-            #[cfg(feature = "control-plane")]
-            ProductNodes::Server(server) => server.issue_worker_enrollment(actor).await,
-            ProductNodes::Computer { .. } => Err(unavailable()),
-        }
+        Err(unavailable())
     }
+
     pub async fn create_node(
         &self,
         actor: &Actor,
         request: CreateNodeRequest,
     ) -> TalosResult<CreatedNode> {
-        #[cfg(feature = "control-plane")]
-        if let ProductNodes::Server(server) = &self.kind {
-            return server.create_node(actor, request).await;
+        match &self.kind {
+            ProductNodes::Local { .. } => Err(unavailable()),
+            ProductNodes::Computer { .. } => self.management()?.create(actor, request).await,
         }
-        self.management()?.create(actor, request).await
     }
+
     pub async fn update_node(
         &self,
         actor: &Actor,
         request: UpdateNodeRequest,
     ) -> TalosResult<NodeInfo> {
-        #[cfg(feature = "control-plane")]
-        if let ProductNodes::Server(server) = &self.kind {
-            return server.update_node(actor, request).await;
+        match &self.kind {
+            ProductNodes::Local { .. } => Err(unavailable()),
+            ProductNodes::Computer { .. } => self.management()?.update(actor, request).await,
         }
-        self.management()?.update(actor, request).await
     }
+
     pub async fn rename_computer(
         &self,
         actor: &Actor,
         request: RenameComputerRequest,
     ) -> TalosResult<NodeInfo> {
-        #[cfg(feature = "control-plane")]
-        if let ProductNodes::Server(server) = &self.kind {
-            return server.rename_computer(actor, request).await;
+        match &self.kind {
+            ProductNodes::Local { store, .. } => {
+                validate_display_name(&request.display_name)?;
+                owned_node(store.as_ref(), actor, &request.node_id).await?;
+                let record = store
+                    .rename(RenameNodeParams {
+                        node_id: request.node_id,
+                        display_name: request.display_name,
+                        now_at: now(),
+                    })
+                    .await?;
+                Ok(record.into_info())
+            }
+            ProductNodes::Computer { .. } => self.management()?.rename(actor, request).await,
         }
-        self.management()?.rename(actor, request).await
     }
+
     pub async fn set_computer_status(
         &self,
         actor: &Actor,
         request: SetComputerStatusRequest,
     ) -> TalosResult<NodeInfo> {
-        #[cfg(feature = "control-plane")]
-        if let ProductNodes::Server(server) = &self.kind {
-            return server.set_computer_status(actor, request).await;
+        match &self.kind {
+            ProductNodes::Local { store, .. } => {
+                owned_node(store.as_ref(), actor, &request.node_id).await?;
+                let record = store
+                    .set_status(SetNodeStatusParams {
+                        node_id: request.node_id,
+                        status: request.status,
+                        now_at: now(),
+                    })
+                    .await?;
+                Ok(record.into_info())
+            }
+            ProductNodes::Computer { .. } => self.management()?.set_status(actor, request).await,
         }
-        self.management()?.set_status(actor, request).await
     }
+
     pub async fn rotate_credential(
         &self,
         actor: &Actor,
         request: RotateCredentialRequest,
     ) -> TalosResult<NodeCredential> {
-        #[cfg(feature = "control-plane")]
-        if let ProductNodes::Server(server) = &self.kind {
-            return server.rotate_credential(actor, request).await;
+        match &self.kind {
+            ProductNodes::Local { .. } => Err(unavailable()),
+            ProductNodes::Computer { .. } => {
+                self.management()?.rotate_credential(actor, request).await
+            }
         }
-        self.management()?.rotate_credential(actor, request).await
     }
+
     pub async fn delete_computer(
         &self,
         actor: &Actor,
         request: DeleteComputerRequest,
     ) -> TalosResult<DeleteComputerResponse> {
-        #[cfg(feature = "control-plane")]
-        if let ProductNodes::Server(server) = &self.kind {
-            return server.delete_computer(actor, request).await;
+        match &self.kind {
+            ProductNodes::Local { .. } => Err(unavailable()),
+            ProductNodes::Computer { .. } => self.management()?.delete(actor, request).await,
         }
-        self.management()?.delete(actor, request).await
     }
+
     pub async fn node_type(&self, actor: &Actor, node_id: &str) -> TalosResult<Option<NodeType>> {
-        #[cfg(feature = "control-plane")]
-        if let ProductNodes::Server(server) = &self.kind {
-            return server.node_type(actor, node_id).await;
+        match &self.kind {
+            ProductNodes::Local { store, .. } => {
+                Ok(owned_node(store.as_ref(), actor, node_id).await?.node_type)
+            }
+            ProductNodes::Computer { .. } => {
+                let _ = (actor, node_id);
+                Err(denied())
+            }
         }
-        let _ = (actor, node_id);
-        Err(denied())
     }
+
     pub async fn ensure_execution_node_type(
         &self,
         node_id: &str,
         user_id: &str,
         expected: NodeType,
     ) -> TalosResult<()> {
-        #[cfg(feature = "control-plane")]
-        if let ProductNodes::Server(server) = &self.kind {
-            return server
-                .ensure_execution_node_type(node_id, user_id, expected)
-                .await;
+        match &self.kind {
+            ProductNodes::Local { store, .. } => {
+                let record = store.get(node_id).await?.ok_or_else(not_found)?;
+                if record.mode != NodeMode::Remote
+                    || record.owner_user_id.as_deref() != Some(user_id)
+                    || record.node_type != Some(expected)
+                {
+                    return Err(TalosError::new(
+                        ErrorCode::PermissionDenied,
+                        "Worker execution belongs to another product authority.",
+                    ));
+                }
+                Ok(())
+            }
+            ProductNodes::Computer { .. } => {
+                let _ = (user_id, expected);
+                local_only(node_id)
+            }
         }
-        let _ = (user_id, expected);
-        local_only(node_id)
     }
+
     pub async fn execution_node_permanently_removed(
         &self,
         node_id: &str,
         user_id: &str,
     ) -> TalosResult<bool> {
-        #[cfg(feature = "control-plane")]
-        if let ProductNodes::Server(server) = &self.kind {
-            return server
-                .execution_node_permanently_removed(node_id, user_id)
-                .await;
-        }
-        let _ = (node_id, user_id);
-        Ok(false)
-    }
-}
-#[cfg(feature = "control-plane")]
-impl From<talos_control_plane::AgentNodeService> for ProductNodeAccess {
-    fn from(server: talos_control_plane::AgentNodeService) -> Self {
-        Self {
-            admission: server.admission_gates(),
-            kind: ProductNodes::Server(server),
+        match &self.kind {
+            ProductNodes::Local { store, .. } => {
+                Ok(store.deletion_owner(node_id).await?.as_deref() == Some(user_id))
+            }
+            ProductNodes::Computer { .. } => {
+                let _ = (node_id, user_id);
+                Ok(false)
+            }
         }
     }
+
+    #[cfg(test)]
+    pub(crate) fn store(&self) -> TalosResult<&Arc<dyn AgentNodeStore>> {
+        match &self.kind {
+            ProductNodes::Local { store, .. } => Ok(store),
+            ProductNodes::Computer { .. } => Err(unavailable()),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_node_available(&self, node_id: &str, available: bool) {
+        if let ProductNodes::Local {
+            test_available_nodes,
+            ..
+        } = &self.kind
+        {
+            let mut guard = test_available_nodes
+                .write()
+                .expect("test available nodes lock");
+            if available {
+                guard.insert(node_id.to_owned());
+            } else {
+                guard.remove(node_id);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn seed_remote_node_for_test(
+        &self,
+        actor: &Actor,
+        display_name: &str,
+        node_type: Option<NodeType>,
+        available: bool,
+    ) -> TalosResult<String> {
+        use talos_store::node::{CreateNodeParams, RegisterNodeParams};
+
+        let store = self.store()?;
+        let node_id = uuid::Uuid::new_v4().to_string();
+        let now_at = now();
+        let cred_hash = [1_u8; 32];
+        store
+            .create(CreateNodeParams {
+                node_id: node_id.clone(),
+                owner_user_id: Some(actor.user_id.clone()),
+                display_name: display_name.to_owned(),
+                mode: NodeMode::Remote,
+                endpoint: None,
+                credential_hash: Some(cred_hash),
+                credential_expires_at: Some(now_at + 3600),
+                now_at,
+            })
+            .await?;
+        if let Some(node_type) = node_type {
+            store
+                .register(RegisterNodeParams {
+                    node_type,
+                    system_info: None,
+                    node_id: node_id.clone(),
+                    expected_credential_hash: cred_hash,
+                    lease_token_hash: [2_u8; 32],
+                    lease_expires_at: now_at + 90,
+                    now_at,
+                })
+                .await?;
+        }
+        if available {
+            self.set_test_node_available(&node_id, true);
+        }
+        Ok(node_id)
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn delete_remote_node_for_test(
+        &self,
+        actor: &Actor,
+        node_id: &str,
+    ) -> TalosResult<()> {
+        let store = self.store()?;
+        let expected_lease = store
+            .get(node_id)
+            .await?
+            .and_then(|record| record.lease_token_hash);
+        store
+            .delete_owned(node_id, &actor.user_id, expected_lease)
+            .await?;
+        self.set_test_node_available(node_id, false);
+        Ok(())
+    }
 }
+
+async fn owned_node(
+    store: &dyn AgentNodeStore,
+    actor: &Actor,
+    node_id: &str,
+) -> TalosResult<NodeRecord> {
+    ensure_management_actor(actor)?;
+    let record = store.get(node_id).await?.ok_or_else(not_found)?;
+    if record.mode != NodeMode::Remote
+        || (actor.role != UserRole::Admin
+            && record.owner_user_id.as_deref() != Some(actor.user_id.as_str()))
+    {
+        return Err(not_found());
+    }
+    Ok(record)
+}
+
+fn ensure_management_actor(actor: &Actor) -> TalosResult<()> {
+    if actor.auth_disabled || actor.user_id.trim().is_empty() {
+        return Err(unauthenticated());
+    }
+    Ok(())
+}
+
+fn validate_display_name(name: &str) -> TalosResult<()> {
+    if name.trim().is_empty() {
+        return Err(TalosError::new(
+            ErrorCode::InvalidRequest,
+            "Agent node display name is required",
+        ));
+    }
+    Ok(())
+}
+
+fn now() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
+fn unauthenticated() -> TalosError {
+    TalosError::new(
+        ErrorCode::Unauthenticated,
+        "Agent node authentication failed",
+    )
+}
+
+fn not_found() -> TalosError {
+    TalosError::new(ErrorCode::ResourceNotFound, "Agent node not found")
+}
+
 fn unavailable() -> TalosError {
     TalosError::new(
         ErrorCode::ServiceUnavailable,
-        "This operation requires the Talos Server control plane.",
+        "This operation requires Talos Connections.",
     )
 }
+
 fn denied() -> TalosError {
     TalosError::new(
         ErrorCode::PermissionDenied,
         "Personal products operate only their embedded Worker.",
     )
 }
+
 fn local_only(node_id: &str) -> TalosResult<()> {
     if node_id == "embedded" {
         Ok(())

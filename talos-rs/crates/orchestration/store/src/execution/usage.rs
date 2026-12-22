@@ -14,7 +14,7 @@ pub(super) async fn ensure_settled(
     generation: u64,
 ) -> TalosResult<()> {
     let pending: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM execution_events e JOIN execution_sessions s USING(session_id,generation)
+        "SELECT EXISTS(SELECT 1 FROM execution_events e JOIN sessions s ON s.session_key=e.session_id AND s.generation=e.generation
         WHERE e.session_id=? AND e.generation=? AND e.settlement_json IS NOT NULL AND
         (e.usage_pending=1 OR (e.settled=0 AND e.event_offset<=s.delivered_offset)))",
     )
@@ -44,7 +44,7 @@ impl WorkerExecutionStore {
         }
         let expected = i64::try_from(expected).map_err(|_| conflict())?;
         let next = i64::try_from(next).map_err(|_| conflict())?;
-        let changed = sqlx::query("UPDATE execution_sessions SET memory_processed_until = ? WHERE session_id = ? AND memory_processed_until = ? AND ? <= COALESCE((SELECT MAX(event_offset) FROM execution_events WHERE session_id = ? AND generation = execution_sessions.generation),0)")
+        let changed = sqlx::query("UPDATE sessions SET memory_processed_until = ? WHERE session_key = ? AND binding_json IS NOT NULL AND memory_processed_until = ? AND ? <= COALESCE((SELECT MAX(event_offset) FROM execution_events WHERE session_id = ? AND generation = sessions.generation),0)")
             .bind(next).bind(session_id).bind(expected).bind(next).bind(session_id).execute(&self.pool).await.map_err(database_error)?.rows_affected();
         if changed != 1 {
             return Err(conflict());
@@ -87,7 +87,7 @@ impl WorkerExecutionStore {
     ) -> TalosResult<()> {
         let row: Option<(String, i64, i64, String)> = sqlx::query_as(
             "SELECT s.binding_json,e.body_offset,e.body_bytes,e.settlement_json FROM execution_events e
-             JOIN execution_sessions s USING(session_id,generation)
+             JOIN sessions s ON s.session_key=e.session_id AND s.generation=e.generation
              WHERE e.session_id=? AND e.generation=? AND e.event_offset=? AND e.usage_pending=1",
         )
         .bind(id)

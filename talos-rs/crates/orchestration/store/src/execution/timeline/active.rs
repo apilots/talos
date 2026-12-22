@@ -15,14 +15,14 @@ pub(super) async fn active(
                 COALESCE(json_extract(e.settlement_json,'$.type')='waitingForInput',0),
                 COALESCE(c.cancellation_requested,0),
                 (SELECT a.request_json FROM turn_admissions a
-                 WHERE a.session_id=s.session_id AND a.generation=s.generation
+                 WHERE a.session_id=s.session_key AND a.generation=s.generation
                    AND a.turn_id=s.active_turn_id ORDER BY a.first_offset LIMIT 1)
-         FROM execution_sessions s JOIN execution_events e ON e.session_id=s.session_id
+         FROM sessions s JOIN execution_events e ON e.session_id=s.session_key
            AND e.generation=s.generation AND e.turn_id=s.active_turn_id
          JOIN timeline t ON t.worker_offset=e.event_offset
-         LEFT JOIN turn_checkpoints c ON c.session_id=s.session_id
+         LEFT JOIN turn_checkpoints c ON c.session_id=s.session_key
            AND c.generation=s.generation AND c.turn_id=s.active_turn_id
-         WHERE s.session_id=? AND s.generation=? AND s.retired=0
+         WHERE s.session_key=? AND s.generation=? AND s.binding_json IS NOT NULL AND s.retired=0
          ORDER BY e.event_offset DESC LIMIT 1",
     )
     .bind(id)

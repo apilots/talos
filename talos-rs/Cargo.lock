@@ -9,29 +9,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
-name = "agent-client"
-version = "0.1.24-SNAPSHOT"
-dependencies = [
- "agent-pb",
- "agent-protocol",
- "futures-util",
- "prost",
- "reqwest 0.12.28",
- "reqwest-websocket",
- "rustls",
- "talos-agent-api",
- "talos-error",
- "talos-memory",
- "talos-types",
- "tokio",
- "tokio-stream",
- "tokio-util",
- "tonic",
- "tungstenite 0.27.0",
- "uuid",
-]
-
-[[package]]
 name = "agent-client-protocol"
 version = "5.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6194,7 +6171,6 @@ dependencies = [
  "talos-channel",
  "talos-config",
  "talos-connections",
- "talos-control-plane",
  "talos-coordinator",
  "talos-error",
  "talos-fs",
@@ -6358,35 +6334,6 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
-]
-
-[[package]]
-name = "talos-control-plane"
-version = "0.1.24-SNAPSHOT"
-dependencies = [
- "agent-protocol",
- "async-trait",
- "base64 0.22.1",
- "chrono",
- "getrandom 0.2.17",
- "ring",
- "serde_json",
- "sha2 0.10.9",
- "sqlx",
- "subtle",
- "talos-auth",
- "talos-config",
- "talos-coordinator",
- "talos-error",
- "talos-logging",
- "talos-storage",
- "talos-store",
- "talos-types",
- "tempfile",
- "tokio",
- "tokio-util",
- "url",
- "uuid",
 ]
 
 [[package]]
@@ -6922,7 +6869,6 @@ dependencies = [
  "talos-agent-provider-kernel",
  "talos-auth",
  "talos-config",
- "talos-control-plane",
  "talos-coordinator",
  "talos-error",
  "talos-file-preview",

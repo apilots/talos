@@ -108,11 +108,12 @@ async fn profile_retention_runs_only_when_embedded_worker_is_enabled() {
         storage.clone(),
     )
     .await;
-    service
-        .nodes
-        .server()
-        .unwrap()
-        .register_embedded(true)
+    let node_store = service.nodes.store().unwrap();
+    node_store
+        .upsert_embedded(
+            talos_types::NodeStatus::Enabled,
+            chrono::Utc::now().timestamp(),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -125,11 +126,11 @@ async fn profile_retention_runs_only_when_embedded_worker_is_enabled() {
             .unwrap(),
         Some(0)
     );
-    service
-        .nodes
-        .server()
-        .unwrap()
-        .register_embedded(false)
+    node_store
+        .upsert_embedded(
+            talos_types::NodeStatus::Disabled,
+            chrono::Utc::now().timestamp(),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -174,66 +175,31 @@ async fn profile_retention_skips_personal_and_unpublished_workers() {
         talos_types::NodeType::Personal,
         talos_types::NodeType::Managed,
     ] {
-        let created = service
+        let node_id = service
             .nodes
-            .create_node(
+            .seed_remote_node_for_test(
                 &actor,
-                crate::CreateNodeRequest {
-                    display_name: format!("Retention {node_type:?}"),
-                    endpoint: None,
-                    owner_user_id: None,
-                    credential_expires_at: chrono::Utc::now().timestamp() + 3600,
-                },
-            )
-            .await
-            .unwrap();
-        let server = service.nodes.server().unwrap();
-        let principal = server
-            .authenticate_registration(&agent_protocol::NodeAuth {
-                node_id: created.node.node_id.clone(),
-                token: created.credential.token,
-            })
-            .await
-            .unwrap();
-        let registration = server
-            .register(
-                &principal,
-                agent_protocol::RegisterParams {
-                    node_type,
-                    system_info: None,
-                    deployments: vec![agent_protocol::Deployment {
-                        agent_id: "default".into(),
-                    }],
-                },
+                &format!("Retention {node_type:?}"),
+                Some(node_type),
+                false,
             )
             .await
             .unwrap();
         assert_eq!(
             service
                 .retain_worker_profile(
-                    &retention_target(&storage, &created.node.node_id).await,
+                    &retention_target(&storage, &node_id).await,
                     profile_retention_request()
                 )
                 .await
                 .unwrap(),
             None
         );
-        let auth = agent_protocol::NodeAuth {
-            node_id: created.node.node_id.clone(),
-            token: registration.lease_token,
-        };
-        server
-            .mark_registration_published(
-                &auth,
-                Arc::new(|| Box::pin(async {})),
-                Arc::new(|_| Box::pin(async { Ok(()) })),
-            )
-            .await
-            .unwrap();
+        service.nodes.set_test_node_available(&node_id, true);
         assert_eq!(
             service
                 .retain_worker_profile(
-                    &retention_target(&storage, &created.node.node_id).await,
+                    &retention_target(&storage, &node_id).await,
                     profile_retention_request()
                 )
                 .await

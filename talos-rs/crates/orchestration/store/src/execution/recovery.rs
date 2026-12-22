@@ -6,19 +6,19 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use super::{conflict, database_error, decode, WorkerExecutionStore};
 
 const INTERRUPTED: &str = "
-    SELECT s.binding_json, s.active_turn_id FROM execution_sessions s
-    JOIN turn_checkpoints c ON c.session_id=s.session_id
+    SELECT s.binding_json, s.active_turn_id FROM sessions s
+    JOIN turn_checkpoints c ON c.session_id=s.session_key
         AND c.generation=s.generation AND c.turn_id=s.active_turn_id
-    WHERE s.active_turn_id IS NOT NULL AND (c.cancellation_requested = 1 OR COALESCE((
+    WHERE s.binding_json IS NOT NULL AND s.active_turn_id IS NOT NULL AND (c.cancellation_requested = 1 OR COALESCE((
         SELECT json_extract(e.settlement_json, '$.type') FROM execution_events e
-        WHERE e.session_id=s.session_id AND e.generation=s.generation AND e.turn_id=s.active_turn_id
+        WHERE e.session_id=s.session_key AND e.generation=s.generation AND e.turn_id=s.active_turn_id
         ORDER BY e.event_offset DESC LIMIT 1
     ), '') <> 'waitingForInput')";
 
 impl WorkerExecutionStore {
     pub async fn active_session_ids(&self) -> TalosResult<Vec<String>> {
         sqlx::query_scalar(
-            "SELECT session_id FROM execution_sessions WHERE retired=0 AND active_turn_id IS NOT NULL",
+            "SELECT session_key FROM sessions WHERE binding_json IS NOT NULL AND retired=0 AND active_turn_id IS NOT NULL",
         )
         .fetch_all(&self.pool)
         .await
@@ -30,7 +30,7 @@ impl WorkerExecutionStore {
         sqlx::query(
             "UPDATE turn_checkpoints SET cancellation_requested=1
              WHERE session_id=? AND turn_id=? AND generation=(
-                 SELECT generation FROM execution_sessions WHERE session_id=? AND active_turn_id=?
+                 SELECT generation FROM sessions WHERE session_key=? AND active_turn_id=?
              )",
         )
         .bind(&identity.session_id)
@@ -45,7 +45,7 @@ impl WorkerExecutionStore {
 
     pub async fn is_interrupted_turn(&self, turn: &AgentTurnRef) -> TalosResult<bool> {
         sqlx::query_scalar(&format!(
-            "SELECT EXISTS({INTERRUPTED} AND s.session_id=? AND s.active_turn_id=?)"
+            "SELECT EXISTS({INTERRUPTED} AND s.session_key=? AND s.active_turn_id=?)"
         ))
         .bind(&turn.session_id)
         .bind(&turn.turn_id)
@@ -100,7 +100,7 @@ impl WorkerExecutionStore {
         generation: u64,
     ) -> TalosResult<bool> {
         let row: Option<(String, String)> = sqlx::query_as(&format!(
-            "{INTERRUPTED} AND s.session_id=? AND s.active_turn_id=? AND s.generation=?"
+            "{INTERRUPTED} AND s.session_key=? AND s.active_turn_id=? AND s.generation=?"
         ))
         .bind(&context.session_id)
         .bind(&identity.turn_id)

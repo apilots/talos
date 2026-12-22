@@ -11,12 +11,13 @@ pub(super) async fn import(
     // A notice can precede the first admission. As in session_timeline,
     // an execution binding always takes precedence over a display binding.
     let valid: bool = sqlx::query_scalar(
-        "SELECT CASE WHEN s.session_id IS NOT NULL THEN
+        "SELECT CASE WHEN s.binding_json IS NOT NULL THEN
             s.retired=0 AND s.generation=?2 AND json_extract(s.binding_json,'$.workspace.user_id')=?3
             AND json_extract(s.binding_json,'$.agent_id')=?4
-            ELSE ?5 AND d.session_id IS NOT NULL AND d.user_id=?3 AND d.agent_id=?4 AND d.generation=?2 END
-         FROM (SELECT ?1 AS session_id) b LEFT JOIN execution_sessions s USING(session_id)
-         LEFT JOIN session_display d USING(session_id)",
+            ELSE ?5 AND s.session_key IS NOT NULL
+              AND (s.settings IS NOT NULL OR s.initial_statistics IS NOT NULL OR NULLIF(s.title,'') IS NOT NULL OR s.pinned<>0)
+              AND COALESCE(s.workspace_user_id,s.user_id)=?3 AND s.agent_id=?4 AND s.generation=?2 END
+         FROM (SELECT ?1 AS session_key) b LEFT JOIN sessions s USING(session_key)",
     )
     .bind(id)
     .bind(generation)
@@ -42,7 +43,7 @@ pub(super) async fn import(
                     return Err(invalid());
                 }
             }
-            sqlx::query("UPDATE execution_sessions SET dream_ready_offset=MAX(dream_ready_offset,?) WHERE session_id=?")
+            sqlx::query("UPDATE sessions SET dream_ready_offset=MAX(dream_ready_offset,?) WHERE session_key=?")
                 .bind(number(data,"ready")?).bind(id).execute(&mut **tx).await.map_err(database_error)?;
         }
         "memory" => {
@@ -59,7 +60,7 @@ pub(super) async fn import(
             .await
             .map_err(database_error)?
             .ok_or_else(invalid)?;
-            sqlx::query("UPDATE execution_sessions SET memory_processed_until=MAX(memory_processed_until,?) WHERE session_id=?")
+            sqlx::query("UPDATE sessions SET memory_processed_until=MAX(memory_processed_until,?) WHERE session_key=?")
                 .bind(offset).bind(id).execute(&mut **tx).await.map_err(database_error)?;
         }
         "timeline" => {

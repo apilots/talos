@@ -29,19 +29,21 @@ impl WorkerExecutionStore {
             || request.acknowledge_offset.is_some()
             || request.settled_offset.is_some()
         {
-            sqlx::query("UPDATE session_display SET generation=generation WHERE session_id=?")
+            sqlx::query("UPDATE sessions SET generation=generation WHERE session_key=?")
                 .bind(id)
                 .execute(&mut *tx)
                 .await
                 .map_err(database_error)?;
         }
         let (valid, retired): (bool, bool) = sqlx::query_as(
-            "SELECT generation=?4 AND json_extract(binding_json,'$.workspace.user_id')=?2
-                    AND json_extract(binding_json,'$.agent_id')=?3, retired
-             FROM execution_sessions WHERE session_id=?1
-             UNION ALL SELECT generation=?4 AND user_id=?2 AND agent_id=?3, 0
-             FROM session_display WHERE session_id=?1
-               AND NOT EXISTS(SELECT 1 FROM execution_sessions WHERE session_id=?1)",
+            "SELECT CASE WHEN binding_json IS NOT NULL THEN
+                        generation=?4 AND json_extract(binding_json,'$.workspace.user_id')=?2
+                        AND json_extract(binding_json,'$.agent_id')=?3
+                    ELSE
+                        (settings IS NOT NULL OR initial_statistics IS NOT NULL OR NULLIF(title,'') IS NOT NULL OR pinned<>0)
+                        AND generation=?4 AND COALESCE(workspace_user_id,user_id)=?2 AND agent_id=?3
+                    END, retired
+             FROM sessions WHERE session_key=?1",
         )
         .bind(id)
         .bind(user)
@@ -122,9 +124,10 @@ impl WorkerExecutionStore {
                 exact.filter(|_| reply.positions.is_empty() && request.limit == Some(1))
             {
                 let foreign: bool = sqlx::query_scalar(
-                    "SELECT EXISTS(SELECT 1 FROM timeline t JOIN execution_sessions s USING(session_id)
+                    "SELECT EXISTS(SELECT 1 FROM timeline t JOIN sessions s ON s.session_key=t.session_id
                      WHERE t.event_seq=? AND t.session_id<>? AND t.generation=s.generation
-                       AND s.retired=0 AND json_extract(s.binding_json,'$.workspace.user_id')=?)",
+                       AND s.binding_json IS NOT NULL AND s.retired=0
+                       AND json_extract(s.binding_json,'$.workspace.user_id')=?)",
                 )
                 .bind(seq)
                 .bind(id)

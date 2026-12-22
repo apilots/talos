@@ -217,11 +217,6 @@ pub(super) async fn start_server_after_startup(
     )
     .await?;
 
-    let nodes = runtime
-        .node_service
-        .as_ref()
-        .expect("Server product owns the control plane");
-
     let mut http_server = HttpServer::new(
         runtime.service.clone(),
         runtime.event_service.clone(),
@@ -248,7 +243,7 @@ pub(super) async fn start_server_after_startup(
     let shutdown_token = CancellationToken::new();
     http_server = server_product_routing::ServerProductRouter::assemble(
         http_server,
-        nodes.clone(),
+        runtime.service.nodes.clone(),
         runtime.service.clone(),
         shutdown_token.clone(),
     );

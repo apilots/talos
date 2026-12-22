@@ -3,15 +3,37 @@
 use std::path::Path;
 
 use sqlx::{
-    sqlite::{SqliteConnectOptions, SqliteJournalMode},
+    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions},
     Connection, SqliteConnection, SqlitePool,
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
+const FORBIDDEN_TABLES: &[&str] = &[
+    "execution_sessions",
+    "session_display",
+    "project_details",
+    "agent_presentation",
+    "agent_bindings",
+    "agent_events",
+    "pending_handoffs",
+    "dream_jobs",
+    "memory_entries",
+    "users",
+    "user_tokens",
+    "bindings",
+    "sync_bindings",
+    "sync_identity",
+    "sync_account_preferences",
+    "automation_native_job_controls",
+    "resource_revisions",
+    "managed_workers",
+    "managed_worker_deletions",
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DatabaseInspection {
     pub user_version: i64,
-    pub has_execution_sessions: bool,
+    pub has_sessions: bool,
     pub has_legacy_schema: bool,
 }
 
@@ -35,8 +57,14 @@ pub(crate) async fn guard_pool_against_legacy(pool: &SqlitePool) -> TalosResult<
     reject_if_legacy_or_unsupported(&inspection)
 }
 
-/// Prepare the Worker execution tables inside `talos.db`, failing closed on legacy data.
-pub async fn prepare_execution_database(path: &Path) -> TalosResult<()> {
+/// Prepare the unified Talos SQLite schema inside `talos.db`, failing closed on legacy data.
+pub fn prepare_execution_database(
+    path: &Path,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = TalosResult<()>> + Send + '_>> {
+    Box::pin(prepare_execution_database_inner(path))
+}
+
+async fn prepare_execution_database_inner(path: &Path) -> TalosResult<()> {
     reject_legacy_execution_file(&path.with_file_name("worker").join("execution.sqlite"))?;
 
     let exists = path.try_exists().map_err(|error| {
@@ -53,7 +81,7 @@ pub async fn prepare_execution_database(path: &Path) -> TalosResult<()> {
         let inspection = inspection?;
         closed?;
         reject_if_legacy_or_unsupported(&inspection)?;
-        if inspection.user_version == 1 && inspection.has_execution_sessions {
+        if inspection.user_version == 1 && inspection.has_sessions {
             return Ok(());
         }
     } else if let Some(parent) = path.parent() {
@@ -64,49 +92,20 @@ pub async fn prepare_execution_database(path: &Path) -> TalosResult<()> {
         }
     }
 
-    let mut db = SqliteConnection::connect_with(
-        &SqliteConnectOptions::new()
-            .filename(path)
-            .create_if_missing(true)
-            .foreign_keys(true)
-            .journal_mode(SqliteJournalMode::Wal),
-    )
-    .await
-    .map_err(database_error)?;
-    let result = initialize_execution_schema(&mut db).await;
-    let closed = db.close().await.map_err(database_error);
-    result.and(closed)
-}
-
-async fn initialize_execution_schema(db: &mut SqliteConnection) -> TalosResult<()> {
-    sqlx::query("BEGIN IMMEDIATE")
-        .execute(&mut *db)
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(
+            SqliteConnectOptions::new()
+                .filename(path)
+                .create_if_missing(true)
+                .foreign_keys(true)
+                .journal_mode(SqliteJournalMode::Wal),
+        )
         .await
         .map_err(database_error)?;
-    let result: TalosResult<()> = async {
-        let inspection = inspect_connection(db).await?;
-        reject_if_legacy_or_unsupported(&inspection)?;
-        if inspection.user_version == 1 && inspection.has_execution_sessions {
-            return Ok(());
-        }
-        sqlx::Executor::execute(&mut *db, talos_store::EXECUTION_SCHEMA)
-            .await
-            .map_err(database_error)?;
-        sqlx::Executor::execute(&mut *db, talos_store::EXECUTION_ACTIVATION)
-            .await
-            .map_err(database_error)?;
-        Ok(())
-    }
-    .await;
-    if let Err(error) = result {
-        let _ = sqlx::query("ROLLBACK").execute(&mut *db).await;
-        return Err(error);
-    }
-    sqlx::query("COMMIT")
-        .execute(&mut *db)
-        .await
-        .map_err(database_error)?;
-    Ok(())
+    let result = talos_store::migration::run_embedded_migrations(&pool).await;
+    pool.close().await;
+    result
 }
 
 async fn inspect_connection(conn: &mut SqliteConnection) -> TalosResult<DatabaseInspection> {
@@ -114,35 +113,17 @@ async fn inspect_connection(conn: &mut SqliteConnection) -> TalosResult<Database
         .fetch_one(&mut *conn)
         .await
         .map_err(database_error)?;
-    let has_execution_sessions: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'execution_sessions')",
-    )
-    .fetch_one(&mut *conn)
-    .await
-    .map_err(database_error)?;
-    let legacy_table: Option<String> = sqlx::query_scalar(
+    let existing_tables: Vec<String> = sqlx::query_scalar(
         "SELECT name FROM sqlite_master
-         WHERE type = 'table' AND name IN (
-             'agent_events',
-             'pending_handoffs',
-             'dream_jobs',
-             'memory_entries',
-             'users',
-             'user_tokens',
-             'bindings',
-             'sync_bindings',
-             'sync_identity',
-             'sync_account_preferences',
-             'automation_native_job_controls',
-             'resource_revisions',
-             'managed_workers',
-             'managed_worker_deletions'
-         )
-         LIMIT 1",
+         WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> '_sqlx_migrations'",
     )
-    .fetch_optional(&mut *conn)
+    .fetch_all(&mut *conn)
     .await
     .map_err(database_error)?;
+    let has_sessions = existing_tables.iter().any(|name| name == "sessions");
+    let has_forbidden_table = existing_tables
+        .iter()
+        .any(|name| FORBIDDEN_TABLES.contains(&name.as_str()));
     let has_migrations_table: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations')",
     )
@@ -161,8 +142,8 @@ async fn inspect_connection(conn: &mut SqliteConnection) -> TalosResult<Database
     };
     Ok(DatabaseInspection {
         user_version,
-        has_execution_sessions,
-        has_legacy_schema: legacy_table.is_some()
+        has_sessions,
+        has_legacy_schema: has_forbidden_table
             || has_legacy_migration
             || !(0..=1).contains(&user_version),
     })
@@ -175,16 +156,16 @@ fn reject_if_legacy_or_unsupported(inspection: &DatabaseInspection) -> TalosResu
             "Legacy database schema detected. Back up your data and start with a fresh TALOS_HOME.",
         ));
     }
-    if inspection.user_version == 1 && !inspection.has_execution_sessions {
+    if inspection.user_version == 1 && !inspection.has_sessions {
         return Err(TalosError::new(
             ErrorCode::Conflict,
-            "Unsupported database schema state: execution version 1 without execution_sessions.",
+            "Unsupported database schema state: execution version 1 without sessions.",
         ));
     }
-    if inspection.user_version == 0 && inspection.has_execution_sessions {
+    if inspection.user_version == 0 && inspection.has_sessions {
         return Err(TalosError::new(
             ErrorCode::Conflict,
-            "Unsupported unversioned execution_sessions table detected. Back up your data and start with a fresh TALOS_HOME.",
+            "Unsupported unversioned sessions table detected. Back up your data and start with a fresh TALOS_HOME.",
         ));
     }
     Ok(())

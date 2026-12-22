@@ -1,4 +1,4 @@
-//! Product access uses local capabilities or the existing Server authority.
+//! Product access uses local capabilities or single-node storage.
 mod computer_management;
 mod product_access;
 pub use agent_protocol::{
@@ -6,5 +6,3 @@ pub use agent_protocol::{
 };
 pub use computer_management::ComputerManagement;
 pub use product_access::ProductNodeAccess;
-#[cfg(feature = "control-plane")]
-pub use talos_control_plane::{AgentNodeRevocationHook, AgentNodeService, NodePrincipal};

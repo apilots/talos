@@ -17,7 +17,6 @@ members = [
     "crates/common/types",
     "crates/common/agent-api",
     "crates/common/agent-pb",
-    "crates/common/agent-client",
     "crates/common/agent-protocol",
     "crates/common/run-control",
     # Infra
@@ -58,7 +57,6 @@ members = [
     "crates/orchestration/service",
     "crates/orchestration/router",
     "crates/orchestration/coordinator",
-    "crates/orchestration/control-plane",
     # Gateway
     "crates/gateway/core",
     "crates/gateway/sdk",
@@ -188,7 +186,6 @@ talos-agent-kernel = { path = "crates/agent/kernel" }
 talos-agent-provider-kernel = { path = "crates/agent/provider-kernel" }
 talos-agent-api = { path = "crates/common/agent-api" }
 agent-pb = { path = "crates/common/agent-pb" }
-agent-client = { path = "crates/common/agent-client" }
 agent-protocol = { path = "crates/common/agent-protocol" }
 talos-agent = { path = "crates/agent/harness" }
 talos-agent-provider-acp = { path = "crates/agent/provider-acp" }
@@ -199,7 +196,6 @@ talos-agent-provider-claude = { path = "crates/agent/provider-claude" }
 talos-run-control = { path = "crates/common/run-control" }
 talos-store = { path = "crates/orchestration/store", default-features = false }
 talos-service = { path = "crates/orchestration/service", default-features = false }
-talos-control-plane = { path = "crates/orchestration/control-plane" }
 talos-relay-server = { path = "crates/gateway/relay-server" }
 talos-connections = { path = "crates/connections/talos-connections" }
 talos-llm-provider = { path = "crates/common/llm/provider" }

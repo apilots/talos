@@ -7,9 +7,9 @@ impl WorkerAutomationStore {
         tx: &mut Transaction<'_, Sqlite>,
         turn: &AgentTurnRef,
     ) -> TalosResult<i64> {
-        let offset:Option<i64>=sqlx::query_scalar("SELECT a.first_offset FROM execution_sessions s JOIN turn_admissions a ON s.session_id=a.session_id AND a.generation=s.generation AND a.turn_id=s.active_turn_id
-            JOIN turn_checkpoints c ON c.session_id=s.session_id AND c.generation=s.generation AND c.turn_id=s.active_turn_id
-            WHERE s.session_id=? AND s.active_turn_id=? AND s.retired=0 AND c.waiting_sequence IS NOT c.last_sequence
+        let offset:Option<i64>=sqlx::query_scalar("SELECT a.first_offset FROM sessions s JOIN turn_admissions a ON s.session_key=a.session_id AND a.generation=s.generation AND a.turn_id=s.active_turn_id
+            JOIN turn_checkpoints c ON c.session_id=s.session_key AND c.generation=s.generation AND c.turn_id=s.active_turn_id
+            WHERE s.session_key=? AND s.active_turn_id=? AND s.binding_json IS NOT NULL AND s.retired=0 AND c.waiting_sequence IS NOT c.last_sequence
             ORDER BY a.first_offset LIMIT 1")
             .bind(&turn.session_id).bind(&turn.turn_id).fetch_optional(&mut **tx).await.map_err(database_error)?;
         if self
@@ -70,7 +70,7 @@ impl WorkerAutomationStore {
     }
 
     pub async fn goal_evidence(&self, turn: &AgentTurnRef) -> TalosResult<Option<String>> {
-        sqlx::query_scalar("SELECT goal_evidence FROM turn_admissions a JOIN execution_sessions s USING(session_id,generation)
+        sqlx::query_scalar("SELECT goal_evidence FROM turn_admissions a JOIN sessions s ON s.session_key=a.session_id AND s.generation=a.generation
             WHERE a.session_id=? AND a.turn_id=? AND goal_evidence IS NOT NULL ORDER BY first_offset LIMIT 1")
             .bind(&turn.session_id).bind(&turn.turn_id).fetch_optional(&self.history.pool).await.map_err(database_error)
     }
@@ -94,7 +94,7 @@ impl WorkerAutomationStore {
         &self,
         turn: &AgentTurnRef,
     ) -> TalosResult<Option<LoopWakeDecision>> {
-        let body:Option<String>=sqlx::query_scalar("SELECT loop_decision_json FROM turn_admissions a JOIN execution_sessions s USING(session_id,generation)
+        let body:Option<String>=sqlx::query_scalar("SELECT loop_decision_json FROM turn_admissions a JOIN sessions s ON s.session_key=a.session_id AND s.generation=a.generation
             WHERE a.session_id=? AND a.turn_id=? AND loop_decision_json IS NOT NULL ORDER BY first_offset LIMIT 1")
             .bind(&turn.session_id).bind(&turn.turn_id).fetch_optional(&self.history.pool).await.map_err(database_error)?;
         body.as_deref().map(decode).transpose()
@@ -273,8 +273,8 @@ impl WorkerAutomationStore {
     ) -> TalosResult<()> {
         let tokens = i64::try_from(tokens).map_err(|_| conflict())?;
         let mut tx = self.writer(&turn.session_id).await?;
-        let row:Option<(i64,i64,Option<String>)>=sqlx::query_as("SELECT first_offset,accounted_tokens,COALESCE(activated_goal_json,json_extract(request_json,'$.params.automation_origin')) FROM turn_admissions JOIN execution_sessions USING(session_id,generation)
-            WHERE session_id=? AND turn_id=? ORDER BY first_offset LIMIT 1")
+        let row:Option<(i64,i64,Option<String>)>=sqlx::query_as("SELECT first_offset,accounted_tokens,COALESCE(activated_goal_json,json_extract(request_json,'$.params.automation_origin')) FROM turn_admissions JOIN sessions ON sessions.session_key=turn_admissions.session_id AND sessions.generation=turn_admissions.generation
+            WHERE turn_admissions.session_id=? AND turn_admissions.turn_id=? ORDER BY first_offset LIMIT 1")
             .bind(&turn.session_id).bind(&turn.turn_id).fetch_optional(&mut *tx).await.map_err(database_error)?;
         if let Some((offset, previous, Some(body))) = row {
             if tokens > previous {

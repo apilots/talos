@@ -718,7 +718,7 @@ async fn failed_projection_and_settlement_retry_without_another_submission() {
     )
     .await;
     create_test_session_record(&service, store.clone()).await;
-    sqlx::query("CREATE TRIGGER reject_projection BEFORE UPDATE OF delivered_offset ON execution_sessions BEGIN SELECT RAISE(FAIL,'projection-unavailable'); END").execute(talos_store::test_fixtures::pool(&worker_journal(&execution))).await.unwrap();
+    sqlx::query("CREATE TRIGGER reject_projection BEFORE UPDATE OF delivered_offset ON sessions BEGIN SELECT RAISE(FAIL,'projection-unavailable'); END").execute(talos_store::test_fixtures::pool(&worker_journal(&execution))).await.unwrap();
     *execution.hold_running_turn.lock().unwrap() = true;
     let request = StartTurnRequest {
         agent_id: None,

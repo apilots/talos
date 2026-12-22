@@ -165,7 +165,7 @@ async fn malformed_persisted_settings_fail_instead_of_returning_defaults() {
         .await
         .unwrap();
     store.session_display("alice", request()).await.unwrap();
-    sqlx::query("UPDATE session_display SET settings=x'ff'")
+    sqlx::query("UPDATE sessions SET settings='{not-json'")
         .execute(&store.pool)
         .await
         .unwrap();
@@ -192,7 +192,7 @@ async fn display_mutation_waits_for_the_writer_before_reading_generation() {
         .await
         .unwrap();
     let mut writer = store.pool.begin().await.unwrap();
-    sqlx::query("UPDATE execution_sessions SET generation=generation WHERE session_id='session'")
+    sqlx::query("UPDATE sessions SET generation=generation WHERE session_key='session'")
         .execute(&mut *writer)
         .await
         .unwrap();

@@ -1,10 +1,9 @@
 //! Catalog reads require live definitions from each authorized Computer.
 use super::*;
-use agent_protocol::{Deployment, NodeAuth, RegisterParams};
 use talos_store::personal_agent::StorageAgentMetadataStore;
 use talos_types::{
     AgentAvatar, AgentAvatarColor, AgentAvatarShape, AgentDefinitionInfo, AgentListRequest,
-    AgentProviderKind, AgentRef, CreateNodeRequest, GetNodeRequest, NodeType,
+    AgentProviderKind, AgentRef, GetNodeRequest, NodeType,
 };
 
 #[test]
@@ -47,10 +46,11 @@ fn cursor_compares_the_local_alias_with_remote_computers() {
 async fn offline_catalog_source_blocks_global_reads_but_not_another_computer() {
     let (_home, worker, _, mut service, storage) = catalog_worker().await;
     let catalog = Arc::new(StorageAgentMetadataStore::new(storage.clone()));
-    let nodes = crate::AgentNodeService::new(Arc::new(
-        talos_store::node::DatabaseAgentNodeStore::new(&storage),
-    ));
-    service.nodes = nodes.clone().into();
+    let nodes = crate::ProductNodeAccess::local(
+        Arc::new(talos_store::node::DatabaseAgentNodeStore::new(&storage)),
+        Default::default(),
+    );
+    service.nodes = nodes.clone();
     service = service.with_agent_management(catalog.clone());
     let actor = Actor::regular("user-1").with_access_token("user-1");
     let avatar = AgentAvatar::Preset {
@@ -59,19 +59,15 @@ async fn offline_catalog_source_blocks_global_reads_but_not_another_computer() {
     };
     let mut expected_online = None;
     for online in [true, false] {
-        let created = nodes
-            .create_node(
+        let node_id = nodes
+            .seed_remote_node_for_test(
                 &actor,
-                CreateNodeRequest {
-                    display_name: if online { "Online" } else { "Offline" }.into(),
-                    endpoint: None,
-                    owner_user_id: None,
-                    credential_expires_at: chrono::Utc::now().timestamp() + 3600,
-                },
+                if online { "Online" } else { "Offline" },
+                Some(NodeType::Personal),
+                online,
             )
             .await
             .unwrap();
-        let node_id = created.node.node_id;
         let personal = AgentDefinitionInfo {
             conversation_session_id: None,
             agent_id: "reviewer".into(),
@@ -99,35 +95,6 @@ async fn offline_catalog_source_blocks_global_reads_but_not_another_computer() {
         ];
         catalog.observe(&node_id, &observations).await.unwrap();
         if online {
-            let auth = NodeAuth {
-                node_id: node_id.clone(),
-                token: created.credential.token,
-            };
-            let principal = nodes.authenticate_registration(&auth).await.unwrap();
-            let registration = nodes
-                .register(
-                    &principal,
-                    RegisterParams {
-                        node_type: NodeType::Personal,
-                        deployments: vec![Deployment {
-                            agent_id: "reviewer".into(),
-                        }],
-                        system_info: None,
-                    },
-                )
-                .await
-                .unwrap();
-            nodes
-                .mark_registration_published(
-                    &NodeAuth {
-                        node_id: node_id.clone(),
-                        token: registration.lease_token,
-                    },
-                    Arc::new(|| Box::pin(async {})),
-                    Arc::new(|_| Box::pin(async { Ok(()) })),
-                )
-                .await
-                .unwrap();
             expected_online = Some(node_id);
         }
     }
@@ -217,10 +184,11 @@ async fn offline_catalog_source_blocks_global_reads_but_not_another_computer() {
 async fn selected_computer_scopes_list_agents_and_read_agent() {
     let (_home, worker, _, mut service, storage) = catalog_worker().await;
     let catalog = Arc::new(StorageAgentMetadataStore::new(storage.clone()));
-    let nodes = crate::AgentNodeService::new(Arc::new(
-        talos_store::node::DatabaseAgentNodeStore::new(&storage),
-    ));
-    service.nodes = nodes.clone().into();
+    let nodes = crate::ProductNodeAccess::local(
+        Arc::new(talos_store::node::DatabaseAgentNodeStore::new(&storage)),
+        Default::default(),
+    );
+    service.nodes = nodes.clone();
     service = service.with_agent_management(catalog);
     let actor = Actor::regular("user-1").with_access_token("user-1");
     let avatar = AgentAvatar::Preset {
@@ -233,46 +201,8 @@ async fn selected_computer_scopes_list_agents_and_read_agent() {
         ("Computer A", "alpha", "Alpha"),
         ("Computer B", "beta", "Beta"),
     ] {
-        let created = nodes
-            .create_node(
-                &actor,
-                CreateNodeRequest {
-                    display_name: display_name.into(),
-                    endpoint: None,
-                    owner_user_id: None,
-                    credential_expires_at: chrono::Utc::now().timestamp() + 3600,
-                },
-            )
-            .await
-            .unwrap();
-        let node_id = created.node.node_id;
-        let auth = NodeAuth {
-            node_id: node_id.clone(),
-            token: created.credential.token,
-        };
-        let principal = nodes.authenticate_registration(&auth).await.unwrap();
-        let registration = nodes
-            .register(
-                &principal,
-                RegisterParams {
-                    node_type: NodeType::Personal,
-                    deployments: vec![Deployment {
-                        agent_id: "talos".into(),
-                    }],
-                    system_info: None,
-                },
-            )
-            .await
-            .unwrap();
-        nodes
-            .mark_registration_published(
-                &NodeAuth {
-                    node_id: node_id.clone(),
-                    token: registration.lease_token,
-                },
-                Arc::new(|| Box::pin(async {})),
-                Arc::new(|_| Box::pin(async { Ok(()) })),
-            )
+        let node_id = nodes
+            .seed_remote_node_for_test(&actor, display_name, Some(NodeType::Personal), true)
             .await
             .unwrap();
         let agent = service

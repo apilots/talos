@@ -616,7 +616,7 @@ async fn policy_changes_do_not_write_server_settings() {
     let id = "binding-update";
     let source = fixture.finished_source(id).await;
     fixture.project(&source).await;
-    let columns: i64 = sqlx::query_scalar("SELECT count(*) FROM pragma_table_info('execution_sessions') WHERE name IN ('conf_json','title','usage_json','current_directory','pinned','message_count','last_activity')")
+    let columns: i64 = sqlx::query_scalar("SELECT count(*) FROM pragma_table_info('sessions') WHERE name IN ('conf_json','usage_json','current_directory','message_count','last_activity')")
         .fetch_one(fixture.storage.pool()).await.unwrap();
     assert_eq!(columns, 0);
     let before = fixture
@@ -660,8 +660,13 @@ async fn history_pages_replay_worker_messages_at_the_original_product_cursor() {
     f.finished_turn(id, "first", "one").await;
     f.finished_turn(id, "second", "two").await;
     f.service.turns.reconcile_worker_events(id).await.unwrap();
-    let indexes:i64=sqlx::query_scalar("SELECT count(*) FROM sqlite_master WHERE name IN ('execution_events','agent_active_turns','worker_event_projection','worker_projection_cursors')").fetch_one(f.storage.pool()).await.unwrap();
+    let indexes:i64=sqlx::query_scalar("SELECT count(*) FROM sqlite_master WHERE name IN ('agent_active_turns','worker_event_projection','worker_projection_cursors')").fetch_one(f.storage.pool()).await.unwrap();
     assert_eq!(indexes, 0);
+    let copied_events: i64 = sqlx::query_scalar("SELECT count(*) FROM execution_events")
+        .fetch_one(f.storage.pool())
+        .await
+        .unwrap();
+    assert_eq!(copied_events, 0);
     let replay = f
         .service
         .recover_timeline(

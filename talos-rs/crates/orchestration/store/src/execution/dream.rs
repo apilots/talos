@@ -13,7 +13,7 @@ impl WorkerExecutionStore {
         let mut tx = self.pool.begin().await.map_err(database_error)?;
         let (generation, active) = Self::binding(&mut tx, &params.session).await?;
         let (retired, processed_until): (i64, i64) = sqlx::query_as(
-            "SELECT retired,memory_processed_until FROM execution_sessions WHERE session_id=?",
+            "SELECT retired,memory_processed_until FROM sessions WHERE session_key=?",
         )
         .bind(&params.session.session_id)
         .fetch_one(&mut *tx)
@@ -169,8 +169,8 @@ impl WorkerExecutionStore {
             ));
         }
         let (retired, child): (bool, bool) = sqlx::query_as(
-            "SELECT retired, EXISTS(SELECT 1 FROM child_sessions c WHERE c.session_id=s.session_id)
-             FROM execution_sessions s WHERE session_id=?",
+            "SELECT retired, EXISTS(SELECT 1 FROM child_sessions c WHERE c.session_id=s.session_key)
+             FROM sessions s WHERE session_key=?",
         )
         .bind(&session.session_id)
         .fetch_one(&mut *tx)
@@ -200,19 +200,15 @@ impl WorkerExecutionStore {
             tx.commit().await.map_err(database_error)?;
             return Ok((cursor, false));
         }
-        let settings: Option<Vec<u8>> =
-            sqlx::query_scalar("SELECT settings FROM session_display WHERE session_id=?")
+        let settings: Option<String> =
+            sqlx::query_scalar("SELECT settings FROM sessions WHERE session_key=?")
                 .bind(&session.session_id)
                 .fetch_optional(&mut *tx)
                 .await
                 .map_err(database_error)?
                 .flatten();
         if let Some(settings) = settings {
-            use prost::Message;
-            let settings =
-                agent_protocol::SessionSettings::decode(settings.as_slice()).map_err(|error| {
-                    TalosError::internal_with_source("Decode Session settings.", error)
-                })?;
+            let settings = super::catalog::decode_session_settings(&settings)?;
             if settings
                 .model_selection
                 .and_then(|selection| selection.agent_options)
@@ -222,13 +218,12 @@ impl WorkerExecutionStore {
                 return Ok((cursor, false));
             }
         }
-        let ready: i64 = sqlx::query_scalar(
-            "SELECT dream_ready_offset FROM execution_sessions WHERE session_id=?",
-        )
-        .bind(&session.session_id)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(database_error)?;
+        let ready: i64 =
+            sqlx::query_scalar("SELECT dream_ready_offset FROM sessions WHERE session_key=?")
+                .bind(&session.session_id)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(database_error)?;
         let retained: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM dream_formations WHERE session_id=? AND generation=? AND formation_offset>?)")
             .bind(&session.session_id).bind(generation as i64).bind(cursor.as_ref().map_or(0, |c| c.offset))
             .fetch_one(&mut *tx).await.map_err(database_error)?;
@@ -247,12 +242,11 @@ impl WorkerExecutionStore {
         if active.is_some() || generation != cursor.generation || cursor.offset < 0 {
             return Err(conflict());
         }
-        let retired: bool =
-            sqlx::query_scalar("SELECT retired FROM execution_sessions WHERE session_id=?")
-                .bind(&session.session_id)
-                .fetch_one(&mut *tx)
-                .await
-                .map_err(database_error)?;
+        let retired: bool = sqlx::query_scalar("SELECT retired FROM sessions WHERE session_key=?")
+            .bind(&session.session_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(database_error)?;
         if retired {
             return Err(TalosError::new(
                 ErrorCode::SessionNotFound,
@@ -280,7 +274,7 @@ impl WorkerExecutionStore {
             }
         } else if next.is_none() {
             let processed: i64 = sqlx::query_scalar(
-                "SELECT memory_processed_until FROM execution_sessions WHERE session_id=?",
+                "SELECT memory_processed_until FROM sessions WHERE session_key=?",
             )
             .bind(&session.session_id)
             .fetch_one(&mut *tx)
@@ -299,14 +293,15 @@ impl WorkerExecutionStore {
     /// Find pending Dream work for a managed owner and its root routing binding.
     pub async fn pending_dream_root(&self, owner: &str) -> TalosResult<Option<String>> {
         let rows: Vec<(String, String)> = sqlx::query_as(
-            "SELECT s.binding_json,s.session_id FROM execution_sessions s
-             LEFT JOIN dream_cursors d ON d.session_id=s.session_id AND d.generation=s.generation
-             WHERE s.retired=0 AND NOT EXISTS(SELECT 1 FROM child_sessions c WHERE c.session_id=s.session_id)
+            "SELECT s.binding_json,s.session_key FROM sessions s
+             LEFT JOIN dream_cursors d ON d.session_id=s.session_key AND d.generation=s.generation
+             WHERE s.binding_json IS NOT NULL AND s.retired=0
+               AND NOT EXISTS(SELECT 1 FROM child_sessions c WHERE c.session_id=s.session_key)
                AND json_extract(s.binding_json,'$.workspace.user_id')=?
                AND (s.dream_ready_offset>COALESCE(d.covered_until_source_seq,0)
-                 OR EXISTS(SELECT 1 FROM dream_formations f WHERE f.session_id=s.session_id
+                 OR EXISTS(SELECT 1 FROM dream_formations f WHERE f.session_id=s.session_key
                     AND f.generation=s.generation AND f.formation_offset>COALESCE(d.formation_offset,0)))
-             ORDER BY s.session_id"
+             ORDER BY s.session_key"
         ).bind(owner).fetch_all(&self.pool).await.map_err(database_error)?;
         for (binding, root) in rows {
             let session = decode::<AgentSessionContext>(&binding)?;

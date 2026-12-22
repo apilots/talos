@@ -8,7 +8,7 @@ license.workspace = true
 # Native cross-project scenario; requires the separately built Sync binary.
 [features]
 default = ["relay-client"]
-server = ["dep:talos-control-plane", "dep:talos-channel", "dep:axum-ws", "dep:axum-server", "talos-service/control-plane"]
+server = ["dep:talos-channel", "dep:axum-ws", "dep:axum-server"]
 relay-client = ["dep:tower", "dep:tungstenite"]
 acp = ["acp-codex", "acp-antigravity", "acp-pi", "acp-claude"]
 acp-codex = ["talos-worker/acp-codex"]
@@ -44,7 +44,6 @@ agent-protocol = { workspace = true }
 talos-agent = { path = "../../agent/harness" }
 talos-agent-api = { workspace = true }
 talos-service = { workspace = true, default-features = false, features = ["product"] }
-talos-control-plane = { workspace = true, optional = true }
 talos-auth = { path = "../../infra/auth" }
 talos-automation = { workspace = true }
 talos-channel = { workspace = true, optional = true }

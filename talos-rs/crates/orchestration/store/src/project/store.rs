@@ -12,7 +12,7 @@ use super::ProjectRecord;
 use crate::sqlite_helpers::{StorageQueryExt, StorageRowExt};
 
 const PROJECT_SELECT: &str = "SELECT p.project_id,p.state,p.user_id,p.execution_node_id,
-    (SELECT COUNT(*) FROM sessions s WHERE s.project_id=p.project_id) AS session_count
+    (SELECT COUNT(*) FROM sessions s WHERE s.project_id=p.project_id AND s.registered=1) AS session_count
     FROM projects p";
 
 #[async_trait]
@@ -220,7 +220,7 @@ impl ProjectStore for StorageProjectStore {
     async fn begin_retirement(&self, project_id: &str) -> TalosResult<()> {
         let changed = self.storage.execute(
             "UPDATE projects SET state='retiring' WHERE project_id = ?
-             AND NOT EXISTS (SELECT 1 FROM sessions WHERE sessions.project_id = projects.project_id)",
+             AND NOT EXISTS (SELECT 1 FROM sessions WHERE sessions.project_id = projects.project_id AND sessions.registered = 1)",
             &[project_id],
         ).await?;
         if changed == 0 {

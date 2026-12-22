@@ -166,28 +166,20 @@ pub(crate) async fn build_application_runtime_with_policy(
     let agent_catalog = Arc::new(talos_store::personal_agent::StorageAgentMetadataStore::new(
         storage.clone(),
     ));
-    #[cfg(feature = "server")]
-    let node_service = (node_type == talos_types::NodeType::Managed).then(|| {
-        talos_service::AgentNodeService::new(node_store.clone())
-            .with_agent_catalog_store(agent_catalog.clone())
-    });
-    #[cfg(feature = "server")]
-    let product_nodes = match &node_service {
-        Some(server) => talos_service::ProductNodeAccess::from(server.clone()),
-        None => talos_service::ProductNodeAccess::computer(
+    let product_nodes = if node_type == talos_types::NodeType::Managed {
+        talos_service::ProductNodeAccess::local(
+            node_store.clone(),
+            Arc::new(agent_protocol::NodeAdmissionGates::default()),
+        )
+        .with_agent_catalog_store(agent_catalog.clone())
+    } else {
+        talos_service::ProductNodeAccess::computer(
             embedded
                 .expect("Computer composition owns its embedded Worker")
                 .into_info(),
             Arc::new(agent_protocol::NodeAdmissionGates::default()),
-        ),
+        )
     };
-    #[cfg(not(feature = "server"))]
-    let product_nodes = talos_service::ProductNodeAccess::computer(
-        embedded
-            .expect("Computer composition owns its embedded Worker")
-            .into_info(),
-        Arc::new(agent_protocol::NodeAdmissionGates::default()),
-    );
 
     let cloud_auth = Arc::new(CloudAuthService::new(config.cloud.api_base_url.clone()));
     let auth_service: Arc<dyn AuthService> = cloud_auth.clone();
@@ -409,18 +401,6 @@ pub(crate) async fn build_application_runtime_with_policy(
                 .with_access_token(session.access_token),
         );
     }
-    #[cfg(feature = "server")]
-    if node_type == talos_types::NodeType::Managed {
-        let management = Arc::downgrade(&management);
-        node_service
-            .as_ref()
-            .expect("Server authority assembled")
-            .set_directory_observer(Arc::new(move |actor| {
-                if let Some(host) = management.upgrade() {
-                    host.resume(actor);
-                }
-            }));
-    }
     Ok(TalosApplicationRuntime {
         host,
         host_id,
@@ -436,8 +416,6 @@ pub(crate) async fn build_application_runtime_with_policy(
         auth_service,
         gateway,
         coordinator,
-        #[cfg(feature = "server")]
-        node_service,
         #[cfg(test)]
         session_store,
         automation,

@@ -507,9 +507,10 @@ async fn test_application_with_worker_storage(
 ) {
     run_test_migrations(storage.pool()).await;
     let store = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
-    let nodes = crate::AgentNodeService::new(Arc::new(
-        talos_store::node::DatabaseAgentNodeStore::new(&storage),
-    ));
+    let nodes = crate::ProductNodeAccess::local(
+        Arc::new(talos_store::node::DatabaseAgentNodeStore::new(&storage)),
+        Default::default(),
+    );
     let project_store = Arc::new(StorageProjectStore::new(storage).await.unwrap());
     let event_service = Arc::new(TimelineEventService::new(store.clone()));
     let auth = Arc::new(TestAuthService);

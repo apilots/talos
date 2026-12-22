@@ -227,7 +227,7 @@ async fn failed_fork_boundary_excludes_inherited_cost_but_counts_new_child_work(
 async fn handoff_restores_failed_fork_boundary_without_charging_inherited_history() {
     let (_directory, store, _child, cutoff) = fork_at_failed_turn().await;
     // Older Worker journals retain the copied prefix; the Server held its cutoff.
-    sqlx::query("UPDATE execution_sessions SET forked_at_turn_id=NULL WHERE session_id='child'")
+    sqlx::query("UPDATE sessions SET forked_at_turn_id=NULL WHERE session_key='child'")
         .execute(&store.pool)
         .await
         .unwrap();
@@ -242,12 +242,11 @@ async fn handoff_restores_failed_fork_boundary_without_charging_inherited_histor
     for _ in 0..2 {
         store.import_handoff("alice", batch.clone()).await.unwrap();
     }
-    let boundary: Option<String> = sqlx::query_scalar(
-        "SELECT forked_at_turn_id FROM execution_sessions WHERE session_id='child'",
-    )
-    .fetch_one(&store.pool)
-    .await
-    .unwrap();
+    let boundary: Option<String> =
+        sqlx::query_scalar("SELECT forked_at_turn_id FROM sessions WHERE session_key='child'")
+            .fetch_one(&store.pool)
+            .await
+            .unwrap();
     assert_eq!(boundary.as_deref(), Some("failed"));
     assert_eq!(
         child_statistics(&store).await.tokens.unwrap().total_tokens,

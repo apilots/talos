@@ -163,14 +163,20 @@ pub(crate) async fn test_file_service(
 }
 
 pub(crate) async fn test_database_stores(
-) -> (Arc<DatabaseSessionStore>, talos_service::AgentNodeService) {
+) -> (Arc<DatabaseSessionStore>, talos_service::ProductNodeAccess) {
     let storage = talos_store::in_memory_storage_with_max_connections(5)
         .await
         .unwrap();
-    let nodes = talos_service::AgentNodeService::new(Arc::new(
-        talos_store::node::DatabaseAgentNodeStore::new(&storage),
-    ));
-    nodes.register_embedded(true).await.unwrap();
+    let node_store = Arc::new(talos_store::node::DatabaseAgentNodeStore::new(&storage));
+    use talos_store::node::AgentNodeStore;
+    node_store
+        .upsert_embedded(
+            talos_types::NodeStatus::Enabled,
+            chrono::Utc::now().timestamp(),
+        )
+        .await
+        .unwrap();
+    let nodes = talos_service::ProductNodeAccess::local(node_store, Default::default());
     (
         Arc::new(DatabaseSessionStore::new(storage).await.unwrap()),
         nodes,
@@ -178,7 +184,7 @@ pub(crate) async fn test_database_stores(
 }
 
 pub(crate) async fn test_session_store(
-) -> (Arc<DatabaseSessionStore>, talos_service::AgentNodeService) {
+) -> (Arc<DatabaseSessionStore>, talos_service::ProductNodeAccess) {
     let (store, nodes) = test_database_stores().await;
     store
         .insert_session_record(&SessionRecord {

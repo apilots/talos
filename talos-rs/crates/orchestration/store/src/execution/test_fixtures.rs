@@ -146,10 +146,20 @@ pub async fn seed_events(
         ..session()
     };
     let lease = std::sync::Arc::new(store.session_gate(session_id)?.write_owned().await);
-    sqlx::query("INSERT INTO execution_sessions(session_id,binding_json,generation) VALUES(?,?,?)
-        ON CONFLICT(session_id) DO UPDATE SET generation=excluded.generation,active_turn_id=NULL,log_end=0
-        WHERE generation<excluded.generation")
-        .bind(session_id).bind(encode(&binding)?).bind(generation as i64)
+    sqlx::query("INSERT INTO sessions(session_key,user_id,agent_id,workspace_id,binding_json,generation,registered) VALUES(?,?,?,?,?,?,0)
+        ON CONFLICT(session_key) DO UPDATE SET
+            binding_json=excluded.binding_json,
+            workspace_id=CASE WHEN sessions.registered=0 THEN excluded.workspace_id ELSE sessions.workspace_id END,
+            generation=excluded.generation,
+            active_turn_id=NULL,
+            log_end=0
+        WHERE sessions.binding_json IS NULL OR sessions.generation<excluded.generation")
+        .bind(session_id)
+        .bind(&binding.workspace.user_id)
+        .bind(&binding.agent_id)
+        .bind(&binding.workspace.workspace_id)
+        .bind(encode(&binding)?)
+        .bind(generation as i64)
         .execute(&store.pool).await.map_err(database_error)?;
     let Some(last) = events.last() else {
         return Ok(());
@@ -187,7 +197,7 @@ pub async fn seed_events(
         .await?;
     }
     let active = (!last.event.payload.is_terminal()).then_some(&last.event.identity.turn_id);
-    sqlx::query("UPDATE execution_sessions SET active_turn_id=?,log_end=? WHERE session_id=?")
+    sqlx::query("UPDATE sessions SET active_turn_id=?,log_end=? WHERE session_key=?")
         .bind(active)
         .bind(ranges.last().unwrap().end())
         .bind(session_id)
@@ -320,7 +330,7 @@ pub async fn delivery_cursor(
     store: &WorkerExecutionStore,
     id: &str,
 ) -> TalosResult<Option<agent_protocol::AgentSessionEventCursor>> {
-    let row:Option<(i64,i64)>=sqlx::query_as("SELECT generation,delivered_offset FROM execution_sessions WHERE session_id=? AND delivered_offset>0").bind(id).fetch_optional(&store.pool).await.map_err(database_error)?;
+    let row:Option<(i64,i64)>=sqlx::query_as("SELECT generation,delivered_offset FROM sessions WHERE session_key=? AND delivered_offset>0").bind(id).fetch_optional(&store.pool).await.map_err(database_error)?;
     Ok(row.map(
         |(generation, offset)| agent_protocol::AgentSessionEventCursor {
             session_id: id.into(),

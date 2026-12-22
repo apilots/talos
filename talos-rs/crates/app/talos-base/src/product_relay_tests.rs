@@ -2,7 +2,7 @@
 use super::*;
 use crate::connections_session::{ConnectionLeaseUpdate, RelayTlsTrust};
 use crate::TalosApplicationRuntime;
-use agent_protocol::{CreateNodeRequest, Deployment, NodeAuth, RegisterParams};
+use agent_protocol::CreateNodeRequest;
 use axum::{
     body::{to_bytes, Body},
     http::Request,
@@ -117,11 +117,17 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
     let server = runtime("relay-server-product", crate::LocalProduct::Server).await;
     let host = runtime("relay-personal-product", crate::LocalProduct::Desktop).await;
     let actor = talos_auth::Actor::regular("anonymous").with_username(Some("anonymous".into()));
-    let created = server
-        .node_service
-        .as_ref()
-        .expect("Server authority")
-        .create_node(
+    let conn_storage = talos_storage::SqliteStorage::new_with_max_connections(":memory:", 1)
+        .await
+        .unwrap();
+    talos_connections::run_migrations(conn_storage.pool())
+        .await
+        .unwrap();
+    let directory = Arc::new(talos_connections::ConnectionsDirectory::new(
+        talos_connections::ConnectionsStore::new(conn_storage.pool().clone()),
+    ));
+    let created = directory
+        .create_computer(
             &actor,
             CreateNodeRequest {
                 display_name: "Personal product".into(),
@@ -132,42 +138,20 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
         )
         .await
         .unwrap();
-    let credential = NodeAuth {
+    let credential = ConnectionAuth {
         node_id: created.credential.node_id,
         token: created.credential.token,
     };
-    let principal = server
-        .node_service
-        .as_ref()
-        .expect("Server authority")
-        .authenticate_registration(&credential)
+    let registration = directory
+        .register(&credential, ConnectionRegisterRequest { system_info: None })
         .await
         .unwrap();
-    let registration = server
-        .node_service
-        .as_ref()
-        .expect("Server authority")
-        .register(
-            &principal,
-            RegisterParams {
-                node_type: NodeType::Personal,
-                deployments: vec![Deployment {
-                    agent_id: "default".into(),
-                }],
-                system_info: None,
-            },
-        )
-        .await
-        .unwrap();
-    let relay = talos_relay_server::RelayServer::new(Arc::new(
-        crate::server_product_routing::ControlPlaneRelayAuthority(
-            server.node_service.clone().expect("Server authority"),
-        ),
-    ));
+    let relay = talos_relay_server::RelayServer::new(directory.clone());
     let product = Arc::new(
         crate::server_product_routing::ServerProductRouter::with_relay(
-            server.node_service.clone().expect("Server authority"),
+            server.service.nodes.clone(),
             server.service.clone(),
+            directory.clone(),
             relay.clone(),
         ),
     );
@@ -192,7 +176,7 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
             token: registration.lease_token,
         },
         owner_user_id: actor.user_id.clone(),
-        lease_expires_at: registration.validity.expires_at,
+        lease_expires_at: registration.lease_expires_at,
     }));
     // The fixture creates the registration directly; mirror its admitted local account.
     *host.host.local_owner.write().unwrap() = Some(actor.user_id.clone());
@@ -524,14 +508,14 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
         )
         .await
         .is_err());
-    let directory = tempfile::tempdir().unwrap();
+    let preview_dir = tempfile::tempdir().unwrap();
     fs::write(
-        directory.path().join("index.html"),
+        preview_dir.path().join("index.html"),
         br#"<html><script src="/asset.js"></script></html>"#,
     )
     .unwrap();
     fs::write(
-        directory.path().join("asset.js"),
+        preview_dir.path().join("asset.js"),
         b"window.relayAssetLoaded=true;",
     )
     .unwrap();
@@ -555,7 +539,7 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
             usage: Default::default(),
             conf: Default::default(),
             project_id: None,
-            current_directory: Some(directory.path().to_owned()),
+            current_directory: Some(preview_dir.path().to_owned()),
             pinned: false,
         })
         .await
@@ -579,7 +563,7 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
                     model_selection: Some(agent_protocol::harness_pb::encode_model_selection(
                         preview_model,
                     )),
-                    current_directory: Some(directory.path().to_string_lossy().into_owned()),
+                    current_directory: Some(preview_dir.path().to_string_lossy().into_owned()),
                     ..Default::default()
                 }),
                 initial_statistics: Some(agent_protocol::SessionStatistics {
@@ -817,53 +801,48 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
     })
     .await
     .unwrap();
-    let cloud = server
-        .node_service
-        .as_ref()
-        .expect("Server authority")
-        .create_node(
-            &actor,
-            CreateNodeRequest {
+    let cloud_node_id = uuid::Uuid::new_v4().to_string();
+    {
+        use talos_store::node::{AgentNodeStore, CreateNodeParams, RegisterNodeParams};
+        let now_at = chrono::Utc::now().timestamp();
+        let cred_hash = [1_u8; 32];
+        server
+            .host
+            .stores
+            .nodes
+            .create(CreateNodeParams {
+                node_id: cloud_node_id.clone(),
+                owner_user_id: Some(actor.user_id.clone()),
                 display_name: "Cloud product".into(),
+                mode: NodeMode::Remote,
                 endpoint: None,
-                owner_user_id: None,
-                credential_expires_at: chrono::Utc::now().timestamp() + 3600,
-            },
-        )
-        .await
-        .unwrap();
-    let cloud_auth = NodeAuth {
-        node_id: cloud.credential.node_id,
-        token: cloud.credential.token,
-    };
-    let cloud_principal = server
-        .node_service
-        .as_ref()
-        .expect("Server authority")
-        .authenticate_registration(&cloud_auth)
-        .await
-        .unwrap();
-    server
-        .node_service
-        .as_ref()
-        .expect("Server authority")
-        .register(
-            &cloud_principal,
-            RegisterParams {
+                credential_hash: Some(cred_hash),
+                credential_expires_at: Some(now_at + 3600),
+                now_at,
+            })
+            .await
+            .unwrap();
+        server
+            .host
+            .stores
+            .nodes
+            .register(RegisterNodeParams {
                 node_type: NodeType::Managed,
-                deployments: vec![Deployment {
-                    agent_id: "default".into(),
-                }],
                 system_info: None,
-            },
-        )
-        .await
-        .unwrap();
+                node_id: cloud_node_id.clone(),
+                expected_credential_hash: cred_hash,
+                lease_token_hash: [2_u8; 32],
+                lease_expires_at: now_at + 90,
+                now_at,
+            })
+            .await
+            .unwrap();
+    }
     assert!(matches!(
         product
             .route(
                 actor.clone(),
-                cloud_auth.node_id,
+                cloud_node_id,
                 Request::builder()
                     .uri("/v1/files")
                     .body(Body::empty())
@@ -920,24 +899,7 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
         retained_file.file_id
     );
     let lease = leases_tx.borrow().as_ref().unwrap().auth.clone();
-    let lease = NodeAuth {
-        node_id: lease.node_id,
-        token: lease.token,
-    };
-    let principal = server
-        .node_service
-        .as_ref()
-        .expect("Server authority")
-        .authenticate_lease(&lease)
-        .await
-        .unwrap();
-    server
-        .node_service
-        .as_ref()
-        .expect("Server authority")
-        .unregister(&principal)
-        .await
-        .unwrap();
+    directory.unregister(&lease).await.unwrap();
     let revoked = selected
         .read_file(FileReadRequest {
             file_id: retained_file.file_id.clone(),

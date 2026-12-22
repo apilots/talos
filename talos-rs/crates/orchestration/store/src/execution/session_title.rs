@@ -82,7 +82,7 @@ impl WorkerExecutionStore {
             return Err(conflict());
         }
         let (generation, _) = Self::binding(tx, &params.session).await?;
-        let completed: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM execution_events e JOIN execution_sessions s ON s.session_id=e.session_id AND s.generation=e.generation WHERE e.session_id=? AND e.turn_id=? AND s.retired=0 AND e.event_kind='turnCompleted' AND e.settlement_json IS NOT NULL")
+        let completed: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM execution_events e JOIN sessions s ON s.session_key=e.session_id AND s.generation=e.generation WHERE e.session_id=? AND e.turn_id=? AND s.binding_json IS NOT NULL AND s.retired=0 AND e.event_kind='turnCompleted' AND e.settlement_json IS NOT NULL")
             .bind(&params.session.session_id).bind(&params.identity.turn_id).fetch_one(&mut **tx).await.map_err(database_error)?;
         if completed != 1 {
             return Err(conflict());
@@ -118,7 +118,7 @@ impl WorkerExecutionStore {
         let generation = Self::title_generation(&mut tx, params).await?;
         let title: String = sqlx::query_scalar(
             "SELECT COALESCE(
-                (SELECT title FROM session_display WHERE session_id=?1 AND generation=?2),
+                (SELECT NULLIF(title,'') FROM sessions WHERE session_key=?1 AND generation=?2),
                 (SELECT json_extract(result_json,'$.outcome.title') FROM session_title_results
                  WHERE session_id=?1 AND generation=?2 AND json_extract(result_json,'$.outcome.type')='generated'
                  ORDER BY rowid LIMIT 1), '')",

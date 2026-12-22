@@ -25,9 +25,6 @@ impl WorkerExecutionStore {
             sqlx::Executor::execute(&mut *tx, EXECUTION_SCHEMA)
                 .await
                 .map_err(database_error)?;
-            sqlx::Executor::execute(&mut *tx, EXECUTION_ACTIVATION)
-                .await
-                .map_err(database_error)?;
             tx.commit().await.map_err(database_error)?;
         }
         check_schema(&pool).await?;
@@ -58,7 +55,7 @@ impl WorkerExecutionStore {
 
 async fn check_schema(pool: &SqlitePool) -> TalosResult<()> {
     let valid: bool = sqlx::query_scalar(
-        "SELECT user_version=1 AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='execution_sessions') FROM pragma_user_version",
+        "SELECT user_version=1 AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='sessions') FROM pragma_user_version",
     ).fetch_one(pool).await.map_err(database_error)?;
     if !valid {
         return Err(TalosError::new(
