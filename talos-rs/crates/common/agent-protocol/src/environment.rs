@@ -20,10 +20,10 @@ macro_rules! for_each_submit_rpc {
             (search_plugins, (talos_types::PluginSearchRequest), talos_types::PluginSearchResponse, (|_: &talos_types::PluginSearchRequest| false))
             (list_plugins, (talos_types::PluginListRequest), talos_types::PluginListResponse, (|_: &talos_types::PluginListRequest| false))
             (read_plugin, (talos_types::PluginReadRequest), talos_types::PluginReadResponse, (|_: &talos_types::PluginReadRequest| false))
-            (prepare_plugin_change, ($crate::WorkerPluginChange), $crate::WorkerPluginPrepared, (|_: &$crate::WorkerPluginChange| false))
-            (cancel_plugin_change, ($crate::WorkerPluginPrepared), (), (|_: &$crate::WorkerPluginPrepared| false))
-            (install_plugin, ($crate::WorkerPluginInstall), talos_types::PluginInstallResponse, (|_: &$crate::WorkerPluginInstall| false))
-            (update_plugin, ($crate::WorkerPluginUpdate), talos_types::PluginUpdateResponse, (|_: &$crate::WorkerPluginUpdate| false))
+            (prepare_plugin_change, ($crate::PluginChange), $crate::PluginPrepared, (|_: &$crate::PluginChange| false))
+            (cancel_plugin_change, ($crate::PluginPrepared), (), (|_: &$crate::PluginPrepared| false))
+            (install_plugin, ($crate::PluginInstall), talos_types::PluginInstallResponse, (|_: &$crate::PluginInstall| false))
+            (update_plugin, ($crate::PluginUpdate), talos_types::PluginUpdateResponse, (|_: &$crate::PluginUpdate| false))
             (uninstall_plugin, (talos_types::PluginUninstallRequest), talos_types::PluginUninstallResponse, (|_: &talos_types::PluginUninstallRequest| false))
             (enable_plugin, (talos_types::PluginEnableRequest), talos_types::PluginEnableResponse, (|_: &talos_types::PluginEnableRequest| false))
             (disable_plugin, (talos_types::PluginDisableRequest), talos_types::PluginDisableResponse, (|_: &talos_types::PluginDisableRequest| false))
@@ -54,8 +54,8 @@ macro_rules! for_each_submit_rpc {
             (session_activity, (talos_types::SessionActivityRequest), talos_types::SessionActivityResponse, (|_: &talos_types::SessionActivityRequest| false))
             (session_timeline, ($crate::SessionTimelineRequest), $crate::SessionTimeline, (|_: &$crate::SessionTimelineRequest| false))
             (command_replay, ($crate::CommandReplayRequest), $crate::CommandReplay, (|_: &$crate::CommandReplayRequest| false))
-            (read_profile, ($crate::WorkerProfileRequest), $crate::WorkerProfileResponse, (|_: &$crate::WorkerProfileRequest| false))
-            (retain_profile, ($crate::WorkerProfileRetentionRequest), $crate::WorkerProfileRetentionResponse, (|_: &$crate::WorkerProfileRetentionRequest| false))
+            (read_profile, ($crate::ProfileRequest), $crate::ProfileResponse, (|_: &$crate::ProfileRequest| false))
+            (retain_profile, ($crate::ProfileRetentionRequest), $crate::ProfileRetentionResponse, (|_: &$crate::ProfileRetentionRequest| false))
             // Config
             (get_config, (talos_types::ConfigGetRequest), talos_types::ConfigResponse, (|_: &talos_types::ConfigGetRequest| false))
             (update_config, (talos_types::ConfigUpdateRequest), talos_types::ConfigResponse, (|params: &talos_types::ConfigUpdateRequest| params.value.requires_runtime_reload()))
@@ -87,7 +87,7 @@ macro_rules! submit_signatures {
         $(
             fn $method(
                 &self,
-                context: WorkerEnvironmentContext,
+                context: EnvironmentContext,
                 $(params: $params,)?
             ) -> AgentFuture<'_, AgentResult<$result>>;
         )*
@@ -125,13 +125,13 @@ pub fn placement_text_blocks(message: &talos_agent_api::AgentMessage) -> Vec<Str
 
 /// Trusted actor and optional saved Workspace binding; never a fabricated Session.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct WorkerEnvironmentContext {
+pub struct EnvironmentContext {
     pub user_id: String,
     pub username: Option<String>,
     pub workspace_id: Option<String>,
 }
 
-pub fn valid_environment_context(context: &WorkerEnvironmentContext) -> bool {
+pub fn valid_environment_context(context: &EnvironmentContext) -> bool {
     !context.user_id.trim().is_empty()
         && context
             .workspace_id
@@ -142,7 +142,7 @@ pub fn valid_environment_context(context: &WorkerEnvironmentContext) -> bool {
 /// Node-local environment owner. Clients hide local/direct/outbound transport.
 /// Callers authorize the selected node; network adapters additionally verify its lease
 /// and actor. Implementations own path validation and I/O, never product persistence.
-pub trait WorkerEnvironment: Send + Sync {
+pub trait NodeEnvironment: Send + Sync {
     /// Host-only candidates for local registration retirement. Never exposed over RPC.
     fn local_active_session_ids(&self) -> AgentFuture<'_, AgentResult<Vec<String>>> {
         Box::pin(async { Err(talos_error::TalosError::authorization_denied()) })
@@ -191,7 +191,7 @@ pub trait WorkerEnvironment: Send + Sync {
     /// Direct Managers consume the caller's stream. Network adapters use bounded chunks.
     fn upload_file_stream(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         request: talos_types::FileUploadRequest,
         body: crate::managed_files::FileByteStream,
     ) -> AgentFuture<'_, AgentResult<talos_types::FileUploadResponse>> {
@@ -200,7 +200,7 @@ pub trait WorkerEnvironment: Send + Sync {
 
     fn read_file_content(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         request: talos_types::FileReadRequest,
         max_bytes: u64,
     ) -> AgentFuture<'_, AgentResult<crate::managed_files::FileContent>> {
@@ -211,7 +211,7 @@ pub trait WorkerEnvironment: Send + Sync {
 
     fn worktree(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         request: talos_types::WorktreeRequest,
     ) -> AgentFuture<'_, AgentResult<WorktreeUpdateStream>> {
         let _ = (context, request);

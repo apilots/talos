@@ -11,7 +11,7 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 mod automation;
 mod command_replay;
 mod profile;
-pub use automation::WorkerAutomationStore;
+pub use automation::SqliteExecutionAutomationStore;
 mod catalog;
 mod dream;
 mod history;
@@ -50,7 +50,7 @@ enum OpenMode {
 /// One Worker's durable facts, shared by all of that Worker's ingress adapters.
 /// The control plane and execution journal share a file, never tables.
 #[derive(Clone)]
-pub struct WorkerExecutionStore {
+pub struct SqliteExecutionStore {
     open_mode: OpenMode,
     pool: SqlitePool,
     storage: talos_storage::SqliteStorage,
@@ -63,7 +63,7 @@ pub struct WorkerExecutionStore {
     runtime_lease: Option<std::sync::Arc<dyn Send + Sync>>,
 }
 
-impl WorkerExecutionStore {
+impl SqliteExecutionStore {
     /// Retain the runtime's namespace locks across store clones and detached Turn tasks.
     pub fn with_runtime_lease(mut self, lease: std::sync::Arc<dyn Send + Sync>) -> Self {
         // Once published, even the original initializer is a runtime writer;
@@ -84,8 +84,8 @@ impl WorkerExecutionStore {
         Ok(())
     }
 
-    pub fn profile_store(&self) -> crate::profile::DatabaseProfileStore {
-        crate::profile::DatabaseProfileStore::new(&self.storage)
+    pub fn profile_store(&self) -> crate::profile::SqliteProfileStore {
+        crate::profile::SqliteProfileStore::new(&self.storage)
     }
 
     fn from_pool(path: &Path, pool: SqlitePool, open_mode: OpenMode) -> Self {
@@ -363,7 +363,7 @@ mod compaction_tests {
         use test_fixtures::{checkpoint, event, session};
         for model_id in ["", "sonnet"] {
             let directory = tempfile::tempdir().unwrap();
-            let journal = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+            let journal = SqliteExecutionStore::open(&directory.path().join("worker.sqlite"))
                 .await
                 .unwrap();
             journal

@@ -57,7 +57,7 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
             None,
             storage.clone(),
             Some(Arc::new(Mutex::new(
-                crate::test_worker::AdmissionFault::TitleDeliveryBusy(if existing_title {
+                crate::test_runtime::AdmissionFault::TitleDeliveryBusy(if existing_title {
                     talos_error::ErrorCode::Conflict
                 } else {
                     talos_error::ErrorCode::ActiveTurnRunning

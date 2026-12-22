@@ -3,7 +3,7 @@ use agent_protocol::AgentSessionContext;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::{SessionTreeIdentity, DEFAULT_SESSION_TITLE};
 
-use super::{database_error, decode, WorkerExecutionStore};
+use super::{database_error, decode, SqliteExecutionStore};
 
 const SESSION_SCOPE_FIELD: &str = "_execution_scope";
 const MAX_LIST_LIMIT: usize = 256;
@@ -104,7 +104,7 @@ pub(crate) fn attach_stored_session_scope(
     })
 }
 
-impl WorkerExecutionStore {
+impl SqliteExecutionStore {
     /// Only an absent row can be initialized by a trusted client.
     pub async fn primary_session_state(
         &self,

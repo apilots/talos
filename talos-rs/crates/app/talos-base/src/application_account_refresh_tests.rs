@@ -62,6 +62,16 @@ async fn account_maintenance_reuses_auth_context_and_records_owned_lifetime() {
     )
     .await
     .unwrap();
+    let foreign_runner = talos_config::AgentNodeRunnerConfig {
+        transport: None,
+        node_id: "foreign-node".into(),
+        control_plane_endpoint: runtime.config.cloud.agent_base_url.clone(),
+        credential_file: home.path().join("foreign.cred"),
+        trusted_ca_file: None,
+    };
+    let mut persisted_config = runtime.config.clone();
+    persisted_config.agent_node.runner = Some(foreign_runner);
+    crate::tests::persist_fixture_config(&persisted_config);
     let actor = Actor::regular("idle-account").with_access_token("initial-credential");
     runtime.service.resume_account_host(&actor);
     assert_eq!(
@@ -128,6 +138,8 @@ async fn account_maintenance_reuses_auth_context_and_records_owned_lifetime() {
     );
     assert!(tokio::time::timeout(Duration::from_secs(6), observed.recv()).await.is_err(),
         "known authentication/permission rejection must await changed credentials or account state, without polling");
+    // Clear the foreign runner to exercise an unowned local Worker with an uncertain enrollment barrier.
+    crate::tests::persist_fixture_config(&runtime.config);
     let store = talos_config::YamlConfigStore::new(runtime.config.source_path());
     store.begin_node_enrollment(None).unwrap();
     let pending = Actor::regular(&actor.user_id)
@@ -181,6 +193,7 @@ async fn account_maintenance_reuses_auth_context_and_records_owned_lifetime() {
     .await
     .expect("explicit recovery must wake terminal initialization without polling");
     store.cancel_node_creation().unwrap();
+    crate::tests::persist_fixture_config(&persisted_config);
     runtime.service.resume_account_host(&refreshed);
     assert!(
         tokio::time::timeout(Duration::from_millis(200), observed.recv())

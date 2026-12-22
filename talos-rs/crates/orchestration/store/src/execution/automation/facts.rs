@@ -1,7 +1,7 @@
 use super::*;
 use crate::execution::turn::RecordRange;
 
-impl WorkerAutomationStore {
+impl SqliteExecutionAutomationStore {
     pub(super) async fn running(
         &self,
         tx: &mut Transaction<'_, Sqlite>,

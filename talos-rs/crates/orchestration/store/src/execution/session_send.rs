@@ -1,6 +1,6 @@
 //! Session sends are ordinary admissions. Clear retains only the input key.
 use super::{
-    database_error, decode, encode, ExecutionCommandKey, RecordRange, WorkerExecutionStore,
+    database_error, decode, encode, ExecutionCommandKey, RecordRange, SqliteExecutionStore,
 };
 use agent_protocol::{AgentContext, AgentExecutionCommand, SessionInputOrigin};
 use sqlx::{Sqlite, Transaction};
@@ -40,7 +40,7 @@ pub(super) async fn latest_context<'e>(
     .map_err(database_error)
 }
 
-impl WorkerExecutionStore {
+impl SqliteExecutionStore {
     pub async fn session_send_context(
         &self,
         id: &str,

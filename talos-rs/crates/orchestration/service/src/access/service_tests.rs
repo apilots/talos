@@ -4,8 +4,8 @@ use crate::test_support::{
 };
 use std::sync::Arc;
 use talos_storage::Storage;
-use talos_store::project::StorageProjectStore;
-use talos_store::session::{DatabaseSessionStore, SessionRecord, SessionStore};
+use talos_store::project::SqliteProjectStore;
+use talos_store::session::{SessionRecord, SessionStore, SqliteSessionStore};
 use talos_types::talos::{SessionSource, SessionSourceProvider, SessionSourceType};
 use talos_types::{ModelRef, ModelSelection, SessionConf, SessionListRequest, TalosConfig};
 
@@ -21,10 +21,10 @@ async fn access_service_with_store(
 ) -> (
     ResourceAccessService,
     Arc<CountingStorage>,
-    Arc<DatabaseSessionStore>,
+    Arc<SqliteSessionStore>,
 ) {
     let storage = CountingStorage::in_memory().await;
-    let store = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
+    let store = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
     let mut config = TalosConfig::default();
     config.llm.model = "default".into();
     config.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
@@ -32,7 +32,7 @@ async fn access_service_with_store(
         context_window: 32_768,
         ..talos_config::ProviderModelConfig::new("default")
     }];
-    let project_store = Arc::new(StorageProjectStore::new(storage.clone()).await.unwrap());
+    let project_store = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
     let coordinator =
         crate::test_support::with_environment(Arc::new(NoopAgentCoordinator), config.clone()).await;
     let sessions = Arc::new(crate::session::SessionService::new(

@@ -16,7 +16,7 @@ const NODE_COLUMNS: &str =
     "node_id, owner_user_id, display_name, mode, status, created_at, updated_at, system_info";
 
 #[async_trait]
-pub trait AgentNodeStore: Send + Sync {
+pub trait NodeStore: Send + Sync {
     async fn upsert_embedded(&self, status: NodeStatus, now_at: i64) -> TalosResult<NodeRecord>;
     async fn get(&self, node_id: &str) -> TalosResult<Option<NodeRecord>>;
     async fn deletion_owner(&self, node_id: &str) -> TalosResult<Option<String>>;
@@ -29,11 +29,11 @@ pub trait AgentNodeStore: Send + Sync {
     async fn cache_remote_computer(&self, node: &talos_types::NodeInfo) -> TalosResult<()>;
 }
 
-pub struct DatabaseAgentNodeStore {
+pub struct SqliteNodeStore {
     pub(super) storage: talos_storage::SqliteStorage,
 }
 
-impl DatabaseAgentNodeStore {
+impl SqliteNodeStore {
     pub fn new(storage: &talos_storage::SqliteStorage) -> Self {
         Self {
             storage: storage.clone(),
@@ -42,7 +42,7 @@ impl DatabaseAgentNodeStore {
 }
 
 #[async_trait]
-impl AgentNodeStore for DatabaseAgentNodeStore {
+impl NodeStore for SqliteNodeStore {
     async fn deletion_owner(&self, node_id: &str) -> TalosResult<Option<String>> {
         self.read_deletion_owner(node_id).await
     }

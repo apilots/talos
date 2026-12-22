@@ -7,7 +7,7 @@ use std::{
     sync::Arc,
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::{WorkerExecutionStore, WorktreeOperationRecord, WorktreeRemoval};
+use talos_store::{SqliteExecutionStore, WorktreeOperationRecord, WorktreeRemoval};
 use talos_types::*;
 use tokio::sync::{mpsc, Mutex};
 
@@ -24,15 +24,15 @@ fn is_read_only(command: &WorktreeCommand) -> bool {
 }
 
 #[derive(Clone)]
-pub struct WorkerWorktreeService {
-    store: Arc<WorkerExecutionStore>,
+pub struct WorktreeService {
+    store: Arc<SqliteExecutionStore>,
     home: PathBuf,
     mutation: Arc<Mutex<()>>,
     naming: Option<Arc<naming::Generator>>,
 }
 
-impl WorkerWorktreeService {
-    pub fn new(store: Arc<WorkerExecutionStore>, home: PathBuf) -> Self {
+impl WorktreeService {
+    pub fn new(store: Arc<SqliteExecutionStore>, home: PathBuf) -> Self {
         Self {
             store,
             home,
@@ -587,7 +587,7 @@ impl WorkerWorktreeService {
     }
 }
 
-impl WorkerWorktreeService {
+impl WorktreeService {
     pub fn execute(&self, user_id: String, request: WorktreeRequest) -> WorktreeUpdateStream {
         let (sender, receiver) = mpsc::channel(4);
         let owner = self.clone();

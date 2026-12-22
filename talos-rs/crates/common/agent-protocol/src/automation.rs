@@ -5,12 +5,12 @@ use talos_types::{
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorkerAutomationCommand {
+pub struct AutomationCommand {
     pub owner: String,
-    pub action: WorkerAutomationAction,
+    pub action: AutomationCommandAction,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum WorkerAutomationAction {
+pub enum AutomationCommandAction {
     Snapshot,
     Execute(AutomationAction),
     List(AutomationListRequest),
@@ -18,7 +18,7 @@ pub enum WorkerAutomationAction {
     Select,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorkerAutomationReply {
+pub struct AutomationReply {
     pub snapshot: SessionAutomationSnapshot,
     pub result: Option<AutomationControlResult>,
     pub list: Option<AutomationListResponse>,

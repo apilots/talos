@@ -798,32 +798,12 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
     })
     .await
     .unwrap();
-    let cloud_node_id = uuid::Uuid::new_v4().to_string();
-    {
-        let now_at = chrono::Utc::now().timestamp();
-        server
-            .host
-            .stores
-            .nodes
-            .confirm_remote_computer(&talos_types::NodeInfo {
-                node_id: cloud_node_id.clone(),
-                display_name: "Cloud product".into(),
-                mode: NodeMode::Remote,
-                endpoint: None,
-                status: talos_types::NodeStatus::Enabled,
-                health: talos_types::NodeHealth::Healthy,
-                lease_expires_at: None,
-                last_heartbeat_at: None,
-                created_at: now_at,
-                updated_at: now_at,
-                owner_user_id: Some(actor.user_id.clone()),
-                available: true,
-                credential_expires_at: None,
-                system_info: None,
-            })
-            .await
-            .unwrap();
-    }
+    let cloud_node_id = server
+        .service
+        .nodes
+        .seed_remote_node_for_test(&actor, "Cloud product", Some(NodeType::Managed), true)
+        .await
+        .unwrap();
     assert!(matches!(
         product
             .route(

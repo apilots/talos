@@ -1,7 +1,6 @@
 use super::PluginManagerService;
 use agent_protocol::{
-    WorkerEnvironmentContext, WorkerPluginChange, WorkerPluginInstall, WorkerPluginPrepared,
-    WorkerPluginUpdate,
+    EnvironmentContext, PluginChange, PluginInstall, PluginPrepared, PluginUpdate,
 };
 use sha2::{Digest, Sha256};
 use std::time::{Duration, Instant};
@@ -10,7 +9,7 @@ use talos_plugin::PreparedPluginChange;
 use talos_types::{PluginInstallResponse, PluginUpdateResponse};
 
 pub(super) struct PendingPluginChange {
-    actor: WorkerEnvironmentContext,
+    actor: EnvironmentContext,
     fingerprint: [u8; 32],
     created: Instant,
     prepared: PreparedServiceChange,
@@ -26,9 +25,9 @@ impl PluginManagerService {
     /// Authenticated private Worker preparation. No execution/configuration reservation is held.
     pub async fn prepare_plugin_change(
         &self,
-        actor: WorkerEnvironmentContext,
-        change: WorkerPluginChange,
-    ) -> TalosResult<WorkerPluginPrepared> {
+        actor: EnvironmentContext,
+        change: PluginChange,
+    ) -> TalosResult<PluginPrepared> {
         let fingerprint = fingerprint(&change)?;
         let prepared = self.prepare_change(change).await?;
         let id = uuid::Uuid::new_v4().to_string();
@@ -46,12 +45,12 @@ impl PluginManagerService {
                 prepared,
             },
         );
-        Ok(WorkerPluginPrepared { preparation_id: id })
+        Ok(PluginPrepared { preparation_id: id })
     }
 
     pub(super) async fn prepare_change(
         &self,
-        change: WorkerPluginChange,
+        change: PluginChange,
     ) -> TalosResult<PreparedServiceChange> {
         self.preparations
             .lock()
@@ -71,7 +70,7 @@ impl PluginManagerService {
         // Keep capacity inside the blocking task until any cancelled download really finishes.
         let (plugin, capacity) = tokio::task::spawn_blocking(move || {
             let plugin = match change {
-                WorkerPluginChange::Install(mut request) => {
+                PluginChange::Install(mut request) => {
                     if let talos_types::PluginInstallTarget::ManualMcpServer {
                         server,
                         credentials,
@@ -81,7 +80,7 @@ impl PluginManagerService {
                     }
                     manager.prepare_install(&request)
                 }
-                WorkerPluginChange::Update(request) => manager.prepare_update(&request),
+                PluginChange::Update(request) => manager.prepare_update(&request),
             }?;
             Ok::<_, TalosError>((plugin, capacity))
         })
@@ -112,9 +111,9 @@ impl PluginManagerService {
 
     fn take_preparation(
         &self,
-        actor: &WorkerEnvironmentContext,
+        actor: &EnvironmentContext,
         id: &str,
-        change: &WorkerPluginChange,
+        change: &PluginChange,
     ) -> TalosResult<PreparedServiceChange> {
         let fingerprint = fingerprint(change)?;
         let mut pending = self
@@ -138,8 +137,8 @@ impl PluginManagerService {
     /// Releases an abandoned candidate without entering the installation commit gate.
     pub fn cancel_plugin_change(
         &self,
-        actor: WorkerEnvironmentContext,
-        prepared: WorkerPluginPrepared,
+        actor: EnvironmentContext,
+        prepared: PluginPrepared,
     ) -> TalosResult<()> {
         let mut pending = self
             .preparations
@@ -159,32 +158,32 @@ impl PluginManagerService {
 
     pub async fn commit_plugin_install(
         &self,
-        actor: WorkerEnvironmentContext,
-        params: WorkerPluginInstall,
+        actor: EnvironmentContext,
+        params: PluginInstall,
     ) -> TalosResult<PluginInstallResponse> {
         let prepared = self.take_preparation(
             &actor,
             &params.preparation_id,
-            &WorkerPluginChange::Install(params.request.clone()),
+            &PluginChange::Install(params.request.clone()),
         )?;
         self.install_prepared(params.request, prepared).await
     }
 
     pub async fn commit_plugin_update(
         &self,
-        actor: WorkerEnvironmentContext,
-        params: WorkerPluginUpdate,
+        actor: EnvironmentContext,
+        params: PluginUpdate,
     ) -> TalosResult<PluginUpdateResponse> {
         let prepared = self.take_preparation(
             &actor,
             &params.preparation_id,
-            &WorkerPluginChange::Update(params.request.clone()),
+            &PluginChange::Update(params.request.clone()),
         )?;
         self.update_prepared(params.request, prepared).await
     }
 }
 
-fn fingerprint(change: &WorkerPluginChange) -> TalosResult<[u8; 32]> {
+fn fingerprint(change: &PluginChange) -> TalosResult<[u8; 32]> {
     let bytes = serde_json::to_vec(change).map_err(|error| {
         TalosError::internal_with_source(
             "The plugin change could not be bound to its preparation.",

@@ -8,24 +8,23 @@ use tokio::sync::RwLock;
 pub(crate) const EMBEDDED_NODE_ID: &str = "embedded";
 
 /// Resolve one Agent endpoint owned by a registered Worker.
-pub type WorkerHarnessFactory =
-    Arc<dyn Fn(&str) -> AgentResult<Arc<dyn AgentHarness>> + Send + Sync>;
+pub type HarnessFactory = Arc<dyn Fn(&str) -> AgentResult<Arc<dyn AgentHarness>> + Send + Sync>;
 
 #[derive(Clone)]
 struct WorkerRegistration {
-    harness_factory: WorkerHarnessFactory,
-    environment: Option<Arc<dyn agent_protocol::WorkerEnvironment>>,
+    harness_factory: HarnessFactory,
+    environment: Option<Arc<dyn agent_protocol::NodeEnvironment>>,
     deployment_ids: HashSet<String>,
 }
 
 /// Coordinator index of registered Worker endpoints and their lightweight deployment hints.
 /// Agent Harness instances remain owned and created by each Worker.
 #[derive(Clone, Default)]
-pub(crate) struct WorkerRegistry {
+pub(crate) struct HarnessRegistry {
     workers: Arc<RwLock<HashMap<String, WorkerRegistration>>>,
 }
 
-impl WorkerRegistry {
+impl HarnessRegistry {
     /// Create an empty Worker index.
     pub(crate) fn new() -> Self {
         Self::default()
@@ -35,8 +34,8 @@ impl WorkerRegistry {
     pub(crate) async fn register_worker(
         &self,
         node_id: String,
-        harness_factory: WorkerHarnessFactory,
-        environment: Option<Arc<dyn agent_protocol::WorkerEnvironment>>,
+        harness_factory: HarnessFactory,
+        environment: Option<Arc<dyn agent_protocol::NodeEnvironment>>,
         deployments: Vec<agent_protocol::Deployment>,
     ) -> AgentResult<()> {
         if node_id.trim().is_empty() {
@@ -72,7 +71,7 @@ impl WorkerRegistry {
     pub(crate) async fn environment(
         &self,
         node_id: &str,
-    ) -> AgentResult<Arc<dyn agent_protocol::WorkerEnvironment>> {
+    ) -> AgentResult<Arc<dyn agent_protocol::NodeEnvironment>> {
         self.workers
             .read()
             .await

@@ -1,17 +1,15 @@
 use super::*;
 use crate::execution::QueueResourceBinder;
-use agent_protocol::{
-    WorkerAutomationAction as Action, WorkerAutomationCommand, WorkerAutomationReply,
-};
-impl WorkerExecution {
+use agent_protocol::{AutomationCommand, AutomationCommandAction as Action, AutomationReply};
+impl ExecutionEngine {
     pub(crate) async fn automation(
         &self,
         context: AgentContext,
         peer: &str,
         bind: QueueResourceBinder,
-        command: WorkerAutomationCommand,
-    ) -> TalosResult<WorkerAutomationReply> {
-        let WorkerAutomationCommand { owner, action } = command;
+        command: AutomationCommand,
+    ) -> TalosResult<AutomationReply> {
+        let AutomationCommand { owner, action } = command;
         // Sleep takes the exclusive guard while collecting a wake deadline.
         // Watches and snapshots cannot delay it.
         let _mutation = if matches!(action, Action::Execute(_)) {
@@ -115,7 +113,7 @@ impl WorkerExecution {
         }
         let snapshot = policy.snapshot(id).await?;
         let revision = snapshot_revision(&snapshot)?;
-        Ok(WorkerAutomationReply {
+        Ok(AutomationReply {
             snapshot,
             result,
             list,

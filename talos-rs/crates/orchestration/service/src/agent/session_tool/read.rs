@@ -10,7 +10,7 @@ use talos_agent_api::{
     AgentAssistantTextPhase, AgentMessage, AgentMessageBlockContent, AgentMessageRole,
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::WorkerExecutionStore;
+use talos_store::SqliteExecutionStore;
 use talos_types::{
     AgentTurnRef, AgentUserContent, SessionToolReadItem, SessionToolReadRequest,
     SessionToolReadResult, SessionToolReadRole,
@@ -86,7 +86,7 @@ impl Cursor {
 }
 
 pub(super) async fn read_session(
-    store: &Arc<WorkerExecutionStore>,
+    store: &Arc<SqliteExecutionStore>,
     request: SessionToolReadRequest,
 ) -> TalosResult<SessionToolReadResult> {
     let caller = running_caller(store, &request.caller, &request.user_id)

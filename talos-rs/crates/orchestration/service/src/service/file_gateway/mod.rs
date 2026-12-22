@@ -2,7 +2,7 @@
 //! storage configuration, object keys, or filesystem access.
 use crate::access::{worker_environment_context as context, ResourceAccessService};
 use crate::{Actor, FileByteStream, FileContent};
-use agent_protocol::{managed_files::*, WorkerEnvironment};
+use agent_protocol::{managed_files::*, NodeEnvironment};
 use std::{ops::Range, sync::Arc};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::*;
@@ -50,7 +50,7 @@ impl FileGateway {
         Ok(project.unwrap_or_else(|| Self::selected(actor).to_owned()))
     }
 
-    async fn worker(&self, actor: &Actor, node: &str) -> TalosResult<Arc<dyn WorkerEnvironment>> {
+    async fn worker(&self, actor: &Actor, node: &str) -> TalosResult<Arc<dyn NodeEnvironment>> {
         self.access.worker_environment(actor, node).await
     }
 

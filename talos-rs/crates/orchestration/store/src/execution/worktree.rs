@@ -1,5 +1,5 @@
 //! Durable Worker-local checkout ownership and operation receipts.
-use super::{database_error, decode, encode, WorkerExecutionStore};
+use super::{database_error, decode, encode, SqliteExecutionStore};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::{GitPlacementNotice, SessionWorktreeBinding, WorktreeRequest, WorktreeResult};
 
@@ -28,7 +28,7 @@ struct WorktreeOperationRow {
     removal_json: Option<String>,
 }
 
-impl WorkerExecutionStore {
+impl SqliteExecutionStore {
     /// Lock checkout mutations across all Workers using this database.
     pub fn lock_worktree_mutations(&self) -> TalosResult<talos_fs::FileLock> {
         use talos_fs::FileSystem;

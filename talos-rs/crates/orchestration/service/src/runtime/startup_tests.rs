@@ -9,14 +9,14 @@ fn config(home: &tempfile::TempDir) -> Config {
 async fn live_turn_is_not_interrupted_until_last_runtime_lease_exits() {
     let home = tempfile::tempdir().unwrap();
     let config = config(&home);
-    let first = WorkerStartup::personal(&config).await.unwrap();
+    let first = ExecutionStartup::personal(&config).await.unwrap();
     assert!(first.maintenance);
     let (lease, store) = first.initialize().await.unwrap();
     assert!(store.recover_turn_logs().await.is_err());
     admit_turn(&store, &scope(), 0, 10, false).await;
 
     for _ in 0..2 {
-        let second = WorkerStartup::personal(&config).await.unwrap();
+        let second = ExecutionStartup::personal(&config).await.unwrap();
         assert!(!second.maintenance);
         let (_second_lease, second_store) = second.initialize().await.unwrap();
         assert!(second_store
@@ -34,10 +34,15 @@ async fn live_turn_is_not_interrupted_until_last_runtime_lease_exits() {
     }
     drop(lease);
     // The execution store can outlive the Worker that opened it.
-    assert!(!WorkerStartup::personal(&config).await.unwrap().maintenance);
-    assert!(WorkerStartup::exclusive(&config).is_err());
+    assert!(
+        !ExecutionStartup::personal(&config)
+            .await
+            .unwrap()
+            .maintenance
+    );
+    assert!(ExecutionStartup::exclusive(&config).is_err());
     drop(store);
-    let restart = WorkerStartup::personal(&config).await.unwrap();
+    let restart = ExecutionStartup::personal(&config).await.unwrap();
     assert!(restart.maintenance);
     let (_lease, store) = restart.initialize().await.unwrap();
     let terminal = store
@@ -54,8 +59,8 @@ async fn live_turn_is_not_interrupted_until_last_runtime_lease_exits() {
 async fn second_personal_worker_waits_for_initialization() {
     let home = tempfile::tempdir().unwrap();
     let config = config(&home);
-    let starter = WorkerStartup::personal(&config).await.unwrap();
-    let mut joining = Box::pin(WorkerStartup::personal(&config));
+    let starter = ExecutionStartup::personal(&config).await.unwrap();
+    let mut joining = Box::pin(ExecutionStartup::personal(&config));
     assert!(
         tokio::time::timeout(std::time::Duration::from_millis(100), &mut joining)
             .await
@@ -71,9 +76,9 @@ async fn second_personal_worker_waits_for_initialization() {
 async fn exclusive_worker_excludes_personal_startup() {
     let home = tempfile::tempdir().unwrap();
     let config = config(&home);
-    let exclusive = WorkerStartup::exclusive(&config).unwrap();
+    let exclusive = ExecutionStartup::exclusive(&config).unwrap();
     assert!(exclusive.maintenance);
-    assert!(WorkerStartup::personal(&config)
+    assert!(ExecutionStartup::personal(&config)
         .await
         .err()
         .unwrap()
@@ -84,7 +89,7 @@ async fn exclusive_worker_excludes_personal_startup() {
 async fn runtime_locks_use_the_unified_data_namespace() {
     let home = tempfile::tempdir().unwrap();
     let config = config(&home);
-    let startup = WorkerStartup::personal(&config).await.unwrap();
+    let startup = ExecutionStartup::personal(&config).await.unwrap();
     let directory = &config.talos_paths().data_dir;
     assert!(directory.join("startup.lock").exists());
     assert!(directory.join("execution.lock").exists());
@@ -112,7 +117,7 @@ async fn initialization_rejects_a_live_legacy_worker_namespace() {
     let config = config(&home);
     let old = config.talos_paths().data_dir.join("worker/execution.lock");
     let _legacy = std_fs().try_shared_file_lock(&old).unwrap().unwrap();
-    let startup = WorkerStartup::personal(&config).await.unwrap();
+    let startup = ExecutionStartup::personal(&config).await.unwrap();
     assert!(startup
         .initialize()
         .await

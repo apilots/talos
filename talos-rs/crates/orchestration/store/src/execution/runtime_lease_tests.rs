@@ -5,12 +5,12 @@ use std::time::Duration;
 use talos_fs::{FileSystem, StdFileSystem};
 use tokio::sync::oneshot;
 
-use crate::execution::WorkerExecutionStore;
+use crate::execution::SqliteExecutionStore;
 
 const LOCKS: [&str; 2] = ["legacy.lock", "occupancy.lock"];
 
-async fn leased_store(dir: &Path) -> (WorkerExecutionStore, oneshot::Receiver<()>) {
-    let store = WorkerExecutionStore::open(&dir.join("worker.sqlite"))
+async fn leased_store(dir: &Path) -> (SqliteExecutionStore, oneshot::Receiver<()>) {
+    let store = SqliteExecutionStore::open(&dir.join("worker.sqlite"))
         .await
         .unwrap();
     let locks = LOCKS.map(|name| StdFileSystem.with_file_lock(&dir.join(name)).unwrap());

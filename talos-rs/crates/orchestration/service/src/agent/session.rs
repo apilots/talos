@@ -1,5 +1,5 @@
 //! Worker-local Session policy for subsequent Turn admission.
-use crate::execution::{LocalResourceBinder, WorkerExecution};
+use crate::execution::{ExecutionEngine, LocalResourceBinder};
 use agent_protocol::{AgentContext, AgentRunExecution, AgentRunParams};
 use std::sync::Arc;
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -23,7 +23,7 @@ impl BoundSession {
     /// both projection receivers.
     pub async fn start(
         self: &Arc<Self>,
-        worker: &WorkerExecution,
+        worker: &ExecutionEngine,
         mut params: AgentRunParams,
         bind: LocalResourceBinder,
     ) -> TalosResult<AgentRunExecution> {
@@ -53,7 +53,7 @@ impl BoundSession {
     }
 }
 
-impl WorkerExecution {
+impl ExecutionEngine {
     /// The Session reservation fences other admissions and generation changes.
     /// Rejection drops the unconsumed reservation before any Provider is started.
     pub(crate) async fn validate_retry_attempt(

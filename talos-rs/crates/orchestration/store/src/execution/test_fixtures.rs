@@ -118,7 +118,7 @@ pub fn history_supplement() -> (
 }
 
 /// Exercise retry after an interrupted automation receipt transaction.
-pub async fn reject_automation_receipts(store: &super::WorkerExecutionStore, reject: bool) {
+pub async fn reject_automation_receipts(store: &super::SqliteExecutionStore, reject: bool) {
     let sql = if reject {
         "CREATE TRIGGER reject_automation_receipt BEFORE UPDATE OF automation_pending ON execution_events
          WHEN OLD.automation_pending = 1 AND NEW.automation_pending = 0
@@ -129,14 +129,14 @@ pub async fn reject_automation_receipts(store: &super::WorkerExecutionStore, rej
     sqlx::query(sql).execute(&store.pool).await.unwrap();
 }
 
-use super::{database_error, encode, WorkerExecutionStore};
+use super::{database_error, encode, SqliteExecutionStore};
 use agent_protocol::{AgentCommittedEvent, AgentContext, AgentRunIntent, AgentRunParams};
 use talos_error::TalosResult;
 
 /// Seed partial event streams without requiring a live provider or contiguous reducer inputs.
 /// Bodies, public positions and replay indexes use the same journal as live admissions.
 pub async fn seed_events(
-    store: &WorkerExecutionStore,
+    store: &SqliteExecutionStore,
     session_id: &str,
     generation: u64,
     events: &[AgentCommittedEvent],
@@ -257,7 +257,7 @@ fn admission(
 }
 
 /// Lose the final committed record without invalidating the timeline cursor.
-pub async fn truncate_event_log(store: &WorkerExecutionStore, id: &str) {
+pub async fn truncate_event_log(store: &SqliteExecutionStore, id: &str) {
     let (generation, offset): (i64, i64) = sqlx::query_as(
         "SELECT generation,body_offset FROM execution_events WHERE session_id=? ORDER BY event_offset DESC LIMIT 1",
     )
@@ -275,7 +275,7 @@ pub async fn truncate_event_log(store: &WorkerExecutionStore, id: &str) {
 
 #[cfg(test)]
 pub(super) async fn start(
-    store: &super::WorkerExecutionStore,
+    store: &super::SqliteExecutionStore,
     name: &str,
     project: Option<&str>,
     at: i64,
@@ -327,7 +327,7 @@ pub(super) async fn start(
 }
 
 pub async fn delivery_cursor(
-    store: &WorkerExecutionStore,
+    store: &SqliteExecutionStore,
     id: &str,
 ) -> TalosResult<Option<agent_protocol::AgentSessionEventCursor>> {
     let row:Option<(i64,i64)>=sqlx::query_as("SELECT generation,delivered_offset FROM sessions WHERE session_key=? AND delivered_offset>0").bind(id).fetch_optional(&store.pool).await.map_err(database_error)?;
@@ -341,7 +341,7 @@ pub async fn delivery_cursor(
 }
 
 pub async fn acknowledge(
-    store: &WorkerExecutionStore,
+    store: &SqliteExecutionStore,
     page: &agent_protocol::AgentSessionEventsResult,
 ) -> TalosResult<()> {
     let cursor = &page.next_cursor;
@@ -366,11 +366,11 @@ pub async fn acknowledge(
 }
 
 /// Access the fixture journal for deterministic persistence-failure injection.
-pub fn pool(store: &super::WorkerExecutionStore) -> &sqlx::SqlitePool {
+pub fn pool(store: &super::SqliteExecutionStore) -> &sqlx::SqlitePool {
     &store.pool
 }
 
 /// Bind a Worker execution view onto an already-migrated unified SQLite pool.
-pub fn store_from_pool(path: &std::path::Path, pool: sqlx::SqlitePool) -> WorkerExecutionStore {
-    WorkerExecutionStore::from_pool(path, pool, super::OpenMode::ExclusiveInitializer)
+pub fn store_from_pool(path: &std::path::Path, pool: sqlx::SqlitePool) -> SqliteExecutionStore {
+    SqliteExecutionStore::from_pool(path, pool, super::OpenMode::ExclusiveInitializer)
 }

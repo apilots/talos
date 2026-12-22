@@ -3,7 +3,7 @@ pub(crate) mod deletion;
 mod store;
 mod types;
 
-pub use store::{AgentNodeStore, DatabaseAgentNodeStore};
+pub use store::{NodeStore, SqliteNodeStore};
 pub use types::{
     ListNodesParams, NodeListScope, NodePageRecord, NodeRecord, RenameNodeParams,
     SetNodeStatusParams,

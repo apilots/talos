@@ -61,10 +61,8 @@ pub struct ModelListParams {
     pub refresh: bool,
 }
 
-pub use environment::{valid_environment_context, WorkerEnvironment, WorkerEnvironmentContext};
-pub use environment_plugin_changes::{
-    WorkerPluginChange, WorkerPluginInstall, WorkerPluginPrepared, WorkerPluginUpdate,
-};
+pub use environment::{valid_environment_context, EnvironmentContext, NodeEnvironment};
+pub use environment_plugin_changes::{PluginChange, PluginInstall, PluginPrepared, PluginUpdate};
 
 pub use environment_oauth::{
     McpAuthenticationCallbackParams, McpAuthenticationStartParams, McpOAuthCallbackOutcome,
@@ -87,16 +85,8 @@ pub use execution_events::{
     MAX_EXECUTION_PAGE_BYTES, MAX_EXECUTION_PAGE_EVENTS,
 };
 
-mod node_admission;
-pub use node_admission::NodeAdmissionGates;
-
-/// Result of the existing managed Worker wake admission policy.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum ManagedDispatch {
-    Proceed,
-    Waking,
-    Deferred,
-}
+mod keyed_locks;
+pub use keyed_locks::KeyedLocks;
 
 pub use environment::{placement_text_blocks, WorktreeUpdateStream};
 

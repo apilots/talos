@@ -1,5 +1,5 @@
 use super::*;
-impl WorkerExecution {
+impl ExecutionEngine {
     pub(super) async fn session_title(
         &self,
         mut params: agent_protocol::AgentSessionTitleParams,
@@ -232,7 +232,7 @@ impl WorkerExecution {
 
 // Library projection of the same Worker boundary, not a second Harness owner.
 pub(super) struct LocalAgentHarness {
-    pub(super) host: WorkerExecution,
+    pub(super) host: ExecutionEngine,
     pub(super) bind: LocalResourceBinder,
     pub(super) agent_id: String,
     pub(super) coordinator_id: String,
@@ -308,8 +308,8 @@ impl AgentHarness for LocalAgentHarness {
     fn automation(
         &self,
         mut context: agent_protocol::AgentContext,
-        command: agent_protocol::WorkerAutomationCommand,
-    ) -> agent_protocol::AgentFuture<'_, TalosResult<agent_protocol::WorkerAutomationReply>> {
+        command: agent_protocol::AutomationCommand,
+    ) -> agent_protocol::AgentFuture<'_, TalosResult<agent_protocol::AutomationReply>> {
         Box::pin(async move {
             context.session = self.management_session(context.session)?;
             let bind = self.bind.clone();

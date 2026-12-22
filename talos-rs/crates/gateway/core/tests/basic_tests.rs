@@ -7,12 +7,12 @@ use talos_config::{InMemoryLlmConfigStore, ProviderModelConfig};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_gateway::{Gateway, ServiceGateway};
 use talos_service::config::{ConfigReloadHook, ConfigReloadPlan, ConfigReloadTrigger};
-use talos_service::coordinator::{AgentCoordinator, CoordinatorImpl, WorkerHarnessFactory};
+use talos_service::coordinator::{AgentCoordinator, Coordinator, HarnessFactory};
 use talos_service::TimelineEventService;
 use talos_service::{Actor, TalosService};
 use talos_storage::SqliteStorage;
-use talos_store::project::{ProjectStore, StorageProjectStore};
-use talos_store::session::{DatabaseSessionStore, SessionStore};
+use talos_store::project::{ProjectStore, SqliteProjectStore};
+use talos_store::session::{SessionStore, SqliteSessionStore};
 use talos_types::talos::SessionSource;
 use talos_types::{AgentUserContent, AgentUserInput};
 use talos_types::{
@@ -95,13 +95,13 @@ impl talos_agent::AgentSession for RecordingProvider {
 async fn test_worker_coordinator(
     config: &TalosConfig,
     storage: &SqliteStorage,
-    store: Arc<DatabaseSessionStore>,
+    store: Arc<SqliteSessionStore>,
     agent_id: &str,
     harness: Arc<dyn AgentHarness>,
-    journal: Arc<talos_store::WorkerExecutionStore>,
-) -> Arc<CoordinatorImpl> {
-    let nodes = Arc::new(talos_store::node::DatabaseAgentNodeStore::new(storage));
-    use talos_store::node::AgentNodeStore;
+    journal: Arc<talos_store::SqliteExecutionStore>,
+) -> Arc<Coordinator> {
+    let nodes = Arc::new(talos_store::node::SqliteNodeStore::new(storage));
+    use talos_store::node::NodeStore;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -122,7 +122,7 @@ async fn test_worker_coordinator(
     )
     .await
     .unwrap();
-    let coordinator = Arc::new(CoordinatorImpl::new(Arc::new(router), store, nodes));
+    let coordinator = Arc::new(Coordinator::new(Arc::new(router), store, nodes));
     let settings = talos_service::config::ConfigService::new(
         Arc::new(InMemoryLlmConfigStore::new(config.llm.clone())),
         Arc::new(tokio::sync::RwLock::new(())),
@@ -133,18 +133,16 @@ async fn test_worker_coordinator(
             Arc::new(std::sync::RwLock::new(config.clone())),
             Some(std::env::temp_dir()),
         )
-        .with_worktrees(Arc::new(
-            talos_service::workspace::WorkerWorktreeService::new(
-                journal.clone(),
-                config.talos_paths().talos_home.clone(),
-            ),
-        ))
+        .with_worktrees(Arc::new(talos_service::workspace::WorktreeService::new(
+            journal.clone(),
+            config.talos_paths().talos_home.clone(),
+        )))
         .with_execution_history(journal.clone())
         .with_config_service(settings),
     );
     let local_harness = harness;
     let registered_agent = agent_id.to_owned();
-    let harness_factory: WorkerHarnessFactory = Arc::new(move |requested_agent| {
+    let harness_factory: HarnessFactory = Arc::new(move |requested_agent| {
         if requested_agent == registered_agent {
             Ok(local_harness.clone())
         } else {
@@ -210,7 +208,7 @@ async fn test_gateway() -> ServiceGateway {
     let (storage, store) = test_session_storage().await;
     let directory = tempfile::tempdir().unwrap();
     let journal = Arc::new(
-        talos_store::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+        talos_store::SqliteExecutionStore::open(&directory.path().join("worker.sqlite"))
             .await
             .unwrap(),
     );
@@ -235,25 +233,25 @@ async fn test_gateway() -> ServiceGateway {
     test_gateway_with_coordinator(config, storage, store, coordinator).await
 }
 
-async fn test_session_storage() -> (Arc<SqliteStorage>, Arc<DatabaseSessionStore>) {
+async fn test_session_storage() -> (Arc<SqliteStorage>, Arc<SqliteSessionStore>) {
     let storage = talos_store::in_memory_storage_with_max_connections(5)
         .await
         .unwrap();
-    let store = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
+    let store = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
     (storage, store)
 }
 
 async fn test_gateway_with_coordinator(
     config: TalosConfig,
     storage: Arc<SqliteStorage>,
-    store: Arc<DatabaseSessionStore>,
+    store: Arc<SqliteSessionStore>,
     coordinator: Arc<dyn AgentCoordinator>,
 ) -> ServiceGateway {
-    let nodes = talos_service::ProductNodeAccess::local(
-        Arc::new(talos_store::node::DatabaseAgentNodeStore::new(&storage)),
+    let nodes = talos_service::NodeAccess::local(
+        Arc::new(talos_store::node::SqliteNodeStore::new(&storage)),
         Default::default(),
     );
-    let project_store_impl = Arc::new(StorageProjectStore::new(storage).await.unwrap());
+    let project_store_impl = Arc::new(SqliteProjectStore::new(storage).await.unwrap());
     let session_store: Arc<dyn SessionStore> = store.clone();
     let project_store: Arc<dyn ProjectStore> = project_store_impl.clone();
     let event_service = Arc::new(TimelineEventService::new());

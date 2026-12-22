@@ -51,7 +51,7 @@ pub(crate) fn completed_message_events(
 }
 
 pub(crate) async fn admit_turn(
-    store: &WorkerExecutionStore,
+    store: &SqliteExecutionStore,
     scope: &AgentSessionContext,
     index: usize,
     bytes: usize,
@@ -71,7 +71,7 @@ pub(crate) async fn admit_turn(
 }
 
 pub(crate) async fn admit_turn_with_input(
-    store: &WorkerExecutionStore,
+    store: &SqliteExecutionStore,
     scope: &AgentSessionContext,
     index: usize,
     bytes: usize,
@@ -194,14 +194,14 @@ pub(crate) fn scope() -> AgentSessionContext {
 async fn history_larger_than_rpc_limit_loads_locally_with_configured_window_order() {
     let directory = tempfile::tempdir().unwrap();
     let store = Arc::new(
-        WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+        SqliteExecutionStore::open(&directory.path().join("worker.sqlite"))
             .await
             .unwrap(),
     );
     for index in 0..12 {
         admit_turn(&store, &scope(), index, 400_000, true).await;
     }
-    let history = WorkerExecutionHistory(store.clone());
+    let history = ExecutionHistory(store.clone());
     let all = history
         .read(SessionHistoryReadParams {
             session_id: "session-1".into(),
@@ -303,7 +303,7 @@ async fn history_larger_than_rpc_limit_loads_locally_with_configured_window_orde
 #[tokio::test]
 async fn worker_restart_settles_only_its_own_unfinished_execution() {
     let directory = tempfile::tempdir().unwrap();
-    let store = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+    let store = SqliteExecutionStore::open(&directory.path().join("worker.sqlite"))
         .await
         .unwrap();
     admit_turn(&store, &scope(), 0, 10, false).await;
@@ -325,7 +325,7 @@ async fn worker_restart_settles_only_its_own_unfinished_execution() {
 async fn oversized_persisted_turn_remains_readable_in_local_windows() {
     let directory = tempfile::tempdir().unwrap();
     let store = Arc::new(
-        WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+        SqliteExecutionStore::open(&directory.path().join("worker.sqlite"))
             .await
             .unwrap(),
     );
@@ -370,7 +370,7 @@ async fn oversized_persisted_turn_remains_readable_in_local_windows() {
         .await
         .unwrap();
     assert!(serde_json::to_vec(&checkpoint).unwrap().len() > MAX_LOCAL_HISTORY_BYTES);
-    let history = WorkerExecutionHistory(store.clone());
+    let history = ExecutionHistory(store.clone());
     let terminal_offset = store
         .terminal_events(&scope.session_id, None, 1)
         .await

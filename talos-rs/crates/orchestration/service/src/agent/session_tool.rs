@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::{
-    PrimarySessionState, SessionListQuery, SessionPageCursor, SessionScope, WorkerExecutionStore,
+    PrimarySessionState, SessionListQuery, SessionPageCursor, SessionScope, SqliteExecutionStore,
 };
 use talos_tools::tools::session::{
     session_model_envelope_bytes, MAX_SESSION_RESULT_BYTES, MAX_SESSION_SERIALIZED_BYTES,
@@ -21,16 +21,16 @@ const MAX_SESSION_LIST_LIMIT: usize = 100;
 const CURSOR_VERSION: u8 = 1;
 
 pub(crate) struct SessionToolControl {
-    pub(crate) store: Arc<WorkerExecutionStore>,
+    pub(crate) store: Arc<SqliteExecutionStore>,
     pub(crate) bindings: crate::runtime::resource_binding::ResourceBindings,
 }
 
 #[cfg(test)]
 impl SessionToolControl {
-    pub(crate) fn for_test(store: Arc<WorkerExecutionStore>) -> Self {
+    pub(crate) fn for_test(store: Arc<SqliteExecutionStore>) -> Self {
         Self {
             bindings: crate::runtime::resource_binding::ResourceBindings::new(Arc::new(
-                crate::agent::execution_history::WorkerExecutionHistory(store.clone()),
+                crate::agent::execution_history::ExecutionHistory(store.clone()),
             )),
             store,
         }
@@ -67,7 +67,7 @@ struct SessionListCursorPayload {
 }
 
 async fn running_caller(
-    store: &WorkerExecutionStore,
+    store: &SqliteExecutionStore,
     caller: &talos_types::AgentCaller,
     user_id: &str,
 ) -> TalosResult<PrimarySessionState> {
@@ -92,7 +92,7 @@ async fn running_caller(
 }
 
 async fn list_sessions(
-    store: &WorkerExecutionStore,
+    store: &SqliteExecutionStore,
     request: SessionToolListRequest,
 ) -> TalosResult<SessionToolListResult> {
     if request

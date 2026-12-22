@@ -91,7 +91,7 @@ async fn explicit_slug_limit_excludes_allocator_suffix_on_replay() {
     let home = temp.path().canonicalize().unwrap();
     let repo = home.join("repo");
     repository(&repo).await;
-    let store = talos_store::WorkerExecutionStore::open(&home.join("worker.sqlite"))
+    let store = talos_store::SqliteExecutionStore::open(&home.join("worker.sqlite"))
         .await
         .unwrap();
     let slug = "a".repeat(48);

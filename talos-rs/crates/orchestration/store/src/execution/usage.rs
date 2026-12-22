@@ -5,7 +5,7 @@ use talos_agent_api::{AgentEvent, AgentEventPayload, AgentStopReason};
 use talos_error::{TalosError, TalosResult};
 use talos_types::{ModelUsageKind, StopReason};
 
-use super::{conflict, database_error, decode, WorkerExecutionStore};
+use super::{conflict, database_error, decode, SqliteExecutionStore};
 use crate::profile::{write, ModelCallUsageUpdate, TurnUsageUpdate};
 
 pub(super) async fn ensure_settled(
@@ -32,7 +32,7 @@ pub(super) async fn ensure_settled(
     Ok(())
 }
 
-impl WorkerExecutionStore {
+impl SqliteExecutionStore {
     pub async fn advance_memory_progress(
         &self,
         session_id: &str,
@@ -278,7 +278,7 @@ mod tests {
     async fn failed_usage_does_not_block_terminal_and_recovers_once_before_clear() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("worker.sqlite");
-        let store = WorkerExecutionStore::open(&path).await.unwrap();
+        let store = SqliteExecutionStore::open(&path).await.unwrap();
         store.set_profile_timezone("Asia/Shanghai").unwrap();
         let binding = start(&store, "session", None, 1).await;
         let terminal = event(
@@ -334,7 +334,7 @@ mod tests {
         tx.commit().await.unwrap();
         store.clear(&binding, 0).await.unwrap();
         store.pool.close().await;
-        let reopened = WorkerExecutionStore::open(&path).await.unwrap();
+        let reopened = SqliteExecutionStore::open(&path).await.unwrap();
         let rows: Vec<(String, i64, String)> =
             sqlx::query_as("SELECT user_id,total_tokens,timezone FROM turn_usage")
                 .fetch_all(&reopened.pool)

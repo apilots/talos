@@ -2,19 +2,19 @@ use chrono::{DateTime, Utc};
 use std::sync::Arc;
 use talos_config::ProfileUsageRetentionConfig;
 use talos_error::TalosResult;
-use talos_store::node::{AgentNodeStore, ListNodesParams, NodeListScope};
+use talos_store::node::{ListNodesParams, NodeListScope, NodeStore};
 
 /// Routes maintenance to each running Computer; execution and deletion stay local.
 #[derive(Clone)]
 pub struct ProfileUsageRetention {
-    nodes: Arc<dyn AgentNodeStore>,
+    nodes: Arc<dyn NodeStore>,
     service: Arc<crate::TalosService>,
     config: ProfileUsageRetentionConfig,
 }
 
 impl ProfileUsageRetention {
     pub fn new(
-        nodes: Arc<dyn AgentNodeStore>,
+        nodes: Arc<dyn NodeStore>,
         service: Arc<crate::TalosService>,
         config: ProfileUsageRetentionConfig,
     ) -> Self {
@@ -31,7 +31,7 @@ impl ProfileUsageRetention {
 
     pub(super) async fn run_at(&self, now: DateTime<Utc>) -> TalosResult<u64> {
         let retention_ms = i64::from(self.config.retention_days) * 24 * 60 * 60 * 1_000;
-        let request = agent_protocol::WorkerProfileRetentionRequest {
+        let request = agent_protocol::ProfileRetentionRequest {
             completed_before_ms: now.timestamp_millis().saturating_sub(retention_ms),
             batch_size: u32::try_from(self.config.batch_size).map_err(|_| {
                 talos_error::TalosError::internal(

@@ -31,7 +31,7 @@ impl TalosService {
             .to_string();
         let _fork = self
             .execution_gate
-            .for_node(&format!("fork:{id}"))
+            .for_key(&format!("fork:{id}"))
             .write_owned()
             .await;
         let child_exists = self.sessions.load_binding(&id).await?.is_some();

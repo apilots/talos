@@ -11,7 +11,7 @@ impl TimelineEventService {
         &self,
         id: &str,
     ) -> TalosResult<(
-        Arc<dyn agent_protocol::WorkerEnvironment>,
+        Arc<dyn agent_protocol::NodeEnvironment>,
         talos_store::session::SessionRecord,
         agent_protocol::AgentSessionContext,
     )> {
@@ -58,7 +58,7 @@ impl TimelineEventService {
                 .await?
                 .map_or(0, |state| state.history_cursor.history_generation);
         }
-        let context = agent_protocol::WorkerEnvironmentContext {
+        let context = agent_protocol::EnvironmentContext {
             user_id: scope.workspace.user_id,
             workspace_id: Some(binding.workspace_id),
             username: None,

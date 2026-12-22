@@ -5,8 +5,8 @@ use agent_protocol::{AgentContext, AgentSessionContext};
 use async_trait::async_trait;
 use talos_agent_api::AgentTurnRef;
 use talos_error::TalosResult;
-use talos_store::project::{ProjectRecord, ProjectStore, StorageProjectStore};
-use talos_store::session::{DatabaseSessionStore, SessionQuery, SessionRecord, SessionStore};
+use talos_store::project::{ProjectRecord, ProjectStore, SqliteProjectStore};
+use talos_store::session::{SessionQuery, SessionRecord, SessionStore, SqliteSessionStore};
 use talos_types::talos::{SessionSource, SessionSourceProvider, SessionSourceType};
 use talos_types::{
     ContextUsage, ModelRef, ModelSelection, SessionConf, SessionPatch, UserPermissionMode,
@@ -17,11 +17,11 @@ use super::CreateSessionParams;
 #[path = "session_compatibility_tests.rs"]
 mod compatibility_tests;
 
-async fn sqlite_stores() -> (Arc<DatabaseSessionStore>, Arc<StorageProjectStore>) {
+async fn sqlite_stores() -> (Arc<SqliteSessionStore>, Arc<SqliteProjectStore>) {
     let storage = talos_store::in_memory_storage().await.unwrap();
     (
-        Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap()),
-        Arc::new(StorageProjectStore::new(storage).await.unwrap()),
+        Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap()),
+        Arc::new(SqliteProjectStore::new(storage).await.unwrap()),
     )
 }
 
@@ -32,7 +32,7 @@ async fn isolated_session_service(config: talos_types::TalosConfig) -> super::Se
 
 async fn seed_project(
     _service: &super::SessionService,
-    projects: &StorageProjectStore,
+    projects: &SqliteProjectStore,
     user_id: &str,
 ) -> ProjectRecord {
     projects
@@ -259,7 +259,7 @@ async fn runtime_config_reload_changes_new_session_default_model() {
         Arc::new(
             crate::manager::Manager::new(worker_config.clone(), Some(std::env::temp_dir()))
                 .with_execution_history(Arc::new(
-                    talos_store::WorkerExecutionStore::open(
+                    talos_store::SqliteExecutionStore::open(
                         &tempfile::tempdir().unwrap().path().join("worker.sqlite"),
                     )
                     .await
@@ -268,8 +268,8 @@ async fn runtime_config_reload_changes_new_session_default_model() {
         ),
     );
     let service = super::SessionService::new(
-        Arc::new(DatabaseSessionStore::in_memory().await.unwrap()),
-        Arc::new(StorageProjectStore::in_memory().await.unwrap()),
+        Arc::new(SqliteSessionStore::in_memory().await.unwrap()),
+        Arc::new(SqliteProjectStore::in_memory().await.unwrap()),
         coordinator,
     );
     let llm = talos_config::LlmConfig {
@@ -311,7 +311,7 @@ async fn requested_session_model_wins_when_provider_is_unchanged() {
         Arc::new(
             crate::manager::Manager::new(worker_config.clone(), Some(std::env::temp_dir()))
                 .with_execution_history(Arc::new(
-                    talos_store::WorkerExecutionStore::open(
+                    talos_store::SqliteExecutionStore::open(
                         &tempfile::tempdir().unwrap().path().join("worker.sqlite"),
                     )
                     .await
@@ -320,8 +320,8 @@ async fn requested_session_model_wins_when_provider_is_unchanged() {
         ),
     );
     let service = super::SessionService::new(
-        Arc::new(DatabaseSessionStore::in_memory().await.unwrap()),
-        Arc::new(StorageProjectStore::in_memory().await.unwrap()),
+        Arc::new(SqliteSessionStore::in_memory().await.unwrap()),
+        Arc::new(SqliteProjectStore::in_memory().await.unwrap()),
         coordinator,
     );
     let mut llm = talos_config::LlmConfig {
@@ -412,7 +412,7 @@ async fn existing_session_keeps_persisted_selection_when_default_changes() {
     let home = tempfile::tempdir().unwrap();
     let worker = crate::manager::Manager::new(config.clone(), Some(home.path().to_owned()))
         .with_execution_history(Arc::new(
-            talos_store::WorkerExecutionStore::open(&home.path().join("worker.sqlite"))
+            talos_store::SqliteExecutionStore::open(&home.path().join("worker.sqlite"))
                 .await
                 .unwrap(),
         ));
@@ -623,8 +623,8 @@ async fn session_with_usage(
     record.usage.tokens.total_tokens = 40;
     record.usage.context = ContextUsage::new(20, 100, 80, 1);
     let storage = talos_store::in_memory_storage().await.unwrap();
-    let sessions = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
-    let projects = Arc::new(StorageProjectStore::new(storage.clone()).await.unwrap());
+    let sessions = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
+    let projects = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
     let service = crate::test_support::session_service(sessions, projects, config).await;
     service
         .session_store
@@ -644,7 +644,7 @@ async fn model_selection_change_preserves_usage() {
         RecordingAgentCoordinator, RecordingAgentExecution, RecordingProvider,
     };
     let (mut service, session, storage) = session_with_usage(config.clone()).await;
-    let (coordinator, journal) = crate::test_worker::durable_with_provider_and_fault_and_queue(
+    let (coordinator, journal) = crate::test_runtime::durable_with_provider_and_fault_and_queue(
         storage.pool().clone(),
         Arc::new(RecordingAgentCoordinator),
         RecordingProvider::new(Arc::new(RecordingAgentExecution::default())),
@@ -659,7 +659,7 @@ async fn model_selection_change_preserves_usage() {
         Some(std::env::temp_dir()),
     )
     .with_execution_history(journal.clone())
-    .with_worktrees(Arc::new(crate::workspace::WorkerWorktreeService::new(
+    .with_worktrees(Arc::new(crate::workspace::WorktreeService::new(
         journal,
         config.talos_paths().talos_home.clone(),
     )));
@@ -763,8 +763,8 @@ async fn list_sessions_and_load_record_hydrate_unified_columns_without_worker_rp
     use talos_store::session::SessionPageCursor;
 
     let storage = talos_store::in_memory_storage().await.unwrap();
-    let sessions = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
-    let projects = Arc::new(StorageProjectStore::new(storage.clone()).await.unwrap());
+    let sessions = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
+    let projects = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
     let service = super::SessionService::new(
         sessions.clone(),
         projects,

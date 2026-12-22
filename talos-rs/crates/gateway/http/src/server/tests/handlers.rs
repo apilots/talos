@@ -829,7 +829,7 @@ async fn project_list_http_and_rpc_filter_retained_projects_by_actor_and_compute
     let temp = tempfile::tempdir().unwrap();
     let directory = temp.path().join("retained-project");
     let remote_directory = temp.path().join("remote-retained-project");
-    let projects = StorageProjectStore::in_memory().await.unwrap();
+    let projects = SqliteProjectStore::in_memory().await.unwrap();
     let local = projects
         .create_project_on_node("local-project", &directory, &owner.user_id, "embedded")
         .await

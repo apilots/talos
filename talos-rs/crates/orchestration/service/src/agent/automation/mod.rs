@@ -1,6 +1,6 @@
 //! Session automation policy. The original Turn owner performs all execution.
 use super::message_queue::SessionMessageQueueService;
-use crate::execution::WorkerExecution;
+use crate::execution::ExecutionEngine;
 use agent_protocol::AgentContext;
 mod goal;
 mod management;
@@ -18,7 +18,7 @@ use talos_agent_api::{
     AgentTurnRef,
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::{WorkerAutomationStore, WorkerExecutionStore};
+use talos_store::{SqliteExecutionAutomationStore, SqliteExecutionStore};
 use talos_types::*;
 mod actions;
 mod explicit_dispatch;
@@ -43,8 +43,8 @@ pub(crate) enum AutomationCaller<'a> {
 pub(crate) struct SessionAutomationService {
     scope: Mutex<(agent_protocol::SessionScanScope, Option<String>)>,
 
-    pub(crate) store: WorkerAutomationStore,
-    execution: Arc<WorkerExecutionStore>,
+    pub(crate) store: SqliteExecutionAutomationStore,
+    execution: Arc<SqliteExecutionStore>,
     queue: SessionMessageQueueService,
     resolver: Arc<dyn AutomationSkillResolver>,
     changed: tokio::sync::broadcast::Sender<AutomationChangedNotification>,
@@ -53,8 +53,8 @@ pub(crate) struct SessionAutomationService {
 }
 impl SessionAutomationService {
     pub(crate) fn new(
-        store: WorkerAutomationStore,
-        execution: Arc<WorkerExecutionStore>,
+        store: SqliteExecutionAutomationStore,
+        execution: Arc<SqliteExecutionStore>,
         queue: SessionMessageQueueService,
         resolver: Arc<dyn AutomationSkillResolver>,
     ) -> Self {
@@ -237,7 +237,7 @@ impl SessionAutomationService {
     }
     pub(crate) async fn enqueue_loop(
         &self,
-        worker: &WorkerExecution,
+        worker: &ExecutionEngine,
         session: &AgentContext,
         task: &SessionLoop,
     ) -> TalosResult<()> {
@@ -268,7 +268,7 @@ impl SessionAutomationService {
     }
     async fn enqueue_prepared_loop(
         &self,
-        worker: &WorkerExecution,
+        worker: &ExecutionEngine,
         session: &AgentContext,
         task: &SessionLoop,
         input: AgentUserInput,
@@ -381,7 +381,7 @@ impl SessionAutomationService {
 
 pub(crate) use tool::ModelControl;
 
-impl WorkerExecution {
+impl ExecutionEngine {
     pub(crate) fn automation_service(&self) -> TalosResult<&SessionAutomationService> {
         let store = self.execution_store.as_ref().ok_or_else(|| {
             TalosError::new(
@@ -391,7 +391,7 @@ impl WorkerExecution {
         })?;
         Ok(self.automation.get_or_init(|| {
             SessionAutomationService::new(
-                WorkerAutomationStore::new(store.clone()),
+                SqliteExecutionAutomationStore::new(store.clone()),
                 store.clone(),
                 self.message_queue.clone(),
                 Arc::new(skills::LocalSkills(self.environment.clone())),
@@ -400,7 +400,7 @@ impl WorkerExecution {
     }
 }
 
-impl WorkerExecution {
+impl ExecutionEngine {
     /// Preserve updated idle settings even when the Session has no automation.
     /// A binding alone does not create or schedule any automation.
     pub(crate) async fn refresh_automation_context(

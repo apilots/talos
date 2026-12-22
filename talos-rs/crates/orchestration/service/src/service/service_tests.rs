@@ -22,9 +22,9 @@ use talos_agent_api::{
 use talos_auth::{AuthService, RequestIdentity, UserDto, UserService};
 use talos_error::{TalosError, TalosResult};
 use talos_storage::SqliteStorage;
-use talos_store::file::DatabaseFileStore;
-use talos_store::project::StorageProjectStore;
-use talos_store::session::{DatabaseSessionStore, SessionStore};
+use talos_store::file::SqliteFileStore;
+use talos_store::project::SqliteProjectStore;
+use talos_store::session::{SessionStore, SqliteSessionStore};
 use talos_types::talos::{
     ContextCompactionOutcome, ContextCompactionStage, ContextCompactionTrigger, SessionSource,
     TokenUsage,
@@ -355,7 +355,7 @@ crate::test_support::impl_delegate_agent_coordinator!(WorkerStateFaultCoordinato
         &self,
         node_id: &str,
         user_id: &str,
-    ) -> TalosResult<Arc<dyn agent_protocol::WorkerEnvironment>> {
+    ) -> TalosResult<Arc<dyn agent_protocol::NodeEnvironment>> {
         self.delegate.worker_environment(node_id, user_id).await
     }
 
@@ -414,14 +414,14 @@ impl UserService for TestAuthService {
 pub(super) async fn test_application(
     agent_execution: Arc<TestAgentExecution>,
     config: TalosConfig,
-) -> (TalosService, Arc<DatabaseSessionStore>) {
+) -> (TalosService, Arc<SqliteSessionStore>) {
     test_application_with_coordinator(agent_execution, Arc::new(TestAgentCoordinator {}), config)
         .await
 }
 
 pub(super) async fn test_application_mode(
     mode: TestAgentExecutionMode,
-) -> (TalosService, Arc<DatabaseSessionStore>) {
+) -> (TalosService, Arc<SqliteSessionStore>) {
     test_application(TestAgentExecution::fixture(mode), configured_test_config()).await
 }
 
@@ -429,7 +429,7 @@ async fn test_application_with_coordinator(
     agent_execution: Arc<TestAgentExecution>,
     coordinator: Arc<dyn AgentCoordinator>,
     config: TalosConfig,
-) -> (TalosService, Arc<DatabaseSessionStore>) {
+) -> (TalosService, Arc<SqliteSessionStore>) {
     test_application_with_environment(agent_execution, coordinator, config, None).await
 }
 
@@ -437,8 +437,8 @@ async fn test_application_with_environment(
     agent_execution: Arc<TestAgentExecution>,
     coordinator: Arc<dyn AgentCoordinator>,
     config: TalosConfig,
-    environment: Option<Arc<dyn agent_protocol::WorkerEnvironment>>,
-) -> (TalosService, Arc<DatabaseSessionStore>) {
+    environment: Option<Arc<dyn agent_protocol::NodeEnvironment>>,
+) -> (TalosService, Arc<SqliteSessionStore>) {
     let storage = Arc::new(
         SqliteStorage::new_with_max_connections(":memory:", 1)
             .await
@@ -449,7 +449,7 @@ async fn test_application_with_environment(
 
 async fn test_application_with_remote_worker(
     storage: Arc<SqliteStorage>,
-) -> (TalosService, Arc<DatabaseSessionStore>) {
+) -> (TalosService, Arc<SqliteSessionStore>) {
     let config = configured_test_config();
     let remote =
         crate::test_support::with_environment(Arc::new(TestAgentCoordinator {}), config.clone())
@@ -468,9 +468,9 @@ async fn test_application_with_storage(
     agent_execution: Arc<TestAgentExecution>,
     coordinator: Arc<dyn AgentCoordinator>,
     config: TalosConfig,
-    environment: Option<Arc<dyn agent_protocol::WorkerEnvironment>>,
+    environment: Option<Arc<dyn agent_protocol::NodeEnvironment>>,
     storage: Arc<SqliteStorage>,
-) -> (TalosService, Arc<DatabaseSessionStore>) {
+) -> (TalosService, Arc<SqliteSessionStore>) {
     let (service, store, _) = test_application_with_worker_storage(
         agent_execution,
         coordinator,
@@ -489,8 +489,8 @@ async fn test_application_with_worker(
     config: TalosConfig,
 ) -> (
     TalosService,
-    Arc<DatabaseSessionStore>,
-    Arc<talos_store::WorkerExecutionStore>,
+    Arc<SqliteSessionStore>,
+    Arc<talos_store::SqliteExecutionStore>,
 ) {
     let storage = Arc::new(
         SqliteStorage::new_with_max_connections(":memory:", 1)
@@ -505,21 +505,21 @@ async fn test_application_with_worker_storage(
     agent_execution: Arc<TestAgentExecution>,
     coordinator: Arc<dyn AgentCoordinator>,
     config: TalosConfig,
-    environment: Option<Arc<dyn agent_protocol::WorkerEnvironment>>,
+    environment: Option<Arc<dyn agent_protocol::NodeEnvironment>>,
     storage: Arc<SqliteStorage>,
-    delivery_fault: Option<Arc<Mutex<crate::test_worker::AdmissionFault>>>,
+    delivery_fault: Option<Arc<Mutex<crate::test_runtime::AdmissionFault>>>,
 ) -> (
     TalosService,
-    Arc<DatabaseSessionStore>,
-    Arc<talos_store::WorkerExecutionStore>,
+    Arc<SqliteSessionStore>,
+    Arc<talos_store::SqliteExecutionStore>,
 ) {
     run_test_migrations(storage.pool()).await;
-    let store = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
-    let nodes = crate::ProductNodeAccess::local(
-        Arc::new(talos_store::node::DatabaseAgentNodeStore::new(&storage)),
+    let store = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
+    let nodes = crate::NodeAccess::local(
+        Arc::new(talos_store::node::SqliteNodeStore::new(&storage)),
         Default::default(),
     );
-    let project_store = Arc::new(StorageProjectStore::new(storage.clone()).await.unwrap());
+    let project_store = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
     let event_service = Arc::new(TimelineEventService::new(store.clone()));
     let auth = Arc::new(TestAuthService);
     let auth_service: Arc<dyn AuthService> = auth.clone();
@@ -543,16 +543,16 @@ async fn test_application_with_worker_storage(
     let queue =
         crate::SessionMessageQueueService::new(config.agent.message_queue.max_messages_per_session)
             .unwrap();
-    let test_worker: crate::test_worker::WorkerSlot = Default::default();
-    let (durable, journal) = crate::test_worker::durable_with_provider_and_fault_and_queue(
+    let test_worker: crate::test_runtime::TestRuntimeSlot = Default::default();
+    let (durable, journal) = crate::test_runtime::durable_with_provider_and_fault_and_queue(
         storage.pool().clone(),
         coordinator.clone(),
         agent_execution.as_ref().clone(),
         delivery_fault.unwrap_or_else(|| {
             Arc::new(Mutex::new(if lose_confirmation {
-                crate::test_worker::AdmissionFault::AfterCommit
+                crate::test_runtime::AdmissionFault::AfterCommit
             } else {
-                crate::test_worker::AdmissionFault::None
+                crate::test_runtime::AdmissionFault::None
             }))
         }),
         queue.clone(),
@@ -572,7 +572,7 @@ async fn test_application_with_worker_storage(
     let file_operator = Operator::new(Memory::default()).unwrap().finish();
     let files = Arc::new(
         crate::manager::files::FileService::new(
-            Arc::new(DatabaseFileStore::new(&SqliteStorage::from_pool(
+            Arc::new(SqliteFileStore::new(&SqliteStorage::from_pool(
                 talos_store::test_fixtures::pool(&journal).clone(),
             ))),
             BTreeMap::from([("local".to_string(), file_operator)]),
@@ -592,12 +592,10 @@ async fn test_application_with_worker_storage(
                 )
                 .with_files(Some(files))
                 .with_execution_history(journal.clone())
-                .with_worktrees(Arc::new(
-                    crate::workspace::WorkerWorktreeService::new(
-                        journal.clone(),
-                        config.talos_paths().talos_home.clone(),
-                    ),
-                )),
+                .with_worktrees(Arc::new(crate::workspace::WorktreeService::new(
+                    journal.clone(),
+                    config.talos_paths().talos_home.clone(),
+                ))),
             ),
             worker_owner,
         )
@@ -887,7 +885,7 @@ async fn existing_session_start_turn_rejects_a_project_override() {
     );
 }
 
-async fn assert_session_absent(store: &DatabaseSessionStore, session_id: &str) {
+async fn assert_session_absent(store: &SqliteSessionStore, session_id: &str) {
     assert!(store
         .get_session_record(session_id)
         .await
@@ -897,7 +895,7 @@ async fn assert_session_absent(store: &DatabaseSessionStore, session_id: &str) {
 
 async fn assert_session_creation_rolled_back(
     service: &TalosService,
-    store: &DatabaseSessionStore,
+    store: &SqliteSessionStore,
     session_id: &str,
 ) {
     assert_session_absent(store, session_id).await;
@@ -940,12 +938,12 @@ mod mcp_callback_tests;
 
 async fn seed_worker_fixture(
     service: &TalosService,
-    product: &DatabaseSessionStore,
-    journal: &talos_store::WorkerExecutionStore,
+    product: &SqliteSessionStore,
+    journal: &talos_store::SqliteExecutionStore,
     events: Vec<talos_agent_api::AgentEvent>,
     continuation: Option<talos_agent_api::AgentContinuationRef>,
 ) {
-    crate::test_worker::seed_worker_events(
+    crate::test_runtime::seed_worker_events(
         (service.access.coordinator(), &service.test_worker),
         service.sessions.as_ref(),
         product,

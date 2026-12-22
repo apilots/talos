@@ -17,8 +17,8 @@ use talos_agent_api::{
 };
 use talos_storage::SqliteStorage;
 use talos_store::profile::ProfileStore;
-use talos_store::project::StorageProjectStore;
-use talos_store::session::{DatabaseSessionStore, SessionRecord, SessionStore};
+use talos_store::project::SqliteProjectStore;
+use talos_store::session::{SessionRecord, SessionStore, SqliteSessionStore};
 use talos_types::talos::{SessionSourceProvider, SessionSourceType, StopReason};
 use talos_types::{
     DynamicToolResult, DynamicToolResultParams, ModelRef, ModelSelection, PendingUserAction,
@@ -115,7 +115,7 @@ async fn test_service(
 ) -> (
     TurnService,
     Arc<TimelineEventService>,
-    Arc<DatabaseSessionStore>,
+    Arc<SqliteSessionStore>,
     SessionMessageQueueService,
 ) {
     test_service_with_coordinator(agent_execution, Arc::new(RecordingAgentCoordinator)).await
@@ -127,7 +127,7 @@ async fn test_service_with_coordinator(
 ) -> (
     TurnService,
     Arc<TimelineEventService>,
-    Arc<DatabaseSessionStore>,
+    Arc<SqliteSessionStore>,
     SessionMessageQueueService,
 ) {
     let storage = Arc::new(
@@ -145,16 +145,16 @@ async fn test_service_with_storage(
 ) -> (
     TurnService,
     Arc<TimelineEventService>,
-    Arc<DatabaseSessionStore>,
+    Arc<SqliteSessionStore>,
     SessionMessageQueueService,
 ) {
     run_test_migrations(storage.pool()).await;
-    let store = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
+    let store = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
     let config = test_config();
     let message_queue =
         SessionMessageQueueService::new(10).expect("queue service should initialize");
-    let worker = crate::test_worker::WorkerSlot::default();
-    let (coordinator, journal) = crate::test_worker::durable_with_provider_and_fault_and_queue(
+    let worker = crate::test_runtime::TestRuntimeSlot::default();
+    let (coordinator, journal) = crate::test_runtime::durable_with_provider_and_fault_and_queue(
         storage.pool().clone(),
         coordinator,
         RecordingProvider::new(agent_execution.clone()),
@@ -172,7 +172,7 @@ async fn test_service_with_storage(
                 Some(std::env::temp_dir()),
             )
             .with_execution_history(journal.clone())
-            .with_worktrees(Arc::new(crate::workspace::WorkerWorktreeService::new(
+            .with_worktrees(Arc::new(crate::workspace::WorktreeService::new(
                 journal.clone(),
                 config.talos_paths().talos_home.clone(),
             ))),
@@ -180,7 +180,7 @@ async fn test_service_with_storage(
     );
     let sessions = Arc::new(crate::session::SessionService::new(
         store.clone(),
-        Arc::new(StorageProjectStore::new(storage.clone()).await.unwrap()),
+        Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap()),
         coordinator.clone(),
     ));
     let scope = sessions
@@ -200,7 +200,7 @@ async fn test_service_with_storage(
     *agent_execution.worker.lock().unwrap() = Arc::downgrade(&worker);
     let service = TurnService::new(
         AgentExecutionDriver::new(coordinator, event_service.clone(), sessions),
-        Arc::new(agent_protocol::NodeAdmissionGates::default()),
+        Arc::new(agent_protocol::KeyedLocks::default()),
     );
     let timeline = crate::TimelineSubscriptionService::new(event_service)
         .for_session(&service.execution.coordinator, scope);
@@ -357,7 +357,7 @@ fn test_session() -> SessionRecord {
     }
 }
 
-async fn create_test_session_record(_service: &TurnService, store: Arc<DatabaseSessionStore>) {
+async fn create_test_session_record(_service: &TurnService, store: Arc<SqliteSessionStore>) {
     let record = test_session();
     store
         .insert_session_record(&record)
@@ -365,7 +365,7 @@ async fn create_test_session_record(_service: &TurnService, store: Arc<DatabaseS
         .expect("session record should be created");
 }
 
-fn worker_journal(execution: &RecordingAgentExecution) -> Arc<talos_store::WorkerExecutionStore> {
+fn worker_journal(execution: &RecordingAgentExecution) -> Arc<talos_store::SqliteExecutionStore> {
     execution.worker_store.lock().unwrap().clone().unwrap()
 }
 
@@ -385,13 +385,13 @@ async fn wait_for_canonical_terminal(execution: &RecordingAgentExecution) {
 
 async fn seed_worker_fixture(
     service: &TurnService,
-    product: &DatabaseSessionStore,
+    product: &SqliteSessionStore,
     execution: &RecordingAgentExecution,
     events: Vec<CanonicalAgentEvent>,
 ) {
     let journal = execution.worker_store.lock().unwrap().clone().unwrap();
     let worker = execution.worker.lock().unwrap().upgrade().unwrap();
-    crate::test_worker::seed_worker_events(
+    crate::test_runtime::seed_worker_events(
         (service.execution.coordinator.as_ref(), &worker),
         service.execution.sessions.as_ref(),
         product,

@@ -1,6 +1,6 @@
 //! Catalog reads require live definitions from each authorized Computer.
 use super::*;
-use talos_store::personal_agent::StorageAgentMetadataStore;
+use talos_store::agent::{AgentStore, SqliteAgentStore};
 use talos_types::{
     AgentAvatar, AgentAvatarColor, AgentAvatarShape, AgentDefinitionInfo, AgentListRequest,
     AgentProviderKind, AgentRef, GetNodeRequest, NodeType,
@@ -45,9 +45,9 @@ fn cursor_compares_the_local_alias_with_remote_computers() {
 #[tokio::test]
 async fn offline_catalog_source_blocks_global_reads_but_not_another_computer() {
     let (_home, worker, _, mut service, storage) = catalog_worker().await;
-    let catalog = Arc::new(StorageAgentMetadataStore::new(storage.clone()));
-    let nodes = crate::ProductNodeAccess::local(
-        Arc::new(talos_store::node::DatabaseAgentNodeStore::new(&storage)),
+    let catalog = Arc::new(SqliteAgentStore::new(storage.clone()));
+    let nodes = crate::NodeAccess::local(
+        Arc::new(talos_store::node::SqliteNodeStore::new(&storage)),
         Default::default(),
     );
     service.nodes = nodes.clone();
@@ -183,9 +183,9 @@ async fn offline_catalog_source_blocks_global_reads_but_not_another_computer() {
 #[tokio::test]
 async fn selected_computer_scopes_list_agents_and_read_agent() {
     let (_home, worker, _, mut service, storage) = catalog_worker().await;
-    let catalog = Arc::new(StorageAgentMetadataStore::new(storage.clone()));
-    let nodes = crate::ProductNodeAccess::local(
-        Arc::new(talos_store::node::DatabaseAgentNodeStore::new(&storage)),
+    let catalog = Arc::new(SqliteAgentStore::new(storage.clone()));
+    let nodes = crate::NodeAccess::local(
+        Arc::new(talos_store::node::SqliteNodeStore::new(&storage)),
         Default::default(),
     );
     service.nodes = nodes.clone();
@@ -322,7 +322,7 @@ async fn selected_computer_scopes_list_agents_and_read_agent() {
 async fn agent_avatar_create_and_update_use_the_definition_worker() {
     use talos_types::{AgentCreateRequest, AgentUpdateRequest, FileScope, FileUploadRequest};
     let (_home, worker, files, service, storage) = catalog_worker().await;
-    let service = service.with_agent_management(Arc::new(StorageAgentMetadataStore::new(storage)));
+    let service = service.with_agent_management(Arc::new(SqliteAgentStore::new(storage)));
     let actor = Actor::regular("member-user");
     let image = || FileUploadRequest {
         filename: "avatar.png".into(),
@@ -398,7 +398,7 @@ async fn agent_avatar_create_and_update_use_the_definition_worker() {
 
 async fn catalog_worker() -> (
     tempfile::TempDir,
-    crate::runtime::TalosWorker,
+    crate::runtime::ExecutionRuntime,
     Arc<crate::manager::files::FileService>,
     TalosService,
     Arc<SqliteStorage>,
@@ -410,13 +410,13 @@ async fn catalog_worker_with(
     separate_embedded_files: bool,
 ) -> (
     tempfile::TempDir,
-    crate::runtime::TalosWorker,
+    crate::runtime::ExecutionRuntime,
     Arc<crate::manager::files::FileService>,
     TalosService,
     Arc<SqliteStorage>,
 ) {
     use crate::manager::files::{FileService, InvocationFiles};
-    use crate::runtime::{TalosWorker, TalosWorkerResources};
+    use crate::runtime::{ExecutionRuntime, SessionResources};
 
     let home = tempfile::tempdir().unwrap();
     let mut config = configured_test_config()
@@ -431,9 +431,9 @@ async fn catalog_worker_with(
         .remove("connection_string");
     std::fs::write(config.source_path(), serde_json::to_vec(&value).unwrap()).unwrap();
     let files = FileService::connect(&config).await.unwrap();
-    let worker = TalosWorker::build(
+    let worker = ExecutionRuntime::build(
         config.clone(),
-        TalosWorkerResources {
+        SessionResources {
             attachment_reader: files.clone(),
             tool_image_store: InvocationFiles::for_worker(files.clone()),
             session_owner: None,
@@ -471,21 +471,21 @@ async fn catalog_worker_with(
 
 #[tokio::test]
 async fn regular_user_can_manage_agents_on_managed_embedded_server() {
-    use talos_store::node::AgentNodeStore;
+    use talos_store::node::NodeStore;
     use talos_types::{
         AgentCreateRequest, AgentDeleteRequest, AgentReadRequest, AgentUpdateRequest, NodeStatus,
     };
 
     let (_home, worker, _, mut service, storage) = catalog_worker_with(false).await;
-    let node_store = Arc::new(talos_store::node::DatabaseAgentNodeStore::new(&storage));
+    let node_store = Arc::new(talos_store::node::SqliteNodeStore::new(&storage));
     node_store
         .upsert_embedded(NodeStatus::Enabled, 1)
         .await
         .unwrap();
-    service.nodes = crate::ProductNodeAccess::local(node_store, Default::default());
+    service.nodes = crate::NodeAccess::local(node_store, Default::default());
     service = service
         .with_node_type(NodeType::Managed)
-        .with_agent_management(Arc::new(StorageAgentMetadataStore::new(storage.clone())));
+        .with_agent_management(Arc::new(SqliteAgentStore::new(storage.clone())));
 
     let user = Actor::regular("user-1").with_access_token("user-1");
     let target = AgentRef {

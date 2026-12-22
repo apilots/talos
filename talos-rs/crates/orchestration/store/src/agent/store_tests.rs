@@ -2,9 +2,9 @@ use super::*;
 use talos_storage::SqliteStorage;
 use talos_types::{AgentDefinitionInfo, AgentProviderKind};
 
-async fn store() -> (Arc<SqliteStorage>, StorageAgentMetadataStore) {
+async fn store() -> (Arc<SqliteStorage>, SqliteAgentStore) {
     let storage = crate::in_memory_storage().await.unwrap();
-    (storage.clone(), StorageAgentMetadataStore::new(storage))
+    (storage.clone(), SqliteAgentStore::new(storage))
 }
 fn definition() -> AgentDefinitionInfo {
     AgentDefinitionInfo {
@@ -113,7 +113,7 @@ async fn remote_catalog_does_not_require_server_conversation_rows() {
         node_id: None,
         local_alias: None,
     };
-    let reloaded = StorageAgentMetadataStore::new(storage);
+    let reloaded = SqliteAgentStore::new(storage);
     let own = reloaded.query_catalog(params("user-a")).await.unwrap();
     assert_eq!(own.len(), 1);
     assert_eq!(

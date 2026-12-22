@@ -2,8 +2,8 @@
 use super::*;
 use crate::coordinator::{AgentCoordinator, AgentSelectionParams};
 use crate::test_support::{
-    admit_empty_user_turn, canonical_event, complete_test_turn, ProjectTestWorkerEvents,
-    TestWorkerEvents,
+    admit_empty_user_turn, canonical_event, complete_test_turn, ProjectTestEvents,
+    TestExecutionEvents,
 };
 use agent_protocol::SessionExecutionState;
 use agent_protocol::{
@@ -54,7 +54,7 @@ async fn fixture() -> (
                     Some(home.path().into()),
                 )
                 .with_execution_history(Arc::new(
-                    talos_store::WorkerExecutionStore::open(&home.path().join("history.sqlite"))
+                    talos_store::SqliteExecutionStore::open(&home.path().join("history.sqlite"))
                         .await
                         .unwrap(),
                 )),
@@ -80,7 +80,7 @@ async fn fixture() -> (
         })
         .collect();
     store
-        .project_test_events(TestWorkerEvents::new(metrics))
+        .project_test_events(TestExecutionEvents::new(metrics))
         .await
         .unwrap();
     complete_test_turn(&store, &turn, cursor.completed_event_sequence, 12).await;

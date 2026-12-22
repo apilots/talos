@@ -10,9 +10,9 @@ use opendal::{services::Fs, Operator};
 use talos_config::{FileStorageConfig, FileStorageLimits};
 use talos_error::ErrorCode;
 use talos_storage::SqliteStorage;
-use talos_store::file::{DatabaseFileStore, FileStatus, FileStore};
-use talos_store::project::{ProjectRecord, ProjectStore, StorageProjectStore};
-use talos_store::WorkerExecutionStore;
+use talos_store::file::{FileStatus, FileStore, SqliteFileStore};
+use talos_store::project::{ProjectRecord, ProjectStore, SqliteProjectStore};
+use talos_store::SqliteExecutionStore;
 use talos_types::{
     FileDeleteRequest, FileListRequest, FileReadRequest, FileScope, FileUpdateRequest,
     FileUploadRequest,
@@ -83,9 +83,9 @@ const XLSX_BASE64: &str = concat!(
 struct TestFiles {
     service: FileService,
     storage: Arc<SqliteStorage>,
-    store: Arc<DatabaseFileStore>,
-    _projects: WorkerExecutionStore,
-    project_store: StorageProjectStore,
+    store: Arc<SqliteFileStore>,
+    _projects: SqliteExecutionStore,
+    project_store: SqliteProjectStore,
     operator: Operator,
     root: TempDir,
     _home: TempDir,
@@ -96,14 +96,14 @@ impl TestFiles {
         let root = tempfile::tempdir().unwrap();
         let home = tempfile::tempdir().unwrap();
         let database = home.path().join("talos.db");
-        let projects = WorkerExecutionStore::open(&database).await.unwrap();
+        let projects = SqliteExecutionStore::open(&database).await.unwrap();
         let storage = Arc::new(
             SqliteStorage::new(database.to_str().unwrap())
                 .await
                 .unwrap(),
         );
-        let project_store = StorageProjectStore::new(storage.clone()).await.unwrap();
-        let store = Arc::new(DatabaseFileStore::new(&storage));
+        let project_store = SqliteProjectStore::new(storage.clone()).await.unwrap();
+        let store = Arc::new(SqliteFileStore::new(&storage));
         let operator = Operator::new(Fs::default().root(root.path().to_str().unwrap()))
             .unwrap()
             .finish();

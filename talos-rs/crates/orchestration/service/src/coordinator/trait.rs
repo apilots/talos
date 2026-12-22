@@ -32,7 +32,7 @@ pub trait AgentCoordinator: Send + Sync {
         &self,
         node_id: &str,
         user_id: &str,
-    ) -> TalosResult<std::sync::Arc<dyn agent_protocol::WorkerEnvironment>> {
+    ) -> TalosResult<std::sync::Arc<dyn agent_protocol::NodeEnvironment>> {
         let _ = (node_id, user_id);
         Err(talos_error::TalosError::new(
             talos_error::ErrorCode::ServiceUnavailable,
@@ -46,7 +46,7 @@ pub trait AgentCoordinator: Send + Sync {
     async fn refresh_worker_inventory(
         &self,
         _node_id: &str,
-        _context: agent_protocol::WorkerEnvironmentContext,
+        _context: agent_protocol::EnvironmentContext,
     ) -> TalosResult<Vec<agent_protocol::AgentDefinitionObservation>> {
         Err(talos_error::TalosError::new(
             talos_error::ErrorCode::ServiceUnavailable,

@@ -1,25 +1,20 @@
-//! In-process boundary lifecycle for an existing Worker runtime.
+//! In-process boundary lifecycle for an existing execution runtime.
 
-use crate::execution::{LocalResourceBinder, WorkerExecution};
+use crate::execution::{ExecutionEngine, LocalResourceBinder};
 use std::sync::Arc;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use tokio_util::sync::CancellationToken;
 
-pub(crate) struct WorkerBoundary {
-    pub(crate) host: Arc<WorkerRpcHost>,
-    node_id: String,
-    kind: talos_error::SessionOwnerKind,
-}
-
-/// Local host execution boundary owning one Worker execution instance and its resource ports.
-pub struct WorkerRpcHost {
-    pub(crate) execution: WorkerExecution,
+/// Local host execution boundary owning one execution engine instance and its resource ports.
+pub struct ExecutionHost {
+    pub(crate) execution: ExecutionEngine,
     pub(crate) binder: LocalResourceBinder,
     pub(crate) resources: Option<crate::runtime::resource_binding::ResourceBindings>,
     pub(crate) finished: CancellationToken,
+    pub(crate) kind: talos_error::SessionOwnerKind,
 }
 
-impl WorkerRpcHost {
+impl ExecutionHost {
     pub fn session_owner(&self) -> talos_run_control::SessionOwner {
         self.execution.session_owner()
     }
@@ -60,49 +55,45 @@ impl WorkerRpcHost {
     }
 }
 
-impl Drop for WorkerRpcHost {
+impl Drop for ExecutionHost {
     fn drop(&mut self) {
         self.execution.stop();
         self.finished.cancel();
     }
 }
 
-impl crate::runtime::TalosWorker {
+impl crate::runtime::ExecutionRuntime {
     /// Builds a listener-free library entry to these exact Harness instances.
-    pub async fn start_local(
+    pub async fn start(
         &self,
         session_kind: talos_error::SessionOwnerKind,
-    ) -> TalosResult<Arc<WorkerRpcHost>> {
-        self.execution_host("embedded", session_kind, || {
-            WorkerExecution::new("embedded".into(), self.config(), vec![])
+    ) -> TalosResult<Arc<ExecutionHost>> {
+        self.execution_host(session_kind, || {
+            ExecutionEngine::new("embedded".into(), self.config(), vec![])
                 .with_session_policy(session_kind)
         })
     }
 
     pub(crate) fn execution_host(
         &self,
-        node_id: &str,
         kind: talos_error::SessionOwnerKind,
-        build: impl FnOnce() -> WorkerExecution,
-    ) -> TalosResult<Arc<WorkerRpcHost>> {
-        let mut boundary = self
-            .execution_boundary
-            .lock()
-            .expect("Worker boundary lock");
-        if let Some(existing) = boundary.as_ref() {
-            if existing.node_id != node_id || existing.kind != kind {
+        build: impl FnOnce() -> ExecutionEngine,
+    ) -> TalosResult<Arc<ExecutionHost>> {
+        let mut host_slot = self.execution_host.lock().expect("Execution host lock");
+        if let Some(existing) = host_slot.as_ref() {
+            if existing.kind != kind {
                 return Err(TalosError::new(
                     ErrorCode::Conflict,
-                    "Worker execution entry policy is already fixed.",
+                    "Execution entry policy is already fixed.",
                 ));
             }
-            if existing.host.is_finished() {
+            if existing.is_finished() {
                 return Err(TalosError::new(
                     ErrorCode::ServiceUnavailable,
-                    "Worker execution entry has stopped.",
+                    "Execution entry has stopped.",
                 ));
             }
-            return Ok(existing.host.clone());
+            return Ok(existing.clone());
         }
         let execution = build();
         let manager = self.build_manager(Some(execution.session_owner()));
@@ -111,41 +102,38 @@ impl crate::runtime::TalosWorker {
             .with_runtime_routes(self.router.clone(), self.worktrees.clone())
             .with_execution_store(self.execution_store.clone());
         let finished = execution.stopped_token();
-        let host = Arc::new(WorkerRpcHost {
+        let host = Arc::new(ExecutionHost {
             execution,
-            binder: self.resource_binder(node_id),
+            binder: self.resource_binder("embedded"),
             resources: Some(self.resource_bindings.clone()),
             finished,
+            kind,
         });
         self.resource_bindings
             .host
             .set(Arc::downgrade(&host))
-            .map_err(|_| TalosError::internal("Worker execution host already installed"))?;
+            .map_err(|_| TalosError::internal("Execution host already installed"))?;
         host.start_automation();
-        *boundary = Some(WorkerBoundary {
-            host: host.clone(),
-            node_id: node_id.into(),
-            kind,
-        });
+        *host_slot = Some(host.clone());
         Ok(host)
     }
 
     pub(crate) fn retained_turns(&self) -> Vec<talos_types::AgentTurnRef> {
-        self.execution_boundary
+        self.execution_host
             .lock()
-            .expect("Worker boundary lock")
+            .expect("Execution host lock")
             .as_ref()
-            .map(|boundary| boundary.host.session_owner().retained_turns())
+            .map(|host| host.session_owner().retained_turns())
             .unwrap_or_default()
     }
 
     pub(crate) async fn stop_execution_host(&self) -> TalosResult<()> {
         let host = {
-            self.execution_boundary
+            self.execution_host
                 .lock()
-                .expect("Worker boundary lock")
+                .expect("Execution host lock")
                 .as_ref()
-                .map(|boundary| boundary.host.clone())
+                .cloned()
         };
         if let Some(host) = host {
             host.shutdown().await?;
@@ -153,18 +141,15 @@ impl crate::runtime::TalosWorker {
         Ok(())
     }
 
-    pub(crate) fn ensure_execution_host(&self, host: &WorkerRpcHost) -> TalosResult<()> {
-        let boundary = self
-            .execution_boundary
-            .lock()
-            .expect("Worker boundary lock");
-        if !boundary
+    pub(crate) fn ensure_execution_host(&self, host: &ExecutionHost) -> TalosResult<()> {
+        let host_slot = self.execution_host.lock().expect("Execution host lock");
+        if !host_slot
             .as_ref()
-            .is_some_and(|entry| std::ptr::eq(entry.host.as_ref(), host))
+            .is_some_and(|entry| std::ptr::eq(entry.as_ref(), host))
         {
             return Err(TalosError::new(
                 ErrorCode::Conflict,
-                "Execution entry belongs to a different Worker instance.",
+                "Execution entry belongs to a different runtime instance.",
             ));
         }
         Ok(())
@@ -210,9 +195,9 @@ pub(crate) mod tests {
         let config = talos_config::Config::default()
             .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().to_owned()));
         let lock = config.talos_paths().data_dir.join("execution.lock");
-        let worker = crate::runtime::TalosWorker::build(
+        let runtime = crate::runtime::ExecutionRuntime::build(
             config,
-            crate::runtime::TalosWorkerResources {
+            crate::runtime::SessionResources {
                 attachment_reader: Arc::new(UnusedFiles),
                 tool_image_store: Arc::new(UnusedFiles),
                 session_owner: None,
@@ -220,18 +205,18 @@ pub(crate) mod tests {
         )
         .await
         .unwrap();
-        let first = worker
-            .start_local(talos_error::SessionOwnerKind::Server)
+        let first = runtime
+            .start(talos_error::SessionOwnerKind::Server)
             .await
             .unwrap();
-        let second = worker
+        let second = runtime
             .clone()
-            .start_local(talos_error::SessionOwnerKind::Server)
+            .start(talos_error::SessionOwnerKind::Server)
             .await
             .unwrap();
         assert!(Arc::ptr_eq(&first, &second));
-        assert!(worker
-            .start_local(talos_error::SessionOwnerKind::Tui)
+        assert!(runtime
+            .start(talos_error::SessionOwnerKind::Tui)
             .await
             .err()
             .unwrap()
@@ -239,7 +224,7 @@ pub(crate) mod tests {
         let retained = first.local_resources();
         drop(first);
         drop(second);
-        drop(worker);
+        drop(runtime);
         assert!(talos_fs::std_fs().try_file_lock(&lock).unwrap().is_none());
         drop(retained);
         assert!(talos_fs::std_fs().try_file_lock(&lock).unwrap().is_some());
@@ -250,9 +235,9 @@ pub(crate) mod tests {
         let config = talos_config::Config::default()
             .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().to_owned()));
         let build = || {
-            crate::runtime::TalosWorker::build(
+            crate::runtime::ExecutionRuntime::build(
                 config.clone(),
-                crate::runtime::TalosWorkerResources {
+                crate::runtime::SessionResources {
                     attachment_reader: Arc::new(UnusedFiles),
                     tool_image_store: Arc::new(UnusedFiles),
                     session_owner: None,

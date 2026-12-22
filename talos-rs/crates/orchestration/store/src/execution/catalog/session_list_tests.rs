@@ -21,7 +21,7 @@ fn project_query() -> SessionListQuery {
 #[tokio::test]
 async fn filters_before_paging_and_breaks_activity_ties_by_id() {
     let dir = tempfile::tempdir().unwrap();
-    let store = WorkerExecutionStore::open(&dir.path().join("worker.sqlite"))
+    let store = SqliteExecutionStore::open(&dir.path().join("worker.sqlite"))
         .await
         .unwrap();
     start(&store, "other", Some("other"), 100).await;
@@ -75,7 +75,7 @@ async fn filters_before_paging_and_breaks_activity_ties_by_id() {
 async fn legacy_scope_survives_fork_clear_and_restart() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("worker.sqlite");
-    let store = WorkerExecutionStore::open(&path).await.unwrap();
+    let store = SqliteExecutionStore::open(&path).await.unwrap();
     let source = start(&store, "source", Some("project"), 10).await;
     let mut done = event(
         2,
@@ -156,7 +156,7 @@ async fn legacy_scope_survives_fork_clear_and_restart() {
     store.clear(&fork, 0).await.unwrap();
     store.clear(&source, 1).await.unwrap();
     store.pool.close().await;
-    let reopened = WorkerExecutionStore::open(&path).await.unwrap();
+    let reopened = SqliteExecutionStore::open(&path).await.unwrap();
     for (binding, generation) in [(&source, 2), (&fork, 1)] {
         let context = reopened
             .session_send_context(&binding.session_id, generation)
@@ -198,7 +198,7 @@ async fn legacy_scope_survives_fork_clear_and_restart() {
 #[tokio::test]
 async fn corrupt_binding_fails_closed() {
     let dir = tempfile::tempdir().unwrap();
-    let store = WorkerExecutionStore::open(&dir.path().join("worker.sqlite"))
+    let store = SqliteExecutionStore::open(&dir.path().join("worker.sqlite"))
         .await
         .unwrap();
     start(&store, "corrupt", Some("project"), 10).await;
@@ -216,7 +216,7 @@ async fn corrupt_binding_fails_closed() {
 #[tokio::test]
 async fn only_missing_sessions_can_be_initialized() {
     let dir = tempfile::tempdir().unwrap();
-    let store = WorkerExecutionStore::open(&dir.path().join("worker.sqlite"))
+    let store = SqliteExecutionStore::open(&dir.path().join("worker.sqlite"))
         .await
         .unwrap();
     assert_eq!(

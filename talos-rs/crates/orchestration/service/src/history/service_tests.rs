@@ -1,4 +1,4 @@
-use crate::test_support::{last_projected_event, ProjectTestWorkerEvents, TestWorkerEvents};
+use crate::test_support::{last_projected_event, ProjectTestEvents, TestExecutionEvents};
 use std::sync::Arc;
 
 use talos_agent_api::{
@@ -6,7 +6,7 @@ use talos_agent_api::{
     AgentMessageBlockStatus, AgentMessageRole, AgentMessageStatus, AgentTurnRef,
 };
 use talos_storage::SqliteStorage;
-use talos_store::session::DatabaseSessionStore;
+use talos_store::session::SqliteSessionStore;
 
 use super::SessionHistoryService;
 use crate::test_support::{
@@ -22,13 +22,13 @@ use test_support::CountingStorage;
 mod reset_race_tests;
 
 async fn fixture() -> (
-    Arc<DatabaseSessionStore>,
+    Arc<SqliteSessionStore>,
     SessionHistoryService,
     Arc<test_support::JournalProbe>,
 ) {
     let storage = CountingStorage::in_memory().await;
     let store = Arc::new(
-        DatabaseSessionStore::new(storage.clone())
+        SqliteSessionStore::new(storage.clone())
             .await
             .expect("Session Store should initialize"),
     );
@@ -68,7 +68,7 @@ async fn completed_history_reads_terminal_metrics_beyond_the_first_event_page() 
         });
         if batch.len() == 256 || duration == 10_001 {
             store
-                .project_test_events(TestWorkerEvents::new(std::mem::take(&mut batch)))
+                .project_test_events(TestExecutionEvents::new(std::mem::take(&mut batch)))
                 .await
                 .unwrap();
         }
@@ -116,7 +116,7 @@ fn completed_message(
     }
 }
 
-async fn commit_completed_turn(store: &DatabaseSessionStore, identity: AgentTurnRef, suffix: &str) {
+async fn commit_completed_turn(store: &SqliteSessionStore, identity: AgentTurnRef, suffix: &str) {
     let user = completed_message(
         &identity,
         &format!("user-{suffix}"),
@@ -153,7 +153,7 @@ async fn commit_completed_turn(store: &DatabaseSessionStore, identity: AgentTurn
         + 1;
     for event in assistant_events {
         store
-            .project_test_events(TestWorkerEvents::new(vec![event]))
+            .project_test_events(TestExecutionEvents::new(vec![event]))
             .await
             .expect("assistant message lifecycle should commit");
     }
@@ -174,10 +174,7 @@ async fn commit_completed_turn(store: &DatabaseSessionStore, identity: AgentTurn
         .expect("history fixture settlement should complete");
 }
 
-async fn complete_numbered_turns(
-    store: &DatabaseSessionStore,
-    turns: impl IntoIterator<Item = u32>,
-) {
+async fn complete_numbered_turns(store: &SqliteSessionStore, turns: impl IntoIterator<Item = u32>) {
     for turn in turns {
         commit_completed_turn(
             store,
@@ -266,7 +263,7 @@ async fn history_does_not_load_a_long_running_turn() {
     for duration in 1..=2050 {
         sequence += 1;
         store
-            .project_test_events(TestWorkerEvents::new(vec![AgentEvent {
+            .project_test_events(TestExecutionEvents::new(vec![AgentEvent {
                 identity: identity.clone(),
                 sequence,
                 occurred_at: 12,
@@ -301,7 +298,7 @@ async fn history_does_not_load_a_long_running_turn() {
     )
     .await;
     let terminal = store
-        .project_test_events(TestWorkerEvents::new(vec![AgentEvent {
+        .project_test_events(TestExecutionEvents::new(vec![AgentEvent {
             identity: identity.clone(),
             sequence: sequence + 1,
             occurred_at: 13,

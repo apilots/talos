@@ -1,6 +1,6 @@
 use super::TalosService;
 use crate::Actor;
-use agent_protocol::WorkerEnvironment;
+use agent_protocol::NodeEnvironment;
 use std::sync::Arc;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use tokio::sync::OwnedRwLockWriteGuard;
@@ -14,7 +14,7 @@ impl TalosService {
     }
 
     pub(super) async fn lock_agent_inventory(&self, node_id: &str) -> OwnedRwLockWriteGuard<()> {
-        self.execution_gate.for_node(node_id).write_owned().await
+        self.execution_gate.for_key(node_id).write_owned().await
     }
 
     pub(super) async fn refresh_agent_inventory_locked(&self, node_id: &str) -> TalosResult<()> {
@@ -43,7 +43,7 @@ impl TalosService {
         &self,
         actor: &Actor,
         node_id: &str,
-    ) -> TalosResult<(OwnedRwLockWriteGuard<()>, Arc<dyn WorkerEnvironment>)> {
+    ) -> TalosResult<(OwnedRwLockWriteGuard<()>, Arc<dyn NodeEnvironment>)> {
         let inventory = self.lock_agent_inventory(node_id).await;
         let environment = self
             .access

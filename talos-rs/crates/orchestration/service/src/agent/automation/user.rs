@@ -1,7 +1,7 @@
 use super::*;
 use crate::agent::session::BoundSession;
 use crate::execution::QueueResourceBinder;
-impl WorkerExecution {
+impl ExecutionEngine {
     pub(super) async fn execute_user(
         &self,
         binding: &Arc<BoundSession>,

@@ -4,12 +4,12 @@ use std::sync::Arc;
 use agent_protocol::{AgentExecutionCommand, AgentSessionContext};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
-use super::super::{conflict, database_error, decode, encode, WorkerExecutionStore};
+use super::super::{conflict, database_error, decode, encode, SqliteExecutionStore};
 use super::RecordRange;
 
 type ForkCheckpoint = (String, i64, String, Option<i64>, Option<i64>);
 
-impl WorkerExecutionStore {
+impl SqliteExecutionStore {
     /// Copy the committed prefix into a fresh, independently owned Worker Session.
     pub async fn fork_session_history(
         &self,

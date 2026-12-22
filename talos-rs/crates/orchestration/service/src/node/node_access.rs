@@ -1,22 +1,22 @@
 //! Thin product capability adapter for personal Computers and single-node Server storage.
 use super::ComputerManagement;
 use crate::Actor;
-use agent_protocol::{AgentDefinitionObservation, NodeAdmissionGates};
+use agent_protocol::{AgentDefinitionObservation, KeyedLocks};
 use std::sync::{Arc, RwLock};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::{
+    agent::AgentStore,
     node::{
-        AgentNodeStore, ListNodesParams, NodeListScope, NodeRecord, RenameNodeParams,
+        ListNodesParams, NodeListScope, NodeRecord, NodeStore, RenameNodeParams,
         SetNodeStatusParams,
     },
-    personal_agent::StorageAgentMetadataStore,
 };
 use talos_types::*;
 
 #[derive(Clone)]
-pub struct ProductNodeAccess {
+pub struct NodeAccess {
     kind: ProductNodes,
-    admission: Arc<NodeAdmissionGates>,
+    admission: Arc<KeyedLocks>,
 }
 
 #[derive(Clone)]
@@ -26,18 +26,18 @@ enum ProductNodes {
         management: Arc<RwLock<Option<Arc<dyn ComputerManagement>>>>,
     },
     Local {
-        store: Arc<dyn AgentNodeStore>,
-        agent_catalog: Option<Arc<StorageAgentMetadataStore>>,
-        #[cfg(test)]
+        store: Arc<dyn NodeStore>,
+        agent_catalog: Option<Arc<dyn AgentStore>>,
+        #[cfg(any(test, feature = "test-support"))]
         test_available_nodes: Arc<RwLock<std::collections::HashSet<String>>>,
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         test_node_types: Arc<RwLock<std::collections::HashMap<String, NodeType>>>,
     },
 }
 
-impl ProductNodeAccess {
+impl NodeAccess {
     /// Assemble local product access without allocating a registration or managed lifecycle owner.
-    pub fn computer(embedded: NodeInfo, admission: Arc<NodeAdmissionGates>) -> Self {
+    pub fn computer(embedded: NodeInfo, admission: Arc<KeyedLocks>) -> Self {
         Self {
             kind: ProductNodes::Computer {
                 embedded: Arc::new(embedded),
@@ -48,14 +48,14 @@ impl ProductNodeAccess {
     }
 
     /// Assemble single-node Server access backed directly by the local node directory store.
-    pub fn local(store: Arc<dyn AgentNodeStore>, admission: Arc<NodeAdmissionGates>) -> Self {
+    pub fn local(store: Arc<dyn NodeStore>, admission: Arc<KeyedLocks>) -> Self {
         Self {
             kind: ProductNodes::Local {
                 store,
                 agent_catalog: None,
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 test_available_nodes: Default::default(),
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 test_node_types: Default::default(),
             },
             admission,
@@ -63,7 +63,7 @@ impl ProductNodeAccess {
     }
 
     #[must_use]
-    pub fn with_agent_catalog_store(mut self, catalog: Arc<StorageAgentMetadataStore>) -> Self {
+    pub fn with_agent_catalog_store(mut self, catalog: Arc<dyn AgentStore>) -> Self {
         if let ProductNodes::Local { agent_catalog, .. } = &mut self.kind {
             *agent_catalog = Some(catalog);
         }
@@ -105,7 +105,7 @@ impl ProductNodeAccess {
         match &self.kind {
             ProductNodes::Local {
                 store,
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 test_available_nodes,
                 ..
             } => {
@@ -115,7 +115,7 @@ impl ProductNodeAccess {
                         ids.insert(record.node_id);
                     }
                 }
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 {
                     ids.extend(
                         test_available_nodes
@@ -137,7 +137,7 @@ impl ProductNodeAccess {
         }
     }
 
-    pub fn admission_gates(&self) -> Arc<NodeAdmissionGates> {
+    pub fn admission_gates(&self) -> Arc<KeyedLocks> {
         self.admission.clone()
     }
 
@@ -385,12 +385,12 @@ impl ProductNodeAccess {
         match &self.kind {
             ProductNodes::Local {
                 store,
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 test_node_types,
                 ..
             } => {
                 let record = owned_node(store.as_ref(), actor, node_id).await?;
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 if record.node_type.is_none() {
                     return Ok(test_node_types
                         .read()
@@ -416,12 +416,12 @@ impl ProductNodeAccess {
         match &self.kind {
             ProductNodes::Local {
                 store,
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 test_node_types,
                 ..
             } => {
                 let record = store.get(node_id).await?.ok_or_else(not_found)?;
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 let node_type = record.node_type.or_else(|| {
                     test_node_types
                         .read()
@@ -429,7 +429,7 @@ impl ProductNodeAccess {
                         .get(node_id)
                         .copied()
                 });
-                #[cfg(not(test))]
+                #[cfg(not(any(test, feature = "test-support")))]
                 let node_type = record.node_type;
                 if record.mode != NodeMode::Remote
                     || record.owner_user_id.as_deref() != Some(user_id)
@@ -465,15 +465,15 @@ impl ProductNodeAccess {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn store(&self) -> TalosResult<&Arc<dyn AgentNodeStore>> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn store(&self) -> TalosResult<&Arc<dyn NodeStore>> {
         match &self.kind {
             ProductNodes::Local { store, .. } => Ok(store),
             ProductNodes::Computer { .. } => Err(unavailable()),
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_test_node_available(&self, node_id: &str, available: bool) {
         if let ProductNodes::Local {
             test_available_nodes,
@@ -491,8 +491,8 @@ impl ProductNodeAccess {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) async fn seed_remote_node_for_test(
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn seed_remote_node_for_test(
         &self,
         actor: &Actor,
         display_name: &str,
@@ -560,7 +560,7 @@ impl ProductNodeAccess {
 }
 
 async fn owned_node(
-    store: &dyn AgentNodeStore,
+    store: &dyn NodeStore,
     actor: &Actor,
     node_id: &str,
 ) -> TalosResult<NodeRecord> {
@@ -632,13 +632,13 @@ fn local_only(node_id: &str) -> TalosResult<()> {
 mod tests {
     use super::*;
     use talos_auth::UserRole;
-    use talos_store::node::DatabaseAgentNodeStore;
+    use talos_store::node::SqliteNodeStore;
 
     #[tokio::test]
     async fn admin_cannot_read_or_mutate_another_users_computer() {
         let storage = talos_store::in_memory_storage().await.unwrap();
-        let store = Arc::new(DatabaseAgentNodeStore::new(&storage));
-        let nodes = ProductNodeAccess::local(store, Default::default());
+        let store = Arc::new(SqliteNodeStore::new(&storage));
+        let nodes = NodeAccess::local(store, Default::default());
         let alice = Actor::new("alice");
         let node_id = nodes
             .seed_remote_node_for_test(&alice, "Alice Computer", Some(NodeType::Managed), true)

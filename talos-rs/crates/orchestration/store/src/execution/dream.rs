@@ -5,7 +5,7 @@ use agent_protocol::{
     DreamMemoryCursor, DreamMemoryFormation, DreamMemoryParams, DreamMemoryResult,
 };
 
-impl WorkerExecutionStore {
+impl SqliteExecutionStore {
     pub async fn read_dream_formation(
         &self,
         params: &DreamMemoryParams,
@@ -154,7 +154,7 @@ impl WorkerExecutionStore {
     }
 }
 
-impl WorkerExecutionStore {
+impl SqliteExecutionStore {
     /// Resolve the durable consumption position and eligibility under the Worker binding.
     pub async fn dream_consumption(
         &self,
@@ -289,7 +289,7 @@ impl WorkerExecutionStore {
     }
 }
 
-impl WorkerExecutionStore {
+impl SqliteExecutionStore {
     /// Find pending Dream work for a managed owner and its root routing binding.
     pub async fn pending_dream_root(&self, owner: &str) -> TalosResult<Option<String>> {
         let rows: Vec<(String, String)> = sqlx::query_as(

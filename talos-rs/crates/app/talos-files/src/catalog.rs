@@ -3,7 +3,7 @@
 use super::FileService;
 use std::{collections::BTreeSet, sync::Arc};
 use talos_error::{TalosError, TalosResult};
-use talos_store::WorkerExecutionStore;
+use talos_store::SqliteExecutionStore;
 
 impl FileService {
     /// Connect before Worker startup. The runtime recovers uploads only after
@@ -20,7 +20,7 @@ impl FileService {
         Self::open(config, &catalog)
     }
 
-    pub fn set_history(&self, store: Arc<WorkerExecutionStore>) {
+    pub fn set_history(&self, store: Arc<SqliteExecutionStore>) {
         let _ = self.history.set(store);
     }
 

@@ -21,7 +21,7 @@ use talos_config::Config;
 use talos_error::{TalosError, TalosResult};
 use talos_gateway::Gateway;
 use talos_logging::LogGuard;
-use talos_service::coordinator::CoordinatorImpl;
+use talos_service::coordinator::Coordinator;
 use talos_service::{TalosService, TimelineEventService};
 
 pub use talos_upgrade::{ClientAccess, LocalProduct};
@@ -38,22 +38,22 @@ mod application_computer_identity;
 mod application_computer_retirement;
 mod application_desktop;
 mod application_host;
-mod application_management_host;
 mod application_native_jobs;
-mod application_remote_resources;
 mod application_runtime;
 mod application_storage;
+mod computer_management;
 pub mod connections_client;
 #[cfg(all(test, feature = "relay-client"))]
 mod connections_e2e_tests;
 pub mod connections_session;
 mod desktop_application;
 mod desktop_cloud;
+mod desktop_enrollment;
 mod desktop_media;
 mod desktop_relay;
-mod desktop_worker;
 mod dream_memory_maintenance;
 mod host_identity;
+mod management_host;
 mod native_job_controls;
 #[cfg(feature = "relay-client")]
 pub mod relay_host;
@@ -126,8 +126,8 @@ pub struct EmbeddedProductServer {
 pub struct TalosApplicationRuntime {
     pub(crate) host: Arc<application_host::ApplicationHost>,
     pub(crate) host_id: String,
-    pub(crate) worker: Option<talos_service::runtime::TalosWorker>,
-    pub(crate) worker_rpc: Option<Arc<talos_service::runtime::WorkerRpcHost>>,
+    pub(crate) worker: Option<talos_service::runtime::ExecutionRuntime>,
+    pub(crate) worker_rpc: Option<Arc<talos_service::runtime::ExecutionHost>>,
     pub(crate) resource_stop: tokio_util::sync::CancellationToken,
     _resource_stop_guard: Arc<tokio_util::sync::DropGuard>,
     pub(crate) worker_registration:
@@ -138,7 +138,7 @@ pub struct TalosApplicationRuntime {
     pub event_service: Arc<TimelineEventService>,
     pub auth_service: Arc<dyn AuthService>,
     pub gateway: Arc<dyn Gateway>,
-    pub coordinator: Arc<CoordinatorImpl>,
+    pub coordinator: Arc<Coordinator>,
     #[cfg(test)]
     pub(crate) session_store: Arc<dyn talos_store::session::SessionStore>,
     automation: Automation,
@@ -249,7 +249,7 @@ pub fn exit_with_error(context: &str, error: TalosError) -> ! {
 /// Stops local execution and drains product delivery before subscriptions close.
 /// The runtime alone owns final Coordinator and Provider teardown.
 struct ProductDeliveryDrain {
-    worker: talos_service::runtime::TalosWorker,
+    worker: talos_service::runtime::ExecutionRuntime,
     service: Arc<TalosService>,
     automation: Automation,
 }

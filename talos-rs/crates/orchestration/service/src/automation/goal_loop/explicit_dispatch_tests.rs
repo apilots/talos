@@ -21,7 +21,7 @@ async fn cancel_user_turn(service: &TalosService, store: &AutomationStore) {
             retryable: false,
         }),
     });
-    crate::test_worker::seed_worker_events(
+    crate::test_runtime::seed_worker_events(
         (service.access.coordinator(), &service.test_worker),
         service.sessions.as_ref(),
         store,

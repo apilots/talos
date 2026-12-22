@@ -70,7 +70,7 @@ impl LlmProvider for CompactionModel {
 async fn compaction_budget_reloads_the_real_source_before_future_tool_outputs() {
     let directory = tempfile::tempdir().unwrap();
     let store = Arc::new(
-        WorkerExecutionStore::open(&directory.path().join("budget.sqlite"))
+        SqliteExecutionStore::open(&directory.path().join("budget.sqlite"))
             .await
             .unwrap(),
     );
@@ -115,7 +115,7 @@ async fn compaction_budget_reloads_the_real_source_before_future_tool_outputs() 
         .await
         .unwrap()[0]
         .0 as u64;
-    let history = WorkerExecutionHistory(store.clone());
+    let history = ExecutionHistory(store.clone());
     let artifacts = Arc::new(talos_agent_provider_kernel::FileKernelSessionArtifactStore);
     let source = talos_agent_provider_kernel::KernelSessionPromptContextSource::new(
         Arc::new(history.clone()),

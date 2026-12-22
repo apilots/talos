@@ -3,7 +3,7 @@ use agent_protocol::AgentSessionContext;
 use talos_tools::{AutomationControl, AutomationControlFuture};
 
 pub(crate) struct ModelControl {
-    pub(crate) host: Weak<crate::runtime::WorkerRpcHost>,
+    pub(crate) host: Weak<crate::runtime::ExecutionHost>,
     pub(crate) session: AgentSessionContext,
     pub(crate) owner: Option<String>,
 }

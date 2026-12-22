@@ -3,7 +3,7 @@ use super::*;
 use agent_protocol::PendingEffect;
 
 pub(super) async fn apply(
-    store: &WorkerExecutionStore,
+    store: &SqliteExecutionStore,
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     request: &SessionTimelineRequest,
     reply: &mut SessionTimeline,

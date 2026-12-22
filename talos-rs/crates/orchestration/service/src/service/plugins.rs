@@ -1,7 +1,7 @@
 //! Actor-authorized target routing; all installation and credential I/O belongs to Worker.
 use super::TalosService;
 use crate::Actor;
-use agent_protocol::{WorkerPluginChange, WorkerPluginInstall, WorkerPluginUpdate};
+use agent_protocol::{PluginChange, PluginInstall, PluginUpdate};
 use talos_error::TalosResult;
 use talos_types::*;
 impl TalosService {
@@ -116,7 +116,7 @@ impl TalosService {
         let prepared = environment
             .prepare_plugin_change(
                 crate::access::worker_environment_context(actor),
-                WorkerPluginChange::Install(request.clone()),
+                PluginChange::Install(request.clone()),
             )
             .await?;
         let result = async {
@@ -125,7 +125,7 @@ impl TalosService {
             environment
                 .install_plugin(
                     crate::access::worker_environment_context(actor),
-                    WorkerPluginInstall {
+                    PluginInstall {
                         request,
                         preparation_id: prepared.preparation_id.clone(),
                     },
@@ -156,7 +156,7 @@ impl TalosService {
         let prepared = environment
             .prepare_plugin_change(
                 crate::access::worker_environment_context(actor),
-                WorkerPluginChange::Update(request.clone()),
+                PluginChange::Update(request.clone()),
             )
             .await?;
         let result = async {
@@ -165,7 +165,7 @@ impl TalosService {
             environment
                 .update_plugin(
                     crate::access::worker_environment_context(actor),
-                    WorkerPluginUpdate {
+                    PluginUpdate {
                         request,
                         preparation_id: prepared.preparation_id.clone(),
                     },

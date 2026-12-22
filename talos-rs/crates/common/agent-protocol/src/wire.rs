@@ -121,21 +121,21 @@ pub struct CommandReplay {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WorkerProfileRetentionRequest {
+pub struct ProfileRetentionRequest {
     pub completed_before_ms: i64,
     pub batch_size: u32,
     pub max_batches: u32,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WorkerProfileRetentionResponse {
+pub struct ProfileRetentionResponse {
     pub deleted: u64,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WorkerProfileRequest {}
+pub struct ProfileRequest {}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WorkerProfileResponse {
+pub struct ProfileResponse {
     pub profile_json: String,
 }

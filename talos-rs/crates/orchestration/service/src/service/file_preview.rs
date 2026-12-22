@@ -1,7 +1,7 @@
 //! Unified ephemeral preview ownership. Transports never select a filesystem root.
 use super::TalosService;
 use crate::Actor;
-use agent_protocol::{WorkerEnvironment, WorkerEnvironmentContext};
+use agent_protocol::{EnvironmentContext, NodeEnvironment};
 use std::sync::Arc;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::*;
@@ -31,8 +31,8 @@ enum SessionPreviewScope {
 }
 
 struct PreviewWorker {
-    environment: Arc<dyn WorkerEnvironment>,
-    context: WorkerEnvironmentContext,
+    environment: Arc<dyn NodeEnvironment>,
+    context: EnvironmentContext,
     handle: String,
 }
 
@@ -120,7 +120,7 @@ impl TalosService {
                     .await?;
                 let saved = self.sessions.build_agent_session_context(&session).await?;
                 // Validate the saved Workspace even when a checkout overrides its root.
-                let mut context = WorkerEnvironmentContext {
+                let mut context = EnvironmentContext {
                     user_id: saved.workspace.user_id,
                     username: None,
                     workspace_id: Some(saved.workspace.workspace_id),

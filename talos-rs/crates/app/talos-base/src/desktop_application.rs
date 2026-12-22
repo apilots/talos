@@ -22,9 +22,9 @@ pub(crate) struct DesktopApplication {
     pub(crate) account: AccountService,
     pub(crate) auth: Arc<dyn AuthService>,
     pub(crate) worker: Arc<Mutex<Option<crate::connections_session::ConnectionsSession>>>,
-    pub(crate) execution: talos_service::runtime::TalosWorker,
+    pub(crate) execution: talos_service::runtime::ExecutionRuntime,
     #[cfg(all(test, feature = "relay-client"))]
-    pub(crate) rpc: Arc<talos_service::runtime::WorkerRpcHost>,
+    pub(crate) rpc: Arc<talos_service::runtime::ExecutionHost>,
     pub(crate) device_name: String,
     pub(crate) worker_failures: tokio::sync::watch::Sender<Option<talos_error::ApiError>>,
     local: Arc<dyn AppServerApplication>,
@@ -132,7 +132,7 @@ impl DesktopApplication {
             system_info: self.execution.system_info().clone(),
             node_id: Some(self.host.local_computer_id().await?),
             control_plane_endpoint: Some(self.config.cloud.agent_base_url.clone()),
-            control_plane_trusted_ca_pem: crate::desktop_worker::control_plane_trusted_ca_pem(
+            control_plane_trusted_ca_pem: crate::desktop_enrollment::control_plane_trusted_ca_pem(
                 &self.config.cloud,
             )?,
         })
@@ -383,10 +383,8 @@ impl AppServerApplication for DesktopApplication {
                 "Sign in to view a remote Computer.",
             ))
         })?;
-        let ca = talos_service::read_worker_trusted_ca(
-            self.config.cloud.agent_trusted_ca_file.as_deref(),
-        )
-        .map_err(project_error)?;
+        let ca = talos_service::read_trusted_ca(self.config.cloud.agent_trusted_ca_file.as_deref())
+            .map_err(project_error)?;
         let mut client = talos_sdk::AppServerClient::connect_product_http(
             &self.config.cloud.agent_base_url,
             token,

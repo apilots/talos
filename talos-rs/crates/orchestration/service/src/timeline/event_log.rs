@@ -20,7 +20,7 @@ pub struct TimelineEventService {
         agent_protocol::AgentSessionContext,
     )>,
     #[cfg(test)]
-    pub(super) execution_store: Arc<talos_store::session::DatabaseSessionStore>,
+    pub(super) execution_store: Arc<talos_store::session::SqliteSessionStore>,
     #[cfg(test)]
     pub(crate) probe: Arc<crate::test_support::counting_storage::JournalProbe>,
     live_tx: broadcast::Sender<TimelineEvent>,
@@ -44,7 +44,7 @@ impl TimelineEventService {
     }
 
     pub fn new(
-        #[cfg(test)] execution_store: Arc<talos_store::session::DatabaseSessionStore>,
+        #[cfg(test)] execution_store: Arc<talos_store::session::SqliteSessionStore>,
     ) -> Self {
         Self {
             #[cfg(test)]

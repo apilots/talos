@@ -5,7 +5,7 @@ mod types;
 mod usage;
 pub(crate) mod write;
 
-pub use store::{DatabaseProfileStore, ProfileStore};
+pub use store::{ProfileStore, SqliteProfileStore};
 pub use types::{
     ModelCallUsageUpdate, ProfileDailyUsageSummary, ProfileModelUsageSummary, ProfileUsageSummary,
     ProfileUsageUpdate, TurnUsageUpdate,

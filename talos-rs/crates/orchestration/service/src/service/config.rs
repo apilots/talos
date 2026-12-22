@@ -41,7 +41,7 @@ impl TalosService {
         }
         let runtime_update = request.value.requires_runtime_reload();
         let _guard = if runtime_update {
-            Some(self.execution_gate.for_node(&node).write_owned().await)
+            Some(self.execution_gate.for_key(&node).write_owned().await)
         } else {
             None
         };
@@ -60,7 +60,7 @@ impl TalosService {
             .take()
             .unwrap_or_else(|| "embedded".to_owned());
         let node = self.resolve_computer_node(actor, &node).await?;
-        let _guard = self.execution_gate.for_node(&node).write_owned().await;
+        let _guard = self.execution_gate.for_key(&node).write_owned().await;
         let environment = self.worker_environment(actor, Some(&node)).await?;
         environment
             .delete_config(crate::access::worker_environment_context(actor), request)
@@ -76,7 +76,7 @@ impl TalosService {
             .take()
             .unwrap_or_else(|| "embedded".to_owned());
         let node = self.resolve_computer_node(actor, &node).await?;
-        let _guard = self.execution_gate.for_node(&node).write_owned().await;
+        let _guard = self.execution_gate.for_key(&node).write_owned().await;
         let environment = self.worker_environment(actor, Some(&node)).await?;
         environment
             .reload_config(crate::access::worker_environment_context(actor), request)

@@ -543,7 +543,7 @@ async fn automation_settlement_warning_preserves_usage_cleanup_and_queued_work()
         .unwrap();
     fail_turn_with_usage(&execution, &storage, &identity).await;
     let journal = execution.worker_store.lock().unwrap().clone().unwrap();
-    let automation = talos_store::WorkerAutomationStore::new(journal.clone());
+    let automation = talos_store::SqliteExecutionAutomationStore::new(journal.clone());
     talos_store::test_fixtures::reject_automation_receipts(&journal, true).await;
     worker
         .scan_all(chrono::Utc::now().timestamp())
@@ -692,7 +692,7 @@ async fn explicit_automation_without_registration_keeps_completion_and_publishes
             .unwrap()
             .contains(notice));
         let journal = execution.worker_store.lock().unwrap().clone().unwrap();
-        let snapshot = talos_store::WorkerAutomationStore::new(journal)
+        let snapshot = talos_store::SqliteExecutionAutomationStore::new(journal)
             .snapshot("s1")
             .await
             .unwrap();
@@ -852,16 +852,16 @@ async fn failed_projection_and_settlement_retry_without_another_submission() {
 
 #[tokio::test]
 async fn lost_commit_confirmation_retains_queue_identity_until_worker_replay() {
-    disconnected_dispatch(crate::test_worker::AdmissionFault::AfterCommit).await;
+    disconnected_dispatch(crate::test_runtime::AdmissionFault::AfterCommit).await;
 }
 
 #[tokio::test]
 async fn unknown_commit_not_received_retries_original_queue_identity() {
-    disconnected_dispatch(crate::test_worker::AdmissionFault::BeforeCommit).await;
+    disconnected_dispatch(crate::test_runtime::AdmissionFault::BeforeCommit).await;
 }
 
-async fn disconnected_dispatch(fault: crate::test_worker::AdmissionFault) {
-    let committed = matches!(fault, crate::test_worker::AdmissionFault::AfterCommit);
+async fn disconnected_dispatch(fault: crate::test_runtime::AdmissionFault) {
+    let committed = matches!(fault, crate::test_runtime::AdmissionFault::AfterCommit);
     let execution = Arc::new(RecordingAgentExecution::default());
     *execution.admission_fault.lock().unwrap() = fault;
     let (service, _, store, queue) = test_service(execution.clone()).await;
@@ -941,7 +941,7 @@ async fn unknown_command_replays_worker_admission_before_rebuilding_input() {
         storage.clone(),
     )
     .await;
-    *execution.admission_fault.lock().unwrap() = crate::test_worker::AdmissionFault::AfterCommit;
+    *execution.admission_fault.lock().unwrap() = crate::test_runtime::AdmissionFault::AfterCommit;
     create_test_session_record(&service, store.clone()).await;
     let request = StartTurnRequest {
         agent_id: None,

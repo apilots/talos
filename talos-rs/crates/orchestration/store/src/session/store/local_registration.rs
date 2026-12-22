@@ -1,5 +1,5 @@
 //! Retire only bindings present when this host observed its registration removal.
-use super::DatabaseSessionStore;
+use super::SqliteSessionStore;
 use crate::node::deletion::REVOCATION;
 use talos_error::{TalosError, TalosResult};
 use talos_storage::StorageTransaction;
@@ -22,7 +22,7 @@ async fn capture(tx: &mut dyn StorageTransaction, owner: &str, node: &str) -> Ta
     Ok(())
 }
 
-impl DatabaseSessionStore {
+impl SqliteSessionStore {
     pub async fn local_registration_retired(&self, owner: &str, node: &str) -> TalosResult<bool> {
         Ok(!self.storage.query("SELECT 1 FROM agent_nodes WHERE node_id=? AND owner_user_id=? AND revoked=1 AND session_limit=-1", &[node, owner]).await?.is_empty())
     }

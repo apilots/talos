@@ -8,7 +8,7 @@ mod types;
 mod scope_tests;
 
 pub use agent_execution::{AgentEventRecord, TimelineEventRecord};
-pub use store::{DatabaseSessionStore, SessionStore};
+pub use store::{SessionStore, SqliteSessionStore};
 pub use types::{
     SessionBinding, SessionPageCursor, SessionQuery, SessionRecord, SessionTreeIdentity,
     SessionTreeScope,

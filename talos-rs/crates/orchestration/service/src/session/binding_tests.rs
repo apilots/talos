@@ -2,8 +2,8 @@ use super::*;
 use crate::test_support::{with_worker_environment, NoopAgentCoordinator};
 use talos_config::{TalosPaths, WorkspaceConfig, WorkspaceDefinition};
 use talos_store::{
-    project::{ProjectStore, StorageProjectStore},
-    session::DatabaseSessionStore,
+    project::{ProjectStore, SqliteProjectStore},
+    session::SqliteSessionStore,
 };
 use talos_types::{SessionConf, TalosConfig};
 
@@ -27,7 +27,7 @@ async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes()
     }];
     let config = Arc::new(RwLock::new(worker));
     let history = Arc::new(
-        talos_store::WorkerExecutionStore::open(&home.path().join("worker.sqlite"))
+        talos_store::SqliteExecutionStore::open(&home.path().join("worker.sqlite"))
             .await
             .unwrap(),
     );
@@ -36,7 +36,7 @@ async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes()
         Arc::new(
             crate::manager::Manager::new(config.clone(), Some(home.path().into()))
                 .with_execution_history(history.clone())
-                .with_worktrees(Arc::new(crate::workspace::WorkerWorktreeService::new(
+                .with_worktrees(Arc::new(crate::workspace::WorktreeService::new(
                     history,
                     home.path().into(),
                 ))),
@@ -45,8 +45,8 @@ async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes()
     let storage = talos_store::in_memory_storage_with_max_connections(5)
         .await
         .unwrap();
-    let nodes = crate::ProductNodeAccess::local(
-        Arc::new(talos_store::node::DatabaseAgentNodeStore::new(&storage)),
+    let nodes = crate::NodeAccess::local(
+        Arc::new(talos_store::node::SqliteNodeStore::new(&storage)),
         Default::default(),
     );
     let actor = crate::Actor::regular("user-1");
@@ -59,10 +59,10 @@ async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes()
         )
         .await
         .unwrap();
-    let store = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
+    let store = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
     let service = SessionService::new(
         store,
-        Arc::new(StorageProjectStore::new(storage).await.unwrap()),
+        Arc::new(SqliteProjectStore::new(storage).await.unwrap()),
         coordinator,
     )
     .with_managed_nodes(nodes);
@@ -150,7 +150,7 @@ async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes()
 #[tokio::test]
 async fn project_binding_rejects_another_worker_before_session_is_persisted() {
     let storage = talos_store::in_memory_storage().await.unwrap();
-    let projects = Arc::new(StorageProjectStore::new(storage.clone()).await.unwrap());
+    let projects = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
     let project = projects
         .create_project_on_node(
             "Project",
@@ -161,7 +161,7 @@ async fn project_binding_rejects_another_worker_before_session_is_persisted() {
         .await
         .unwrap();
     let service = crate::test_support::session_service(
-        Arc::new(DatabaseSessionStore::new(storage).await.unwrap()),
+        Arc::new(SqliteSessionStore::new(storage).await.unwrap()),
         projects,
         TalosConfig::default(),
     )

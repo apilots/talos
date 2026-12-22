@@ -79,7 +79,7 @@ mod personal_agents;
 
 #[derive(Clone)]
 pub struct TalosService {
-    agent_metadata: Option<Arc<talos_store::personal_agent::StorageAgentMetadataStore>>,
+    agent_metadata: Option<Arc<dyn talos_store::agent::AgentStore>>,
     file_preview_base_url: Option<String>,
     file_previews:
         Arc<std::sync::Mutex<std::collections::HashMap<String, Arc<file_preview::PreviewGrant>>>>,
@@ -95,15 +95,15 @@ pub struct TalosService {
     access: ResourceAccessService,
     sessions: Arc<SessionService>,
     pub account: AccountService,
-    pub nodes: crate::ProductNodeAccess,
+    pub nodes: crate::NodeAccess,
     turns: Arc<TurnService>,
     pub events: TimelineSubscriptionService,
     #[cfg(test)]
     message_queue: crate::SessionMessageQueueService,
     #[cfg(test)]
-    test_worker: crate::test_worker::WorkerSlot,
+    test_worker: crate::test_runtime::TestRuntimeSlot,
     pub files: Arc<FileGateway>,
-    execution_gate: Arc<agent_protocol::NodeAdmissionGates>,
+    execution_gate: Arc<agent_protocol::KeyedLocks>,
     native_jobs: Arc<std::sync::OnceLock<Arc<crate::automation::native_jobs::NativeJobService>>>,
 }
 
@@ -141,7 +141,7 @@ impl TalosService {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         coordinator: Arc<dyn AgentCoordinator>,
-        nodes: impl Into<crate::ProductNodeAccess>,
+        nodes: impl Into<crate::NodeAccess>,
         session_store: Arc<dyn SessionStore>,
         project_store: Arc<dyn ProjectStore>,
         event_service: Arc<TimelineEventService>,
@@ -164,7 +164,7 @@ impl TalosService {
     #[allow(clippy::too_many_arguments)]
     fn assemble(
         coordinator: Arc<dyn AgentCoordinator>,
-        nodes: impl Into<crate::ProductNodeAccess>,
+        nodes: impl Into<crate::NodeAccess>,
         session_store: Arc<dyn SessionStore>,
         project_store: Arc<dyn ProjectStore>,
         event_service: Arc<TimelineEventService>,
@@ -262,7 +262,7 @@ impl TalosService {
         let _ownership = self.turns.pin_session(session_id)?;
         let _execution_guard = self
             .execution_gate
-            .for_node(&session.execution_node_id)
+            .for_key(&session.execution_node_id)
             .write_owned()
             .await;
         let updated = self.access.patch_session(session, patch).await?;
@@ -310,12 +310,12 @@ impl TalosService {
         let environment = self.access.worker_environment(actor, &node).await?;
         let response = environment
             .read_profile(
-                agent_protocol::WorkerEnvironmentContext {
+                agent_protocol::EnvironmentContext {
                     user_id: actor.user_id.clone(),
                     username: actor.username.clone(),
                     workspace_id: None,
                 },
-                agent_protocol::WorkerProfileRequest {},
+                agent_protocol::ProfileRequest {},
             )
             .await?;
         serde_json::from_str(&response.profile_json)
@@ -370,7 +370,7 @@ impl TalosService {
             .await?;
         environment
             .session_activity(
-                agent_protocol::WorkerEnvironmentContext {
+                agent_protocol::EnvironmentContext {
                     user_id: self.sessions.workspace_user_id(&session).await?,
                     username: actor.username.clone(),
                     workspace_id: Some(session.workspace_id),
@@ -500,7 +500,7 @@ impl TalosService {
         // even if it failed before a Turn was recorded and the Session is idle.
         if error.is_code(talos_error::ErrorCode::ActiveTurnRunning)
             || agent_protocol::AgentAdmissionUnconfirmed::contains(error)
-            || crate::turn::WorkerPlacementAccepted::contains(error)
+            || crate::turn::PlacementAccepted::contains(error)
         {
             return;
         }
@@ -678,7 +678,7 @@ impl TalosService {
         let _ownership = self.turns.pin_session(session_id)?;
         let _execution_guard = self
             .execution_gate
-            .for_node(&session.execution_node_id)
+            .for_key(&session.execution_node_id)
             .write_owned()
             .await;
         let cursor = self.turns.prepare_session_destruction(&session).await?;
@@ -690,7 +690,7 @@ impl TalosService {
         let _ownership = self.turns.pin_session(session_id)?;
         let _execution_guard = self
             .execution_gate
-            .for_node(&session.execution_node_id)
+            .for_key(&session.execution_node_id)
             .write_owned()
             .await;
         self.access.close_session(session).await

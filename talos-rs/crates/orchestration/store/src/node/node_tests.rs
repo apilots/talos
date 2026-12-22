@@ -9,7 +9,7 @@ async fn embedded_and_cached_remote_nodes_persist_and_enforce_revocation() {
     let database = directory.path().join("agent-nodes.db");
     let database_path = database.to_str().unwrap();
     let storage = crate::sqlite_helpers::file_backed_sqlite(&database, 5).await;
-    let nodes = DatabaseAgentNodeStore::new(&storage);
+    let nodes = SqliteNodeStore::new(&storage);
 
     let embedded = nodes
         .upsert_embedded(NodeStatus::Enabled, 10)
@@ -52,7 +52,7 @@ async fn embedded_and_cached_remote_nodes_persist_and_enforce_revocation() {
     drop(storage);
 
     let reopened = SqliteStorage::new(database_path).await.unwrap();
-    let nodes = DatabaseAgentNodeStore::new(&reopened);
+    let nodes = SqliteNodeStore::new(&reopened);
     let saved = nodes.get("laptop-1").await.unwrap().unwrap();
     assert_eq!(saved.owner_user_id.as_deref(), Some("user-1"));
     assert_eq!(
@@ -141,7 +141,7 @@ async fn only_directory_refresh_can_supersede_legacy_sync_revocation() {
         .execute(storage.pool())
         .await
         .unwrap();
-    let nodes = DatabaseAgentNodeStore::new(&storage);
+    let nodes = SqliteNodeStore::new(&storage);
     let mut computer = talos_types::NodeInfo {
         node_id: "cached".into(),
         owner_user_id: Some("owner".into()),

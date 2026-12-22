@@ -6,7 +6,7 @@ struct Fixture {
     _directory: tempfile::TempDir,
     repository: PathBuf,
     home: PathBuf,
-    owner: WorkerWorktreeService,
+    owner: WorktreeService,
 }
 impl Fixture {
     async fn new() -> Self {
@@ -15,12 +15,12 @@ impl Fixture {
         let repo = root.join("repo");
         repository(&repo).await;
         let store = Arc::new(
-            WorkerExecutionStore::open(&root.join("worker.sqlite"))
+            SqliteExecutionStore::open(&root.join("worker.sqlite"))
                 .await
                 .unwrap(),
         );
         let home = root.join(".talos");
-        let owner = WorkerWorktreeService::new(store, home.clone());
+        let owner = WorktreeService::new(store, home.clone());
         Self {
             _directory: directory,
             repository: repo,
@@ -40,7 +40,7 @@ impl Fixture {
     }
 }
 async fn execute(
-    owner: &WorkerWorktreeService,
+    owner: &WorktreeService,
     request: WorktreeRequest,
 ) -> TalosResult<(WorktreeResult, Vec<GitPlacementNotice>)> {
     let mut updates = owner.execute("alice".into(), request);
@@ -276,9 +276,9 @@ async fn creation_persists_binding_and_replays_the_same_checkout_after_restart()
     ));
     let binding = first.binding.as_ref().unwrap();
     assert!(binding.checkout_root.starts_with(f.home.join("worktrees")));
-    let reopened = WorkerWorktreeService::new(
+    let reopened = WorktreeService::new(
         Arc::new(
-            WorkerExecutionStore::open(&f._directory.path().join("worker.sqlite"))
+            SqliteExecutionStore::open(&f._directory.path().join("worker.sqlite"))
                 .await
                 .unwrap(),
         ),
@@ -648,10 +648,10 @@ async fn peer_cannot_claim_checkout_between_removal_check_and_git_remove() {
     use std::{os::unix::fs::PermissionsExt, time::Duration};
     const PEER_ROOT: &str = "TALOS_TEST_WORKTREE_REMOVAL_ROOT";
     if let Some(root) = std::env::var_os(PEER_ROOT).map(PathBuf::from) {
-        let store = WorkerExecutionStore::open_current(&root.join("worker.sqlite"))
+        let store = SqliteExecutionStore::open_current(&root.join("worker.sqlite"))
             .await
             .unwrap();
-        let owner = WorkerWorktreeService::new(Arc::new(store), root.join(".talos"));
+        let owner = WorktreeService::new(Arc::new(store), root.join(".talos"));
         execute(
             &owner,
             WorktreeRequest {

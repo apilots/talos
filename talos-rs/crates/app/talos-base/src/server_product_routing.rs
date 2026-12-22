@@ -2,22 +2,22 @@
 use std::sync::Arc;
 use talos_error::{ErrorCode, TalosError};
 use talos_gateway_http::{ProductRequestRouter, ProductRoute, ProductRouteFuture};
-use talos_service::{ProductNodeAccess, TalosService};
+use talos_service::{NodeAccess, TalosService};
 use talos_types::NodeType;
 
 pub(crate) struct ServerProductRouter {
-    nodes: ProductNodeAccess,
+    nodes: NodeAccess,
 }
 
 impl ServerProductRouter {
     #[cfg(test)]
-    pub(crate) fn new(nodes: ProductNodeAccess) -> Self {
+    pub(crate) fn new(nodes: NodeAccess) -> Self {
         Self { nodes }
     }
 
     pub(crate) fn assemble(
         server: talos_gateway_http::HttpServer,
-        nodes: ProductNodeAccess,
+        nodes: NodeAccess,
         service: Arc<TalosService>,
         shutdown: tokio_util::sync::CancellationToken,
     ) -> talos_gateway_http::HttpServer {

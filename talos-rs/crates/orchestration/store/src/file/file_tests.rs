@@ -3,15 +3,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use talos_types::FileScope;
 
 use super::{
-    DatabaseFileStore, FileIncompleteCursor, FileListCursor, FileListQuery, FileOwnerKey,
-    FileReadyUpdate, FileRecord, FileRecordUpdate, FileStatus, FileStore,
+    FileIncompleteCursor, FileListCursor, FileListQuery, FileOwnerKey, FileReadyUpdate, FileRecord,
+    FileRecordUpdate, FileStatus, FileStore, SqliteFileStore,
 };
 
-async fn store() -> DatabaseFileStore {
+async fn store() -> SqliteFileStore {
     catalog().await.0
 }
 
-async fn catalog() -> (DatabaseFileStore, talos_storage::SqliteStorage) {
+async fn catalog() -> (SqliteFileStore, talos_storage::SqliteStorage) {
     let storage = talos_storage::SqliteStorage::new_with_max_connections(":memory:", 1)
         .await
         .unwrap();
@@ -24,7 +24,7 @@ async fn catalog() -> (DatabaseFileStore, talos_storage::SqliteStorage) {
         .execute(&pool)
         .await
         .unwrap();
-    (DatabaseFileStore::new(&storage), storage)
+    (SqliteFileStore::new(&storage), storage)
 }
 
 fn uploading(file_id: &str, owner_user_id: &str, project_id: Option<&str>, at: i64) -> FileRecord {
@@ -52,7 +52,7 @@ fn owner_key(file_id: &str, owner_user_id: &str) -> FileOwnerKey {
     }
 }
 
-async fn make_ready(store: &DatabaseFileStore, record: FileRecord) -> FileRecord {
+async fn make_ready(store: &SqliteFileStore, record: FileRecord) -> FileRecord {
     let file_id = record.file_id.clone();
     let owner_user_id = record.owner_user_id.clone();
     let updated_at = record.updated_at + 1;
@@ -284,12 +284,12 @@ async fn incomplete_cursor_project_count_and_storage_ids_are_deterministic() {
 
 #[tokio::test]
 async fn standalone_file_catalog_filters_session_before_limit_and_persists() {
-    use crate::project::{ProjectStore, StorageProjectStore};
+    use crate::project::{ProjectStore, SqliteProjectStore};
 
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("files.sqlite");
     let storage = crate::sqlite_helpers::file_backed_sqlite(&db, 1).await;
-    let projects = StorageProjectStore::new(storage).await.unwrap();
+    let projects = SqliteProjectStore::new(storage).await.unwrap();
     for user in ["user", "other"] {
         projects
             .create_project(
@@ -309,7 +309,7 @@ async fn standalone_file_catalog_filters_session_before_limit_and_persists() {
     }
     drop(projects);
     let open = || async {
-        DatabaseFileStore::new(
+        SqliteFileStore::new(
             &talos_storage::SqliteStorage::new(db.to_str().unwrap())
                 .await
                 .unwrap(),

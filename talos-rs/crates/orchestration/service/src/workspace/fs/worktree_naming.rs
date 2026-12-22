@@ -1,5 +1,5 @@
 //! Ephemeral model suggestions; only the allocator's final choice enters the receipt.
-use super::{placement::target::valid_slug, WorkerWorktreeService};
+use super::{placement::target::valid_slug, WorktreeService};
 use futures_util::future::BoxFuture;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
@@ -15,7 +15,7 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 
 pub(super) type Generator = dyn Fn(String) -> BoxFuture<'static, Option<String>> + Send + Sync;
 
-impl WorkerWorktreeService {
+impl WorktreeService {
     pub(crate) fn with_naming_model(
         mut self,
         config: Arc<RwLock<Config>>,

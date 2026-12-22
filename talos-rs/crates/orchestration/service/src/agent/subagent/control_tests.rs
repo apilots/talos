@@ -13,7 +13,7 @@ async fn running_parent(
     max_active: u32,
 ) -> (
     tempfile::TempDir,
-    Arc<WorkerRpcHost>,
+    Arc<ExecutionHost>,
     Arc<dyn agent_protocol::AgentHarness>,
     AgentCaller,
     SubagentService,
@@ -41,18 +41,19 @@ async fn running_parent(
         store.clone(),
         Default::default(),
     );
-    let execution = WorkerExecution::new(
+    let execution = ExecutionEngine::new(
         "embedded".into(),
         Arc::new(std::sync::RwLock::new(config)),
         vec![(TEST_AGENT_ID.into(), harness), ("waiting".into(), waiting)],
     )
     .with_execution_store(store.clone());
     let finished = execution.stopped_token();
-    let host = Arc::new(WorkerRpcHost {
+    let host = Arc::new(ExecutionHost {
         execution,
         resources: None,
         binder: Arc::new(|_| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) })),
         finished,
+        kind: talos_error::SessionOwnerKind::Server,
     });
     let client = host
         .execution

@@ -378,7 +378,7 @@ async fn product_management_assembly_does_not_open_the_live_worker_namespace() {
     let storage = super::application_storage::connect_application_storage(&config)
         .await
         .unwrap();
-    let files = talos_store::file::DatabaseFileStore::new(&storage);
+    let files = talos_store::file::SqliteFileStore::new(&storage);
     files
         .create_file(talos_store::file::FileRecord {
             file_id: "live-upload".into(),
@@ -490,10 +490,10 @@ async fn server_product_assembly_shares_control_plane_admission_with_product_ope
         .service
         .nodes
         .admission_gates()
-        .for_node("embedded")
+        .for_key("embedded")
         .read_owned()
         .await;
-    let write = runtime.service.nodes.admission_gates().for_node("embedded");
+    let write = runtime.service.nodes.admission_gates().for_key("embedded");
     assert!(write.try_write().is_err());
     drop(read);
     assert!(write.try_write().is_ok());

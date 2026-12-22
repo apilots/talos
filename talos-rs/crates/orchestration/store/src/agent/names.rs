@@ -8,7 +8,7 @@ pub enum AgentNameClaim {
     Existing,
 }
 
-impl StorageAgentMetadataStore {
+impl SqliteAgentStore {
     pub(super) async fn check_name(
         transaction: &mut dyn StorageTransaction,
         node_id: &str,
@@ -38,7 +38,11 @@ impl StorageAgentMetadataStore {
     /// Check committed observations and claim the name in one write transaction.
     /// Agent names are unique within each Computer (`node_id`), case-insensitively.
     /// Callers must authorize the target and own its Computer inventory guard until publication or recovery.
-    pub async fn reserve_name(&self, target: &AgentRef, name: &str) -> TalosResult<AgentNameClaim> {
+    pub(super) async fn reserve_name_claim(
+        &self,
+        target: &AgentRef,
+        name: &str,
+    ) -> TalosResult<AgentNameClaim> {
         let name = name.trim();
         let mut transaction = self.storage.begin_transaction().await?;
         if let Err(error) = Self::check_name(
@@ -83,7 +87,11 @@ impl StorageAgentMetadataStore {
 
     /// Release a new claim after its Worker has confirmed rejection.
     /// Callers retain the same Computer inventory guard as for reservation.
-    pub async fn release_name(&self, target: &AgentRef, name: &str) -> TalosResult<()> {
+    pub(super) async fn release_name_claim(
+        &self,
+        target: &AgentRef,
+        name: &str,
+    ) -> TalosResult<()> {
         self.storage
             .execute(
                 "DELETE FROM agents

@@ -1,9 +1,9 @@
 //! Materialize fixture input on the same journal as real Worker admission.
 use super::*;
-use crate::agent::automation::test_support::AutomationWorker;
+use crate::agent::automation::test_support::AutomationHarness;
 
 impl TalosService {
-    pub(super) fn automation_worker(&self) -> &AutomationWorker {
+    pub(super) fn automation_worker(&self) -> &AutomationHarness {
         self.test_worker
             .get()
             .expect("fixture Worker was not bound")
@@ -11,18 +11,18 @@ impl TalosService {
 }
 
 pub(super) struct AutomationStore {
-    product: Arc<DatabaseSessionStore>,
-    pub(super) journal: Arc<talos_store::WorkerExecutionStore>,
+    product: Arc<SqliteSessionStore>,
+    pub(super) journal: Arc<talos_store::SqliteExecutionStore>,
     service: TalosService,
 }
 impl std::ops::Deref for AutomationStore {
-    type Target = DatabaseSessionStore;
+    type Target = SqliteSessionStore;
     fn deref(&self) -> &Self::Target {
         &self.product
     }
 }
 impl AutomationStore {
-    pub(super) fn automation_store(&self) -> talos_store::WorkerAutomationStore {
+    pub(super) fn automation_store(&self) -> talos_store::SqliteExecutionAutomationStore {
         self.service.automation_worker().store()
     }
     pub(super) async fn active_turn(&self) -> Option<AgentTurnRef> {
@@ -39,10 +39,10 @@ impl AutomationStore {
     }
     pub(super) async fn project_test_events(
         &self,
-        batch: TestWorkerEvents,
+        batch: TestExecutionEvents,
     ) -> TalosResult<DeliveryCommit> {
         let id = batch.events[0].identity.session_id.clone();
-        let events = crate::test_worker::seed_worker_events_with_origin(
+        let events = crate::test_runtime::seed_worker_events_with_origin(
             &self.service.sessions,
             &self.product,
             &self.journal,

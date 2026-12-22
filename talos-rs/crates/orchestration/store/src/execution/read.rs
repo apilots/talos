@@ -6,7 +6,7 @@ use talos_agent_api::{trajectory::SessionHistorySupplement, AgentEvent, AgentTur
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
 use super::turn::RecordRange;
-use super::{cursor, database_error, decode, encode, WorkerExecutionStore};
+use super::{cursor, database_error, decode, encode, SqliteExecutionStore};
 
 type StoredExecutionEvent = (
     i64,
@@ -17,7 +17,7 @@ type StoredExecutionEvent = (
     Option<String>,
 );
 
-impl WorkerExecutionStore {
+impl SqliteExecutionStore {
     /// Includes waiting Turns: removing their definition would strand a live interaction.
     pub async fn has_unfinished_agent_turns(&self, agent_id: &str) -> TalosResult<bool> {
         let exists: i64 = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM sessions WHERE binding_json IS NOT NULL AND active_turn_id IS NOT NULL AND json_extract(binding_json, '$.agent_id') = ?)")

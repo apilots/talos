@@ -1,9 +1,9 @@
 //! Committed Worker settlements survive Timeline reads and protect destruction.
 use super::*;
 use agent_protocol::{AgentExecutionCommand, AgentExecutionSettlement, AgentSessionEventsParams};
-use talos_store::WorkerExecutionStore;
+use talos_store::SqliteExecutionStore;
 
-#[path = "foreign_worker_ownership_tests.rs"]
+#[path = "foreign_ownership_tests.rs"]
 mod foreign_worker_ownership;
 
 #[path = "destruction_retirement_tests.rs"]
@@ -11,8 +11,8 @@ mod retirement;
 
 struct Fixture {
     service: TalosService,
-    product: Arc<DatabaseSessionStore>,
-    journal: Arc<WorkerExecutionStore>,
+    product: Arc<SqliteSessionStore>,
+    journal: Arc<SqliteExecutionStore>,
     storage: Arc<SqliteStorage>,
     actor: Actor,
 }
@@ -645,7 +645,7 @@ async fn policy_changes_do_not_write_server_settings() {
         )
         .await
         .unwrap();
-    let automation = talos_store::WorkerAutomationStore::new(fixture.journal);
+    let automation = talos_store::SqliteExecutionAutomationStore::new(fixture.journal);
     let (_, committed, _, _) = automation.binding(id).await.unwrap().unwrap();
     assert_eq!(committed.permission_mode, Some(mode));
     let projected = fixture

@@ -33,8 +33,8 @@ impl AgentCatalogParams {
     }
 }
 
-impl StorageAgentMetadataStore {
-    pub async fn query_catalog(
+impl SqliteAgentStore {
+    pub(super) async fn query_catalog_rows(
         &self,
         params: AgentCatalogParams,
     ) -> TalosResult<Vec<(String, agent_protocol::CatalogBinding)>> {
@@ -71,7 +71,7 @@ impl StorageAgentMetadataStore {
     }
 
     /// Fetch authorized catalog bindings, user-scoped presentation, and session last activity in one SQL query.
-    pub async fn list_agent_catalog_with_activity(
+    pub(super) async fn list_catalog_with_activity_rows(
         &self,
         params: AgentCatalogParams,
         user_id: &str,

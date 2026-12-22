@@ -59,5 +59,5 @@ fn operator_error(context: &str, error: &opendal::Error) -> TalosError {
 }
 
 #[cfg(test)]
-#[path = "application_storage_tests.rs"]
+#[path = "storage_tests.rs"]
 mod tests;

@@ -9,7 +9,7 @@ pub(crate) enum LocalInputSource<'a> {
     Session(&'a agent_protocol::SessionInputOrigin),
 }
 
-impl WorkerExecution {
+impl ExecutionEngine {
     pub(super) async fn try_dispatch_next(
         &self,
         session_id: &str,

@@ -21,8 +21,8 @@ use talos_error::{TalosError, TalosResult};
 use talos_service::coordinator::{AgentCoordinator, AgentSelectionParams};
 use talos_service::TalosService;
 use talos_service::TimelineEventService;
-use talos_store::project::StorageProjectStore;
-use talos_store::session::DatabaseSessionStore;
+use talos_store::project::SqliteProjectStore;
+use talos_store::session::SqliteSessionStore;
 use talos_types::talos::TokenUsage;
 use talos_types::{
     DynamicToolResultParams, ModelInfo, PendingUserAction, SessionListRequest, UserActionParams,
@@ -150,9 +150,9 @@ struct TestStateConfig {
     lifecycle: Arc<ServerLifecycle>,
     config_store: Option<Arc<dyn ConfigStore>>,
     plugins: Option<talos_service::manager::plugins::PluginManagerService>,
-    worker_fixture: Option<WorkerFixture>,
+    worker_fixture: Option<ExecutionEventFixture>,
     held_turn: Option<Arc<tokio::sync::Notify>>,
-    nodes: Option<talos_service::ProductNodeAccess>,
+    nodes: Option<talos_service::NodeAccess>,
 }
 
 impl Default for TestStateConfig {
@@ -177,9 +177,7 @@ async fn build_test_state(config: TestStateConfig) -> Arc<HttpApiState> {
     state_with_store(config).await.0
 }
 
-async fn state_with_store(
-    config: TestStateConfig,
-) -> (Arc<HttpApiState>, Arc<DatabaseSessionStore>) {
+async fn state_with_store(config: TestStateConfig) -> (Arc<HttpApiState>, Arc<SqliteSessionStore>) {
     let (state, store, _) = state_with_journal(config).await;
     (state, store)
 }
@@ -188,36 +186,36 @@ async fn state_with_journal(
     mut config: TestStateConfig,
 ) -> (
     Arc<HttpApiState>,
-    Arc<DatabaseSessionStore>,
-    Arc<talos_store::WorkerExecutionStore>,
+    Arc<SqliteSessionStore>,
+    Arc<talos_store::SqliteExecutionStore>,
 ) {
     let _ = test_session_store;
     let (auth_service, user_service) = test_auth_services();
     let execution_directory = tempfile::tempdir().unwrap();
     let worker_db = execution_directory.path().join("worker.db");
     let worker_store = Arc::new(
-        talos_store::WorkerExecutionStore::open(&worker_db)
+        talos_store::SqliteExecutionStore::open(&worker_db)
             .await
             .unwrap(),
     );
     let storage = Arc::new(talos_storage::SqliteStorage::from_pool(
         talos_store::test_fixtures::pool(&worker_store).clone(),
     ));
-    let node_store = Arc::new(talos_store::node::DatabaseAgentNodeStore::new(&storage));
-    talos_store::node::AgentNodeStore::upsert_embedded(
+    let node_store = Arc::new(talos_store::node::SqliteNodeStore::new(&storage));
+    talos_store::node::NodeStore::upsert_embedded(
         node_store.as_ref(),
         talos_types::NodeStatus::Enabled,
         chrono::Utc::now().timestamp(),
     )
     .await
     .unwrap();
-    let default_nodes = talos_service::ProductNodeAccess::local(node_store, Default::default());
-    let store = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
+    let default_nodes = talos_service::NodeAccess::local(node_store, Default::default());
+    let store = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
     let nodes = config.nodes.unwrap_or(default_nodes);
     let event_service = Arc::new(TimelineEventService::new());
     let project_store = match config.project_store {
         Some(store) => store,
-        None => Arc::new(StorageProjectStore::new(storage.clone()).await.unwrap()),
+        None => Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap()),
     };
     let config_store = config
         .config_store
@@ -241,7 +239,7 @@ async fn state_with_journal(
         reload_hook,
     );
     let files = test_file_service(&worker_db, config.base_config.storage.files.clone()).await;
-    let worker_project_store = StorageProjectStore::new(storage).await.unwrap();
+    let worker_project_store = SqliteProjectStore::new(storage).await.unwrap();
     for project in config.worker_projects {
         talos_store::project::ProjectStore::create_project(
             &worker_project_store,
@@ -321,7 +319,7 @@ async fn state_with_journal(
         worker_config.agent.message_queue.max_messages_per_session,
     )
     .unwrap();
-    let queue_harness = talos_service::execution::WorkerExecution::new(
+    let queue_harness = talos_service::execution::ExecutionEngine::new(
         "embedded".into(),
         Arc::new(std::sync::RwLock::new(worker_config)),
         vec![("default".into(), harness.clone())],
@@ -337,7 +335,7 @@ async fn state_with_journal(
         files,
         worker_store: worker_store.clone(),
         queue_harness,
-        worktrees: Arc::new(talos_service::workspace::WorkerWorktreeService::new(
+        worktrees: Arc::new(talos_service::workspace::WorktreeService::new(
             worker_store.clone(),
             execution_directory.path().to_owned(),
         )),
@@ -401,10 +399,10 @@ async fn test_state_with_config(
 }
 
 struct TestAgentCoordinator {
-    worker_store: Arc<talos_store::WorkerExecutionStore>,
+    worker_store: Arc<talos_store::SqliteExecutionStore>,
     files: Arc<talos_service::manager::files::FileService>,
     queue_harness: Arc<dyn talos_agent::AgentHarness>,
-    worktrees: Arc<talos_service::workspace::WorkerWorktreeService>,
+    worktrees: Arc<talos_service::workspace::WorktreeService>,
     config: talos_types::TalosConfig,
     memory: talos_service::workspace::MemoryService,
     plugins: talos_service::manager::plugins::PluginManagerService,
@@ -426,7 +424,7 @@ impl AgentCoordinator for TestAgentCoordinator {
         &self,
         _node_id: &str,
         _user_id: &str,
-    ) -> TalosResult<Arc<dyn talos_service::coordinator::WorkerEnvironment>> {
+    ) -> TalosResult<Arc<dyn talos_service::coordinator::NodeEnvironment>> {
         Ok(Arc::new(
             talos_service::manager::Manager::new(
                 Arc::new(std::sync::RwLock::new(self.config.clone())),
@@ -626,12 +624,12 @@ mod product_routing_tests;
 #[derive(Clone)]
 struct HttpFixtureProvider {
     held_turn: Option<Arc<tokio::sync::Notify>>,
-    store: Arc<talos_store::WorkerExecutionStore>,
+    store: Arc<talos_store::SqliteExecutionStore>,
     capabilities: agent_protocol::AgentCapabilities,
 }
 
 fn http_fixture_harness(
-    store: Arc<talos_store::WorkerExecutionStore>,
+    store: Arc<talos_store::SqliteExecutionStore>,
     held_turn: Option<Arc<tokio::sync::Notify>>,
 ) -> Arc<dyn talos_agent::AgentHarness> {
     talos_service::create_agent_harness(
@@ -734,7 +732,7 @@ fn fixture_command(
 }
 
 async fn seed_timeline_fixture(
-    worker: &talos_store::WorkerExecutionStore,
+    worker: &talos_store::SqliteExecutionStore,
     config: &talos_types::TalosConfig,
     events: Vec<CanonicalAgentEvent>,
 ) {
@@ -828,9 +826,9 @@ async fn seed_timeline_fixture(
 }
 
 async fn seed_worker_fixture(
-    worker: &talos_store::WorkerExecutionStore,
+    worker: &talos_store::SqliteExecutionStore,
     config: &talos_types::TalosConfig,
-    fixture: WorkerFixture,
+    fixture: ExecutionEventFixture,
 ) {
     let events = fixture.events;
     let identity = events.first().unwrap().identity.clone();

@@ -1,7 +1,7 @@
 //! Worker observations used by embedded hosts and remote registration.
 use agent_protocol::Deployment;
 
-impl crate::runtime::TalosWorker {
+impl crate::runtime::ExecutionRuntime {
     pub fn deployment_updates(&self) -> tokio::sync::watch::Receiver<()> {
         self.agents.updates()
     }

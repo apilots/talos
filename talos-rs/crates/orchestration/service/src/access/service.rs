@@ -19,17 +19,17 @@ pub(crate) struct ResourceAccessService {
     coordinator: Arc<dyn AgentCoordinator>,
     sessions: Arc<SessionService>,
     projects: Arc<ProjectService>,
-    nodes: Option<crate::ProductNodeAccess>,
+    nodes: Option<crate::NodeAccess>,
     node_type: talos_types::NodeType,
 }
 
 /// Media-only access preserves NodeMedia grants without exposing product operations.
 /// The inner environment never leaves this boundary and cannot create Session state.
-pub(crate) struct DesktopWorkerEnvironment(Arc<dyn agent_protocol::WorkerEnvironment>);
-impl DesktopWorkerEnvironment {
+pub(crate) struct DesktopMediaEnvironment(Arc<dyn agent_protocol::NodeEnvironment>);
+impl DesktopMediaEnvironment {
     pub(crate) async fn snapshot(
         &self,
-        context: agent_protocol::WorkerEnvironmentContext,
+        context: agent_protocol::EnvironmentContext,
     ) -> TalosResult<talos_types::BrowserSnapshot> {
         self.0
             .browser(
@@ -43,7 +43,7 @@ impl DesktopWorkerEnvironment {
     }
     pub(crate) async fn open(
         &self,
-        context: agent_protocol::WorkerEnvironmentContext,
+        context: agent_protocol::EnvironmentContext,
         request: talos_types::WorkerDesktopOpen,
     ) -> TalosResult<()> {
         self.0.desktop_open(context, request).await
@@ -71,7 +71,7 @@ impl ResourceAccessService {
         coordinator: Arc<dyn AgentCoordinator>,
         sessions: Arc<SessionService>,
         projects: Arc<ProjectService>,
-        nodes: Option<crate::ProductNodeAccess>,
+        nodes: Option<crate::NodeAccess>,
     ) -> Self {
         Self {
             coordinator,
@@ -452,7 +452,7 @@ impl ResourceAccessService {
         &self,
         actor: &Actor,
         node_id: &str,
-    ) -> TalosResult<DesktopWorkerEnvironment> {
+    ) -> TalosResult<DesktopMediaEnvironment> {
         if node_id == "embedded" {
             self.ensure_worker_access(actor, node_id).await?;
         } else {
@@ -477,7 +477,7 @@ impl ResourceAccessService {
                 )
                 .await?;
         }
-        Ok(DesktopWorkerEnvironment(
+        Ok(DesktopMediaEnvironment(
             self.coordinator
                 .worker_environment(node_id, &actor.user_id)
                 .await?,
@@ -488,7 +488,7 @@ impl ResourceAccessService {
         &self,
         actor: &Actor,
         node_id: &str,
-    ) -> TalosResult<Arc<dyn agent_protocol::WorkerEnvironment>> {
+    ) -> TalosResult<Arc<dyn agent_protocol::NodeEnvironment>> {
         self.ensure_worker_access(actor, node_id).await?;
         self.coordinator
             .worker_environment(node_id, &actor.user_id)

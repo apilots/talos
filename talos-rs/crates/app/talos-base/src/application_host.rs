@@ -3,13 +3,13 @@ use std::{collections::HashMap, sync::Arc};
 
 use talos_auth::RequestIdentity;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::{node::DatabaseAgentNodeStore, session::DatabaseSessionStore};
+use talos_store::{node::SqliteNodeStore, session::SqliteSessionStore};
 
 pub(crate) struct ApplicationStores {
     #[cfg(test)]
     pub storage: Arc<dyn talos_storage::Storage>,
-    pub sessions: Arc<DatabaseSessionStore>,
-    pub nodes: Arc<DatabaseAgentNodeStore>,
+    pub sessions: Arc<SqliteSessionStore>,
+    pub nodes: Arc<SqliteNodeStore>,
 }
 
 #[cfg(feature = "relay-client")]
@@ -32,16 +32,13 @@ pub(crate) struct ApplicationHost {
     pub stores: Arc<ApplicationStores>,
     pub auth_service: Arc<dyn talos_auth::AuthService>,
     pub service: Arc<talos_service::TalosService>,
-    pub worker: Option<talos_service::runtime::TalosWorker>,
+    pub worker: Option<talos_service::runtime::ExecutionRuntime>,
     pub worker_registration:
         Arc<tokio::sync::Mutex<Option<crate::connections_session::ConnectionsSession>>>,
     pub worker_failures: tokio::sync::watch::Sender<Option<talos_error::ApiError>>,
     pub local_owner: std::sync::RwLock<Option<String>>,
     pub tokens: std::sync::RwLock<
-        HashMap<
-            String,
-            Arc<std::sync::RwLock<super::application_management_host::AccountCredential>>,
-        >,
+        HashMap<String, Arc<std::sync::RwLock<super::management_host::AccountCredential>>>,
     >,
     pub lifecycle: tokio::sync::Mutex<()>,
     pub agent_inventory: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -156,7 +153,7 @@ impl ApplicationHost {
     pub(crate) fn install_remote_management(&self) {
         if self.registration_policy == crate::ComputerRegistration::Enabled {
             self.service.nodes.set_remote_management(Arc::new(
-                super::application_remote_resources::GatewayComputerManagement {
+                super::computer_management::GatewayComputerManagement {
                     host: self.self_weak.clone(),
                     config: self.config.clone(),
                 },

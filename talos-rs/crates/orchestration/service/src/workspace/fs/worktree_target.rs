@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::WorkerExecutionStore;
+use talos_store::SqliteExecutionStore;
 use tokio::fs;
 use uuid::Uuid;
 
@@ -108,7 +108,7 @@ pub(in crate::workspace::fs) async fn allocate(
     home: &Path,
     repo: &Path,
     requested: Option<&str>,
-    store: &WorkerExecutionStore,
+    store: &SqliteExecutionStore,
 ) -> TalosResult<String> {
     let task = requested.unwrap_or("worktree");
     if !valid_slug(task) {

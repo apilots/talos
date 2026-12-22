@@ -273,7 +273,7 @@ async fn computer_http_management_preserves_identity_and_redacts_directory_secre
         credential_expires_at: None,
         system_info: None,
     };
-    let nodes = talos_service::ProductNodeAccess::computer(embedded, Default::default());
+    let nodes = talos_service::NodeAccess::computer(embedded, Default::default());
     nodes.set_remote_management(Arc::new(MemoryComputerManagement::default()));
     let state = build_test_state(TestStateConfig {
         nodes: Some(nodes),

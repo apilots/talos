@@ -1,9 +1,8 @@
 //! Worker ingress for in-process local execution.
-#[allow(clippy::module_inception)]
-mod execution;
+mod engine;
 
-pub(crate) use execution::QueueResourceBinder;
-pub use execution::{LocalResourceBinder, WorkerExecution};
+pub(crate) use engine::QueueResourceBinder;
+pub use engine::{ExecutionEngine, LocalResourceBinder};
 
 #[cfg(test)]
 mod acp_tests;

@@ -3,9 +3,9 @@ use crate::execution::test_fixtures::{checkpoint, command, event, session};
 use agent_protocol::{AgentExecutionSettlement, SessionTimelineRequest};
 use talos_agent_api::{AgentEventPayload, AgentTurnStarted, TimelineSystemNotice};
 
-async fn fixture() -> (tempfile::TempDir, WorkerExecutionStore) {
+async fn fixture() -> (tempfile::TempDir, SqliteExecutionStore) {
     let directory = tempfile::tempdir().unwrap();
-    let store = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+    let store = SqliteExecutionStore::open(&directory.path().join("worker.sqlite"))
         .await
         .unwrap();
     store
@@ -96,7 +96,7 @@ async fn timeline_public_positions_survive_reopening_the_worker_journal() {
     let original = store.session_timeline("alice", request()).await.unwrap();
     assert_eq!(original.positions.len(), 1);
     drop(store);
-    let reopened = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+    let reopened = SqliteExecutionStore::open(&directory.path().join("worker.sqlite"))
         .await
         .unwrap();
     let page = reopened.session_timeline("alice", request()).await.unwrap();

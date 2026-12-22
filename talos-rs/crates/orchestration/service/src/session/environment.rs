@@ -1,13 +1,13 @@
 //! Resolve execution inputs from the pinned Worker, including embedded execution.
 use super::*;
-use agent_protocol::{AgentSessionContext, WorkerEnvironment, WorkerEnvironmentContext};
+use agent_protocol::{AgentSessionContext, EnvironmentContext, NodeEnvironment};
 
 impl SessionService {
     pub(crate) fn environment_context(
         user_id: &str,
         workspace_id: Option<String>,
-    ) -> WorkerEnvironmentContext {
-        WorkerEnvironmentContext {
+    ) -> EnvironmentContext {
+        EnvironmentContext {
             user_id: user_id.to_owned(),
             username: None,
             workspace_id,
@@ -17,7 +17,7 @@ impl SessionService {
         &self,
         node_id: &str,
         user_id: &str,
-    ) -> TalosResult<Arc<dyn WorkerEnvironment>> {
+    ) -> TalosResult<Arc<dyn NodeEnvironment>> {
         self.coordinator.worker_environment(node_id, user_id).await
     }
     /// A claimed Session keeps its original filesystem namespace independently of its owner.

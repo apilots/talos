@@ -1,4 +1,4 @@
-use crate::test_support::{last_projected_event, ProjectTestWorkerEvents, TestWorkerEvents};
+use crate::test_support::{last_projected_event, ProjectTestEvents, TestExecutionEvents};
 use std::sync::Arc;
 
 use talos_agent_api::{
@@ -7,7 +7,7 @@ use talos_agent_api::{
     AgentMessageBlockDeltaContent, AgentMessageBlockStarted, AgentMessageBlockStatus,
     AgentMessageRole, AgentMessageStarted, AgentMessageStatus, AgentTurnRef, TimelineEventPayload,
 };
-use talos_store::session::DatabaseSessionStore;
+use talos_store::session::SqliteSessionStore;
 
 use super::*;
 use crate::test_support::{
@@ -16,7 +16,7 @@ use crate::test_support::{
 use crate::{TimelineSubscribeCommand, TimelineSubscriptionMessage, TimelineSubscriptionService};
 
 struct Fixture {
-    store: Arc<DatabaseSessionStore>,
+    store: Arc<SqliteSessionStore>,
     service: TimelineEventService,
     active: talos_agent_api::TimelineActiveTurn,
     sequence: u64,
@@ -45,7 +45,7 @@ impl Fixture {
         self.sequence += 1;
         let committed = self
             .store
-            .project_test_events(TestWorkerEvents::new(vec![AgentEvent {
+            .project_test_events(TestExecutionEvents::new(vec![AgentEvent {
                 identity: self.active.identity.clone(),
                 sequence: self.sequence,
                 occurred_at: 11,

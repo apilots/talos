@@ -1,5 +1,5 @@
 //! Resolve product commands against original Worker admissions.
-use super::{database_error, decode, encode, WorkerExecutionStore};
+use super::{database_error, decode, encode, SqliteExecutionStore};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
 pub(super) async fn ensure_current(
@@ -35,7 +35,7 @@ impl std::fmt::Display for DuplicateAdmission {
 
 impl std::error::Error for DuplicateAdmission {}
 
-impl WorkerExecutionStore {
+impl SqliteExecutionStore {
     pub fn is_duplicate_admission(error: &TalosError) -> bool {
         std::error::Error::source(error).is_some_and(|cause| cause.is::<DuplicateAdmission>())
     }
@@ -133,7 +133,7 @@ mod tests {
         use talos_types::IdempotentCommand;
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("execution.sqlite");
-        let store = WorkerExecutionStore::open(&path).await.unwrap();
+        let store = SqliteExecutionStore::open(&path).await.unwrap();
         let mut original = command();
         let AgentExecutionCommand::Input { params } = &mut original else {
             unreachable!();
@@ -171,7 +171,7 @@ mod tests {
             .await
             .unwrap();
         store.pool.close().await;
-        let store = WorkerExecutionStore::open(&path).await.unwrap();
+        let store = SqliteExecutionStore::open(&path).await.unwrap();
         assert_eq!(
             store
                 .command_replay("alice", request.clone())

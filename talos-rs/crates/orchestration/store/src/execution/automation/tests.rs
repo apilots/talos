@@ -8,7 +8,7 @@ const PEER: &str = "00000000-0000-0000-0000-000000000001";
 
 struct Fixture {
     dir: tempfile::TempDir,
-    automation: WorkerAutomationStore,
+    automation: SqliteExecutionAutomationStore,
 }
 fn context() -> AgentContext {
     AgentContext {
@@ -29,10 +29,10 @@ fn context() -> AgentContext {
 }
 async fn fixture() -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let history = WorkerExecutionStore::open(&dir.path().join("journal.sqlite"))
+    let history = SqliteExecutionStore::open(&dir.path().join("journal.sqlite"))
         .await
         .unwrap();
-    let automation = WorkerAutomationStore::new(Arc::new(history));
+    let automation = SqliteExecutionAutomationStore::new(Arc::new(history));
     automation
         .register_session("owner", &context(), false, PEER)
         .await
@@ -162,11 +162,11 @@ async fn origin_and_cumulative_usage_are_bound_to_the_original_goal() {
         .record_goal_evidence(&identity, "replaced")
         .await
         .is_err());
-    let reopened = WorkerExecutionStore::open(&f.dir.path().join("journal.sqlite"))
+    let reopened = SqliteExecutionStore::open(&f.dir.path().join("journal.sqlite"))
         .await
         .unwrap();
     assert_eq!(
-        WorkerAutomationStore::new(Arc::new(reopened))
+        SqliteExecutionAutomationStore::new(Arc::new(reopened))
             .goal_evidence(&identity)
             .await
             .unwrap()
@@ -303,8 +303,9 @@ async fn automation_reopens_before_first_turn_and_fences_stale_revisions() {
         .is_err());
     let path = f.dir.path().join("journal.sqlite");
     drop(f.automation);
-    let automation =
-        WorkerAutomationStore::new(Arc::new(WorkerExecutionStore::open(&path).await.unwrap()));
+    let automation = SqliteExecutionAutomationStore::new(Arc::new(
+        SqliteExecutionStore::open(&path).await.unwrap(),
+    ));
     assert_eq!(automation.active_sessions().await.unwrap(), vec!["session"]);
     assert_eq!(
         automation.snapshot("session").await.unwrap().goal,
@@ -393,8 +394,9 @@ async fn pending_settlement_and_receipt_survive_restart_without_replaying_ordina
         .unwrap();
     let path = f.dir.path().join("journal.sqlite");
     drop(f.automation);
-    let automation =
-        WorkerAutomationStore::new(Arc::new(WorkerExecutionStore::open(&path).await.unwrap()));
+    let automation = SqliteExecutionAutomationStore::new(Arc::new(
+        SqliteExecutionStore::open(&path).await.unwrap(),
+    ));
     assert_eq!(
         automation.pending_settlements(None).await.unwrap(),
         vec![terminal.clone()]
@@ -407,8 +409,9 @@ async fn pending_settlement_and_receipt_survive_restart_without_replaying_ordina
     automation.mark_settled(&terminal).await.unwrap();
     automation.mark_settled(&terminal).await.unwrap();
     drop(automation);
-    let automation =
-        WorkerAutomationStore::new(Arc::new(WorkerExecutionStore::open(&path).await.unwrap()));
+    let automation = SqliteExecutionAutomationStore::new(Arc::new(
+        SqliteExecutionStore::open(&path).await.unwrap(),
+    ));
     assert!(automation
         .pending_settlements(None)
         .await

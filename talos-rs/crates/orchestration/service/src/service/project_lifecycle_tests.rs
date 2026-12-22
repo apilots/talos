@@ -90,7 +90,7 @@ async fn offline_remote_project_keeps_binding() {
         storage.clone(),
     )
     .await;
-    let projects = StorageProjectStore::new(storage).await.unwrap();
+    let projects = SqliteProjectStore::new(storage).await.unwrap();
     let actor = Actor::regular("member-user");
     let directory = tempfile::tempdir().unwrap();
     let remote = registered_node(&service, &actor, talos_types::NodeType::Managed).await;
@@ -146,7 +146,7 @@ async fn embedded_project_details_are_persisted_in_project_store() {
         storage.clone(),
     )
     .await;
-    let projects = StorageProjectStore::new(storage).await.unwrap();
+    let projects = SqliteProjectStore::new(storage).await.unwrap();
     let actor = Actor::regular("member-user");
     let directory = tempfile::tempdir().unwrap();
     let project = service
@@ -239,7 +239,7 @@ async fn project_stores_full_details_and_directory_can_be_reused_after_deletion(
         storage.clone(),
     )
     .await;
-    let projects = StorageProjectStore::new(storage).await.unwrap();
+    let projects = SqliteProjectStore::new(storage).await.unwrap();
     let actor = Actor::regular("member-user");
     let directory = tempfile::tempdir().unwrap();
     let request = talos_types::ProjectCreateRequest {
@@ -307,7 +307,7 @@ async fn remote_files() -> (
     Arc<SqliteStorage>,
     Actor,
     String,
-    Arc<talos_store::WorkerExecutionStore>,
+    Arc<talos_store::SqliteExecutionStore>,
 ) {
     let home = tempfile::tempdir().unwrap();
     let mut config = configured_test_config()
@@ -317,7 +317,7 @@ async fn remote_files() -> (
         .await
         .unwrap();
     let worker_store = Arc::new(
-        talos_store::WorkerExecutionStore::open(&config.talos_paths().sqlite_db)
+        talos_store::SqliteExecutionStore::open(&config.talos_paths().sqlite_db)
             .await
             .unwrap(),
     );
@@ -360,7 +360,7 @@ async fn remote_project_files_and_local_files_enforce_project_isolation() {
         )
         .await
         .unwrap();
-    let worker_projects = talos_store::project::StorageProjectStore::new(Arc::new(
+    let worker_projects = talos_store::project::SqliteProjectStore::new(Arc::new(
         SqliteStorage::from_pool(talos_store::test_fixtures::pool(&worker_store).clone()),
     ))
     .await
@@ -449,7 +449,7 @@ async fn remote_project_files_and_local_files_enforce_project_isolation() {
 async fn session_library_and_file_operations_ignore_foreign_routes() {
     use talos_types::*;
     let (_home, service, storage, actor, remote, _) = remote_files().await;
-    let sessions = DatabaseSessionStore::new(storage.clone()).await.unwrap();
+    let sessions = SqliteSessionStore::new(storage.clone()).await.unwrap();
     let mut row = crate::test_support::test_session_record("library");
     row.user_id = actor.user_id.clone();
     row.execution_node_id = "embedded".into();
@@ -599,7 +599,7 @@ async fn project_delete_is_blocked_by_registered_session_until_removed() {
         storage.clone(),
     )
     .await;
-    let projects = StorageProjectStore::new(storage).await.unwrap();
+    let projects = SqliteProjectStore::new(storage).await.unwrap();
     let actor = Actor::regular("member-user");
     let directory = tempfile::tempdir().unwrap();
     let project = service

@@ -228,7 +228,7 @@ async fn desktop_worker_identity_returns_local_system_info_without_server_or_enr
             .clone(),
         node_id: Some("embedded".into()),
         control_plane_endpoint: Some(fixture.config.cloud.agent_base_url.clone()),
-        control_plane_trusted_ca_pem: crate::desktop_worker::control_plane_trusted_ca_pem(
+        control_plane_trusted_ca_pem: crate::desktop_enrollment::control_plane_trusted_ca_pem(
             &fixture.config.cloud,
         )
         .unwrap(),
@@ -291,7 +291,7 @@ async fn desktop_enrollment_registers_reuses_renamed_uuid_and_recovers_credentia
         .agent_trusted_ca_file
         .as_deref()
         .unwrap();
-    let pem = talos_service::read_worker_trusted_ca(Some(trust))
+    let pem = talos_service::read_trusted_ca(Some(trust))
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -329,7 +329,7 @@ async fn desktop_enrollment_registers_reuses_renamed_uuid_and_recovers_credentia
     assert_eq!(info.endpoint, None);
     assert!(info.available);
     assert!(fixture.config.talos_paths().sqlite_db.exists());
-    let context = agent_protocol::WorkerEnvironmentContext {
+    let context = agent_protocol::EnvironmentContext {
         user_id: "user-1".into(),
         username: None,
         workspace_id: None,

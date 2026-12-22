@@ -2,7 +2,7 @@ use super::*;
 use crate::workspace::fs::worktree::placement::tests::repository;
 use futures_util::StreamExt;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use talos_store::WorkerExecutionStore;
+use talos_store::SqliteExecutionStore;
 use talos_types::WorktreeUpdate;
 
 #[tokio::test]
@@ -40,11 +40,11 @@ async fn naming_runs_outside_lock_and_replay_uses_receipt_not_model_input() {
     let root = temp.path().canonicalize().unwrap();
     let repo = root.join("repo");
     repository(&repo).await;
-    let store = WorkerExecutionStore::open(&root.join("worker.sqlite"))
+    let store = SqliteExecutionStore::open(&root.join("worker.sqlite"))
         .await
         .unwrap();
     let home = root.join(".talos");
-    let mut service = WorkerWorktreeService::new(Arc::new(store), home.clone());
+    let mut service = WorktreeService::new(Arc::new(store), home.clone());
     let lock_probe = service.clone();
     let calls = Arc::new(AtomicUsize::new(0));
     let counter = calls.clone();

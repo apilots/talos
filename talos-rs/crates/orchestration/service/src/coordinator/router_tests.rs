@@ -42,8 +42,8 @@ fn test_source() -> SessionSource {
     }
 }
 
-fn test_router(policy_target: Option<&str>) -> (AgentRouter, WorkerRegistry) {
-    let registry = WorkerRegistry::new();
+fn test_router(policy_target: Option<&str>) -> (AgentRouter, HarnessRegistry) {
+    let registry = HarnessRegistry::new();
     let router = AgentRouter::new(
         Arc::new(StaticPolicyRouter {
             target_agent_id: policy_target.map(str::to_string),
@@ -53,7 +53,7 @@ fn test_router(policy_target: Option<&str>) -> (AgentRouter, WorkerRegistry) {
     (router, registry)
 }
 
-async fn register_agent(registry: &WorkerRegistry, id: &str) {
+async fn register_agent(registry: &HarnessRegistry, id: &str) {
     registry
         .register_worker(
             "embedded".into(),

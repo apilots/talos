@@ -6,4 +6,4 @@ pub(crate) mod worktree;
 pub(crate) use service::FsService;
 
 mod worktree_service;
-pub use worktree_service::WorkerWorktreeService;
+pub use worktree_service::WorktreeService;

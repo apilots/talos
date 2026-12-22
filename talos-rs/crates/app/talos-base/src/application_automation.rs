@@ -7,7 +7,7 @@ use talos_error::TalosResult;
 #[cfg(feature = "server")]
 use talos_gateway_http::{ServerLifecycle, ServerLifecycleState};
 use talos_service::ProfileUsageRetention;
-use talos_store::node::AgentNodeStore;
+use talos_store::node::NodeStore;
 #[cfg(feature = "server")]
 use tokio::signal;
 use tracing::error;
@@ -102,7 +102,7 @@ impl TalosApplicationRuntime {
 
 /// Starts application-owned maintenance jobs from validated configuration.
 pub(super) async fn start_maintenance(
-    nodes: Arc<dyn AgentNodeStore>,
+    nodes: Arc<dyn NodeStore>,
     service: Arc<talos_service::TalosService>,
     config: &Config,
     memory: DreamMemoryMaintenance,
@@ -174,7 +174,7 @@ pub(super) fn combine(
 
 #[cfg(feature = "server")]
 pub(super) async fn shutdown_server(
-    worker: Option<&talos_service::runtime::TalosWorker>,
+    worker: Option<&talos_service::runtime::ExecutionRuntime>,
     automation: &Automation,
     service: &talos_service::TalosService,
     lifecycle: &Arc<ServerLifecycle>,
@@ -221,5 +221,5 @@ pub(super) async fn shutdown_server(
 }
 
 #[cfg(all(test, feature = "relay-client"))]
-#[path = "application_automation_worker_tests.rs"]
+#[path = "automation_e2e_tests.rs"]
 mod worker_tests;

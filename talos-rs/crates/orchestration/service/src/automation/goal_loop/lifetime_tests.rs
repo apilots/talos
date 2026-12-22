@@ -1,7 +1,7 @@
 //! Goal natural duration and indefinite Loop lifecycle use the original state owner.
 use super::*;
 
-use crate::test_support::{last_projected_event, TestWorkerEvents};
+use crate::test_support::{last_projected_event, TestExecutionEvents};
 
 async fn model_request(
     service: &TalosService,
@@ -331,7 +331,7 @@ async fn unrelated_user_failure_preserves_the_active_goal() {
         }),
     );
     store
-        .project_test_events(TestWorkerEvents::new(vec![event.clone()]))
+        .project_test_events(TestExecutionEvents::new(vec![event.clone()]))
         .await
         .map(last_projected_event)
         .unwrap();

@@ -8,13 +8,13 @@ use talos_agent::{
 };
 use talos_agent_api::{AgentEventPayload, AgentTurnRef};
 use talos_error::ErrorCode;
-use talos_store::WorkerExecutionStore;
+use talos_store::SqliteExecutionStore;
 
 async fn fixture(
     mode: FakeMode,
 ) -> (
     tempfile::TempDir,
-    Arc<WorkerExecutionStore>,
+    Arc<SqliteExecutionStore>,
     Arc<dyn AgentHarness>,
     FakeProvider,
 ) {
@@ -27,7 +27,7 @@ async fn open_worker(
     directory: &tempfile::TempDir,
     mode: FakeMode,
 ) -> (
-    Arc<WorkerExecutionStore>,
+    Arc<SqliteExecutionStore>,
     Arc<dyn AgentHarness>,
     FakeProvider,
 ) {

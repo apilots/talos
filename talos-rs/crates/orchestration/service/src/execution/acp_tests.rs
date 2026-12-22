@@ -1,5 +1,5 @@
 //! Production Worker Harness and journal exercised with a real SDK process.
-use super::WorkerExecution;
+use super::ExecutionEngine;
 use crate::turn_test_support::{input_params, run_params, session_params, TEST_AGENT_ID};
 use agent_protocol::{
     AgentHarness, AgentInterruptParams, AgentProgressEventReceiver, AgentRunParams,
@@ -42,7 +42,7 @@ mod replay;
 
 struct Fixture {
     _home: tempfile::TempDir,
-    journal: Arc<talos_store::WorkerExecutionStore>,
+    journal: Arc<talos_store::SqliteExecutionStore>,
     harness: Arc<dyn AgentHarness>,
     session: AgentSessionContext,
     workspace_base: std::path::PathBuf,
@@ -78,7 +78,7 @@ impl Fixture {
         let log = home.path().join("native.jsonl");
         let provider = setup(home.path(), &log);
         let journal = Arc::new(
-            talos_store::WorkerExecutionStore::open(&home.path().join("worker.sqlite"))
+            talos_store::SqliteExecutionStore::open(&home.path().join("worker.sqlite"))
                 .await
                 .unwrap(),
         );
@@ -369,7 +369,7 @@ async fn acp_snapshot_is_canonical_through_worker_replay_and_history() {
                 &fixture.workspace_base,
             )),
     ));
-    let execution = WorkerExecution::new(
+    let execution = ExecutionEngine::new(
         "node-1".into(),
         config,
         vec![(TEST_AGENT_ID.into(), fixture.harness.clone())],

@@ -8,30 +8,28 @@ use async_trait::async_trait;
 use talos_agent_api::AgentInterruptOutcome;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_router::Router;
-use talos_store::node::AgentNodeStore;
+use talos_store::node::NodeStore;
 use talos_store::session::SessionStore;
 
 use super::registry::EMBEDDED_NODE_ID;
-use super::{
-    AgentCoordinator, AgentRouter, AgentSelectionParams, WorkerHarnessFactory, WorkerRegistry,
-};
+use super::{AgentCoordinator, AgentRouter, AgentSelectionParams, HarnessFactory, HarnessRegistry};
 
 /// Default Coordinator that routes stable Agent bindings to the embedded Harness.
-pub struct CoordinatorImpl {
-    registry: WorkerRegistry,
+pub struct Coordinator {
+    registry: HarnessRegistry,
     agent_router: AgentRouter,
     session_store: Arc<dyn SessionStore>,
-    node_store: Arc<dyn AgentNodeStore>,
+    node_store: Arc<dyn NodeStore>,
 }
 
-impl CoordinatorImpl {
+impl Coordinator {
     /// Create an empty Coordinator using the configured new-Session router.
     pub fn new(
         router: Arc<dyn Router>,
         session_store: Arc<dyn SessionStore>,
-        node_store: Arc<dyn AgentNodeStore>,
+        node_store: Arc<dyn NodeStore>,
     ) -> Self {
-        let registry = WorkerRegistry::new();
+        let registry = HarnessRegistry::new();
         let agent_router = AgentRouter::new(router, registry.clone());
         Self {
             registry,
@@ -45,8 +43,8 @@ impl CoordinatorImpl {
     pub async fn register_worker(
         &self,
         node_id: String,
-        harness_factory: WorkerHarnessFactory,
-        environment: Arc<dyn agent_protocol::WorkerEnvironment>,
+        harness_factory: HarnessFactory,
+        environment: Arc<dyn agent_protocol::NodeEnvironment>,
         deployments: Vec<agent_protocol::Deployment>,
     ) -> TalosResult<()> {
         if node_id != EMBEDDED_NODE_ID {
@@ -106,7 +104,7 @@ impl CoordinatorImpl {
     async fn session_environment(
         &self,
         context: &AgentSessionContext,
-    ) -> TalosResult<Arc<dyn agent_protocol::WorkerEnvironment>> {
+    ) -> TalosResult<Arc<dyn agent_protocol::NodeEnvironment>> {
         let node_id = self
             .session_node(
                 &context.agent_id,
@@ -161,7 +159,7 @@ fn node_unavailable() -> TalosError {
 }
 
 #[async_trait]
-impl AgentCoordinator for CoordinatorImpl {
+impl AgentCoordinator for Coordinator {
     async fn read_execution_payload(
         &self,
         params: agent_protocol::AgentExecutionPayloadParams,
@@ -194,7 +192,7 @@ impl AgentCoordinator for CoordinatorImpl {
         &self,
         node_id: &str,
         _user_id: &str,
-    ) -> TalosResult<Arc<dyn agent_protocol::WorkerEnvironment>> {
+    ) -> TalosResult<Arc<dyn agent_protocol::NodeEnvironment>> {
         self.validate_environment_node(node_id).await?;
         self.registry.environment(node_id).await
     }
@@ -202,7 +200,7 @@ impl AgentCoordinator for CoordinatorImpl {
     async fn refresh_worker_inventory(
         &self,
         node_id: &str,
-        context: agent_protocol::WorkerEnvironmentContext,
+        context: agent_protocol::EnvironmentContext,
     ) -> TalosResult<Vec<agent_protocol::AgentDefinitionObservation>> {
         if node_id != EMBEDDED_NODE_ID {
             return Err(node_unavailable());
@@ -348,8 +346,8 @@ mod affinity_tests {
     use std::path::Path;
 
     use talos_storage::SqliteStorage;
-    use talos_store::node::DatabaseAgentNodeStore;
-    use talos_store::session::DatabaseSessionStore;
+    use talos_store::node::SqliteNodeStore;
+    use talos_store::session::SqliteSessionStore;
 
     use super::super::test_support::{harness_factory, TestHarness};
     use super::*;
@@ -388,13 +386,13 @@ mod affinity_tests {
         )
         .await
         .unwrap();
-        let node_store = Arc::new(DatabaseAgentNodeStore::new(&storage));
+        let node_store = Arc::new(SqliteNodeStore::new(&storage));
         let now = chrono::Utc::now().timestamp();
         node_store
             .upsert_embedded(NodeStatus::Enabled, now)
             .await
             .unwrap();
-        let store = Arc::new(DatabaseSessionStore::new(storage).await.unwrap());
+        let store = Arc::new(SqliteSessionStore::new(storage).await.unwrap());
         store
             .insert_session_record(&session_record("session-embedded", "embedded"))
             .await
@@ -404,7 +402,7 @@ mod affinity_tests {
             .await
             .unwrap();
 
-        let coordinator = CoordinatorImpl::new(
+        let coordinator = Coordinator::new(
             Arc::new(talos_router::RouterImpl::new()),
             store,
             node_store.clone(),

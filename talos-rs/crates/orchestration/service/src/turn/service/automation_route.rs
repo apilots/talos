@@ -2,17 +2,17 @@
 //! contains only managed wake hints and session bindings.
 use super::*;
 use agent_protocol::{
-    AgentContext, AgentHarness, WorkerAutomationAction as Action, WorkerAutomationCommand,
-    WorkerAutomationReply,
+    AgentContext, AgentHarness, AutomationCommand, AutomationCommandAction as Action,
+    AutomationReply,
 };
-use talos_store::automation::goal_loop::DatabaseAutomationStore;
+use talos_store::automation::goal_loop::SqliteAutomationStore;
 use talos_types::AutomationChangedNotification;
 use tokio::sync::broadcast;
 
 #[derive(Clone)]
 pub(crate) struct AutomationRoute {
     execution: AgentExecutionDriver,
-    pub(crate) store: DatabaseAutomationStore,
+    pub(crate) store: SqliteAutomationStore,
 }
 
 struct Target {
@@ -22,12 +22,12 @@ struct Target {
 }
 
 impl Target {
-    async fn send(&self, action: Action) -> TalosResult<WorkerAutomationReply> {
+    async fn send(&self, action: Action) -> TalosResult<AutomationReply> {
         let reply = self
             .harness
             .automation(
                 self.context.clone(),
-                WorkerAutomationCommand {
+                AutomationCommand {
                     owner: self.owner.clone(),
                     action,
                 },
@@ -67,7 +67,7 @@ impl TurnService {
         }
     }
 
-    pub(crate) fn install_automation(&self, store: DatabaseAutomationStore) -> TalosResult<()> {
+    pub(crate) fn install_automation(&self, store: SqliteAutomationStore) -> TalosResult<()> {
         self.automation
             .set(AutomationRoute {
                 execution: self.execution.clone(),
@@ -111,7 +111,7 @@ impl AutomationRoute {
         &self,
         session: &SessionRecord,
         action: Action,
-    ) -> TalosResult<WorkerAutomationReply> {
+    ) -> TalosResult<AutomationReply> {
         let target = self.bind(session).await?;
         target.send(action).await
     }

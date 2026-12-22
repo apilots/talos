@@ -1,4 +1,4 @@
-use crate::runtime::{TalosWorker, TalosWorkerResources};
+use crate::runtime::{ExecutionRuntime, SessionResources};
 use agent_protocol::*;
 use std::sync::Arc;
 use talos_agent_api::{AgentEvent, AgentEventPayload, AgentTurnStarted};
@@ -13,10 +13,10 @@ async fn production_harness_replays_only_committed_commands_without_starting_wor
             home.path(),
         ));
     crate::runtime::test_support::configure_model(&mut config);
-    let resources = Arc::new(crate::runtime::rpc_host::tests::UnusedFiles);
-    let worker = TalosWorker::build(
+    let resources = Arc::new(crate::runtime::host::tests::UnusedFiles);
+    let worker = ExecutionRuntime::build(
         config.clone(),
-        TalosWorkerResources {
+        SessionResources {
             attachment_reader: resources.clone(),
             tool_image_store: resources,
             session_owner: None,

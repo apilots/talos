@@ -11,7 +11,7 @@ struct PreparedRun {
     reservation: super::session_gate::Reservation,
 }
 
-impl WorkerExecution {
+impl ExecutionEngine {
     pub(super) async fn finish_disconnected(
         &self,
         harness: &Arc<dyn AgentHarness>,

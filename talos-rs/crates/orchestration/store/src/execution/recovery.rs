@@ -3,7 +3,7 @@ use agent_protocol::{AgentRunCheckpoint, AgentSessionContext};
 use talos_agent_api::{AgentEventPayload, AgentTurnRef};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
-use super::{conflict, database_error, decode, WorkerExecutionStore};
+use super::{conflict, database_error, decode, SqliteExecutionStore};
 
 const INTERRUPTED: &str = "
     SELECT s.binding_json, s.active_turn_id FROM sessions s
@@ -15,7 +15,7 @@ const INTERRUPTED: &str = "
         ORDER BY e.event_offset DESC LIMIT 1
     ), '') <> 'waitingForInput')";
 
-impl WorkerExecutionStore {
+impl SqliteExecutionStore {
     pub async fn active_session_ids(&self) -> TalosResult<Vec<String>> {
         sqlx::query_scalar(
             "SELECT session_key FROM sessions WHERE binding_json IS NOT NULL AND retired=0 AND active_turn_id IS NOT NULL",

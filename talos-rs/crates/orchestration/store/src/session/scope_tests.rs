@@ -2,7 +2,7 @@ use crate::test_support::test_session_record;
 use std::path::PathBuf;
 
 use super::*;
-use crate::project::{ProjectStore, StorageProjectStore};
+use crate::project::{ProjectStore, SqliteProjectStore};
 use talos_storage::Storage;
 use talos_types::talos::{SessionSourceProvider, SessionSourceType};
 use talos_types::{ModelRef, ModelSelection, SessionConf};
@@ -28,26 +28,26 @@ fn record(
     }
 }
 
-async fn store() -> DatabaseSessionStore {
+async fn store() -> SqliteSessionStore {
     let storage = talos_store::in_memory_storage_with_max_connections(5)
         .await
         .unwrap();
-    DatabaseSessionStore::new(storage).await.unwrap()
+    SqliteSessionStore::new(storage).await.unwrap()
 }
 
 #[test]
 fn test_normalized_optional_string_treats_blank_as_none() {
-    assert_eq!(DatabaseSessionStore::normalized_optional_string(None), None);
+    assert_eq!(SqliteSessionStore::normalized_optional_string(None), None);
     assert_eq!(
-        DatabaseSessionStore::normalized_optional_string(Some(String::new())),
+        SqliteSessionStore::normalized_optional_string(Some(String::new())),
         None
     );
     assert_eq!(
-        DatabaseSessionStore::normalized_optional_string(Some("   ".to_string())),
+        SqliteSessionStore::normalized_optional_string(Some("   ".to_string())),
         None
     );
     assert_eq!(
-        DatabaseSessionStore::normalized_optional_string(Some(" project-1 ".to_string())),
+        SqliteSessionStore::normalized_optional_string(Some(" project-1 ".to_string())),
         Some("project-1".to_string())
     );
 }
@@ -152,7 +152,7 @@ async fn delete_session_tree_removes_root_and_child_bindings() {
     let storage = talos_store::in_memory_storage_with_max_connections(5)
         .await
         .unwrap();
-    let store = DatabaseSessionStore::new(storage.clone()).await.unwrap();
+    let store = SqliteSessionStore::new(storage.clone()).await.unwrap();
     let root = record("root-session", "user-1", None, None);
     let mut child = record("child-session", "user-1", None, None);
     child.tree_root_session_id = Some(root.id.clone());
@@ -245,8 +245,8 @@ async fn test_list_projects_returns_session_count() {
     let storage = talos_store::in_memory_storage_with_max_connections(5)
         .await
         .unwrap();
-    let store = DatabaseSessionStore::new(storage.clone()).await.unwrap();
-    let project_store = StorageProjectStore::new(storage).await.unwrap();
+    let store = SqliteSessionStore::new(storage.clone()).await.unwrap();
+    let project_store = SqliteProjectStore::new(storage).await.unwrap();
     let project = project_store
         .create_project_for_owner("repo", &PathBuf::from("/repo"), "user-1")
         .await
@@ -333,14 +333,14 @@ async fn read_only_history_cannot_execute_or_enter_remote_list() {
     );
 }
 
-async fn with_projects(node: &str) -> DatabaseSessionStore {
+async fn with_projects(node: &str) -> SqliteSessionStore {
     let storage = talos_store::in_memory_storage_with_max_connections(5)
         .await
         .unwrap();
     let mut tx = storage.begin_transaction().await.unwrap();
     tx.execute("INSERT INTO projects(project_id,user_id,execution_node_id) VALUES('project-1','user-1',?),('project-2','user-1',?)",&[node,node]).await.unwrap();
     tx.commit().await.unwrap();
-    DatabaseSessionStore::new(storage).await.unwrap()
+    SqliteSessionStore::new(storage).await.unwrap()
 }
 
 #[tokio::test]

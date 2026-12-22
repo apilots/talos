@@ -1,9 +1,9 @@
-use crate::test_support::{last_projected_event, ProjectTestWorkerEvents, TestWorkerEvents};
+use crate::test_support::{last_projected_event, ProjectTestEvents, TestExecutionEvents};
 use std::sync::Arc;
 use std::time::Duration;
 
 use talos_agent_api::{AgentEvent, AgentEventPayload, AgentTurnRef, TimelineCursorStatus};
-use talos_store::session::DatabaseSessionStore;
+use talos_store::session::SqliteSessionStore;
 
 use super::TimelineSubscriptionService;
 use crate::test_support::{
@@ -16,7 +16,7 @@ use crate::{
 };
 
 async fn finish(
-    store: &DatabaseSessionStore,
+    store: &SqliteSessionStore,
     identity: &AgentTurnRef,
     admission: DeliveryCommit,
     occurred_at: i64,
@@ -26,7 +26,7 @@ async fn finish(
 }
 
 async fn fixture() -> (
-    Arc<DatabaseSessionStore>,
+    Arc<SqliteSessionStore>,
     Arc<TimelineEventService>,
     TimelineSubscriptionService,
 ) {
@@ -71,7 +71,7 @@ async fn live_subscription_recovers_a_notice_published_after_a_newer_agent_fact(
         .await
         .unwrap();
     let progress = store
-        .project_test_events(TestWorkerEvents::new(vec![AgentEvent {
+        .project_test_events(TestExecutionEvents::new(vec![AgentEvent {
             identity,
             sequence: commit.events.last().unwrap().event.sequence + 1,
             occurred_at: 12,

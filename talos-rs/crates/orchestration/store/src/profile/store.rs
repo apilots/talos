@@ -48,11 +48,11 @@ pub trait ProfileStore: Send + Sync {
 }
 
 /// SQLite-backed Profile usage repository.
-pub struct DatabaseProfileStore {
+pub struct SqliteProfileStore {
     pub(super) storage: talos_storage::SqliteStorage,
 }
 
-impl DatabaseProfileStore {
+impl SqliteProfileStore {
     /// Creates a Profile repository sharing the supplied SQLite writer.
     pub fn new(storage: &talos_storage::SqliteStorage) -> Self {
         Self {
@@ -72,7 +72,7 @@ impl DatabaseProfileStore {
 }
 
 #[async_trait]
-impl ProfileStore for DatabaseProfileStore {
+impl ProfileStore for SqliteProfileStore {
     async fn record_usage(&self, update: ProfileUsageUpdate) -> TalosResult<()> {
         super::write::record_usage(&self.storage, update).await
     }

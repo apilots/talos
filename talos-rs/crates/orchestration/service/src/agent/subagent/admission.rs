@@ -79,7 +79,7 @@ impl SubagentService {
     }
 
     async fn child_model(
-        worker: &crate::execution::WorkerExecution,
+        worker: &crate::execution::ExecutionEngine,
         parent: &AgentContext,
         selection: Option<ModelSelection>,
     ) -> TalosResult<ModelSelection> {

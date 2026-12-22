@@ -1,5 +1,5 @@
 //! Private Manager transport for bounded file transfers.
-use crate::{WorkerEnvironment, WorkerEnvironmentContext};
+use crate::{EnvironmentContext, NodeEnvironment};
 use bytes::Bytes;
 use futures_util::StreamExt;
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -61,8 +61,8 @@ fn unavailable() -> TalosError {
 }
 
 pub(crate) async fn upload(
-    worker: &(impl WorkerEnvironment + ?Sized),
-    scope: WorkerEnvironmentContext,
+    worker: &(impl NodeEnvironment + ?Sized),
+    scope: EnvironmentContext,
     request: FileUploadRequest,
     mut body: FileByteStream,
 ) -> TalosResult<FileUploadResponse> {
@@ -107,8 +107,8 @@ pub(crate) async fn upload(
 }
 
 pub async fn read_range(
-    worker: &(impl WorkerEnvironment + ?Sized),
-    scope: WorkerEnvironmentContext,
+    worker: &(impl NodeEnvironment + ?Sized),
+    scope: EnvironmentContext,
     id: &str,
     range: std::ops::Range<u64>,
     attachment: bool,
@@ -137,8 +137,8 @@ pub async fn read_range(
 }
 
 pub(crate) async fn read_content(
-    worker: &(impl WorkerEnvironment + ?Sized),
-    scope: WorkerEnvironmentContext,
+    worker: &(impl NodeEnvironment + ?Sized),
+    scope: EnvironmentContext,
     id: &str,
     max_bytes: u64,
 ) -> TalosResult<FileContent> {

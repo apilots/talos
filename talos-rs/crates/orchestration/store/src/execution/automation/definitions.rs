@@ -1,6 +1,6 @@
 use super::*;
 
-impl WorkerAutomationStore {
+impl SqliteExecutionAutomationStore {
     pub async fn create_goal(
         &self,
         goal: &SessionGoal,
@@ -163,7 +163,7 @@ pub(super) async fn ensure_mode(
     Ok(())
 }
 
-/// Called by WorkerExecutionStore::admit inside the journal transaction.
+/// Called by SqliteExecutionStore::admit inside the journal transaction.
 /// A stale definition cannot acquire a Turn or consume an occurrence.
 pub(in crate::execution) async fn admit(
     tx: &mut Transaction<'_, Sqlite>,

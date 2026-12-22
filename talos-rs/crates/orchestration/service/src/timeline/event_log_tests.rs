@@ -1,4 +1,4 @@
-use crate::test_support::{ProjectTestWorkerEvents, TestWorkerEvents};
+use crate::test_support::{ProjectTestEvents, TestExecutionEvents};
 
 use talos_agent_api::AgentTurnRef;
 
@@ -38,7 +38,7 @@ async fn product_notices_share_replay_without_advancing_agent_state() {
         payload: AgentEventPayload::MetricsUpdated(AgentRunMetrics::default()),
     };
     let committed = store
-        .project_test_events(TestWorkerEvents::new(vec![progress.clone()]))
+        .project_test_events(TestExecutionEvents::new(vec![progress.clone()]))
         .await
         .unwrap();
     let after = service

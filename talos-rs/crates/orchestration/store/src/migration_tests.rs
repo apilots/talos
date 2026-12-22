@@ -196,7 +196,7 @@ async fn legacy_sqlx_migrations_ledger_is_rejected_without_touching_disk_bytes()
 
 #[tokio::test]
 async fn local_file_catalog_tracks_execution_capability_without_losing_records() {
-    use crate::project::{ProjectStore, StorageProjectStore};
+    use crate::project::{ProjectStore, SqliteProjectStore};
 
     let storage = empty_in_memory_sqlite().await.unwrap();
     let pool = storage.pool();
@@ -206,7 +206,7 @@ async fn local_file_catalog_tracks_execution_capability_without_losing_records()
         assert!(table_columns(pool, "files").await.is_empty());
         assert!(table_columns(pool, "file_tags").await.is_empty());
     }
-    let projects = StorageProjectStore::new(Arc::new(storage.clone()))
+    let projects = SqliteProjectStore::new(Arc::new(storage.clone()))
         .await
         .unwrap();
     projects

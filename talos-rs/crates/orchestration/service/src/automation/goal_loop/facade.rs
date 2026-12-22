@@ -1,11 +1,11 @@
 //! Authenticate the product request and route it to the Session's Worker.
 use super::*;
-use agent_protocol::{WorkerAutomationAction as Action, WorkerAutomationReply};
-use talos_store::automation::goal_loop::DatabaseAutomationStore;
+use agent_protocol::{AutomationCommandAction as Action, AutomationReply};
+use talos_store::automation::goal_loop::SqliteAutomationStore;
 use talos_types::*;
 
 impl TalosService {
-    pub fn install_session_automation(&self, store: DatabaseAutomationStore) -> ServiceResult<()> {
+    pub fn install_session_automation(&self, store: SqliteAutomationStore) -> ServiceResult<()> {
         self.turns.install_automation(store)
     }
 
@@ -14,7 +14,7 @@ impl TalosService {
         actor: &Actor,
         id: &str,
         action: Action,
-    ) -> ServiceResult<WorkerAutomationReply> {
+    ) -> ServiceResult<AutomationReply> {
         let session = self.access.load_session(actor, id).await?;
         self.turns
             .automation_route()?

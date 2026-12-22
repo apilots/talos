@@ -110,7 +110,7 @@ impl DesktopCloud {
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(60));
         if let Some(certificate) =
-            talos_service::read_worker_trusted_ca(config.agent_trusted_ca_file.as_deref())?
+            talos_service::read_trusted_ca(config.agent_trusted_ca_file.as_deref())?
         {
             for root in
                 reqwest::Certificate::from_pem_bundle(&certificate).map_err(request_error)?

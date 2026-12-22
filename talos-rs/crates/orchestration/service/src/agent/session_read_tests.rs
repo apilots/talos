@@ -8,7 +8,7 @@ use talos_agent_api::{
 use talos_types::{AgentUserContent, SessionToolReadResult, SessionToolReadRole};
 
 pub(super) async fn finish_turn(
-    store: &WorkerExecutionStore,
+    store: &SqliteExecutionStore,
     target: &AgentSessionContext,
     turn_id: &str,
     count: usize,

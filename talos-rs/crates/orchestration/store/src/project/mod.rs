@@ -1,7 +1,7 @@
 mod store;
 mod types;
 
-pub use store::{ProjectStore, StorageProjectStore};
+pub use store::{ProjectStore, SqliteProjectStore};
 pub use types::ProjectRecord;
 
 #[cfg(test)]

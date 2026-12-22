@@ -104,7 +104,7 @@ impl Reservation {
         Ok(())
     }
 }
-impl super::WorkerExecution {
+impl super::ExecutionEngine {
     pub(crate) fn queue_binding(&self, id: &str) -> Option<Arc<super::BoundSession>> {
         self.session_gate.active_binding(id).ok()
     }

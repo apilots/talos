@@ -10,7 +10,7 @@ fn file_config(home: &std::path::Path) -> talos_config::Config {
 async fn screenshots_use_owned_files_and_preserve_completed_uploads_on_later_failure() {
     let home = tempfile::tempdir().unwrap();
     let config = file_config(home.path());
-    talos_store::WorkerExecutionStore::open(&config.talos_paths().sqlite_db)
+    talos_store::SqliteExecutionStore::open(&config.talos_paths().sqlite_db)
         .await
         .unwrap();
     let service = FileService::connect(&config).await.unwrap();
@@ -68,7 +68,7 @@ async fn screenshots_use_owned_files_and_preserve_completed_uploads_on_later_fai
 async fn registered_worker_keeps_tool_outputs_local_and_rejects_foreign_ids() {
     let home = tempfile::tempdir().unwrap();
     let config = file_config(home.path());
-    talos_store::WorkerExecutionStore::open(&config.talos_paths().sqlite_db)
+    talos_store::SqliteExecutionStore::open(&config.talos_paths().sqlite_db)
         .await
         .unwrap();
     let service = FileService::connect(&config).await.unwrap();
@@ -122,7 +122,7 @@ async fn library_filters_by_worker_session_before_pagination() {
     use talos_types::FileListRequest;
     let home = tempfile::tempdir().unwrap();
     let config = file_config(home.path());
-    talos_store::WorkerExecutionStore::open(&config.talos_paths().sqlite_db)
+    talos_store::SqliteExecutionStore::open(&config.talos_paths().sqlite_db)
         .await
         .unwrap();
     let files = FileService::connect(&config).await.unwrap();
@@ -140,7 +140,7 @@ async fn library_filters_by_worker_session_before_pagination() {
         .unwrap()
         .remove(0);
     let history = Arc::new(
-        talos_store::WorkerExecutionStore::open(&home.path().join("journal.sqlite"))
+        talos_store::SqliteExecutionStore::open(&home.path().join("journal.sqlite"))
             .await
             .unwrap(),
     );

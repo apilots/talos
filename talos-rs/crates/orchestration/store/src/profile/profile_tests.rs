@@ -1,12 +1,12 @@
 use talos_types::{ModelRef, ModelUsageKind, StopReason, TokenUsage};
 
 use super::{
-    DatabaseProfileStore, ModelCallUsageUpdate, ProfileModelUsageSummary, ProfileStore,
-    ProfileUsageUpdate, TurnUsageUpdate,
+    ModelCallUsageUpdate, ProfileModelUsageSummary, ProfileStore, ProfileUsageUpdate,
+    SqliteProfileStore, TurnUsageUpdate,
 };
 
-async fn store() -> DatabaseProfileStore {
-    DatabaseProfileStore::in_memory().await.unwrap()
+async fn store() -> SqliteProfileStore {
+    SqliteProfileStore::in_memory().await.unwrap()
 }
 
 fn usage(input_tokens: u32, output_tokens: u32) -> TokenUsage {

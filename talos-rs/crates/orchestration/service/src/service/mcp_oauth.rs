@@ -3,7 +3,7 @@ use super::TalosService;
 use crate::Actor;
 use agent_protocol::{
     McpAuthenticationCallbackParams, McpAuthenticationStartParams, McpOAuthCallbackOutcome,
-    McpOAuthCallbackTarget, WorkerEnvironment,
+    McpOAuthCallbackTarget, NodeEnvironment,
 };
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, Weak};
@@ -25,7 +25,7 @@ pub trait McpPersonalCallback: Send + Sync {
     ) -> TalosResult<()>;
 }
 enum McpRelayTarget {
-    Worker(Weak<dyn WorkerEnvironment>),
+    Worker(Weak<dyn NodeEnvironment>),
     Personal(Weak<dyn McpPersonalCallback>),
 }
 impl McpRelayTarget {

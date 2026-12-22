@@ -35,7 +35,7 @@ impl TalosService {
             }
         }
         let _ownership = self.turns.pin_session(&target.id)?;
-        let _guard = self.execution_gate.for_node(node).read_owned().await;
+        let _guard = self.execution_gate.for_key(node).read_owned().await;
         let current = self
             .access
             .load_session_binding(actor, &request.session_id)

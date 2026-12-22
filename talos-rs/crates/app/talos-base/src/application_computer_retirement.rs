@@ -3,7 +3,7 @@ use super::application_host::ApplicationHost;
 use talos_auth::RequestIdentity;
 use talos_config::YamlConfigStore;
 use talos_error::TalosResult;
-use talos_store::node::AgentNodeStore;
+use talos_store::node::NodeStore;
 
 impl ApplicationHost {
     pub(crate) async fn refresh_removed_registration(

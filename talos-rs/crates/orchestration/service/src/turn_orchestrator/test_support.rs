@@ -490,16 +490,16 @@ fn interrupted() -> AgentResult<SessionTurnResult> {
     ))
 }
 
-pub async fn open_journal(home: &std::path::Path) -> Arc<talos_store::WorkerExecutionStore> {
+pub async fn open_journal(home: &std::path::Path) -> Arc<talos_store::SqliteExecutionStore> {
     Arc::new(
-        talos_store::WorkerExecutionStore::open(&home.join("worker.sqlite"))
+        talos_store::SqliteExecutionStore::open(&home.join("worker.sqlite"))
             .await
             .unwrap(),
     )
 }
 
 #[cfg(test)]
-pub(super) async fn execution_store() -> (tempfile::TempDir, Arc<talos_store::WorkerExecutionStore>)
+pub(super) async fn execution_store() -> (tempfile::TempDir, Arc<talos_store::SqliteExecutionStore>)
 {
     let directory = tempfile::tempdir().unwrap();
     let store = open_journal(directory.path()).await;

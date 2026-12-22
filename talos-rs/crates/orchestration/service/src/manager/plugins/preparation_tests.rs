@@ -1,4 +1,5 @@
 use super::*;
+use agent_protocol::PluginInstall;
 use talos_types::*;
 
 fn fixture() -> (
@@ -46,8 +47,8 @@ fn fixture() -> (
         request,
     )
 }
-fn actor(id: &str) -> WorkerEnvironmentContext {
-    WorkerEnvironmentContext {
+fn actor(id: &str) -> EnvironmentContext {
+    EnvironmentContext {
         user_id: id.into(),
         username: None,
         workspace_id: None,
@@ -78,7 +79,7 @@ async fn stopped_browser_bootstrap_does_not_discover_or_install_a_source() {
 async fn cancellation_is_actor_bound_and_releases_the_candidate_without_commit() {
     let (_directory, service, request) = fixture();
     let prepared = service
-        .prepare_plugin_change(actor("alice"), WorkerPluginChange::Install(request.clone()))
+        .prepare_plugin_change(actor("alice"), PluginChange::Install(request.clone()))
         .await
         .unwrap();
     assert_eq!(
@@ -98,7 +99,7 @@ async fn cancellation_is_actor_bound_and_releases_the_candidate_without_commit()
         service
             .commit_plugin_install(
                 actor("alice"),
-                WorkerPluginInstall {
+                PluginInstall {
                     request,
                     preparation_id: prepared.preparation_id,
                 }
@@ -118,13 +119,13 @@ async fn prepared_plugin_can_be_published_during_execution() {
     let gate = service.execution_gate();
     let _executing = gate.read().await;
     let prepared = service
-        .prepare_plugin_change(actor("alice"), WorkerPluginChange::Install(request.clone()))
+        .prepare_plugin_change(actor("alice"), PluginChange::Install(request.clone()))
         .await
         .unwrap();
     let installed = service
         .commit_plugin_install(
             actor("alice"),
-            WorkerPluginInstall {
+            PluginInstall {
                 request,
                 preparation_id: prepared.preparation_id,
             },
@@ -138,10 +139,10 @@ async fn prepared_plugin_can_be_published_during_execution() {
 async fn preparation_is_bound_to_actor_and_request_and_can_only_commit_once() {
     let (_directory, service, request) = fixture();
     let prepared = service
-        .prepare_plugin_change(actor("alice"), WorkerPluginChange::Install(request.clone()))
+        .prepare_plugin_change(actor("alice"), PluginChange::Install(request.clone()))
         .await
         .unwrap();
-    let params = WorkerPluginInstall {
+    let params = PluginInstall {
         request,
         preparation_id: prepared.preparation_id,
     };
@@ -192,24 +193,21 @@ async fn preparation_admission_precedes_materialization_and_releases_after_drop(
         expected_source_commit: None,
     };
     let error = service
-        .prepare_plugin_change(
-            actor("alice"),
-            WorkerPluginChange::Install(exhausted_request),
-        )
+        .prepare_plugin_change(actor("alice"), PluginChange::Install(exhausted_request))
         .await
         .unwrap_err();
     assert_eq!(error.error_code(), ErrorCode::Conflict);
     assert!(service.preparations.lock().unwrap().is_empty());
     drop(held);
     let prepared = service
-        .prepare_plugin_change(actor("alice"), WorkerPluginChange::Install(request.clone()))
+        .prepare_plugin_change(actor("alice"), PluginChange::Install(request.clone()))
         .await
         .unwrap();
     assert_eq!(service.preparation_slots.available_permits(), 3);
     service
         .commit_plugin_install(
             actor("alice"),
-            WorkerPluginInstall {
+            PluginInstall {
                 request,
                 preparation_id: prepared.preparation_id,
             },

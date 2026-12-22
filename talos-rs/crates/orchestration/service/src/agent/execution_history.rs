@@ -7,7 +7,7 @@ use talos_agent::{
 use talos_agent_api::SessionHistoryTurn;
 use talos_agent_provider_kernel::KernelMemoryProgressStore;
 use talos_error::TalosError;
-use talos_store::WorkerExecutionStore;
+use talos_store::SqliteExecutionStore;
 
 // Local context loading is independent of the RPC page budget. The Kernel
 // applies its configured per-message/tool prompt limits after this bounded read.
@@ -15,9 +15,9 @@ pub(crate) const MAX_LOCAL_HISTORY_BYTES: usize = 16 * 1024 * 1024;
 
 /// The same local reader is injected into every Provider on this Worker.
 #[derive(Clone)]
-pub(crate) struct WorkerExecutionHistory(pub Arc<WorkerExecutionStore>);
+pub(crate) struct ExecutionHistory(pub Arc<SqliteExecutionStore>);
 
-impl SessionHistoryReader for WorkerExecutionHistory {
+impl SessionHistoryReader for ExecutionHistory {
     fn append_supplement(
         &self,
         supplement: talos_agent_api::trajectory::SessionHistorySupplement,
@@ -106,7 +106,7 @@ impl SessionHistoryReader for WorkerExecutionHistory {
 }
 
 #[async_trait::async_trait]
-impl KernelMemoryProgressStore for WorkerExecutionHistory {
+impl KernelMemoryProgressStore for ExecutionHistory {
     async fn processed_until_event_seq(&self, session_id: &str) -> AgentResult<u64> {
         self.0.memory_progress(session_id).await
     }

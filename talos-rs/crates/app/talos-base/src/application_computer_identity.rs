@@ -1,6 +1,6 @@
 //! Current-host aliases and live Gateway reachability, using original Computer DTOs.
 use super::application_host::ApplicationHost;
-use super::desktop_worker::validate_saved_node;
+use super::desktop_enrollment::validate_saved_node;
 use crate::connections_client::ConnectionsClient;
 use crate::connections_session::ConnectionsSession;
 use talos_auth::RequestIdentity;
@@ -63,7 +63,7 @@ impl ApplicationHost {
         if lease_matches {
             return Ok(true);
         }
-        use talos_store::node::AgentNodeStore;
+        use talos_store::node::NodeStore;
         Ok(self
             .stores
             .nodes

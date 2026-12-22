@@ -1,10 +1,10 @@
 use agent_protocol::{AgentEventReducer, AgentRunCheckpoint, MAX_EXECUTION_PAGE_BYTES};
 use talos_agent_api::AgentTurnRef;
 
-use super::super::{database_error, decode, WorkerExecutionStore};
+use super::super::{database_error, decode, SqliteExecutionStore};
 use super::{RecordRange, TalosError, TalosResult};
 
-impl WorkerExecutionStore {
+impl SqliteExecutionStore {
     /// Recover a checkpoint from committed Turn records. Import can supply an
     /// initial snapshot for data whose original event log starts after it.
     pub async fn checkpoint(

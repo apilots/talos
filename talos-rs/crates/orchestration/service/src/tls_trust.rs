@@ -7,7 +7,7 @@ use rustls::{
 use std::path::Path;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 /// Read only validated certificates, so an editable path cannot copy other file contents into Worker Home.
-pub fn read_worker_trusted_ca(path: Option<&Path>) -> TalosResult<Option<Vec<u8>>> {
+pub fn read_trusted_ca(path: Option<&Path>) -> TalosResult<Option<Vec<u8>>> {
     let Some(path) = path else { return Ok(None) };
     let invalid = || {
         TalosError::new(

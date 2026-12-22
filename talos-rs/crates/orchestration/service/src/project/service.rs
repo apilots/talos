@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use agent_protocol::{WorkerEnvironment, WorkerEnvironmentContext};
+use agent_protocol::{EnvironmentContext, NodeEnvironment};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::project::{ProjectRecord, ProjectStore};
 
@@ -30,8 +30,8 @@ impl ProjectService {
 
     pub(crate) async fn resolve(
         store: &dyn ProjectStore,
-        _worker: &dyn WorkerEnvironment,
-        context: WorkerEnvironmentContext,
+        _worker: &dyn NodeEnvironment,
+        context: EnvironmentContext,
         p: ProjectRecord,
         rename: Option<String>,
     ) -> TalosResult<ProjectRecord> {
@@ -52,8 +52,8 @@ impl ProjectService {
 
     pub(crate) async fn list_details(
         &self,
-        _worker: &dyn WorkerEnvironment,
-        _context: WorkerEnvironmentContext,
+        _worker: &dyn NodeEnvironment,
+        _context: EnvironmentContext,
         bindings: Vec<ProjectRecord>,
     ) -> TalosResult<Vec<ProjectRecord>> {
         Ok(bindings
@@ -64,8 +64,8 @@ impl ProjectService {
 
     pub(crate) async fn create_project(
         &self,
-        _worker: &dyn WorkerEnvironment,
-        context: WorkerEnvironmentContext,
+        _worker: &dyn NodeEnvironment,
+        context: EnvironmentContext,
         name: String,
         directory: PathBuf,
         node_id: String,
@@ -90,8 +90,8 @@ impl ProjectService {
 
     pub(crate) async fn details(
         &self,
-        worker: &dyn WorkerEnvironment,
-        context: WorkerEnvironmentContext,
+        worker: &dyn NodeEnvironment,
+        context: EnvironmentContext,
         p: ProjectRecord,
         rename: Option<String>,
     ) -> TalosResult<ProjectRecord> {
@@ -110,8 +110,8 @@ impl ProjectService {
 
     pub(crate) async fn delete_project(
         &self,
-        _worker: &dyn WorkerEnvironment,
-        context: WorkerEnvironmentContext,
+        _worker: &dyn NodeEnvironment,
+        context: EnvironmentContext,
         p: ProjectRecord,
     ) -> TalosResult<()> {
         if context.user_id != p.user_id {

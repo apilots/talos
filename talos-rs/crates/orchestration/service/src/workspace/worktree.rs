@@ -1,12 +1,12 @@
 //! Bind the deferred tool directly to its Worker-local operation owner.
-use crate::workspace::WorkerWorktreeService;
+use crate::workspace::WorktreeService;
 use std::sync::Arc;
 use talos_tools::{CheckoutFuture, WorktreeControl, WorktreeUpdateStream};
 use talos_types::WorktreeRequest;
 
-pub(crate) struct WorkerWorktreeToolControl(pub Arc<WorkerWorktreeService>);
+pub(crate) struct WorktreeToolControl(pub Arc<WorktreeService>);
 
-impl WorktreeControl for WorkerWorktreeToolControl {
+impl WorktreeControl for WorktreeToolControl {
     fn execute(&self, user_id: String, request: WorktreeRequest) -> WorktreeUpdateStream {
         self.0.execute(user_id, request)
     }

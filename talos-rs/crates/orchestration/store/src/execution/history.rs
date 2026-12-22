@@ -4,7 +4,7 @@ use talos_agent_api::{
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
 use super::turn::RecordRange;
-use super::{database_error, decode, WorkerExecutionStore};
+use super::{database_error, decode, SqliteExecutionStore};
 
 // Only metadata enters the window sort. Completed bodies are joined after the
 // byte/record boundary is known. An admitted completed input may have no start.
@@ -30,7 +30,7 @@ pub struct ExecutionHistoryMessages {
     pub bytes: usize,
 }
 
-impl WorkerExecutionStore {
+impl SqliteExecutionStore {
     /// Read completed bodies in canonical creation order. The progress position
     /// belongs to the durable creation fact, so late completion cannot skip a
     /// later-created Tool result or User input when resuming inside a Turn.

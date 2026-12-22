@@ -1,13 +1,13 @@
 //! The host owns environment reservations and shutdown lifetime for the local entry point.
 use super::*;
-use agent_protocol::{AgentFuture, AgentResult, WorkerEnvironment, WorkerEnvironmentContext};
+use agent_protocol::{AgentFuture, AgentResult, EnvironmentContext, NodeEnvironment};
 use futures_util::StreamExt;
 
 struct LocalEnvironment {
-    host: WorkerExecution,
+    host: ExecutionEngine,
 }
-impl WorkerExecution {
-    pub(super) fn environment(&self) -> TalosResult<&Arc<dyn WorkerEnvironment>> {
+impl ExecutionEngine {
+    pub(super) fn environment(&self) -> TalosResult<&Arc<dyn NodeEnvironment>> {
         self.environment.as_ref().ok_or_else(|| {
             TalosError::new(
                 ErrorCode::ServiceUnavailable,
@@ -70,7 +70,7 @@ impl WorkerExecution {
         Ok(reservation)
     }
 
-    pub(crate) fn local_environment(&self) -> TalosResult<Arc<dyn WorkerEnvironment>> {
+    pub(crate) fn local_environment(&self) -> TalosResult<Arc<dyn NodeEnvironment>> {
         self.ensure_active()?;
         Ok(Arc::new(LocalEnvironment { host: self.clone() }))
     }
@@ -78,8 +78,8 @@ impl WorkerExecution {
 impl LocalEnvironment {
     fn authorized_environment(
         &self,
-        context: &WorkerEnvironmentContext,
-    ) -> TalosResult<&dyn WorkerEnvironment> {
+        context: &EnvironmentContext,
+    ) -> TalosResult<&dyn NodeEnvironment> {
         self.host.ensure_active()?;
         if !agent_protocol::valid_environment_context(context) {
             return Err(invalid_request());
@@ -91,7 +91,7 @@ macro_rules! local_environment {
     ($method:ident, ($($param:ident: $ty:ty)?), $result:ty, $reserve:expr) => {
         fn $method(
             &self,
-            context: WorkerEnvironmentContext,
+            context: EnvironmentContext,
             $($param: $ty,)?
         ) -> AgentFuture<'_, AgentResult<$result>> {
             Box::pin(async move {
@@ -106,7 +106,7 @@ macro_rules! expand_local_submit_environment {
         $(local_environment!($method, ($(params: $params)?), $result, $reserve);)*
     };
 }
-impl WorkerEnvironment for LocalEnvironment {
+impl NodeEnvironment for LocalEnvironment {
     fn local_active_session_ids(&self) -> AgentFuture<'_, AgentResult<Vec<String>>> {
         Box::pin(async move {
             self.host
@@ -162,7 +162,7 @@ impl WorkerEnvironment for LocalEnvironment {
     agent_protocol::for_each_submit_rpc!(expand_local_submit_environment);
     fn upload_file_stream(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         request: talos_types::FileUploadRequest,
         body: agent_protocol::managed_files::FileByteStream,
     ) -> AgentFuture<'_, AgentResult<talos_types::FileUploadResponse>> {
@@ -178,7 +178,7 @@ impl WorkerEnvironment for LocalEnvironment {
 
     fn read_file_content(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         request: talos_types::FileReadRequest,
         max_bytes: u64,
     ) -> AgentFuture<'_, AgentResult<agent_protocol::managed_files::FileContent>> {
@@ -194,7 +194,7 @@ impl WorkerEnvironment for LocalEnvironment {
 
     fn worktree(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         request: talos_types::WorktreeRequest,
     ) -> AgentFuture<'_, AgentResult<agent_protocol::WorktreeUpdateStream>> {
         Box::pin(async move {

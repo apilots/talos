@@ -67,11 +67,11 @@ pub trait ProjectStore: Send + Sync {
 }
 
 /// SQLite-backed implementation of [`ProjectStore`].
-pub struct StorageProjectStore {
+pub struct SqliteProjectStore {
     storage: Arc<dyn Storage>,
 }
 
-impl StorageProjectStore {
+impl SqliteProjectStore {
     pub async fn new(storage: Arc<dyn Storage>) -> TalosResult<Self> {
         Ok(Self { storage })
     }
@@ -106,7 +106,7 @@ impl StorageProjectStore {
 }
 
 #[async_trait]
-impl ProjectStore for StorageProjectStore {
+impl ProjectStore for SqliteProjectStore {
     async fn list_projects(
         &self,
         owner: &str,

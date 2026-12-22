@@ -23,7 +23,7 @@ pub trait AgentHarness: Send + Sync {
         None
     }
 
-    /// Local execution-owner operation. WorkerEnvironment carries authorized remote requests.
+    /// Local execution-owner operation. NodeEnvironment carries authorized remote requests.
     fn session_activity(
         &self,
         _session: AgentSessionContext,
@@ -87,8 +87,8 @@ pub trait AgentHarness: Send + Sync {
     fn automation(
         &self,
         _context: AgentContext,
-        _command: crate::WorkerAutomationCommand,
-    ) -> AgentFuture<'_, AgentResult<crate::WorkerAutomationReply>> {
+        _command: crate::AutomationCommand,
+    ) -> AgentFuture<'_, AgentResult<crate::AutomationReply>> {
         Box::pin(async {
             Err(talos_error::TalosError::new(
                 talos_error::ErrorCode::ServiceUnavailable,

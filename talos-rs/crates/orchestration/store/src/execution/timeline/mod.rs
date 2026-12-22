@@ -13,7 +13,7 @@ fn expired() -> TalosError {
     )
 }
 
-impl WorkerExecutionStore {
+impl SqliteExecutionStore {
     pub async fn session_timeline(
         &self,
         user: &str,

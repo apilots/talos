@@ -1,6 +1,6 @@
 //! Account maintenance is owned by the host, never awaited by snapshot queries.
 use super::application_host::ApplicationHost;
-use super::application_management_host::RefreshPhase;
+use super::management_host::RefreshPhase;
 use std::collections::HashMap;
 use talos_error::{ErrorCode, TalosError};
 use talos_service::Actor;

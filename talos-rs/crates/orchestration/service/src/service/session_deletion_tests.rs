@@ -1,8 +1,6 @@
 use super::*;
 
-async fn deletion_fixture(
-    mode: TestAgentExecutionMode,
-) -> (TalosService, Arc<DatabaseSessionStore>) {
+async fn deletion_fixture(mode: TestAgentExecutionMode) -> (TalosService, Arc<SqliteSessionStore>) {
     let (service, store) = test_application_mode(mode).await;
     service
         .create_http_session(&Actor::regular("member-user"), "delete-target")
@@ -54,7 +52,7 @@ async fn unresponsive_worker_verification_or_cleanup_cannot_hang_or_delete_the_s
         // The timed-out operation must release the Computer admission lock.
         assert!(tokio::time::timeout(
             Duration::from_secs(1),
-            service.execution_gate.for_node("embedded").write_owned()
+            service.execution_gate.for_key("embedded").write_owned()
         )
         .await
         .is_ok());
@@ -193,7 +191,7 @@ async fn stale_parent_or_child_activity_cannot_substitute_for_worker_verificatio
                     stop_reason: talos_agent_api::AgentStopReason::EndTurn,
                 }),
             });
-            crate::test_worker::seed_journal(
+            crate::test_runtime::seed_journal(
                 journal.as_ref(),
                 async { root_context },
                 root_events,
@@ -202,7 +200,7 @@ async fn stale_parent_or_child_activity_cannot_substitute_for_worker_verificatio
             )
             .await;
         }
-        crate::test_worker::seed_journal(journal.as_ref(), async { context }, events, None, None)
+        crate::test_runtime::seed_journal(journal.as_ref(), async { context }, events, None, None)
             .await;
         let error = service
             .delete_session(&Actor::regular("member-user"), "delete-target")

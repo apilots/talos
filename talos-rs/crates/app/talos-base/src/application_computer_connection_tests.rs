@@ -9,7 +9,7 @@ use axum::{
 };
 use std::sync::Arc;
 use talos_service::coordinator::AgentCoordinator;
-use talos_store::node::AgentNodeStore;
+use talos_store::node::NodeStore;
 
 fn actor() -> talos_service::Actor {
     talos_service::Actor::regular("account").with_access_token("credential")
@@ -599,7 +599,7 @@ fn directory_node(id: &str) -> talos_types::NodeInfo {
     }
 }
 
-#[path = "application_computer_confirmation_tests.rs"]
+#[path = "computer_confirmation_tests.rs"]
 mod confirmation;
 
 #[tokio::test]

@@ -1,7 +1,7 @@
 //! Delivery acknowledgements consume the owning Worker's durable journal and ledger.
 use super::*;
 use crate::execution::test_fixtures::{checkpoint, command, event, session, start};
-use crate::session::{DatabaseSessionStore, SessionStore};
+use crate::session::{SessionStore, SqliteSessionStore};
 use agent_protocol::{AgentExecutionCommand, AgentExecutionSettlement};
 use talos_agent_api::{AgentEventPayload, AgentRunMetrics, AgentStopReason, AgentTurnCompleted};
 
@@ -14,9 +14,9 @@ fn request() -> SessionTimelineRequest {
     }
 }
 
-async fn fixture(compaction: bool) -> (tempfile::TempDir, WorkerExecutionStore) {
+async fn fixture(compaction: bool) -> (tempfile::TempDir, SqliteExecutionStore) {
     let dir = tempfile::tempdir().unwrap();
-    let store = WorkerExecutionStore::open(&dir.path().join("worker.sqlite"))
+    let store = SqliteExecutionStore::open(&dir.path().join("worker.sqlite"))
         .await
         .unwrap();
     if compaction {
@@ -66,7 +66,7 @@ async fn fixture(compaction: bool) -> (tempfile::TempDir, WorkerExecutionStore) 
             .await
             .unwrap();
     }
-    let sessions = DatabaseSessionStore::new(std::sync::Arc::new(store.storage.clone()))
+    let sessions = SqliteSessionStore::new(std::sync::Arc::new(store.storage.clone()))
         .await
         .unwrap();
     let mut record = crate::test_support::test_session_record("session");
@@ -77,8 +77,8 @@ async fn fixture(compaction: bool) -> (tempfile::TempDir, WorkerExecutionStore) 
     (dir, store)
 }
 
-async fn message_count(store: &WorkerExecutionStore) -> u64 {
-    let sessions = DatabaseSessionStore::new(std::sync::Arc::new(store.storage.clone()))
+async fn message_count(store: &SqliteExecutionStore) -> u64 {
+    let sessions = SqliteSessionStore::new(std::sync::Arc::new(store.storage.clone()))
         .await
         .unwrap();
     sessions
@@ -89,7 +89,7 @@ async fn message_count(store: &WorkerExecutionStore) -> u64 {
         .message_count
 }
 
-async fn finish(store: &WorkerExecutionStore, sequence: u64, failed: bool) -> i64 {
+async fn finish(store: &SqliteExecutionStore, sequence: u64, failed: bool) -> i64 {
     let payload = if failed {
         AgentEventPayload::TurnFailed(talos_agent_api::AgentTurnFailed {
             error: TalosError::new(ErrorCode::Cancelled, "Cancelled.").to_api_error(),
@@ -125,7 +125,7 @@ async fn finish(store: &WorkerExecutionStore, sequence: u64, failed: bool) -> i6
         .unwrap()
 }
 
-async fn acknowledge(store: &WorkerExecutionStore, offset: i64) {
+async fn acknowledge(store: &SqliteExecutionStore, offset: i64) {
     let page = store
         .session_timeline(
             "alice",
@@ -140,7 +140,7 @@ async fn acknowledge(store: &WorkerExecutionStore, offset: i64) {
     assert_eq!(page.delivered_offset, offset);
 }
 
-async fn settle(store: &WorkerExecutionStore, offset: i64) {
+async fn settle(store: &SqliteExecutionStore, offset: i64) {
     store
         .session_timeline(
             "alice",
@@ -225,7 +225,7 @@ async fn terminal_effects_survive_restart_until_acknowledged_and_settled() {
         .is_err());
     acknowledge(&store, offset).await;
     store.pool.close().await;
-    let reopened = WorkerExecutionStore::open(&dir.path().join("worker.sqlite"))
+    let reopened = SqliteExecutionStore::open(&dir.path().join("worker.sqlite"))
         .await
         .unwrap();
     let page = reopened

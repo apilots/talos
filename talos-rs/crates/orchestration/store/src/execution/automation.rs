@@ -1,5 +1,5 @@
 //! Goal and Loop persistence shares the Worker journal writer transaction.
-use super::{database_error, decode, encode, WorkerExecutionStore};
+use super::{database_error, decode, encode, SqliteExecutionStore};
 use agent_protocol::AgentContext;
 use sqlx::{Sqlite, Transaction};
 use std::sync::Arc;
@@ -16,12 +16,12 @@ mod definitions;
 mod facts;
 
 #[derive(Clone)]
-pub struct WorkerAutomationStore {
-    history: Arc<WorkerExecutionStore>,
+pub struct SqliteExecutionAutomationStore {
+    history: Arc<SqliteExecutionStore>,
 }
 
-impl WorkerAutomationStore {
-    pub fn new(history: Arc<WorkerExecutionStore>) -> Self {
+impl SqliteExecutionAutomationStore {
+    pub fn new(history: Arc<SqliteExecutionStore>) -> Self {
         Self { history }
     }
 

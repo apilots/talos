@@ -1,5 +1,5 @@
 use super::*;
-use crate::runtime::rpc_host::tests::UnusedFiles;
+use crate::runtime::host::tests::UnusedFiles;
 use talos_config::{Config, TalosPaths};
 
 #[path = "harness_personal_session_tests.rs"]
@@ -8,21 +8,21 @@ mod personal_sessions;
 #[path = "definitions_acp_tests.rs"]
 mod acp;
 
-fn context() -> WorkerEnvironmentContext {
-    WorkerEnvironmentContext {
+fn context() -> EnvironmentContext {
+    EnvironmentContext {
         user_id: "owner".into(),
         username: None,
         workspace_id: None,
     }
 }
-async fn build_worker(home: &std::path::Path) -> crate::runtime::TalosWorker {
+async fn build_worker(home: &std::path::Path) -> crate::runtime::ExecutionRuntime {
     build_worker_with_path(home, Vec::new()).await
 }
 
 async fn build_worker_with_path(
     home: &std::path::Path,
     path: Vec<std::path::PathBuf>,
-) -> crate::runtime::TalosWorker {
+) -> crate::runtime::ExecutionRuntime {
     let mut config = Config::default().with_runtime_paths(TalosPaths::from_home(home.to_owned()));
     config.agent.kernel.tools.environment.path_prepend = path;
     config.apply_derived_paths();
@@ -42,9 +42,9 @@ async fn build_worker_with_path(
         std::fs::write(config.source_path(), serde_json::to_string(&value).unwrap()).unwrap();
         config
     };
-    crate::runtime::TalosWorker::build(
+    crate::runtime::ExecutionRuntime::build(
         config,
-        crate::runtime::TalosWorkerResources {
+        crate::runtime::SessionResources {
             attachment_reader: Arc::new(UnusedFiles),
             tool_image_store: Arc::new(UnusedFiles),
             session_owner: None,
@@ -288,7 +288,11 @@ async fn definition_edits_are_retryable_and_reject_external_revision_changes() {
     worker.shutdown().await.unwrap();
 }
 
-fn run(worker: &crate::runtime::TalosWorker, agent_id: &str, session_id: &str) -> AgentRunParams {
+fn run(
+    worker: &crate::runtime::ExecutionRuntime,
+    agent_id: &str,
+    session_id: &str,
+) -> AgentRunParams {
     use talos_agent_api::*;
     let config = worker.config();
     let config = config.read().unwrap();
@@ -575,7 +579,7 @@ async fn definition_publication_updates_an_existing_execution_entry() {
     let home = tempfile::tempdir().unwrap();
     let worker = build_worker(home.path()).await;
     let host = worker
-        .start_local(talos_error::SessionOwnerKind::Server)
+        .start(talos_error::SessionOwnerKind::Server)
         .await
         .unwrap();
     let coordinator = uuid::Uuid::new_v4().to_string();

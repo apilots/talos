@@ -205,7 +205,7 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
 
     let worker = build_worker(home.path()).await;
     let host = worker
-        .start_local(talos_error::SessionOwnerKind::Server)
+        .start(talos_error::SessionOwnerKind::Server)
         .await
         .unwrap();
     let coordinator = uuid::Uuid::new_v4().to_string();
@@ -282,7 +282,7 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
             let note = if index == 1 { "initial" } else { "additional" };
             worker.use_local_resources(move |_| {
                 Box::pin(async move {
-                    Ok(crate::runtime::TalosWorkerResources {
+                    Ok(crate::runtime::SessionResources {
                         attachment_reader: Arc::new(InvocationFile(note)),
                         tool_image_store: Arc::new(UnusedFiles),
                         session_owner: None,

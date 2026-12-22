@@ -9,13 +9,13 @@ pub mod workspace;
 
 mod access;
 mod account;
-mod agent_node;
 pub mod automation;
 mod desktop;
 mod history;
 
 mod model;
 mod native_jobs;
+mod node;
 mod profile;
 mod project;
 mod service;
@@ -30,18 +30,16 @@ pub use access::Actor;
 pub use account::AccountService;
 #[cfg(test)]
 pub(crate) use agent::message_queue::SessionMessageQueueService;
-pub use agent_node::{
-    CreateNodeRequest, GetNodeRequest, ListNodesRequest, ProductNodeAccess,
-    RotateCredentialRequest, UpdateNodeRequest,
-};
 pub use agent_protocol::managed_files::{FileByteStream, FileContent};
-pub use coordinator::{
-    AgentCoordinator, AgentSelectionParams, CoordinatorImpl, WorkerHarnessFactory,
-};
+pub use coordinator::{AgentCoordinator, AgentSelectionParams, Coordinator, HarnessFactory};
 pub use desktop::DesktopIngress;
 pub use history::SessionHistoryService;
 pub use native_jobs::{
     NativeJobFuture, NativeJobHost, NativeJobPauseUpdate, NativeJobRuntime, ResolvedNativeJobs,
+};
+pub use node::{
+    ComputerManagement, CreateNodeRequest, GetNodeRequest, ListNodesRequest, NodeAccess,
+    RotateCredentialRequest, UpdateNodeRequest,
 };
 pub use profile::ProfileUsageRetention;
 pub use service::{FileGateway, McpPersonalCallback, ServiceResult, TalosService};
@@ -56,10 +54,8 @@ pub use turn_orchestrator::test_support as turn_test_support;
 
 pub use service::ManagementHost;
 
-pub use agent_node::ComputerManagement;
-
 #[cfg(test)]
-mod test_worker;
+mod test_runtime;
 
-mod worker_trust;
-pub use worker_trust::read_worker_trusted_ca;
+mod tls_trust;
+pub use tls_trust::read_trusted_ca;

@@ -12,7 +12,7 @@ mod skills;
 mod user_workspace_memory;
 mod workspace_docs;
 pub(crate) mod worktree;
-pub use fs::WorkerWorktreeService;
+pub use fs::WorktreeService;
 pub use memory::MemoryService;
 pub use skills::SkillsService;
 pub use user_workspace_memory::UserWorkspaceMemoryService;

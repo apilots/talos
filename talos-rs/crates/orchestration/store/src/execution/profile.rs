@@ -3,12 +3,12 @@ use crate::profile::ProfileStore;
 use chrono::{Days, Utc};
 use talos_types::{ProfileDailyUsage, ProfileModelUsage, ProfileReadResponse};
 
-impl WorkerExecutionStore {
+impl SqliteExecutionStore {
     pub async fn read_profile(
         &self,
         user: &str,
-        _request: agent_protocol::WorkerProfileRequest,
-    ) -> TalosResult<agent_protocol::WorkerProfileResponse> {
+        _request: agent_protocol::ProfileRequest,
+    ) -> TalosResult<agent_protocol::ProfileResponse> {
         self.read_profile_at(user, Utc::now()).await
     }
 
@@ -16,7 +16,7 @@ impl WorkerExecutionStore {
         &self,
         user: &str,
         now: chrono::DateTime<Utc>,
-    ) -> TalosResult<agent_protocol::WorkerProfileResponse> {
+    ) -> TalosResult<agent_protocol::ProfileResponse> {
         let timezone_name = self
             .profile_timezone
             .read()
@@ -68,7 +68,7 @@ impl WorkerExecutionStore {
                 })
                 .collect(),
         };
-        Ok(agent_protocol::WorkerProfileResponse {
+        Ok(agent_protocol::ProfileResponse {
             profile_json: serde_json::to_string(&profile).map_err(|error| {
                 TalosError::internal_with_source("Encode Worker Profile.", error)
             })?,
@@ -91,8 +91,8 @@ impl WorkerExecutionStore {
     pub async fn retain_profile(
         &self,
         _user: &str,
-        request: agent_protocol::WorkerProfileRetentionRequest,
-    ) -> TalosResult<agent_protocol::WorkerProfileRetentionResponse> {
+        request: agent_protocol::ProfileRetentionRequest,
+    ) -> TalosResult<agent_protocol::ProfileRetentionResponse> {
         if request.batch_size == 0 || request.max_batches == 0 {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
@@ -110,7 +110,7 @@ impl WorkerExecutionStore {
                 break;
             }
         }
-        Ok(agent_protocol::WorkerProfileRetentionResponse { deleted })
+        Ok(agent_protocol::ProfileRetentionResponse { deleted })
     }
 
     pub(super) async fn record_model_usage_in(
@@ -199,7 +199,7 @@ mod tests {
     #[tokio::test]
     async fn profile_api_preserves_timezone_counts_and_account_isolation() {
         let directory = tempfile::tempdir().unwrap();
-        let store = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+        let store = SqliteExecutionStore::open(&directory.path().join("worker.sqlite"))
             .await
             .unwrap();
         for (user, id) in [("alice", "local"), ("other", "private")] {
@@ -244,17 +244,17 @@ mod tests {
     #[tokio::test]
     async fn profile_api_reads_only_this_computers_usage() {
         let directory = tempfile::tempdir().unwrap();
-        let first = WorkerExecutionStore::open(&directory.path().join("first.sqlite"))
+        let first = SqliteExecutionStore::open(&directory.path().join("first.sqlite"))
             .await
             .unwrap();
-        let second = WorkerExecutionStore::open(&directory.path().join("second.sqlite"))
+        let second = SqliteExecutionStore::open(&directory.path().join("second.sqlite"))
             .await
             .unwrap();
         sqlx::query("INSERT INTO projects(project_id,user_id,name,directory,created_at,updated_at) VALUES('p','alice','Project','/first',1,1)")
             .execute(&first.pool).await.unwrap();
         for (store, count) in [(first, 1), (second, 0)] {
             let response = store
-                .read_profile("alice", agent_protocol::WorkerProfileRequest {})
+                .read_profile("alice", agent_protocol::ProfileRequest {})
                 .await
                 .unwrap();
             let profile: ProfileReadResponse =

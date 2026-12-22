@@ -206,7 +206,7 @@ async fn open_test_application(database: &std::path::Path) -> TalosService {
             Some(std::env::temp_dir()),
         )
         .with_execution_history(worker.clone())
-        .with_worktrees(Arc::new(crate::workspace::WorkerWorktreeService::new(
+        .with_worktrees(Arc::new(crate::workspace::WorktreeService::new(
             worker,
             config.talos_paths().talos_home.clone(),
         ))),

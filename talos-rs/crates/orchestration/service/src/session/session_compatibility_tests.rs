@@ -1,15 +1,15 @@
 use super::*;
 use agent_protocol::AgentDefinitionObservation;
 use talos_storage::Storage;
-use talos_store::personal_agent::StorageAgentMetadataStore;
+use talos_store::agent::{AgentStore, SqliteAgentStore};
 use talos_types::{AgentProviderKind, AgentRef};
 
 #[tokio::test]
 async fn session_projection_preserves_ordinary_wire_and_retired_personal_identity() {
     let storage = talos_store::in_memory_storage().await.unwrap();
     let service = crate::test_support::session_service(
-        Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap()),
-        Arc::new(StorageProjectStore::new(storage.clone()).await.unwrap()),
+        Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap()),
+        Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap()),
         config_with_model("anthropic", "default-model"),
     )
     .await;
@@ -25,7 +25,7 @@ async fn session_projection_preserves_ordinary_wire_and_retired_personal_identit
         .is_none());
 
     storage.execute("INSERT INTO agent_nodes(node_id,display_name,mode,created_at,updated_at) VALUES('embedded','Embedded','embedded',0,0)", &[]).await.unwrap();
-    let catalog = StorageAgentMetadataStore::new(storage);
+    let catalog = SqliteAgentStore::new(storage);
     let target = AgentRef {
         node_id: session.execution_node_id.clone(),
         agent_id: session.agent_id.clone(),

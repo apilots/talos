@@ -4,10 +4,10 @@ use std::{path::PathBuf, sync::Arc};
 use talos_config::Config;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_fs::{std_fs, FileLock, FileSystem};
-use talos_store::WorkerExecutionStore;
+use talos_store::SqliteExecutionStore;
 
 /// Coordinates migration and recovery of the Worker execution store.
-pub(crate) struct WorkerStartup {
+pub(crate) struct ExecutionStartup {
     database: PathBuf,
     timezone: String,
     namespace: Arc<RuntimeLease>,
@@ -26,7 +26,7 @@ impl RuntimeLease {
     }
 }
 
-impl WorkerStartup {
+impl ExecutionStartup {
     /// Elect a maintenance owner, or join an already running personal Worker.
     pub async fn personal(config: &Config) -> TalosResult<Self> {
         let directory = config.talos_paths().data_dir.clone();
@@ -72,7 +72,7 @@ impl WorkerStartup {
 
     pub(crate) async fn initialize(
         self,
-    ) -> TalosResult<(Arc<RuntimeLease>, Arc<WorkerExecutionStore>)> {
+    ) -> TalosResult<(Arc<RuntimeLease>, Arc<SqliteExecutionStore>)> {
         // Cancellation of the caller must not release the namespace while a
         // blocking log repair, migration, or interrupted-Turn commit is in flight.
         tokio::spawn(async move {
@@ -86,13 +86,13 @@ impl WorkerStartup {
                     return Err(held());
                 }
                 talos_upgrade::prepare_execution_database(&path).await?;
-                let store = WorkerExecutionStore::open(&path).await?;
+                let store = SqliteExecutionStore::open(&path).await?;
                 store.set_profile_timezone(&self.timezone)?;
                 store.recover_turn_logs().await?;
                 store.recover_interrupted().await?;
                 store
             } else {
-                WorkerExecutionStore::open_current(&path).await?
+                SqliteExecutionStore::open_current(&path).await?
             };
             store.set_profile_timezone(&self.timezone)?;
             let store = store.with_runtime_lease(self.namespace.clone());
@@ -116,13 +116,13 @@ fn held() -> TalosError {
 mod tests;
 
 /// Local management joins the current Worker journal without recovery, Providers or timers.
-pub struct WorkerManagement {
+pub struct ExecutionManagement {
     pub environment: Arc<crate::manager::Manager>,
-    execution: crate::execution::WorkerExecution,
+    execution: crate::execution::ExecutionEngine,
     coordinator: String,
 }
 
-impl WorkerManagement {
+impl ExecutionManagement {
     pub async fn open(config: &Config, coordinator: String) -> TalosResult<Option<Self>> {
         let path = config.talos_paths().sqlite_db.clone();
         if !tokio::fs::try_exists(&path)
@@ -131,15 +131,15 @@ impl WorkerManagement {
         {
             return Ok(None);
         }
-        let startup = WorkerStartup::personal(config).await?;
-        let Some(store) = WorkerExecutionStore::open_existing(&path).await? else {
+        let startup = ExecutionStartup::personal(config).await?;
+        let Some(store) = SqliteExecutionStore::open_existing(&path).await? else {
             return Ok(None);
         };
         let store = Arc::new(store.with_runtime_lease(startup.namespace.clone()));
         store.set_profile_timezone(&config.agent.kernel.timezone)?;
         let settings = Arc::new(std::sync::RwLock::new(config.clone()));
         let worktrees = Arc::new(
-            crate::workspace::WorkerWorktreeService::new(
+            crate::workspace::WorktreeService::new(
                 store.clone(),
                 config.talos_paths().talos_home.clone(),
             )
@@ -149,7 +149,7 @@ impl WorkerManagement {
             ),
         );
         let mut execution =
-            crate::execution::WorkerExecution::new("embedded".into(), settings.clone(), vec![])
+            crate::execution::ExecutionEngine::new("embedded".into(), settings.clone(), vec![])
                 .with_session_policy(talos_error::SessionOwnerKind::Cli)
                 .with_execution_store(store.clone());
         let environment = Arc::new(

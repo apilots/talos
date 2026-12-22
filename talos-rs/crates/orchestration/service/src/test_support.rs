@@ -3,8 +3,8 @@ pub(crate) mod recording_provider;
 
 use std::path::Path;
 pub(crate) use talos_store::test_support::{
-    last_projected_event, test_session_record, DeliveryCommit, ProjectTestWorkerEvents,
-    TestWorkerEvents,
+    last_projected_event, test_session_record, DeliveryCommit, ProjectTestEvents,
+    TestExecutionEvents,
 };
 
 use crate::coordinator::{AgentCoordinator, AgentSelectionParams};
@@ -52,12 +52,12 @@ pub(crate) fn test_user_input(text: impl Into<String>) -> AgentUserInput {
 }
 
 pub(crate) async fn timeline_fixture() -> (
-    std::sync::Arc<talos_store::session::DatabaseSessionStore>,
+    std::sync::Arc<talos_store::session::SqliteSessionStore>,
     crate::TimelineEventService,
 ) {
     let storage = talos_store::in_memory_storage().await.unwrap();
     let store = std::sync::Arc::new(
-        talos_store::session::DatabaseSessionStore::new(storage)
+        talos_store::session::SqliteSessionStore::new(storage)
             .await
             .expect("Session Store should initialize"),
     );
@@ -66,7 +66,7 @@ pub(crate) async fn timeline_fixture() -> (
 }
 
 pub(crate) async fn admit_empty_user_turn(
-    store: &talos_store::session::DatabaseSessionStore,
+    store: &talos_store::session::SqliteSessionStore,
     identity: &talos_agent_api::AgentTurnRef,
     message_id: &str,
 ) -> DeliveryCommit {
@@ -83,7 +83,7 @@ pub(crate) async fn admit_empty_user_turn(
 }
 
 pub(crate) async fn complete_test_turn(
-    store: &talos_store::session::DatabaseSessionStore,
+    store: &talos_store::session::SqliteSessionStore,
     identity: &talos_agent_api::AgentTurnRef,
     sequence: u64,
     occurred_at: i64,
@@ -97,7 +97,7 @@ pub(crate) async fn complete_test_turn(
         }),
     );
     store
-        .project_test_events(TestWorkerEvents::new(vec![event]))
+        .project_test_events(TestExecutionEvents::new(vec![event]))
         .await
         .expect("terminal event should commit")
 }
@@ -198,7 +198,7 @@ pub(crate) fn canonical_completed_message_events(
 }
 
 pub(crate) async fn commit_test_running_turn(
-    store: &talos_store::session::DatabaseSessionStore,
+    store: &talos_store::session::SqliteSessionStore,
     identity: talos_agent_api::AgentTurnRef,
     message: AgentMessage,
 ) -> DeliveryCommit {
@@ -214,7 +214,7 @@ pub(crate) async fn commit_test_running_turn(
             .unwrap();
     }
     store
-        .project_test_events(TestWorkerEvents::new(canonical_user_admission(
+        .project_test_events(TestExecutionEvents::new(canonical_user_admission(
             identity, message, 1, true,
         )))
         .await
@@ -339,7 +339,7 @@ pub(crate) async fn with_environment(
 ) -> std::sync::Arc<dyn AgentCoordinator> {
     let directory = tempfile::tempdir().unwrap();
     let store = std::sync::Arc::new(
-        talos_store::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+        talos_store::SqliteExecutionStore::open(&directory.path().join("worker.sqlite"))
             .await
             .unwrap(),
     );
@@ -352,7 +352,7 @@ pub(crate) async fn with_environment(
             )
             .with_execution_history(store.clone())
             .with_worktrees(std::sync::Arc::new(
-                crate::workspace::WorkerWorktreeService::new(
+                crate::workspace::WorktreeService::new(
                     store,
                     config.talos_paths().talos_home.clone(),
                 ),
@@ -375,7 +375,7 @@ pub(crate) async fn session_service(
 
 struct EnvironmentCoordinator {
     delegate: std::sync::Arc<dyn AgentCoordinator>,
-    environment: std::sync::Arc<dyn agent_protocol::WorkerEnvironment>,
+    environment: std::sync::Arc<dyn agent_protocol::NodeEnvironment>,
     _worktree_directory: Option<tempfile::TempDir>,
     embedded_owner: Option<std::sync::Arc<dyn AgentCoordinator>>,
 }
@@ -391,7 +391,7 @@ impl_delegate_agent_coordinator!(EnvironmentCoordinator {
         &self,
         node_id: &str,
         user_id: &str,
-    ) -> TalosResult<std::sync::Arc<dyn agent_protocol::WorkerEnvironment>> {
+    ) -> TalosResult<std::sync::Arc<dyn agent_protocol::NodeEnvironment>> {
         if self.embedded_owner.is_some() && node_id != "embedded" {
             return self.delegate.worker_environment(node_id, user_id).await;
         }
@@ -426,7 +426,7 @@ impl_delegate_agent_coordinator!(EnvironmentCoordinator {
 
 pub(crate) fn with_worker_environment(
     delegate: std::sync::Arc<dyn AgentCoordinator>,
-    environment: std::sync::Arc<dyn agent_protocol::WorkerEnvironment>,
+    environment: std::sync::Arc<dyn agent_protocol::NodeEnvironment>,
 ) -> std::sync::Arc<dyn AgentCoordinator> {
     std::sync::Arc::new(EnvironmentCoordinator {
         delegate,
@@ -438,7 +438,7 @@ pub(crate) fn with_worker_environment(
 
 pub(crate) fn with_retained_worker_environment(
     delegate: std::sync::Arc<dyn AgentCoordinator>,
-    environment: std::sync::Arc<dyn agent_protocol::WorkerEnvironment>,
+    environment: std::sync::Arc<dyn agent_protocol::NodeEnvironment>,
     owner: std::sync::Arc<dyn AgentCoordinator>,
 ) -> std::sync::Arc<dyn AgentCoordinator> {
     std::sync::Arc::new(EnvironmentCoordinator {
@@ -451,7 +451,7 @@ pub(crate) fn with_retained_worker_environment(
 
 pub(crate) struct JournalCoordinator {
     pub delegate: NoopAgentCoordinator,
-    pub worker: std::sync::Arc<talos_store::WorkerExecutionStore>,
+    pub worker: std::sync::Arc<talos_store::SqliteExecutionStore>,
     pub probe: std::sync::Arc<counting_storage::JournalProbe>,
 }
 

@@ -1,5 +1,5 @@
 //! Immutable product capability handles for each accepted Worker invocation.
-use crate::runtime::{resource_tools::ResourceTools, TalosWorker, TalosWorkerResources};
+use crate::runtime::{resource_tools::ResourceTools, ExecutionRuntime, SessionResources};
 use agent_protocol::AgentSessionContext;
 use std::{
     collections::HashMap,
@@ -13,11 +13,11 @@ type Key = (String, String);
 struct BoundResources {
     invocation_id: String,
     node_id: String,
-    product: TalosWorkerResources,
+    product: SessionResources,
 }
 
 struct InvocationHistory {
-    history: Arc<crate::agent::execution_history::WorkerExecutionHistory>,
+    history: Arc<crate::agent::execution_history::ExecutionHistory>,
     node_id: String,
 }
 impl talos_agent::SessionHistoryReader for InvocationHistory {
@@ -42,24 +42,20 @@ impl talos_agent::SessionHistoryReader for InvocationHistory {
 }
 
 type LocalResolver = Arc<
-    dyn Fn(
-            AgentSessionContext,
-        ) -> talos_agent::AgentFuture<'static, TalosResult<TalosWorkerResources>>
+    dyn Fn(AgentSessionContext) -> talos_agent::AgentFuture<'static, TalosResult<SessionResources>>
         + Send
         + Sync,
 >;
 #[derive(Clone)]
 pub(crate) struct ResourceBindings {
-    pub(crate) host: Arc<std::sync::OnceLock<std::sync::Weak<crate::runtime::WorkerRpcHost>>>,
+    pub(crate) host: Arc<std::sync::OnceLock<std::sync::Weak<crate::runtime::ExecutionHost>>>,
     pub(crate) files: Arc<std::sync::OnceLock<Arc<crate::manager::files::FileService>>>,
-    history: Arc<crate::agent::execution_history::WorkerExecutionHistory>,
+    history: Arc<crate::agent::execution_history::ExecutionHistory>,
     active: Arc<RwLock<HashMap<Key, BoundResources>>>,
     local: Arc<RwLock<Option<LocalResolver>>>,
 }
 impl ResourceBindings {
-    pub(crate) fn new(
-        history: Arc<crate::agent::execution_history::WorkerExecutionHistory>,
-    ) -> Self {
+    pub(crate) fn new(history: Arc<crate::agent::execution_history::ExecutionHistory>) -> Self {
         Self {
             host: Arc::default(),
             files: Arc::default(),
@@ -165,7 +161,7 @@ impl ResourceBindings {
         &self,
         node_id: &str,
         context: &AgentSessionContext,
-        resources: TalosWorkerResources,
+        resources: SessionResources,
     ) -> TalosResult<Box<dyn Send>> {
         let key = (context.agent_id.clone(), context.session_id.clone());
         let id = uuid::Uuid::new_v4().to_string();
@@ -202,7 +198,7 @@ impl ResourceBindings {
     pub(crate) fn file_resources(
         &self,
         context: &AgentSessionContext,
-    ) -> TalosResult<TalosWorkerResources> {
+    ) -> TalosResult<SessionResources> {
         Ok(self.bound(context)?.product)
     }
 
@@ -255,7 +251,7 @@ impl Drop for ResourceGuard {
         }
     }
 }
-impl TalosWorker {
+impl ExecutionRuntime {
     pub(crate) fn resource_binder(
         &self,
         node_id: impl Into<String>,
@@ -280,7 +276,7 @@ impl TalosWorker {
         &self,
         resolver: impl Fn(
                 AgentSessionContext,
-            ) -> talos_agent::AgentFuture<'static, TalosResult<TalosWorkerResources>>
+            ) -> talos_agent::AgentFuture<'static, TalosResult<SessionResources>>
             + Send
             + Sync
             + 'static,
@@ -297,19 +293,19 @@ impl TalosWorker {
 mod tests {
     use super::*;
     use crate::agent::execution_history::tests::{admit_turn, scope};
-    use crate::runtime::rpc_host::tests::UnusedFiles;
+    use crate::runtime::host::tests::UnusedFiles;
     use talos_agent::{SessionHistoryReadParams, SessionHistoryWindow};
 
     #[tokio::test]
     async fn registered_children_inherit_only_the_active_accounts_file_binding() {
         let directory = tempfile::tempdir().unwrap();
         let store = Arc::new(
-            talos_store::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+            talos_store::SqliteExecutionStore::open(&directory.path().join("worker.sqlite"))
                 .await
                 .unwrap(),
         );
         let bindings = ResourceBindings::new(Arc::new(
-            crate::agent::execution_history::WorkerExecutionHistory(store),
+            crate::agent::execution_history::ExecutionHistory(store),
         ));
         let node_id = "registered";
         let parent = scope();
@@ -317,7 +313,7 @@ mod tests {
         child.session_id = "child".into();
         let mut grandchild = child.clone();
         grandchild.session_id = "grandchild".into();
-        let files = TalosWorkerResources {
+        let files = SessionResources {
             attachment_reader: Arc::new(UnusedFiles),
             tool_image_store: Arc::new(UnusedFiles),
             session_owner: Some("owner".into()),
@@ -351,18 +347,18 @@ mod tests {
     async fn bound_sources_resolve_their_identity_and_share_evolving_worker_history() {
         let directory = tempfile::tempdir().unwrap();
         let store = Arc::new(
-            talos_store::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+            talos_store::SqliteExecutionStore::open(&directory.path().join("worker.sqlite"))
                 .await
                 .unwrap(),
         );
         let context = scope();
         admit_turn(&store, &context, 0, 16, true).await;
         let bindings = ResourceBindings::new(Arc::new(
-            crate::agent::execution_history::WorkerExecutionHistory(store.clone()),
+            crate::agent::execution_history::ExecutionHistory(store.clone()),
         ));
         *bindings.local.write().unwrap() = Some(Arc::new(|_| {
             Box::pin(async {
-                Ok(TalosWorkerResources {
+                Ok(SessionResources {
                     attachment_reader: Arc::new(UnusedFiles),
                     tool_image_store: Arc::new(UnusedFiles),
                     session_owner: None,
@@ -496,7 +492,7 @@ mod tests {
         };
         let home = tempfile::tempdir().unwrap();
         let store = Arc::new(
-            talos_store::WorkerExecutionStore::open(&home.path().join("worker.sqlite"))
+            talos_store::SqliteExecutionStore::open(&home.path().join("worker.sqlite"))
                 .await
                 .unwrap(),
         );
@@ -533,13 +529,13 @@ mod tests {
             .unwrap();
         admit_turn(&store, &child, 1, 16, true).await;
         let bindings = ResourceBindings::new(Arc::new(
-            crate::agent::execution_history::WorkerExecutionHistory(store),
+            crate::agent::execution_history::ExecutionHistory(store),
         ));
         let expected = root.clone();
         *bindings.local.write().unwrap() = Some(Arc::new(move |scope| {
             assert_eq!(scope, expected);
             Box::pin(async {
-                Ok(TalosWorkerResources {
+                Ok(SessionResources {
                     attachment_reader: Arc::new(UnusedFiles),
                     tool_image_store: Arc::new(UnusedFiles),
                     session_owner: None,

@@ -1,15 +1,15 @@
 //! Keep Session page reads on the active index and terminal facts.
-use crate::execution::WorkerExecution;
+use crate::execution::ExecutionEngine;
 use agent_protocol::{AgentSessionContext, ChildPage, ChildSession};
 use talos_agent_api::{ActiveTurnState, AgentEventPayload};
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::WorkerExecutionStore;
+use talos_store::SqliteExecutionStore;
 use talos_types::{
     SessionSubagent, SessionSubagentStatus as Status, SessionSubagentsRequest,
     SessionSubagentsResponse, SubagentRef,
 };
 
-impl WorkerExecution {
+impl ExecutionEngine {
     pub(crate) async fn import_subagents(
         &self,
         root: AgentSessionContext,
@@ -43,7 +43,7 @@ impl WorkerExecution {
     }
 }
 pub(super) async fn session_page(
-    store: &WorkerExecutionStore,
+    store: &SqliteExecutionStore,
     root: &AgentSessionContext,
     request: SessionSubagentsRequest,
 ) -> TalosResult<ChildPage> {

@@ -10,7 +10,7 @@ use talos_config::{Config, TalosPaths};
 use talos_error::TalosResult;
 use talos_service::automation::native_jobs::NativeJobService;
 use talos_storage::SqliteStorage;
-use talos_store::session::{DatabaseSessionStore, SessionRecord, SessionStore};
+use talos_store::session::{SessionRecord, SessionStore, SqliteSessionStore};
 use talos_types::{
     talos::{SessionSourceProvider, SessionSourceType},
     BuiltinJobControlRequest, BuiltinJobListRequest, SessionConf, SessionUsage,
@@ -38,7 +38,7 @@ async fn storage() -> Arc<SqliteStorage> {
 }
 
 async fn insert_session(storage: Arc<SqliteStorage>, owner: &str) {
-    let store = DatabaseSessionStore::new(storage).await.unwrap();
+    let store = SqliteSessionStore::new(storage).await.unwrap();
     store
         .insert_session_record(&SessionRecord {
             session_kind: talos_types::SessionKind::Standard,
@@ -67,7 +67,7 @@ async fn insert_session(storage: Arc<SqliteStorage>, owner: &str) {
 }
 
 async fn insert_usage(
-    execution: &talos_store::WorkerExecutionStore,
+    execution: &talos_store::SqliteExecutionStore,
     owner: &str,
     _kind: &str,
     _finalized: &str,
@@ -105,12 +105,12 @@ async fn only_open_mode_accepts_local_anonymous_aliases() {
     let storage = storage().await;
     insert_session(storage.clone(), "anonymous").await;
     let home = tempfile::tempdir().unwrap();
-    let execution = talos_store::WorkerExecutionStore::open(&home.path().join("worker.sqlite"))
+    let execution = talos_store::SqliteExecutionStore::open(&home.path().join("worker.sqlite"))
         .await
         .unwrap();
     insert_usage(&execution, "embedded", "turn", "1").await;
     let actor = Actor::auth_disabled();
-    let sessions = DatabaseSessionStore::new(storage.clone()).await.unwrap();
+    let sessions = SqliteSessionStore::new(storage.clone()).await.unwrap();
     assert!(!sessions
         .has_owner_outside_anonymous_scope(&actor.user_id)
         .await

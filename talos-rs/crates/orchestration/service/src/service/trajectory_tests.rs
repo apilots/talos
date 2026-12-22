@@ -3,10 +3,10 @@ use talos_agent_api::trajectory::*;
 
 async fn fixture() -> (
     TalosService,
-    Arc<DatabaseSessionStore>,
+    Arc<SqliteSessionStore>,
     Actor,
     AgentTurnRef,
-    Arc<talos_store::WorkerExecutionStore>,
+    Arc<talos_store::SqliteExecutionStore>,
 ) {
     let (service, store, journal) = test_application_with_worker(
         TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
@@ -27,7 +27,7 @@ async fn fixture() -> (
         1,
     )
     .unwrap();
-    crate::test_worker::seed_running_worker(
+    crate::test_runtime::seed_running_worker(
         service.sessions.as_ref(),
         store.as_ref(),
         journal.as_ref(),
@@ -55,9 +55,9 @@ fn request(id: &AgentTurnRef, n: u32) -> TrajectoryReadModelRequestResponse {
     }
 }
 async fn finish(
-    _store: &DatabaseSessionStore,
+    _store: &SqliteSessionStore,
     id: &AgentTurnRef,
-    journal: &talos_store::WorkerExecutionStore,
+    journal: &talos_store::SqliteExecutionStore,
 ) {
     let checkpoint = journal.checkpoint(id).await.unwrap().unwrap();
     let mut reducer =

@@ -2,7 +2,7 @@ use super::*;
 use crate::agent::automation::AutomationSkillResolver;
 #[path = "fixture.rs"]
 mod fixture;
-use crate::test_support::{DeliveryCommit, TestWorkerEvents};
+use crate::test_support::{DeliveryCommit, TestExecutionEvents};
 use fixture::{fixture_with_skills, AutomationStore};
 use talos_types::*;
 struct TestSkills;
@@ -214,9 +214,9 @@ async fn admitted(
     )
     .unwrap();
     let commit = store
-        .project_test_events(TestWorkerEvents {
+        .project_test_events(TestExecutionEvents {
             automation_origin: origin,
-            ..TestWorkerEvents::new(crate::test_support::canonical_user_admission(
+            ..TestExecutionEvents::new(crate::test_support::canonical_user_admission(
                 identity.clone(),
                 message,
                 1,
@@ -241,7 +241,7 @@ async fn normal_end(
         }),
     };
     store
-        .project_test_events(TestWorkerEvents::new(vec![event.clone()]))
+        .project_test_events(TestExecutionEvents::new(vec![event.clone()]))
         .await
         .map(|commit| {
             commit
@@ -568,7 +568,7 @@ async fn committed_user_steer_retains_bound_definition_management() {
     )
     .unwrap();
     store
-        .project_test_events(TestWorkerEvents::new(
+        .project_test_events(TestExecutionEvents::new(
             crate::test_support::canonical_user_admission(
                 identity.clone(),
                 message,

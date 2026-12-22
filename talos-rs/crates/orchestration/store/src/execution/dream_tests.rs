@@ -5,7 +5,7 @@ async fn dream_usage_replays_after_restart_and_is_isolated_by_session_generation
     use agent_protocol::{DreamMemoryFormation, DreamMemoryParams};
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("worker.sqlite");
-    let store = WorkerExecutionStore::open(&path).await.unwrap();
+    let store = SqliteExecutionStore::open(&path).await.unwrap();
     assert!(store
         .read_dream_formation(&DreamMemoryParams {
             session: session(),
@@ -65,7 +65,7 @@ async fn dream_usage_replays_after_restart_and_is_isolated_by_session_generation
         .await
         .unwrap();
     store.pool.close().await;
-    let reopened = WorkerExecutionStore::open(&path).await.unwrap();
+    let reopened = SqliteExecutionStore::open(&path).await.unwrap();
     let replay = reopened.read_dream_formation(&params).await.unwrap();
     assert_eq!(
         replay,
@@ -117,7 +117,7 @@ async fn managed_dream_consumption_survives_restart_and_rejects_skips() {
     use agent_protocol::DreamMemoryFormation;
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("worker.sqlite");
-    let store = WorkerExecutionStore::open(&path).await.unwrap();
+    let store = SqliteExecutionStore::open(&path).await.unwrap();
     admit(&store).await;
     finish_turn(&store, &session(), "turn", 2).await;
     let (cursor, pending) = store.dream_consumption(&session()).await.unwrap();
@@ -148,7 +148,7 @@ async fn managed_dream_consumption_survives_restart_and_rejects_skips() {
         .is_code(ErrorCode::Conflict));
     store.acknowledge_dream(&session(), &first).await.unwrap();
     store.pool.close().await;
-    let store = WorkerExecutionStore::open(&path).await.unwrap();
+    let store = SqliteExecutionStore::open(&path).await.unwrap();
     assert_eq!(
         store.dream_consumption(&session()).await.unwrap(),
         (Some(first), true)
@@ -168,7 +168,7 @@ async fn managed_dream_consumption_survives_restart_and_rejects_skips() {
 #[tokio::test]
 async fn direct_acp_turn_without_display_does_not_wake_for_dream() {
     let directory = tempfile::tempdir().unwrap();
-    let store = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+    let store = SqliteExecutionStore::open(&directory.path().join("worker.sqlite"))
         .await
         .unwrap();
     let mut scope = session();

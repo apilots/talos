@@ -2,6 +2,7 @@
 
 mod browser_host;
 pub(crate) mod builtin_model;
+pub(crate) mod host;
 pub(crate) mod mcp;
 mod metrics;
 mod output_logs;
@@ -10,18 +11,17 @@ mod provider;
 pub(crate) mod provisioning;
 pub(crate) mod resource_binding;
 mod resource_tools;
-pub(crate) mod rpc_host;
 #[allow(clippy::module_inception)]
 mod runtime;
 mod startup;
-pub use startup::WorkerManagement;
-pub(crate) use startup::WorkerStartup;
+pub use startup::ExecutionManagement;
+pub(crate) use startup::ExecutionStartup;
 
+pub use host::ExecutionHost;
 #[cfg(any(test, feature = "test-support"))]
 pub use mcp::prepare as prepare_mcp;
 pub(crate) use provider::create_llm_provider;
-pub use rpc_host::WorkerRpcHost;
-pub use runtime::{TalosWorker, TalosWorkerResources};
+pub use runtime::{ExecutionRuntime, SessionResources};
 
 pub use talos_browser::run_stdio as run_browser_mcp;
 

@@ -1,8 +1,8 @@
-use super::DatabaseAgentNodeStore;
+use super::SqliteNodeStore;
 use crate::sqlite_helpers::{storage_error, with_write_tx};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
-impl DatabaseAgentNodeStore {
+impl SqliteNodeStore {
     /// Materialize an owner-authenticated deletion confirmed by the authoritative
     /// directory, even when optional account synchronization is disabled.
     pub async fn reconcile_deleted_registration(

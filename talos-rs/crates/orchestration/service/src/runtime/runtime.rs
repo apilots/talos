@@ -19,7 +19,7 @@ use talos_tools_sandbox::{SandboxRuntimePaths, ToolSandbox};
 use crate::runtime::{create_llm_provider, mcp::prepare as prepare_mcp};
 
 #[derive(Clone)]
-pub struct TalosWorkerResources {
+pub struct SessionResources {
     pub attachment_reader: Arc<dyn AttachmentReader>,
     pub tool_image_store: Arc<dyn ToolImageStore>,
     pub session_owner: Option<String>,
@@ -27,7 +27,7 @@ pub struct TalosWorkerResources {
 
 /// One Agent execution runtime shared by embedded and standalone hosts.
 #[derive(Clone)]
-pub struct TalosWorker {
+pub struct ExecutionRuntime {
     pub(crate) resource_bindings: crate::runtime::resource_binding::ResourceBindings,
     pub(crate) system_info: talos_types::NodeSystemInfo,
     pub(crate) router: crate::agent::AgentRouter,
@@ -43,11 +43,11 @@ pub struct TalosWorker {
     mcp_credentials: McpCredentialStore,
     config_service: crate::config::ConfigService,
     background_tasks: Arc<talos_guard_task::GuardTasks>,
-    pub(crate) execution_store: Arc<talos_store::WorkerExecutionStore>,
-    pub(crate) worktrees: Arc<crate::workspace::WorkerWorktreeService>,
+    pub(crate) execution_store: Arc<talos_store::SqliteExecutionStore>,
+    pub(crate) worktrees: Arc<crate::workspace::WorktreeService>,
     pub(crate) execution_namespace: Arc<crate::runtime::startup::RuntimeLease>,
-    pub(crate) execution_boundary:
-        Arc<std::sync::Mutex<Option<crate::runtime::rpc_host::WorkerBoundary>>>,
+    pub(crate) execution_host:
+        Arc<std::sync::Mutex<Option<Arc<crate::runtime::host::ExecutionHost>>>>,
 }
 
 pub(crate) fn model_router(config: Arc<RwLock<Config>>) -> Arc<ReloadableLlmProviderRouter> {
@@ -64,8 +64,8 @@ pub(crate) fn model_router(config: Arc<RwLock<Config>>) -> Arc<ReloadableLlmProv
     )))
 }
 
-impl TalosWorker {
-    pub async fn build(config: Config, resources: TalosWorkerResources) -> TalosResult<Self> {
+impl ExecutionRuntime {
+    pub async fn build(config: Config, resources: SessionResources) -> TalosResult<Self> {
         Self::build_with_browser_host(config, resources, talos_types::BrowserHostKind::Native).await
     }
 
@@ -73,19 +73,19 @@ impl TalosWorker {
     /// resources extend Server and Native hosts; Desktop keeps its injected backend.
     pub async fn build_with_browser_host(
         config: Config,
-        resources: TalosWorkerResources,
+        resources: SessionResources,
         host: talos_types::BrowserHostKind,
     ) -> TalosResult<Self> {
-        let startup = crate::runtime::WorkerStartup::exclusive(&config)?;
+        let startup = crate::runtime::ExecutionStartup::exclusive(&config)?;
         Self::build_with_startup(config, resources, host, startup).await
     }
 
     pub async fn build_personal(
         config: Config,
-        resources: TalosWorkerResources,
+        resources: SessionResources,
         host: talos_types::BrowserHostKind,
     ) -> TalosResult<Self> {
-        let startup = crate::runtime::WorkerStartup::personal(&config).await?;
+        let startup = crate::runtime::ExecutionStartup::personal(&config).await?;
         let worker = Self::build_with_startup(config, resources, host, startup).await?;
         worker.start_acp_provisioning();
         Ok(worker)
@@ -98,12 +98,12 @@ impl TalosWorker {
 
     async fn build_with_startup(
         config: Config,
-        resources: TalosWorkerResources,
+        resources: SessionResources,
         host: talos_types::BrowserHostKind,
-        startup: crate::runtime::WorkerStartup,
+        startup: crate::runtime::ExecutionStartup,
     ) -> TalosResult<Self> {
         let (execution_namespace, execution_store) = startup.initialize().await?;
-        let local_history = Arc::new(crate::agent::execution_history::WorkerExecutionHistory(
+        let local_history = Arc::new(crate::agent::execution_history::ExecutionHistory(
             execution_store.clone(),
         ));
         let resource_dir = std::env::var_os("TALOS_RESOURCE_DIR").map(std::path::PathBuf::from);
@@ -112,7 +112,7 @@ impl TalosWorker {
         let provider_router = model_router(active_config.clone());
         let llm_provider_router: Arc<dyn LlmProviderRouter> = provider_router.clone();
         let worktrees = Arc::new(
-            crate::workspace::WorkerWorktreeService::new(
+            crate::workspace::WorktreeService::new(
                 execution_store.clone(),
                 config.talos_paths().talos_home.clone(),
             )
@@ -151,7 +151,7 @@ impl TalosWorker {
                 }),
         );
         tool_registry.set_worktree_control(Arc::new(
-            crate::workspace::worktree::WorkerWorktreeToolControl(worktrees.clone()),
+            crate::workspace::worktree::WorktreeToolControl(worktrees.clone()),
         ));
         tool_registry.set_image_store(resources.tool_image_store);
         register_core_local_tools(tool_registry.as_ref());
@@ -266,7 +266,7 @@ impl TalosWorker {
             worktrees: worktrees.clone(),
             browser: browser.clone(),
         };
-        let execution_boundary = Arc::new(std::sync::Mutex::new(None));
+        let execution_host = Arc::new(std::sync::Mutex::new(None));
         let router = crate::agent::AgentRouter::default();
         let agents =
             crate::manager::definitions::AgentDefinitions::new(definition_factory, router.clone())?;
@@ -309,7 +309,7 @@ impl TalosWorker {
             execution_store,
             worktrees,
             execution_namespace,
-            execution_boundary,
+            execution_host,
             background_tasks,
             system_info,
             resource_bindings,
@@ -335,23 +335,23 @@ impl TalosWorker {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn execution_store(&self) -> Arc<talos_store::WorkerExecutionStore> {
+    pub fn execution_store(&self) -> Arc<talos_store::SqliteExecutionStore> {
         self.execution_store.clone()
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn environment(&self) -> Arc<dyn agent_protocol::WorkerEnvironment> {
+    pub fn environment(&self) -> Arc<dyn agent_protocol::NodeEnvironment> {
         Arc::new(self.manager())
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn manager(&self) -> crate::manager::Manager {
         let owner = self
-            .execution_boundary
+            .execution_host
             .lock()
-            .expect("Worker boundary lock")
+            .expect("Execution host lock")
             .as_ref()
-            .map(|boundary| boundary.host.session_owner());
+            .map(|host| host.session_owner());
         self.build_manager(owner)
     }
 
@@ -500,11 +500,11 @@ impl TalosWorker {
 }
 
 #[derive(Clone)]
-pub(crate) struct WorkerSkillRootsResolver {
+pub(crate) struct PluginSkillRootsResolver {
     pub(crate) plugins: PluginManagerService,
 }
 
-impl SkillRootsResolver for WorkerSkillRootsResolver {
+impl SkillRootsResolver for PluginSkillRootsResolver {
     fn skill_roots(&self, config: &AgentKernelConfig) -> TalosResult<talos_skills::SkillRoots> {
         self.plugins.skill_roots(&config.skills)
     }

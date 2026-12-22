@@ -5,7 +5,7 @@ use std::time::Duration;
 use talos_agent::{AgentEventPipeline, AgentProvider};
 use talos_agent_api::{AgentEvent, AgentEventPayload};
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::WorkerExecutionStore;
+use talos_store::SqliteExecutionStore;
 use tokio::sync::{mpsc, oneshot};
 
 pub(crate) struct WaitingRunState {
@@ -15,7 +15,7 @@ pub(crate) struct WaitingRunState {
 
 /// Restore only the exact locally waiting Turn, never caller-supplied Provider state.
 pub(crate) async fn waiting_run_state(
-    store: &WorkerExecutionStore,
+    store: &SqliteExecutionStore,
     params: &AgentRunParams,
 ) -> TalosResult<Option<WaitingRunState>> {
     match params.intent {

@@ -1,6 +1,6 @@
 use super::*;
-use agent_protocol::{WorkerEnvironment, WorkerEnvironmentContext};
-pub(super) struct LocalSkills(pub Option<Arc<dyn WorkerEnvironment>>);
+use agent_protocol::{EnvironmentContext, NodeEnvironment};
+pub(super) struct LocalSkills(pub Option<Arc<dyn NodeEnvironment>>);
 impl AutomationSkillResolver for LocalSkills {
     fn resolve<'a>(
         &'a self,
@@ -15,7 +15,7 @@ impl AutomationSkillResolver for LocalSkills {
                     "Worker Skills are unavailable.",
                 )
             })?;
-            let context = WorkerEnvironmentContext {
+            let context = EnvironmentContext {
                 user_id: session.session.workspace.user_id.clone(),
                 username: None,
                 workspace_id: Some(session.session.workspace.workspace_id.clone()),
@@ -87,7 +87,7 @@ async fn local_skills_selects_only_system_documents_despite_external_collision()
     let session = context(AgentTurnRef::new("s", ""));
     let listed = environment
         .list_skills(
-            WorkerEnvironmentContext {
+            EnvironmentContext {
                 user_id: session.session.workspace.user_id.clone(),
                 username: None,
                 workspace_id: Some(session.session.workspace.workspace_id.clone()),

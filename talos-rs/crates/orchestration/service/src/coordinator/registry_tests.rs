@@ -3,11 +3,11 @@ use std::sync::Arc;
 use agent_protocol::AgentHarness;
 
 use super::super::test_support::{harness_factory, TestHarness};
-use super::WorkerRegistry;
+use super::HarnessRegistry;
 
 #[tokio::test]
 async fn registry_rejects_empty_worker_id() {
-    let registry = WorkerRegistry::new();
+    let registry = HarnessRegistry::new();
 
     let error = registry
         .register_worker(
@@ -24,7 +24,7 @@ async fn registry_rejects_empty_worker_id() {
 
 #[tokio::test]
 async fn registry_rejects_empty_deployment_agent_id() {
-    let registry = WorkerRegistry::new();
+    let registry = HarnessRegistry::new();
 
     let error = registry
         .register_worker(
@@ -43,7 +43,7 @@ async fn registry_rejects_empty_deployment_agent_id() {
 
 #[tokio::test]
 async fn deployment_refresh_keeps_the_registered_worker_endpoint() {
-    let registry = WorkerRegistry::new();
+    let registry = HarnessRegistry::new();
     let harness: Arc<dyn AgentHarness> = Arc::new(TestHarness);
     registry
         .register_worker(

@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use super::DatabaseSessionStore;
+use super::SqliteSessionStore;
 use crate::session::{SessionBinding, SessionRecord};
 use crate::sqlite_helpers::{
     decode_json, encode_json, non_negative_i64_as, StorageQueryExt, StorageRowExt,
@@ -115,7 +115,7 @@ pub(super) fn persisted_title(title: &str) -> &str {
     }
 }
 
-impl DatabaseSessionStore {
+impl SqliteSessionStore {
     #[cfg(test)]
     pub(crate) fn normalized_optional_string(value: Option<String>) -> Option<String> {
         crate::sqlite_helpers::normalized_optional_string(value)

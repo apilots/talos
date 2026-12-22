@@ -2,10 +2,10 @@
 use super::*;
 use crate::agent::session::BoundSession;
 use crate::execution::QueueResourceBinder;
-use crate::runtime::WorkerRpcHost;
+use crate::runtime::ExecutionHost;
 use agent_protocol::SessionScanScope;
 
-impl WorkerRpcHost {
+impl ExecutionHost {
     pub fn set_automation_scan_scope(&self, scope: SessionScanScope) {
         if let Ok(service) = self.execution.automation_service() {
             *service.scope.lock().expect("automation scan scope") = (scope, None);
@@ -32,7 +32,7 @@ impl WorkerRpcHost {
         });
     }
 }
-impl WorkerExecution {
+impl ExecutionEngine {
     pub(super) async fn scan_automation_at(
         &self,
         binder: &crate::execution::LocalResourceBinder,
@@ -96,7 +96,7 @@ impl SessionAutomationService {
         }
     }
 }
-impl WorkerExecution {
+impl ExecutionEngine {
     pub(crate) async fn run_automation(
         &self,
         binding: &Arc<BoundSession>,

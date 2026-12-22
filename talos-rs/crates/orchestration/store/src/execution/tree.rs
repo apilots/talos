@@ -9,7 +9,7 @@ use talos_types::{AgentPath, SessionTreeIdentity, SubagentRef};
 
 pub(super) type Cancellations = Arc<Mutex<HashMap<String, (String, Cancellation)>>>;
 
-impl WorkerExecutionStore {
+impl SqliteExecutionStore {
     /// Keep the live Harness signal only. It does not survive settlement or restart.
     pub fn observe_cancellation(&self, identity: AgentTurnRef, signal: Cancellation) {
         self.cancellations

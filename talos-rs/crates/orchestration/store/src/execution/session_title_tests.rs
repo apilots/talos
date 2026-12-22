@@ -3,7 +3,7 @@ use super::*;
 async fn title_result_replays_after_restart_and_rejects_other_scope_or_generation() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("worker.sqlite");
-    let store = WorkerExecutionStore::open(&path).await.unwrap();
+    let store = SqliteExecutionStore::open(&path).await.unwrap();
     admit(&store).await;
     let params = agent_protocol::AgentSessionTitleParams {
         mode: agent_protocol::AgentSessionTitleMode::Generate,
@@ -90,7 +90,7 @@ async fn title_result_replays_after_restart_and_rejects_other_scope_or_generatio
         save.await.unwrap();
     }
     store.pool.close().await;
-    let store = WorkerExecutionStore::open(&path).await.unwrap();
+    let store = SqliteExecutionStore::open(&path).await.unwrap();
     assert!(!store.needs_session_title(&params).await.unwrap());
     assert_eq!(
         store.read_session_title(&params).await.unwrap(),
@@ -134,12 +134,12 @@ async fn title_result_replays_after_restart_and_rejects_other_scope_or_generatio
 }
 
 async fn register_session(
-    store: &WorkerExecutionStore,
+    store: &SqliteExecutionStore,
     session_id: &str,
     title: Option<&str>,
-) -> crate::session::DatabaseSessionStore {
+) -> crate::session::SqliteSessionStore {
     let sessions =
-        crate::session::DatabaseSessionStore::new(std::sync::Arc::new(store.storage.clone()))
+        crate::session::SqliteSessionStore::new(std::sync::Arc::new(store.storage.clone()))
             .await
             .unwrap();
     let mut record = crate::test_support::test_session_record(session_id);

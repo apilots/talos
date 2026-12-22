@@ -1,13 +1,13 @@
 use std::{sync::Arc, time::Duration};
 
-use super::WorkerHarnessFactory;
+use super::HarnessFactory;
 use agent_protocol::{
     AgentAdmission, AgentContext, AgentFuture, AgentHarness, AgentInputParams,
     AgentInterruptParams, AgentResult, AgentRunExecution, AgentRunParams, AgentSessionContext,
 };
 use talos_agent_api::AgentInterruptOutcome;
 
-pub(crate) fn harness_factory(harness: Arc<dyn AgentHarness>) -> WorkerHarnessFactory {
+pub(crate) fn harness_factory(harness: Arc<dyn AgentHarness>) -> HarnessFactory {
     Arc::new(move |_| Ok(harness.clone()))
 }
 

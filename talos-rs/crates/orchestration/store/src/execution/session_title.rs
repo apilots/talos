@@ -9,7 +9,7 @@ pub struct ExecutionTitleText {
     pub assistant_response: String,
 }
 
-impl WorkerExecutionStore {
+impl SqliteExecutionStore {
     /// Return only the title prompt's existing 400-character prefixes from local facts.
     /// Large Tool bodies and message suffixes never enter the title execution process.
     pub async fn session_title_text(

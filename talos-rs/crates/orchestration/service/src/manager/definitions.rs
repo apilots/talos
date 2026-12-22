@@ -131,7 +131,7 @@ impl AgentDefinitions {
 
     pub(crate) fn workspace(
         &self,
-        context: &WorkerEnvironmentContext,
+        context: &EnvironmentContext,
         agent_id: &str,
     ) -> TalosResult<talos_config::EffectiveWorkspace> {
         let runtime = self.runtime(agent_id).ok_or_else(not_found)?;
@@ -155,7 +155,7 @@ impl AgentDefinitions {
     /// Discover a Provider before an Agent exists. Never publish a route or write a definition.
     pub(crate) async fn provider_models(
         &self,
-        context: &WorkerEnvironmentContext,
+        context: &EnvironmentContext,
         kind: AgentProviderKind,
         refresh: bool,
     ) -> TalosResult<talos_types::ModelListResponse> {
@@ -301,7 +301,7 @@ impl AgentDefinitions {
 impl AgentDefinitions {
     pub fn list(
         &self,
-        _context: WorkerEnvironmentContext,
+        _context: EnvironmentContext,
     ) -> AgentFuture<'_, TalosResult<AgentDefinitionListResult>> {
         Box::pin(async move {
             let _publication = self.factory.plugin_manager.begin_publication().await;
@@ -312,7 +312,7 @@ impl AgentDefinitions {
     }
     pub fn read(
         &self,
-        _context: WorkerEnvironmentContext,
+        _context: EnvironmentContext,
         params: AgentDefinitionReadParams,
     ) -> AgentFuture<'_, TalosResult<AgentDefinitionInfo>> {
         Box::pin(async move {
@@ -322,7 +322,7 @@ impl AgentDefinitions {
     }
     pub fn create(
         &self,
-        _context: WorkerEnvironmentContext,
+        _context: EnvironmentContext,
         params: AgentDefinitionCreateParams,
     ) -> AgentFuture<'_, TalosResult<AgentDefinitionInfo>> {
         Box::pin(async move {
@@ -374,7 +374,7 @@ impl AgentDefinitions {
     }
     pub fn update(
         &self,
-        _context: WorkerEnvironmentContext,
+        _context: EnvironmentContext,
         params: AgentDefinitionUpdateParams,
     ) -> AgentFuture<'_, TalosResult<AgentDefinitionInfo>> {
         Box::pin(async move {
@@ -419,7 +419,7 @@ impl AgentDefinitions {
     }
     pub fn delete(
         &self,
-        _context: WorkerEnvironmentContext,
+        _context: EnvironmentContext,
         params: AgentDefinitionDeleteParams,
     ) -> AgentFuture<'_, TalosResult<()>> {
         Box::pin(async move {

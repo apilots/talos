@@ -1,6 +1,6 @@
 use super::*;
-use crate::runtime::rpc_host::tests::UnusedFiles;
-use crate::runtime::{TalosWorker, TalosWorkerResources};
+use crate::runtime::host::tests::UnusedFiles;
+use crate::runtime::{ExecutionRuntime, SessionResources};
 use agent_protocol::{
     AgentExecutionCommand, AgentExecutionSettlement, AgentRunCheckpoint, AgentSessionContext,
 };
@@ -28,7 +28,7 @@ fn session_ctx(session_id: &str, user_id: &str, workspace_id: &str) -> AgentSess
 }
 
 async fn seed_run(
-    store: &WorkerExecutionStore,
+    store: &SqliteExecutionStore,
     session: &AgentSessionContext,
     turn_id: &str,
     project_id: Option<&str>,
@@ -66,8 +66,8 @@ async fn seed_run(
         .unwrap();
 }
 
-async fn setup(path: &std::path::Path) -> (Arc<WorkerExecutionStore>, ToolRegistry) {
-    let store = Arc::new(WorkerExecutionStore::open(path).await.unwrap());
+async fn setup(path: &std::path::Path) -> (Arc<SqliteExecutionStore>, ToolRegistry) {
+    let store = Arc::new(SqliteExecutionStore::open(path).await.unwrap());
     let registry = ToolRegistry::new();
     talos_tools::register_core_local_tools(&registry);
     registry.set_session_control(Arc::new(SessionToolControl::for_test(store.clone())));
@@ -357,9 +357,9 @@ async fn isolated_talos_worker_wires_session_tool_without_callbacks() {
     let dir = tempfile::tempdir().unwrap();
     let config = Config::default().with_runtime_paths(TalosPaths::from_home(dir.path().to_owned()));
 
-    let worker = TalosWorker::build(
+    let worker = ExecutionRuntime::build(
         config,
-        TalosWorkerResources {
+        SessionResources {
             attachment_reader: Arc::new(UnusedFiles),
             tool_image_store: Arc::new(UnusedFiles),
             session_owner: None,

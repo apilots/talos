@@ -1,5 +1,6 @@
 //! Agent bindings, presentation metadata, and name claims.
 use agent_protocol::{AgentDefinitionObservation, AgentPresentation};
+use async_trait::async_trait;
 use std::sync::Arc;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_storage::{Storage, StorageTransaction};
@@ -17,16 +18,74 @@ use crate::sqlite_helpers::{StorageQueryExt, StorageRowExt};
 
 const ERR_METADATA: &str = "Stored Agent metadata is invalid.";
 
-pub struct StorageAgentMetadataStore {
+#[async_trait]
+pub trait AgentStore: Send + Sync {
+    async fn save_binding(
+        &self,
+        target: &AgentRef,
+        definition: &AgentDefinitionObservation,
+    ) -> TalosResult<()>;
+
+    async fn save_agent(
+        &self,
+        target: &AgentRef,
+        user_id: &str,
+        definition: &AgentDefinitionObservation,
+        change: &AgentPresentation,
+    ) -> TalosResult<AgentPresentation>;
+
+    async fn read_agent_presentation(
+        &self,
+        node_id: &str,
+        agent_id: &str,
+        user_id: &str,
+    ) -> TalosResult<Option<AgentPresentation>>;
+
+    async fn save_agent_presentation(
+        &self,
+        node_id: &str,
+        agent_id: &str,
+        user_id: &str,
+        change: &AgentPresentation,
+    ) -> TalosResult<AgentPresentation>;
+
+    async fn retire_definition(&self, target: &AgentRef) -> TalosResult<()>;
+
+    async fn observe(
+        &self,
+        node_id: &str,
+        definitions: &[AgentDefinitionObservation],
+    ) -> TalosResult<()>;
+
+    async fn query_catalog(
+        &self,
+        params: AgentCatalogParams,
+    ) -> TalosResult<Vec<(String, agent_protocol::CatalogBinding)>>;
+
+    async fn list_agent_catalog_with_activity(
+        &self,
+        params: AgentCatalogParams,
+        user_id: &str,
+    ) -> TalosResult<Vec<AgentCatalogRecord>>;
+
+    async fn reserve_name(&self, target: &AgentRef, name: &str) -> TalosResult<AgentNameClaim>;
+
+    async fn release_name(&self, target: &AgentRef, name: &str) -> TalosResult<()>;
+}
+
+pub struct SqliteAgentStore {
     storage: Arc<dyn Storage>,
 }
 
-impl StorageAgentMetadataStore {
+impl SqliteAgentStore {
     pub fn new(storage: Arc<dyn Storage>) -> Self {
         Self { storage }
     }
+}
 
-    pub async fn save_binding(
+#[async_trait]
+impl AgentStore for SqliteAgentStore {
+    async fn save_binding(
         &self,
         target: &AgentRef,
         definition: &AgentDefinitionObservation,
@@ -49,7 +108,7 @@ impl StorageAgentMetadataStore {
     }
 
     /// Persist both the confirmed definition binding and user presentation on the unified row in one transaction.
-    pub async fn save_agent(
+    async fn save_agent(
         &self,
         target: &AgentRef,
         user_id: &str,
@@ -92,7 +151,7 @@ impl StorageAgentMetadataStore {
     }
 
     /// Read active user presentation metadata from the unified `agents` row.
-    pub async fn read_agent_presentation(
+    async fn read_agent_presentation(
         &self,
         node_id: &str,
         agent_id: &str,
@@ -115,7 +174,7 @@ impl StorageAgentMetadataStore {
     }
 
     /// Update presentation metadata on the unified `agents` row with optimistic revision check.
-    pub async fn save_agent_presentation(
+    async fn save_agent_presentation(
         &self,
         node_id: &str,
         agent_id: &str,
@@ -148,7 +207,7 @@ impl StorageAgentMetadataStore {
     }
 
     /// Retire one confirmed Worker deletion while retaining its historical metadata.
-    pub async fn retire_definition(&self, target: &AgentRef) -> TalosResult<()> {
+    async fn retire_definition(&self, target: &AgentRef) -> TalosResult<()> {
         let mut transaction = self.storage.begin_transaction().await?;
         transaction
             .execute(
@@ -167,7 +226,7 @@ impl StorageAgentMetadataStore {
 
     /// Replace one authorized snapshot. Callers must acquire the inventory guard
     /// before reading the Worker and retain it through this commit.
-    pub async fn observe(
+    async fn observe(
         &self,
         node_id: &str,
         definitions: &[AgentDefinitionObservation],
@@ -203,6 +262,29 @@ impl StorageAgentMetadataStore {
         Self::reconcile_name_reservations(transaction.as_mut(), node_id).await?;
         transaction.commit().await
     }
+
+    async fn query_catalog(
+        &self,
+        params: AgentCatalogParams,
+    ) -> TalosResult<Vec<(String, agent_protocol::CatalogBinding)>> {
+        self.query_catalog_rows(params).await
+    }
+
+    async fn list_agent_catalog_with_activity(
+        &self,
+        params: AgentCatalogParams,
+        user_id: &str,
+    ) -> TalosResult<Vec<AgentCatalogRecord>> {
+        self.list_catalog_with_activity_rows(params, user_id).await
+    }
+
+    async fn reserve_name(&self, target: &AgentRef, name: &str) -> TalosResult<AgentNameClaim> {
+        self.reserve_name_claim(target, name).await
+    }
+
+    async fn release_name(&self, target: &AgentRef, name: &str) -> TalosResult<()> {
+        self.release_name_claim(target, name).await
+    }
 }
 
 async fn upsert_observation(
@@ -212,13 +294,8 @@ async fn upsert_observation(
     now: &str,
 ) -> TalosResult<()> {
     if !value.system {
-        StorageAgentMetadataStore::check_name(
-            transaction,
-            node_id,
-            &value.agent_id,
-            value.name.trim(),
-        )
-        .await?;
+        SqliteAgentStore::check_name(transaction, node_id, &value.agent_id, value.name.trim())
+            .await?;
     }
     let updated = transaction
         .execute(

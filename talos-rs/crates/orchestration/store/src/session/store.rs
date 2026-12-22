@@ -86,13 +86,13 @@ pub trait SessionStore: Send + Sync {
     async fn delete_session_tree(&self, tree_root_session_id: &str) -> TalosResult<bool>;
 }
 
-pub struct DatabaseSessionStore {
+pub struct SqliteSessionStore {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) journal: tokio::sync::OnceCell<crate::test_support::Journal>,
     pub(crate) storage: Arc<dyn Storage>,
 }
 
-impl DatabaseSessionStore {
+impl SqliteSessionStore {
     /// Check all Session bindings before granting anonymous host-wide maintenance.
     pub async fn has_owner_outside_anonymous_scope(&self, user_id: &str) -> TalosResult<bool> {
         self.storage
@@ -133,8 +133,8 @@ impl DatabaseSessionStore {
     }
 
     /// Constructs automation persistence on the exact original transaction owner.
-    pub fn automation_store(&self) -> crate::automation::goal_loop::DatabaseAutomationStore {
-        crate::automation::goal_loop::DatabaseAutomationStore::new(self.storage.clone())
+    pub fn automation_store(&self) -> crate::automation::goal_loop::SqliteAutomationStore {
+        crate::automation::goal_loop::SqliteAutomationStore::new(self.storage.clone())
     }
 
     pub async fn new(storage: Arc<dyn Storage>) -> TalosResult<Self> {
@@ -153,7 +153,7 @@ impl DatabaseSessionStore {
 }
 
 #[async_trait]
-impl SessionStore for DatabaseSessionStore {
+impl SessionStore for SqliteSessionStore {
     async fn is_personal_agent_conversation(&self, record: &SessionRecord) -> TalosResult<bool> {
         self.storage
             .exists(

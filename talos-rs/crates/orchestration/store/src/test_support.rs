@@ -1,12 +1,12 @@
 //! Shared synthetic Worker facts for product-side projection tests.
-use crate::session::{DatabaseSessionStore, SessionStore};
+use crate::session::{SessionStore, SqliteSessionStore};
 use agent_protocol::{
     AgentCommittedEvent, AgentExecutionPurpose, AgentExecutionSettlement, AgentSessionEventCursor,
 };
 use talos_agent_api::{AgentEvent, AgentEventPayload, AgentMessageRole, AgentRunMetrics};
 use talos_error::{TalosError, TalosResult};
 
-pub struct TestWorkerEvents {
+pub struct TestExecutionEvents {
     pub events: Vec<AgentEvent>,
     pub metrics: Option<AgentRunMetrics>,
     pub automation_origin: Option<talos_types::AutomationTurnOrigin>,
@@ -14,7 +14,7 @@ pub struct TestWorkerEvents {
     pub after_cursor: Option<Option<AgentSessionEventCursor>>,
     pub history_supplement: Option<talos_agent_api::trajectory::SessionHistorySupplement>,
 }
-impl TestWorkerEvents {
+impl TestExecutionEvents {
     pub fn new(events: Vec<AgentEvent>) -> Self {
         Self {
             events,
@@ -44,14 +44,14 @@ pub fn last_projected_event(commit: DeliveryCommit) -> crate::session::AgentEven
         .expect("terminal Worker projection")
 }
 
-pub trait ProjectTestWorkerEvents {
+pub trait ProjectTestEvents {
     fn project_test_events(
         &self,
-        batch: TestWorkerEvents,
+        batch: TestExecutionEvents,
     ) -> impl std::future::Future<Output = TalosResult<DeliveryCommit>> + Send;
 }
-impl ProjectTestWorkerEvents for DatabaseSessionStore {
-    async fn project_test_events(&self, batch: TestWorkerEvents) -> TalosResult<DeliveryCommit> {
+impl ProjectTestEvents for SqliteSessionStore {
+    async fn project_test_events(&self, batch: TestExecutionEvents) -> TalosResult<DeliveryCommit> {
         let first = batch
             .events
             .first()
@@ -228,14 +228,14 @@ pub fn test_session_record(session_id: &str) -> crate::session::SessionRecord {
 
 /// Isolated real Worker database and JSONL files, created only for journal tests.
 pub struct Journal {
-    pub worker: std::sync::Arc<crate::WorkerExecutionStore>,
+    pub worker: std::sync::Arc<crate::SqliteExecutionStore>,
     _dir: tempfile::TempDir,
 }
 
 impl Journal {
     pub(crate) async fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let worker = crate::WorkerExecutionStore::open(&dir.path().join("worker.sqlite"))
+        let worker = crate::SqliteExecutionStore::open(&dir.path().join("worker.sqlite"))
             .await
             .unwrap();
         Self {
@@ -279,7 +279,7 @@ impl crate::session::SessionRecord {
     }
 }
 
-impl DatabaseSessionStore {
+impl SqliteSessionStore {
     pub async fn test_journal(&self) -> &Journal {
         self.journal.get_or_init(Journal::new).await
     }

@@ -67,11 +67,11 @@ pub trait FileStore: Send + Sync {
 }
 
 /// SQLite-backed file repository.
-pub struct DatabaseFileStore {
+pub struct SqliteFileStore {
     storage: talos_storage::SqliteStorage,
 }
 
-impl DatabaseFileStore {
+impl SqliteFileStore {
     pub fn new(storage: &talos_storage::SqliteStorage) -> Self {
         Self {
             storage: storage.clone(),
@@ -181,7 +181,7 @@ async fn ensure_project_exists_for_owner(
 }
 
 #[async_trait]
-impl FileStore for DatabaseFileStore {
+impl FileStore for SqliteFileStore {
     async fn create_file(&self, record: FileRecord) -> TalosResult<()> {
         let metadata_json = encode_json(&record.metadata, "file metadata")?;
         let size_bytes = record.size_bytes.map(size_to_i64).transpose()?;

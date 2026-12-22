@@ -2,11 +2,11 @@
 use super::*;
 use crate::create_agent_harness;
 use crate::manager::{plugins::PluginManagerService, Manager};
-use crate::runtime::WorkerRpcHost;
+use crate::runtime::ExecutionHost;
 use crate::turn_test_support::{
     context, open_journal, run_params, FakeMode, FakeProvider, TEST_AGENT_ID,
 };
-use agent_protocol::{AgentHarness, WorkerAutomationAction as Action, WorkerAutomationCommand};
+use agent_protocol::{AgentHarness, AutomationCommand, AutomationCommandAction as Action};
 use std::sync::RwLock;
 use std::time::Duration;
 use talos_config::{Config, TalosPaths, WorkspaceDefinition};
@@ -36,9 +36,9 @@ where
 
 fn worker(
     home: &tempfile::TempDir,
-    store: Arc<talos_store::WorkerExecutionStore>,
+    store: Arc<talos_store::SqliteExecutionStore>,
     agent: &str,
-) -> (Arc<WorkerRpcHost>, FakeProvider) {
+) -> (Arc<ExecutionHost>, FakeProvider) {
     let settings = config(home.path());
     let plugins =
         PluginManagerService::with_manager(talos_plugin::PluginManager::with_state_store(
@@ -61,7 +61,7 @@ fn worker(
         store.clone(),
         Default::default(),
     );
-    let execution = crate::execution::WorkerExecution::new(
+    let execution = crate::execution::ExecutionEngine::new(
         "embedded".into(),
         settings,
         vec![(agent.into(), harness)],
@@ -69,23 +69,24 @@ fn worker(
     .with_execution_store(store)
     .with_environment(Arc::new(manager));
     let finished = execution.stopped_token();
-    let host = Arc::new(WorkerRpcHost {
+    let host = Arc::new(ExecutionHost {
         execution,
         resources: None,
         binder: Arc::new(|_| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) })),
         finished,
+        kind: talos_error::SessionOwnerKind::Server,
     });
     (host, provider)
 }
 
-fn command(action: Action) -> WorkerAutomationCommand {
-    WorkerAutomationCommand {
+fn command(action: Action) -> AutomationCommand {
+    AutomationCommand {
         owner: "user-1".into(),
         action,
     }
 }
 
-fn create_goal() -> WorkerAutomationCommand {
+fn create_goal() -> AutomationCommand {
     command(Action::Execute(AutomationAction::Goal {
         action: GoalAction::Create {
             objective: "inspect".into(),
@@ -196,7 +197,7 @@ async fn cli_management_joins_live_and_closed_worker_without_admitting_turns() {
     let home = tempfile::tempdir().unwrap();
     let settings = config(home.path()).read().unwrap().clone();
     let peer = uuid::Uuid::new_v4().to_string();
-    let (lease, journal) = crate::runtime::WorkerStartup::personal(&settings)
+    let (lease, journal) = crate::runtime::ExecutionStartup::personal(&settings)
         .await
         .unwrap()
         .initialize()
@@ -208,7 +209,7 @@ async fn cli_management_joins_live_and_closed_worker_without_admitting_turns() {
     let live = executor
         .local_harness("default".into(), peer.clone(), host.local_resources())
         .unwrap();
-    let entry = crate::runtime::WorkerManagement::open(&settings, peer.clone())
+    let entry = crate::runtime::ExecutionManagement::open(&settings, peer.clone())
         .await
         .unwrap()
         .unwrap();
@@ -291,7 +292,7 @@ async fn cli_management_joins_live_and_closed_worker_without_admitting_turns() {
     forbidden.context.session = goal.session.clone();
     assert!(client.start(forbidden).await.is_err());
     drop((held, client, entry, live, host, lease));
-    let reopened = crate::runtime::WorkerManagement::open(&settings, peer)
+    let reopened = crate::runtime::ExecutionManagement::open(&settings, peer)
         .await
         .unwrap()
         .unwrap();

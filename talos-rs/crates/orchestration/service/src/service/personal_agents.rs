@@ -7,7 +7,7 @@ use agent_protocol::{
 };
 use std::sync::Arc;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::personal_agent::{AgentNameClaim, StorageAgentMetadataStore};
+use talos_store::agent::{AgentNameClaim, AgentStore};
 use talos_types::*;
 
 impl TalosService {
@@ -56,7 +56,7 @@ impl TalosService {
         &self,
         actor: &Actor,
         node: &str,
-    ) -> TalosResult<Arc<dyn agent_protocol::WorkerEnvironment>> {
+    ) -> TalosResult<Arc<dyn agent_protocol::NodeEnvironment>> {
         let node_id = self.agent_management_node(actor, node).await?;
         self.access
             .coordinator()
@@ -76,11 +76,11 @@ impl TalosService {
     }
 
     /// Install the presentation and inventory projection for Agent management.
-    pub fn with_agent_management(mut self, store: Arc<StorageAgentMetadataStore>) -> Self {
+    pub fn with_agent_management(mut self, store: Arc<dyn AgentStore>) -> Self {
         self.agent_metadata = Some(store);
         self
     }
-    pub(super) fn agent_metadata_store(&self) -> TalosResult<&StorageAgentMetadataStore> {
+    pub(super) fn agent_metadata_store(&self) -> TalosResult<&dyn AgentStore> {
         self.agent_metadata.as_deref().ok_or_else(|| {
             TalosError::new(
                 ErrorCode::ServiceUnavailable,
@@ -136,7 +136,7 @@ impl TalosService {
         Ok(())
     }
     async fn validate_agent_avatar(
-        environment: &dyn agent_protocol::WorkerEnvironment,
+        environment: &dyn agent_protocol::NodeEnvironment,
         actor: &Actor,
         avatar: &AgentAvatar,
     ) -> TalosResult<()> {
@@ -387,7 +387,7 @@ impl TalosService {
     /// Keep an uncertain write reserved until the target Worker confirms it.
     async fn settle_agent_name_claim(
         &self,
-        catalog: &StorageAgentMetadataStore,
+        catalog: &dyn AgentStore,
         target: &AgentRef,
         name: &str,
         claim: AgentNameClaim,

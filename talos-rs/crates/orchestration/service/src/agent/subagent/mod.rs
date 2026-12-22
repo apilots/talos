@@ -4,7 +4,7 @@ use agent_protocol::{AgentSessionContext, ChildSession};
 use std::sync::Arc;
 use talos_agent_api::ActiveTurnState;
 use talos_error::{TalosError, TalosResult};
-use talos_store::WorkerExecutionStore;
+use talos_store::SqliteExecutionStore;
 use talos_tools::{AgentControl, AgentControlFuture};
 use talos_types::SessionTreeIdentity;
 use talos_types::{
@@ -25,9 +25,9 @@ const MAX_AGENT_TREE_RESPONSE_BYTES: usize = 32 * 1024;
 
 #[derive(Clone)]
 pub(crate) struct SubagentService {
-    pub(crate) store: Arc<WorkerExecutionStore>,
+    pub(crate) store: Arc<SqliteExecutionStore>,
     pub(crate) session: AgentSessionContext,
-    pub(crate) execution: Option<std::sync::Weak<crate::runtime::WorkerRpcHost>>,
+    pub(crate) execution: Option<std::sync::Weak<crate::runtime::ExecutionHost>>,
 }
 
 impl AgentControl for SubagentService {

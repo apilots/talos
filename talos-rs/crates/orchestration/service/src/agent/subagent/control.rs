@@ -10,7 +10,7 @@ impl SubagentService {
     pub(super) fn execution(
         &self,
         caller: &AgentCaller,
-    ) -> TalosResult<(Arc<crate::runtime::WorkerRpcHost>, String)> {
+    ) -> TalosResult<(Arc<crate::runtime::ExecutionHost>, String)> {
         let host = self
             .execution
             .as_ref()

@@ -80,16 +80,16 @@ async fn idle_maintenance_skips_worker_activity_missing_from_the_server() {
 }
 
 async fn retention_target(storage: &SqliteStorage, id: &str) -> talos_store::node::NodeRecord {
-    use talos_store::node::AgentNodeStore;
-    talos_store::node::DatabaseAgentNodeStore::new(storage)
+    use talos_store::node::NodeStore;
+    talos_store::node::SqliteNodeStore::new(storage)
         .get(id)
         .await
         .unwrap()
         .unwrap()
 }
 
-fn profile_retention_request() -> agent_protocol::WorkerProfileRetentionRequest {
-    agent_protocol::WorkerProfileRetentionRequest {
+fn profile_retention_request() -> agent_protocol::ProfileRetentionRequest {
+    agent_protocol::ProfileRetentionRequest {
         completed_before_ms: i64::MAX,
         batch_size: 10,
         max_batches: 1,
@@ -149,7 +149,7 @@ async fn profile_retention_runs_only_when_embedded_worker_is_enabled() {
 async fn profile_retention_skips_personal_and_unpublished_workers() {
     let directory = tempfile::tempdir().unwrap();
     let journal = Arc::new(
-        talos_store::WorkerExecutionStore::open(&directory.path().join("execution.sqlite"))
+        talos_store::SqliteExecutionStore::open(&directory.path().join("execution.sqlite"))
             .await
             .unwrap(),
     );

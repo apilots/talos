@@ -8,16 +8,16 @@ use crate::coordinator::AgentCoordinator;
 use crate::session::{CreateSessionParams, SessionService};
 use agent_protocol::AgentEventReducer;
 use talos_agent_api::{AgentEvent, AgentEventPayload, AgentStopReason, AgentTurnCompleted};
-use talos_store::project::{ProjectStore, StorageProjectStore};
-use talos_store::session::{DatabaseSessionStore, SessionRecord};
+use talos_store::project::{ProjectStore, SqliteProjectStore};
+use talos_store::session::{SessionRecord, SqliteSessionStore};
 use talos_types::talos::SessionSource;
 use talos_types::{
     AgentTurnRef, SessionConf, SessionTreeIdentity, SubagentRef, UserPermissionMode,
 };
 struct TestServices {
     sessions: Arc<SessionService>,
-    store: Arc<DatabaseSessionStore>,
-    journal: Arc<talos_store::WorkerExecutionStore>,
+    store: Arc<SqliteSessionStore>,
+    journal: Arc<talos_store::SqliteExecutionStore>,
     project_id: String,
     _workspace: tempfile::TempDir,
 }
@@ -25,7 +25,7 @@ struct TestServices {
 async fn test_services() -> TestServices {
     let config = config_with_model("anthropic", "test-model");
     let storage = talos_store::in_memory_storage().await.unwrap();
-    let store = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
+    let store = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
     let workspace = tempfile::tempdir().unwrap();
     let config = config.with_workspace_definition(talos_config::WorkspaceDefinition::new(
         talos_config::DEFAULT_WORKSPACE_ID,
@@ -33,7 +33,7 @@ async fn test_services() -> TestServices {
     ));
     let executor = Arc::new(RecordingAgentExecution::default());
     let coordinator: Arc<dyn AgentCoordinator> = Arc::new(RecordingAgentCoordinator);
-    let (coordinator, journal) = crate::test_worker::durable_with_provider_and_fault_and_queue(
+    let (coordinator, journal) = crate::test_runtime::durable_with_provider_and_fault_and_queue(
         storage.pool().clone(),
         crate::test_support::with_environment(coordinator, config.clone()).await,
         RecordingProvider::new(executor),
@@ -51,13 +51,13 @@ async fn test_services() -> TestServices {
                 Some(workspace.path().to_path_buf()),
             )
             .with_execution_history(journal.clone())
-            .with_worktrees(Arc::new(crate::workspace::WorkerWorktreeService::new(
+            .with_worktrees(Arc::new(crate::workspace::WorktreeService::new(
                 journal.clone(),
                 workspace.path().to_path_buf(),
             ))),
         ),
     );
-    let projects = Arc::new(StorageProjectStore::new(storage).await.unwrap());
+    let projects = Arc::new(SqliteProjectStore::new(storage).await.unwrap());
     let project = projects
         .create_project_on_node("Project", workspace.path(), "user-1", "embedded")
         .await
@@ -109,7 +109,7 @@ async fn create_parent(services: &TestServices, id: &str, turn: &str) -> AgentTu
         1,
     )
     .unwrap();
-    crate::test_worker::seed_running_worker(
+    crate::test_runtime::seed_running_worker(
         &services.sessions,
         &services.store,
         &services.journal,
@@ -180,7 +180,7 @@ async fn admit_child(
             }),
         });
     }
-    crate::test_worker::seed_journal(&services.journal, async { context }, events, None, None)
+    crate::test_runtime::seed_journal(&services.journal, async { context }, events, None, None)
         .await;
     child
 }

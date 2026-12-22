@@ -12,8 +12,8 @@ use talos_agent_api::{
 use talos_app_protocol::requests::ClientRequestParams;
 use talos_app_server::{AppServerApplication, TalosApplicationAdapter};
 use talos_service::manager::files::FileService;
-use talos_store::file::DatabaseFileStore;
-use talos_store::session::{DatabaseSessionStore, SessionRecord, SessionStore};
+use talos_store::file::SqliteFileStore;
+use talos_store::session::{SessionRecord, SessionStore, SqliteSessionStore};
 use talos_types::talos::{SessionSourceProvider, SessionSourceType, TalosToolProgressKind};
 
 pub(super) fn test_router(state: Arc<HttpApiState>) -> Router {
@@ -153,7 +153,7 @@ pub(crate) async fn test_file_service(
     let operator = Operator::new(Memory::default()).unwrap().finish();
     std::sync::Arc::new(
         FileService::new(
-            std::sync::Arc::new(DatabaseFileStore::new(&storage)),
+            std::sync::Arc::new(SqliteFileStore::new(&storage)),
             BTreeMap::from([("local".to_string(), operator)]),
             config,
             std::env::temp_dir().join("talos-test-uploads"),
@@ -162,13 +162,12 @@ pub(crate) async fn test_file_service(
     )
 }
 
-pub(crate) async fn test_database_stores(
-) -> (Arc<DatabaseSessionStore>, talos_service::ProductNodeAccess) {
+pub(crate) async fn test_database_stores() -> (Arc<SqliteSessionStore>, talos_service::NodeAccess) {
     let storage = talos_store::in_memory_storage_with_max_connections(5)
         .await
         .unwrap();
-    let node_store = Arc::new(talos_store::node::DatabaseAgentNodeStore::new(&storage));
-    use talos_store::node::AgentNodeStore;
+    let node_store = Arc::new(talos_store::node::SqliteNodeStore::new(&storage));
+    use talos_store::node::NodeStore;
     node_store
         .upsert_embedded(
             talos_types::NodeStatus::Enabled,
@@ -176,15 +175,14 @@ pub(crate) async fn test_database_stores(
         )
         .await
         .unwrap();
-    let nodes = talos_service::ProductNodeAccess::local(node_store, Default::default());
+    let nodes = talos_service::NodeAccess::local(node_store, Default::default());
     (
-        Arc::new(DatabaseSessionStore::new(storage).await.unwrap()),
+        Arc::new(SqliteSessionStore::new(storage).await.unwrap()),
         nodes,
     )
 }
 
-pub(crate) async fn test_session_store(
-) -> (Arc<DatabaseSessionStore>, talos_service::ProductNodeAccess) {
+pub(crate) async fn test_session_store() -> (Arc<SqliteSessionStore>, talos_service::NodeAccess) {
     let (store, nodes) = test_database_stores().await;
     store
         .insert_session_record(&SessionRecord {
@@ -230,12 +228,12 @@ pub(crate) async fn test_session_store(
     (store, nodes)
 }
 
-pub(crate) struct WorkerFixture {
+pub(crate) struct ExecutionEventFixture {
     pub events: Vec<CanonicalAgentEvent>,
     pub continuation: Option<talos_agent_api::AgentContinuationRef>,
 }
 
-pub(crate) async fn running_agent_events(session_id: &str, turn_id: &str) -> WorkerFixture {
+pub(crate) async fn running_agent_events(session_id: &str, turn_id: &str) -> ExecutionEventFixture {
     let identity = AgentTurnRef::new(session_id, turn_id);
     let (pipeline, _sink, _progress) = AgentEventPipeline::fresh(identity);
     let mut admission = vec![pipeline
@@ -256,7 +254,7 @@ pub(crate) async fn running_agent_events(session_id: &str, turn_id: &str) -> Wor
             .await
             .expect("test initial User message should be valid"),
     );
-    WorkerFixture {
+    ExecutionEventFixture {
         events: admission,
         continuation: None,
     }
@@ -266,7 +264,7 @@ pub(crate) async fn waiting_agent_events(
     session_id: &str,
     turn_id: &str,
     action: PendingUserAction,
-) -> WorkerFixture {
+) -> ExecutionEventFixture {
     let identity = AgentTurnRef::new(session_id, turn_id);
     let (pipeline, sink, mut progress) = AgentEventPipeline::fresh(identity.clone());
     let mut admission = vec![pipeline
@@ -324,7 +322,7 @@ pub(crate) async fn waiting_agent_events(
         .await
         .expect("test waiting event should be valid");
     admission.push(waiting);
-    WorkerFixture {
+    ExecutionEventFixture {
         events: admission,
         continuation: Some(talos_agent_api::AgentContinuationRef {
             opaque_id: "continuation-test".into(),
@@ -334,7 +332,7 @@ pub(crate) async fn waiting_agent_events(
 
 pub(crate) async fn mock_provider_turn(
     params: talos_agent::SessionTurnParams,
-    worker: Arc<talos_store::WorkerExecutionStore>,
+    worker: Arc<talos_store::SqliteExecutionStore>,
 ) -> TalosResult<talos_agent::SessionTurnResult> {
     let identity = params.context.identity();
     let checkpoint = if params.continuation.is_some() {

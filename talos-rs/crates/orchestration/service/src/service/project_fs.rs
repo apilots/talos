@@ -1,7 +1,7 @@
 use super::super::mapping::project_info_from_record;
 use super::{ServiceResult, TalosService};
 use crate::Actor;
-use agent_protocol::WorkerEnvironment;
+use agent_protocol::NodeEnvironment;
 use std::sync::Arc;
 use talos_types::*;
 
@@ -10,7 +10,7 @@ impl TalosService {
         &self,
         actor: &Actor,
         node_id: Option<&str>,
-    ) -> ServiceResult<Arc<dyn WorkerEnvironment>> {
+    ) -> ServiceResult<Arc<dyn NodeEnvironment>> {
         let node = self
             .connect_selected_computer(actor, node_id.unwrap_or("embedded"))
             .await?;

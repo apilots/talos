@@ -29,7 +29,7 @@ async fn waiting_continuation_survives_manager_restart_without_reissuing_input()
 async fn restarted_manager() -> (
     TurnService,
     Arc<RecordingAgentExecution>,
-    Arc<DatabaseSessionStore>,
+    Arc<SqliteSessionStore>,
     AgentTurnRef,
 ) {
     let execution = Arc::new(RecordingAgentExecution::default());

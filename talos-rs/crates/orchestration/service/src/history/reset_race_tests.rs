@@ -6,7 +6,7 @@ use talos_store::session::{SessionRecord, SessionStore};
 
 async fn reset_fixture() -> (
     tempfile::TempDir,
-    Arc<DatabaseSessionStore>,
+    Arc<SqliteSessionStore>,
     SessionHistoryService,
     Arc<test_support::JournalProbe>,
 ) {
@@ -20,7 +20,7 @@ async fn reset_fixture() -> (
         .unwrap(),
     ));
     run_test_migrations(storage.inner.pool()).await;
-    let store = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
+    let store = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
     store
         .insert_session_record(&SessionRecord {
             workspace_id: "workspace".into(),
@@ -40,7 +40,7 @@ async fn reset_fixture() -> (
     )
 }
 
-async fn clear_worker_history(store: &DatabaseSessionStore) {
+async fn clear_worker_history(store: &SqliteSessionStore) {
     let journal = store.test_journal().await;
     let context = agent_protocol::AgentSessionContext {
         session_id: "session-1".into(),

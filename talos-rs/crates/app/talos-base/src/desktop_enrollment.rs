@@ -17,14 +17,14 @@ use talos_types::{
 const CREDENTIAL_LIFETIME_SECONDS: i64 = 365 * 24 * 60 * 60;
 
 /// Borrow the existing host resources; enrollment never creates another Worker.
-pub(crate) struct WorkerEnrollment<'a> {
+pub(crate) struct ComputerEnrollment<'a> {
     pub host: &'a crate::application_host::ApplicationHost,
     pub config: &'a talos_config::Config,
     pub store: &'a talos_config::YamlConfigStore,
     pub account: &'a talos_service::AccountService,
     pub auth: &'a std::sync::Arc<dyn talos_auth::AuthService>,
     pub worker: &'a std::sync::Arc<tokio::sync::Mutex<Option<ConnectionsSession>>>,
-    pub execution: &'a talos_service::runtime::TalosWorker,
+    pub execution: &'a talos_service::runtime::ExecutionRuntime,
     pub device_name: &'a str,
     pub worker_failures: &'a tokio::sync::watch::Sender<Option<talos_error::ApiError>>,
 }
@@ -32,7 +32,7 @@ pub(crate) struct WorkerEnrollment<'a> {
 pub(super) fn control_plane_trusted_ca_pem(
     config: &talos_config::CloudConfig,
 ) -> TalosResult<Option<String>> {
-    talos_service::read_worker_trusted_ca(config.agent_trusted_ca_file.as_deref())?
+    talos_service::read_trusted_ca(config.agent_trusted_ca_file.as_deref())?
         .map(String::from_utf8)
         .transpose()
         .map_err(|error| {
@@ -46,7 +46,7 @@ impl DesktopApplication {
         recover_node_id: Option<String>,
         request_actor: Option<&talos_service::Actor>,
     ) -> TalosResult<DesktopWorkerIdentityResponse> {
-        let identity = WorkerEnrollment {
+        let identity = ComputerEnrollment {
             host: &self.host,
             config: &self.config,
             store: &self.store,
@@ -65,7 +65,7 @@ impl DesktopApplication {
     }
 }
 
-impl WorkerEnrollment<'_> {
+impl ComputerEnrollment<'_> {
     pub(crate) async fn enroll_worker(
         &self,
         recover_node_id: Option<String>,

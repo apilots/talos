@@ -1,6 +1,6 @@
 use super::*;
 
-impl WorkerExecutionStore {
+impl SqliteExecutionStore {
     /// Create an isolated journal for callers without an application startup.
     pub async fn open(path: &Path) -> TalosResult<Self> {
         if let Some(parent) = path.parent() {

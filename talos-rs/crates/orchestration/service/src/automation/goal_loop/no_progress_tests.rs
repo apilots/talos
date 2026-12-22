@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_support::{DeliveryCommit, TestWorkerEvents};
+use crate::test_support::{DeliveryCommit, TestExecutionEvents};
 use talos_agent_api::{
     AgentMessage, AgentMessageBlock, AgentMessageBlockContent, AgentMessageBlockStatus,
     AgentMessageRole, AgentMessageStatus, AgentToolCall, AgentToolCallArguments,
@@ -52,7 +52,7 @@ async fn append_tool_call(
         crate::test_support::canonical_completed_message_events(identity.clone(), message, sequence)
     {
         commit = store
-            .project_test_events(TestWorkerEvents::new(vec![event]))
+            .project_test_events(TestExecutionEvents::new(vec![event]))
             .await
             .unwrap();
     }

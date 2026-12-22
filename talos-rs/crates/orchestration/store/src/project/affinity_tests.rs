@@ -1,8 +1,8 @@
-use super::{ProjectStore, StorageProjectStore};
+use super::{ProjectStore, SqliteProjectStore};
 use crate::test_support::test_session_record;
 use crate::{
     migration,
-    session::{DatabaseSessionStore, SessionQuery, SessionRecord, SessionStore},
+    session::{SessionQuery, SessionRecord, SessionStore, SqliteSessionStore},
 };
 use std::{path::Path, sync::Arc};
 use talos_error::ErrorCode;
@@ -14,7 +14,7 @@ async fn project_bindings_and_session_lists_preserve_node_affinity() {
     migration::run_migrations(storage.pool(), &migration::test_migrations_dir())
         .await
         .unwrap();
-    let store = StorageProjectStore::new(storage.clone()).await.unwrap();
+    let store = SqliteProjectStore::new(storage.clone()).await.unwrap();
     let first = store
         .create_project("p-a", "user-1", "worker-a", "A", Path::new("/a"), 10)
         .await
@@ -36,7 +36,7 @@ async fn project_bindings_and_session_lists_preserve_node_affinity() {
         .unwrap_err();
     assert!(duplicate.is_code(ErrorCode::Conflict));
 
-    let sessions = DatabaseSessionStore::new(storage).await.unwrap();
+    let sessions = SqliteSessionStore::new(storage).await.unwrap();
     for (id, project) in [("session-a", first), ("session-b", second)] {
         let record = SessionRecord {
             execution_node_id: project.execution_node_id,
@@ -74,8 +74,8 @@ async fn single_tx_rename_and_delete_enforce_ownership_and_references() {
     migration::run_migrations(storage.pool(), &migration::test_migrations_dir())
         .await
         .unwrap();
-    let store = StorageProjectStore::new(storage.clone()).await.unwrap();
-    let sessions = DatabaseSessionStore::new(storage.clone()).await.unwrap();
+    let store = SqliteProjectStore::new(storage.clone()).await.unwrap();
+    let sessions = SqliteSessionStore::new(storage.clone()).await.unwrap();
 
     let created = store
         .create_project(

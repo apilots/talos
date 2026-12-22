@@ -17,16 +17,16 @@ pub(crate) enum AdmissionFault {
     TitleDeliveryBusy(talos_error::ErrorCode),
 }
 
-pub(crate) type WorkerHandle =
-    std::sync::OnceLock<crate::agent::automation::test_support::AutomationWorker>;
-pub(crate) type WorkerSlot = Arc<WorkerHandle>;
+pub(crate) type TestRuntimeHandle =
+    std::sync::OnceLock<crate::agent::automation::test_support::AutomationHarness>;
+pub(crate) type TestRuntimeSlot = Arc<TestRuntimeHandle>;
 
 struct DurableCoordinator<P: talos_agent::AgentProvider> {
-    worker: WorkerSlot,
+    worker: TestRuntimeSlot,
     delegate: Arc<dyn AgentCoordinator>,
     harnesses: Mutex<std::collections::HashMap<String, Arc<dyn AgentHarness>>>,
     provider: P,
-    store: Arc<talos_store::WorkerExecutionStore>,
+    store: Arc<talos_store::SqliteExecutionStore>,
     directory: tempfile::TempDir,
     queue: SessionMessageQueueService,
     config: talos_config::Config,
@@ -96,7 +96,7 @@ impl<P: talos_agent::AgentProvider> DurableCoordinator<P> {
                     }
                     Ok(())
                 });
-                let (client, runtime) = crate::execution::WorkerExecution::new(
+                let (client, runtime) = crate::execution::ExecutionEngine::new(
                     "embedded".into(),
                     Arc::new(std::sync::RwLock::new(config)),
                     vec![(agent_id.to_owned(), harness)],
@@ -133,7 +133,7 @@ impl<P: talos_agent::AgentProvider> AgentCoordinator for DurableCoordinator<P> {
         &self,
         node_id: &str,
         user_id: &str,
-    ) -> TalosResult<Arc<dyn WorkerEnvironment>> {
+    ) -> TalosResult<Arc<dyn NodeEnvironment>> {
         self.delegate.worker_environment(node_id, user_id).await
     }
     async fn session_harness(
@@ -246,10 +246,10 @@ pub(crate) async fn durable_with_provider_and_fault_and_queue<P: talos_agent::Ag
     admission_fault: Arc<Mutex<AdmissionFault>>,
     queue: SessionMessageQueueService,
     config: talos_config::Config,
-    worker: WorkerSlot,
+    worker: TestRuntimeSlot,
 ) -> (
     Arc<dyn AgentCoordinator>,
-    Arc<talos_store::WorkerExecutionStore>,
+    Arc<talos_store::SqliteExecutionStore>,
 ) {
     let directory = tempfile::tempdir().unwrap();
     let store = Arc::new(talos_store::test_fixtures::store_from_pool(
@@ -274,10 +274,10 @@ pub(crate) async fn durable_with_provider_and_fault_and_queue<P: talos_agent::Ag
 
 /// Write an explicit fixture source into the Worker before projecting its committed page.
 pub(crate) async fn seed_worker_events(
-    worker: (&dyn AgentCoordinator, &WorkerSlot),
+    worker: (&dyn AgentCoordinator, &TestRuntimeSlot),
     sessions: &crate::session::SessionService,
-    product: &talos_store::session::DatabaseSessionStore,
-    journal: &talos_store::WorkerExecutionStore,
+    product: &talos_store::session::SqliteSessionStore,
+    journal: &talos_store::SqliteExecutionStore,
     events: Vec<talos_agent_api::AgentEvent>,
     continuation: Option<talos_agent_api::AgentContinuationRef>,
 ) -> Vec<talos_store::session::AgentEventRecord> {
@@ -312,8 +312,8 @@ pub(crate) async fn seed_worker_events(
 
 pub(crate) async fn seed_worker_events_with_origin(
     sessions: &crate::session::SessionService,
-    _product: &talos_store::session::DatabaseSessionStore,
-    journal: &talos_store::WorkerExecutionStore,
+    _product: &talos_store::session::SqliteSessionStore,
+    journal: &talos_store::SqliteExecutionStore,
     events: Vec<talos_agent_api::AgentEvent>,
     continuation: Option<talos_agent_api::AgentContinuationRef>,
     origin: Option<talos_types::AutomationTurnOrigin>,
@@ -368,7 +368,7 @@ pub(crate) async fn seed_worker_events_with_origin(
 }
 
 pub(crate) async fn seed_journal(
-    journal: &talos_store::WorkerExecutionStore,
+    journal: &talos_store::SqliteExecutionStore,
     context: impl std::future::Future<Output = AgentContext>,
     events: Vec<talos_agent_api::AgentEvent>,
     continuation: Option<talos_agent_api::AgentContinuationRef>,
@@ -475,8 +475,8 @@ pub(crate) async fn seed_journal(
 
 pub(crate) async fn seed_running_worker(
     sessions: &crate::session::SessionService,
-    product: &talos_store::session::DatabaseSessionStore,
-    journal: &talos_store::WorkerExecutionStore,
+    product: &talos_store::session::SqliteSessionStore,
+    journal: &talos_store::SqliteExecutionStore,
     identity: talos_agent_api::AgentTurnRef,
     message: talos_agent_api::AgentMessage,
 ) {

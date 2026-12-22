@@ -17,7 +17,7 @@ impl SessionAutomationService {
     }
     pub(crate) async fn continue_goal(
         &self,
-        worker: &WorkerExecution,
+        worker: &ExecutionEngine,
         binding: &Arc<BoundSession>,
         bind: &QueueResourceBinder,
         now: i64,

@@ -36,7 +36,7 @@ pub(crate) struct SessionService {
     project_store: Arc<dyn ProjectStore>,
     pub(crate) coordinator: Arc<dyn crate::coordinator::AgentCoordinator>,
     ownership: Arc<RwLock<execution_boundary::SessionExecutionOwnership>>,
-    pub(crate) managed_nodes: Option<crate::ProductNodeAccess>,
+    pub(crate) managed_nodes: Option<crate::NodeAccess>,
 }
 
 impl SessionService {
@@ -95,7 +95,7 @@ impl SessionService {
         }
     }
 
-    pub(crate) fn with_managed_nodes(mut self, nodes: crate::ProductNodeAccess) -> Self {
+    pub(crate) fn with_managed_nodes(mut self, nodes: crate::NodeAccess) -> Self {
         self.managed_nodes = Some(nodes);
         self
     }
@@ -691,5 +691,5 @@ impl SessionService {
 mod tests;
 
 #[cfg(test)]
-#[path = "worker_binding_tests.rs"]
+#[path = "binding_tests.rs"]
 mod worker_binding_tests;

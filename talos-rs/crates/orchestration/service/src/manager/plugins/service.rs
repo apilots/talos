@@ -273,7 +273,7 @@ impl PluginManagerService {
         request: PluginInstallRequest,
     ) -> TalosResult<PluginInstallResponse> {
         let prepared = self
-            .prepare_change(agent_protocol::WorkerPluginChange::Install(request.clone()))
+            .prepare_change(agent_protocol::PluginChange::Install(request.clone()))
             .await?;
         self.install_prepared(request, prepared).await
     }
@@ -301,7 +301,7 @@ impl PluginManagerService {
 
     pub async fn update(&self, request: PluginUpdateRequest) -> TalosResult<PluginUpdateResponse> {
         let prepared = self
-            .prepare_change(agent_protocol::WorkerPluginChange::Update(request.clone()))
+            .prepare_change(agent_protocol::PluginChange::Update(request.clone()))
             .await?;
         self.update_prepared(request, prepared).await
     }

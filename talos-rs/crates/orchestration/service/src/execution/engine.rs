@@ -10,14 +10,14 @@ use tokio_util::sync::CancellationToken;
 
 use agent_protocol::{AgentHarness, AgentInterruptParams, AgentRunExecution};
 
-#[path = "execution_admission.rs"]
+#[path = "admission.rs"]
 mod admission;
-#[path = "execution_environment.rs"]
+#[path = "environment.rs"]
 mod environment;
-#[path = "execution_state.rs"]
-mod execution_state;
 #[path = "session_gate.rs"]
 mod session_gate;
+#[path = "state.rs"]
+mod state;
 
 pub type ResourceGuardFuture = agent_protocol::AgentFuture<'static, TalosResult<Box<dyn Send>>>;
 pub(crate) type QueueResourceBinder =
@@ -45,7 +45,7 @@ struct ActiveInterrupt {
 
 /// Serves a node's existing Harness instances without owning product state.
 #[derive(Clone)]
-pub struct WorkerExecution {
+pub struct ExecutionEngine {
     pub(crate) management_agents: Option<Arc<std::collections::HashSet<String>>>,
     pub(crate) automation_mutations: Arc<tokio::sync::RwLock<()>>,
     pub(crate) automation:
@@ -53,14 +53,14 @@ pub struct WorkerExecution {
     #[cfg(any(test, feature = "test-support"))]
     queue_delivery: Option<Arc<dyn Fn(bool) -> TalosResult<()> + Send + Sync>>,
     pub(crate) message_queue: crate::agent::message_queue::SessionMessageQueueService,
-    pub(crate) send_gates: Arc<agent_protocol::NodeAdmissionGates>,
+    pub(crate) send_gates: Arc<agent_protocol::KeyedLocks>,
     pub(crate) queue_dispatch: crate::agent::message_queue::Dispatches,
     node_id: String,
     session_gate: session_gate::SessionGate,
-    pub(crate) execution_store: Option<Arc<talos_store::WorkerExecutionStore>>,
-    pub(crate) environment: Option<Arc<dyn agent_protocol::WorkerEnvironment>>,
+    pub(crate) execution_store: Option<Arc<talos_store::SqliteExecutionStore>>,
+    pub(crate) environment: Option<Arc<dyn agent_protocol::NodeEnvironment>>,
     config: Arc<std::sync::RwLock<Config>>,
-    worktrees: Option<Arc<crate::workspace::WorkerWorktreeService>>,
+    worktrees: Option<Arc<crate::workspace::WorktreeService>>,
     router: talos_agent::AgentRouter,
     stopped: CancellationToken,
     active: Arc<Mutex<HashSet<TurnKey>>>,
@@ -68,7 +68,7 @@ pub struct WorkerExecution {
     pub(crate) session_owner: talos_run_control::SessionOwner,
 }
 
-impl WorkerExecution {
+impl ExecutionEngine {
     pub(crate) fn with_queue_write<T>(
         &self,
         operation: impl FnOnce() -> TalosResult<T>,
@@ -99,7 +99,7 @@ impl WorkerExecution {
         &self,
         root: &agent_protocol::AgentSessionContext,
         children: &[agent_protocol::ChildSession],
-    ) -> TalosResult<Arc<talos_store::WorkerExecutionStore>> {
+    ) -> TalosResult<Arc<talos_store::SqliteExecutionStore>> {
         self.ensure_active()?;
 
         self.session_gate.check_owner(root, None)?;
@@ -229,7 +229,7 @@ impl WorkerExecution {
         if self.management_agents.is_some() || self.execution_store.is_none() {
             self.check_management_agent(&agent_id)?;
         }
-        Ok(Arc::new(execution_state::LocalAgentHarness {
+        Ok(Arc::new(state::LocalAgentHarness {
             host: self.clone(),
             bind,
             agent_id,
@@ -320,7 +320,7 @@ impl WorkerExecution {
         self,
         agent_id: String,
         queue: crate::agent::message_queue::SessionMessageQueueService,
-        store: Arc<talos_store::WorkerExecutionStore>,
+        store: Arc<talos_store::SqliteExecutionStore>,
         delivery: Arc<dyn Fn(bool) -> TalosResult<()> + Send + Sync>,
     ) -> TalosResult<Arc<dyn AgentHarness>> {
         self.test_automation_harness(agent_id, queue, store, delivery)
@@ -332,11 +332,11 @@ impl WorkerExecution {
         self,
         agent_id: String,
         queue: crate::agent::message_queue::SessionMessageQueueService,
-        store: Arc<talos_store::WorkerExecutionStore>,
+        store: Arc<talos_store::SqliteExecutionStore>,
         delivery: Arc<dyn Fn(bool) -> TalosResult<()> + Send + Sync>,
     ) -> TalosResult<(
         Arc<dyn AgentHarness>,
-        crate::agent::automation::test_support::AutomationWorker,
+        crate::agent::automation::test_support::AutomationHarness,
     )> {
         let mut worker = self.with_execution_store(store);
         worker.message_queue = queue;
@@ -349,7 +349,7 @@ impl WorkerExecution {
         )?;
         Ok((
             client,
-            crate::agent::automation::test_support::AutomationWorker::new(worker, peer),
+            crate::agent::automation::test_support::AutomationHarness::new(worker, peer),
         ))
     }
 
@@ -357,7 +357,7 @@ impl WorkerExecution {
     #[must_use]
     pub(crate) fn with_execution_store(
         mut self,
-        store: Arc<talos_store::WorkerExecutionStore>,
+        store: Arc<talos_store::SqliteExecutionStore>,
     ) -> Self {
         self.execution_store = Some(store);
         self
@@ -400,7 +400,7 @@ impl WorkerExecution {
     pub(crate) fn with_runtime_routes(
         mut self,
         router: talos_agent::AgentRouter,
-        worktrees: Arc<crate::workspace::WorkerWorktreeService>,
+        worktrees: Arc<crate::workspace::WorktreeService>,
     ) -> Self {
         self.worktrees = Some(worktrees);
         self.router = router;
@@ -537,7 +537,7 @@ impl WorkerExecution {
     #[must_use]
     pub fn with_environment(
         mut self,
-        environment: Arc<dyn agent_protocol::WorkerEnvironment>,
+        environment: Arc<dyn agent_protocol::NodeEnvironment>,
     ) -> Self {
         self.environment = Some(environment);
         self

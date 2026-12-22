@@ -1,6 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
-use agent_protocol::{AgentRunIntent, AgentRunParams, AgentRunSettlement, NodeAdmissionGates};
+use agent_protocol::{AgentRunIntent, AgentRunParams, AgentRunSettlement, KeyedLocks};
 use talos_agent_api::{
     AgentEventPayload as CanonicalAgentEventPayload, AgentTurnRef, AgentUserInput,
 };
@@ -33,7 +33,7 @@ mod user_action_resume;
 
 #[path = "service/git_placement.rs"]
 mod git_placement;
-pub(crate) use git_placement::WorkerPlacementAccepted;
+pub(crate) use git_placement::PlacementAccepted;
 
 #[derive(Clone)]
 pub(crate) struct TurnService {
@@ -41,7 +41,7 @@ pub(crate) struct TurnService {
     pub(crate) automation: Arc<std::sync::OnceLock<AutomationRoute>>,
 
     pub(crate) message_queue: QueueRoute,
-    execution_gate: Arc<NodeAdmissionGates>,
+    execution_gate: Arc<KeyedLocks>,
     session_owner: Arc<std::sync::RwLock<Option<talos_run_control::SessionOwner>>>,
     scan_policy: Arc<std::sync::RwLock<SessionScanPolicy>>,
 }
@@ -108,7 +108,7 @@ impl TurnService {
     }
 
     /// Assemble turn policy around the existing execution driver and its shared dependencies.
-    pub fn new(execution: AgentExecutionDriver, execution_gate: Arc<NodeAdmissionGates>) -> Self {
+    pub fn new(execution: AgentExecutionDriver, execution_gate: Arc<KeyedLocks>) -> Self {
         Self {
             message_queue: QueueRoute::new(),
             execution,
@@ -360,7 +360,7 @@ impl TurnService {
         let ownership = self.pin_session(&session.id)?;
         let _admission_guard = self
             .execution_gate
-            .for_node(&session.execution_node_id)
+            .for_key(&session.execution_node_id)
             .read_owned()
             .await;
         let session_id = session.id.clone();
@@ -435,7 +435,7 @@ impl TurnService {
             .await
             .map_err(|error| {
                 if placement_completed {
-                    WorkerPlacementAccepted::mark(error)
+                    PlacementAccepted::mark(error)
                 } else {
                     error
                 }

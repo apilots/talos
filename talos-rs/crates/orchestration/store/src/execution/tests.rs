@@ -7,7 +7,7 @@ use talos_agent_api::{
     AgentTurnRef, AgentTurnStarted,
 };
 
-async fn admit(store: &WorkerExecutionStore) {
+async fn admit(store: &SqliteExecutionStore) {
     store
         .admit(
             &session(),
@@ -22,9 +22,9 @@ async fn admit(store: &WorkerExecutionStore) {
         .unwrap();
 }
 
-pub(super) async fn admitted_store() -> (tempfile::TempDir, WorkerExecutionStore) {
+pub(super) async fn admitted_store() -> (tempfile::TempDir, SqliteExecutionStore) {
     let directory = tempfile::tempdir().unwrap();
-    let store = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+    let store = SqliteExecutionStore::open(&directory.path().join("worker.sqlite"))
         .await
         .unwrap();
     admit(&store).await;
@@ -32,7 +32,7 @@ pub(super) async fn admitted_store() -> (tempfile::TempDir, WorkerExecutionStore
 }
 
 async fn seal_and_read_capture(
-    store: &WorkerExecutionStore,
+    store: &SqliteExecutionStore,
 ) -> agent_protocol::AgentSessionEventsResult {
     store
         .append(
@@ -84,10 +84,10 @@ async fn interrupted_turn_uses_the_worker_binding_for_a_remote_history_request()
 async fn execution_replays_durable_records_after_restart() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("execution.sqlite");
-    let store = WorkerExecutionStore::open(&path).await.unwrap();
+    let store = SqliteExecutionStore::open(&path).await.unwrap();
     admit(&store).await;
     store.pool.close().await;
-    let reopened = WorkerExecutionStore::open(&path).await.unwrap();
+    let reopened = SqliteExecutionStore::open(&path).await.unwrap();
     let result = reopened
         .read_events(AgentSessionEventsParams {
             session: session(),
@@ -153,7 +153,7 @@ async fn retiring_an_already_cleared_source_preserves_its_generation_and_fence()
 #[tokio::test]
 async fn clearing_cannot_reopen_a_retired_source() {
     let directory = tempfile::tempdir().unwrap();
-    let store = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+    let store = SqliteExecutionStore::open(&directory.path().join("worker.sqlite"))
         .await
         .unwrap();
     store.retire(&session()).await.unwrap();
@@ -536,7 +536,7 @@ async fn waiting_cancellation_survives_restart_and_settles_once() {
 async fn verify_waiting_restart(cancel: bool) {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("execution.sqlite");
-    let store = WorkerExecutionStore::open(&path).await.unwrap();
+    let store = SqliteExecutionStore::open(&path).await.unwrap();
     admit(&store).await;
     let waiting = event(
         2,
@@ -594,7 +594,7 @@ async fn verify_waiting_restart(cancel: bool) {
         .await
         .unwrap();
     store.pool.close().await;
-    let store = WorkerExecutionStore::open(&path).await.unwrap();
+    let store = SqliteExecutionStore::open(&path).await.unwrap();
     assert_eq!(
         store
             .waiting_continuation(&session(), &waiting.identity, 2)
@@ -622,7 +622,7 @@ async fn verify_waiting_restart(cancel: bool) {
         store.request_cancellation(&waiting.identity).await.unwrap();
         store.request_cancellation(&waiting.identity).await.unwrap();
         store.pool.close().await;
-        let store = WorkerExecutionStore::open(&path).await.unwrap();
+        let store = SqliteExecutionStore::open(&path).await.unwrap();
         assert!(store.is_interrupted_turn(&waiting.identity).await.unwrap());
         store.recover_interrupted().await.unwrap();
         store.recover_interrupted().await.unwrap();
@@ -656,7 +656,7 @@ fn finished_settlement() -> AgentExecutionSettlement {
 }
 
 async fn append_one(
-    store: &WorkerExecutionStore,
+    store: &SqliteExecutionStore,
     seq: u64,
     payload: AgentEventPayload,
     settlement: Option<AgentExecutionSettlement>,
@@ -672,7 +672,7 @@ async fn append_one(
 }
 
 async fn read_page(
-    store: &WorkerExecutionStore,
+    store: &SqliteExecutionStore,
     scope: &AgentSessionContext,
     after_cursor: Option<agent_protocol::AgentSessionEventCursor>,
     limit: usize,
@@ -688,7 +688,7 @@ async fn read_page(
 }
 
 async fn finish_turn(
-    store: &WorkerExecutionStore,
+    store: &SqliteExecutionStore,
     scope: &AgentSessionContext,
     turn_id: &str,
     seq: u64,
@@ -760,7 +760,7 @@ async fn talos_db_store_places_history_and_worktree_lock_under_data_dir() {
     let directory = tempfile::tempdir().unwrap();
     let data_dir = directory.path().join("data");
     let db_path = data_dir.join("talos.db");
-    let store = WorkerExecutionStore::open(&db_path).await.unwrap();
+    let store = SqliteExecutionStore::open(&db_path).await.unwrap();
     admit(&store).await;
     let _lock = store.lock_worktree_mutations().unwrap();
     assert!(data_dir.join("history").is_dir());

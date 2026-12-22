@@ -32,7 +32,7 @@ async fn submit_start_turn_records_completed_turn_progress() {
     assert_eq!(binding, before);
 }
 
-async fn progress(service: &TurnService, store: &DatabaseSessionStore) -> u64 {
+async fn progress(service: &TurnService, store: &SqliteSessionStore) -> u64 {
     tokio::time::timeout(Duration::from_secs(5), service.drain_execution_delivery())
         .await
         .unwrap();

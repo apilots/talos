@@ -8,19 +8,19 @@ pub(crate) mod session_title;
 pub(crate) mod session_tool;
 pub(crate) mod subagent;
 pub use crate::manager::definitions::AgentDefinitions;
-use crate::runtime::WorkerRpcHost;
+use crate::runtime::ExecutionHost;
 use std::sync::Arc;
 pub use talos_agent::AgentRouter;
 use talos_error::TalosResult;
 
-impl crate::runtime::TalosWorker {
+impl crate::runtime::ExecutionRuntime {
     pub(crate) fn agent_definitions(&self) -> AgentDefinitions {
         self.agents.clone()
     }
 
     pub fn local_harness(
         &self,
-        host: &WorkerRpcHost,
+        host: &ExecutionHost,
         agent_id: &str,
         coordinator_id: &str,
     ) -> TalosResult<Arc<dyn agent_protocol::AgentHarness>> {
@@ -34,8 +34,8 @@ impl crate::runtime::TalosWorker {
 
     pub fn local_environment(
         &self,
-        host: &WorkerRpcHost,
-    ) -> TalosResult<Arc<dyn agent_protocol::WorkerEnvironment>> {
+        host: &ExecutionHost,
+    ) -> TalosResult<Arc<dyn agent_protocol::NodeEnvironment>> {
         self.ensure_execution_host(host)?;
         host.execution.local_environment()
     }

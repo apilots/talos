@@ -1,12 +1,12 @@
 //! Direct admission for both trusted Kernel calls and authenticated client requests.
 use crate::agent::message_queue::LocalInputSource;
-use crate::execution::{QueueResourceBinder, WorkerExecution};
+use crate::execution::{ExecutionEngine, QueueResourceBinder};
 use agent_protocol::{AgentContext, AgentInputParams, SessionInputOrigin};
 use sha2::{Digest, Sha256};
 use std::{sync::Arc, time::Duration};
 use talos_agent_api::ActiveTurnState;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::{PrimarySessionState, WorkerExecutionStore};
+use talos_store::{PrimarySessionState, SqliteExecutionStore};
 use talos_types::{
     AgentTurnRef, AgentUserContent, AgentUserInput, SandboxApprovalDecision, SessionHistoryInput,
     SessionMessageAuthor, SessionSendInput, SessionSendRequest, SessionSendResponse,
@@ -32,7 +32,7 @@ fn digest(value: &impl serde::Serialize) -> TalosResult<String> {
 
 impl PreparedSend {
     async fn prepare(
-        store: &WorkerExecutionStore,
+        store: &SqliteExecutionStore,
         owner: String,
         request: SessionSendRequest,
         caller: Option<(AgentTurnRef, u64)>,
@@ -150,7 +150,7 @@ impl PreparedSend {
 
     async fn recheck(
         &self,
-        store: &WorkerExecutionStore,
+        store: &SqliteExecutionStore,
     ) -> TalosResult<Option<PrimarySessionState>> {
         let origin = &self.origin;
         let target = store
@@ -231,7 +231,7 @@ impl super::SessionToolControl {
     }
 }
 
-impl WorkerExecution {
+impl ExecutionEngine {
     pub(crate) async fn session_send(
         &self,
         context: AgentContext,
@@ -279,7 +279,7 @@ impl WorkerExecution {
             // to the live Turn. Serialize only replays of this one message.
             let lock = self
                 .send_gates
-                .for_node(&send.origin.history.message_id)
+                .for_key(&send.origin.history.message_id)
                 .write_owned()
                 .await;
             let policy = self.automation_mutations.clone().read_owned().await;

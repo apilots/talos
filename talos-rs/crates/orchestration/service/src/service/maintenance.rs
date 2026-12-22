@@ -6,7 +6,7 @@ impl TalosService {
     pub(crate) async fn retain_worker_profile(
         &self,
         target: &talos_store::node::NodeRecord,
-        request: agent_protocol::WorkerProfileRetentionRequest,
+        request: agent_protocol::ProfileRetentionRequest,
     ) -> ServiceResult<Option<u64>> {
         let node = target.node_id.as_str();
         let actor = target
@@ -54,7 +54,7 @@ impl TalosService {
         let _ownership = self.turns.pin_session(session_id)?;
         let _execution_guard = self
             .execution_gate
-            .for_node(&session.execution_node_id)
+            .for_key(&session.execution_node_id)
             .write_owned()
             .await;
         self.turns.refresh_worker_state(&session).await?;

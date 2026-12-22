@@ -1,11 +1,11 @@
 use super::*;
-use crate::node::{AgentNodeStore, DatabaseAgentNodeStore};
+use crate::node::{NodeStore, SqliteNodeStore};
 use agent_protocol::{AgentDefinitionObservation, NodeHealth, NodeMode, NodeStatus};
 use talos_storage::SqliteStorage;
 
-async fn setup() -> (Arc<SqliteStorage>, StorageAgentMetadataStore) {
+async fn setup() -> (Arc<SqliteStorage>, SqliteAgentStore) {
     let storage = crate::in_memory_storage().await.unwrap();
-    let nodes = DatabaseAgentNodeStore::new(storage.as_ref());
+    let nodes = SqliteNodeStore::new(storage.as_ref());
     for (node_id, owner_id) in [
         ("node-a", "owner"),
         ("node-b", "owner"),
@@ -35,7 +35,7 @@ async fn setup() -> (Arc<SqliteStorage>, StorageAgentMetadataStore) {
         .upsert_embedded(talos_types::NodeStatus::Enabled, 10)
         .await
         .unwrap();
-    let store = StorageAgentMetadataStore::new(storage.clone());
+    let store = SqliteAgentStore::new(storage.clone());
     (storage, store)
 }
 

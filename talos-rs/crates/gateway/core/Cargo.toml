@@ -29,7 +29,7 @@ talos-agent-provider-kernel = { workspace = true }
 talos-llm-provider = { path = "../../common/llm/provider" }
 talos-memory = { workspace = true }
 talos-router = { path = "../../orchestration/router" }
-talos-store = { workspace = true }
+talos-store = { workspace = true, features = ["test-support"] }
 talos-storage = { path = "../../infra/storage" }
 talos-tools = { workspace = true }
 talos-tools-policy = { workspace = true }

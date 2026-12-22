@@ -11,7 +11,7 @@ mod dispatch;
 pub(crate) use dispatch::LocalInputSource;
 
 use super::session::BoundSession;
-use crate::execution::{QueueResourceBinder, WorkerExecution};
+use crate::execution::{ExecutionEngine, QueueResourceBinder};
 use agent_protocol::{AgentContext, QueueCommand, QueueReply};
 use std::{
     collections::HashMap,
@@ -50,7 +50,7 @@ impl SessionDispatch {
     }
 }
 
-impl WorkerExecution {
+impl ExecutionEngine {
     pub(crate) fn forget_queue(&self, session: &str) -> TalosResult<()> {
         if let Some(policy) = self.automation.get() {
             policy.forget_session_dispatch(session);
@@ -302,7 +302,7 @@ impl WorkerExecution {
     }
 }
 
-impl WorkerExecution {
+impl ExecutionEngine {
     pub(crate) fn notify_queue(&self, id: &str) {
         if let Some(state) = self
             .queue_dispatch

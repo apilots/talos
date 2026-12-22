@@ -5,10 +5,10 @@ use talos_error::{TalosError, TalosResult};
 use talos_storage::Storage;
 
 #[derive(Clone)]
-pub struct DatabaseAutomationStore {
+pub struct SqliteAutomationStore {
     storage: Arc<dyn Storage>,
 }
-impl DatabaseAutomationStore {
+impl SqliteAutomationStore {
     pub fn new(storage: Arc<dyn Storage>) -> Self {
         Self { storage }
     }

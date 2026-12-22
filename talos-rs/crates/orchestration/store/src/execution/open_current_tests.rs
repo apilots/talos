@@ -7,7 +7,7 @@ async fn join_never_creates_the_directory_database_or_ledger() {
         dir.path().join("execution.sqlite"),
         dir.path().join("absent/execution.sqlite"),
     ] {
-        assert!(WorkerExecutionStore::open_current(&path).await.is_err());
+        assert!(SqliteExecutionStore::open_current(&path).await.is_err());
     }
     assert_eq!(dir.path().read_dir().unwrap().count(), 0);
 
@@ -19,8 +19,8 @@ async fn join_never_creates_the_directory_database_or_ledger() {
         .execute(&pool)
         .await
         .unwrap();
-    assert!(WorkerExecutionStore::open_current(&path).await.is_err());
-    assert!(WorkerExecutionStore::open_existing(&path)
+    assert!(SqliteExecutionStore::open_current(&path).await.is_err());
+    assert!(SqliteExecutionStore::open_existing(&path)
         .await
         .unwrap()
         .is_none());
@@ -41,12 +41,12 @@ async fn join_never_creates_the_directory_database_or_ledger() {
 async fn join_rejects_unknown_schema_without_modifying_it() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("talos.db");
-    let owner = WorkerExecutionStore::open(&path).await.unwrap();
+    let owner = SqliteExecutionStore::open(&path).await.unwrap();
     sqlx::query("PRAGMA user_version=99")
         .execute(&owner.pool)
         .await
         .unwrap();
-    assert!(WorkerExecutionStore::open_current(&path).await.is_err());
+    assert!(SqliteExecutionStore::open_current(&path).await.is_err());
     let version: i64 = sqlx::query_scalar("PRAGMA user_version")
         .fetch_one(&owner.pool)
         .await
@@ -58,12 +58,12 @@ async fn join_rejects_unknown_schema_without_modifying_it() {
 async fn shared_join_is_writable_but_cannot_recover_another_writers_log() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("execution.sqlite");
-    let owner = WorkerExecutionStore::open(&path).await.unwrap();
+    let owner = SqliteExecutionStore::open(&path).await.unwrap();
     let ranges = owner
         .turn_log
         .append("unpublished", 0, 0, &[b"42".to_vec()])
         .unwrap();
-    let joined = WorkerExecutionStore::open_current(&path).await.unwrap();
+    let joined = SqliteExecutionStore::open_current(&path).await.unwrap();
     assert!(joined
         .recover_turn_logs()
         .await

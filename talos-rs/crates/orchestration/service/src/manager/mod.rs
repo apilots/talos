@@ -1,8 +1,8 @@
-//! Reusable environment implementation assembled and owned by TalosWorker.
+//! Reusable environment implementation assembled and owned by ExecutionRuntime.
 use talos_auth::Actor;
 pub mod files;
 pub mod plugins;
-use agent_protocol::WorkerEnvironmentContext;
+use agent_protocol::EnvironmentContext;
 use std::{
     path::PathBuf,
     sync::{Arc, RwLock},
@@ -18,7 +18,7 @@ pub struct Manager {
     uploads: environment::Uploads,
     files: Option<Arc<files::FileService>>,
     session_owner: Option<talos_run_control::SessionOwner>,
-    store: Option<Arc<talos_store::WorkerExecutionStore>>,
+    store: Option<Arc<talos_store::SqliteExecutionStore>>,
     definitions: Option<crate::manager::definitions::AgentDefinitions>,
     workspace: crate::workspace::Workspace,
     config: Arc<RwLock<Config>>,
@@ -69,7 +69,7 @@ impl Manager {
     #[must_use]
     pub fn with_execution_history(
         mut self,
-        history: Arc<talos_store::WorkerExecutionStore>,
+        history: Arc<talos_store::SqliteExecutionStore>,
     ) -> Self {
         self.store = Some(history);
         self
@@ -84,10 +84,7 @@ impl Manager {
         self
     }
 
-    pub fn with_worktrees(
-        mut self,
-        worktrees: Arc<crate::workspace::WorkerWorktreeService>,
-    ) -> Self {
+    pub fn with_worktrees(mut self, worktrees: Arc<crate::workspace::WorktreeService>) -> Self {
         self.workspace.set_worktrees(worktrees);
         self
     }
@@ -137,10 +134,7 @@ impl Manager {
         })
     }
 
-    fn skills(
-        &self,
-        context: &WorkerEnvironmentContext,
-    ) -> TalosResult<crate::workspace::SkillsService> {
+    fn skills(&self, context: &EnvironmentContext) -> TalosResult<crate::workspace::SkillsService> {
         actor(context)?;
         Ok(crate::workspace::SkillsService::new(
             self.snapshot().agent.kernel.skills,
@@ -150,7 +144,7 @@ impl Manager {
 
     fn workspace_docs(
         &self,
-        context: &WorkerEnvironmentContext,
+        context: &EnvironmentContext,
         agent_id: Option<&str>,
     ) -> TalosResult<crate::workspace::WorkspaceDocService> {
         let service = self.workspace.docs(context)?;
@@ -163,7 +157,7 @@ impl Manager {
     /// Starts authorization only for this Worker's configured callback authority.
     pub async fn start_mcp_authentication(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: agent_protocol::McpAuthenticationStartParams,
     ) -> TalosResult<talos_types::McpAuthenticationStartResponse> {
         actor(&context)?;
@@ -198,7 +192,7 @@ impl Manager {
     }
 }
 
-pub(crate) fn actor(context: &WorkerEnvironmentContext) -> TalosResult<Actor> {
+pub(crate) fn actor(context: &EnvironmentContext) -> TalosResult<Actor> {
     if context.user_id.trim().is_empty() {
         return Err(TalosError::new(
             ErrorCode::InvalidRequest,

@@ -111,7 +111,7 @@ impl ApplicationHost {
         let Some(runner) = store.load_agent_node()?.runner else {
             return Ok("embedded".into());
         };
-        use talos_store::node::AgentNodeStore;
+        use talos_store::node::NodeStore;
         if self
             .stores
             .nodes
@@ -235,7 +235,7 @@ impl ApplicationHost {
         if (!owner_matches || inactive) && self.can_enroll_local_worker(actor).await? {
             let name = std::env::var("TALOS_DESKTOP_HOSTNAME")
                 .unwrap_or_else(|_| self.config.agent.name.clone());
-            let enrollment = super::desktop_worker::WorkerEnrollment {
+            let enrollment = super::desktop_enrollment::ComputerEnrollment {
                 host: self,
                 config: &self.config,
                 store: &store,

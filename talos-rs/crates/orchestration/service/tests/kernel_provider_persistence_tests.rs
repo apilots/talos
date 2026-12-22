@@ -42,7 +42,7 @@ use talos_memory::{
     UserWorkspaceMemoryReader, UserWorkspaceMemorySnapshot,
 };
 use talos_service::create_agent_harness;
-use talos_store::WorkerExecutionStore;
+use talos_store::SqliteExecutionStore;
 use talos_tools::{AskUserQuestionTool, ToolRegistry};
 use talos_types::{
     ModelInfo, ModelRef, ModelSelection, PendingUserAction, QuestionAnswer, QuestionOption,
@@ -422,7 +422,7 @@ async fn kernel_provider_keeps_streaming_while_live_input_waits_for_a_safe_bound
     let provider = provider(temp_dir.path());
     let identity = AgentTurnRef::new("session-1", "turn-1");
     let journal = Arc::new(
-        WorkerExecutionStore::open(&temp_dir.path().join("execution.sqlite"))
+        SqliteExecutionStore::open(&temp_dir.path().join("execution.sqlite"))
             .await
             .unwrap(),
     );
@@ -551,7 +551,7 @@ async fn kernel_provider_clear_session_deletes_only_private_artifacts() {
         "agent-1".to_string(),
         provider_with_store(temp_dir.path(), artifact_store.clone()),
         Arc::new(
-            WorkerExecutionStore::open(&temp_dir.path().join("execution.sqlite"))
+            SqliteExecutionStore::open(&temp_dir.path().join("execution.sqlite"))
                 .await
                 .unwrap(),
         ),
@@ -608,7 +608,7 @@ async fn exercise_resume(attachment_available: bool) {
     let provider = KernelAgentProvider::new(params).unwrap();
 
     let journal = Arc::new(
-        WorkerExecutionStore::open(&root.join("execution.sqlite"))
+        SqliteExecutionStore::open(&root.join("execution.sqlite"))
             .await
             .unwrap(),
     );
@@ -692,7 +692,7 @@ async fn exercise_resume(attachment_available: bool) {
 async fn resume(
     provider: &KernelAgentProvider,
     context: &AgentContext,
-    journal: Arc<WorkerExecutionStore>,
+    journal: Arc<SqliteExecutionStore>,
     action_id: &str,
     message_number: u32,
 ) -> (Vec<AgentEvent>, AgentRunSettlement) {
@@ -742,7 +742,7 @@ async fn persist_first_question(
     root: &Path,
     context: &AgentContext,
     store: &FileKernelSessionArtifactStore,
-    journal: &WorkerExecutionStore,
+    journal: &SqliteExecutionStore,
 ) -> AgentRunCheckpoint {
     let identity = context.identity();
     let (pipeline, sink, mut events) = AgentEventPipeline::fresh(identity.clone());

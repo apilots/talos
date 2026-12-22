@@ -26,7 +26,7 @@ impl TalosService {
         let (session, _guards) = tokio::time::timeout(DELETION_PREFLIGHT_TIMEOUT, async {
             let guard = self
                 .execution_gate
-                .for_node(&session.execution_node_id)
+                .for_key(&session.execution_node_id)
                 .write_owned()
                 .await;
             let mut depths = std::collections::HashMap::new();
@@ -89,7 +89,7 @@ impl TalosService {
         &self,
         owner: &str,
     ) -> ServiceResult<tokio::sync::OwnedRwLockWriteGuard<()>> {
-        let guard = self.execution_gate.for_node("embedded").write_owned().await;
+        let guard = self.execution_gate.for_key("embedded").write_owned().await;
         self.sessions.reject_active_local_turns(owner).await?;
         Ok(guard)
     }

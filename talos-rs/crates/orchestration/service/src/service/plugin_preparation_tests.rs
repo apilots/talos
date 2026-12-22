@@ -53,7 +53,7 @@ async fn publication_conflicts_release_preparations_and_running_turns_allow_retr
         let publication = plugins.try_begin_publication().unwrap();
         let config = configured_test_config();
         let environment_journal = Arc::new(
-            talos_store::WorkerExecutionStore::open(&root.path().join("worker.sqlite"))
+            talos_store::SqliteExecutionStore::open(&root.path().join("worker.sqlite"))
                 .await
                 .unwrap(),
         );
@@ -63,7 +63,7 @@ async fn publication_conflicts_release_preparations_and_running_turns_allow_retr
                 Some(root.path().to_path_buf()),
             )
             .with_execution_history(environment_journal.clone())
-            .with_worktrees(Arc::new(crate::workspace::WorkerWorktreeService::new(
+            .with_worktrees(Arc::new(crate::workspace::WorktreeService::new(
                 environment_journal.clone(),
                 config.talos_paths().talos_home.clone(),
             )))
@@ -108,7 +108,7 @@ async fn publication_conflicts_release_preparations_and_running_turns_allow_retr
             .build_agent_context(&record, events[0].identity.clone())
             .await
             .unwrap();
-        crate::test_worker::seed_journal(
+        crate::test_runtime::seed_journal(
             &environment_journal,
             async { context },
             events,

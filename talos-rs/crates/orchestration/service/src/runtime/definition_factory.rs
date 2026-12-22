@@ -1,5 +1,5 @@
 //! Composition of one callable Agent definition using the existing Worker owners.
-use super::runtime::WorkerSkillRootsResolver;
+use super::runtime::PluginSkillRootsResolver;
 use crate::create_agent_harness;
 use crate::manager::plugins::PluginManagerService;
 use crate::workspace::{MemoryService, UserWorkspaceMemoryService};
@@ -41,12 +41,12 @@ pub(crate) struct DefinitionFactory {
     pub llm_provider_router: Arc<dyn LlmProviderRouter>,
     pub tool_registry: Arc<ToolRegistry>,
     pub plugin_manager: PluginManagerService,
-    pub execution_store: Arc<talos_store::WorkerExecutionStore>,
+    pub execution_store: Arc<talos_store::SqliteExecutionStore>,
     pub resource_bindings: crate::runtime::resource_binding::ResourceBindings,
     pub memory_service: MemoryService,
     pub user_workspace_memory: Arc<UserWorkspaceMemoryService>,
     pub attachment_reader: Arc<dyn AttachmentReader>,
-    pub worktrees: Arc<crate::workspace::WorkerWorktreeService>,
+    pub worktrees: Arc<crate::workspace::WorktreeService>,
     pub browser: Arc<talos_browser::BrowserRuntime>,
 }
 impl DefinitionFactory {
@@ -191,13 +191,13 @@ impl DefinitionFactory {
         let resource_bindings = &self.resource_bindings;
         let memory_service = &self.memory_service;
         let user_workspace_memory = &self.user_workspace_memory;
-        let skill_roots_resolver = Arc::new(WorkerSkillRootsResolver {
+        let skill_roots_resolver = Arc::new(PluginSkillRootsResolver {
             plugins: plugin_manager.clone(),
         });
         let session_artifact_store: Arc<
             dyn talos_agent_provider_kernel::KernelSessionArtifactStore,
         > = Arc::new(FileKernelSessionArtifactStore);
-        let local_history = Arc::new(crate::agent::execution_history::WorkerExecutionHistory(
+        let local_history = Arc::new(crate::agent::execution_history::ExecutionHistory(
             execution_store.clone(),
         ));
         let kernel = kernel_config(config, &definition)?;

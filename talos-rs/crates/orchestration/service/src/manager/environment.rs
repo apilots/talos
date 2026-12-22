@@ -2,8 +2,7 @@
 use super::*;
 mod managed_files;
 use agent_protocol::{
-    AgentFuture, WorkerEnvironment, WorkerPluginChange, WorkerPluginInstall, WorkerPluginPrepared,
-    WorkerPluginUpdate,
+    AgentFuture, NodeEnvironment, PluginChange, PluginInstall, PluginPrepared, PluginUpdate,
 };
 pub(super) use managed_files::Uploads;
 use talos_types::*;
@@ -12,7 +11,7 @@ macro_rules! store_method {
     ($method:ident($params:ident) -> $result:ident) => {
         fn $method(
             &self,
-            context: WorkerEnvironmentContext,
+            context: EnvironmentContext,
             params: agent_protocol::$params,
         ) -> AgentFuture<'_, TalosResult<agent_protocol::$result>> {
             Box::pin(async move {
@@ -28,7 +27,7 @@ macro_rules! plugin_environment_method {
     ($method:ident($params:ty) -> $result:ty => sync $owner:ident) => {
         fn $method(
             &self,
-            context: WorkerEnvironmentContext,
+            context: EnvironmentContext,
             params: $params,
         ) -> AgentFuture<'_, TalosResult<$result>> {
             Box::pin(async move {
@@ -40,7 +39,7 @@ macro_rules! plugin_environment_method {
     ($method:ident($params:ty) -> $result:ty => async $owner:ident) => {
         fn $method(
             &self,
-            context: WorkerEnvironmentContext,
+            context: EnvironmentContext,
             params: $params,
         ) -> AgentFuture<'_, TalosResult<$result>> {
             Box::pin(async move {
@@ -51,10 +50,10 @@ macro_rules! plugin_environment_method {
     };
 }
 use agent_protocol::managed_files::*;
-impl WorkerEnvironment for Manager {
+impl NodeEnvironment for Manager {
     fn upload_file_stream(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         request: talos_types::FileUploadRequest,
         body: FileByteStream,
     ) -> AgentFuture<'_, TalosResult<talos_types::FileUploadResponse>> {
@@ -63,7 +62,7 @@ impl WorkerEnvironment for Manager {
 
     fn read_file_content(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         request: talos_types::FileReadRequest,
         max_bytes: u64,
     ) -> AgentFuture<'_, TalosResult<FileContent>> {
@@ -76,7 +75,7 @@ impl WorkerEnvironment for Manager {
 
     fn list_files(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: ManagedFileQuery,
     ) -> AgentFuture<'_, TalosResult<FileListResponse>> {
         Box::pin(async move {
@@ -87,7 +86,7 @@ impl WorkerEnvironment for Manager {
     }
     fn read_file(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: FileReadRequest,
     ) -> AgentFuture<'_, TalosResult<FileInfo>> {
         Box::pin(async move {
@@ -98,7 +97,7 @@ impl WorkerEnvironment for Manager {
     }
     fn update_file(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: FileUpdateRequest,
     ) -> AgentFuture<'_, TalosResult<FileInfo>> {
         Box::pin(async move {
@@ -109,7 +108,7 @@ impl WorkerEnvironment for Manager {
     }
     fn delete_file(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: FileDeleteRequest,
     ) -> AgentFuture<'_, TalosResult<FileDeleteResponse>> {
         Box::pin(async move {
@@ -120,7 +119,7 @@ impl WorkerEnvironment for Manager {
     }
     fn read_file_range(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: ManagedFileRange,
     ) -> AgentFuture<'_, TalosResult<ManagedFileBytes>> {
         Box::pin(async move {
@@ -131,7 +130,7 @@ impl WorkerEnvironment for Manager {
     }
     fn begin_file_upload(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: FileUploadRequest,
     ) -> AgentFuture<'_, TalosResult<ManagedFileTicket>> {
         Box::pin(async move {
@@ -142,7 +141,7 @@ impl WorkerEnvironment for Manager {
     }
     fn write_file_chunk(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: ManagedFileChunk,
     ) -> AgentFuture<'_, TalosResult<()>> {
         Box::pin(async move {
@@ -153,7 +152,7 @@ impl WorkerEnvironment for Manager {
     }
     fn finish_file_upload(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: ManagedFileFinish,
     ) -> AgentFuture<'_, TalosResult<ManagedFileFinished>> {
         Box::pin(async move {
@@ -165,7 +164,7 @@ impl WorkerEnvironment for Manager {
 
     fn session_activity(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: SessionActivityRequest,
     ) -> AgentFuture<'_, TalosResult<SessionActivityResponse>> {
         Box::pin(async move {
@@ -200,7 +199,7 @@ impl WorkerEnvironment for Manager {
 
     fn list_agent_providers(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
     ) -> AgentFuture<'_, TalosResult<AgentProviderListResponse>> {
         Box::pin(async move {
             actor(&context)?;
@@ -261,7 +260,7 @@ impl WorkerEnvironment for Manager {
 
     fn list_agent_definitions(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
     ) -> AgentFuture<'_, TalosResult<agent_protocol::AgentDefinitionListResult>> {
         Box::pin(async move {
             actor(&context)?;
@@ -272,7 +271,7 @@ impl WorkerEnvironment for Manager {
 
     fn read_agent_definition(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: agent_protocol::AgentDefinitionReadParams,
     ) -> AgentFuture<'_, TalosResult<talos_types::AgentDefinitionInfo>> {
         Box::pin(async move {
@@ -284,7 +283,7 @@ impl WorkerEnvironment for Manager {
 
     fn create_agent_definition(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: agent_protocol::AgentDefinitionCreateParams,
     ) -> AgentFuture<'_, TalosResult<talos_types::AgentDefinitionInfo>> {
         Box::pin(async move {
@@ -296,7 +295,7 @@ impl WorkerEnvironment for Manager {
 
     fn update_agent_definition(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: agent_protocol::AgentDefinitionUpdateParams,
     ) -> AgentFuture<'_, TalosResult<talos_types::AgentDefinitionInfo>> {
         Box::pin(async move {
@@ -308,7 +307,7 @@ impl WorkerEnvironment for Manager {
 
     fn delete_agent_definition(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: agent_protocol::AgentDefinitionDeleteParams,
     ) -> AgentFuture<'_, TalosResult<()>> {
         Box::pin(async move {
@@ -320,7 +319,7 @@ impl WorkerEnvironment for Manager {
 
     fn desktop_open(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: WorkerDesktopOpen,
     ) -> AgentFuture<'_, TalosResult<()>> {
         Box::pin(async move {
@@ -340,7 +339,7 @@ impl WorkerEnvironment for Manager {
 
     fn browser(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: BrowserRequest,
     ) -> AgentFuture<'_, TalosResult<BrowserSnapshot>> {
         Box::pin(async move {
@@ -366,9 +365,9 @@ impl WorkerEnvironment for Manager {
     plugin_environment_method!(read_plugin(PluginReadRequest) -> PluginReadResponse => sync read);
     fn prepare_plugin_change(
         &self,
-        context: WorkerEnvironmentContext,
-        params: WorkerPluginChange,
-    ) -> AgentFuture<'_, TalosResult<WorkerPluginPrepared>> {
+        context: EnvironmentContext,
+        params: PluginChange,
+    ) -> AgentFuture<'_, TalosResult<PluginPrepared>> {
         Box::pin(async move {
             actor(&context)?;
             self.plugins()?.prepare_plugin_change(context, params).await
@@ -376,8 +375,8 @@ impl WorkerEnvironment for Manager {
     }
     fn cancel_plugin_change(
         &self,
-        context: WorkerEnvironmentContext,
-        params: WorkerPluginPrepared,
+        context: EnvironmentContext,
+        params: PluginPrepared,
     ) -> AgentFuture<'_, TalosResult<()>> {
         Box::pin(async move {
             actor(&context)?;
@@ -386,8 +385,8 @@ impl WorkerEnvironment for Manager {
     }
     fn install_plugin(
         &self,
-        context: WorkerEnvironmentContext,
-        params: WorkerPluginInstall,
+        context: EnvironmentContext,
+        params: PluginInstall,
     ) -> AgentFuture<'_, TalosResult<PluginInstallResponse>> {
         Box::pin(async move {
             actor(&context)?;
@@ -396,8 +395,8 @@ impl WorkerEnvironment for Manager {
     }
     fn update_plugin(
         &self,
-        context: WorkerEnvironmentContext,
-        params: WorkerPluginUpdate,
+        context: EnvironmentContext,
+        params: PluginUpdate,
     ) -> AgentFuture<'_, TalosResult<PluginUpdateResponse>> {
         Box::pin(async move {
             actor(&context)?;
@@ -413,14 +412,14 @@ impl WorkerEnvironment for Manager {
     plugin_environment_method!(import_mcp_server(McpServerImportRequest) -> PluginInstallResponse => async import_mcp_server);
     fn start_mcp_authentication(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: agent_protocol::McpAuthenticationStartParams,
     ) -> AgentFuture<'_, TalosResult<McpAuthenticationStartResponse>> {
         Box::pin(Manager::start_mcp_authentication(self, context, params))
     }
     fn complete_mcp_authentication(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: agent_protocol::McpAuthenticationCallbackParams,
     ) -> AgentFuture<'_, TalosResult<McpAuthenticationResponse>> {
         Box::pin(async move {
@@ -433,7 +432,7 @@ impl WorkerEnvironment for Manager {
 
     fn get_config(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: ConfigGetRequest,
     ) -> AgentFuture<'_, TalosResult<ConfigResponse>> {
         Box::pin(async move {
@@ -443,7 +442,7 @@ impl WorkerEnvironment for Manager {
     }
     fn update_config(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: ConfigUpdateRequest,
     ) -> AgentFuture<'_, TalosResult<ConfigResponse>> {
         Box::pin(async move {
@@ -470,7 +469,7 @@ impl WorkerEnvironment for Manager {
     }
     fn delete_config(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: ConfigDeleteRequest,
     ) -> AgentFuture<'_, TalosResult<ConfigDeleteResponse>> {
         Box::pin(async move {
@@ -480,7 +479,7 @@ impl WorkerEnvironment for Manager {
     }
     fn reload_config(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: ConfigReloadRequest,
     ) -> AgentFuture<'_, TalosResult<ConfigReloadResponse>> {
         Box::pin(async move {
@@ -491,63 +490,63 @@ impl WorkerEnvironment for Manager {
 
     fn list_memory_files(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: MemoryFileListRequest,
     ) -> AgentFuture<'_, TalosResult<MemoryFileListResponse>> {
         self.workspace.list_memory_files(context, params)
     }
     fn read_memory_file(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: MemoryFileReadRequest,
     ) -> AgentFuture<'_, TalosResult<MemoryFileReadResponse>> {
         self.workspace.read_memory_file(context, params)
     }
     fn write_memory_file(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: MemoryFileWriteRequest,
     ) -> AgentFuture<'_, TalosResult<MemoryFileWriteResponse>> {
         self.workspace.write_memory_file(context, params)
     }
     fn search_memory(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: MemorySearchRequest,
     ) -> AgentFuture<'_, TalosResult<MemorySearchResponse>> {
         self.workspace.search_memory(context, params)
     }
     fn get_memory(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: MemoryGetRequest,
     ) -> AgentFuture<'_, TalosResult<MemoryGetResponse>> {
         self.workspace.get_memory(context, params)
     }
     fn list_skills(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: SkillsListRequest,
     ) -> AgentFuture<'_, TalosResult<SkillsListResponse>> {
         Box::pin(async move { self.skills(&context)?.list_with_request(params) })
     }
     fn refresh_skills(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: SkillsRefreshRequest,
     ) -> AgentFuture<'_, TalosResult<SkillsListResponse>> {
         Box::pin(async move { self.skills(&context)?.refresh_with_request(params) })
     }
     fn suggest_skills(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: SkillsSuggestRequest,
     ) -> AgentFuture<'_, TalosResult<SkillsSuggestResponse>> {
         Box::pin(async move { self.skills(&context)?.suggest_with_request(params) })
     }
     fn read_skill(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: SkillsReadRequest,
     ) -> AgentFuture<'_, TalosResult<SkillsReadResponse>> {
         Box::pin(async move {
@@ -558,7 +557,7 @@ impl WorkerEnvironment for Manager {
     }
     fn resolve_skills(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: SkillsResolveRequest,
     ) -> AgentFuture<'_, TalosResult<SkillsResolveResponse>> {
         Box::pin(async move { self.skills(&context)?.resolve_with_request(params) })
@@ -566,7 +565,7 @@ impl WorkerEnvironment for Manager {
 
     fn list_workspace_docs(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: WorkspaceDocListRequest,
     ) -> AgentFuture<'_, TalosResult<WorkspaceDocListResponse>> {
         Box::pin(async move {
@@ -577,7 +576,7 @@ impl WorkerEnvironment for Manager {
     }
     fn read_workspace_doc(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: WorkspaceDocReadRequest,
     ) -> AgentFuture<'_, TalosResult<WorkspaceDocReadResponse>> {
         Box::pin(async move {
@@ -591,7 +590,7 @@ impl WorkerEnvironment for Manager {
     }
     fn write_workspace_doc(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: WorkspaceDocWriteRequest,
     ) -> AgentFuture<'_, TalosResult<WorkspaceDocWriteResponse>> {
         Box::pin(async move {
@@ -606,13 +605,13 @@ impl WorkerEnvironment for Manager {
 
     fn workspace_info(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
     ) -> AgentFuture<'_, TalosResult<WorkspaceInfoResponse>> {
         self.workspace.workspace_info(context)
     }
     fn list_models(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: agent_protocol::ModelListParams,
     ) -> AgentFuture<'_, TalosResult<ModelListResponse>> {
         Box::pin(async move {
@@ -653,54 +652,54 @@ impl WorkerEnvironment for Manager {
     }
     fn preview_resource(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: WorkerPreviewRequest,
     ) -> AgentFuture<'_, TalosResult<WorkerPreviewResponse>> {
         self.workspace.preview_resource(context, params)
     }
     fn read_directory(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: FsDirectoryReadRequest,
     ) -> AgentFuture<'_, TalosResult<FsDirectorySnapshot>> {
         self.workspace.read_directory(context, params)
     }
     fn create_directory(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         params: FsDirectoryCreateRequest,
     ) -> AgentFuture<'_, TalosResult<FsDirectoryCreateResponse>> {
         self.workspace.create_directory(context, params)
     }
     fn git_checkout(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         directory: PathBuf,
     ) -> AgentFuture<'_, TalosResult<GitCheckoutResponse>> {
         self.workspace.git_checkout(context, directory)
     }
     fn worktree(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         request: talos_types::WorktreeRequest,
     ) -> AgentFuture<'_, TalosResult<agent_protocol::WorktreeUpdateStream>> {
         self.workspace.worktree(context, request)
     }
     store_method!(session_timeline(SessionTimelineRequest) -> SessionTimeline);
     store_method!(command_replay(CommandReplayRequest) -> CommandReplay);
-    store_method!(read_profile(WorkerProfileRequest) -> WorkerProfileResponse);
-    store_method!(retain_profile(WorkerProfileRetentionRequest) -> WorkerProfileRetentionResponse);
+    store_method!(read_profile(ProfileRequest) -> ProfileResponse);
+    store_method!(retain_profile(ProfileRetentionRequest) -> ProfileRetentionResponse);
 
     fn project_status(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         directory: PathBuf,
     ) -> AgentFuture<'_, TalosResult<ProjectStatus>> {
         self.workspace.project_status(context, directory)
     }
     fn validate_project_directory(
         &self,
-        context: WorkerEnvironmentContext,
+        context: EnvironmentContext,
         directory: PathBuf,
     ) -> AgentFuture<'_, TalosResult<PathBuf>> {
         self.workspace

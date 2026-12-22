@@ -7,7 +7,7 @@ use talos_agent_api::{
 };
 use tokio::sync::{OwnedRwLockWriteGuard, RwLock};
 
-use super::super::{conflict, database_error, decode, WorkerExecutionStore};
+use super::super::{conflict, database_error, decode, SqliteExecutionStore};
 use super::{RecordRange, TalosError, TalosResult};
 
 type SessionGate = RwLock<()>;
@@ -92,7 +92,7 @@ impl<'a> From<&'a AgentEvent> for EventIndex<'a> {
     }
 }
 
-impl WorkerExecutionStore {
+impl SqliteExecutionStore {
     /// A cancelled caller detaches the blocking task, including during startup recovery.
     pub(in crate::execution) fn spawn_log_task<T: Send + 'static>(
         &self,

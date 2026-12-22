@@ -1,10 +1,10 @@
 //! Public Computer replicas owned by the authenticated control-plane directory.
-use super::DatabaseAgentNodeStore;
+use super::SqliteNodeStore;
 use crate::sqlite_helpers::{encode_json, storage_error, with_write_tx};
 use talos_error::{TalosError, TalosResult};
 use talos_types::{NodeInfo, NodeMode, NodeStatus};
 
-impl DatabaseAgentNodeStore {
+impl SqliteNodeStore {
     /// Update an owner-authorized cached Computer that has not been revoked.
     pub async fn confirm_remote_computer(&self, node: &NodeInfo) -> TalosResult<()> {
         with_write_tx(&self.storage, async |tx| upsert(tx, node, false).await).await

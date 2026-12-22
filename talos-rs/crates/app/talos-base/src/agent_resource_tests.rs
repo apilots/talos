@@ -1,14 +1,14 @@
 //! Local resource scope uses the product owner's persisted Session binding.
 use super::*;
 
-use talos_store::session::{DatabaseSessionStore, SessionRecord};
+use talos_store::session::{SessionRecord, SqliteSessionStore};
 use talos_types::talos::{SessionSourceProvider, SessionSourceType};
 use talos_types::{SessionConf, SessionUsage};
 
 #[tokio::test]
 async fn local_resource_scope_is_bound_to_the_persisted_session() {
     let storage = talos_store::in_memory_storage().await.unwrap();
-    let sessions = DatabaseSessionStore::new(storage).await.unwrap();
+    let sessions = SqliteSessionStore::new(storage).await.unwrap();
     let mut record = session_record();
     record.execution_node_id = "embedded".into();
     sessions.insert_session_record(&record).await.unwrap();

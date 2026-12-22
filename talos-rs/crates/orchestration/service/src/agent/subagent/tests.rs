@@ -20,7 +20,7 @@ fn checkpoint(last_sequence: u64) -> AgentRunCheckpoint {
     }
 }
 async fn admit(
-    store: &WorkerExecutionStore,
+    store: &SqliteExecutionStore,
     id: &str,
     tree: SessionTreeIdentity,
 ) -> AgentSessionContext {
@@ -70,7 +70,7 @@ fn caller(session_id: &str) -> AgentCaller {
 async fn list_from_a_subagent_exposes_only_its_descendants_after_restart() {
     let home = tempfile::tempdir().unwrap();
     let path = home.path().join("execution.sqlite");
-    let store = WorkerExecutionStore::open(&path).await.unwrap();
+    let store = SqliteExecutionStore::open(&path).await.unwrap();
     admit(&store, "root", SessionTreeIdentity::Primary).await;
     let session = admit(&store, "review", child("root", "/root/review")).await;
     admit(&store, "analysis", child("review", "/root/review/analysis")).await;
@@ -78,7 +78,7 @@ async fn list_from_a_subagent_exposes_only_its_descendants_after_restart() {
     drop(store);
     let service = SubagentService {
         session,
-        store: Arc::new(WorkerExecutionStore::open_current(&path).await.unwrap()),
+        store: Arc::new(SqliteExecutionStore::open_current(&path).await.unwrap()),
         execution: None,
     };
     let tree = AgentControl::list(
@@ -219,7 +219,7 @@ fn registered(id: &str, parent: &str, path: &str, at: u64) -> ChildSession {
 async fn migration_is_atomic_and_preserves_children_without_turns() {
     let home = tempfile::tempdir().unwrap();
     let path = home.path().join("execution.sqlite");
-    let store = WorkerExecutionStore::open(&path).await.unwrap();
+    let store = SqliteExecutionStore::open(&path).await.unwrap();
     let root = admit(&store, "root", SessionTreeIdentity::Primary).await;
     let first = registered("a", "root", "/root/a", 3);
     let duplicate = registered("b", "root", "/root/a", 2);
@@ -250,7 +250,7 @@ async fn migration_is_atomic_and_preserves_children_without_turns() {
             .unwrap();
     }
     drop(store);
-    let store = WorkerExecutionStore::open_current(&path).await.unwrap();
+    let store = SqliteExecutionStore::open_current(&path).await.unwrap();
     assert!(store
         .import_subagents(&root, Some("account-b"), vec![first.clone()], false)
         .await

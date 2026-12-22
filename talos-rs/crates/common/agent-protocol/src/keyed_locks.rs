@@ -5,9 +5,9 @@ use std::{
 };
 use tokio::sync::RwLock;
 #[derive(Default)]
-pub struct NodeAdmissionGates(Mutex<HashMap<String, Weak<RwLock<()>>>>);
-impl NodeAdmissionGates {
-    pub fn for_node(&self, key: &str) -> Arc<RwLock<()>> {
+pub struct KeyedLocks(Mutex<HashMap<String, Weak<RwLock<()>>>>);
+impl KeyedLocks {
+    pub fn for_key(&self, key: &str) -> Arc<RwLock<()>> {
         let mut gates = self.0.lock().expect("keyed gate lock poisoned");
         gates.retain(|_, gate| gate.strong_count() > 0);
         if let Some(gate) = gates.get(key).and_then(Weak::upgrade) {

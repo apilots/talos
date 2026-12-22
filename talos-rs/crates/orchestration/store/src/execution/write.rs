@@ -12,9 +12,9 @@ use talos_agent_api::{
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
 use super::turn::{events::EventIndex, RecordRange};
-use super::{conflict, database_error, decode, encode, WorkerExecutionStore};
+use super::{conflict, database_error, decode, encode, SqliteExecutionStore};
 
-impl WorkerExecutionStore {
+impl SqliteExecutionStore {
     /// Commit the original input and admission facts before releasing execution.
     pub async fn admit(
         &self,
@@ -807,5 +807,5 @@ async fn bind_execution_session(
     .execute(&mut **tx)
     .await
     .map_err(database_error)?;
-    WorkerExecutionStore::binding(tx, session).await
+    SqliteExecutionStore::binding(tx, session).await
 }

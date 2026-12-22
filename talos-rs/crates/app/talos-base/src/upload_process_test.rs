@@ -3,7 +3,7 @@ use bytes::Bytes;
 use futures_util::{stream, StreamExt};
 use std::io::{BufRead, Write};
 use std::process::Stdio;
-use talos_store::file::{DatabaseFileStore, FileStore};
+use talos_store::file::{FileStore, SqliteFileStore};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 /// The child writes two uploads. The parent lets one finish and kills the other.
@@ -75,7 +75,7 @@ async fn personal_startup_preserves_live_upload_and_recovers_interrupted_upload(
     let storage = super::super::application_storage::connect_application_storage(&config)
         .await
         .unwrap();
-    let store = DatabaseFileStore::new(&storage);
+    let store = SqliteFileStore::new(&storage);
     let mut partial_upload = async |name: &str| {
         tokio::time::timeout(Duration::from_secs(30), async {
             while !output

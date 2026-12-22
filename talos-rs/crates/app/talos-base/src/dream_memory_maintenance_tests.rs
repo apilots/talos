@@ -14,12 +14,12 @@ use talos_memory::{
     DreamMemoryDate, DreamMemoryDocument, DreamMemoryDocumentContext, DreamMemoryProvenance,
     MemoryAgentId, MemoryTimezone, MemoryUserId,
 };
-use talos_service::coordinator::CoordinatorImpl;
+use talos_service::coordinator::Coordinator;
 use talos_storage::SqliteStorage;
-use talos_store::file::DatabaseFileStore;
+use talos_store::file::SqliteFileStore;
 
-use talos_store::project::StorageProjectStore;
-use talos_store::session::{DatabaseSessionStore, SessionRecord};
+use talos_store::project::SqliteProjectStore;
+use talos_store::session::{SessionRecord, SqliteSessionStore};
 
 use talos_types::talos::{SessionSourceProvider, SessionSourceType};
 
@@ -115,7 +115,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         .await
         .expect("test migrations should run");
     let sessions = Arc::new(
-        DatabaseSessionStore::new(storage.clone())
+        SqliteSessionStore::new(storage.clone())
             .await
             .expect("session store"),
     );
@@ -157,9 +157,9 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
     let model_server = tokio::spawn(async move {
         axum::serve(listener, app).await.unwrap();
     });
-    use talos_store::node::AgentNodeStore;
-    let node_store = Arc::new(talos_store::node::DatabaseAgentNodeStore::new(&storage));
-    let nodes = talos_service::ProductNodeAccess::computer(
+    use talos_store::node::NodeStore;
+    let node_store = Arc::new(talos_store::node::SqliteNodeStore::new(&storage));
+    let nodes = talos_service::NodeAccess::computer(
         node_store
             .upsert_embedded(
                 talos_types::NodeStatus::Enabled,
@@ -168,14 +168,14 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
             .await
             .unwrap()
             .into_info(),
-        Arc::new(agent_protocol::NodeAdmissionGates::default()),
+        Arc::new(agent_protocol::KeyedLocks::default()),
     );
     let project_store = Arc::new(
-        StorageProjectStore::new(storage.clone())
+        SqliteProjectStore::new(storage.clone())
             .await
             .expect("project store"),
     );
-    let file_store = Arc::new(DatabaseFileStore::new(&storage));
+    let file_store = Arc::new(SqliteFileStore::new(&storage));
     let file_operator = Operator::new(Memory::default())
         .expect("memory file operator")
         .finish();
@@ -188,7 +188,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         )
         .expect("file service"),
     );
-    let coordinator = Arc::new(CoordinatorImpl::new(
+    let coordinator = Arc::new(Coordinator::new(
         Arc::new(talos_router::RouterImpl::new()),
         sessions.clone(),
         node_store,
@@ -217,13 +217,13 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
     // The control plane need not instantiate the Agent that owns this Session.
     config.agent.agents.clear();
     config.agent.kernel.timezone = "Pacific/Honolulu".into();
-    let worker = talos_service::runtime::TalosWorker::build(
+    let worker = talos_service::runtime::ExecutionRuntime::build(
         worker_config
             .clone()
             .with_runtime_paths(talos_config::TalosPaths::from_home(
                 runtime_home.path().to_path_buf(),
             )),
-        talos_service::runtime::TalosWorkerResources {
+        talos_service::runtime::SessionResources {
             attachment_reader: file_service.clone(),
             tool_image_store: talos_service::manager::files::InvocationFiles::for_worker(
                 file_service.clone(),
@@ -245,7 +245,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
                     &context,
                 )
                 .await?;
-                Ok(talos_service::runtime::TalosWorkerResources {
+                Ok(talos_service::runtime::SessionResources {
                     attachment_reader: files.clone(),
                     tool_image_store: talos_service::manager::files::InvocationFiles::for_worker(
                         files,
@@ -268,17 +268,16 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         .await;
     }
     let worker_api = worker
-        .start_local(talos_error::SessionOwnerKind::Server)
+        .start(talos_error::SessionOwnerKind::Server)
         .await
         .unwrap();
     let environment = worker.local_environment(&worker_api).unwrap();
     let factory_worker = worker.clone();
     let factory_host = worker_api.clone();
     let coordinator_id = "11111111-1111-4111-8111-111111111111".to_owned();
-    let harness_factory: talos_service::coordinator::WorkerHarnessFactory =
-        Arc::new(move |agent_id| {
-            factory_worker.local_harness(&factory_host, agent_id, &coordinator_id)
-        });
+    let harness_factory: talos_service::coordinator::HarnessFactory = Arc::new(move |agent_id| {
+        factory_worker.local_harness(&factory_host, agent_id, &coordinator_id)
+    });
     coordinator
         .register_worker(
             "embedded".into(),
@@ -738,8 +737,8 @@ fn candidate_response(title: &str) -> String {
 }
 
 async fn seed_worker_turn(
-    worker: &talos_service::runtime::TalosWorker,
-    _product: &DatabaseSessionStore,
+    worker: &talos_service::runtime::ExecutionRuntime,
+    _product: &SqliteSessionStore,
     config: &TalosConfig,
     session_id: &str,
     user_id: &str,
@@ -815,7 +814,7 @@ async fn seed_worker_turn(
 }
 
 async fn dream_state(
-    worker: &talos_service::runtime::TalosWorker,
+    worker: &talos_service::runtime::ExecutionRuntime,
     config: &TalosConfig,
     session_id: &str,
     user_id: &str,

@@ -153,7 +153,7 @@ async fn retry_uses_worker_terminal_while_product_still_shows_running() {
 async fn commit_terminal_source(
     service: &TurnService,
     execution: &RecordingAgentExecution,
-    store: &DatabaseSessionStore,
+    store: &SqliteSessionStore,
     message_id: &str,
     payload: CanonicalAgentEventPayload,
 ) {

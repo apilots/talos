@@ -3,13 +3,13 @@ use super::*;
 use crate::execution::QueueResourceBinder;
 use agent_protocol::SessionScanScope;
 #[derive(Clone)]
-pub struct AutomationWorker {
-    worker: WorkerExecution,
+pub struct AutomationHarness {
+    worker: ExecutionEngine,
     peer: String,
 }
 
-impl AutomationWorker {
-    pub(crate) fn new(worker: WorkerExecution, peer: String) -> Self {
+impl AutomationHarness {
+    pub(crate) fn new(worker: ExecutionEngine, peer: String) -> Self {
         Self { worker, peer }
     }
     pub async fn seed_waiting_marker(&self, identity: &AgentTurnRef) -> TalosResult<()> {
@@ -21,7 +21,7 @@ impl AutomationWorker {
             .worker
             .automation
             .set(SessionAutomationService::new(
-                WorkerAutomationStore::new(journal.clone()),
+                SqliteExecutionAutomationStore::new(journal.clone()),
                 journal,
                 self.worker.message_queue.clone(),
                 skills
@@ -50,7 +50,7 @@ impl AutomationWorker {
     pub fn coordinator_id(&self) -> &str {
         &self.peer
     }
-    pub fn store(&self) -> WorkerAutomationStore {
+    pub fn store(&self) -> SqliteExecutionAutomationStore {
         self.policy().store.clone()
     }
     async fn context(&self, id: &str) -> TalosResult<AgentContext> {

@@ -3,7 +3,7 @@ use super::TalosService;
 use crate::Actor;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::{node::NodeListScope, personal_agent::AgentCatalogParams};
+use talos_store::{agent::AgentCatalogParams, node::NodeListScope};
 use talos_types::*;
 
 #[derive(serde::Serialize, serde::Deserialize)]
