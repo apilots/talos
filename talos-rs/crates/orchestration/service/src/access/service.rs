@@ -323,7 +323,10 @@ impl ResourceAccessService {
     ) -> TalosResult<(Option<tokio::sync::OwnedRwLockReadGuard<()>>, SessionRecord)> {
         let record = self.load_session_binding(actor, session_id).await?;
         if !self.sessions.supports_worker_execution(session_id).await? {
-            return Ok((None, record));
+            return Ok((
+                None,
+                self.sessions.resolve_read_only_settings(record).await?,
+            ));
         }
         self.sessions.ensure_session_source(&record).await?;
         let admission = match &self.nodes {

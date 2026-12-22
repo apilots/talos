@@ -155,6 +155,63 @@ impl SessionService {
         Self::apply_display(record, display)
     }
 
+    pub(crate) async fn resolve_read_only_settings(
+        &self,
+        record: SessionRecord,
+    ) -> TalosResult<SessionRecord> {
+        let mut hydrated = match self.read_or_change_settings(&record, None, None).await {
+            Ok(display) => Self::apply_display(record, display)?,
+            Err(error)
+                if matches!(
+                    error.error_code(),
+                    talos_error::ErrorCode::ServiceUnavailable
+                        | talos_error::ErrorCode::SessionNotFound
+                        | talos_error::ErrorCode::ResourceNotFound
+                        | talos_error::ErrorCode::PermissionDenied
+                ) =>
+            {
+                record
+            }
+            Err(error) => return Err(error),
+        };
+        if hydrated.title.is_empty() {
+            hydrated.title = DEFAULT_SESSION_TITLE.to_string();
+        }
+        if hydrated.conf.model_selection.is_none() {
+            hydrated.conf.model_selection =
+                Some(self.read_only_fallback_model_selection(&hydrated).await);
+        }
+        Ok(hydrated)
+    }
+
+    async fn read_only_fallback_model_selection(
+        &self,
+        record: &SessionRecord,
+    ) -> talos_types::ModelSelection {
+        if let Ok(worker) = self
+            .worker_environment(&record.execution_node_id, &record.user_id)
+            .await
+        {
+            if let Ok(catalog) = worker
+                .list_models(
+                    Self::environment_context(&record.user_id, Some(record.workspace_id.clone())),
+                    agent_protocol::ModelListParams {
+                        agent_id: Some(record.agent_id.clone()),
+                        provider_kind: None,
+                        refresh: false,
+                    },
+                )
+                .await
+            {
+                return catalog.default_model_selection;
+            }
+        }
+        talos_types::ModelSelection::without_reasoning(talos_types::ModelRef {
+            provider: "legacy".to_string(),
+            id: "read-only".to_string(),
+        })
+    }
+
     pub(super) fn apply_display(
         mut record: SessionRecord,
         display: SessionDisplay,

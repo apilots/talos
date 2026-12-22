@@ -12,6 +12,17 @@ use talos_types::{ModelRef, ModelSelection, SessionConf, SessionListRequest, Tal
 async fn access_service(
     records: impl IntoIterator<Item = SessionRecord>,
 ) -> (ResourceAccessService, Arc<CountingStorage>) {
+    let (access, storage, _) = access_service_with_store(records).await;
+    (access, storage)
+}
+
+async fn access_service_with_store(
+    records: impl IntoIterator<Item = SessionRecord>,
+) -> (
+    ResourceAccessService,
+    Arc<CountingStorage>,
+    Arc<DatabaseSessionStore>,
+) {
     let storage = CountingStorage::in_memory().await;
     let store = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
     let mut config = TalosConfig::default();
@@ -40,6 +51,7 @@ async fn access_service(
     (
         ResourceAccessService::with_services(coordinator, sessions, projects, false, None),
         storage,
+        store,
     )
 }
 
@@ -229,6 +241,65 @@ async fn read_only_history_is_local_only_even_for_the_same_authenticated_owner()
         .await
         .unwrap_err()
         .is_code(talos_error::ErrorCode::ResourceNotFound));
+}
+
+#[tokio::test]
+async fn read_only_local_session_hydrates_persisted_display_and_falls_back_cleanly() {
+    let mut persisted = record_for("owner", "persisted-read-only");
+    persisted.conf.model_selection = Some(ModelSelection::without_reasoning(ModelRef {
+        provider: "anthropic".to_string(),
+        id: "claude-archive".to_string(),
+    }));
+    let expected_selection = persisted.conf.model_selection.clone().unwrap();
+
+    let (access, storage, store) = access_service_with_store([persisted]).await;
+    let legacy = record_for("owner", "legacy-read-only");
+    store.insert_session_record(&legacy).await.unwrap();
+    for id in ["persisted-read-only", "legacy-read-only"] {
+        storage
+            .execute(
+                "UPDATE sessions SET read_only = 1 WHERE session_key = ?",
+                &[id],
+            )
+            .await
+            .unwrap();
+    }
+
+    let local = Actor::regular("owner");
+    let (admission, hydrated) = access
+        .load_session_for_read(&local, "persisted-read-only", false)
+        .await
+        .expect("persisted read-only local session should hydrate");
+    assert!(admission.is_none());
+    let info = access.sessions.session_info(&hydrated).await.unwrap();
+    assert_eq!(info.id, "persisted-read-only");
+    assert_eq!(info.title, talos_types::DEFAULT_SESSION_TITLE);
+    assert_eq!(info.model_selection, expected_selection);
+
+    let (admission, fallback) = access
+        .load_session_for_read(&local, "legacy-read-only", false)
+        .await
+        .expect("read-only local session without display should fall back cleanly");
+    assert!(admission.is_none());
+    let fallback_info = access.sessions.session_info(&fallback).await.unwrap();
+    assert_eq!(fallback_info.id, "legacy-read-only");
+    assert_eq!(fallback_info.title, talos_types::DEFAULT_SESSION_TITLE);
+    assert_eq!(
+        fallback_info.model_selection,
+        ModelSelection::without_reasoning(ModelRef {
+            provider: "anthropic".to_string(),
+            id: "default".to_string(),
+        })
+    );
+
+    let remote = local.with_request_origin(talos_auth::ProductRequestOrigin::RemoteProduct);
+    for id in ["persisted-read-only", "legacy-read-only"] {
+        assert!(access
+            .load_session_for_read(&remote, id, false)
+            .await
+            .unwrap_err()
+            .is_code(talos_error::ErrorCode::ResourceNotFound));
+    }
 }
 
 #[tokio::test]

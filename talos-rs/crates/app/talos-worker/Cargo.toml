@@ -18,7 +18,7 @@ acp-claude = ["acp-provisioning", "dep:talos-agent-provider-claude"]
 test-support = []
 
 [dependencies]
-talos-worker-files.workspace = true
+talos-files.workspace = true
 talos-run-control.workspace = true
 subtle = "2.6"
 tonic.workspace = true

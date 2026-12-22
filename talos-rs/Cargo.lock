@@ -6734,6 +6734,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "talos-files"
+version = "0.1.24-SNAPSHOT"
+dependencies = [
+ "agent-protocol",
+ "base64 0.22.1",
+ "bytes",
+ "calamine",
+ "chrono",
+ "csv",
+ "flate2",
+ "futures-util",
+ "infer",
+ "opendal",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "talos-agent-store",
+ "talos-auth",
+ "talos-config",
+ "talos-error",
+ "talos-fs",
+ "talos-storage",
+ "talos-types",
+ "tempfile",
+ "tokio",
+ "uuid",
+ "zip",
+]
+
+[[package]]
 name = "talos-fs"
 version = "0.1.24-SNAPSHOT"
 dependencies = [
@@ -7456,6 +7487,7 @@ dependencies = [
  "talos-config",
  "talos-error",
  "talos-file-preview",
+ "talos-files",
  "talos-fs",
  "talos-guard-task",
  "talos-knowledge-format",
@@ -7477,7 +7509,6 @@ dependencies = [
  "talos-tools-sandbox",
  "talos-types",
  "talos-upgrade",
- "talos-worker-files",
  "tempfile",
  "tokio",
  "tokio-rustls",
@@ -7516,37 +7547,6 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tonic",
-]
-
-[[package]]
-name = "talos-worker-files"
-version = "0.1.24-SNAPSHOT"
-dependencies = [
- "agent-protocol",
- "base64 0.22.1",
- "bytes",
- "calamine",
- "chrono",
- "csv",
- "flate2",
- "futures-util",
- "infer",
- "opendal",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "sqlx",
- "talos-agent-store",
- "talos-auth",
- "talos-config",
- "talos-error",
- "talos-fs",
- "talos-storage",
- "talos-types",
- "tempfile",
- "tokio",
- "uuid",
- "zip",
 ]
 
 [[package]]

@@ -1,10 +1,10 @@
 [package]
-name = "talos-worker-files"
+name = "talos-files"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
-description = "Worker Manager file catalog, validation and object storage"
+description = "Single-node file catalog, validation and object storage (FS & S3)"
 
 [dependencies]
 base64.workspace = true
@@ -28,7 +28,7 @@ talos-error.workspace = true
 talos-fs.workspace = true
 talos-types.workspace = true
 tokio.workspace = true
-uuid.workspace = true
+uuid = { workspace = true, features = ["v7"] }
 
 [dev-dependencies]
 flate2 = "1"

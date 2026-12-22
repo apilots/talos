@@ -356,11 +356,9 @@ impl WorkerExecution {
             automation_mutations: Default::default(),
             automation: Default::default(),
             automation_lease: Default::default(),
-            session_gate: session_gate::SessionGate::new(
-                data_dir.join("worker/execution-admission"),
-            ),
+            session_gate: session_gate::SessionGate::new(data_dir.join("execution-admission")),
             session_owner: talos_run_control::SessionOwner::new(
-                data_dir.join("worker/session-locks"),
+                data_dir.join("session-locks"),
                 talos_error::SessionOwnerKind::Server,
             ),
             node_id,

@@ -86,18 +86,22 @@ async fn runtime_locks_use_the_unified_data_namespace() {
     let config = config(&home);
     let startup = WorkerStartup::personal(&config).await.unwrap();
     let directory = &config.talos_paths().data_dir;
-    assert!(directory.join("worker.startup.lock").exists());
-    assert!(directory.join("worker.execution.lock").exists());
+    assert!(directory.join("startup.lock").exists());
+    assert!(directory.join("execution.lock").exists());
+    assert!(!directory.join("worker").exists());
     assert!(!directory.join("worker/startup.lock").exists());
     assert!(!directory.join("worker/execution.lock").exists());
+    assert!(!directory.join("worker.startup.lock").exists());
+    assert!(!directory.join("worker.execution.lock").exists());
     let (_lease, store) = startup.initialize().await.unwrap();
     let _worktree = store.lock_worktree_mutations().unwrap();
     assert!(directory.join("talos.db.worktrees.lock").exists());
+    assert!(!directory.join("worker").exists());
     assert!(!directory
         .join("worker/execution.sqlite.worktrees.lock")
         .exists());
     assert!(std_fs()
-        .try_file_lock(&directory.join("worker.execution.lock"))
+        .try_file_lock(&directory.join("execution.lock"))
         .unwrap()
         .is_none());
 }

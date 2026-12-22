@@ -34,9 +34,14 @@ impl RecordRange {
 
 impl TurnLog {
     pub fn new(database: &Path) -> Self {
-        let mut root = database.as_os_str().to_os_string();
-        root.push(".history");
-        Self { root: root.into() }
+        let root = if database.file_name().is_some_and(|name| name == "talos.db") {
+            database.with_file_name("history")
+        } else {
+            let mut root = database.as_os_str().to_os_string();
+            root.push(".history");
+            root.into()
+        };
+        Self { root }
     }
 
     pub(super) fn path(&self, session: &str, generation: u64) -> PathBuf {

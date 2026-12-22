@@ -103,12 +103,11 @@ impl WorkerExecutionStore {
     }
 
     fn from_pool(path: &Path, pool: SqlitePool, open_mode: OpenMode) -> Self {
-        let journal = journal_path(path);
         Self {
             open_mode,
             storage: talos_storage::SqliteStorage::from_pool(pool.clone()),
             pool,
-            turn_log: turn::TurnLog::new(&journal),
+            turn_log: turn::TurnLog::new(path),
             worktree_lock: path.with_added_extension("worktrees.lock"),
             cancellations: Default::default(),
             terminals: tokio::sync::broadcast::channel(256).0,
@@ -178,14 +177,6 @@ fn encode<T: Serialize>(value: &T) -> TalosResult<String> {
 }
 fn decode<T: DeserializeOwned>(value: &str) -> TalosResult<T> {
     crate::sqlite_helpers::decode_json(value, "Worker execution state")
-}
-// Keep existing JSONL in data/worker when sharing talos.db.
-fn journal_path(path: &Path) -> std::path::PathBuf {
-    if path.file_name().is_some_and(|name| name == "talos.db") {
-        path.with_file_name("worker").join("execution.sqlite")
-    } else {
-        path.to_owned()
-    }
 }
 
 fn connection_options(path: &Path) -> SqliteConnectOptions {

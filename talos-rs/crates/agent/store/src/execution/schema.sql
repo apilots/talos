@@ -234,6 +234,8 @@ CREATE TABLE timeline (
     UNIQUE(session_id, generation, turn_id, notice_key)
 );
 
+INSERT INTO sqlite_sequence(name, seq) VALUES('timeline', 1125899906842624);
+
 CREATE INDEX timeline_order ON timeline(session_id,generation,event_seq);
 
 CREATE INDEX timeline_turn ON timeline(session_id,generation,turn_id,worker_offset);

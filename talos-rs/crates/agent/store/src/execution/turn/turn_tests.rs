@@ -90,3 +90,22 @@ fn invalid_fork_source_removes_the_incomplete_copy() {
     assert!(log.copy_prefix("parent", 0, &ranges, &[], "child").is_err());
     assert!(!log.path("child", 0).with_extension("forking").exists());
 }
+
+#[test]
+fn talos_db_stores_turn_logs_under_sibling_history_directory() {
+    assert_eq!(
+        TurnLog::new(Path::new("/tmp/data/talos.db")).path("session", 0),
+        TurnLog {
+            root: PathBuf::from("/tmp/data/history"),
+        }
+        .path("session", 0)
+    );
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path().join("data");
+    let log = TurnLog::new(&data_dir.join("talos.db"));
+    log.append("session", 0, 0, &[b"1".to_vec()]).unwrap();
+    assert!(data_dir.join("history").is_dir());
+    assert!(log.path("session", 0).starts_with(data_dir.join("history")));
+    assert!(log.path("session", 0).exists());
+    assert!(!data_dir.join("worker").exists());
+}

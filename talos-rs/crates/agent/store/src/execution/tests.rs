@@ -754,3 +754,16 @@ mod runtime_lease;
 
 #[path = "fork_tests.rs"]
 mod fork;
+
+#[tokio::test]
+async fn talos_db_store_places_history_and_worktree_lock_under_data_dir() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path().join("data");
+    let db_path = data_dir.join("talos.db");
+    let store = WorkerExecutionStore::open(&db_path).await.unwrap();
+    admit(&store).await;
+    let _lock = store.lock_worktree_mutations().unwrap();
+    assert!(data_dir.join("history").is_dir());
+    assert!(data_dir.join("talos.db.worktrees.lock").exists());
+    assert!(!data_dir.join("worker").exists());
+}
