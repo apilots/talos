@@ -28,7 +28,7 @@ impl TimelineSubscriptionService {
 
     pub(crate) fn for_session(
         &self,
-        coordinator: &Arc<dyn talos_coordinator::AgentCoordinator>,
+        coordinator: &Arc<dyn crate::coordinator::AgentCoordinator>,
         scope: agent_protocol::AgentSessionContext,
     ) -> Self {
         let mut events = self.clone();

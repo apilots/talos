@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use talos_agent_api::AgentInterruptOutcome;
 use talos_error::TalosResult;
 
-use crate::AgentSelectionParams;
+use super::AgentSelectionParams;
 
 /// Single Service-to-Agent orchestration port.
 ///

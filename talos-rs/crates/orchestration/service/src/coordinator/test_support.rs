@@ -1,6 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
-use crate::WorkerHarnessFactory;
+use super::WorkerHarnessFactory;
 use agent_protocol::{
     AgentAdmission, AgentContext, AgentFuture, AgentHarness, AgentInputParams,
     AgentInterruptParams, AgentResult, AgentRunExecution, AgentRunParams, AgentSessionContext,

@@ -1,14 +1,10 @@
-#[cfg(feature = "product")]
 mod service;
 mod types;
 
-#[cfg(feature = "product")]
 pub(crate) use service::CreateSessionRequest;
-#[cfg(feature = "product")]
 pub(crate) use service::ResourceAccessService;
 pub use types::Actor;
 
-#[cfg(feature = "product")]
 /// Projects the shared authenticated identity into a node environment scope.
 pub(crate) fn worker_environment_context(
     actor: &Actor,

@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 WORKSPACE = Path(__file__).resolve().parents[1] / "talos-rs"
-RETIRED_LIBRARIES = {"talos-control-plane", "agent-client", "agent-pb"}
+RETIRED_LIBRARIES = {"talos-control-plane", "agent-client", "agent-pb", "talos-coordinator"}
 SERVER_LIBRARIES = {"talos-control-plane", "talos-relay-server"}
 PERSONAL_PRODUCTS = ("talos-worker", "talos-base", "talos-sdk-embedded", "talos-tui",
                      "app-server")

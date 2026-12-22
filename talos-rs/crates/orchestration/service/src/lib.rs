@@ -1,61 +1,44 @@
+pub mod coordinator;
 pub mod turn_orchestrator;
 
 mod access;
-#[cfg(feature = "product")]
 mod account;
-#[cfg(feature = "product")]
 mod agent_node;
-#[cfg(feature = "product")]
 pub mod automation;
-#[cfg(feature = "product")]
 mod desktop;
-#[cfg(feature = "product")]
 mod history;
 
-#[cfg(feature = "product")]
 mod model;
-#[cfg(feature = "product")]
 mod native_jobs;
-#[cfg(feature = "product")]
 mod profile;
-#[cfg(feature = "product")]
 mod project;
-#[cfg(feature = "product")]
 mod service;
-#[cfg(feature = "product")]
 mod session;
-#[cfg(feature = "product")]
 mod timeline;
-#[cfg(feature = "product")]
 pub mod turn;
 
-#[cfg(all(test, feature = "product"))]
+#[cfg(test)]
 mod test_support;
 
 pub use access::Actor;
-#[cfg(feature = "product")]
 pub use account::AccountService;
-#[cfg(feature = "product")]
 pub use agent_node::{
     CreateNodeRequest, GetNodeRequest, ListNodesRequest, ProductNodeAccess,
     RotateCredentialRequest, UpdateNodeRequest,
 };
 pub use agent_protocol::managed_files::{FileByteStream, FileContent};
-#[cfg(feature = "product")]
+pub use coordinator::{
+    AgentCoordinator, AgentSelectionParams, CoordinatorImpl, WorkerHarnessFactory,
+};
 pub use desktop::DesktopIngress;
-#[cfg(feature = "product")]
 pub use history::SessionHistoryService;
-#[cfg(feature = "product")]
 pub use native_jobs::{
     NativeJobFuture, NativeJobHost, NativeJobPauseUpdate, NativeJobRuntime, ResolvedNativeJobs,
 };
-#[cfg(feature = "product")]
 pub use profile::ProfileUsageRetention;
-#[cfg(feature = "product")]
 pub use service::{FileGateway, McpPersonalCallback, ServiceResult, TalosService};
-#[cfg(all(feature = "product", test))]
+#[cfg(test)]
 pub(crate) use talos_worker::agent::message_queue::SessionMessageQueueService;
-#[cfg(feature = "product")]
 pub use timeline::{
     TimelineCursorStatus, TimelineEventService, TimelineEventStream, TimelineSubscribeCommand,
     TimelineSubscription, TimelineSubscriptionCloseReason, TimelineSubscriptionClosed,
@@ -65,13 +48,11 @@ pub use turn_orchestrator::create_agent_harness;
 #[cfg(any(test, feature = "test-support"))]
 pub use turn_orchestrator::test_support as turn_test_support;
 
-#[cfg(feature = "product")]
 pub use service::ManagementHost;
 
-#[cfg(feature = "product")]
 pub use agent_node::ComputerManagement;
 
-#[cfg(all(test, feature = "product"))]
+#[cfg(test)]
 mod test_worker;
 
 mod worker_trust;

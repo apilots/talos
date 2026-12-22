@@ -1,8 +1,8 @@
 //! Test composition reuses the production Worker journal instead of a product-side writer.
+use crate::coordinator::{AgentCoordinator, AgentSelectionParams};
 use agent_protocol::*;
 use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
-use talos_coordinator::{AgentCoordinator, AgentSelectionParams};
 use talos_error::TalosResult;
 
 use talos_worker::agent::message_queue::SessionMessageQueueService;

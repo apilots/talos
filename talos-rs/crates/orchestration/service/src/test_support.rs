@@ -7,6 +7,7 @@ pub(crate) use talos_store::test_support::{
     TestWorkerEvents,
 };
 
+use crate::coordinator::{AgentCoordinator, AgentSelectionParams};
 use agent_protocol::{
     AgentAdmission, AgentContext, AgentInputParams, AgentInterruptParams, AgentRunExecution,
     AgentRunParams, AgentSessionContext,
@@ -18,7 +19,6 @@ use talos_agent_api::{
     AgentMessageBlockStarted, AgentMessageBlockStatus, AgentMessageStarted, AgentMessageStatus,
     AgentUserContent, AgentUserInput,
 };
-use talos_coordinator::{AgentCoordinator, AgentSelectionParams};
 use talos_error::TalosResult;
 use talos_store::session::SessionStore;
 

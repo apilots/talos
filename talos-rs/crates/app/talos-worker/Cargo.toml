@@ -43,7 +43,7 @@ agent-protocol = { workspace = true }
 async-trait = { workspace = true }
 talos-agent-api = { workspace = true }
 talos-agent = { workspace = true }
-talos-service = { workspace = true, default-features = false }
+talos-service = { workspace = true }
 talos-agent-provider-kernel = { workspace = true }
 talos-agent-provider-acp = { workspace = true, optional = true }
 talos-agent-provider-codex = { workspace = true, optional = true }
@@ -74,7 +74,7 @@ tracing = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
-talos-service = { workspace = true, default-features = false, features = ["test-support"] }
+talos-service = { workspace = true, features = ["test-support"] }
 talos-agent-provider-acp.workspace = true
 flate2 = "1"
 sqlx.workspace = true

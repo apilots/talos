@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
+use crate::coordinator::AgentCoordinator;
 use talos_agent_api::{SubmitTurnInputRequest, SubmitTurnInputResponse};
 use talos_auth::{AuthService, UserService};
-use talos_coordinator::AgentCoordinator;
 use talos_error::TalosError;
 use talos_store::project::ProjectStore;
 use talos_store::session::{SessionRecord, SessionStore};

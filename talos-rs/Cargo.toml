@@ -55,7 +55,6 @@ members = [
     "crates/orchestration/store",
     "crates/orchestration/service",
     "crates/orchestration/router",
-    "crates/orchestration/coordinator",
     # Gateway
     "crates/gateway/core",
     "crates/gateway/sdk",
@@ -193,7 +192,7 @@ talos-agent-provider-pi = { path = "crates/agent/provider-pi" }
 talos-agent-provider-claude = { path = "crates/agent/provider-claude" }
 talos-run-control = { path = "crates/common/run-control" }
 talos-store = { path = "crates/orchestration/store", default-features = false }
-talos-service = { path = "crates/orchestration/service", default-features = false }
+talos-service = { path = "crates/orchestration/service" }
 talos-relay-server = { path = "crates/gateway/relay-server" }
 talos-connections = { path = "crates/connections/talos-connections" }
 talos-llm-provider = { path = "crates/common/llm/provider" }

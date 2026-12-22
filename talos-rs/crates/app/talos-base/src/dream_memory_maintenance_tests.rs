@@ -10,11 +10,11 @@ use talos_agent_api::{
     AgentTurnStarted,
 };
 use talos_auth::{AuthService, OpenModeUserService, RequestIdentity};
-use talos_coordinator::CoordinatorImpl;
 use talos_memory::{
     DreamMemoryDate, DreamMemoryDocument, DreamMemoryDocumentContext, DreamMemoryProvenance,
     MemoryAgentId, MemoryTimezone, MemoryUserId,
 };
+use talos_service::coordinator::CoordinatorImpl;
 use talos_storage::SqliteStorage;
 use talos_store::file::DatabaseFileStore;
 
@@ -278,9 +278,10 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
     let factory_host = worker_api.clone();
     let factory_auth = worker_auth.clone();
     let coordinator_id = "11111111-1111-4111-8111-111111111111".to_owned();
-    let harness_factory: talos_coordinator::WorkerHarnessFactory = Arc::new(move |agent_id| {
-        factory_worker.local_harness(&factory_host, agent_id, &factory_auth, &coordinator_id)
-    });
+    let harness_factory: talos_service::coordinator::WorkerHarnessFactory =
+        Arc::new(move |agent_id| {
+            factory_worker.local_harness(&factory_host, agent_id, &factory_auth, &coordinator_id)
+        });
     coordinator
         .register_worker(
             "embedded".into(),

@@ -4,10 +4,10 @@ use crate::test_support::recording_provider::{
 };
 use std::sync::Arc;
 
+use crate::coordinator::AgentCoordinator;
 use crate::session::{CreateSessionParams, SessionService};
 use agent_protocol::AgentEventReducer;
 use talos_agent_api::{AgentEvent, AgentEventPayload, AgentStopReason, AgentTurnCompleted};
-use talos_coordinator::AgentCoordinator;
 use talos_store::project::{ProjectStore, StorageProjectStore};
 use talos_store::session::{DatabaseSessionStore, SessionRecord};
 use talos_types::talos::SessionSource;

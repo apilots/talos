@@ -17,7 +17,7 @@ pub(super) struct DreamMemoryMaintenanceReport {
 pub(super) struct DreamMemoryMaintenance {
     session_store: Arc<dyn SessionStore>,
     service: Arc<TalosService>,
-    coordinator: Arc<dyn talos_coordinator::AgentCoordinator>,
+    coordinator: Arc<dyn talos_service::coordinator::AgentCoordinator>,
     config: DreamMemoryMaintenanceConfig,
     // Resume bounded scans across scheduler invocations. Dream progress lives on the Worker.
     after: Arc<Mutex<Option<SessionPageCursor>>>,
@@ -27,7 +27,7 @@ impl DreamMemoryMaintenance {
     pub(super) fn new(
         session_store: Arc<dyn SessionStore>,
         service: Arc<TalosService>,
-        coordinator: Arc<dyn talos_coordinator::AgentCoordinator>,
+        coordinator: Arc<dyn talos_service::coordinator::AgentCoordinator>,
         config: DreamMemoryMaintenanceConfig,
     ) -> Self {
         Self {

@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use agent_protocol::AgentHarness;
 
+use super::super::test_support::{harness_factory, TestHarness};
 use super::WorkerRegistry;
-use crate::test_support::{harness_factory, TestHarness};
 
 #[tokio::test]
 async fn registry_rejects_empty_worker_id() {

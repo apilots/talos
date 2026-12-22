@@ -1,5 +1,6 @@
 //! Worker idleness controls manager transfer independently of product copies and Sync.
 use super::*;
+use crate::coordinator::{AgentCoordinator, AgentSelectionParams};
 use crate::test_support::{
     admit_empty_user_turn, canonical_event, complete_test_turn, ProjectTestWorkerEvents,
     TestWorkerEvents,
@@ -9,7 +10,6 @@ use agent_protocol::{
     AgentAdmission, AgentInputParams, AgentInterruptParams, AgentRunExecution, AgentRunParams,
 };
 use talos_agent_api::AgentInterruptOutcome;
-use talos_coordinator::{AgentCoordinator, AgentSelectionParams};
 use talos_types::SessionHistoryCursor;
 
 const SOURCE: &str = "6bdff1a0-1439-4197-a4bb-1a2316371041";

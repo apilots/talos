@@ -8,7 +8,7 @@ impl super::TimelineEventService {
     pub(super) async fn read_replay_bodies(
         &self,
         source: (
-            &dyn talos_coordinator::AgentCoordinator,
+            &dyn crate::coordinator::AgentCoordinator,
             &agent_protocol::AgentSessionContext,
         ),
         rows: Vec<talos_store::session::agent_execution::TimelinePosition>,

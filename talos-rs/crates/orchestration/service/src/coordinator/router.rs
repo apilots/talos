@@ -4,7 +4,7 @@ use talos_error::TalosResult;
 use talos_router::Router;
 use talos_types::talos::SessionSource;
 
-use crate::WorkerRegistry;
+use super::WorkerRegistry;
 
 /// Parameters used by Coordinator to select an Agent.
 ///

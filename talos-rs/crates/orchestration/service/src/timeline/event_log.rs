@@ -16,7 +16,7 @@ const MAX_TIMELINE_READ_LIMIT: usize = 10_000;
 pub struct TimelineEventService {
     pub(crate) sessions: Option<Arc<crate::session::SessionService>>,
     pub(crate) source: Option<(
-        Arc<dyn talos_coordinator::AgentCoordinator>,
+        Arc<dyn crate::coordinator::AgentCoordinator>,
         agent_protocol::AgentSessionContext,
     )>,
     #[cfg(test)]
@@ -104,7 +104,7 @@ impl TimelineEventService {
         &self,
         id: &str,
     ) -> TalosResult<(
-        Arc<dyn talos_coordinator::AgentCoordinator>,
+        Arc<dyn crate::coordinator::AgentCoordinator>,
         agent_protocol::AgentSessionContext,
     )> {
         if let Some(source) = &self.source {

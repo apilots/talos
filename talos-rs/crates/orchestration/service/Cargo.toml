@@ -6,8 +6,6 @@ authors.workspace = true
 license.workspace = true
 
 [features]
-default = ["product"]
-product = ["dep:talos-coordinator"]
 test-support = []
 
 [dependencies]
@@ -32,10 +30,10 @@ rustls = { version = "0.23", default-features = false, features = ["ring"] }
 agent-protocol = { workspace = true }
 talos-auth = { workspace = true }
 talos-config = { workspace = true }
-talos-coordinator = { path = "../coordinator", optional = true }
 talos-error = { workspace = true }
 talos-mcp = { workspace = true }
 talos-plugin = { workspace = true }
+talos-router = { path = "../router" }
 talos-store = { workspace = true }
 talos-types = { workspace = true }
 tokio = { workspace = true }

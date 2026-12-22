@@ -18,10 +18,10 @@ use talos_app_server::BackgroundTaskDrain;
 use talos_auth::AuthService;
 use talos_automation::Automation;
 use talos_config::Config;
-use talos_coordinator::CoordinatorImpl;
 use talos_error::{TalosError, TalosResult};
 use talos_gateway::Gateway;
 use talos_logging::LogGuard;
+use talos_service::coordinator::CoordinatorImpl;
 use talos_service::{TalosService, TimelineEventService};
 
 pub use talos_upgrade::{ClientAccess, LocalProduct};

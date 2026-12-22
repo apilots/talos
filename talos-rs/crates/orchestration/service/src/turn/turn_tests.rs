@@ -1,4 +1,5 @@
 use super::*;
+use crate::coordinator::AgentCoordinator;
 use crate::test_support::recording_provider::{
     wait_for_stream_requests, RecordingAgentCoordinator, RecordingAgentExecution, RecordingProvider,
 };
@@ -14,7 +15,6 @@ use talos_agent_api::{
     AgentMessageRole, AgentMessageStarted, AgentMessageStatus, AgentStopReason, AgentToolCall,
     AgentToolCallArguments, AgentTurnCompleted, AgentTurnFailed, AgentUserContent, AgentUserInput,
 };
-use talos_coordinator::AgentCoordinator;
 use talos_storage::SqliteStorage;
 use talos_store::profile::ProfileStore;
 use talos_store::project::StorageProjectStore;

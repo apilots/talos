@@ -7,8 +7,8 @@ use talos_auth::{
 };
 use talos_config::{Config, TalosPaths, YamlConfigStore};
 use talos_connections::{run_migrations, ConnectionsConfig, ConnectionsServer, ConnectionsStore};
-use talos_coordinator::AgentCoordinator;
 use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_service::coordinator::AgentCoordinator;
 use talos_service::{AccountService, Actor};
 use talos_storage::SqliteStorage;
 use tokio_util::sync::CancellationToken;

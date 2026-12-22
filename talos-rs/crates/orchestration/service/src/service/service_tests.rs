@@ -1,5 +1,6 @@
 use super::*;
 use crate::access::CreateSessionRequest;
+use crate::coordinator::{AgentCoordinator, AgentSelectionParams};
 use crate::test_support::{run_test_migrations, start_turn_request};
 use agent_protocol::{
     AgentAdmission, AgentContext, AgentInputParams, AgentInterruptParams, AgentRunExecution,
@@ -19,7 +20,6 @@ use talos_agent_api::{
     AgentMessageRole, AgentMessageStatus, AgentRunMetrics, AgentTurnCompleted, AgentTurnRef,
 };
 use talos_auth::{AuthService, RequestIdentity, UserDto, UserService};
-use talos_coordinator::{AgentCoordinator, AgentSelectionParams};
 use talos_error::{TalosError, TalosResult};
 use talos_storage::SqliteStorage;
 use talos_store::file::DatabaseFileStore;

@@ -9,7 +9,7 @@ license.workspace = true
 base64 = { workspace = true }
 talos-agent-api = { workspace = true }
 talos-app-protocol = { workspace = true }
-talos-service = { workspace = true, features = ["product"] }
+talos-service = { workspace = true }
 talos-auth = { path = "../../infra/auth" }
 talos-config = { path = "../../infra/config" }
 talos-error = { path = "../../infra/error" }
@@ -21,13 +21,12 @@ async-trait = "0.1"
 
 [dev-dependencies]
 talos-worker.workspace = true
-talos-service = { workspace = true, features = ["product"] }
+talos-service = { workspace = true }
 mockall = "0.12"
 agent-protocol = { workspace = true }
 talos-agent = { path = "../../agent/harness" }
 talos-agent-kernel = { workspace = true }
 talos-agent-provider-kernel = { workspace = true }
-talos-coordinator = { path = "../../orchestration/coordinator" }
 talos-llm-provider = { path = "../../common/llm/provider" }
 talos-memory = { workspace = true }
 talos-router = { path = "../../orchestration/router" }

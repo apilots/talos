@@ -10,7 +10,7 @@ use std::sync::Arc;
 use talos_config::{
     AgentDefinitionConfig, AgentProviderConfig, Config, ProviderModelConfig, TalosPaths,
 };
-use talos_coordinator::AgentCoordinator;
+use talos_service::coordinator::AgentCoordinator;
 use tokio::time::Duration;
 
 #[path = "upload_process_test.rs"]
@@ -317,7 +317,7 @@ async fn application_runtime_routes_new_sessions_to_enabled_agent_and_keeps_disa
         .await
         .expect("runtime should build with enabled agent");
 
-    let selection = talos_coordinator::AgentSelectionParams::for_session_source(
+    let selection = talos_service::coordinator::AgentSelectionParams::for_session_source(
         talos_types::talos::SessionSource::sdk(),
         "user".into(),
     );

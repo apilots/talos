@@ -43,12 +43,11 @@ rustls = { workspace = true }
 agent-protocol = { workspace = true }
 talos-agent = { path = "../../agent/harness" }
 talos-agent-api = { workspace = true }
-talos-service = { workspace = true, default-features = false, features = ["product"] }
+talos-service = { workspace = true }
 talos-auth = { path = "../../infra/auth" }
 talos-automation = { workspace = true }
 talos-channel = { workspace = true, optional = true }
 talos-config = { workspace = true }
-talos-coordinator = { path = "../../orchestration/coordinator" }
 talos-error = { workspace = true }
 talos-fs = { workspace = true }
 talos-app-server = { workspace = true }

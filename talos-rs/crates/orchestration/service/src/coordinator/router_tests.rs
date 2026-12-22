@@ -5,8 +5,8 @@ use talos_error::TalosResult;
 use talos_router::Binding;
 use talos_types::talos::{SessionSource, SessionSourceProvider, SessionSourceType};
 
+use super::super::test_support::TestHarness;
 use super::*;
-use crate::test_support::TestHarness;
 
 #[derive(Clone)]
 struct StaticPolicyRouter {
@@ -57,7 +57,7 @@ async fn register_agent(registry: &WorkerRegistry, id: &str) {
     registry
         .register_worker(
             "embedded".into(),
-            crate::test_support::harness_factory(Arc::new(TestHarness)),
+            super::super::test_support::harness_factory(Arc::new(TestHarness)),
             None,
             vec![agent_protocol::Deployment {
                 agent_id: id.to_string(),

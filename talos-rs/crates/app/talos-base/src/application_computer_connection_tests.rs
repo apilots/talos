@@ -8,7 +8,7 @@ use axum::{
     Json,
 };
 use std::sync::Arc;
-use talos_coordinator::AgentCoordinator;
+use talos_service::coordinator::AgentCoordinator;
 use talos_store::node::AgentNodeStore;
 
 fn actor() -> talos_service::Actor {

@@ -17,8 +17,8 @@ use talos_agent_api::{
 };
 use talos_auth::{AuthService, RequestIdentity, UserDto, UserService};
 use talos_config::{ConfigStore, InMemoryLlmConfigStore};
-use talos_coordinator::{AgentCoordinator, AgentSelectionParams};
 use talos_error::{TalosError, TalosResult};
+use talos_service::coordinator::{AgentCoordinator, AgentSelectionParams};
 use talos_service::TalosService;
 use talos_service::TimelineEventService;
 use talos_store::project::StorageProjectStore;
@@ -391,7 +391,7 @@ impl AgentCoordinator for TestAgentCoordinator {
         &self,
         _node_id: &str,
         _user_id: &str,
-    ) -> TalosResult<Arc<dyn talos_coordinator::WorkerEnvironment>> {
+    ) -> TalosResult<Arc<dyn talos_service::coordinator::WorkerEnvironment>> {
         Ok(Arc::new(
             talos_worker::manager::Manager::new(
                 Arc::new(std::sync::RwLock::new(self.config.clone())),

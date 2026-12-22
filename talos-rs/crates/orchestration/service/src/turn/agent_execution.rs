@@ -1,11 +1,11 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use crate::coordinator::AgentCoordinator;
 use agent_protocol::{
     AgentContext, AgentInputParams, AgentRunExecution, AgentRunParams, AgentRunSettlement,
 };
 use talos_agent_api::{AgentEventPayload, AgentTurnRef};
-use talos_coordinator::AgentCoordinator;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
 use tokio::sync::{oneshot, watch};

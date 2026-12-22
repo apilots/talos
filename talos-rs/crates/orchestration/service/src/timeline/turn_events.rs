@@ -31,7 +31,7 @@ impl super::TimelineEventService {
     pub(crate) async fn scan_history(
         &self,
         (coordinator, scope): (
-            &dyn talos_coordinator::AgentCoordinator,
+            &dyn crate::coordinator::AgentCoordinator,
             &agent_protocol::AgentSessionContext,
         ),
         first: &AgentTurnRef,

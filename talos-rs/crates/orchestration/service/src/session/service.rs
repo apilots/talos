@@ -34,7 +34,7 @@ mod execution_boundary;
 pub(crate) struct SessionService {
     session_store: Arc<dyn SessionStore>,
     project_store: Arc<dyn ProjectStore>,
-    pub(crate) coordinator: Arc<dyn talos_coordinator::AgentCoordinator>,
+    pub(crate) coordinator: Arc<dyn crate::coordinator::AgentCoordinator>,
     ownership: Arc<RwLock<execution_boundary::SessionExecutionOwnership>>,
     pub(crate) managed_nodes: Option<crate::ProductNodeAccess>,
 }
@@ -84,7 +84,7 @@ impl SessionService {
     pub fn new(
         session_store: Arc<dyn SessionStore>,
         project_store: Arc<dyn ProjectStore>,
-        coordinator: Arc<dyn talos_coordinator::AgentCoordinator>,
+        coordinator: Arc<dyn crate::coordinator::AgentCoordinator>,
     ) -> Self {
         Self {
             session_store,

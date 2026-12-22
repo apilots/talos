@@ -3,10 +3,10 @@ use std::sync::Arc;
 
 use talos_auth::{AuthService, CloudAuthService, OpenModeUserService, UserService};
 use talos_config::Config;
-use talos_coordinator::CoordinatorImpl;
 use talos_error::TalosResult;
 use talos_gateway::{Gateway, ServiceGateway};
 use talos_router::{Binding, MatchRule, Router, RouterImpl};
+use talos_service::coordinator::CoordinatorImpl;
 use talos_service::{TalosService, TimelineEventService};
 use talos_store::node::DatabaseAgentNodeStore;
 use talos_store::project::{ProjectStore, StorageProjectStore};
@@ -128,14 +128,15 @@ pub(crate) async fn build_application_runtime_with_policy(
         let factory_worker = worker.clone();
         let factory_auth = local_auth.clone();
         let factory_coordinator_id = host_id.clone();
-        let harness_factory: talos_coordinator::WorkerHarnessFactory = Arc::new(move |agent_id| {
-            factory_worker.local_harness(
-                &factory_host,
-                agent_id,
-                &factory_auth,
-                factory_coordinator_id.as_str(),
-            )
-        });
+        let harness_factory: talos_service::coordinator::WorkerHarnessFactory =
+            Arc::new(move |agent_id| {
+                factory_worker.local_harness(
+                    &factory_host,
+                    agent_id,
+                    &factory_auth,
+                    factory_coordinator_id.as_str(),
+                )
+            });
         coordinator
             .register_worker(
                 "embedded".into(),
@@ -516,7 +517,7 @@ pub(crate) async fn build_product_runtime(
                 std::env::var_os("HOME").map(std::path::PathBuf::from),
             ))
         });
-    let factory: talos_coordinator::WorkerHarnessFactory = Arc::new(move |agent| {
+    let factory: talos_service::coordinator::WorkerHarnessFactory = Arc::new(move |agent| {
         management
             .as_ref()
             .ok_or_else(|| {

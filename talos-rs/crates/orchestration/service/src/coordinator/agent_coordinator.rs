@@ -12,8 +12,8 @@ use talos_router::Router;
 use talos_store::node::AgentNodeStore;
 use talos_store::session::SessionStore;
 
-use crate::registry::EMBEDDED_NODE_ID;
-use crate::{
+use super::registry::EMBEDDED_NODE_ID;
+use super::{
     AgentCoordinator, AgentRouter, AgentSelectionParams, WorkerHarnessFactory, WorkerRegistry,
 };
 
@@ -394,8 +394,8 @@ mod affinity_tests {
     };
     use talos_store::session::DatabaseSessionStore;
 
+    use super::super::test_support::{harness_factory, TestHarness};
     use super::*;
-    use crate::test_support::{harness_factory, TestHarness};
 
     #[tokio::test]
     async fn pinned_session_does_not_fall_back_when_its_remote_node_disappears() {
