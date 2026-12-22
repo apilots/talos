@@ -27,7 +27,7 @@ RETENTION = 'profileUsageRetention'
 
 
 def start_server(stack, directory):
-    web_port, rpc_port, issuer_port, ingress_port = (free_port() for _ in range(4))
+    web_port, issuer_port, ingress_port = (free_port() for _ in range(3))
     web = f'http://127.0.0.1:{web_port}'
     issuer = f'http://127.0.0.1:{issuer_port}'
     ingress = f'https://127.0.0.1:{ingress_port}'
@@ -36,12 +36,9 @@ def start_server(stack, directory):
     key.chmod(0o644)  # Disposable certificate read by the packaged non-root user.
     profile = config(directory, 8080, 18080)
     profile['gateway']['host'] = '0.0.0.0'
-    profile['cloud'].update(agent_base_url='https://127.0.0.1:9443',
+    profile['cloud'].update(agent_base_url=ingress,
                             agent_trusted_ca_file='/fixture/tls.crt', web_base_url=issuer)
-    profile['agent_node']['control_plane'] = {
-        'bind_address': '0.0.0.0:9443', 'tls_certificate_file': '/fixture/tls.crt',
-        'tls_private_key_file': '/fixture/tls.key',
-    }
+    profile['agent_node'] = {'runner': None}
     (directory / 'talos.yaml').write_text(yaml.safe_dump(profile))
     name = 'talos-owner-controls-' + uuid.uuid4().hex[:10]
 
@@ -54,7 +51,7 @@ def start_server(stack, directory):
     command = ['docker', 'run', '-d', *container_args(name), '--shm-size=1g',
         '--security-opt', 'no-new-privileges:true', '--security-opt',
         'seccomp=' + str(ROOT / 'deploy/docker/talos-server/chromium-seccomp.json'),
-        '-p', f'127.0.0.1:{web_port}:8080', '-p', f'127.0.0.1:{rpc_port}:9443',
+        '-p', f'127.0.0.1:{web_port}:8080',
         '-p', f'127.0.0.1:{issuer_port}:18080',
         '-v', f'{directory}:/fixture:ro', '-v', f'{ROOT / "talos-e2e"}:/tests:ro',
         '-e', 'PYTHONPATH=/tests/scripts', '-e', 'TALOS_E2E_TMP_ROOT=/tmp/owner-controls',
@@ -64,8 +61,8 @@ def start_server(stack, directory):
         '-e', f'OWNER_CONTROLS_ISSUER={issuer}', os.environ['TALOS_E2E_SERVER_IMAGE'],
         'python3', '/tests/scripts/browser-runtime/owner_controls_issuer.py']
     subprocess.run(command, check=True, stdout=subprocess.DEVNULL, timeout=60)
-    wait(lambda: http(web + '/health').get('status') == 'healthy', 'Authenticated packaged Server')
-    start_ingress(stack, directory, ingress, web, rpc_port, cert, key)
+    wait(lambda: http(web + '/health').get('status') == 'healthy', 'Authenticated packaged Connections')
+    start_ingress(stack, directory, ingress, web, None, cert, key)
     return web, issuer, ingress, cert
 
 

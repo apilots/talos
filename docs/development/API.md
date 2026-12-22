@@ -25,14 +25,15 @@ The [schema fixture tests](../../talos-rs/crates/gateway/app-protocol/src/schema
 check generated JSON Schema and TypeScript against Rust. Run the
 [owning generators](DEVELOPMENT.md#generated-artifacts) after changing a wire type.
 
-## Worker registration
+## Computer registration
 
-Registration uses the `NodeType` enum in `params.type`. A personal Talos Computer
-uses `NODE_TYPE_PERSONAL` and a Worker managed by Talos Server uses
-`NODE_TYPE_MANAGED`. The declaration stays fixed across re-registration.
-Node mode still describes attachment as `embedded` or `remote`. Upgrade the
-Server and its Workers together. Registration messages are exchanged over gRPC.
-Database migrations handle persisted state during upgrade.
+Cloud Computer registration uses `POST /v1/connections/register` (JSON over
+HTTPS with `x-talos-node-id` and bearer credential) followed by an outbound WSS
+Relay connection to `talos-connections`. `NodeType` (`personal` for Desktop
+hosts, `managed` for `talos-server`) is an internal host ownership authority
+rather than a caller-selected registration parameter; `NodeMode` describes
+attachment as `embedded` or `remote`. Database migrations handle persisted
+state during upgrade.
 
 ## Model reasoning effort
 
@@ -124,7 +125,7 @@ commands bypass managed discovery. Antigravity uses the built-in `agy acp`.
 
 Agent management is coordinated by the Server for every Computer. AgentRef keeps the public Computer identity across management calls.
 
-`agent/create` and `agent/update` return `PersonalAgentInfo` after the Worker
+`agent/create` and `agent/update` return `AgentInfo` after the Worker
 definition and the Worker presentation metadata are both confirmed. Read `summary` and
 `definition` under JSON-RPC `result.data` or HTTP `data`. Clients
 consuming the earlier development response must remove the intermediate

@@ -18,7 +18,6 @@ serde_json = { workspace = true }
 talos-agent-api = { workspace = true }
 agent-protocol = { workspace = true }
 talos-error = { workspace = true }
-talos-logging = { workspace = true }
 talos-config = { workspace = true }
 talos-types = { workspace = true }
 talos-run-control = { workspace = true }

@@ -359,9 +359,7 @@ async fn run_json_rpc_stdio_after_startup(
         validator,
         talos_app_server::AppServerConfig {
             desktop_host: desktop_host_bridge,
-            capabilities: talos_app_protocol::requests::ServerCapabilities {
-                relay: cfg!(feature = "relay-client"),
-            },
+            capabilities: talos_app_protocol::requests::ServerCapabilities { relay: false },
             auth_enabled: config.gateway.auth,
             cloud_auth_url: Some(config.cloud.web_base_url.clone()),
             ..talos_app_server::AppServerConfig::default()
@@ -388,12 +386,11 @@ async fn run_json_rpc_stdio_after_startup(
 /// Product capability discovery reports assembly, independently of account settings.
 #[cfg(any(feature = "server", feature = "relay-client", test))]
 pub(crate) fn product_capability_routes(_owner: talos_types::NodeType) -> axum::Router {
-    let relay = cfg!(feature = "relay-client");
     axum::Router::new().route(
         "/v1/capabilities",
         axum::routing::get(move || async move {
             axum::Json(talos_types::ApiResponse::success(
-                talos_app_protocol::requests::ServerCapabilities { relay },
+                talos_app_protocol::requests::ServerCapabilities { relay: false },
             ))
         }),
     )

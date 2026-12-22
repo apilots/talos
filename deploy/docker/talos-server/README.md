@@ -22,17 +22,17 @@ curl --fail http://127.0.0.1:8080/health
 
 ## Production profile
 
-`compose.production.yml` uses an existing external home volume, loopback 8080/9443,
-and read-only TLS files for authenticated Computer registration and outbound relay.
-It requires the reviewed runtime configuration and certificates before startup.
-`talos.yaml.example` lists shared runtime settings and the central TLS listener.
+`compose.production.yml` uses an existing external home volume and loopback port 8080,
+connecting outbound over WSS to `talos-connections` when registered as a cloud Computer.
+It requires the reviewed runtime configuration before startup.
+`talos.yaml.example` lists shared runtime settings.
 The Server image packages the shared `conf/talos-prod.yaml` as its default `conf/talos.yaml`.
 Preserve any saved Computer identity when applying settings to an existing home.
 Use the [Talos Server production guide](../../TALOS_CLOUD_DEPLOY.md) for preparation,
 proxy routing and acceptance.
 
-Set `TALOS_SERVER_DATA_VOLUME` and `TALOS_SERVER_TLS_DIR` in `.env` to the existing
-deployment resources and run:
+Set `TALOS_SERVER_DATA_VOLUME` in `.env` to the existing
+deployment volume and run:
 
 ~~~bash
 docker compose -f compose.production.yml config --quiet

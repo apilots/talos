@@ -79,21 +79,14 @@ impl SessionService {
             .read()
             .expect("Session execution ownership lock")
             .node_type;
-        if owner == talos_types::NodeType::Personal {
-            return Err(TalosError::new(
-                ErrorCode::PermissionDenied,
-                "Personal products execute only their embedded Worker.",
-            ));
-        }
-        let nodes = self.managed_nodes.as_ref().ok_or_else(|| {
-            TalosError::new(
-                ErrorCode::PermissionDenied,
-                "This product has no registered Worker authority.",
-            )
-        })?;
-        nodes
-            .ensure_execution_node_type(&record.execution_node_id, &record.user_id, owner)
-            .await
+        Err(TalosError::new(
+            ErrorCode::PermissionDenied,
+            if owner == talos_types::NodeType::Personal {
+                "Personal products execute only their embedded Worker."
+            } else {
+                "Remote Computer operations require its product API through Relay."
+            },
+        ))
     }
 
     pub(crate) async fn execution_node_permanently_removed(

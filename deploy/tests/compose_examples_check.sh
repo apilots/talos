@@ -37,9 +37,8 @@ for config in (basic, production):
 service = production["services"]["talos-server"]
 assert production["volumes"]["talos-data"]["external"]
 assert production["volumes"]["talos-data"]["name"] == "talos-server_talos-data"
-assert {port["target"] for port in service["ports"]} == {8080, 9443}
-tls = next(mount for mount in service["volumes"] if mount["target"] == "/run/talos-tls")
-assert tls["read_only"] and not tls.get("bind", {}).get("create_host_path", False)
+assert {port["target"] for port in service["ports"]} == {8080}
+assert all(mount["target"] != "/run/talos-tls" for mount in service["volumes"])
 assert service["environment"]["TALOS_HOME"] == "/home/talos/.talos"
 for profile in (basic, production):
     assert all(mount["target"] != "/var/run/docker.sock" for mount in profile["services"]["talos-server"]["volumes"])

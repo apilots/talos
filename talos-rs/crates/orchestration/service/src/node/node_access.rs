@@ -31,8 +31,6 @@ enum ProductNodes {
         management: Arc<RwLock<Option<Arc<dyn ComputerManagement>>>>,
         #[cfg(any(test, feature = "test-support"))]
         test_available_nodes: Arc<RwLock<std::collections::HashSet<String>>>,
-        #[cfg(any(test, feature = "test-support"))]
-        test_node_types: Arc<RwLock<std::collections::HashMap<String, NodeType>>>,
     },
 }
 
@@ -57,8 +55,6 @@ impl NodeAccess {
                 management: Default::default(),
                 #[cfg(any(test, feature = "test-support"))]
                 test_available_nodes: Default::default(),
-                #[cfg(any(test, feature = "test-support"))]
-                test_node_types: Default::default(),
             },
             admission,
         }
@@ -414,74 +410,6 @@ impl NodeAccess {
         self.management()?.delete(actor, request).await
     }
 
-    pub async fn node_type(&self, actor: &Actor, node_id: &str) -> TalosResult<Option<NodeType>> {
-        match &self.kind {
-            ProductNodes::Local {
-                store,
-                #[cfg(any(test, feature = "test-support"))]
-                test_node_types,
-                ..
-            } => {
-                let record = owned_node(store.as_ref(), actor, node_id).await?;
-                #[cfg(any(test, feature = "test-support"))]
-                if record.node_type.is_none() {
-                    return Ok(test_node_types
-                        .read()
-                        .expect("test node types lock")
-                        .get(node_id)
-                        .copied());
-                }
-                Ok(record.node_type)
-            }
-            ProductNodes::Computer { .. } => {
-                let _ = (actor, node_id);
-                Err(denied())
-            }
-        }
-    }
-
-    pub async fn ensure_execution_node_type(
-        &self,
-        node_id: &str,
-        user_id: &str,
-        expected: NodeType,
-    ) -> TalosResult<()> {
-        match &self.kind {
-            ProductNodes::Local {
-                store,
-                #[cfg(any(test, feature = "test-support"))]
-                test_node_types,
-                ..
-            } => {
-                let record = store.get(node_id).await?.ok_or_else(not_found)?;
-                #[cfg(any(test, feature = "test-support"))]
-                let node_type = record.node_type.or_else(|| {
-                    test_node_types
-                        .read()
-                        .expect("test node types lock")
-                        .get(node_id)
-                        .copied()
-                });
-                #[cfg(not(any(test, feature = "test-support")))]
-                let node_type = record.node_type;
-                if record.mode != NodeMode::Remote
-                    || record.owner_user_id.as_deref() != Some(user_id)
-                    || node_type != Some(expected)
-                {
-                    return Err(TalosError::new(
-                        ErrorCode::PermissionDenied,
-                        "Worker execution belongs to another product authority.",
-                    ));
-                }
-                Ok(())
-            }
-            ProductNodes::Computer { .. } => {
-                let _ = (user_id, expected);
-                local_only(node_id)
-            }
-        }
-    }
-
     pub async fn execution_node_permanently_removed(
         &self,
         node_id: &str,
@@ -529,7 +457,6 @@ impl NodeAccess {
         &self,
         actor: &Actor,
         display_name: &str,
-        node_type: Option<NodeType>,
         available: bool,
     ) -> TalosResult<String> {
         let store = self.store()?;
@@ -553,17 +480,6 @@ impl NodeAccess {
                 system_info: None,
             })
             .await?;
-        if let Some(node_type) = node_type {
-            if let ProductNodes::Local {
-                test_node_types, ..
-            } = &self.kind
-            {
-                test_node_types
-                    .write()
-                    .expect("test node types lock")
-                    .insert(node_id.clone(), node_type);
-            }
-        }
         if available {
             self.set_test_node_available(&node_id, true);
         }
@@ -578,15 +494,6 @@ impl NodeAccess {
     ) -> TalosResult<()> {
         let store = self.store()?;
         store.delete_owned(node_id, &actor.user_id).await?;
-        if let ProductNodes::Local {
-            test_node_types, ..
-        } = &self.kind
-        {
-            test_node_types
-                .write()
-                .expect("test node types lock")
-                .remove(node_id);
-        }
         self.set_test_node_available(node_id, false);
         Ok(())
     }
@@ -695,14 +602,6 @@ fn denied() -> TalosError {
     )
 }
 
-fn local_only(node_id: &str) -> TalosResult<()> {
-    if node_id == "embedded" {
-        Ok(())
-    } else {
-        Err(denied())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -716,7 +615,7 @@ mod tests {
         let nodes = NodeAccess::local(store, Default::default());
         let alice = Actor::new("alice");
         let node_id = nodes
-            .seed_remote_node_for_test(&alice, "Alice Computer", Some(NodeType::Managed), true)
+            .seed_remote_node_for_test(&alice, "Alice Computer", true)
             .await
             .unwrap();
         let admin = Actor::new("admin").with_role(UserRole::Admin);
@@ -760,11 +659,6 @@ mod tests {
                     status: NodeStatus::Disabled,
                 },
             )
-            .await
-            .unwrap_err()
-            .is_code(ErrorCode::ResourceNotFound));
-        assert!(nodes
-            .node_type(&admin, &node_id)
             .await
             .unwrap_err()
             .is_code(ErrorCode::ResourceNotFound));

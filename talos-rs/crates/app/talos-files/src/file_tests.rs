@@ -23,9 +23,6 @@ use talos_auth::Actor;
 
 use super::{FileByteStream, FileService};
 
-#[path = "peer_tests.rs"]
-mod peer_tests;
-
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
 const CSV: &[u8] = b"name,severity\nfire,high\nsmoke,medium\n";
 // Derived from calamine's MIT-licensed empty_sheet.xlsx fixture.

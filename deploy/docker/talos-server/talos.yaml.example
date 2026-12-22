@@ -80,8 +80,6 @@ agent:
       tool_output_max_chars: 2000
       trigger_ratio_percent: 85
     context_compaction_max_bytes: 262144
-    mcp:
-      servers: []
     output:
       max_tokens: 32000
       upper_limit: 64000
@@ -243,7 +241,6 @@ logging:
   format: text
   level: info
   stdout: true
-  timezone: null
 
 # File roots are relative to $TALOS_HOME/data; database/log paths are derived from TALOS_HOME.
 storage:

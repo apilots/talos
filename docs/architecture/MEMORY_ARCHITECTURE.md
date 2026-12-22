@@ -115,7 +115,7 @@ tokens for review. Explicit compaction does not authorize rewriting product fact
 
 ## Source ownership
 
-- [Memory updates](../../talos-rs/crates/orchestration/service/src/user_workspace_memory/service.rs)
-- [Reflection policy](../../talos-rs/crates/app/talos-worker/src/agent/memory_reflection.rs)
-- [Dream consistency](../../talos-rs/crates/agent/store/src/memory/consistency.rs)
+- [Memory updates](../../talos-rs/crates/orchestration/service/src/workspace/user_workspace_memory/service.rs)
+- [Reflection policy](../../talos-rs/crates/orchestration/service/src/agent/memory_reflection.rs)
+- [Dream consistency](../../talos-rs/crates/orchestration/store/src/memory/consistency.rs)
 - [Memory prompt injection](../../talos-rs/crates/common/prompt/src/memory.rs)

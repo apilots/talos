@@ -10,7 +10,7 @@ import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'multi_computer'))
-from e2e_net import http_json_response
+from e2e_net import connection_post, http_json_response
 from fixture import Cluster, ROOT, REPORT, data, free_port, require, wait_for
 from playwright.sync_api import sync_playwright, expect
 
@@ -31,14 +31,30 @@ def run(cluster):
     for name in ('开发笔记本', '旧测试工作站'):
         records.append(data(public(cluster, '/v1/computers', 'POST', {'displayName': name, 'credentialExpiresAt': 2_000_000_000})))
     report = {
-        'os': 'NODE_OPERATING_SYSTEM_LINUX', 'os_version': 'Ubuntu 24.04',
-        'architecture': 'x86_64', 'hostname': 'fixture-worker', 'cpu_model': 'AMD Ryzen 7 7700',
-        'logical_cpu_count': 16, 'memory_bytes': 32 * 1024**3, 'board_model': 'ASUS TUF B650',
-        'graphics': ['AMD Radeon Graphics'], 'worker_version': '0.1.20',
+        'os': 'linux', 'osVersion': 'Ubuntu 24.04',
+        'architecture': 'x86_64', 'hostname': 'fixture-worker', 'cpuModel': 'AMD Ryzen 7 7700',
+        'logicalCpuCount': 16, 'memoryBytes': 32 * 1024**3, 'boardModel': 'ASUS TUF B650',
+        'networkInterfaces': [], 'graphics': ['AMD Radeon Graphics'], 'workerVersion': '0.1.20',
     }
     for record in records:
-        cluster.register_offline_native(record, system_info=report)
-        offline = data(public(cluster, '/v1/computers/' + record['node']['nodeId']))
+        node_id = record['node']['nodeId']
+        reg_status, reg_body = connection_post(
+            cluster.connections_url + '/v1/connections/register',
+            node_id,
+            record['credential']['token'],
+            {'systemInfo': report},
+            cafile=str(cluster.cert),
+        )
+        require(reg_status == 200, f'Offline fixture registration failed ({reg_status}): {reg_body}')
+        lease_token = data(reg_body)['leaseToken']
+        unreg_status, unreg_body = connection_post(
+            cluster.connections_url + '/v1/connections/unregister',
+            node_id,
+            lease_token,
+            cafile=str(cluster.cert),
+        )
+        require(unreg_status == 200 and data(unreg_body)['unregistered'], f'Unregister failed ({unreg_status}): {unreg_body}')
+        offline = data(public(cluster, '/v1/computers/' + node_id))
         require(not offline['available'], 'Unregistered Worker is still available')
         require(offline['systemInfo']['hostname'] == report['hostname'], 'Offline Worker lost its system report')
         require(offline['lastHeartbeatAt'] is not None, 'Offline Worker lost its last heartbeat')
@@ -63,20 +79,21 @@ def run(cluster):
         expect(page.locator('html')).to_have_attribute('lang', 'zh-CN')
         topology = page.get_by_role('region', name='连接拓扑', exact=True)
         personal = topology.get_by_role('button', name=re.compile('开发笔记本'))
-        cloud = topology.get_by_role('heading', name='云电脑 Worker', exact=True)
-        control_plane = topology.get_by_role('button', name='查看 Talos Control Plane 的详情')
+        personal_heading = topology.get_by_role('heading', name='个人电脑', exact=True)
+        control_plane = topology.get_by_role('button', name='查看 Talos 连接 的详情')
         expect(personal).to_be_visible()
-        expect(cloud).to_be_visible()
+        expect(personal_heading).to_be_visible()
+        expect(topology.get_by_role('heading', name='云电脑 Worker', exact=True)).to_have_count(0)
         expect(control_plane).to_be_visible()
-        require(personal.bounding_box()['x'] < control_plane.bounding_box()['x'] < cloud.bounding_box()['x'],
-                'Wide topology does not center the Control Plane between Worker groups')
+        require(personal.bounding_box()['x'] < control_plane.bounding_box()['x'],
+                'Wide topology does not place personal computers left of Talos Connections')
         curve = topology.get_by_test_id(f'rf__edge-worker:{nodes[0]}').locator('.react-flow__edge-path')
         expect(curve).to_have_attribute('d', re.compile(r'C'))
         control_plane.click()
         inspector = page.get_by_role('complementary', name='管理 Computer')
         expect(control_plane.get_by_text('在线', exact=True)).to_be_visible()
         expect(inspector.get_by_role('status')).to_have_text('在线')
-        expect(inspector.get_by_text('talos-gateway-http', exact=True)).to_be_visible()
+        expect(inspector.get_by_text('talos-connections', exact=True)).to_be_visible()
         expect(inspector.get_by_text('已启用', exact=True)).to_be_visible()
         expect(inspector.get_by_text('服务端时间', exact=True)).to_be_visible()
         expect(personal.get_by_text('离线', exact=True)).to_be_visible()
@@ -89,7 +106,7 @@ def run(cluster):
         page.mouse.up()
         require(personal.bounding_box()['y'] > before['y'] + 15, 'Worker did not move with the drag')
         expect(curve).not_to_have_attribute('d', before_curve)
-        expect(page.locator('.cmp-inspector h2')).to_have_text('Talos Control Plane')
+        expect(page.locator('.cmp-inspector h2')).to_have_text('Talos 连接')
         viewport = topology.locator('.react-flow__viewport')
         transform = viewport.evaluate('(node) => node.style.transform')
         canvas = topology.bounding_box()
@@ -115,7 +132,7 @@ def run(cluster):
 
         page.locator('.cmp-content').get_by_role('button', name=re.compile('旧测试工作站')).first.click()
         expect(page.locator('.cmp-inspector h2')).to_have_text('旧测试工作站')
-        expect(inspector.get_by_text('Worker 版本', exact=True)).to_be_visible()
+        expect(inspector.get_by_text('Talos 版本', exact=True)).to_be_visible()
         expect(inspector.get_by_text('最近心跳', exact=True)).to_be_visible()
         expect(inspector.get_by_text('Ubuntu 24.04', exact=True)).to_be_visible()
         expect(inspector.get_by_text('fixture-worker', exact=True)).to_be_visible()
@@ -128,17 +145,12 @@ def run(cluster):
         directory = cluster.root / 'shared-project'
         directory.mkdir()
         for node, record in zip(nodes, records):
-            home = cluster.root / node
-            credential = home / 'conf/node.credential'
-            env = cluster.config(home, {'runner': {
-                'node_id': node, 'control_plane_endpoint': f'https://127.0.0.1:{cluster.rpc_port}',
-                'credential_file': str(credential), 'trusted_ca_file': str(cluster.cert),
-                'transport': cluster.worker_transport}})
-            credential.write_text(record['credential']['token'])
-            credential.chmod(0o600)
-            cluster.nodes[node] = dict(node_id=node, owner='alice', env=env)
-            cluster.start_worker(node)
-        cluster.healthy_all()
+            cluster.start_node(
+                node,
+                owner='alice',
+                node_id=node,
+                credential_token=record['credential']['token'],
+            )
         for node, name in zip(nodes, project_names):
             data(public(cluster, '/v1/projects', 'POST', {'nodeId': node, 'name': name, 'directory': str(directory)}))
         page.get_by_role('button', name='进入电脑', exact=True).click()
@@ -199,8 +211,17 @@ def run(cluster):
         page.screenshot(path=str(REPORT / 'computers-removed-en.png'), full_page=True)
         saved = page.evaluate('JSON.parse(localStorage.getItem("talos-web-ui")).state.selectedComputers')
         require('' in saved.values() and old not in saved.values(), 'Deleted selection redirected or remained selected')
-        rejected = cluster.rpc('AgentNodeControl', 'Register', {'auth': {'node_id': old, 'token': records[1]['credential']['token']}, 'params': {'deployments': [{'agent_id': 'default'}], 'type': 'NODE_TYPE_MANAGED'}})
-        require(rejected.get('failure', {}).get('error', {}).get('code') == 'ERROR_CODE_UNAUTHENTICATED', 'Deleted registration credential was accepted')
+        rej_status, rejected = connection_post(
+            cluster.connections_url + '/v1/connections/register',
+            old,
+            records[1]['credential']['token'],
+            {'systemInfo': None},
+            cafile=str(cluster.cert),
+        )
+        require(
+            rej_status == 401 and rejected.get('error', {}).get('code') == 'unauthenticated',
+            f'Deleted registration credential was accepted: status={rej_status} body={rejected}',
+        )
         require(data(public(cluster, path, 'DELETE'))['nodeId'] == old, 'Deletion retry is not idempotent')
 
         # Clearing a removed selection must lead to a usable homepage, not an

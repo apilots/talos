@@ -102,16 +102,18 @@ impl ResourceAccessService {
                 "This product has no registered Worker authority.",
             ));
         };
-        if nodes.node_type(actor, node_id).await? != Some(talos_types::NodeType::Managed) {
-            return Err(TalosError::new(
-                talos_error::ErrorCode::PermissionDenied,
-                "Personal Computer operations require its product API through Relay.",
-            ));
-        }
         nodes
-            .ensure_execution_node_type(node_id, &actor.user_id, talos_types::NodeType::Managed)
+            .get_node(
+                actor,
+                talos_types::GetNodeRequest {
+                    node_id: node_id.into(),
+                },
+            )
             .await?;
-        Ok(())
+        Err(TalosError::new(
+            talos_error::ErrorCode::PermissionDenied,
+            "Remote Computer operations require its product API through Relay.",
+        ))
     }
 
     pub(crate) async fn ensure_worker_access(

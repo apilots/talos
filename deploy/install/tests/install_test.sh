@@ -143,8 +143,20 @@ create_release_bundle() {
   local asset="Talos-${product}-${version}-${platform}-${arch}.tar.gz"
 
   rm -rf "${staging_dir}"
-  mkdir -p "${release_dir}" "${staging_dir}/bin" "${staging_dir}/conf/migrations/sqlite"
-  cat >"${staging_dir}/bin/${binary}" <<EOF
+  mkdir -p "${release_dir}" "${staging_dir}/bin" "${staging_dir}/conf"
+  if [[ "${product}" == Connections ]]; then
+    cat >"${staging_dir}/bin/${binary}" <<EOF
+#!/bin/sh
+set -eu
+test -f "\${TALOS_RESOURCE_DIR:?}/conf/talos.yaml"
+case "\${TALOS_RESOURCE_DIR}" in
+  */current) exit 9 ;;
+esac
+printf '${binary} ${version} ${platform}-${arch}\n'
+EOF
+  else
+    mkdir -p "${staging_dir}/conf/migrations/sqlite"
+    cat >"${staging_dir}/bin/${binary}" <<EOF
 #!/bin/sh
 set -eu
 test -f "\${TALOS_RESOURCE_DIR:?}/conf/talos.yaml"
@@ -154,9 +166,10 @@ case "\${TALOS_RESOURCE_DIR}" in
 esac
 printf '${binary} ${version} ${platform}-${arch}\n'
 EOF
+    printf 'SELECT 1;\n' >"${staging_dir}/conf/migrations/sqlite/001_init.sql"
+  fi
   chmod 755 "${staging_dir}/bin/${binary}"
   printf 'gateway:\n  auth: false\n' >"${staging_dir}/conf/talos.yaml"
-  printf 'SELECT 1;\n' >"${staging_dir}/conf/migrations/sqlite/001_init.sql"
 
   local members=(bin conf)
   if [[ "${product}" == Server ]]; then
@@ -567,6 +580,10 @@ test_independent_components_install() {
   [[ ! -e "${root}/bin/talos" && ! -e "${root}/bin/talos-server" && ! -e "${root}/install/current" ]] \
     || fail "Connections installed unrelated binaries"
   assert_file "${root}/install/connections/current/webui/index.html"
+  [[ ! -e "${root}/install/connections/current/conf/migrations" ]] \
+    || fail "Connections installed unexpected SQLite migrations"
+  [[ ! -e "${root}/install/connections/current/bin/talos-linux-sandbox-launcher" ]] \
+    || fail "Connections installed unexpected Linux sandbox launcher"
 
   run_installer "${root}" "${releases}" Linux amd64 1.0.0 --server
   assert_file "${root}/install/server/current/webui/index.html"

@@ -3,46 +3,6 @@ use std::path::Path;
 use sqlx::SqlitePool;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
-pub const FILE_CATALOG_SQL: &str = "CREATE TABLE IF NOT EXISTS files (
-    file_id TEXT PRIMARY KEY NOT NULL,
-    owner_user_id TEXT NOT NULL,
-    project_id TEXT,
-    storage_id TEXT,
-    object_key TEXT,
-    storage_peer_id TEXT,
-    original_filename TEXT NOT NULL,
-    mime_type TEXT,
-    size_bytes INTEGER,
-    status TEXT NOT NULL CHECK (status IN ('uploading', 'ready', 'deleting')),
-    metadata_json TEXT NOT NULL,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL,
-    UNIQUE (storage_id, object_key),
-    CHECK (
-        (storage_peer_id IS NULL AND storage_id IS NOT NULL AND object_key IS NOT NULL)
-        OR (
-            length(storage_peer_id) > 0
-            AND storage_id IS NULL
-            AND object_key IS NULL
-            AND status = 'ready'
-        )
-    ),
-    CHECK (
-        (status = 'uploading' AND mime_type IS NULL AND size_bytes IS NULL)
-        OR (status IN ('ready', 'deleting') AND mime_type IS NOT NULL AND size_bytes IS NOT NULL)
-    )
-);
-CREATE INDEX IF NOT EXISTS idx_files_owner_created ON files(owner_user_id, created_at DESC, file_id DESC);
-CREATE INDEX IF NOT EXISTS idx_files_owner_project_created ON files(owner_user_id, project_id, created_at DESC, file_id DESC);
-CREATE INDEX IF NOT EXISTS idx_files_status_updated ON files(status, updated_at, file_id);
-CREATE TABLE IF NOT EXISTS file_tags (
-    file_id TEXT NOT NULL,
-    tag TEXT NOT NULL,
-    PRIMARY KEY (file_id, tag),
-    FOREIGN KEY (file_id) REFERENCES files(file_id) ON DELETE CASCADE
-);
-CREATE INDEX IF NOT EXISTS idx_file_tags_tag_file ON file_tags(tag, file_id);";
-
 static EMBEDDED_MIGRATOR: sqlx::migrate::Migrator =
     sqlx::migrate!("../../../../conf/migrations/sqlite");
 
@@ -232,46 +192,6 @@ async fn apply_migrations(
         .map_err(apply_migration_error)?;
     }
     Ok(())
-}
-
-/// Ensure the local Worker file catalog tables and indexes exist.
-pub async fn ensure_worker_file_catalog(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-) -> TalosResult<()> {
-    sqlx::Executor::execute(&mut **tx, FILE_CATALOG_SQL)
-        .await
-        .map_err(apply_migration_error)?;
-    Ok(())
-}
-
-/// Reconcile the co-located file schema before assembling a product runtime.
-/// A local catalog shares the product write lock for Project retirement.
-pub async fn configure_local_file_catalog(pool: &SqlitePool, enabled: bool) -> TalosResult<()> {
-    let mut tx = pool.begin().await.map_err(apply_migration_error)?;
-    if enabled {
-        ensure_worker_file_catalog(&mut tx).await?;
-    } else if sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='files')",
-    )
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(apply_migration_error)?
-    {
-        let populated: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM files)
-            OR EXISTS(SELECT 1 FROM sessions WHERE binding_json IS NOT NULL)",
-        )
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(apply_migration_error)?;
-        if !populated {
-            sqlx::raw_sql("DROP TABLE file_tags; DROP TABLE files")
-                .execute(&mut *tx)
-                .await
-                .map_err(apply_migration_error)?;
-        }
-    }
-    tx.commit().await.map_err(apply_migration_error)
 }
 
 pub(crate) fn apply_migration_error(

@@ -71,8 +71,8 @@ class PreviewCluster(ContractAuthCluster):
         self.upstream_thread = threading.Thread(target=self.upstream.serve_forever, daemon=True)
         self.upstream_thread.start()
 
-    def config(self, home, node_config):
-        env = super().config(home, node_config)
+    def config(self, home, node_config=None, *, port=None, copy_env=True):
+        env = super().config(home, node_config, port=port, copy_env=copy_env)
         path = Path(env['TALOS_CONFIG'])
         config = yaml.safe_load(path.read_text())
         config['agent']['inner_model'] = self.model
@@ -102,21 +102,10 @@ class PreviewCluster(ContractAuthCluster):
             'Generated preview Session title')
         return session
 
-    def start_preview_worker(self, name="preview", transport="direct"):
-        port = free_port()
-        response = self.manage('alice', 'CreateNode', {'display_name': 'Preview Computer',
-            **({'endpoint': f'https://127.0.0.1:{port}'} if transport == 'direct' else {}), 'credential_expires_at': int(time.time()) + 3600})['created']
-        node = response['node']['node_id']
-        home = self.root / (name + '-worker')
-        credential = home / 'conf/node.credential'
-        env = self.config(home, {'runner': {'node_id': node,
-            'control_plane_endpoint': f'https://127.0.0.1:{self.rpc_port}',
-            'credential_file': str(credential), 'trusted_ca_file': str(self.cert), 'transport': transport}})
-        credential.write_text(response['credential']['token'])
-        credential.chmod(0o600)
-        self.nodes[name] = dict(node_id=node, owner='alice', home=home, port=port, env=env, credential=credential)
-        self.start_worker(name)
-        self.healthy_all()
+    def start_preview_worker(self, name="preview", transport="outbound"):
+        require(transport == "outbound", "Only outbound WSS Relay transport is supported")
+        node_id, token, _ = self.enroll_node('alice', 'Preview Computer')
+        self.start_node(name, owner='alice', node_id=node_id, credential_token=token)
         require(self.info(name)['available'], 'Preview execution Worker did not register')
 
     def close(self):

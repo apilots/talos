@@ -3,7 +3,6 @@ use agent_protocol::{NodeHealth, NodeMode, NodeStatus};
 /// Database record confined to the Store/Service boundary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodeRecord {
-    pub node_type: Option<talos_types::NodeType>,
     pub system_info: Option<talos_types::NodeSystemInfo>,
     pub node_id: String,
     pub owner_user_id: Option<String>,

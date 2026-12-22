@@ -72,23 +72,33 @@ verify_native() {
     echo "Missing ${product} binary in ${archive_path}" >&2
     exit 1
   fi
-  if [[ "$(basename "${archive_path}")" == *linux* ]] \
-    && ! tar -tzf "${archive_path}" | grep -E '^bin/talos-linux-sandbox-launcher$' >/dev/null; then
-    echo "Missing Linux sandbox launcher in ${archive_path}" >&2
-    exit 1
-  fi
   if ! tar -tzf "${archive_path}" | grep -E '^conf/talos.yaml$' >/dev/null; then
     echo "Missing ${product} config template in ${archive_path}" >&2
     exit 1
   fi
-  if ! tar -tzf "${archive_path}" | grep -E '^conf/migrations/sqlite/.+\.sql$' >/dev/null; then
-    echo "Missing ${product} SQLite migrations in ${archive_path}" >&2
-    exit 1
-  fi
-  if [[ "${product}" == "Connections" ]] \
-    && ! tar -tzf "${archive_path}" | grep -E '^webui/index\.html$' >/dev/null; then
-    echo "Missing ${product} WebUI assets in ${archive_path}" >&2
-    exit 1
+  if [[ "${product}" == "Connections" ]]; then
+    if tar -tzf "${archive_path}" | grep -E '^(\./)?bin/talos-linux-sandbox-launcher$' >/dev/null; then
+      echo "Unexpected Linux sandbox launcher in ${archive_path}" >&2
+      exit 1
+    fi
+    if tar -tzf "${archive_path}" | grep -E '^(\./)?conf/migrations/' >/dev/null; then
+      echo "Unexpected SQLite migrations in ${archive_path}" >&2
+      exit 1
+    fi
+    if ! tar -tzf "${archive_path}" | grep -E '^webui/index\.html$' >/dev/null; then
+      echo "Missing ${product} WebUI assets in ${archive_path}" >&2
+      exit 1
+    fi
+  else
+    if [[ "$(basename "${archive_path}")" == *linux* ]] \
+      && ! tar -tzf "${archive_path}" | grep -E '^bin/talos-linux-sandbox-launcher$' >/dev/null; then
+      echo "Missing Linux sandbox launcher in ${archive_path}" >&2
+      exit 1
+    fi
+    if ! tar -tzf "${archive_path}" | grep -E '^conf/migrations/sqlite/.+\.sql$' >/dev/null; then
+      echo "Missing ${product} SQLite migrations in ${archive_path}" >&2
+      exit 1
+    fi
   fi
 }
 

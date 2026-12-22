@@ -6,10 +6,10 @@ controlled RPC tests do not replace these scenarios.
 
 | Scenario | Observable acceptance |
 | --- | --- |
-| `01_registration` | Real device login, protected identity/cache persistence, same UUID after host/control-plane restart, heartbeat/renewal, disable/recovery, owner isolation and logout |
-| `02_routing` | Three outbound Workers with protected loopback RPC; owner routing, pinned Sessions, Worker file effects, live Timeline/history and restart recovery |
+| `01_registration` | Real device login, protected identity/cache persistence, same UUID after host/connections restart, heartbeat/renewal, disable/recovery, owner isolation and logout |
+| `02_routing` | Outbound `talos-server` nodes via `talos-connections`; owner routing, pinned Sessions, Worker file effects, live Timeline/history and restart recovery |
 | `03_reliability` | Real long-running tools across lease renewal, progress before settlement, concurrent owner activity and local cleanup |
-| `04_collaboration` | Real subagent callbacks through the existing control-plane resource RPCs |
+| `04_collaboration` | Real subagent callbacks through Talos Connections HTTP/Relay routes |
 | `05_parity` | Existing attachment/vision, compaction, waiting-input restart and embedded behavior through the outbound carrier |
 | `06_workspace` | Target defaults/models/directories, Project/Session affinity, real file/Timeline effects, offline and RPC-timeout metadata, unchanged owner errors, changed defaults and removed saved Workspace |
 | `08_configuration` | Real target config persistence/publication, per-node admission, runtime Web Search, failed candidate rollback, retained MemorySearch/MemoryGet and compact after Workspace reload, same UUID restart |
@@ -20,25 +20,24 @@ controlled RPC tests do not replace these scenarios.
 
 Prerequisites: `TALOS_CLOUD_SERVER_BIN` pointing to the Cloud fixture executable
 (or `cloud-server` on `PATH`), Rust, Node.js, installed pnpm workspace dependencies,
-OpenSSL, protoc, Python grpcio,
-protobuf and PyYAML. Registration additionally needs Caddy 2.9+ on PATH (or
+OpenSSL and PyYAML. Registration additionally needs Caddy 2.9+ on PATH (or
 `TALOS_E2E_CADDY_BIN`); execution needs lsof and a funded provider configured in
 `.env`. Product UI requires installed Google Chrome (or `TALOS_E2E_CHROME_BIN`) and
 the installed Electron workspace dependency. `TALOS_E2E_PREFERRED_MODELS` selects an existing model. Resource callbacks
 may also use the configured inner/vision models; their credentials must work.
 
-`01_registration` starts real Auth, Server, TLS/HTTP2 ingress and two actual
+`01_registration` starts real Auth, `talos-connections`, TLS ingress and two actual
 Desktop controllers/SDK/app-server hosts. Device approval uses the real Auth API;
-HTTP Computer APIs and node gRPC share the same origin. No fabricated AuthService,
-cached token injection or database mutation is used. Desktop and Server each retain a management DB and an embedded Worker.
+HTTP Computer APIs and connection/relay routes share the same origin. No fabricated AuthService,
+cached token injection or database mutation is used. Desktop retains a management DB and an embedded Worker.
 Independent control planes share business metadata through Sync, covered by group 19.
 Outbound execution becomes available only after Connect
 publication and a healthy heartbeat.
 
 Execution reuses the existing multi-computer scenario helpers with outbound node
-configuration: Workers expose authenticated loopback RPC; remote execution uses
-outbound Connect without public inbound access. File observations remain on Worker homes; persistent product
-state and Timeline observations remain on the control plane.
+configuration: remote execution uses outbound WSS Relay without public inbound access.
+File observations remain on `talos-server` node homes; persistent product
+state and Timeline observations remain on their owning node stores.
 
 Evidence lives under `reports/18_computer_workspace/<scenario>/`. Raw credentials
 travel only through in-memory API responses and protected temporary home files,
@@ -83,13 +82,13 @@ an unrelated file and checks that a retained reference remains readable. These
 observations do not claim physical power-loss or multi-machine coverage. The fixture overrides only the cleanup interval to one second; product defaults remain one hour. It checks idle cleanup without Bash, failure diagnostics and graceful task start/stop logs. The
 smaller native `06_tools/output_logs` remains the hosted PR regression.
 
-Build the standard Worker image from the current checkout before running this
+Build the standard Server image from the current checkout before running this
 case; the image is supplied and is never overwritten or removed by the runner:
 
 ```bash
 python3 talos-e2e/scripts/image_context.py . .tmp/output-logs-image/talos
-docker build -f build/runtime/Dockerfile -t talos-runtime:output-logs-local .tmp/output-logs-image
-TALOS_E2E_WORKER_IMAGE=talos-worker:output-logs-local just e2e-case 18_computer_workspace/12_output_logs
+docker build -f build/server/Dockerfile -t talos-server:output-logs-local .tmp/output-logs-image
+TALOS_E2E_SERVER_IMAGE=talos-server:output-logs-local just e2e-case 18_computer_workspace/12_output_logs
 ```
 
 The output-log case also seeds more than 4096 owned logs across active and offline user Workspaces while the Worker is stopped. A 3600-second interval requires one startup round to reclaim every expired fixture, preserve unexpired/unknown data, isolate malformed ownership, and recover quota after a later container replacement. Existing references are read again through the real Server/Worker route. Generic guard-task start/run/stop logs are required. The ordinary native output-log case covers retention, TTL removal and the missing-reference result in the gated Bash/Grep/Read flow.

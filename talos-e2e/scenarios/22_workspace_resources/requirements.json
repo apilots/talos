@@ -38,6 +38,7 @@
       ],
       "binaries": [
         "server",
+        "connections",
         "app_server"
       ]
     }

@@ -58,19 +58,20 @@
     "desktop_recovery.sh": {
       "commands": [
         "cargo",
+        "openssl",
         "protoc",
         "node",
         "pnpm"
       ],
       "binaries": [
         "server",
+        "connections",
         "app_server"
       ]
     },
     "computer_deletion.sh": {
       "commands": [
         "cargo",
-        "protoc",
         "curl",
         "openssl",
         "node",
@@ -78,12 +79,11 @@
       ],
       "python_modules": [
         "yaml",
-        "grpc",
-        "google.protobuf",
         "playwright"
       ],
       "checks": [
-        "chrome"
+        "chrome",
+        "caddy"
       ],
       "binaries": [
         "server",

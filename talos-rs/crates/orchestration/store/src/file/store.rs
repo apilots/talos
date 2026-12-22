@@ -147,13 +147,11 @@ pub(crate) async fn project_file_count(
     db: &mut sqlx::SqliteConnection,
     id: &str,
 ) -> TalosResult<u64> {
-    let count = sqlx::query_scalar::<_, i64>(
-        "SELECT COUNT(*) FROM files WHERE storage_id IS NOT NULL AND project_id = ?",
-    )
-    .bind(id)
-    .fetch_one(db)
-    .await
-    .map_err(storage_error("count project files"))?;
+    let count = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM files WHERE project_id = ?")
+        .bind(id)
+        .fetch_one(db)
+        .await
+        .map_err(storage_error("count project files"))?;
     u64::try_from(count).map_err(|_| TalosError::internal("project file count is negative"))
 }
 
@@ -219,7 +217,7 @@ impl FileStore for SqliteFileStore {
 
     async fn get_file_for_owner(&self, key: &FileOwnerKey) -> TalosResult<Option<FileRecord>> {
         let sql =
-            format!("SELECT {FILE_COLUMNS} FROM files WHERE storage_id IS NOT NULL AND file_id = ? AND owner_user_id = ?");
+            format!("SELECT {FILE_COLUMNS} FROM files WHERE file_id = ? AND owner_user_id = ?");
         Ok(self
             .load_records(
                 sqlx::query(&sql)
@@ -240,7 +238,7 @@ impl FileStore for SqliteFileStore {
             return Ok(Vec::new());
         }
         let mut builder = QueryBuilder::<Sqlite>::new(format!(
-            "SELECT {FILE_COLUMNS} FROM files WHERE storage_id IS NOT NULL AND owner_user_id = "
+            "SELECT {FILE_COLUMNS} FROM files WHERE owner_user_id = "
         ));
         builder.push_bind(owner_user_id).push(" AND file_id IN (");
         let mut separated = builder.separated(", ");
@@ -263,7 +261,7 @@ impl FileStore for SqliteFileStore {
             ensure_project_exists_for_owner(&mut db, &query.owner_user_id, project_id).await?;
         }
         let mut builder = QueryBuilder::<Sqlite>::new(format!(
-            "SELECT {FILE_COLUMNS} FROM files WHERE storage_id IS NOT NULL AND owner_user_id = "
+            "SELECT {FILE_COLUMNS} FROM files WHERE owner_user_id = "
         ));
         builder.push_bind(&query.owner_user_id);
         builder.push(" AND status = 'ready'");
@@ -342,7 +340,7 @@ impl FileStore for SqliteFileStore {
             let result = match metadata_json {
                 Some(metadata_json) => {
                     sqlx::query(
-                        "UPDATE files SET metadata_json = ?, updated_at = ? WHERE storage_id IS NOT NULL AND file_id = ? AND owner_user_id = ? AND status = 'ready'",
+                        "UPDATE files SET metadata_json = ?, updated_at = ? WHERE file_id = ? AND owner_user_id = ? AND status = 'ready'",
                     )
                     .bind(metadata_json)
                     .bind(update.updated_at)
@@ -353,7 +351,7 @@ impl FileStore for SqliteFileStore {
                 }
                 None => {
                     sqlx::query(
-                        "UPDATE files SET updated_at = ? WHERE storage_id IS NOT NULL AND file_id = ? AND owner_user_id = ? AND status = 'ready'",
+                        "UPDATE files SET updated_at = ? WHERE file_id = ? AND owner_user_id = ? AND status = 'ready'",
                     )
                     .bind(update.updated_at)
                     .bind(&key.file_id)
@@ -391,7 +389,7 @@ impl FileStore for SqliteFileStore {
     ) -> TalosResult<Option<FileRecord>> {
         self.storage.with_write_tx(async |transaction| {
             sqlx::query(
-                "UPDATE files SET status = 'deleting', updated_at = ? WHERE storage_id IS NOT NULL AND file_id = ? AND owner_user_id = ? AND status = 'ready'",
+                "UPDATE files SET status = 'deleting', updated_at = ? WHERE file_id = ? AND owner_user_id = ? AND status = 'ready'",
             )
             .bind(updated_at)
             .bind(&key.file_id)
@@ -450,7 +448,7 @@ impl FileStore for SqliteFileStore {
 
     async fn list_storage_ids(&self) -> TalosResult<BTreeSet<String>> {
         let ids = sqlx::query_scalar::<_, String>(
-            "SELECT DISTINCT storage_id FROM files WHERE storage_id IS NOT NULL ORDER BY storage_id",
+            "SELECT DISTINCT storage_id FROM files ORDER BY storage_id",
         )
         .fetch_all(self.storage.pool())
         .await

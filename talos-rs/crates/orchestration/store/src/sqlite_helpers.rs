@@ -12,12 +12,6 @@ pub(crate) use talos_storage::{
     decode_json, encode_json, sqlite_str_enum, storage_error, SqliteRowExt,
 };
 
-/// Opens an empty single-connection SQLite `:memory:` storage instance for migration/schema tests.
-#[cfg(test)]
-pub(crate) async fn empty_in_memory_sqlite() -> TalosResult<SqliteStorage> {
-    SqliteStorage::new_with_max_connections(":memory:", 1).await
-}
-
 /// Opens a migrated single-connection SQLite `:memory:` storage instance for isolated tests.
 pub(crate) async fn in_memory_sqlite() -> TalosResult<SqliteStorage> {
     in_memory_sqlite_with_max_connections(1).await

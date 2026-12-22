@@ -121,7 +121,7 @@ def configuration(cluster):
     info = data(http(f'{cluster.url}/v1/workspace/info?{qa}', token=token))
     require(info['workspaceId'] == 'reloaded', 'Worker default did not reload')
     fresh, _, _ = cluster.turn('alice', 'Reply RELOADED_WORKSPACE_OK.', node_id=a['node_id'])
-    require(cluster.query('SELECT workspace_id FROM sessions WHERE session_key=?', (fresh,)) == [('reloaded',)], 'Harness adapter retained startup Workspace configuration')
+    require(cluster.node_query('alice-a', 'SELECT workspace_id FROM sessions WHERE session_key=?', (fresh,)) == [('reloaded',)], 'Harness adapter retained startup Workspace configuration')
     passed('reloaded_workspace_definition_reaches_real_harness')
     memory_id = 'mem_' + uuid.uuid4().hex
     memory_marker = 'RELOAD_MEMORY_' + uuid.uuid4().hex

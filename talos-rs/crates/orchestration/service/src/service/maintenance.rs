@@ -9,29 +9,17 @@ impl TalosService {
         request: agent_protocol::ProfileRetentionRequest,
     ) -> ServiceResult<Option<u64>> {
         let node = target.node_id.as_str();
+        if node != "embedded"
+            || target.mode != talos_types::NodeMode::Embedded
+            || target.status != talos_types::NodeStatus::Enabled
+        {
+            return Ok(None);
+        }
         let actor = target
             .owner_user_id
             .as_deref()
             .map(Actor::regular)
             .unwrap_or_else(Actor::auth_disabled);
-        if node == "embedded" {
-            if target.mode != talos_types::NodeMode::Embedded
-                || target.status != talos_types::NodeStatus::Enabled
-            {
-                return Ok(None);
-            }
-        } else {
-            if self.node_type != talos_types::NodeType::Managed
-                || self.nodes.node_type(&actor, node).await? != Some(talos_types::NodeType::Managed)
-                || !self.nodes.available_node_ids().await.contains(node)
-            {
-                // Personal Computers run retention through their local Worker.
-                return Ok(None);
-            }
-            self.nodes
-                .ensure_execution_node_type(node, &actor.user_id, talos_types::NodeType::Managed)
-                .await?;
-        }
         let environment = self
             .access
             .coordinator()

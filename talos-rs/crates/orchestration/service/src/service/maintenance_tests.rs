@@ -171,40 +171,30 @@ async fn profile_retention_skips_personal_and_unpublished_workers() {
     )
     .await;
     let actor = Actor::regular("member-user");
-    for node_type in [
-        talos_types::NodeType::Personal,
-        talos_types::NodeType::Managed,
-    ] {
-        let node_id = service
-            .nodes
-            .seed_remote_node_for_test(
-                &actor,
-                &format!("Retention {node_type:?}"),
-                Some(node_type),
-                false,
+    let node_id = service
+        .nodes
+        .seed_remote_node_for_test(&actor, "Retention remote", false)
+        .await
+        .unwrap();
+    assert_eq!(
+        service
+            .retain_worker_profile(
+                &retention_target(&storage, &node_id).await,
+                profile_retention_request()
             )
             .await
-            .unwrap();
-        assert_eq!(
-            service
-                .retain_worker_profile(
-                    &retention_target(&storage, &node_id).await,
-                    profile_retention_request()
-                )
-                .await
-                .unwrap(),
-            None
-        );
-        service.nodes.set_test_node_available(&node_id, true);
-        assert_eq!(
-            service
-                .retain_worker_profile(
-                    &retention_target(&storage, &node_id).await,
-                    profile_retention_request()
-                )
-                .await
-                .unwrap(),
-            (node_type == talos_types::NodeType::Managed).then_some(0)
-        );
-    }
+            .unwrap(),
+        None
+    );
+    service.nodes.set_test_node_available(&node_id, true);
+    assert_eq!(
+        service
+            .retain_worker_profile(
+                &retention_target(&storage, &node_id).await,
+                profile_retention_request()
+            )
+            .await
+            .unwrap(),
+        None
+    );
 }

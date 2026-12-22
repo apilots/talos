@@ -10,9 +10,9 @@ from scenarios import passed
 
 
 class WorkspaceCluster(Cluster):
-    def config(self, home, node_config):
-        env = super().config(home, node_config)
-        if 'runner' in node_config:
+    def config(self, home, node_config=None, *, port=None, copy_env=True):
+        env = super().config(home, node_config, port=port, copy_env=copy_env)
+        if node_config and isinstance(node_config.get('agent_node'), dict) and node_config['agent_node'].get('runner'):
             path = Path(env['TALOS_CONFIG'])
             config = yaml.safe_load(path.read_text())
             config['workspaces'] = {
@@ -58,7 +58,7 @@ def workspace(cluster):
     session, answer, events = cluster.turn('alice', f"Use Bash once to run: printf '{marker}' > {filename}. Then reply exactly {marker}.", node_id=node_id, project_id=project['project_id'])
     require(marker in answer and (Path(created['path']) / filename).read_text() == marker, 'Turn did not execute in selected Project')
     require(any(event['payload']['type'] == 'messageBlockDelta' for event in events), 'No live feedback from Worker')
-    stored = cluster.query('SELECT execution_node_id, workspace_id, project_id FROM sessions WHERE session_key=?', (session,))
+    stored = cluster.node_query('alice-b', 'SELECT execution_node_id, workspace_id, project_id FROM sessions WHERE session_key=?', (session,))
     require(stored == [(node_id, info['workspaceId'], project['project_id'])], 'Session did not persist target Worker defaults')
     sessions = data(http(f'{cluster.url}/v1/sessions?{query}', token=token))['sessions']
     require(any(item['id'] == session and item['nodeId'] == node_id for item in sessions), 'Session node projection/filter missing')
@@ -105,9 +105,9 @@ def workspace(cluster):
     require(data(http(f'{cluster.url}/v1/projects?{query}', token=token))['projects'] == [stored_project],
             'Worker restart changed Project list')
     cluster.turn('alice', f'Read {filename} using Bash and reply with its content.', session)
-    require(cluster.query('SELECT workspace_id FROM sessions WHERE session_key=?', (session,)) == [(info['workspaceId'],)], 'Changed default rebound an existing Session')
+    require(cluster.node_query('alice-b', 'SELECT workspace_id FROM sessions WHERE session_key=?', (session,)) == [(info['workspaceId'],)], 'Changed default rebound an existing Session')
     fresh, _, _ = cluster.turn('alice', 'Reply exactly NEW_DEFAULT.', node_id=node_id)
-    require(cluster.query('SELECT workspace_id FROM sessions WHERE session_key=?', (fresh,)) == [('next',)], 'New Session did not use changed Worker default')
+    require(cluster.node_query('alice-b', 'SELECT workspace_id FROM sessions WHERE session_key=?', (fresh,)) == [('next',)], 'New Session did not use changed Worker default')
     passed('offline_metadata_restart_and_saved_workspace_binding')
 
     cluster.stop(selected['process'])

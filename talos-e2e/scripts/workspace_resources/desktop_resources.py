@@ -21,7 +21,7 @@ from http.server import ThreadingHTTPServer
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "computer_workspace"))
 from deletion_auth_fixture import ContractAuthCluster
 from fixture import ROOT, REPORT, data, free_port, require, wait_for
-from registration import configure_desktop, start_ingress
+from registration import configure_desktop
 from resources import PreviewPage, sidebar_focus, observe_workspace_exit, verify_workspace_exit, settle_workspace
 from workspace_resources.desktop_runtime import cdp_ready, prepare_entry, prepare_renderer
 from playwright.sync_api import expect, sync_playwright
@@ -324,7 +324,7 @@ def exercise_computer_directory(page, token, node_id, disconnect_directory):
 
 def run(cluster, exercise_resources=None, user='alice'):
     cluster.start_control_plane()
-    start_ingress(cluster)
+    cluster.ingress = cluster.connections_url
     ingress = cluster.processes[-1]
     if exercise_resources is None:
         exercise_resources = lambda *args: exercise(*args, disconnect_directory=lambda: cluster.stop(ingress))

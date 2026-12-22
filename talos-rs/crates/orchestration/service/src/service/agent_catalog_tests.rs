@@ -60,12 +60,7 @@ async fn offline_catalog_source_blocks_global_reads_but_not_another_computer() {
     let mut expected_online = None;
     for online in [true, false] {
         let node_id = nodes
-            .seed_remote_node_for_test(
-                &actor,
-                if online { "Online" } else { "Offline" },
-                Some(NodeType::Personal),
-                online,
-            )
+            .seed_remote_node_for_test(&actor, if online { "Online" } else { "Offline" }, online)
             .await
             .unwrap();
         let personal = AgentDefinitionInfo {
@@ -202,7 +197,7 @@ async fn selected_computer_scopes_list_agents_and_read_agent() {
         ("Computer B", "beta", "Beta"),
     ] {
         let node_id = nodes
-            .seed_remote_node_for_test(&actor, display_name, Some(NodeType::Personal), true)
+            .seed_remote_node_for_test(&actor, display_name, true)
             .await
             .unwrap();
         let agent = service
@@ -342,11 +337,9 @@ async fn agent_avatar_create_and_update_use_the_definition_worker() {
         .unwrap()
         .file;
     let remote = files.upload(&actor, image(), body()).await.unwrap().file;
-    for (kind, id) in [
-        (NodeType::Personal, "designer"),
-        (NodeType::Managed, "reviewer"),
-    ] {
-        let node_id = super::project_lifecycle_tests::registered_node(&service, &actor, kind).await;
+    let id = "reviewer";
+    {
+        let node_id = super::project_lifecycle_tests::registered_node(&service, &actor).await;
         let local_avatar = AgentAvatar::Image {
             file_id: embedded.file_id.clone(),
         };

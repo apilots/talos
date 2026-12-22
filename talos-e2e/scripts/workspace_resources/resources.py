@@ -157,20 +157,8 @@ def verify_workspace_exit(page, panel, prefix):
 def run(cluster):
     cluster.start_control_plane()
     # Start a real managed Worker for the Computer selected by the Web UI.
-    created = cluster.manage('alice', 'CreateNode', {
-        'display_name': 'Workspace test Computer', 'credential_expires_at': int(time.time()) + 3600})
-    require('created' in created, 'Workspace Computer creation failed')
-    node_id = created['created']['node']['node_id']
-    home = cluster.root / 'workspace-worker'
-    credential = home / 'conf/node.credential'
-    env = cluster.config(home, {'runner': {
-        'node_id': node_id, 'control_plane_endpoint': f'https://127.0.0.1:{cluster.rpc_port}',
-        'credential_file': str(credential), 'trusted_ca_file': str(cluster.cert), 'transport': 'direct'}})
-    credential.write_text(created['created']['credential']['token'])
-    credential.chmod(0o600)
-    cluster.nodes['workspace-worker'] = dict(node_id=node_id, owner='alice', home=home, env=env, credential=credential)
-    cluster.start_worker('workspace-worker')
-    cluster.healthy_all()
+    node_id, token, _ = cluster.enroll_node('alice', 'Workspace test Computer')
+    cluster.start_node('workspace-worker', owner='alice', node_id=node_id, credential_token=token)
     computer = {'node': {'nodeId': node_id}}
     port = free_port()
     cluster.start_process('web', ['pnpm', '--dir', str(ROOT / 'talos-app'), '--filter', 'talos-web', 'dev', '--host', '127.0.0.1', '--port', str(port), '--strictPort'], dict(os.environ, VITE_API_PROXY_TARGET=cluster.url))

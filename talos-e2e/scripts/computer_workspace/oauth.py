@@ -25,8 +25,8 @@ class OAuthCluster(EnvironmentCluster):
         super().start_control_plane()
         start_ingress(self)
 
-    def config(self,home,node_config):
-        env=super().config(home,node_config)
+    def config(self, home, node_config=None, *, port=None, copy_env=True):
+        env = super().config(home, node_config, port=port, copy_env=copy_env)
         path=Path(env['TALOS_CONFIG'])
         config=yaml.safe_load(path.read_text())
         config['cloud']['agent_base_url']=self.ingress

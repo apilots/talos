@@ -188,7 +188,6 @@ impl NodeStore for SqliteNodeStore {
 
 fn record_from_row(row: &SqliteRow) -> TalosResult<NodeRecord> {
     Ok(NodeRecord {
-        node_type: None,
         system_info: row.opt_json_col("system_info")?,
         node_id: row.col("node_id")?,
         owner_user_id: row.col("owner_user_id")?,

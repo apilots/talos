@@ -292,13 +292,26 @@ impl ApplicationHost {
         Ok(enrollment_error)
     }
 
+    #[cfg(feature = "relay-client")]
+    fn should_stop_product_relay_for(&self, account_id: &str) -> bool {
+        self.node_type == talos_types::NodeType::Personal
+            || self
+                .local_owner
+                .read()
+                .expect("local computer owner lock")
+                .as_deref()
+                == Some(account_id)
+    }
+
     pub(crate) async fn stop_account(&self, account_id: &str) -> TalosResult<()> {
         self.tokens
             .write()
             .expect("management tokens lock")
             .remove(account_id);
         #[cfg(feature = "relay-client")]
-        self.stop_product_relay().await;
+        if self.should_stop_product_relay_for(account_id) {
+            self.stop_product_relay().await;
+        }
         self.computer_directory.clear_account(account_id).await;
         Ok(())
     }
@@ -346,3 +359,7 @@ impl ManagementHost for ApplicationHost {
         Box::pin(self.computer_view(actor, info))
     }
 }
+
+#[cfg(all(test, feature = "relay-client"))]
+#[path = "management_host_tests.rs"]
+mod tests;

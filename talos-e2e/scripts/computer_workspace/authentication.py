@@ -48,13 +48,14 @@ def run(cluster):
             node_id = host.call('desktop/workerIdentity')['nodeId']
             if node_id == 'embedded':
                 return None
-            node = cluster.manage('alice', 'GetNode', {'node_id': node_id}).get('node', {})
+            response = http(f'{cluster.url}/v1/computers/{node_id}', token=token)
+            node = response.get('data', {}) if response.get('status') == 'success' else {}
             return node_id if node.get('available') else None
 
         node_id = wait_for(registered_host, 'Owned host registration')
 
         def desktop_lease():
-            with sqlite3.connect(f'file:{cluster.server_home}/data/talos.db?mode=ro', uri=True) as db:
+            with sqlite3.connect(f'file:{cluster.connections_home}/data/connections.db?mode=ro', uri=True) as db:
                 return db.execute('SELECT lease_token_hash FROM agent_nodes WHERE node_id = ?', (node_id,)).fetchone()[0]
 
         # Plugin commands use the TUI execution runtime. A models query alone
@@ -65,12 +66,9 @@ def run(cluster):
         require(lease and desktop_lease() == lease and registered_host() == node_id,
                 'CLI replaced or disconnected the Desktop registration')
         proof('terminal_preserves_live_desktop_lease')
-        server = json.loads((cluster.server_home / 'upgrades/state.json').read_text())
         local = json.loads((home / 'upgrades/state.json').read_text())
-        require(server['products'] == ['server'], 'Server home recorded the wrong product')
         require(set(local['products']) == {'desktop', 'tui'}, 'Shared home lost a client')
-        require(server['product_version'] == local['product_version'], 'Unexpected product version mismatch')
-        require('pending_version' not in server and 'pending_version' not in local, 'Upgrade did not finish')
+        require('pending_version' not in local, 'Upgrade did not finish')
         proof('shared_home_records_participating_products')
     finally:
         host.close()

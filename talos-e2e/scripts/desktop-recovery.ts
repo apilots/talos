@@ -1,7 +1,8 @@
 /** Secretless public regression: real stdio authentication and backend replacement. */
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { createServer as createSocket } from "node:net";
+import { connect as connectSocket, createServer as createSocket, type Socket } from "node:net";
+import { createServer as createTlsServer, type Server as TlsServer } from "node:tls";
 import { spawn, execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -54,7 +55,10 @@ const auth = createServer(async (request, response) => {
 });
 await new Promise<void>((resolve) => auth.listen(0, "127.0.0.1", resolve));
 let controllerToClose: DesktopAppServerController | undefined;
+let connectionsToClose: ReturnType<typeof spawn> | undefined;
 let serverToClose: ReturnType<typeof spawn> | undefined;
+let tlsProxy: TlsServer | undefined;
+const tlsSockets = new Set<Socket>();
 try {
   const address = auth.address();
   assert(address && typeof address !== "string");
@@ -71,22 +75,49 @@ try {
   config.llm.deepseek.base_url = api;
   config.llm.deepseek.api_key = "controlled-fixture";
   config.llm.deepseek.models = [{ id: "deepseek-chat", name: "Controlled recovery", context_window: 65536, reasoning: false, input: ["text"], cost: {} }];
-  const rpcPort = await freePort();
+  const connectionsPort = await freePort();
+  const tlsPort = await freePort();
   const httpPort = await freePort();
   const cert = path.join(home, "tls.crt");
   const key = path.join(home, "tls.key");
   execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", cert, "-days", "1", "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1", "-addext", "basicConstraints=critical,CA:FALSE", "-addext", "keyUsage=critical,digitalSignature,keyEncipherment", "-addext", "extendedKeyUsage=serverAuth"], { stdio: "ignore" });
-  config.cloud.agent_base_url = `https://127.0.0.1:${rpcPort}`;
+  tlsProxy = createTlsServer({ key: await readFile(key), cert: await readFile(cert) }, (client) => {
+    const upstream = connectSocket(connectionsPort, "127.0.0.1");
+    tlsSockets.add(client);
+    tlsSockets.add(upstream);
+    const cleanup = () => {
+      tlsSockets.delete(client);
+      tlsSockets.delete(upstream);
+      client.destroy();
+      upstream.destroy();
+    };
+    client.on("error", cleanup);
+    upstream.on("error", cleanup);
+    client.pipe(upstream);
+    upstream.pipe(client);
+  });
+  await new Promise<void>((resolve) => tlsProxy!.listen(tlsPort, "127.0.0.1", resolve));
+  config.cloud.agent_base_url = `https://127.0.0.1:${tlsPort}`;
   config.cloud.agent_trusted_ca_file = cert;
   config.agent_node = {};
   // Existing installations may still have the retired section in their saved configuration.
   config.sync = { enabled: true };
   await writeFile(configPath, JSON.stringify(config));
+  const connectionsHome = path.join(home, "connections");
+  await mkdir(path.join(connectionsHome, "conf"), { recursive: true });
+  const connectionsConfig = structuredClone(config);
+  connectionsConfig.gateway.port = connectionsPort;
+  connectionsConfig.agent_node = { runner: null };
+  const connectionsPath = path.join(connectionsHome, "selected-config.yaml");
+  await writeFile(connectionsPath, JSON.stringify(connectionsConfig));
+  const connections = spawn(process.env.TALOS_CONNECTIONS_BIN!, [], { env: { ...process.env, TALOS_HOME: connectionsHome, TALOS_CONFIG: connectionsPath, TALOS_DESKTOP_HOSTNAME: undefined }, stdio: ["ignore", "ignore", "inherit"] });
+  connectionsToClose = connections;
+  await waitFor(async () => { try { return (await fetch(`http://127.0.0.1:${connectionsPort}/health`)).ok; } catch { return false; } });
   const serverHome = path.join(home, "server");
   await mkdir(path.join(serverHome, "conf"), { recursive: true });
   const serverConfig = structuredClone(config);
   serverConfig.gateway.port = httpPort;
-  serverConfig.agent_node = { control_plane: { bind_address: `127.0.0.1:${rpcPort}`, tls_certificate_file: cert, tls_private_key_file: key } };
+  serverConfig.agent_node = {};
   const serverPath = path.join(serverHome, "selected-config.yaml");
   await writeFile(serverPath, JSON.stringify(serverConfig));
   const server = spawn(process.env.TALOS_SERVER_BIN!, [], { env: { ...process.env, TALOS_HOME: serverHome, TALOS_CONFIG: serverPath, TALOS_DESKTOP_HOSTNAME: undefined }, stdio: ["ignore", "ignore", "inherit"] });
@@ -245,12 +276,20 @@ try {
 } finally {
   try { await controllerToClose?.close(); }
   finally {
-    if (serverToClose && serverToClose.exitCode === null && serverToClose.signalCode === null) {
-      const exited = new Promise<void>((resolve) => serverToClose!.once("exit", () => resolve()));
-      serverToClose.kill("SIGINT");
-      await exited;
-    }
+    await stopChild(serverToClose);
+    await stopChild(connectionsToClose);
+    for (const socket of tlsSockets) socket.destroy();
+    tlsSockets.clear();
+    if (tlsProxy) await new Promise<void>((resolve) => tlsProxy!.close(() => resolve()));
     await new Promise<void>((resolve, reject) => auth.close((error) => error ? reject(error) : resolve()));
+  }
+}
+
+async function stopChild(child: ReturnType<typeof spawn> | undefined): Promise<void> {
+  if (child && child.exitCode === null && child.signalCode === null) {
+    const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+    child.kill("SIGINT");
+    await exited;
   }
 }
 

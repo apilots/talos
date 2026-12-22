@@ -45,20 +45,14 @@ async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes()
     let storage = talos_store::in_memory_storage_with_max_connections(5)
         .await
         .unwrap();
-    let nodes = crate::NodeAccess::local(
-        Arc::new(talos_store::node::SqliteNodeStore::new(&storage)),
-        Default::default(),
-    );
-    let actor = crate::Actor::regular("user-1");
-    let node_id = nodes
-        .seed_remote_node_for_test(
-            &actor,
-            "Catalog Worker",
-            Some(talos_types::NodeType::Managed),
-            false,
-        )
+    use talos_store::node::NodeStore;
+    let node_store = Arc::new(talos_store::node::SqliteNodeStore::new(&storage));
+    node_store
+        .upsert_embedded(talos_types::NodeStatus::Enabled, 1)
         .await
         .unwrap();
+    let nodes = crate::NodeAccess::local(node_store, Default::default());
+    let node_id = "embedded".to_string();
     let store = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
     let service = SessionService::new(
         store,

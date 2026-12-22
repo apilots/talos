@@ -14,7 +14,7 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'multi_computer'))
 from fixture import Cluster, REPORT, ROOT, data, free_port, http, require, wait_for
-from e2e_net import caddy_env, write_ingress_caddyfile
+from e2e_net import caddy_env, connection_post, write_ingress_caddyfile
 
 
 class Desktop:
@@ -103,13 +103,13 @@ def public(cluster, path, user='alice', method='GET', body=None):
 
 def start_ingress(cluster):
     if not hasattr(cluster, 'ingress'):
-        cluster.ingress = f'https://127.0.0.1:{free_port()}'
-    # Ubuntu 24.04 ships Caddy 2.6; this CA-file directive also works on newer Caddy.
-    config = write_ingress_caddyfile(
-        cluster.root, cluster.ingress, cluster.url, cluster.rpc_port, cluster.cert, cluster.key,
-    )
-    cluster.start_process('ingress', [os.environ['TALOS_E2E_CADDY_BIN'], 'run', '--config', str(config)],
-                          caddy_env(cluster.root))
+        cluster.ingress = cluster.connections_url
+    else:
+        config = write_ingress_caddyfile(
+            cluster.root, cluster.ingress, cluster.url, None, cluster.cert, cluster.key,
+        )
+        cluster.start_process('ingress', [os.environ['TALOS_E2E_CADDY_BIN'], 'run', '--config', str(config)],
+                              caddy_env(cluster.root))
     wait_for(lambda: public(cluster, '/v1/user').get('status') == 'success', 'TLS product ingress and account verification')
     data(public(cluster, '/v1/computers'))
 
@@ -180,16 +180,23 @@ def run(cluster):
         require(public(cluster, f'/v1/computers/{node_id}', user='bob')['status'] == 'error', 'Another account reads private node')
         proof('computer_owner_isolation')
 
-        initial_lease = cluster.query('SELECT lease_token_hash FROM agent_nodes WHERE node_id = ?', (node_id,))[0][0]
-        rejected = cluster.rpc('AgentNodeControl', 'Heartbeat', {
-            'auth': {'node_id': node_id, 'token': 'invalid-lease'}, 'params': {'health': 'NODE_HEALTH_HEALTHY'}})
-        require(rejected.get('failure', {}).get('error', {}).get('code') == 'ERROR_CODE_UNAUTHENTICATED',
-                f'Invalid lease rejection had wrong code: {rejected.get("failure", {}).get("error", {}).get("code")}')
+        initial_lease = cluster.connections_query('SELECT lease_token_hash FROM agent_nodes WHERE node_id = ?', (node_id,))[0][0]
+        rej_status, rejected = connection_post(
+            cluster.connections_url + '/v1/connections/heartbeat',
+            node_id,
+            'invalid-lease',
+            {'health': 'healthy'},
+            cafile=str(cluster.cert),
+        )
+        require(
+            rej_status == 401 and rejected.get('error', {}).get('code') == 'unauthenticated',
+            f'Invalid lease rejection had wrong response: status={rej_status} body={rejected}',
+        )
         initial_heartbeat, initial_expiry = node['lastHeartbeatAt'] or 0, node['leaseExpiresAt']
         wait_for(lambda: (info(cluster, node_id)['lastHeartbeatAt'] or 0) > initial_heartbeat, 'Real heartbeat', seconds=25)
         renewed = wait_for(lambda: next((n for n in [info(cluster, node_id)] if n['leaseExpiresAt'] > initial_expiry), None),
                            'Real 30-second lease renewal', seconds=45)
-        require(cluster.query('SELECT lease_token_hash FROM agent_nodes WHERE node_id = ?', (node_id,))[0][0] == initial_lease,
+        require(cluster.connections_query('SELECT lease_token_hash FROM agent_nodes WHERE node_id = ?', (node_id,))[0][0] == initial_lease,
                 'Lease extension was re-registration instead of RenewLease')
         proof('worker_real_heartbeat_and_renewal', renewed)
 
@@ -206,14 +213,14 @@ def run(cluster):
                 'Restart created a duplicate node')
         proof('desktop_restart_reuses_uuid_and_credential', restarted)
 
-        old_lease = cluster.query('SELECT lease_token_hash FROM agent_nodes WHERE node_id = ?', (node_id,))[0][0]
+        old_lease = cluster.connections_query('SELECT lease_token_hash FROM agent_nodes WHERE node_id = ?', (node_id,))[0][0]
         Cluster.stop(cluster.server)
         cluster.start_server()
         data(public(cluster, '/v1/user'))
         recovered = wait_for(lambda: next((n for n in [info(cluster, node_id)] if n['leaseExpiresAt'] is not None
                              and n['leaseExpiresAt'] > time.time() and n['health'] == 'healthy'), None),
                              'Control-plane restart re-registration', seconds=45)
-        require(cluster.query('SELECT lease_token_hash FROM agent_nodes WHERE node_id = ?', (node_id,))[0][0] != old_lease,
+        require(cluster.connections_query('SELECT lease_token_hash FROM agent_nodes WHERE node_id = ?', (node_id,))[0][0] != old_lease,
                 'Control-plane restart did not issue a fresh lease')
         proof('control_plane_restart_keeps_node', recovered)
 
@@ -228,10 +235,17 @@ def run(cluster):
         first.call('desktop/workerEnroll', {'nodeId': node_id}, token=saved_token)
         require(credential.read_text() != secrets[0], 'Explicit recovery did not rotate credential')
         secrets.append(credential.read_text())
-        rejected = cluster.rpc('AgentNodeControl', 'Register', {
-            'auth': {'node_id': node_id, 'token': secrets[0]}, 'params': {'type': 'NODE_TYPE_PERSONAL'}})
-        require(rejected.get('failure', {}).get('error', {}).get('code') == 'ERROR_CODE_UNAUTHENTICATED',
-                'Rotated registration credential was accepted')
+        rej_status, rejected = connection_post(
+            cluster.connections_url + '/v1/connections/register',
+            node_id,
+            secrets[0],
+            {'systemInfo': None},
+            cafile=str(cluster.cert),
+        )
+        require(
+            rej_status == 401 and rejected.get('error', {}).get('code') == 'unauthenticated',
+            f'Rotated registration credential was accepted: status={rej_status} body={rejected}',
+        )
         proof('computer_disable_enable_credential_recovery', registered(cluster, node_id))
 
         home_b = configure_desktop(cluster, 'desktop-b')

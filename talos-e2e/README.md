@@ -67,7 +67,7 @@ stale overrides and missing declarations fail explicitly. Supported fields are
 `checks` covers concrete existing prerequisites: Docker daemon, Cloud fixture,
 real model key via `has_real_llm_key`, installed Chrome, Linux Desktop display,
 Caddy, current Worker image availability and native sandbox dependencies.
-`binaries` declares the shared `server`, `cli`, `worker`, `app_server` and
+`binaries` declares the shared `server`, `connections`, `cli`, `app_server` and
 `test_client`/`sandbox` prebuild; scenario-owned specialized
 builds stay with their existing wrappers. The Linux launcher is prepared only for selected native binary/sandbox cases;
 container-only cases do not build a host launcher.
@@ -79,7 +79,7 @@ Environment values and secrets are never printed. Example:
 ```
 
 Use `TALOS_CLOUD_SERVER_BIN`, `TALOS_E2E_CHROME_BIN`, `TALOS_E2E_CADDY_BIN`,
-`TALOS_E2E_WORKER_IMAGE`, and the owning group's documented prerequisites as needed.
+`TALOS_E2E_SERVER_IMAGE`, and the owning group's documented prerequisites as needed.
 Default full runs pass each case's group identity, matching `--group` semantics:
 native sandbox cases are not implicitly repeated in Docker before the dedicated
 Docker case. An explicitly selected standalone sandbox case retains its existing
@@ -94,21 +94,6 @@ python3 -m unittest discover -s talos-e2e/tests -p '*_test.py' -v
 
 Python3.9+ is required for discovery. `--help` requires only Bash.
 
-## Local-only Docker Worker lifecycle check
-
-On Linux, use a disposable Docker daemon and a locally installed Talos Worker
-fixture image. Do not run this against a shared or production daemon: it creates
-and removes test containers and volumes.
-
-```bash
-TALO_TEST_DOCKER_SOCKET=/path/to/disposable/docker.sock \
-TALO_TEST_WORKER_IMAGE=talos-worker-fixture:local \
-  just test -p talos-worker-runtime --test docker_lifecycle --run-ignored only \
-    -E 'test(managed_lifecycle_preserves_home_and_rejects_conflicts)'
-```
-
-This case remains opt-in and is not part of default PR CI.
-
 ## Scenario ownership
 
 | Groups | Scope |
@@ -120,7 +105,7 @@ This case remains opt-in and is not part of default PR CI.
 | `11`-`13` | Cloud auth, files, and durable user interaction |
 | `14` | Unified sandbox and permission enforcement |
 | `15` | Release bundle installation and installed TUI startup |
-| `17` | Three Workers: public registration, owner isolation, routing, lease renewal, collaboration and Workspace ownership |
+| `17` | Multi-computer: `talos-connections` + two `talos-server` nodes, public registration, owner isolation, relay routing, lease renewal, collaboration and Workspace ownership |
 | `18` | Computer workspace: real Desktop device login, durable UUID, outbound registration and renewal |
 | `20` | Native Desktop browser engine and Browser MCP |
 | `21` | Registered/session file previews and real document-format rendering |
@@ -223,7 +208,7 @@ before restoring App-server/CLI sessions. It checks that terminal execution
 preserves the live Desktop lease, reads the owned model catalog and rejects
 offline authentication. No provider completion is required.
 `09_app_server/computer_deletion` runs real Chrome, HTTP Gateway/Service/Store and
-node gRPC with an explicitly selected secretless upstream Auth contract fixture.
+Talos Connections HTTP/Relay APIs with an explicitly selected secretless upstream Auth contract fixture.
 It covers owner isolation, offline inspection, disable/enable, cancel/confirm,
 English/Chinese prompts, clearing selection and rejected old credentials. The
 same case covers the homepage after selection is cleared, selecting an offline
@@ -306,7 +291,7 @@ cadence explicitly; controlled responses do not prove general language inference
 own app-server to distinguish durable definitions from the original memory queue.
 The script explicitly runs the ignored `automation_worker_business` tests with
 `just test -p talos-base --run-ignored only -E 'test(automation_worker_business)'`
-for real `direct` gRPC Connect and `outbound` WSS registered Workers, including in-flight WSS
+for real `outbound` WSS registered `talos-server` nodes, including in-flight WSS
 interruption with the original typed cancellation settlement. Default ignored status is not
 acceptance evidence. No provider credentials, private source or business API mocks
 are used; unrelated MCP tools are disabled. Browser input/rendering remains a
@@ -353,14 +338,13 @@ maintainer-owned; it does not run automatically for each outside contribution.
 Each scenario owns its preflight and reports missing variables or tools. Read
 the selected script before running a credentialed or external-service group.
 
-`just e2e-group 17_multi_computer` starts a real Cloud Auth fixture, one Talos Server,
-and three Talos Workers in isolated homes. Set `TALOS_CLOUD_SERVER_BIN` to the
+`just e2e-group 17_multi_computer` starts a real Cloud Auth fixture, one `talos-connections`
+instance, and two `talos-server` nodes in isolated homes. Set `TALOS_CLOUD_SERVER_BIN` to the
 fixture executable or make `cloud-server` available on `PATH`; no Cloud source
-checkout is required. It also needs `protoc`, Python `grpcio`, `protobuf` and
-`PyYAML`. Execution scenarios also require a real provider key in `.env`. The attachment
+checkout is required. It also needs `PyYAML`. Execution scenarios also require a real provider key in `.env`. The attachment
 scenario uses `deepseek-flash` by default; `TALOS_E2E_IMAGE_MODEL`
 can select another configured, accessible vision model.
-Management uses the existing protobuf descriptors and public RPCs; SQLite is
+Management uses the public HTTP/Relay APIs; SQLite is
 opened read-only for persistence assertions. No fake Provider or direct database
 registration is used. Set `TALOS_MULTI_COMPUTER_KEEP_TMP=1` to retain fixture data
 for diagnosis; retained homes contain test credentials. A failed acceptance
@@ -441,8 +425,8 @@ Images built by the runner use a unique run tag/label, are reused between cases,
 and are removed at run end. Image overrides are pre-existing inputs and are never
 rebuilt or deleted. Avoid global `docker prune` operations.
 
-Binary overrides (`TALOS_E2E_SERVER_BIN`, `TALOS_E2E_CLI_BIN`,
-`TALOS_E2E_WORKER_BIN`, `TALOS_E2E_APP_SERVER_BIN`,
+Binary overrides (`TALOS_E2E_SERVER_BIN`, `TALOS_E2E_CONNECTIONS_BIN`, `TALOS_E2E_CLI_BIN`,
+`TALOS_E2E_APP_SERVER_BIN`,
 `TALOS_E2E_APP_SERVER_TEST_CLIENT_BIN`, `TALOS_E2E_SANDBOX_BIN`) must point to
 executables. The runner resolves and exports them once; an invalid explicit path
 fails without fallback. Otherwise it uses the existing locked Cargo build.

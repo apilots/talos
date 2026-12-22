@@ -24,6 +24,7 @@ from e2e_net import (
     http_json_response,
     JsonFixtureHandler,
     require as net_require,
+    TlsTcpProxy,
     wait_for,
     write_ingress_caddyfile,
 )
@@ -35,8 +36,9 @@ REPORT = Path(os.environ.get('TALOS_SCENARIO_REPORT_DIR', str(ROOT / 'output/bro
 RUN = Path(os.environ.get('TALOS_E2E_TMP_ROOT', ROOT / '.tmp/browser-runtime')) / 'task-run' / uuid.uuid4().hex
 REPORT.mkdir(parents=True,exist_ok=True)
 RUN.mkdir(parents=True, exist_ok=True)
-IMAGE=os.environ.get('TALOS_E2E_WORKER_IMAGE','talos-worker:browser-e2e')
+IMAGE=os.environ.get('TALOS_E2E_SERVER_IMAGE') or os.environ.get('TALOS_E2E_WORKER_IMAGE','talos-server:browser-e2e')
 SERVER=Path(os.environ.get('TALOS_E2E_SERVER_BIN',str(ROOT/'talos-rs/target/debug/talos-server')))
+CONNECTIONS=Path(os.environ.get('TALOS_E2E_CONNECTIONS_BIN',str(ROOT/'talos-rs/target/debug/talos-connections')))
 TOKEN = 'browser-contract-alice'
 USER = {'user_id': 'browser-alice', 'email': 'alice@example.test', 'username': 'alice',
         'role': 'user', 'type': 'free', 'status': 'active', 'email_verified': True,
@@ -403,30 +405,31 @@ def run(plugin_packages_only=False, desktop_failure=False):
     mock = ThreadingHTTPServer(('0.0.0.0', 0), Fixture)
     print('FIXTURE_PORT', mock.server_port, flush=True)
     threading.Thread(target=mock.serve_forever, daemon=True).start()
-    http_port, rpc_port = free_port(), free_port()
+    http_port = free_port()
     ingress = f'https://127.0.0.1:{free_port()}'
-    home = RUN / ('server-' + uuid.uuid4().hex[:8])
+    home = RUN / ('connections-' + uuid.uuid4().hex[:8])
     cert, key = RUN / 'tls.crt', RUN / 'tls.key'
     create_test_server_certificate(cert, key, "host.docker.internal", "DNS:host.docker.internal,IP:127.0.0.1")
+    tls_proxy = TlsTcpProxy(cert, key, http_port, host='0.0.0.0', port=0)
     document = config(home, http_port, mock.server_port)
     document['cloud'].update(agent_base_url=ingress, agent_trusted_ca_file=str(cert))
-    document['agent_node'] = {'control_plane': {'bind_address': f'0.0.0.0:{rpc_port}', 'tls_certificate_file': str(cert),
-        'tls_private_key_file': str(key)}}
+    document['agent_node'] = {'runner': None}
     conf = home / 'talos.yaml'
     conf.write_text(yaml.safe_dump(document, sort_keys=False))
     env = {k: os.environ[k] for k in ('PATH', 'TMPDIR', 'SYSTEMROOT') if k in os.environ}
     env.update(HOME=str(home), TALOS_HOME=str(home), TALOS_CONFIG=str(conf), TALOS_RESOURCE_DIR=str(ROOT))
     env['TALOS_WEBUI_DIR']=os.environ.get('TALOS_WEBUI_DIR',str(ROOT/'talos-app/web/dist'))
-    log = (REPORT / 'task-server.log').open('wb')
-    server = subprocess.Popen([str(SERVER)], env=env, stdout=log, stderr=log)
+    log = (REPORT / 'task-connections.log').open('wb')
+    server = subprocess.Popen([str(CONNECTIONS)], env=env, stdout=log, stderr=log)
     name = 'talos-browser-task-' + uuid.uuid4().hex[:8]
     volume = name + '-home'
     ingress_stack = ExitStack()
+    ingress_stack.callback(tls_proxy.close)
     try:
         url = f'http://127.0.0.1:{http_port}'
-        print('SERVER_PORT', http_port, 'AGENT_PORT', rpc_port, flush=True)
-        wait(lambda: http(url + '/health'), 'Server startup')
-        start_ingress(ingress_stack, RUN, ingress, url, rpc_port, cert, key)
+        print('SERVER_PORT', http_port, 'TLS_PORT', tls_proxy.port, flush=True)
+        wait(lambda: http(url + '/health'), 'talos-connections startup')
+        start_ingress(ingress_stack, RUN, ingress, url, None, cert, key)
         # Restore both real account contexts once before business/ownership checks.
         for token, user in ACCOUNTS.items():
             restored = data(http(url + '/v1/user', token=token))
@@ -435,10 +438,11 @@ def run(plugin_packages_only=False, desktop_failure=False):
         node = created['node']['nodeId']
         worker = config(RUN / 'worker-fixture', http_port, mock.server_port)
         worker['cloud'].update(api_base_url=f'http://host.docker.internal:{mock.server_port}',
-            agent_base_url=f'https://host.docker.internal:{rpc_port}', agent_trusted_ca_file='/home/talos/.talos/conf/tls.crt')
+            agent_base_url=f'https://host.docker.internal:{tls_proxy.port}', agent_trusted_ca_file='/home/talos/.talos/conf/tls.crt')
         worker['llm']['custom_providers'][MODEL_PROVIDER]['base_url'] = f'http://host.docker.internal:{mock.server_port}/v1'
-        worker['agent_node'] = {'runner': {'node_id': node, 'control_plane_endpoint': f'https://host.docker.internal:{rpc_port}',
-            'credential_file': '/home/talos/.talos/conf/node.credential', 'trusted_ca_file': '/home/talos/.talos/conf/tls.crt', 'transport': 'direct'}}
+        worker['agent_node'] = {'runner': {'transport': 'outbound', 'node_id': node,
+            'control_plane_endpoint': f'https://host.docker.internal:{tls_proxy.port}',
+            'credential_file': '/home/talos/.talos/conf/node.credential', 'trusted_ca_file': '/home/talos/.talos/conf/tls.crt'}}
         fixture = RUN / 'worker-fixture'
         (fixture / 'talos.yaml').write_text(yaml.safe_dump(worker, sort_keys=False))
         (fixture / 'node.credential').write_text(created['credential']['token'])
@@ -460,7 +464,7 @@ HTTPServer(('127.0.0.1',18080),H).serve_forever()
         worker_command=['docker', 'run', '-d', *container_args(name), '--add-host','host.docker.internal:host-gateway', '--shm-size=1g', '--security-opt', 'no-new-privileges:true', '--security-opt',
             'seccomp=' + str(ROOT / 'deploy/docker/talos-server/chromium-seccomp.json'), '-v', volume + ':/home/talos/.talos',
             '-e', 'TALOS_CONFIG=/home/talos/.talos/conf/talos.yaml', IMAGE, '/bin/bash', '-ec',
-            'python3 /home/talos/.talos/conf/website.py & exec /opt/talos/bin/talos-worker']
+            'python3 /home/talos/.talos/conf/website.py & exec /opt/talos/bin/talos-server']
         subprocess.run(worker_command,check=True,capture_output=True)
         wait(lambda: data(http(url + '/v1/computers/' + node)).get('available'), 'Outbound Worker registration')
         if desktop_failure:

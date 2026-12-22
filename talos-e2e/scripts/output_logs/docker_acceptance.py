@@ -21,11 +21,12 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(SCRIPTS / 'browser-runtime'))
 import fixture as base
-from e2e_net import create_test_server_certificate
+from e2e_net import TlsTcpProxy, create_test_server_certificate
 from lifecycle import container_args, docker_create, stop_processes
 
 ROOT, REPORT, RUN = base.ROOT, base.REPORT, base.RUN
 IMAGE = os.environ['TALOS_E2E_SERVER_IMAGE']
+CONNECTIONS = Path(os.environ.get('TALOS_E2E_CONNECTIONS_BIN', str(ROOT / 'talos-rs/target/debug/talos-connections')))
 PREFIX = '/home/talos/.talos/workspace-talos/' + base.USER['user_id']
 MODEL_REPLIES = []
 
@@ -83,7 +84,7 @@ class Acceptance:
         self.name = 'talos-output-logs-' + uuid.uuid4().hex[:10]
         self.volume = self.name + '-home'
         self.url = 'http://127.0.0.1:' + str(base.free_port())
-        self.rpc = base.free_port()
+        self.tls_proxy = None
         self.mock = ThreadingHTTPServer(('0.0.0.0', 0), Model)
         self.server = None
         self.generation = 0
@@ -146,20 +147,21 @@ walk(root)
 
     def start(self):
         threading.Thread(target=self.mock.serve_forever, daemon=True).start()
-        self.home = RUN / 'server'
+        self.home = RUN / 'connections'
         cert, key = RUN / 'tls.crt', RUN / 'tls.key'
         create_test_server_certificate(cert, key, "host.docker.internal", "DNS:host.docker.internal,IP:127.0.0.1")
-        config = base.config(self.home, int(self.url.rsplit(':', 1)[1]), self.mock.server_port)
-        config['cloud'].update(agent_base_url=f'https://127.0.0.1:{self.rpc}', agent_trusted_ca_file=str(cert))
-        config['agent_node'] = {'control_plane': {'bind_address': f'0.0.0.0:{self.rpc}', 'tls_certificate_file': str(cert),
-            'tls_private_key_file': str(key)}}
+        http_port = int(self.url.rsplit(':', 1)[1])
+        self.tls_proxy = TlsTcpProxy(cert, key, http_port, host='0.0.0.0', port=0)
+        config = base.config(self.home, http_port, self.mock.server_port)
+        config['cloud'].update(agent_base_url=f'https://127.0.0.1:{self.tls_proxy.port}', agent_trusted_ca_file=str(cert))
+        config['agent_node'] = {'runner': None}
         conf = self.home / 'talos.yaml'
         conf.write_text(yaml.safe_dump(config, sort_keys=False))
         env = {key: os.environ[key] for key in ('PATH', 'TMPDIR') if key in os.environ}
         env.update(HOME=str(self.home), TALOS_HOME=str(self.home), TALOS_CONFIG=str(conf), TALOS_RESOURCE_DIR=str(ROOT))
-        self.log = (REPORT / 'output-logs-server.log').open('wb')
-        self.server = subprocess.Popen([str(base.SERVER)], env=env, stdout=self.log, stderr=self.log)
-        base.wait(lambda: base.http(self.url + '/health'), 'Real Server startup')
+        self.log = (REPORT / 'output-logs-connections.log').open('wb')
+        self.server = subprocess.Popen([str(CONNECTIONS)], env=env, stdout=self.log, stderr=self.log)
+        base.wait(lambda: base.http(self.url + '/health'), 'Real talos-connections startup')
         for token in base.ACCOUNTS:
             base.data(base.http(self.url + '/v1/user', token=token))
         created = base.data(base.http(self.url + '/v1/computers', {
@@ -168,11 +170,12 @@ walk(root)
         fixture = RUN / 'worker-fixture'
         worker = base.config(fixture, base.free_port(), self.mock.server_port)
         worker['cloud'].update(api_base_url=f'http://host.docker.internal:{self.mock.server_port}',
-            agent_base_url=f'https://host.docker.internal:{self.rpc}', agent_trusted_ca_file='/home/talos/.talos/conf/tls.crt')
+            agent_base_url=f'https://host.docker.internal:{self.tls_proxy.port}', agent_trusted_ca_file='/home/talos/.talos/conf/tls.crt')
         worker['llm']['custom_providers'][base.MODEL_PROVIDER]['base_url'] = f'http://host.docker.internal:{self.mock.server_port}/v1'
         worker['agent']['kernel']['tools']['bash']['output_log']['cleanup_interval_secs'] = 1
-        worker['agent_node'] = {'runner': {'node_id': self.node, 'control_plane_endpoint': f'https://host.docker.internal:{self.rpc}',
-            'credential_file': '/home/talos/.talos/conf/node.credential', 'trusted_ca_file': '/home/talos/.talos/conf/tls.crt', 'transport': 'direct'}}
+        worker['agent_node'] = {'runner': {'transport': 'outbound', 'node_id': self.node,
+            'control_plane_endpoint': f'https://host.docker.internal:{self.tls_proxy.port}',
+            'credential_file': '/home/talos/.talos/conf/node.credential', 'trusted_ca_file': '/home/talos/.talos/conf/tls.crt'}}
         (fixture / 'talos.yaml').write_text(yaml.safe_dump(worker, sort_keys=False))
         (fixture / 'node.credential').write_text(created['credential']['token'])
         (fixture / 'node.credential').chmod(0o600)
@@ -405,6 +408,8 @@ print(json.dumps(dict(ledger=ledger, metadataCharge=charged)))
         (REPORT / f'output-logs-worker-{self.generation}-final.log').write_text(diagnostic.stdout + diagnostic.stderr)
         subprocess.run(['docker', 'rm', '-f', self.name], capture_output=True)
         subprocess.run(['docker', 'volume', 'rm', self.volume], capture_output=True)
+        if self.tls_proxy:
+            self.tls_proxy.close()
         if self.server:
             stop_processes([self.server], grace=20, sig=signal.SIGINT, kill_timeout=5)
             self.log.close()

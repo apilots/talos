@@ -1,23 +1,11 @@
 use sha2::{Digest, Sha256};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
-use sqlx::{Row, SqlitePool};
+use sqlx::SqlitePool;
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::sync::Arc;
 use talos_error::ErrorCode;
 
-use super::{configure_local_file_catalog, run_migrations, test_migrations_dir};
-use crate::sqlite_helpers::empty_in_memory_sqlite;
-
-async fn table_columns(pool: &SqlitePool, table: &str) -> BTreeSet<String> {
-    sqlx::query(&format!("PRAGMA table_info({table})"))
-        .fetch_all(pool)
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|row| row.get::<String, _>("name"))
-        .collect()
-}
+use super::{run_migrations, test_migrations_dir};
 
 async fn open_raw_pool(path: &Path, create_if_missing: bool) -> SqlitePool {
     SqlitePoolOptions::new()
@@ -192,40 +180,4 @@ async fn legacy_sqlx_migrations_ledger_is_rejected_without_touching_disk_bytes()
         before_hash, after_hash,
         "legacy database file with _sqlx_migrations was modified on disk"
     );
-}
-
-#[tokio::test]
-async fn local_file_catalog_tracks_execution_capability_without_losing_records() {
-    use crate::project::{ProjectStore, SqliteProjectStore};
-
-    let storage = empty_in_memory_sqlite().await.unwrap();
-    let pool = storage.pool();
-    run_migrations(pool, &test_migrations_dir()).await.unwrap();
-    for _ in 0..2 {
-        configure_local_file_catalog(pool, false).await.unwrap();
-        assert!(table_columns(pool, "files").await.is_empty());
-        assert!(table_columns(pool, "file_tags").await.is_empty());
-    }
-    let projects = SqliteProjectStore::new(Arc::new(storage.clone()))
-        .await
-        .unwrap();
-    projects
-        .create_project("remote", "owner", "node", "Remote", Path::new("/remote"), 1)
-        .await
-        .unwrap();
-    projects.delete_project("remote", "owner").await.unwrap();
-
-    configure_local_file_catalog(pool, true).await.unwrap();
-    sqlx::raw_sql("INSERT INTO files(file_id,owner_user_id,storage_id,object_key,original_filename,status,metadata_json,created_at,updated_at) VALUES ('file','owner','local','object','name','uploading','{}',1,1);
-        INSERT INTO file_tags(file_id,tag) VALUES ('file','tag');")
-        .execute(pool).await.unwrap();
-    for enabled in [false, true] {
-        configure_local_file_catalog(pool, enabled).await.unwrap();
-        let file: (String, String) =
-            sqlx::query_as("SELECT object_key,tag FROM files JOIN file_tags USING(file_id)")
-                .fetch_one(pool)
-                .await
-                .unwrap();
-        assert_eq!(file, ("object".into(), "tag".into()));
-    }
 }

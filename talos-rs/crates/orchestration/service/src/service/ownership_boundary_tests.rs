@@ -10,7 +10,7 @@ async fn send_policy_never_falls_back_to_server_config_for_an_inaccessible_compu
     let (service, _) = test_application_mode(TestAgentExecutionMode::Accepted).await;
     let node_id = service
         .nodes
-        .seed_remote_node_for_test(&Actor::regular("owner"), "Private Computer", None, false)
+        .seed_remote_node_for_test(&Actor::regular("owner"), "Private Computer", false)
         .await
         .unwrap();
     for (actor, node) in [
@@ -53,12 +53,7 @@ async fn product_ownership_rejects_personal_worker_without_relay_scope() {
     let actor = Actor::regular("member-user");
     let created_node_id = service
         .nodes
-        .seed_remote_node_for_test(
-            &actor,
-            "Personal Computer",
-            Some(talos_types::NodeType::Personal),
-            false,
-        )
+        .seed_remote_node_for_test(&actor, "Personal Computer", false)
         .await
         .unwrap();
     let mut request = create_session_params("personal-without-relay", request_source(), None);
@@ -155,17 +150,13 @@ async fn permanently_removed_cloud_worker_blocks_detail_reads_but_permits_cleanu
     let actor = Actor::regular("member-user");
     let node_id = service
         .nodes
-        .seed_remote_node_for_test(
-            &actor,
-            "Removed Cloud Worker",
-            Some(talos_types::NodeType::Managed),
-            true,
-        )
+        .seed_remote_node_for_test(&actor, "Removed Cloud Worker", true)
         .await
         .unwrap();
-    let mut request = create_session_params("retained-cloud-history", request_source(), None);
-    request.node_id = Some(node_id.clone());
-    let session = service.create_session(&actor, request).await.unwrap();
+    let mut session = crate::test_support::test_session_record("retained-cloud-history");
+    session.user_id = actor.user_id.clone();
+    session.execution_node_id = node_id.clone();
+    store.insert_session_record(&session).await.unwrap();
     sqlx::query("INSERT INTO projects(project_id,user_id,execution_node_id,state) VALUES('removed-project',?,?,'active')")
         .bind(&actor.user_id).bind(&node_id).execute(storage.pool()).await.unwrap();
     service

@@ -77,6 +77,8 @@ for product in tui connections; do
   [[ ! -e "${TEST_ROOT}/products/${product}/stale.tar.gz" ]]
 done
 [[ ! -e "${TEST_ROOT}/products/connections/bin/talos" ]]
+[[ ! -e "${TEST_ROOT}/products/connections/bin/talos-linux-sandbox-launcher" ]]
+[[ ! -e "${TEST_ROOT}/products/connections/conf/migrations" ]]
 [[ ! -e "${TEST_ROOT}/products/tui/bin/talos-connections" ]]
 
 # Both Desktop packages must enable ACP for the embedded app-server.
@@ -102,22 +104,21 @@ for target in linux-amd64 linux-arm64 macos-arm64; do
   tar -czf "${assets_dir}/Talos-TUI-1.2.3-${target}.tar.gz" -C "${bundle_dir}" bin conf
 done
 
-rm -f "${bundle_dir}/bin/talos"
-cat >"${bundle_dir}/bin/talos-connections" <<'EOF'
+connections_bundle_dir="${TEST_ROOT}/connections-bundle"
+mkdir -p "${connections_bundle_dir}/bin" "${connections_bundle_dir}/conf" "${connections_bundle_dir}/webui"
+cat >"${connections_bundle_dir}/bin/talos-connections" <<'EOF'
 #!/bin/sh
 test -f "${TALOS_RESOURCE_DIR:?}/conf/talos.yaml" || exit 1
 printf 'talos-connections 1.2.3\n'
 EOF
-chmod 755 "${bundle_dir}/bin/talos-connections"
+chmod 755 "${connections_bundle_dir}/bin/talos-connections"
+cp "${bundle_dir}/conf/talos.yaml" "${connections_bundle_dir}/conf/talos.yaml"
+cp "${bundle_dir}/webui/index.html" "${connections_bundle_dir}/webui/index.html"
 for target in linux-amd64 linux-arm64 macos-arm64; do
-  if [[ "${target}" == linux-* ]]; then
-    cp "${bundle_dir}/bin/talos-connections" "${bundle_dir}/bin/talos-linux-sandbox-launcher"
-  else
-    rm -f "${bundle_dir}/bin/talos-linux-sandbox-launcher"
-  fi
-  tar -czf "${assets_dir}/Talos-Connections-1.2.3-${target}.tar.gz" -C "${bundle_dir}" bin conf webui
+  tar -czf "${assets_dir}/Talos-Connections-1.2.3-${target}.tar.gz" -C "${connections_bundle_dir}" bin conf webui
 done
 
+rm -f "${bundle_dir}/bin/talos"
 cat >"${bundle_dir}/bin/talos-server" <<'EOF'
 #!/bin/sh
 test -f "${TALOS_RESOURCE_DIR:?}/conf/talos.yaml" || exit 1
@@ -125,6 +126,7 @@ printf 'talos-server 1.2.3\n'
 EOF
 chmod 755 "${bundle_dir}/bin/talos-server"
 for target in linux-amd64 linux-arm64; do
+  cp "${bundle_dir}/bin/talos-server" "${bundle_dir}/bin/talos-connections"
   cp "${bundle_dir}/bin/talos-server" "${bundle_dir}/bin/talos-linux-sandbox-launcher"
   tar -czf "${assets_dir}/Talos-Server-1.2.3-${target}.tar.gz" -C "${bundle_dir}" bin conf webui
 done

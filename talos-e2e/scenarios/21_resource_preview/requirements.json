@@ -9,7 +9,7 @@
     "01_web_preview.sh": { "binaries": ["server", "connections"] },
     "02_desktop_preview.sh": {
       "checks": ["chrome", "display", "caddy"],
-      "binaries": ["server", "app_server"]
+      "binaries": ["server", "connections", "app_server"]
     }
   }
 }

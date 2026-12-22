@@ -971,3 +971,32 @@ fn omitted_tls_verification_override_serializes_as_false() {
     let serialized = serde_json::to_value(provider).unwrap();
     assert_eq!(serialized["tls_insecure_skip_verify"], false);
 }
+
+#[test]
+fn maintained_yaml_templates_deserialize_cleanly_into_config() {
+    let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
+    for relative_path in [
+        "conf/talos.yaml",
+        "conf/talos-dev.yaml",
+        "conf/talos-prod.yaml",
+        "deploy/docker/talos-server/talos.yaml.example",
+    ] {
+        let content = std::fs::read_to_string(repo_root.join(relative_path))
+            .unwrap_or_else(|err| panic!("failed to read {relative_path}: {err}"));
+        let yaml_value: serde_yaml::Value = serde_yaml::from_str(&content)
+            .unwrap_or_else(|err| panic!("{relative_path} should be valid YAML: {err}"));
+        let raw_value = serde_json::to_value(yaml_value)
+            .unwrap_or_else(|err| panic!("{relative_path} should convert to JSON value: {err}"));
+        validate::validate_required_paths(&raw_value)
+            .unwrap_or_else(|err| panic!("{relative_path} missing required paths: {err}"));
+        validate::validate_forbidden_paths(&raw_value)
+            .unwrap_or_else(|err| panic!("{relative_path} has forbidden paths: {err}"));
+
+        let config: Config = serde_yaml::from_str(&content).unwrap_or_else(|err| {
+            panic!("{relative_path} should deserialize cleanly into Config: {err}")
+        });
+        config
+            .validate_runtime()
+            .unwrap_or_else(|err| panic!("{relative_path} should pass validate_runtime: {err}"));
+    }
+}

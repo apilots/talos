@@ -3,8 +3,8 @@
 [完整 Rust 指南](README.md)
 
 - `talos` 用于终端交互和命令模式，使用内嵌运行时。
-- `talos-server` 提供 HTTP、SSE 和 Web UI。
-- `talos-worker` 主动连接 Server，执行目标 Computer 上的任务。
+- `talos-server` 提供单节点 HTTP、SSE 和 Web UI，并可通过 WSS 主动连接到 `talos-connections`。
+- `talos-connections` 作为独立云端连接面与中继服务，负责 Computer 注册目录、租约与流量转发。
 - `app-server` 向 Desktop 提供本地 JSON-RPC。
 
 在仓库根目录运行 `just dev-server` 启动开发服务，用 `just test -p <package>`

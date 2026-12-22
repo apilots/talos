@@ -205,8 +205,10 @@ validate_bundle() {
     [ -f "${bundle_root}/webui/index.html" ] || die "bundle is missing webui/index.html"
   fi
   [ -f "${bundle_root}/conf/talos.yaml" ] || die "bundle is missing conf/talos.yaml"
-  set -- "${bundle_root}"/conf/migrations/sqlite/*.sql
-  [ -f "$1" ] || die "bundle is missing SQLite migrations"
+  if [ "${component}" != connections ]; then
+    set -- "${bundle_root}"/conf/migrations/sqlite/*.sql
+    [ -f "$1" ] || die "bundle is missing SQLite migrations"
+  fi
 }
 
 write_bundle_manifest() {

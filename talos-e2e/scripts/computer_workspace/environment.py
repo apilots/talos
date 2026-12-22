@@ -9,9 +9,9 @@ from workspace import WorkspaceCluster
 
 
 class EnvironmentCluster(WorkspaceCluster):
-    def config(self, home, node_config):
-        env = super().config(home, node_config)
-        if 'runner' in node_config:
+    def config(self, home, node_config=None, *, port=None, copy_env=True):
+        env = super().config(home, node_config, port=port, copy_env=copy_env)
+        if node_config and isinstance(node_config.get('agent_node'), dict) and node_config['agent_node'].get('runner'):
             skill = home / 'test-skills' / 'computer-review'
             skill.mkdir(parents=True)
             (skill / 'SKILL.md').write_text(

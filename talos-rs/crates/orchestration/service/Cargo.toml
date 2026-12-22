@@ -49,10 +49,8 @@ tracing = { workspace = true }
 url = "2"
 uuid = { workspace = true, features = ["v4", "v7"] }
 talos-files.workspace = true
-subtle = "2.6"
 http = "1"
 talos-knowledge-format.workspace = true
-croner.workspace = true
 talos-browser.workspace = true
 talos-system-info = { workspace = true }
 talos-agent-provider-kernel = { workspace = true }

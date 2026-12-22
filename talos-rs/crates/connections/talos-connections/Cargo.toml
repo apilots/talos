@@ -10,7 +10,6 @@ description = "Talos Connections: Computer directory, lease authority, and Relay
 talos-relay-server.workspace = true
 talos-app-protocol = { workspace = true, features = ["relay"] }
 talos-auth.workspace = true
-talos-config.workspace = true
 talos-error.workspace = true
 talos-logging.workspace = true
 talos-storage.workspace = true

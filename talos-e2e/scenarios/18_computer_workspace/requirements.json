@@ -40,7 +40,8 @@
         "TALOS_E2E_SERVER_IMAGE"
       ],
       "binaries": [
-        "server"
+        "server",
+        "connections"
       ]
     },
     "01_registration.sh": {
@@ -58,6 +59,7 @@
       ],
       "binaries": [
         "server",
+        "connections",
         "app_server"
       ]
     },

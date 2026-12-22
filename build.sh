@@ -156,10 +156,15 @@ copy_linux_sandbox_runtime() {
   fi
 }
 
-copy_conf_resource() {
+copy_conf_template() {
   local output_dir="$1"
   mkdir -p "${output_dir}/conf"
   cp "${CONF_DIR}/talos-prod.yaml" "${output_dir}/conf/talos.yaml"
+}
+
+copy_conf_resource() {
+  local output_dir="$1"
+  copy_conf_template "${output_dir}"
   rm -rf "${output_dir}/conf/migrations"
   cp -R "${CONF_DIR}/migrations" "${output_dir}/conf/migrations"
 }
@@ -332,8 +337,7 @@ build_connections() {
   rm -rf "${package_dir}"
   mkdir -p "${package_dir}/bin" "${package_dir}/webui"
   copy_rust_binary_as "talos-connections" "${package_dir}/bin/talos-connections"
-  copy_linux_sandbox_runtime "${package_dir}/bin"
-  copy_conf_resource "${package_dir}"
+  copy_conf_template "${package_dir}"
   copy_license_resources "${package_dir}"
   cp -R "${web_dist_dir}/." "${package_dir}/webui/"
   tar -czf "${archive_path}" -C "${package_dir}" bin conf webui LICENSE NOTICE THIRD_PARTY_NOTICES
