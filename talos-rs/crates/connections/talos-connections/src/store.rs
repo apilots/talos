@@ -328,7 +328,7 @@ impl ConnectionsStore {
         display_name: &str,
         now: i64,
     ) -> TalosResult<StoredNode> {
-        let result = sqlx::query(&format!(
+        let rows = sqlx::query(&format!(
             "UPDATE agent_nodes SET display_name = ?, updated_at = ? \
              WHERE node_id = ? AND owner_user_id = ? AND revoked = 0 \
              RETURNING {NODE_COLUMNS}"
@@ -337,7 +337,7 @@ impl ConnectionsStore {
         .bind(now)
         .bind(node_id)
         .bind(owner_user_id)
-        .fetch_optional(&self.pool)
+        .fetch_all(&self.pool)
         .await
         .map_err(|err| {
             if is_unique_violation(&err) {
@@ -351,7 +351,8 @@ impl ConnectionsStore {
             }
         })?;
 
-        result
+        rows.into_iter()
+            .next()
             .as_ref()
             .ok_or_else(not_found)
             .and_then(row_to_stored_node)
@@ -365,7 +366,7 @@ impl ConnectionsStore {
         now: i64,
     ) -> TalosResult<StoredNode> {
         let disabled = status == NodeStatus::Disabled;
-        let row = sqlx::query(&format!(
+        let rows = sqlx::query(&format!(
             "UPDATE agent_nodes SET \
                 status = ?, \
                 lease_token_hash = CASE WHEN ? THEN NULL ELSE lease_token_hash END, \
@@ -382,11 +383,13 @@ impl ConnectionsStore {
         .bind(now)
         .bind(node_id)
         .bind(owner_user_id)
-        .fetch_optional(&self.pool)
+        .fetch_all(&self.pool)
         .await
         .map_err(storage_error("set Computer status"))?;
 
-        row.as_ref()
+        rows.into_iter()
+            .next()
+            .as_ref()
             .ok_or_else(not_found)
             .and_then(row_to_stored_node)
     }
@@ -441,7 +444,7 @@ impl ConnectionsStore {
             None
         };
 
-        let row = sqlx::query(&format!(
+        let rows = sqlx::query(&format!(
             "UPDATE agent_nodes SET \
                 lease_token_hash = ?, \
                 lease_expires_at = ?, \
@@ -458,11 +461,13 @@ impl ConnectionsStore {
         .bind(encoded_info)
         .bind(now)
         .bind(node_id)
-        .fetch_optional(&self.pool)
+        .fetch_all(&self.pool)
         .await
         .map_err(storage_error("save Computer lease"))?;
 
-        row.as_ref()
+        rows.into_iter()
+            .next()
+            .as_ref()
             .ok_or_else(not_found)
             .and_then(row_to_stored_node)
     }

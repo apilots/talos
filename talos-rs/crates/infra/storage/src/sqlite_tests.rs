@@ -468,3 +468,62 @@ async fn with_write_tx_commits_rolls_back_and_preserves_original_error() {
         vec![1]
     );
 }
+
+#[tokio::test]
+async fn in_memory_storages_share_pool_connections_isolate_instances_and_survive_connection_drop() {
+    // (a) Single in-memory SqliteStorage shares tables and rows across concurrent pooled connections.
+    let storage = SqliteStorage::new(":memory:").await.unwrap();
+    storage
+        .execute(
+            "CREATE TABLE mem_shared (id INTEGER PRIMARY KEY, label TEXT NOT NULL)",
+            &[],
+        )
+        .await
+        .unwrap();
+    storage
+        .execute("INSERT INTO mem_shared VALUES (1, 'seed')", &[])
+        .await
+        .unwrap();
+
+    // Hold 4 pooled connections open simultaneously while querying on the 5th.
+    let mut held = Vec::new();
+    for _ in 0..4 {
+        held.push(storage.pool().acquire().await.unwrap());
+    }
+    let rows = storage
+        .query("SELECT label FROM mem_shared WHERE id = 1", &[])
+        .await
+        .unwrap();
+    assert_eq!(rows[0].get_string("label").as_deref(), Some("seed"));
+    drop(held);
+
+    // (b) Two separate in-memory instances are strictly isolated from each other.
+    let other = SqliteStorage::new(":memory:").await.unwrap();
+    assert!(!other.table_exists("mem_shared").await.unwrap());
+
+    // (c) max_connections = 1 retains tables and rows even after a connection is detached/dropped.
+    let single = SqliteStorage::new_with_max_connections(":memory:", 1)
+        .await
+        .unwrap();
+    single
+        .execute(
+            "CREATE TABLE mem_persist (id INTEGER PRIMARY KEY, value TEXT NOT NULL)",
+            &[],
+        )
+        .await
+        .unwrap();
+    single
+        .execute("INSERT INTO mem_persist VALUES (1, 'kept')", &[])
+        .await
+        .unwrap();
+
+    let dropped_tx = single.begin_transaction().await.unwrap();
+    // Dropping an uncommitted SqliteWriteTransaction detaches and closes the sole pooled connection.
+    drop(dropped_tx);
+
+    let persisted = single
+        .query("SELECT value FROM mem_persist WHERE id = 1", &[])
+        .await
+        .unwrap();
+    assert_eq!(persisted[0].get_string("value").as_deref(), Some("kept"));
+}
