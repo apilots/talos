@@ -454,7 +454,7 @@ async fn standalone_server_without_connections_enforces_runtime_eligibility_and_
         .is_none());
 
     // Start one durable turn on the enabled Agent and wait for it to settle.
-    runtime
+    let first_turn = runtime
         .service
         .start_turn(
             &alice,
@@ -464,16 +464,45 @@ async fn standalone_server_without_connections_enforces_runtime_eligibility_and_
         )
         .await
         .unwrap();
-    tokio::time::timeout(Duration::from_secs(5), async {
+    let session_record = runtime
+        .session_store
+        .get_session_record(&session_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let workspace_user_id = runtime
+        .session_store
+        .get_workspace_user_id(&session_record.id)
+        .await
+        .unwrap()
+        .unwrap_or_else(|| session_record.user_id.clone());
+    let session_context = agent_protocol::AgentSessionContext::from_saved_ids(
+        session_record.agent_id.clone(),
+        session_record.id.clone(),
+        session_record.workspace_id.clone(),
+        workspace_user_id,
+    );
+    tokio::time::timeout(Duration::from_secs(10), async {
         loop {
-            if runtime
+            let active_cleared = runtime
                 .service
                 .get_active_turn(&alice, &session_id)
                 .await
                 .unwrap()
                 .active_turn
-                .is_none()
-            {
+                .is_none();
+            let handoff_ready = runtime
+                .coordinator
+                .read_session_execution_state(session_context.clone())
+                .await
+                .unwrap()
+                .is_some_and(|state| {
+                    state.handoff_ready
+                        && state.active_turn.is_none()
+                        && state.history_cursor.completed_turn_id.as_deref()
+                            == Some(first_turn.turn_id.as_str())
+                });
+            if active_cleared && handoff_ready {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
