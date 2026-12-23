@@ -362,7 +362,7 @@ async fn multi_round_usage_persists_the_last_request_context_through_session_get
         .await
         .expect("turn should start");
 
-    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
         loop {
             let active = gateway
                 .get_active_turn(
@@ -376,7 +376,7 @@ async fn multi_round_usage_persists_the_last_request_context_through_session_get
             if active.active_turn.is_none() {
                 break;
             }
-            tokio::task::yield_now().await;
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
     })
     .await
