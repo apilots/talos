@@ -51,6 +51,33 @@ fn incompatible_legacy_db_error() -> TalosError {
     TalosError::new(ErrorCode::Conflict, INCOMPATIBLE_LEGACY_DB_MESSAGE)
 }
 
+/// Reject any existing `agent_nodes.system_info` snapshot that does not match the current `NodeSystemInfo` schema.
+pub async fn inspect_agent_node_system_info(conn: &mut sqlx::SqliteConnection) -> TalosResult<()> {
+    let has_agent_nodes: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agent_nodes')",
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(apply_migration_error)?;
+    if !has_agent_nodes {
+        return Ok(());
+    }
+    let snapshots: Vec<String> =
+        sqlx::query_scalar("SELECT system_info FROM agent_nodes WHERE system_info IS NOT NULL")
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(apply_migration_error)?;
+    for raw in snapshots {
+        if serde_json::from_str::<talos_types::NodeSystemInfo>(&raw).is_err() {
+            return Err(TalosError::new(
+                ErrorCode::Conflict,
+                "Unsupported stored system_info snapshot in Talos database. Back up your data and start with a fresh TALOS_HOME.",
+            ));
+        }
+    }
+    Ok(())
+}
+
 async fn guard_against_legacy_database(
     conn: &mut sqlx::SqliteConnection,
     migrator: &sqlx::migrate::Migrator,
@@ -88,6 +115,8 @@ async fn guard_against_legacy_database(
             return Err(incompatible_legacy_db_error());
         }
     }
+
+    inspect_agent_node_system_info(conn).await?;
 
     Ok(())
 }

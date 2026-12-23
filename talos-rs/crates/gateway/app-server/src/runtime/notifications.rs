@@ -147,7 +147,6 @@ pub(super) async fn wait_failure_change(
 pub(super) async fn emit_failure_watch_update(
     changed: Result<(), watch::error::RecvError>,
     receiver: &mut Option<watch::Receiver<Option<ApiError>>>,
-    other: &Option<watch::Receiver<Option<ApiError>>>,
     kind: &str,
     outgoing_tx: &mpsc::Sender<OutgoingMessage>,
 ) -> bool {
@@ -176,12 +175,9 @@ pub(super) async fn emit_failure_watch_update(
             .await
             .is_ok();
     }
-    if other.as_ref().is_none_or(|rx| rx.borrow().is_none()) {
-        let note = JsonRpcNotification::new("desktop/computer/ready", None);
-        return outgoing_tx
-            .send(OutgoingMessage::Notification(note))
-            .await
-            .is_ok();
-    }
-    true
+    let note = JsonRpcNotification::new("desktop/computer/ready", None);
+    outgoing_tx
+        .send(OutgoingMessage::Notification(note))
+        .await
+        .is_ok()
 }

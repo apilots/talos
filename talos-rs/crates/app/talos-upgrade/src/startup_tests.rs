@@ -362,3 +362,68 @@ async fn pre_wal_read_only_guard_rejects_delete_mode_legacy_db_without_sidecar_f
         );
     }
 }
+
+#[tokio::test]
+async fn inspect_legacy_database_read_only_rejects_unsupported_worker_version_system_info_byte_identically(
+) {
+    let temp = tempfile::tempdir().expect("temp Talos home");
+    let paths = TalosPaths::from_home(temp.path().to_path_buf());
+    fs::create_dir_all(&paths.data_dir).expect("create data dir");
+    let db_path = paths.data_dir.join("talos.db");
+
+    {
+        let storage = talos_storage::SqliteStorage::new(db_path.to_str().unwrap())
+            .await
+            .unwrap();
+        talos_store::migration::run_embedded_migrations(storage.pool())
+            .await
+            .unwrap();
+        let legacy_json = serde_json::json!({
+            "os": "linux",
+            "osVersion": "24.04",
+            "architecture": "x86_64",
+            "hostname": "old-host",
+            "cpuModel": null,
+            "logicalCpuCount": 4,
+            "memoryBytes": 1024,
+            "boardModel": null,
+            "networkInterfaces": [],
+            "graphics": [],
+            "workerVersion": "0.1.0"
+        })
+        .to_string();
+        sqlx::query(
+            "INSERT INTO agent_nodes (node_id, owner_user_id, display_name, status, created_at, updated_at, system_info)
+             VALUES ('node-legacy', 'user-1', 'Old Node', 'enabled', 1, 1, ?)",
+        )
+        .bind(legacy_json)
+        .execute(storage.pool())
+        .await
+        .unwrap();
+        storage.pool().close().await;
+
+        let conn = SqliteConnection::connect_with(
+            &SqliteConnectOptions::new()
+                .filename(&db_path)
+                .journal_mode(SqliteJournalMode::Delete),
+        )
+        .await
+        .unwrap();
+        conn.close().await.unwrap();
+    }
+
+    let before_hash = sha256_file(&db_path);
+    let wal_path = paths.data_dir.join("talos.db-wal");
+    let shm_path = paths.data_dir.join("talos.db-shm");
+    assert!(!wal_path.exists());
+    assert!(!shm_path.exists());
+
+    let err = inspect_legacy_database_read_only(&paths)
+        .await
+        .expect_err("read-only guard must reject legacy system_info snapshot");
+    assert!(err.is_code(ErrorCode::Conflict));
+    assert!(err.to_api_error().message.contains("system_info"));
+    assert_eq!(sha256_file(&db_path), before_hash);
+    assert!(!wal_path.exists());
+    assert!(!shm_path.exists());
+}

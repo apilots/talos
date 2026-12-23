@@ -246,7 +246,7 @@ impl TalosService {
                 &change,
             )
             .await?;
-        self.sync_coordinator_inventory(&local.node_id).await?;
+        self.sync_coordinator_inventory().await?;
         let metadata = Some(Self::decode_presentation(&local, saved)?);
         let public_ref = self.public_agent_ref(actor, &local).await?;
         Ok(agent_info(public_ref, definition, metadata))
@@ -329,7 +329,7 @@ impl TalosService {
                 &change,
             )
             .await?;
-        self.sync_coordinator_inventory(&local.node_id).await?;
+        self.sync_coordinator_inventory().await?;
         let metadata = Some(Self::decode_presentation(&local, saved)?);
         let public_ref = self.public_agent_ref(actor, &local).await?;
         Ok(agent_info(public_ref, definition, metadata))
@@ -378,14 +378,14 @@ impl TalosService {
             )
             .await?;
         catalog.retire_definition(&local).await?;
-        self.sync_coordinator_inventory(&local.node_id).await?;
+        self.sync_coordinator_inventory().await?;
         let public_ref = self.public_agent_ref(actor, &local).await?;
         Ok(AgentDeleteResponse {
             agent_ref: public_ref,
         })
     }
 
-    async fn sync_coordinator_inventory(&self, _node_id: &str) -> TalosResult<()> {
+    async fn sync_coordinator_inventory(&self) -> TalosResult<()> {
         match self
             .access
             .coordinator()

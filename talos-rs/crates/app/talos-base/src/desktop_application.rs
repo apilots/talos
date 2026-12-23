@@ -28,8 +28,6 @@ pub(crate) struct DesktopApplication {
     pub(crate) execution_host: Arc<talos_service::runtime::ExecutionHost>,
     pub(crate) device_name: String,
     pub(crate) registration_failures: tokio::sync::watch::Sender<Option<talos_error::ApiError>>,
-    pub(crate) execution_startup_failures:
-        tokio::sync::watch::Sender<Option<talos_error::ApiError>>,
     local: Arc<dyn AppServerApplication>,
     cloud: tokio::sync::OnceCell<DesktopCloud>,
     pub(crate) host: Arc<crate::application_host::ApplicationHost>,
@@ -63,7 +61,6 @@ impl DesktopApplication {
                 .expect("Desktop composition owns its embedded execution runtime"),
             device_name,
             registration_failures: runtime.registration_failures.clone(),
-            execution_startup_failures: runtime.execution_startup_failures.clone(),
             local,
             cloud: Default::default(),
         }
@@ -186,12 +183,6 @@ impl AppServerApplication for DesktopApplication {
         &self,
     ) -> Option<tokio::sync::watch::Receiver<Option<talos_error::ApiError>>> {
         Some(self.registration_failures.subscribe())
-    }
-
-    fn subscribe_execution_startup_failures(
-        &self,
-    ) -> Option<tokio::sync::watch::Receiver<Option<talos_error::ApiError>>> {
-        Some(self.execution_startup_failures.subscribe())
     }
 
     async fn dispatch(

@@ -19,11 +19,7 @@ struct TestAuth;
 
 #[async_trait::async_trait]
 impl AuthService for TestAuth {
-    async fn logout(&self, _: &RequestIdentity) -> TalosResult<()> {
-        Ok(())
-    }
-
-    async fn verify_access_token(&self, token: &str) -> TalosResult<RequestIdentity> {
+    fn local_identity(&self, token: &str) -> TalosResult<RequestIdentity> {
         let (user_id, role) = match token {
             "user-1" => ("user-1", UserRole::User),
             "user-2" => ("user-2", UserRole::User),
@@ -43,6 +39,14 @@ impl AuthService for TestAuth {
             auth_disabled: false,
             access_token: Some(token.into()),
         })
+    }
+
+    async fn logout(&self, _: &RequestIdentity) -> TalosResult<()> {
+        Ok(())
+    }
+
+    async fn verify_access_token(&self, token: &str) -> TalosResult<RequestIdentity> {
+        self.local_identity(token)
     }
 }
 
@@ -630,42 +634,65 @@ async fn desktop_observes_revoked_saved_registration_and_recovers_same_uuid() {
         .load_candidate(CloudSessionCache::now_ms())
         .unwrap()
         .is_some());
-    assert_eq!(
-        restored.enroll_computer(Some(node_id), None).await.unwrap(),
-        identity
-    );
-    restored.stop_registration().await.unwrap();
-    assert!(failures.borrow().is_none());
-    let mut startup_failures = restored.subscribe_execution_startup_failures().unwrap();
-    restored.execution_startup_failures.send_replace(Some(
-        TalosError::new(
-            ErrorCode::ServiceUnavailable,
-            "Execution runtime startup failed",
-        )
-        .to_api_error(),
+
+    // Local Sessions must remain usable even while Connections registration is failing.
+    let mut local_session = session_record();
+    local_session.conf.model_selection = Some(talos_types::ModelSelection::without_reasoning(
+        talos_types::ModelRef {
+            provider: "anthropic".into(),
+            id: fixture.config.llm.model.clone(),
+        },
     ));
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        while startup_failures.borrow().is_none() {
-            startup_failures.changed().await.unwrap();
+    fixture
+        .runtime
+        .session_store
+        .insert_session_record(&local_session)
+        .await
+        .unwrap();
+    let list_sessions_req = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "session/list",
+        "params": {},
+        "actor_credentials": {
+            "credential": {
+                "type": "existing_session_token",
+                "token": "user-1"
+            }
         }
-    })
-    .await
-    .unwrap();
-    let startup_notice = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+    });
+    requests
+        .write_all(format!("{list_sessions_req}\n").as_bytes())
+        .await
+        .unwrap();
+    let sessions_reply = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
             let line = replies.next_line().await.unwrap().unwrap();
-            let notification: serde_json::Value = serde_json::from_str(&line).unwrap();
-            if notification["method"].as_str() == Some("desktop/computer/failed") {
-                break notification;
+            let value: serde_json::Value = serde_json::from_str(&line).unwrap();
+            if value["id"] == 2 {
+                break value;
             }
         }
     })
     .await
     .unwrap();
-    let startup_error: talos_error::ApiError =
-        serde_json::from_value(startup_notice["params"].clone()).unwrap();
-    assert_eq!(startup_error.message, "Execution runtime startup failed");
-    restored.execution_startup_failures.send_replace(None);
+    assert_eq!(
+        sessions_reply["result"]["status"], "success",
+        "{sessions_reply}"
+    );
+    assert!(
+        sessions_reply["result"]["data"]["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["id"] == local_session.id),
+        "local Session must remain listed while registration is failed: {sessions_reply}"
+    );
+
+    assert_eq!(
+        restored.enroll_computer(Some(node_id), None).await.unwrap(),
+        identity
+    );
     let ready_notice = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
             let line = replies.next_line().await.unwrap().unwrap();
@@ -678,6 +705,8 @@ async fn desktop_observes_revoked_saved_registration_and_recovers_same_uuid() {
     .await
     .unwrap();
     assert_eq!(ready_notice["method"], "desktop/computer/ready");
+    restored.stop_registration().await.unwrap();
+    assert!(failures.borrow().is_none());
     requests.shutdown().await.unwrap();
     host_task.await.unwrap().unwrap();
     fixture.runtime.shutdown().await.unwrap();
@@ -704,8 +733,16 @@ async fn desktop_pending_first_enrollment_requires_explicit_owned_uuid() {
         .unwrap();
     let store = YamlConfigStore::new(fixture.config.source_path());
     store.begin_node_enrollment(None).unwrap();
-    assert!(fixture.home.path().join(".worker-state.json").exists());
-    assert!(fixture.home.path().join(".worker-state.lock").exists());
+    assert!(fixture
+        .home
+        .path()
+        .join(".computer-enrollment.json")
+        .exists());
+    assert!(fixture
+        .home
+        .path()
+        .join(".computer-enrollment.lock")
+        .exists());
     // Reopen host persistence after the unconfirmed CreateNode response.
     let store = YamlConfigStore::new(fixture.config.source_path());
     let host = fixture.host("Renamed host");
@@ -724,8 +761,16 @@ async fn desktop_pending_first_enrollment_requires_explicit_owned_uuid() {
         Some(created.node.node_id.as_str())
     );
     assert!(!store.node_enrollment_pending().unwrap());
-    assert!(!fixture.home.path().join(".worker-state.json").exists());
-    assert!(!fixture.home.path().join(".worker-state.lock").exists());
+    assert!(!fixture
+        .home
+        .path()
+        .join(".computer-enrollment.json")
+        .exists());
+    assert!(!fixture
+        .home
+        .path()
+        .join(".computer-enrollment.lock")
+        .exists());
     fixture.registered(&created.node.node_id).await;
     host.stop_registration().await.unwrap();
     assert_eq!(

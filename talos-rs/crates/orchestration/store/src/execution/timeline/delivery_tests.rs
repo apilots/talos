@@ -406,3 +406,98 @@ async fn clear_and_retirement_preserve_unapplied_terminal_effects() {
         }
     }
 }
+
+#[tokio::test]
+async fn normal_and_compaction_usage_replay_after_restart_is_counted_once() {
+    for compaction in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("execution.sqlite");
+        let store = SqliteExecutionStore::open(&db_path).await.unwrap();
+        if compaction {
+            let context = agent_protocol::AgentContext {
+                tree_identity: talos_types::SessionTreeIdentity::Primary,
+                history_cursor: None,
+                session: session(),
+                turn_id: "turn".into(),
+                project_id: None,
+                working_directory: None,
+                environment: None,
+                model: None,
+                model_selection: talos_types::ModelSelection::without_reasoning(
+                    talos_types::ModelRef {
+                        provider: "test".into(),
+                        id: "test".into(),
+                    },
+                ),
+                permission_mode: None,
+            };
+            store
+                .admit(
+                    &session(),
+                    &AgentExecutionCommand::Compaction {
+                        context: Box::new(context),
+                    },
+                    vec![event(
+                        1,
+                        AgentEventPayload::TurnStarted(talos_agent_api::AgentTurnStarted {}),
+                    )],
+                    &checkpoint(1),
+                )
+                .await
+                .unwrap();
+        } else {
+            start(&store, "session", None, 1).await;
+            let AgentExecutionCommand::Input { params } = command() else {
+                unreachable!()
+            };
+            store
+                .append(
+                    &session(),
+                    vec![event(2, AgentEventPayload::MessageCompleted(params.input))],
+                    &checkpoint(2),
+                    None,
+                )
+                .await
+                .unwrap();
+        }
+        let sessions = SqliteSessionStore::new(std::sync::Arc::new(store.storage.clone()))
+            .await
+            .unwrap();
+        let mut record = crate::test_support::test_session_record("session");
+        record.agent_id = "agent".into();
+        record.user_id = "alice".into();
+        record.workspace_id = "workspace".into();
+        sessions.insert_session_record(&record).await.unwrap();
+
+        let offset = finish(&store, if compaction { 2 } else { 3 }, false).await;
+        acknowledge(&store, offset).await;
+        settle(&store, offset).await;
+        store.pool.close().await;
+
+        let reopened = SqliteExecutionStore::open(&db_path).await.unwrap();
+        acknowledge(&reopened, offset).await;
+        settle(&reopened, offset).await;
+        let rows: Vec<(String, i64, String)> =
+            sqlx::query_as("SELECT usage_kind, total_tokens, last_request_id FROM turn_usage")
+                .fetch_all(&reopened.pool)
+                .await
+                .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].1, 23);
+        if compaction {
+            assert_eq!(rows[0].0, "compact");
+            assert!(
+                rows[0].2.starts_with("execution-compact:session:0:"),
+                "unexpected compact request id: {}",
+                rows[0].2
+            );
+        } else {
+            assert_eq!(rows[0].0, "turn");
+            assert!(
+                rows[0].2.starts_with("execution:session:0:"),
+                "unexpected turn request id: {}",
+                rows[0].2
+            );
+        }
+    }
+}

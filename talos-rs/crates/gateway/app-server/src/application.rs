@@ -89,13 +89,6 @@ pub trait AppServerApplication: Send + Sync + 'static {
         None
     }
 
-    /// Desktop-only execution startup feedback; never a product event or durable state.
-    fn subscribe_execution_startup_failures(
-        &self,
-    ) -> Option<tokio::sync::watch::Receiver<Option<ApiError>>> {
-        None
-    }
-
     async fn dispatch(
         &self,
         actor: &Actor,

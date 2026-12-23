@@ -435,6 +435,156 @@ async fn inspect_database_read_only_rejects_legacy_versions_and_allows_fresh_db(
 }
 
 #[tokio::test]
+async fn inspect_database_read_only_rejects_unsupported_worker_version_system_info_byte_identically(
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("legacy-system-info.db");
+    let mut conn = SqliteConnection::connect_with(
+        &SqliteConnectOptions::new()
+            .filename(&db_path)
+            .create_if_missing(true)
+            .journal_mode(SqliteJournalMode::Delete),
+    )
+    .await
+    .unwrap();
+    sqlx::raw_sql(CONNECTIONS_INIT_SQL)
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    let legacy_json = serde_json::json!({
+        "os": "linux",
+        "osVersion": "24.04",
+        "architecture": "x86_64",
+        "hostname": "old-host",
+        "cpuModel": null,
+        "logicalCpuCount": 4,
+        "memoryBytes": 1024,
+        "boardModel": null,
+        "networkInterfaces": [],
+        "graphics": [],
+        "workerVersion": "0.1.0"
+    })
+    .to_string();
+    sqlx::query(
+        "INSERT INTO agent_nodes (node_id, owner_user_id, display_name, status, health, system_info, created_at, updated_at, revoked)
+         VALUES ('node-legacy', 'user-1', 'Old Node', 'enabled', 'unknown', ?, 1, 1, 0)",
+    )
+    .bind(legacy_json)
+    .execute(&mut conn)
+    .await
+    .unwrap();
+    conn.close().await.unwrap();
+
+    let wal_path = PathBuf::from(format!("{}-wal", db_path.display()));
+    let shm_path = PathBuf::from(format!("{}-shm", db_path.display()));
+    assert!(!wal_path.exists());
+    assert!(!shm_path.exists());
+
+    let bytes_before = std::fs::read(&db_path).unwrap();
+    let hash_before: [u8; 32] = Sha256::digest(&bytes_before).into();
+
+    let err = inspect_database_read_only(&db_path).await.unwrap_err();
+    assert_eq!(err.error_code(), ErrorCode::Conflict);
+    assert!(
+        err.to_api_error().message.contains("system_info"),
+        "unexpected error: {err:?}"
+    );
+
+    let bytes_after = std::fs::read(&db_path).unwrap();
+    let hash_after: [u8; 32] = Sha256::digest(&bytes_after).into();
+    assert_eq!(hash_before, hash_after);
+    assert_eq!(bytes_before, bytes_after);
+    assert!(!wal_path.exists());
+    assert!(!shm_path.exists());
+
+    let pool = sqlx::SqlitePool::connect_with(
+        SqliteConnectOptions::new()
+            .filename(&db_path)
+            .read_only(false),
+    )
+    .await
+    .unwrap();
+    let migration_err = run_migrations(&pool).await.unwrap_err();
+    assert_eq!(migration_err.error_code(), ErrorCode::Conflict);
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn connections_persists_fresh_null_and_current_system_info_across_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("connections-restart.db");
+    let current = sample_system_info();
+    let runtime_version = current.runtime_version.clone();
+
+    {
+        let storage = SqliteStorage::new(db_path.to_str().unwrap()).await.unwrap();
+        run_migrations(storage.pool()).await.unwrap();
+        let store = ConnectionsStore::new(storage.pool().clone());
+        store
+            .insert_node(&StoredNode {
+                node_id: "node-null".into(),
+                owner_user_id: "user-1".into(),
+                display_name: "Null Info".into(),
+                status: NodeStatus::Enabled,
+                health: NodeHealth::Unknown,
+                credential_hash: None,
+                credential_expires_at: None,
+                lease_token_hash: None,
+                lease_expires_at: None,
+                last_heartbeat_at: None,
+                system_info: None,
+                created_at: 10,
+                updated_at: 10,
+                revoked: false,
+            })
+            .await
+            .unwrap();
+        store
+            .insert_node(&StoredNode {
+                node_id: "node-current".into(),
+                owner_user_id: "user-1".into(),
+                display_name: "Current Info".into(),
+                status: NodeStatus::Enabled,
+                health: NodeHealth::Healthy,
+                credential_hash: None,
+                credential_expires_at: None,
+                lease_token_hash: None,
+                lease_expires_at: None,
+                last_heartbeat_at: Some(20),
+                system_info: Some(current.clone()),
+                created_at: 10,
+                updated_at: 20,
+                revoked: false,
+            })
+            .await
+            .unwrap();
+        storage.pool().close().await;
+    }
+
+    inspect_database_read_only(&db_path).await.unwrap();
+    let reopened = SqliteStorage::new(db_path.to_str().unwrap()).await.unwrap();
+    run_migrations(reopened.pool()).await.unwrap();
+    let store = ConnectionsStore::new(reopened.pool().clone());
+    assert!(store
+        .get_node("node-null")
+        .await
+        .unwrap()
+        .unwrap()
+        .system_info
+        .is_none());
+    let loaded = store
+        .get_node("node-current")
+        .await
+        .unwrap()
+        .unwrap()
+        .system_info
+        .unwrap();
+    assert_eq!(loaded.runtime_version, runtime_version);
+    assert_eq!(loaded, current);
+    reopened.pool().close().await;
+}
+
+#[tokio::test]
 async fn preview_subdomain_origin_isolation_blocks_control_plane_and_webui_and_rejects_malformed_hosts(
 ) {
     let webui = tempfile::tempdir().unwrap();

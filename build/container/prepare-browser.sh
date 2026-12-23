@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build-only supplier shared by the Server and Worker runtime images.
+# Build-only browser supplier for the Talos Server container runtime.
 set -euo pipefail
 
 export PLAYWRIGHT_BROWSERS_PATH=/opt/talos/browser/engines

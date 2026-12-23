@@ -7,8 +7,18 @@ use talos_types::LOCAL_COMPUTER_ID;
 use tokio::sync::OwnedRwLockWriteGuard;
 
 impl TalosService {
-    /// Refresh the local execution runtime's catalog at startup and after deployment changes.
-    /// It reads installation-wide definitions, independent of account metadata.
+    /// Refresh only the in-process Harness/Coordinator inventory without touching
+    /// persistent SQLite catalog state. Non-management hosts (such as TUI/CLI)
+    /// must use this path so they never clear active claims or retire Agents.
+    pub async fn refresh_local_harness_inventory(&self) -> TalosResult<()> {
+        let _inventory = self.lock_agent_inventory(LOCAL_COMPUTER_ID).await;
+        self.refresh_coordinator_agent_inventory_locked(LOCAL_COMPUTER_ID)
+            .await
+            .map(|_| ())
+    }
+
+    /// Refresh the local execution runtime's catalog and reconcile persistent SQLite
+    /// catalog state at startup and after definition-management changes.
     pub async fn refresh_local_agent_inventory(&self) -> TalosResult<()> {
         let _inventory = self.lock_agent_inventory(LOCAL_COMPUTER_ID).await;
         self.refresh_agent_inventory_locked(LOCAL_COMPUTER_ID).await
@@ -18,7 +28,10 @@ impl TalosService {
         self.execution_gate.for_key(node_id).write_owned().await
     }
 
-    pub(super) async fn refresh_agent_inventory_locked(&self, node_id: &str) -> TalosResult<()> {
+    pub(super) async fn refresh_coordinator_agent_inventory_locked(
+        &self,
+        node_id: &str,
+    ) -> TalosResult<Vec<agent_protocol::AgentDefinitionObservation>> {
         let coordinator = self.access.coordinator();
         if node_id != LOCAL_COMPUTER_ID {
             return Err(TalosError::new(
@@ -26,8 +39,14 @@ impl TalosService {
                 "Remote Agent inventory is not available in single-node mode.",
             ));
         }
-        let inventory = coordinator
+        coordinator
             .refresh_agent_inventory(crate::access::environment_context(&Actor::auth_disabled()))
+            .await
+    }
+
+    pub(super) async fn refresh_agent_inventory_locked(&self, node_id: &str) -> TalosResult<()> {
+        let inventory = self
+            .refresh_coordinator_agent_inventory_locked(node_id)
             .await?;
         self.agent_metadata_store()?.observe(&inventory).await
     }

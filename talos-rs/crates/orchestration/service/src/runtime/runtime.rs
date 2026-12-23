@@ -131,16 +131,12 @@ impl ExecutionRuntime {
         // Capture the account PATH before adding tool-only ripgrep recovery directories.
         let provider_env =
             crate::runtime::definition_factory::provider_environment(&config, &tool_environment);
-        let tool_environment = if std::env::var_os("TALOS_WORKER_PACKAGING")
-            .is_some_and(|packaging| packaging == "official-container")
-        {
-            tool_environment.with_packaged_ripgrep()
-        } else {
-            tool_environment.with_native_ripgrep(
-                &config.talos_paths().talos_home,
-                system_info.hostname.as_deref(),
-            )
-        };
+        let tool_environment = configure_ripgrep_environment(
+            tool_environment,
+            &config.talos_paths().talos_home,
+            system_info.hostname.as_deref(),
+            std::env::var_os(TALOS_PACKAGING_ENV).as_deref(),
+        );
         let model_config = active_config.clone();
         let tool_registry = Arc::new(
             ToolRegistry::new_with_sandbox(sandbox)
@@ -532,6 +528,35 @@ fn sandbox_runtime_paths(config: &Config) -> SandboxRuntimePaths {
     }
 }
 
+const TALOS_PACKAGING_ENV: &str = "TALOS_PACKAGING";
+const OFFICIAL_CONTAINER_PACKAGING: &str = "official-container";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RipgrepMode {
+    Packaged,
+    Native,
+}
+
+fn select_ripgrep_mode(packaging: Option<&std::ffi::OsStr>) -> RipgrepMode {
+    if packaging.is_some_and(|value| value == OFFICIAL_CONTAINER_PACKAGING) {
+        RipgrepMode::Packaged
+    } else {
+        RipgrepMode::Native
+    }
+}
+
+fn configure_ripgrep_environment(
+    tool_environment: ToolEnvironment,
+    talos_home: &Path,
+    hostname: Option<&str>,
+    packaging: Option<&std::ffi::OsStr>,
+) -> ToolEnvironment {
+    match select_ripgrep_mode(packaging) {
+        RipgrepMode::Packaged => tool_environment.with_packaged_ripgrep(),
+        RipgrepMode::Native => tool_environment.with_native_ripgrep(talos_home, hostname),
+    }
+}
+
 struct OfficialBrowserBootstrap(PluginManagerService);
 impl talos_guard_task::GuardTask for OfficialBrowserBootstrap {
     async fn run(&self, context: talos_guard_task::GuardTaskContext) -> TalosResult<()> {
@@ -548,6 +573,82 @@ impl talos_guard_task::GuardTask for OfficialBrowserBootstrap {
             _ = context.cancelled() => {
                 stop.cancel();
                 bootstrap.await
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn configure_ripgrep_environment_selects_packaged_or_native() {
+        assert_eq!(
+            select_ripgrep_mode(Some(std::ffi::OsStr::new("official-container"))),
+            RipgrepMode::Packaged
+        );
+        assert_eq!(select_ripgrep_mode(None), RipgrepMode::Native);
+        assert_eq!(
+            select_ripgrep_mode(Some(std::ffi::OsStr::new("custom"))),
+            RipgrepMode::Native
+        );
+
+        let home = tempfile::tempdir().unwrap();
+        let workspace = tempfile::tempdir().unwrap();
+        let root =
+            talos_tools_sandbox::AbsolutePathBuf::new(workspace.path().canonicalize().unwrap())
+                .unwrap();
+        let sandbox_env =
+            talos_tools_sandbox::ToolSandboxEnvironment::local(vec![root], Vec::new()).unwrap();
+        let base = ToolEnvironment::discover(&[], workspace.path()).await;
+        for (packaging, expected_mode) in [
+            (
+                Some(std::ffi::OsStr::new(OFFICIAL_CONTAINER_PACKAGING)),
+                RipgrepMode::Packaged,
+            ),
+            (None, RipgrepMode::Native),
+        ] {
+            assert_eq!(select_ripgrep_mode(packaging), expected_mode);
+            let env = configure_ripgrep_environment(base.clone(), home.path(), None, packaging);
+            let sandbox =
+                ToolSandbox::with_runtime_paths(sandbox_runtime_paths(&Config::default()));
+            let registry = ToolRegistry::new_with_sandbox(sandbox).with_tool_environment(env);
+            register_core_local_tools(&registry);
+            let kernel = AgentKernelConfig {
+                workspace_dir: workspace.path().to_string_lossy().into_owned(),
+                ..Default::default()
+            };
+            let context = registry
+                .build_context("s1", "u1", Some(Arc::new(kernel)))
+                .with_turn_id("test-turn")
+                .with_project_root(workspace.path().to_path_buf())
+                .with_sandbox_environment(sandbox_env.clone());
+            let invocation = registry
+                .build_function_invocation(
+                    "call-rg",
+                    "Grep",
+                    serde_json::json!({ "pattern": "needle", "path": "." }),
+                )
+                .unwrap();
+            let outcome = registry
+                .execute_invocation_with_context(invocation, context)
+                .await;
+            if let Err(err) = outcome {
+                let message = err.error().to_api_error().message;
+                if expected_mode == RipgrepMode::Packaged {
+                    assert!(
+                        message.contains("rebuild or replace the image"),
+                        "{message}"
+                    );
+                    assert!(!message.contains("Install ripgrep"), "{message}");
+                } else {
+                    assert!(message.contains("Install ripgrep"), "{message}");
+                    assert!(
+                        !message.contains("rebuild or replace the image"),
+                        "{message}"
+                    );
+                }
             }
         }
     }

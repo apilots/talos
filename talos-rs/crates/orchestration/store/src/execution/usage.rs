@@ -166,7 +166,7 @@ impl SqliteExecutionStore {
             }
             if let Some(model_ref) = model {
                 let recorded: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM turn_usage WHERE user_id=? AND usage_kind='compact' AND last_request_id=?)")
-                    .bind(user).bind(format!("worker-compact:{}:{generation}:{offset}", session.session_id))
+                    .bind(user).bind(format!("execution-compact:{}:{generation}:{offset}", session.session_id))
                     .fetch_one(&mut **tx).await.map_err(database_error)?;
                 if recorded {
                     return Ok(());
@@ -178,7 +178,7 @@ impl SqliteExecutionStore {
                         user_id: user.clone(),
                         session_id: Some(session.session_id.clone()),
                         request_id: format!(
-                            "worker-compact:{}:{generation}:{offset}",
+                            "execution-compact:{}:{generation}:{offset}",
                             session.session_id
                         ),
                         kind: ModelUsageKind::Compact,
@@ -239,7 +239,7 @@ impl SqliteExecutionStore {
                 user_id: user.clone(),
                 session_id: session.session_id.clone(),
                 turn_id: event.identity.turn_id.clone(),
-                request_id: format!("worker:{}:{generation}:{offset}", session.session_id),
+                request_id: format!("execution:{}:{generation}:{offset}", session.session_id),
                 model_ref,
                 usage: metrics.usage.clone(),
                 usage_available: metrics.usage.is_available(),

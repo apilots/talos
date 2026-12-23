@@ -130,6 +130,19 @@ async fn inspect_connection(conn: &mut SqliteConnection) -> TalosResult<bool> {
                 "Legacy agent_nodes schema cannot be opened by Talos Connections. Start with a fresh connections database.",
             ));
         }
+        let snapshots: Vec<String> =
+            sqlx::query_scalar("SELECT system_info FROM agent_nodes WHERE system_info IS NOT NULL")
+                .fetch_all(&mut *conn)
+                .await
+                .map_err(storage_error("inspect connections agent_nodes system_info"))?;
+        for raw in snapshots {
+            if serde_json::from_str::<NodeSystemInfo>(&raw).is_err() {
+                return Err(TalosError::new(
+                    ErrorCode::Conflict,
+                    "Unsupported stored system_info snapshot in Connections database. Back up your data and start with a fresh connections database.",
+                ));
+            }
+        }
     }
 
     Ok(has_agent_nodes)

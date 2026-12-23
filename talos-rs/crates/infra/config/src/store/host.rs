@@ -232,11 +232,11 @@ impl YamlConfigStore {
     }
 
     fn host_state_path(&self) -> std::path::PathBuf {
-        self.env_path.with_file_name(".worker-state.json")
+        self.env_path.with_file_name(".computer-enrollment.json")
     }
 
     fn host_lock_path(&self) -> std::path::PathBuf {
-        self.env_path.with_file_name(".worker-state.lock")
+        self.env_path.with_file_name(".computer-enrollment.lock")
     }
 
     fn load_host_state(&self) -> TalosResult<HostEnrollmentState> {

@@ -35,7 +35,7 @@ RUN node /build/plugins/snapshot.mjs /snapshot
 
 FROM ${RUNTIME_IMAGE} AS runtime
 LABEL org.opencontainers.image.source="https://github.com/apilots/talos"
-LABEL org.opencontainers.image.description="Talos Server and Worker runtime dependencies"
+LABEL org.opencontainers.image.description="Talos Server runtime dependencies"
 
 COPY --from=browser-supplier /opt/talos/browser /opt/talos/browser
 COPY --from=official-mcps /snapshot /opt/talos/plugins/apilots-mcps

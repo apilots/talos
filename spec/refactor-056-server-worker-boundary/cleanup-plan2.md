@@ -1,91 +1,66 @@
 # Spec 056 cleanup plan 2 — Unfinished work from the first review
 
-[Previous cleanup plan](cleanup-plan.md) · [Architecture decision](design.md) · [PR #343](https://github.com/apilots/talos/pull/343)
+[Previous cleanup plan](cleanup-plan.md) · [Follow-up plan 3](cleanup-plan3.md) · [Architecture decision](design.md) · [PR #343](https://github.com/apilots/talos/pull/343)
 
-**The previous plan is incomplete.** Of its 29 items, 14 met their code objectives, 6 were partially implemented and 9 remained open. The 15 unchecked items below carry forward their original IDs. New review findings are tracked separately.
+**Historical review baseline (`9784e8d15` / `81d98fbbd`).** At the time this plan was written, 14 of the original 29 items from `cleanup-plan.md` had met their code objectives, 6 were partially implemented and 9 remained open (15 items carried forward below). New review findings were tracked separately.
 
-The first plan reviewed `1cda49755`. This follow-up reviewed [`9784e8d15`](https://github.com/apilots/talos/commit/9784e8d150b047cfd1dad3e75f73249f8f681bb5) and checked the subsequent [preview fixture fix](https://github.com/apilots/talos/commit/81d98fbbdb0f02a191df785d0c65729fd24ada66). That fix changed only the E2E fixture and left the 29 item assessments unchanged.
+**Reconciliation at [`c39dcb5da`](https://github.com/apilots/talos/commit/c39dcb5da37179e8b1880fd7aef70a10961b00a9).** Subsequent review verified **11 of the 15 carried items as complete** (`C02`, `C03`, `C04`, `D05`, `S03`, `W01`, `W02`, `W04`, `W05`, `W06`, `W07`) and **reopened 4 items** (`S06`, `W03`, `D06`, `W08`) into [cleanup-plan3.md](cleanup-plan3.md). Those 11 completed items plus 4 reopened items account for all 15 carried IDs (bringing the original 29 items to 25 complete and 4 tracked in `cleanup-plan3.md`).
 
-| Area | Complete | Partial | Open | Carried forward |
-| --- | ---: | ---: | ---: | ---: |
-| Coordinator | 3 | 3 | 0 | 3 |
-| Worker and Managed naming | 0 | 0 | 8 | 8 |
-| DTOs and contracts | 5 | 2 | 0 | 2 |
-| Persistence and recovery | 6 | 1 | 1 | 2 |
-| **Total** | **14** | **6** | **9** | **15** |
+| Area | Baseline complete (`9784e8d15`) | Baseline partial | Baseline open | Carried forward | Verified at `c39dcb5da` | Reopened in `cleanup-plan3.md` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Coordinator | 3 | 3 | 0 | 3 | 3 (`C02`–`C04`) | 0 |
+| Worker and Managed naming | 0 | 0 | 8 | 8 | 6 (`W01`, `W02`, `W04`–`W07`) | 2 (`W03`, `W08`) |
+| DTOs and contracts | 5 | 2 | 0 | 2 | 1 (`D05`) | 1 (`D06`) |
+| Persistence and recovery | 6 | 1 | 1 | 2 | 1 (`S03`) | 1 (`S06`) |
+| **Total** | **14** | **6** | **9** | **15** | **11** | **4** |
 
-“Complete” records the implementation observed in this review. The final section identifies runtime evidence still needed. Mark a carried item complete only after checking its acceptance criteria.
-
-## Unfinished items carried over from cleanup-plan.md
-
-Work through the sections in order. Protect shared data first, then simplify local execution, rename internal concepts, switch public contracts and decide whether to keep the remaining single-value column.
+## Carried items from cleanup-plan.md
 
 ### 1. P1 — Protect Agent writes across processes
 
-- [x] **S06 — Done (scoped by maintainer decision below).** Name reservations still protect concurrent writes. Make inventory reconciliation safe when Desktop and CLI share a `TALOS_HOME`. Keep reservations until a replacement provides equivalent protection.
-
-The [inventory guard](../../talos-rs/crates/orchestration/service/src/service/agent_inventory.rs) uses [process-local locks](../../talos-rs/crates/common/agent-protocol/src/keyed_locks.rs). A second process can refresh its inventory between a name reservation and publication. [Reconciliation](../../talos-rs/crates/orchestration/store/src/agent/names.rs) deletes every pending reservation. The [Store](../../talos-rs/crates/orchestration/store/src/agent/mod.rs) also retires Agents missing from a snapshot and resets presentation metadata when it observes a retired Agent again. The YAML file lock covers the definition edit alone.
-
-The review replayed the current SQL against an in-memory SQLite database. These results demonstrate the effects of the write order. A real two-process reproduction is still needed.
-
-| Simulated order | Observed result |
-| --- | --- |
-| A reserves `Reviewer`, then B tries `REVIEWER` | B sees a conflict. |
-| A reserves the name, B refreshes an older inventory, then B tries the same name | The reservation disappears and B can claim the name. |
-| A stale snapshot omits an existing Agent, then a fresh snapshot restores it | The owner becomes empty, avatar fields become null and revision falls from 3 to 0. |
-
-**Acceptance.** Run Desktop and CLI against one isolated home. Pause a create or rename after reservation, refresh from the second process and retry the same name with different casing. Only one writer may succeed. Replay an older snapshot after publication and verify that the owner, avatar, model selection and revision survive. Interrupt a write between YAML and SQLite, restart and verify recovery with no leaked reservation. Record why any retained `pending` state is necessary.
-
-**Decision (maintainer, PR #343).** No cross-process Agent write lock. The TUI (`talos`) is only the Agent harness and has no entry to create, rename or delete Agent definitions; only Desktop and Web manage definitions. The single shared-`TALOS_HOME` concurrency case between TUI and Desktop is two processes opening the same Session, which the existing Session lock already reports. `pending` reservations remain to keep YAML and SQLite publication consistent within one process and to recover from an interrupted write. Scope for this PR: remove unused `_node_id` Store parameters and, where it is a local change, stop a re-observed Agent from losing its owner, avatar, model selection and revision.
+- [ ] **S06 — Reopened in [cleanup-plan3.md](cleanup-plan3.md#s06--keep-tui-inventory-refresh-safe-in-a-shared-home).**
+  - **Maintainer scope decision (PR #343).** No cross-process Agent write lock. The TUI (`talos`) is only the Agent harness and has no entry to create, rename or delete Agent definitions; only Desktop and Web manage definitions. The single shared-`TALOS_HOME` concurrency case between TUI and Desktop is two processes opening the same Session, which the existing Session lock already reports. `pending` reservations remain for single-process YAML/SQLite consistency and crash recovery.
+  - **Verified at `c39dcb5da` (`32626754f`, `7fb9a428a`, `ea32b359c`).** Removed unused `_node_id` Store parameters, preserved owner/avatar/model selection/revision when re-observing a retired Agent, and added single-process interrupted-write recovery coverage.
+  - **Reopened gap.** TUI startup and refresh still triggered shared SQLite inventory reconciliation; tracked and closed in [cleanup-plan3.md](cleanup-plan3.md#s06--keep-tui-inventory-refresh-safe-in-a-shared-home).
 
 ### 2. P2 — Finish local coordination
 
-- [x] **C02 — Done.** `Coordinator::with_local_execution` receives local dependencies at assembly; an unavailable registry fails with `ServiceUnavailable`. Candidate enumeration and sorting are gone. Replace the remaining mutable `register_node()` path with local dependencies supplied at assembly. Preserve explicit behavior when execution is unavailable.
-- [x] **C03 — Done.** `ensure_new_session_eligible` replaces `select_execution_node()`; foreign targets and binding mismatches are rejected. Foreign nodes are rejected. Replace the string-returning `select_execution_node()` and preferred-node branch with local eligibility checks. Keep Session, Agent and Workspace binding validation.
-- [x] **C04 — Done.** New conversations require an enabled Agent with an available Provider; existing bindings never switch and retired Agents' Sessions stay readable (`server_without_connections_enforces_runtime_eligibility_and_history`). Local inventory refresh exists. Make the distinction between new-session eligibility and an existing binding explicit. The refresh currently collects every Agent ID, including disabled Agents and those without an available Provider. Preserve the checks already performed by the Harness.
-- [x] **D05 — Done.** `agent_inventory()` / `agent_inventory_updates()` / `refresh_agent_inventory()` replace the deployment operations. The `Deployment` DTO is gone. After C04, replace `deployments()`, `deployment_updates()`, `deployment_ids` and `update_deployments()` with local Agent inventory operations.
+- [x] **C02 — Verified (`7fb9a428a`).** `Coordinator::with_local_execution` receives local dependencies at assembly; an unavailable registry fails with `ServiceUnavailable` and the mutable `register_node()` path is removed.
+- [x] **C03 — Verified (`7fb9a428a`).** `ensure_new_session_eligible` replaces `select_execution_node()`; foreign targets and binding mismatches are rejected while Session, Agent and Workspace binding validation stays intact.
+- [x] **C04 — Verified (`7fb9a428a`, `ca8e4da6b`, `c39dcb5da`).** New conversations require an enabled Agent with an available Provider; existing bindings never switch and retired Agents' Sessions remain readable (`server_without_connections_enforces_runtime_eligibility_and_history`).
+- [x] **D05 — Verified (`7fb9a428a`).** `agent_inventory()`, `agent_inventory_updates()` and `refresh_agent_inventory()` replace the retired deployment operations and `Deployment` DTO.
 
 See the [registry](../../talos-rs/crates/orchestration/service/src/coordinator/registry.rs), [Coordinator](../../talos-rs/crates/orchestration/service/src/coordinator/coordinator.rs) and [runtime inventory](../../talos-rs/crates/orchestration/service/src/runtime/metrics.rs).
 
-**Acceptance.** Start a standalone Server without Connections. Change Agent definitions while it runs. Verify that newly disabled or unavailable Agents cannot accept a new conversation, existing bindings never silently switch Agents and wrong-user or foreign-target requests fail. Preserve the ability to read historical Sessions after Agent retirement.
-
 ### 3. P2 — Replace old runtime names
 
-- [x] **W01 — Done.** Renamed `worker` and `build_worker` (`build_execution_runtime` / `execution_runtime`) across Rust runtime, service, and tests.
-- [x] **W02 — Done.** Replaced `worker_rpc` (`execution_host`) and `for_each_submit_rpc!` (`for_each_environment_method!`), preserving configuration reload reservations and legacy config rejection tests.
-- [x] **W03 — Done.** Renamed `worker_registration` (`connections_session`), split `worker_failures` into `registration_failures` and `execution_startup_failures`, and emitted distinct failure diagnostics over `desktop/computer/failed`.
-- [x] **W04 — Done.** Renamed `worker_environment`, `worker_environment_context`, `ensure_worker_access`, `WorkerToolEnvironment`, `node_environment`, and `refresh_node_inventory` (`AgentCoordinator::refresh_agent_inventory`, unused node ID removed) to local environment and authorization names.
-- [x] **W05 — Done.** Renamed `reconcile_worker_events`, `refresh_worker_state`, and `recover_worker_settlements` to `reconcile_execution_events`, `refresh_execution_state`, and `recover_pending_settlements`.
-- [x] **W06 — Done.** Renamed `WorkerPreviewRequest`, `WorkerPreviewResponse`, `WorkerDesktopOpen`, and `PreviewWorker` to `PreviewResourceRequest`, `PreviewResourceResponse`, `DesktopSessionOpen`, and `PreviewHost`.
-- [x] **W07 — Done.** Replaced `NodeType::Managed` and `NodeType::Personal` with `RuntimePolicy::{SharedServer, PersonalDesktop}`, preserving authorization, shared-home ownership, OAuth callbacks, and relay teardown behavior.
-- [x] **W08 — Done.** Updated diagnostics, schema descriptions, comments, fixtures, translations, docs, and UI copy across Rust, `talos-app`, `talos-e2e`, `scripts/`, and `docs/`, while preserving generic background/Web Worker terminology, legacy rejection checks, and the wire-compatible `BrowserSuspensionReason::WorkerRestarted` variant.
-
-Start with [runtime assembly](../../talos-rs/crates/app/talos-base/src/application_runtime.rs), [environment methods](../../talos-rs/crates/common/agent-protocol/src/environment.rs) and [Turn completion](../../talos-rs/crates/orchestration/service/src/turn/service/completion.rs).
-
-**Acceptance.** Review remaining Worker references by purpose. Exercise both runtime modes, startup failure reporting, configuration reload, preview, desktop access and Turn recovery. Complete the public portions of W03, W07 and W08 in the next step.
+- [x] **W01 — Verified (`ddad223ca`).** Renamed `worker` and `build_worker` (`build_execution_runtime` / `execution_runtime`) across Rust runtime, service and tests.
+- [x] **W02 — Verified (`ddad223ca`).** Replaced `worker_rpc` (`execution_host`) and `for_each_submit_rpc!` (`for_each_environment_method!`), preserving configuration reload reservations and legacy config rejection tests.
+- [ ] **W03 — Reopened in [cleanup-plan3.md](cleanup-plan3.md#w03--give-startup-failures-a-real-reporting-path).** Renamed `worker_registration` (`connections_session`) in `ddad223ca`; the unused `execution_startup_failures` watch channel lacked a production sender and is tracked in `cleanup-plan3.md`.
+- [x] **W04 — Verified (`ddad223ca`).** Renamed `worker_environment`, `worker_environment_context`, `ensure_worker_access`, `WorkerToolEnvironment`, `node_environment` and `refresh_node_inventory` (`AgentCoordinator::refresh_agent_inventory`, unused node ID removed) to local environment and authorization names.
+- [x] **W05 — Verified (`ddad223ca`).** Renamed `reconcile_worker_events`, `refresh_worker_state` and `recover_worker_settlements` to `reconcile_execution_events`, `refresh_execution_state` and `recover_pending_settlements`.
+- [x] **W06 — Verified (`ddad223ca`).** Renamed `WorkerPreviewRequest`, `WorkerPreviewResponse`, `WorkerDesktopOpen` and `PreviewWorker` to `PreviewResourceRequest`, `PreviewResourceResponse`, `DesktopSessionOpen` and `PreviewHost`.
+- [x] **W07 — Verified (`ddad223ca`).** Replaced `NodeType::Managed` and `NodeType::Personal` with `RuntimePolicy::{SharedServer, PersonalDesktop}`, preserving authorization, shared-home ownership, OAuth callbacks and relay teardown behavior.
+- [ ] **W08 — Reopened in [cleanup-plan3.md](cleanup-plan3.md#w08--remove-misleading-worker-terminology-from-build-and-runtime-assets).** Cleaned Rust, `talos-app`, `talos-e2e`, `scripts/` and `docs/` in `ddad223ca`; remaining `build/` docs/labels, `TALOS_WORKER_PACKAGING` and internal persisted identifiers are tracked in `cleanup-plan3.md`.
 
 ### 4. P2 — Complete the public contract change
 
-- [x] **D06 — Done.** Removed `CreateNodeRequest.endpoint`, `NodeInfo.endpoint`, and the misleading HTTPS comment in [Computer types](../../talos-rs/crates/common/types/src/node.rs) while preserving explicit 400 `InvalidRequest` rejection of non-null `endpoint` (0 rows written). Switched all Desktop IPC methods/events/DTOs (`desktop/computerIdentity`, `desktop.computerIdentity()`, `desktop/computerEnroll`, `desktop/computer/{ready,failed}`, `DesktopComputer*`) and `NodeSystemInfo.runtimeVersion` across Rust, generated TS protocol (`just gen-app-protocol` zero diff on 2nd run), Desktop IPC guard, SDK, Web, translations, and E2E drivers; verified end-to-end across restarts in `09_app_server/desktop_recovery`, `18_computer_workspace/01_registration`, and `22_workspace_resources/02_desktop_resources`.
+- [ ] **D06 — Reopened in [cleanup-plan3.md](cleanup-plan3.md#d06--define-how-connections-opens-older-system-snapshots).**
+  - **Verified at `c39dcb5da` (`32626754f`, `ea32b359c`).** Removed `CreateNodeRequest.endpoint` and `NodeInfo.endpoint` while preserving 400 `InvalidRequest` rejection (0 rows written); switched Desktop IPC contracts (`desktop/computerIdentity`, `desktop/computerEnroll`, `desktop/computer/{ready,failed}`, `DesktopComputer*`) and `NodeSystemInfo.runtimeVersion` with repeatable `just gen-app-protocol` and restart E2E verification (`09_app_server/desktop_recovery`, `18_computer_workspace/01_registration`, `22_workspace_resources/02_desktop_resources`).
+  - **Reopened gap.** Read-only startup handling for previously stored `system_info` snapshots containing `workerVersion` is tracked and closed in [cleanup-plan3.md](cleanup-plan3.md#d06--define-how-connections-opens-older-system-snapshots).
 
-Update the [manifest](../../talos-rs/crates/gateway/app-protocol/src/manifest.rs), [notifications](../../talos-rs/crates/gateway/app-protocol/src/notifications.rs), [IPC guard](../../talos-app/desktop/src/ipc-guard.ts), SDK, Web, translations and E2E drivers together. These changes belong to the existing IDs above.
-
-| Existing contract | Proposed change |
+| Contract change completed (`32626754f`) | New contract |
 | --- | --- |
 | `desktop/workerIdentity`, `desktop.workerIdentity()` | `desktop/computerIdentity`, `desktop.computerIdentity()` |
 | `desktop/workerEnroll` | `desktop/computerEnroll` |
 | `desktop/worker/ready`, `desktop/worker/failed` | `desktop/computer/ready`, `desktop/computer/failed` |
 | `DesktopWorkerIdentityResponse`, `DesktopWorkerEnrollParams` | `DesktopComputerIdentityResponse`, `DesktopComputerEnrollParams` |
 | `NodeSystemInfo.workerVersion` | `NodeSystemInfo.runtimeVersion` |
-| `CreateNodeRequest.endpoint`, `NodeInfo.endpoint` | Remove both fields. |
-
-**Acceptance.** Exercise raw HTTP and the management client. A request with a non-null endpoint creates zero rows. A trimmed name creates one Computer and delivers its credential once. Reject a conflicting name or mismatched owner. Verify IPC identity, enrollment, notifications and version display after restart. Account for supported stored `system_info` snapshots and serialized runtime roles before switching formats.
+| `CreateNodeRequest.endpoint`, `NodeInfo.endpoint` | Both fields removed; non-null `endpoint` rejected with 400. |
 
 ### 5. P3 — Decide whether to persist the Session kind
 
-- [x] **S03 — Done.** The [single-node schema](../../conf/migrations/sqlite/0001_init.sql) no longer persists `sessions.session_kind`; the Store derives `SessionKind::Standard` on read. A Store test covers the public shape across creation, listing, database reopen and Fork.
-
-**Acceptance.** Preserve the public Session shape across creation, listing, restart and Fork. If removing the column, update all Store projections and writes together. Follow the [storage reset policy](design.md#local-storage-and-breaking-schema-reset) and preserve applied migration checksums for supported released databases.
+- [x] **S03 — Verified (`32626754f`).** Removed `sessions.session_kind` from [0001_init.sql](../../conf/migrations/sqlite/0001_init.sql); `SqliteSessionStore` derives `SessionKind::Standard` on read (`session_kind_is_derived_as_standard_across_create_list_restart_and_fork`).
 
 ## Completed items from the previous plan
 

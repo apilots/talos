@@ -133,8 +133,6 @@ pub struct TalosApplicationRuntime {
     pub(crate) connections_session:
         Arc<tokio::sync::Mutex<Option<crate::connections_session::ConnectionsSession>>>,
     pub(crate) registration_failures: tokio::sync::watch::Sender<Option<talos_error::ApiError>>,
-    pub(crate) execution_startup_failures:
-        tokio::sync::watch::Sender<Option<talos_error::ApiError>>,
     pub config: Config,
     pub service: Arc<TalosService>,
     pub event_service: Arc<TimelineEventService>,
@@ -450,5 +448,8 @@ fn apply_runtime_options(mut config: Config, options: Option<&TalosServerOptions
 #[cfg(test)]
 #[path = "lib_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod agent_inventory_isolation_tests;
 
 pub use talos_service::runtime::run_browser_mcp;

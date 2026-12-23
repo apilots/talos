@@ -200,11 +200,24 @@ pub(crate) async fn build_application_runtime_with_policy(
         .with_runtime_policy(runtime_policy)
         .with_agent_management(agent_catalog),
     );
+    // Only definition-management hosts (Desktop / Server) reconcile SQLite `agents`
+    // and clear pending name reservations; TUI/CLI only refresh in-memory Harness state.
+    let manages_agent_definitions = product != crate::LocalProduct::Tui
+        && !matches!(
+            session_ownership.kind,
+            talos_error::SessionOwnerKind::Tui
+                | talos_error::SessionOwnerKind::Exec
+                | talos_error::SessionOwnerKind::Cli
+        );
     let embedded_inventory_updates = execution
         .as_ref()
         .map(|execution| execution.agent_inventory_updates());
     if embedded_inventory_updates.is_some() {
-        service.refresh_local_agent_inventory().await?;
+        if manages_agent_definitions {
+            service.refresh_local_agent_inventory().await?;
+        } else {
+            service.refresh_local_harness_inventory().await?;
+        }
     }
     service
         .account
@@ -299,7 +312,6 @@ pub(crate) async fn build_application_runtime_with_policy(
         execution.activate_mcp()?;
     }
     let registration_failures = tokio::sync::watch::channel(None).0;
-    let execution_startup_failures = tokio::sync::watch::channel(None).0;
     // A shared home can contain another host's runner. Leave it untouched.
     let registration =
         if let (crate::ComputerRegistration::Enabled, Some(execution), Some(runner)) =
@@ -360,7 +372,12 @@ pub(crate) async fn build_application_runtime_with_policy(
                     _ = stop.cancelled() => break,
                     changed = updates.changed() => if changed.is_err() { break; },
                 }
-                if let Err(error) = service.refresh_local_agent_inventory().await {
+                let result = if manages_agent_definitions {
+                    service.refresh_local_agent_inventory().await
+                } else {
+                    service.refresh_local_harness_inventory().await
+                };
+                if let Err(error) = result {
                     talos_logging::report_error(&error);
                 }
             }
@@ -409,7 +426,6 @@ pub(crate) async fn build_application_runtime_with_policy(
         _resource_stop_guard: resource_stop_guard,
         connections_session,
         registration_failures,
-        execution_startup_failures,
         config,
         service,
         event_service,

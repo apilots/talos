@@ -185,8 +185,8 @@ fn upgrade_removes_retired_config_without_changing_worker_identity() {
             Some(&expected_nodes)
         );
         assert_eq!(normalized, current);
-        assert!(!paths.talos_home.join(".worker-state.json").exists());
-        assert!(!paths.talos_home.join(".worker-state.lock").exists());
+        assert!(!paths.talos_home.join(".computer-enrollment.json").exists());
+        assert!(!paths.talos_home.join(".computer-enrollment.lock").exists());
         assert_eq!(
             std::fs::read_to_string(credential).unwrap(),
             "existing-registration-credential"

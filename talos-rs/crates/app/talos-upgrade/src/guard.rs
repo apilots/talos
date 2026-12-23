@@ -135,12 +135,15 @@ async fn inspect_connection(conn: &mut SqliteConnection) -> TalosResult<Database
         false
     };
     let max_version = max_embedded_version();
+    let has_legacy_schema =
+        has_forbidden_table || has_legacy_migration || !(0..=max_version).contains(&user_version);
+    if !has_legacy_schema {
+        talos_store::migration::inspect_agent_node_system_info(&mut *conn).await?;
+    }
     Ok(DatabaseInspection {
         user_version,
         has_sessions,
-        has_legacy_schema: has_forbidden_table
-            || has_legacy_migration
-            || !(0..=max_version).contains(&user_version),
+        has_legacy_schema,
     })
 }
 

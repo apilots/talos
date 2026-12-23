@@ -172,7 +172,6 @@ where
         let mut frame_permit = None;
         let mut writer_finished = false;
         let mut registration_failures = app.subscribe_registration_failures();
-        let mut execution_startup_failures = app.subscribe_execution_startup_failures();
 
         loop {
             tokio::select! {
@@ -180,22 +179,7 @@ where
                     if !emit_failure_watch_update(
                         changed,
                         &mut registration_failures,
-                        &execution_startup_failures,
                         "Computer registration",
-                        &outgoing_tx,
-                    )
-                    .await
-                    {
-                        break;
-                    }
-                }
-
-                changed = wait_failure_change(&mut execution_startup_failures) => {
-                    if !emit_failure_watch_update(
-                        changed,
-                        &mut execution_startup_failures,
-                        &registration_failures,
-                        "Execution runtime startup",
                         &outgoing_tx,
                     )
                     .await

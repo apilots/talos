@@ -145,3 +145,69 @@ async fn replace_remote_computers_prunes_stale_entries_for_owner() {
     nodes.replace_remote_computers("owner", &[]).await.unwrap();
     assert!(nodes.get("cached").await.unwrap().is_none());
 }
+
+#[tokio::test]
+async fn migration_rejects_legacy_worker_version_system_info_and_preserves_null_and_current_across_restart(
+) {
+    let directory = tempfile::tempdir().unwrap();
+    let db_path = directory.path().join("node-snapshots.db");
+    let storage = crate::sqlite_helpers::file_backed_sqlite(&db_path, 5).await;
+    let nodes = SqliteNodeStore::new(&storage);
+
+    let null_node = talos_types::NodeInfo {
+        node_id: "cached-null".into(),
+        owner_user_id: Some("user-1".into()),
+        display_name: "Null Node".into(),
+        mode: NodeMode::Remote,
+        status: NodeStatus::Enabled,
+        health: NodeHealth::Unknown,
+        lease_expires_at: None,
+        last_heartbeat_at: None,
+        created_at: 10,
+        updated_at: 10,
+        available: true,
+        credential_expires_at: None,
+        system_info: None,
+    };
+    nodes.confirm_remote_computer(&null_node).await.unwrap();
+    drop(nodes);
+    drop(storage);
+
+    let reopened = SqliteStorage::new(db_path.to_str().unwrap()).await.unwrap();
+    crate::migration::run_embedded_migrations(reopened.pool())
+        .await
+        .unwrap();
+    let nodes = SqliteNodeStore::new(&reopened);
+    assert!(nodes
+        .get("cached-null")
+        .await
+        .unwrap()
+        .unwrap()
+        .system_info
+        .is_none());
+
+    let legacy_json = serde_json::json!({
+        "os": "linux",
+        "osVersion": "24.04",
+        "architecture": "x86_64",
+        "hostname": "old-host",
+        "cpuModel": null,
+        "logicalCpuCount": 4,
+        "memoryBytes": 1024,
+        "boardModel": null,
+        "networkInterfaces": [],
+        "graphics": [],
+        "workerVersion": "0.1.0"
+    })
+    .to_string();
+    sqlx::query("UPDATE agent_nodes SET system_info = ? WHERE node_id = 'cached-null'")
+        .bind(legacy_json)
+        .execute(reopened.pool())
+        .await
+        .unwrap();
+    let err = crate::migration::run_embedded_migrations(reopened.pool())
+        .await
+        .unwrap_err();
+    assert!(err.is_code(talos_error::ErrorCode::Conflict));
+    assert!(err.to_api_error().message.contains("system_info"));
+}

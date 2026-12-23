@@ -231,6 +231,56 @@ async fn database_migration_failure_stops_before_product_upgrades_and_runtime() 
     let _ = fs::remove_dir_all(workspace);
 }
 
+#[tokio::test]
+async fn production_app_server_entrypoint_fails_on_invalid_runtime_prerequisite_without_healthy_notice(
+) {
+    let mut config = Config::default();
+    let workspace = isolate_runtime_workspace(&mut config, "app-server-startup-failure");
+    config.gateway.auth = false;
+    config.llm.anthropic.models = vec![provider_model(&config.llm.model)];
+
+    // Seed an incompatible legacy talos.db in the runtime's TALOS_HOME so the
+    // production startup entrypoint fails closed before entering stdio or reporting ready.
+    let db_path = config.talos_paths().data_dir.join("talos.db");
+    fs::create_dir_all(db_path.parent().unwrap()).unwrap();
+    let mut conn = <sqlx::SqliteConnection as sqlx::Connection>::connect(&format!(
+        "sqlite://{}?mode=rwc",
+        db_path.display()
+    ))
+    .await
+    .unwrap();
+    sqlx::query("CREATE TABLE execution_sessions (session_id TEXT PRIMARY KEY)")
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    sqlx::Connection::close(conn).await.unwrap();
+
+    let error =
+        super::run_json_rpc_stdio_after_startup(config.clone(), crate::LocalProduct::Desktop)
+            .await
+            .unwrap_err();
+    assert!(error.is_code(talos_error::ErrorCode::Conflict));
+
+    // Also verify build_application_runtime_with_policy fails directly when storage cannot open.
+    let mut bad_storage = config;
+    let bad_dir = workspace.join("not-a-db-file");
+    fs::create_dir_all(&bad_dir).unwrap();
+    bad_storage.storage.connection_string = bad_dir.to_string_lossy().into();
+    let storage_err = super::application_runtime::build_application_runtime_with_policy(
+        bad_storage,
+        Some(&test_migrations_dir()),
+        super::desktop_session_options().session_ownership.unwrap(),
+        crate::LocalProduct::Desktop,
+        crate::ComputerRegistration::LocalOnly,
+    )
+    .await
+    .err()
+    .expect("directory storage path must fail startup");
+    assert!(!storage_err.to_api_error().message.is_empty());
+
+    let _ = fs::remove_dir_all(workspace);
+}
+
 #[test]
 fn runtime_config_rejects_invalid_profile_usage_retention() {
     let mut config = Config::default();
