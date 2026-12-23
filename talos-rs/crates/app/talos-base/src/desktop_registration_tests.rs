@@ -227,6 +227,9 @@ mod job_identity;
 #[path = "desktop_registration_continuity_tests.rs"]
 mod continuity;
 
+#[path = "desktop_registration_continuity_edge_tests.rs"]
+mod continuity_edge;
+
 #[tokio::test]
 async fn desktop_computer_identity_returns_local_system_info_without_server_or_enrollment() {
     use talos_app_server::AppServerApplication;
