@@ -324,3 +324,183 @@ async fn with_projects() -> SqliteSessionStore {
     tx.commit().await.unwrap();
     SqliteSessionStore::new(storage).await.unwrap()
 }
+
+#[tokio::test]
+async fn session_kind_is_derived_as_standard_across_create_list_restart_and_fork() {
+    use crate::sqlite_helpers::StorageQueryExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("talos.db");
+
+    // 1. Create and verify schema drops sessions.session_kind.
+    let storage = crate::sqlite_helpers::file_backed_sqlite(&db_path, 5).await;
+    assert!(!storage
+        .exists(
+            "SELECT 1 FROM pragma_table_info('sessions') WHERE name = 'session_kind'",
+            &[],
+        )
+        .await
+        .unwrap());
+
+    let store = SqliteSessionStore::new(storage.clone()).await.unwrap();
+    let mut source = record("source-session", "alice", None, None);
+    source.agent_id = "agent".into();
+    source.workspace_id = "workspace".into();
+    let default_selection = ModelSelection {
+        agent_options: None,
+        model_ref: ModelRef {
+            provider: "deepseek".to_string(),
+            id: "deepseek-v4-flash".to_string(),
+        },
+        reasoning_effort: None,
+    };
+    source.conf.model_selection = Some(default_selection.clone());
+    store.insert_session_record(&source).await.unwrap();
+
+    let binding = store.get_session_record(&source.id).await.unwrap().unwrap();
+    assert_eq!(binding.session_kind, talos_types::SessionKind::Standard);
+    let hydrated = store
+        .load_hydrated_session(&source.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(hydrated.session_kind, talos_types::SessionKind::Standard);
+    let listed = store
+        .list_hydrated_sessions(&SessionQuery::default())
+        .await
+        .unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].0.session_kind, talos_types::SessionKind::Standard);
+
+    // 2. Restart (drop and reopen file-backed DB).
+    drop(store);
+    drop(storage);
+    let reopened_storage = crate::sqlite_helpers::file_backed_sqlite(&db_path, 5).await;
+    let reopened_store = SqliteSessionStore::new(reopened_storage.clone())
+        .await
+        .unwrap();
+    let reopened_binding = reopened_store
+        .get_session_record(&source.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        reopened_binding.session_kind,
+        talos_types::SessionKind::Standard
+    );
+    let reopened_list = reopened_store
+        .list_session_records(&SessionQuery::default())
+        .await
+        .unwrap();
+    assert_eq!(reopened_list.len(), 1);
+    assert_eq!(
+        reopened_list[0].session_kind,
+        talos_types::SessionKind::Standard
+    );
+
+    // 3. Fork on the execution store and complete the product session upsert.
+    let exec_store = crate::SqliteExecutionStore::open_current(&db_path)
+        .await
+        .unwrap();
+    let exec_source = crate::execution::test_fixtures::session();
+    let mut exec_ctx = exec_source.clone();
+    exec_ctx.session_id = source.id.clone();
+    exec_ctx.workspace.workspace_id = source.workspace_id.clone();
+    let exec_target = agent_protocol::AgentSessionContext {
+        definition: None,
+        session_id: "forked-session".into(),
+        ..exec_ctx.clone()
+    };
+    let mut cmd = crate::execution::test_fixtures::command();
+    if let agent_protocol::AgentExecutionCommand::Input { params } = &mut cmd {
+        params.identity.session_id = source.id.clone();
+    }
+    let mut started = crate::execution::test_fixtures::event(
+        1,
+        talos_agent_api::AgentEventPayload::TurnStarted(talos_agent_api::AgentTurnStarted {}),
+    );
+    started.identity.session_id = source.id.clone();
+    let mut completed = crate::execution::test_fixtures::event(
+        2,
+        talos_agent_api::AgentEventPayload::TurnCompleted(talos_agent_api::AgentTurnCompleted {
+            stop_reason: talos_agent_api::AgentStopReason::EndTurn,
+        }),
+    );
+    completed.identity.session_id = source.id.clone();
+    exec_store
+        .admit(
+            &exec_ctx,
+            &cmd,
+            vec![started],
+            &crate::execution::test_fixtures::checkpoint(1),
+        )
+        .await
+        .unwrap();
+    exec_store
+        .append(
+            &exec_ctx,
+            vec![completed],
+            &crate::execution::test_fixtures::checkpoint(2),
+            Some(agent_protocol::AgentExecutionSettlement::Finished {
+                missing_registration: None,
+                memory_usage: vec![],
+                metrics: Default::default(),
+            }),
+        )
+        .await
+        .unwrap();
+
+    let copied = exec_store
+        .fork_session_history(&exec_ctx, &exec_target, "turn", async { Ok(()) })
+        .await
+        .unwrap();
+    assert!(copied > 0);
+
+    let mut forked = source.clone();
+    forked.id = exec_target.session_id.clone();
+    reopened_store
+        .insert_session_in_workspace(&forked, &exec_ctx.workspace.user_id)
+        .await
+        .unwrap();
+
+    // Restart again and verify both source and forked sessions keep sessionKind == standard.
+    drop(exec_store);
+    drop(reopened_store);
+    drop(reopened_storage);
+    let final_storage = crate::sqlite_helpers::file_backed_sqlite(&db_path, 5).await;
+    let final_store = SqliteSessionStore::new(final_storage).await.unwrap();
+    let final_hydrated = final_store
+        .list_hydrated_sessions(&SessionQuery::default())
+        .await
+        .unwrap();
+    assert_eq!(final_hydrated.len(), 2);
+    for (item, _) in &final_hydrated {
+        assert_eq!(item.session_kind, talos_types::SessionKind::Standard);
+        let wire = serde_json::to_value(talos_types::SessionInfo {
+            agent_id: Some(item.agent_id.clone()),
+            node_id: talos_types::LOCAL_COMPUTER_ID.into(),
+            id: item.id.clone(),
+            session_kind: item.session_kind,
+            title: item.title.clone(),
+            user_id: item.user_id.clone(),
+            source_type: item.source_type.clone(),
+            source_provider: item.source_provider.clone(),
+            model_selection: item
+                .conf
+                .model_selection
+                .clone()
+                .unwrap_or_else(|| default_selection.clone()),
+            configured_default_mode: None,
+            effective_mode: None,
+            created_at: item.created_at,
+            last_activity: item.last_activity,
+            message_count: item.message_count,
+            usage: item.usage.clone(),
+            project_id: item.project_id.clone(),
+            current_directory: item.current_directory.clone(),
+            pinned: item.pinned,
+        })
+        .unwrap();
+        assert_eq!(wire["sessionKind"], serde_json::json!("standard"));
+    }
+}

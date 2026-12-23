@@ -449,7 +449,6 @@ async fn personal_product_assembly_has_no_registration_authority() {
             talos_types::CreateNodeRequest {
                 display_name: "not-a-local-registration".into(),
                 owner_user_id: None,
-                endpoint: None,
                 credential_expires_at: chrono::Utc::now().timestamp() + 60,
             },
         )

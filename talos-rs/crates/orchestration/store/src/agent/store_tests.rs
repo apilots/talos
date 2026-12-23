@@ -113,12 +113,7 @@ async fn unified_single_row_preserves_presentation_across_observations_and_compu
         updated_at: created.updated_at,
     };
     let saved = store
-        .save_agent_presentation(
-            LOCAL_COMPUTER_ID,
-            "reviewer",
-            "alice",
-            &updated_presentation,
-        )
+        .save_agent_presentation("reviewer", "alice", &updated_presentation)
         .await
         .unwrap();
     assert_eq!(saved.revision, 2);
@@ -136,21 +131,21 @@ async fn unified_single_row_preserves_presentation_across_observations_and_compu
     assert_eq!(row_count, 1);
 
     let alice_read = store
-        .read_agent_presentation(LOCAL_COMPUTER_ID, "reviewer", "alice")
+        .read_agent_presentation("reviewer", "alice")
         .await
         .unwrap()
         .unwrap();
     assert_eq!(alice_read.revision, 2);
     assert_eq!(alice_read.shape, "hex");
     assert!(store
-        .read_agent_presentation(LOCAL_COMPUTER_ID, "reviewer", "bob")
+        .read_agent_presentation("reviewer", "bob")
         .await
         .unwrap()
         .is_none());
 
     // Conflict when bob or stale revision tries to update.
     assert!(store
-        .save_agent_presentation(LOCAL_COMPUTER_ID, "reviewer", "bob", &updated_presentation)
+        .save_agent_presentation("reviewer", "bob", &updated_presentation)
         .await
         .unwrap_err()
         .is_code(ErrorCode::Conflict));
@@ -183,7 +178,7 @@ async fn unified_single_row_preserves_presentation_across_observations_and_compu
     // Retire and recreate with the same agent_id on the single row.
     store.retire_definition(&target).await.unwrap();
     assert!(store
-        .read_agent_presentation(LOCAL_COMPUTER_ID, "reviewer", "alice")
+        .read_agent_presentation("reviewer", "alice")
         .await
         .unwrap()
         .is_none());
@@ -198,4 +193,68 @@ async fn unified_single_row_preserves_presentation_across_observations_and_compu
             .await
             .unwrap();
     assert_eq!(row_count_after, 1);
+}
+
+#[tokio::test]
+async fn reobserving_retired_agent_preserves_presentation_while_explicit_delete_clears_it() {
+    let (_storage, store) = store().await;
+    let target = AgentRef {
+        node_id: LOCAL_COMPUTER_ID.into(),
+        agent_id: "reviewer".into(),
+    };
+    let obs = observation(&definition());
+    let model_selection = talos_types::ModelSelection {
+        model_ref: talos_types::ModelRef {
+            provider: "anthropic".into(),
+            id: "claude-sonnet".into(),
+        },
+        reasoning_effort: None,
+        agent_options: None,
+    };
+    let initial = agent_protocol::AgentPresentation {
+        shape: "orbit".into(),
+        color: "blue".into(),
+        file_id: String::new(),
+        model_selection: Some(model_selection.clone()),
+        revision: 0,
+        created_at: 0,
+        updated_at: 0,
+    };
+    let created = store
+        .save_agent(&target, "alice", &obs, &initial)
+        .await
+        .unwrap();
+    assert_eq!(created.revision, 1);
+
+    // An older snapshot omitting the agent retires it without deleting presentation.
+    store.observe(LOCAL_COMPUTER_ID, &[]).await.unwrap();
+    assert!(store
+        .read_agent_presentation("reviewer", "alice")
+        .await
+        .unwrap()
+        .is_none());
+
+    // A fresh snapshot restores owner, avatar, model selection, and revision.
+    store
+        .observe(LOCAL_COMPUTER_ID, std::slice::from_ref(&obs))
+        .await
+        .unwrap();
+    let restored = store
+        .read_agent_presentation("reviewer", "alice")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(restored.shape, "orbit");
+    assert_eq!(restored.color, "blue");
+    assert_eq!(restored.model_selection, Some(model_selection));
+    assert_eq!(restored.revision, 1);
+
+    // Explicit deletion clears presentation so re-observing does not resurrect it.
+    store.retire_definition(&target).await.unwrap();
+    store.observe(LOCAL_COMPUTER_ID, &[obs]).await.unwrap();
+    assert!(store
+        .read_agent_presentation("reviewer", "alice")
+        .await
+        .unwrap()
+        .is_none());
 }

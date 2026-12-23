@@ -10,6 +10,10 @@ describe("desktop IPC guard", () => {
     })).toThrow("Invalid desktop renderer params");
   });
   it("allows Computer metadata operations while keeping credentials in the trusted host", () => {
+    expect(() => assertDesktopRendererInvoke("desktop/computerIdentity", null)).not.toThrow();
+    expect(() => assertDesktopRendererInvoke("desktop/computerEnroll", {})).not.toThrow();
+    expect(isDesktopRendererMethod("desktop/workerIdentity")).toBe(false);
+    expect(isDesktopRendererMethod("desktop/workerEnroll")).toBe(false);
     expect(() => assertDesktopRendererInvoke("computer/list", { query: "laptop", limit: 50 })).not.toThrow();
     expect(() => assertDesktopRendererInvoke("computer/read", { nodeId: "node-1" })).not.toThrow();
     expect(() => assertDesktopRendererInvoke("computer/rename", { nodeId: "node-1", displayName: "Laptop" })).not.toThrow();

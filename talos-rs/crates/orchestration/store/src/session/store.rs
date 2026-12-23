@@ -107,7 +107,6 @@ impl SqliteSessionStore {
     fn session_row(record: &SessionRecord, workspace_owner: &str) -> TalosResult<RowBuilder> {
         let mut row = RowBuilder::new();
         row.str("session_key", &record.id)
-            .str("session_kind", record.session_kind.as_str())
             .str("user_id", &record.user_id)
             .str("source_type", record.source_type.as_str())
             .str("source_provider", record.source_provider.as_str())
@@ -576,7 +575,6 @@ impl SessionStore for SqliteSessionStore {
 }
 
 const SESSION_UPSERT_SUFFIX: &str = " ON CONFLICT(session_key) DO UPDATE SET
-    session_kind = excluded.session_kind,
     user_id = excluded.user_id,
     source_type = excluded.source_type,
     source_provider = excluded.source_provider,

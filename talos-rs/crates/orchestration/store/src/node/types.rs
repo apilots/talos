@@ -65,7 +65,6 @@ impl NodeRecord {
             node_id: self.node_id,
             display_name: self.display_name,
             mode,
-            endpoint: None,
             status: self.status,
             health: NodeHealth::Unknown,
             lease_expires_at: None,

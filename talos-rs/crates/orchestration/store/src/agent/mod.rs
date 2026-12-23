@@ -36,14 +36,12 @@ pub trait AgentStore: Send + Sync {
 
     async fn read_agent_presentation(
         &self,
-        node_id: &str,
         agent_id: &str,
         user_id: &str,
     ) -> TalosResult<Option<AgentPresentation>>;
 
     async fn save_agent_presentation(
         &self,
-        node_id: &str,
         agent_id: &str,
         user_id: &str,
         change: &AgentPresentation,
@@ -150,7 +148,6 @@ impl AgentStore for SqliteAgentStore {
     /// Read active user presentation metadata from the unified `agents` row.
     async fn read_agent_presentation(
         &self,
-        _node_id: &str,
         agent_id: &str,
         user_id: &str,
     ) -> TalosResult<Option<AgentPresentation>> {
@@ -173,7 +170,6 @@ impl AgentStore for SqliteAgentStore {
     /// Update presentation metadata on the unified `agents` row with optimistic revision check.
     async fn save_agent_presentation(
         &self,
-        _node_id: &str,
         agent_id: &str,
         user_id: &str,
         change: &AgentPresentation,
@@ -196,12 +192,23 @@ impl AgentStore for SqliteAgentStore {
         Ok(saved)
     }
 
-    /// Retire one confirmed Worker deletion while retaining its historical metadata.
+    /// Retire one confirmed Worker deletion, clearing user presentation while
+    /// retaining the durable Agent identity binding for historical sessions.
     async fn retire_definition(&self, target: &AgentRef) -> TalosResult<()> {
         let mut transaction = self.storage.begin_transaction().await?;
         transaction
             .execute(
-                "UPDATE agents SET retired=1,name_key='' WHERE pending=0 AND agent_id=?",
+                "UPDATE agents
+                 SET retired=1,
+                     name_key='',
+                     user_id='',
+                     shape=NULL,
+                     color=NULL,
+                     file_id=NULL,
+                     model_selection=NULL,
+                     revision=0,
+                     updated_at=0
+                 WHERE pending=0 AND agent_id=?",
                 &[&target.agent_id],
             )
             .await?;
@@ -289,15 +296,7 @@ async fn upsert_observation(
                conversation_session_id=excluded.conversation_session_id,
                name_key=excluded.name_key,
                system=excluded.system,
-               retired=0,
-               user_id=CASE WHEN agents.retired=1 THEN '' ELSE agents.user_id END,
-               shape=CASE WHEN agents.retired=1 THEN NULL ELSE agents.shape END,
-               color=CASE WHEN agents.retired=1 THEN NULL ELSE agents.color END,
-               file_id=CASE WHEN agents.retired=1 THEN NULL ELSE agents.file_id END,
-               model_selection=CASE WHEN agents.retired=1 THEN NULL ELSE agents.model_selection END,
-               revision=CASE WHEN agents.retired=1 THEN 0 ELSE agents.revision END,
-               created_at=CASE WHEN agents.retired=1 THEN excluded.created_at ELSE agents.created_at END,
-               updated_at=CASE WHEN agents.retired=1 THEN 0 ELSE agents.updated_at END",
+               retired=0",
             &[
                 &value.agent_id,
                 value.conversation_session_id.as_deref().unwrap_or(""),

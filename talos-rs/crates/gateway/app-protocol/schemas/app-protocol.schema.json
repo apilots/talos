@@ -5064,7 +5064,7 @@
           "properties": {
             "method": {
               "enum": [
-                "desktop/workerIdentity"
+                "desktop/computerIdentity"
               ],
               "type": "string"
             },
@@ -5082,12 +5082,12 @@
           "properties": {
             "method": {
               "enum": [
-                "desktop/workerEnroll"
+                "desktop/computerEnroll"
               ],
               "type": "string"
             },
             "params": {
-              "$ref": "#/definitions/DesktopWorkerEnrollParams"
+              "$ref": "#/definitions/DesktopComputerEnrollParams"
             }
           },
           "required": [
@@ -7827,6 +7827,7 @@
       "type": "object"
     },
     "CreateNodeRequest": {
+      "additionalProperties": false,
       "description": "Creates a node with a control-plane-generated, immutable UUID.",
       "properties": {
         "credentialExpiresAt": {
@@ -7835,13 +7836,6 @@
         },
         "displayName": {
           "type": "string"
-        },
-        "endpoint": {
-          "description": "None selects an outbound connection; Some requires a nonempty HTTPS origin.",
-          "type": [
-            "string",
-            "null"
-          ]
         },
         "ownerUserId": {
           "type": [
@@ -7956,6 +7950,53 @@
       },
       "required": [
         "nodeId"
+      ],
+      "type": "object"
+    },
+    "DesktopComputerEnrollParams": {
+      "properties": {
+        "nodeId": {
+          "description": "Explicit UUID for credential recovery. Omitted/null enrolls or reuses saved identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "DesktopComputerIdentityResponse": {
+      "properties": {
+        "controlPlaneEndpoint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "controlPlaneTrustedCaPem": {
+          "description": "Public PEM roots for this control plane, when custom trust is configured.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "nodeId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "systemInfo": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/NodeSystemInfo"
+            }
+          ],
+          "description": "Static metadata collected by the local Worker at startup, independent of Server connectivity."
+        }
+      },
+      "required": [
+        "systemInfo"
       ],
       "type": "object"
     },
@@ -8107,53 +8148,6 @@
         "streamId",
         "ticket",
         "viewerId"
-      ],
-      "type": "object"
-    },
-    "DesktopWorkerEnrollParams": {
-      "properties": {
-        "nodeId": {
-          "description": "Explicit UUID for credential recovery. Omitted/null enrolls or reuses saved identity.",
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "type": "object"
-    },
-    "DesktopWorkerIdentityResponse": {
-      "properties": {
-        "controlPlaneEndpoint": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "controlPlaneTrustedCaPem": {
-          "description": "Public PEM roots for this control plane, when custom trust is configured.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "nodeId": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "systemInfo": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/NodeSystemInfo"
-            }
-          ],
-          "description": "Static metadata collected by the local Worker at startup, independent of Server connectivity."
-        }
-      },
-      "required": [
-        "systemInfo"
       ],
       "type": "object"
     },
@@ -9472,6 +9466,12 @@
         "config/update": {
           "$ref": "#/definitions/ConfigResponse"
         },
+        "desktop/computerEnroll": {
+          "$ref": "#/definitions/DesktopComputerIdentityResponse"
+        },
+        "desktop/computerIdentity": {
+          "$ref": "#/definitions/DesktopComputerIdentityResponse"
+        },
         "desktop/open": {
           "$ref": "#/definitions/DesktopViewGrant"
         },
@@ -9483,12 +9483,6 @@
         },
         "desktop/streamSend": {
           "type": "null"
-        },
-        "desktop/workerEnroll": {
-          "$ref": "#/definitions/DesktopWorkerIdentityResponse"
-        },
-        "desktop/workerIdentity": {
-          "$ref": "#/definitions/DesktopWorkerIdentityResponse"
         },
         "event/subscribe": {
           "$ref": "#/definitions/SubscribeTimelineResponse"
@@ -9779,12 +9773,12 @@
         "config/get",
         "config/reload",
         "config/update",
+        "desktop/computerEnroll",
+        "desktop/computerIdentity",
         "desktop/open",
         "desktop/streamClose",
         "desktop/streamOpen",
         "desktop/streamSend",
-        "desktop/workerEnroll",
-        "desktop/workerIdentity",
         "event/subscribe",
         "event/unsubscribe",
         "file/content",
@@ -13317,12 +13311,6 @@
         "displayName": {
           "type": "string"
         },
-        "endpoint": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "health": {
           "$ref": "#/definitions/NodeHealth"
         },
@@ -13476,7 +13464,7 @@
             "null"
           ]
         },
-        "workerVersion": {
+        "runtimeVersion": {
           "type": "string"
         }
       },
@@ -13487,7 +13475,7 @@
         "memoryBytes",
         "networkInterfaces",
         "os",
-        "workerVersion"
+        "runtimeVersion"
       ],
       "type": "object"
     },
@@ -15819,7 +15807,7 @@
       "type": "object"
     },
     "RenameComputerRequest": {
-      "description": "Only the display name changes; endpoint, lease and status remain intact.",
+      "description": "Only the display name changes; lease and status remain intact.",
       "properties": {
         "displayName": {
           "type": "string"
@@ -16485,7 +16473,7 @@
           "properties": {
             "method": {
               "enum": [
-                "desktop/worker/failed"
+                "desktop/computer/failed"
               ],
               "type": "string"
             },
@@ -16503,7 +16491,7 @@
           "properties": {
             "method": {
               "enum": [
-                "desktop/worker/ready"
+                "desktop/computer/ready"
               ],
               "type": "string"
             }
@@ -22131,14 +22119,14 @@
     "delete_computer_response": {
       "$ref": "#/definitions/DeleteComputerResponse"
     },
+    "desktop_computer_identity_response": {
+      "$ref": "#/definitions/DesktopComputerIdentityResponse"
+    },
     "desktop_open_request": {
       "$ref": "#/definitions/DesktopOpenRequest"
     },
     "desktop_view_grant": {
       "$ref": "#/definitions/DesktopViewGrant"
-    },
-    "desktop_worker_identity_response": {
-      "$ref": "#/definitions/DesktopWorkerIdentityResponse"
     },
     "error": {
       "$ref": "#/definitions/AppServerErrorBody"
@@ -22524,9 +22512,9 @@
     "config_response",
     "created_node",
     "delete_computer_response",
+    "desktop_computer_identity_response",
     "desktop_open_request",
     "desktop_view_grant",
-    "desktop_worker_identity_response",
     "error",
     "event_unsubscribe_response",
     "file_content_response",

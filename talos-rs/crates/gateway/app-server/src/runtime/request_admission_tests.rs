@@ -60,7 +60,7 @@ async fn local_requests_and_desktop_input_remain_authenticated_and_responsive_du
     // These trusted-host bootstrap reads preserve the initialized actor and
     // their original credential exemption; account data still requires a token.
     for (id, method, params) in [
-        (40, "desktop/workerIdentity", json!(null)),
+        (40, "desktop/computerIdentity", json!(null)),
         (41, "auth/session/read", json!({})),
     ] {
         let request = json!({"jsonrpc":"2.0","id":id,"method":method,"params":params});

@@ -6,8 +6,8 @@ fn declarations() -> Vec<(String, String)> {
         talos_types::DesktopStreamOpen,
         talos_types::DesktopStreamSend,
         talos_types::DesktopStreamClose,
-        talos_types::DesktopWorkerIdentityResponse,
-        talos_types::DesktopWorkerEnrollParams,
+        talos_types::DesktopComputerIdentityResponse,
+        talos_types::DesktopComputerEnrollParams,
         talos_types::DesktopViewGrant,
         talos_types::DesktopOpenRequest,
     )

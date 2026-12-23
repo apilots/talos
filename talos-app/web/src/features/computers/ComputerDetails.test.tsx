@@ -17,7 +17,7 @@ it.each(["en", "zh-CN"])("retains metadata and field layout when unavailable or 
   const systemInfo: AppProtocol.NodeSystemInfo = {
     os: "linux", osVersion: "Ubuntu 24.04", architecture: "x86_64", hostname: "retained-build-worker.example",
     cpuModel: "Fixture CPU", logicalCpuCount: 2, memoryBytes: 4 * 1024 ** 3, boardModel: null,
-    graphics: [], networkInterfaces: [{ name: "eth0", macAddress: "00:11:22:33:44:55" }], workerVersion: "0.1.18",
+    graphics: [], networkInterfaces: [{ name: "eth0", macAddress: "00:11:22:33:44:55" }], runtimeVersion: "0.1.18",
   };
   let node = { ...topologyNodes[0], systemInfo } as AppProtocol.NodeInfo;
   const show = () => <I18nextProvider i18n={i18n}><ComputerDetails node={node} connectionsHub="https://control.example" /></I18nextProvider>;

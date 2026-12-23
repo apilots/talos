@@ -14,5 +14,5 @@ async fn current_worker_report_is_typed_and_contains_real_execution_environment_
         assert!(info.cpu_model.is_some());
     }
     assert!(info.network_interfaces.len() <= 32);
-    assert_eq!(info.worker_version, env!("CARGO_PKG_VERSION"));
+    assert_eq!(info.runtime_version, env!("CARGO_PKG_VERSION"));
 }

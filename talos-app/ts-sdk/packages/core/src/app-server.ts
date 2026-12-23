@@ -171,9 +171,9 @@ export class AppServerClient extends GeneratedGatewayClient {
       if (!this.desktopStream) throw new Error("Desktop media adapter is unavailable.");
       return this.desktopStream.connect(grant);
     },
-    workerIdentity: () => super.desktopWorkerIdentity(),
-    enrollWorker: (params: AppProtocol.DesktopWorkerEnrollParams) =>
-      super.desktopWorkerEnroll(params),
+    computerIdentity: () => super.desktopComputerIdentity(),
+    enrollComputer: (params: AppProtocol.DesktopComputerEnrollParams) =>
+      super.desktopComputerEnroll(params),
   };
 
   authLogout(): Promise<AppProtocol.AuthLogoutResponse> {

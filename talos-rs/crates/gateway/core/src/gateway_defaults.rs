@@ -4,7 +4,7 @@ talos_app_protocol::gateway_method_policy! {
     gateway_default, service;
     skip:
         Initialize, DesktopStreamOpen, DesktopStreamSend, DesktopStreamClose,
-        DesktopWorkerIdentity, DesktopWorkerEnroll, ComputerLocal, EventUnsubscribe,
+        DesktopComputerIdentity, DesktopComputerEnroll, ComputerLocal, EventUnsubscribe,
         TrajectoryCapabilities,
         TurnStart, FileUpload, AuthLoginStart;
     trajectory: TrajectoryReadTurn, TrajectoryReadRequest, TrajectoryReadTool, TrajectoryReadPayload;

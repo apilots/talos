@@ -117,20 +117,20 @@ async fn gateway_create_computer_validates_endpoint_trimmed_display_name_conflic
 
     // (a) Non-null endpoint rejected BEFORE submitting to Connections, with zero DB rows created.
     for endpoint in ["https://remote.example", ""] {
-        let err = management
-            .create(
-                &actor,
-                CreateNodeRequest {
-                    display_name: "Endpoint Node".into(),
-                    endpoint: Some(endpoint.into()),
-                    owner_user_id: None,
-                    credential_expires_at: expires_at,
-                },
-            )
-            .await
-            .err()
-            .expect("endpoint must be rejected");
-        assert!(err.is_code(ErrorCode::InvalidRequest));
+        let payload = serde_json::json!({
+            "displayName": "Endpoint Node",
+            "endpoint": endpoint,
+            "ownerUserId": null,
+            "credentialExpiresAt": expires_at,
+        });
+        assert!(serde_json::from_value::<CreateNodeRequest>(payload.clone()).is_err());
+        let err =
+            talos_app_protocol::requests::ClientRequest::decode("computer/create", Some(payload))
+                .unwrap_err();
+        assert_eq!(
+            err.code,
+            talos_app_protocol::errors::AppServerErrorCode::InvalidParams
+        );
         assert_eq!(row_count().await, 0);
     }
 
@@ -140,7 +140,6 @@ async fn gateway_create_computer_validates_endpoint_trimmed_display_name_conflic
             &actor,
             CreateNodeRequest {
                 display_name: "  My Studio Mac  ".into(),
-                endpoint: None,
                 owner_user_id: None,
                 credential_expires_at: expires_at,
             },
@@ -151,7 +150,6 @@ async fn gateway_create_computer_validates_endpoint_trimmed_display_name_conflic
         Err(err) => panic!("trimmed display_name should succeed: {err}"),
     };
     assert_eq!(created.node.display_name, "My Studio Mac");
-    assert_eq!(created.node.endpoint, None);
     assert_eq!(created.credential.node_id, created.node.node_id);
     assert!(!created.credential.token.is_empty());
     assert_eq!(row_count().await, 1);
@@ -173,7 +171,6 @@ async fn gateway_create_computer_validates_endpoint_trimmed_display_name_conflic
             &actor,
             CreateNodeRequest {
                 display_name: "  my studio mac ".into(),
-                endpoint: None,
                 owner_user_id: None,
                 credential_expires_at: expires_at,
             },
@@ -190,7 +187,6 @@ async fn gateway_create_computer_validates_endpoint_trimmed_display_name_conflic
             &actor,
             CreateNodeRequest {
                 display_name: "Bob Node".into(),
-                endpoint: None,
                 owner_user_id: Some("bob".into()),
                 credential_expires_at: expires_at,
             },
@@ -235,7 +231,6 @@ async fn gateway_create_computer_rejects_mismatched_response_owner_and_local_id_
                         node_id: node_id.clone(),
                         display_name: req.display_name,
                         mode: NodeMode::Remote,
-                        endpoint: None,
                         status: NodeStatus::Enabled,
                         health: NodeHealth::Unknown,
                         lease_expires_at: None,
@@ -277,7 +272,6 @@ async fn gateway_create_computer_rejects_mismatched_response_owner_and_local_id_
                 &actor,
                 CreateNodeRequest {
                     display_name: "  Safe Box  ".into(),
-                    endpoint: None,
                     owner_user_id: None,
                     credential_expires_at: expires_at,
                 },

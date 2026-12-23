@@ -108,7 +108,7 @@ it.each(["en", "zh-CN"])("keeps local hardware and runtime visible without grant
   const local = { ...topologyNodes[0], nodeId: node.nodeId, displayName: "Local hardware", ownerUserId: "alice",
     systemInfo: { os: "macOs" as const, osVersion: "macOS", architecture: "aarch64", hostname: "local-host",
       cpuModel: "Local CPU", logicalCpuCount: 8, memoryBytes: 16 * 1024 ** 3, boardModel: null,
-      graphics: [], networkInterfaces: [], workerVersion: "0.1.19" },
+      graphics: [], networkInterfaces: [], runtimeVersion: "0.1.19" },
   };
   const { onOpen } = await show(locale, { localId: node.nodeId, localNode: local, localRuntime: { kind: "ready", message: null } });
   const labels = computerResources[locale as keyof typeof computerResources];
@@ -125,7 +125,7 @@ it("retains directory ownership and access status over a synthetic local row", a
   const local = { ...node, displayName: "This computer", mode: "local" as const, ownerUserId: null, status: "enabled" as const };
   const systemInfo: AppProtocol.NodeSystemInfo = { os: "macOs", osVersion: "macOS", architecture: "aarch64", hostname: "registered-host",
     cpuModel: null, logicalCpuCount: 8, memoryBytes: 16 * 1024 ** 3, boardModel: null,
-    graphics: [], networkInterfaces: [], workerVersion: "0.1.19" };
+    graphics: [], networkInterfaces: [], runtimeVersion: "0.1.19" };
   mocks.read.mockReturnValue({ data: { ...node, displayName: "Registered local", status: "disabled", systemInfo }, error: null, refetch: mocks.retry });
   await show("en", { localId: node.nodeId, localNode: local, localRuntime: { kind: "ready", message: null } });
   expect(screen.getByRole("heading", { name: "Registered local" })).toBeVisible();

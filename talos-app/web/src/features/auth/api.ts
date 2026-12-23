@@ -9,7 +9,7 @@ import { getDesktopBridge, isDesktopRuntime } from "@/shared/api/desktop-client"
 import { clearWebAuthToken } from "./web-auth-session";
 
 export interface HealthResponse {
-  desktopWorker?: AppProtocol.DesktopWorkerIdentityResponse;
+  desktopWorker?: AppProtocol.DesktopComputerIdentityResponse;
   status: string;
   service: string;
   timestamp: string;
@@ -59,7 +59,7 @@ export async function getGatewayHealth(): Promise<HealthResponse> {
       throw new Error("Desktop runtime bridge is not available.");
     }
     const serverInfo = await getDesktopServerInfo(bridge);
-    const desktopWorker = await createElectronAppServerClient(bridge).desktop.workerIdentity();
+    const desktopWorker = await createElectronAppServerClient(bridge).desktop.computerIdentity();
     return {
       desktopWorker,
       status: "ok",

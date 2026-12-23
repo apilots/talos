@@ -182,7 +182,7 @@ it.each([false, true])("keeps personal Session and Project display bindings outs
 
 it("keeps the current Host's registered UUID on local detail and mutation responses", async () => {
   const { invoke, http } = account(true);
-  invoke.mockImplementation((method: string) => Promise.resolve({ status: "success", data: method === "desktop/workerIdentity"
+  invoke.mockImplementation((method: string) => Promise.resolve({ status: "success", data: method === "desktop/computerIdentity"
     ? { nodeId: "own-registered-uuid" }
     : { session: { id: "session", nodeId: "local" } } }));
   window.history.replaceState(null, "", sessionPath("session", "own-registered-uuid"));

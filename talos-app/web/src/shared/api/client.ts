@@ -177,7 +177,7 @@ export function getTalosClient(target?: string | ClientTarget): TalosWebClient |
     scope,
     state.connection.authStatus === "authenticated",
     async () => {
-      const response = await bridge.invoke<import("@talos/sdk-core").AppProtocol.DesktopWorkerIdentityResponse>("desktop/workerIdentity", null);
+      const response = await bridge.invoke<import("@talos/sdk-core").AppProtocol.DesktopComputerIdentityResponse>("desktop/computerIdentity", null);
       if (response.status === "error") throw new TalosApiError(response.error);
       return response.data.nodeId;
     },

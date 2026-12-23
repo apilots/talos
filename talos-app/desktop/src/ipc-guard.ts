@@ -195,8 +195,8 @@ const DESKTOP_RENDERER_METHOD_GUARDS = {
   "agent/create": agentCreateParams,
   "agent/update": agentUpdateParams,
   "agent/delete": agentDeleteParams,
-  "desktop/workerIdentity": (params) => params === null || params === undefined,
-  "desktop/workerEnroll": (params) => isRecord(params) && (params.nodeId === undefined || params.nodeId === null || typeof params.nodeId === "string"),
+  "desktop/computerIdentity": (params) => params === null || params === undefined,
+  "desktop/computerEnroll": (params) => isRecord(params) && (params.nodeId === undefined || params.nodeId === null || typeof params.nodeId === "string"),
   "computer/list": (params) => isRecord(params) &&
     [params.query, params.cursor].every((value) => value == null || typeof value === "string") &&
     (params.limit == null || (typeof params.limit === "number" && Number.isInteger(params.limit) && params.limit >= 0)),

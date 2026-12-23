@@ -6,7 +6,7 @@ use ts_rs::TS;
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
-pub struct DesktopWorkerIdentityResponse {
+pub struct DesktopComputerIdentityResponse {
     /// Static metadata collected by the local Worker at startup, independent of Server connectivity.
     pub system_info: crate::NodeSystemInfo,
     pub node_id: Option<String>,
@@ -21,7 +21,7 @@ pub struct DesktopWorkerIdentityResponse {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
-pub struct DesktopWorkerEnrollParams {
+pub struct DesktopComputerEnrollParams {
     /// Explicit UUID for credential recovery. Omitted/null enrolls or reuses saved identity.
     #[ts(optional = nullable)]
     pub node_id: Option<String>,

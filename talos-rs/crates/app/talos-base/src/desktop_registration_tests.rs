@@ -236,7 +236,7 @@ async fn desktop_worker_identity_returns_local_system_info_without_server_or_enr
     fixture.stop.cancel();
     fixture.server.await.unwrap().unwrap();
     assert!(host.worker.lock().await.is_none());
-    let expected = talos_types::DesktopWorkerIdentityResponse {
+    let expected = talos_types::DesktopComputerIdentityResponse {
         system_info: fixture
             .runtime
             .worker
@@ -255,7 +255,7 @@ async fn desktop_worker_identity_returns_local_system_info_without_server_or_enr
         std::time::Duration::from_secs(1),
         host.dispatch(
             &Actor::regular("anonymous"),
-            talos_app_protocol::requests::ClientRequest::decode("desktop/workerIdentity", None)
+            talos_app_protocol::requests::ClientRequest::decode("desktop/computerIdentity", None)
                 .unwrap(),
         ),
     )
@@ -264,7 +264,7 @@ async fn desktop_worker_identity_returns_local_system_info_without_server_or_enr
     .unwrap();
     assert_eq!(reply.body, serde_json::to_value(&expected).unwrap());
     assert_eq!(
-        serde_json::from_value::<talos_types::DesktopWorkerIdentityResponse>(reply.body).unwrap(),
+        serde_json::from_value::<talos_types::DesktopComputerIdentityResponse>(reply.body).unwrap(),
         expected
     );
     fixture.runtime.shutdown().await.unwrap();
@@ -324,7 +324,7 @@ async fn desktop_enrollment_registers_reuses_renamed_uuid_and_recovers_credentia
     let reply = host
         .dispatch(
             &Actor::regular("anonymous"),
-            talos_app_protocol::requests::ClientRequest::decode("desktop/workerIdentity", None)
+            talos_app_protocol::requests::ClientRequest::decode("desktop/computerIdentity", None)
                 .unwrap(),
         )
         .await
@@ -334,7 +334,7 @@ async fn desktop_enrollment_registers_reuses_renamed_uuid_and_recovers_credentia
         .dispatch(
             &Actor::regular("user-2").with_access_token("user-2"),
             talos_app_protocol::requests::ClientRequest::decode(
-                "desktop/workerEnroll",
+                "desktop/computerEnroll",
                 Some(serde_json::json!({"nodeId": null})),
             )
             .unwrap(),
@@ -344,7 +344,6 @@ async fn desktop_enrollment_registers_reuses_renamed_uuid_and_recovers_credentia
     let info = fixture.registered(&node_id).await;
     assert_eq!(info.system_info.as_ref(), Some(&identity.system_info));
     assert_eq!(info.display_name, "Original laptop");
-    assert_eq!(info.endpoint, None);
     assert!(info.available);
     assert!(fixture.config.talos_paths().sqlite_db.exists());
     let context = agent_protocol::EnvironmentContext {
@@ -518,8 +517,8 @@ async fn desktop_enrollment_registers_reuses_renamed_uuid_and_recovers_credentia
     }});
     let frames = format!(
         "{initialize}\n{}\n{}\n",
-        serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "desktop/workerIdentity"}),
-        serde_json::json!({"jsonrpc": "2.0", "id": 3, "method": "desktop/workerIdentity", "params": null})
+        serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "desktop/computerIdentity"}),
+        serde_json::json!({"jsonrpc": "2.0", "id": 3, "method": "desktop/computerIdentity", "params": null})
     );
     client.write_all(frames.as_bytes()).await.unwrap();
     client.shutdown().await.unwrap();
@@ -606,8 +605,8 @@ async fn desktop_observes_revoked_saved_registration_and_recovers_same_uuid() {
             let line = replies.next_line().await.unwrap().unwrap();
             let notification: serde_json::Value = serde_json::from_str(&line).unwrap();
             match notification["method"].as_str() {
-                Some("desktop/worker/failed") => break notification,
-                Some("desktop/worker/ready") => {}
+                Some("desktop/computer/failed") => break notification,
+                Some("desktop/computer/ready") => {}
                 other => panic!("Unexpected lifecycle notice: {other:?}"),
             }
         }
@@ -650,7 +649,6 @@ async fn desktop_pending_first_enrollment_requires_explicit_owned_uuid() {
             talos_types::CreateNodeRequest {
                 display_name: "Lost response computer".into(),
                 owner_user_id: Some("user-1".into()),
-                endpoint: None,
                 credential_expires_at: CloudSessionCache::now_ms() / 1000 + 3600,
             },
         )
@@ -750,7 +748,7 @@ async fn desktop_sign_out_releases_worker_lock_before_shared_sync_cleanup() {
     let actor = Actor::regular("user-1").with_access_token("user-1");
     let enroll = host.dispatch(
         &actor,
-        ClientRequest::decode("desktop/workerEnroll", Some(serde_json::json!({}))).unwrap(),
+        ClientRequest::decode("desktop/computerEnroll", Some(serde_json::json!({}))).unwrap(),
     );
     tokio::pin!(enroll);
     assert!(futures_util::poll!(&mut enroll).is_pending());

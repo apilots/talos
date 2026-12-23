@@ -650,12 +650,12 @@ async fn create_computer_validates_endpoint_display_name_conflicts_and_owner_wit
                 "/v1/computers",
                 Some("alice-token"),
                 None,
-                Some(&CreateNodeRequest {
-                    display_name: "Endpoint Reject".into(),
-                    endpoint: Some(endpoint.into()),
-                    owner_user_id: None,
-                    credential_expires_at: expires_at,
-                }),
+                Some(&serde_json::json!({
+                    "displayName": "Endpoint Reject",
+                    "endpoint": endpoint,
+                    "ownerUserId": null,
+                    "credentialExpiresAt": expires_at,
+                })),
             )
             .await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -675,7 +675,6 @@ async fn create_computer_validates_endpoint_display_name_conflicts_and_owner_wit
             None,
             Some(&CreateNodeRequest {
                 display_name: "  Studio Box  ".into(),
-                endpoint: None,
                 owner_user_id: None,
                 credential_expires_at: expires_at,
             }),
@@ -684,7 +683,6 @@ async fn create_computer_validates_endpoint_display_name_conflicts_and_owner_wit
     assert_eq!(ok_status, StatusCode::OK);
     let created: CreatedNode = decode_success(&ok_bytes);
     assert_eq!(created.node.display_name, "Studio Box");
-    assert_eq!(created.node.endpoint, None);
     assert_eq!(created.credential.node_id, created.node.node_id);
     assert!(!created.credential.token.is_empty());
     assert_eq!(row_count().await, 1);
@@ -708,7 +706,6 @@ async fn create_computer_validates_endpoint_display_name_conflicts_and_owner_wit
             None,
             Some(&CreateNodeRequest {
                 display_name: "  studio box  ".into(),
-                endpoint: None,
                 owner_user_id: None,
                 credential_expires_at: expires_at,
             }),
@@ -730,7 +727,6 @@ async fn create_computer_validates_endpoint_display_name_conflicts_and_owner_wit
             None,
             Some(&CreateNodeRequest {
                 display_name: "Other Owner".into(),
-                endpoint: None,
                 owner_user_id: Some("bob".into()),
                 credential_expires_at: expires_at,
             }),

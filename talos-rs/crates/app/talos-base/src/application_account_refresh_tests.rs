@@ -78,7 +78,6 @@ async fn account_maintenance_reuses_auth_context_and_records_owned_lifetime() {
             node_id: "foreign-node".into(),
             display_name: "Foreign Node".into(),
             mode: talos_types::NodeMode::Remote,
-            endpoint: None,
             status: talos_types::NodeStatus::Enabled,
             health: talos_types::NodeHealth::Healthy,
             lease_expires_at: None,

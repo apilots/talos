@@ -33,7 +33,7 @@ def exercise_worktree(page, token, home, model):
     (worktree / 'bound-pixel.png').write_bytes(PNG)
     outside = checkout / 'outside.md'
     outside.write_text('# Outside the worktree\n')
-    identity = data(page.evaluate('async () => window.talos.invoke("desktop/workerIdentity", null)'))
+    identity = data(page.evaluate('async () => window.talos.invoke("desktop/computerIdentity", null)'))
     node = identity['nodeId']
     project = invoke(page, token, 'project/create', {
         'nodeId': node, 'name': 'Worktree preview project', 'directory': str(checkout),
@@ -134,7 +134,7 @@ def exercise(page, token, destination, markdown, endpoint, *, model):
         expect(page.get_by_role('menuitem', name='Safari', exact=True)).to_be_visible()
     page.screenshot(path=str(REPORT / 'native-target-menu.png'), full_page=True)
     page.keyboard.press('Escape')
-    identity = data(page.evaluate('async () => window.talos.invoke("desktop/workerIdentity", null)'))
+    identity = data(page.evaluate('async () => window.talos.invoke("desktop/computerIdentity", null)'))
     exercise_git_composer(page, token, home, model, identity['nodeId'])
     exercise_worktree(page, token, home, model)
     page.goto(page.url.split('#', 1)[0] + '#/files')

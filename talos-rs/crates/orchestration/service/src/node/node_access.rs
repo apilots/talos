@@ -452,7 +452,6 @@ impl NodeAccess {
                 node_id: node_id.clone(),
                 display_name: display_name.to_owned(),
                 mode: NodeMode::Remote,
-                endpoint: None,
                 status: NodeStatus::Enabled,
                 health: NodeHealth::Unknown,
                 lease_expires_at: None,

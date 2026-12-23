@@ -14,7 +14,7 @@ export function ComputerDetails({ node, connectionsHub }: { node: AppProtocol.No
     ["cpuCount", info?.logicalCpuCount || undefined],
     ["memory", info?.memoryBytes ? `${(info.memoryBytes / 1024 ** 3).toLocaleString(i18n.language, { maximumFractionDigits: 1 })} GiB` : undefined],
     ["board", info?.boardModel], ["graphics", info?.graphics.join(", ") || undefined],
-    ["workerVersion", info?.workerVersion], ["heartbeat", timestamp(node.lastHeartbeatAt)],
+    ["runtimeVersion", info?.runtimeVersion], ["heartbeat", timestamp(node.lastHeartbeatAt)],
     ["created", timestamp(node.createdAt)], ["updated", timestamp(node.updatedAt)],
     ["owner", node.ownerUserId], ["controlPlane", connectionsHub], ["nodeId", node.nodeId],
   ];

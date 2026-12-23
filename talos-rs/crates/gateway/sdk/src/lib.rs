@@ -14,7 +14,7 @@ talos_app_protocol::gateway_method_policy! {
     sdk_client_policy, standard;
     manual:
         Initialize, DesktopStreamOpen, DesktopStreamSend, DesktopStreamClose,
-        DesktopWorkerIdentity, DesktopWorkerEnroll,
+        DesktopComputerIdentity, DesktopComputerEnroll,
         FilePreviewPrepare, FilePreviewRead, FilePreviewClose, ComputerLocal,
         TrajectoryCapabilities,
         EventUnsubscribe, FileUpload, FileContent, AuthLogout, AuthLoginStatus, AuthSessionClear;

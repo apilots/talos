@@ -87,7 +87,6 @@ CREATE TABLE sessions (
     created_at INTEGER NOT NULL DEFAULT 0,
     tree_root_session_id TEXT,
     workspace_user_id TEXT,
-    session_kind TEXT NOT NULL DEFAULT 'standard' CHECK (session_kind IN ('standard')),
     read_only INTEGER NOT NULL DEFAULT 0 CHECK (read_only IN (0, 1)),
     binding_json TEXT,
     generation INTEGER NOT NULL DEFAULT 0,

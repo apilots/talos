@@ -126,7 +126,7 @@ export function useLocalComputer() {
   const bridge = getDesktopBridge();
   const runtime = useAppStore((state) => state.connection.desktopRuntimeState);
   const identity = useQuery({ queryKey: ["talos", scope, "local-computer"], enabled: Boolean(bridge),
-    queryFn: () => createElectronAppServerClient(getDesktopBridge()!).desktop.workerIdentity(), refetchInterval: 5_000, retry: false });
+    queryFn: () => createElectronAppServerClient(getDesktopBridge()!).desktop.computerIdentity(), refetchInterval: 5_000, retry: false });
   return { nodeId: bridge && identity.data ? identity.data.nodeId ?? "local" : undefined, runtime, identity };
 }
 
@@ -147,7 +147,7 @@ export function useComputers() {
     ? list.data?.pages.flatMap((page) => page.data).find((node) => node.nodeId === localId)
     : undefined;
   const local: AppProtocol.NodeInfo | undefined = bridge && localId ? mergeLocalComputer({
-    nodeId: localId, displayName: t("local"), mode: "local", endpoint: null,
+    nodeId: localId, displayName: t("local"), mode: "local",
     status: "enabled", health: "unknown", leaseExpiresAt: null, lastHeartbeatAt: null,
     createdAt: 0, updatedAt: 0, ownerUserId: null,
     credentialExpiresAt: null,

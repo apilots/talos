@@ -100,8 +100,8 @@ async fn retained_metadata_and_identity_do_not_wait_for_registration_retirement(
                 &actor,
                 ClientRequest {
                     computer_id: None,
-                    method: ClientMethod::DesktopWorkerIdentity,
-                    params: ClientRequestParams::DesktopWorkerIdentity(Default::default()),
+                    method: ClientMethod::DesktopComputerIdentity,
+                    params: ClientRequestParams::DesktopComputerIdentity(Default::default()),
                 },
             )
             .await
@@ -194,7 +194,6 @@ async fn signed_in_desktop_routes_local_and_remote_agent_management_through_comp
             &actor,
             talos_types::CreateNodeRequest {
                 display_name: "Remote Computer".into(),
-                endpoint: None,
                 owner_user_id: None,
                 credential_expires_at: chrono::Utc::now().timestamp() + 3600,
             },

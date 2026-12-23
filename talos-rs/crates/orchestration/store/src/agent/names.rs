@@ -92,6 +92,9 @@ impl SqliteAgentStore {
 
     /// Clear pending name reservations after observing a local snapshot.
     /// Local writes and snapshots serialize under the local inventory guard.
+    /// Pending reservations guard YAML + SQLite publication within one process;
+    /// cross-process Agent writes are out of scope because only Desktop/Web
+    /// manage Agent definitions (TUI has no such entry).
     pub(super) async fn reconcile_name_reservations(
         transaction: &mut dyn StorageTransaction,
     ) -> TalosResult<()> {

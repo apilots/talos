@@ -24,8 +24,8 @@ interface GatewayRpcResults {
   "desktop/streamOpen": null;
   "desktop/streamSend": null;
   "desktop/streamClose": null;
-  "desktop/workerIdentity": AppProtocol.DesktopWorkerIdentityResponse;
-  "desktop/workerEnroll": AppProtocol.DesktopWorkerIdentityResponse;
+  "desktop/computerIdentity": AppProtocol.DesktopComputerIdentityResponse;
+  "desktop/computerEnroll": AppProtocol.DesktopComputerIdentityResponse;
   "computer/local": AppProtocol.LocalComputerResponse;
   "computer/list": AppProtocol.ComputerListResponse;
   "computer/read": AppProtocol.NodeInfo;
@@ -352,12 +352,12 @@ export abstract class GeneratedGatewayClient {
     return this.call("desktop/streamClose", request);
   }
 
-  protected desktopWorkerIdentity() {
-    return this.call("desktop/workerIdentity", null);
+  protected desktopComputerIdentity() {
+    return this.call("desktop/computerIdentity", null);
   }
 
-  protected desktopWorkerEnroll(request: GatewayRpcMethodMap["desktop/workerEnroll"]["params"]) {
-    return this.call("desktop/workerEnroll", request);
+  protected desktopComputerEnroll(request: GatewayRpcMethodMap["desktop/computerEnroll"]["params"]) {
+    return this.call("desktop/computerEnroll", request);
   }
 
   localComputer() {

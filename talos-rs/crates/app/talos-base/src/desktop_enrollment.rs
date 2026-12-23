@@ -9,7 +9,7 @@ use talos_auth::{CloudSessionCache, RequestIdentity};
 use talos_config::{AgentNodeRunnerConfig, AgentNodeTransport, Config};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::{
-    CreateNodeRequest, DesktopWorkerIdentityResponse, NodeInfo, NodeMode, NodeStatus,
+    CreateNodeRequest, DesktopComputerIdentityResponse, NodeInfo, NodeMode, NodeStatus,
     RotateCredentialRequest,
 };
 
@@ -45,7 +45,7 @@ impl DesktopApplication {
         &self,
         recover_node_id: Option<String>,
         request_actor: Option<&talos_service::Actor>,
-    ) -> TalosResult<DesktopWorkerIdentityResponse> {
+    ) -> TalosResult<DesktopComputerIdentityResponse> {
         let identity = ComputerEnrollment {
             host: &self.host,
             config: &self.config,
@@ -70,7 +70,7 @@ impl ComputerEnrollment<'_> {
         &self,
         recover_node_id: Option<String>,
         signed_in: Option<&talos_auth::RequestIdentity>,
-    ) -> TalosResult<DesktopWorkerIdentityResponse> {
+    ) -> TalosResult<DesktopComputerIdentityResponse> {
         self.enroll(recover_node_id, signed_in, None).await
     }
 
@@ -79,7 +79,7 @@ impl ComputerEnrollment<'_> {
         recover_node_id: Option<String>,
         signed_in: Option<&talos_auth::RequestIdentity>,
         request_actor: Option<&talos_service::Actor>,
-    ) -> TalosResult<DesktopWorkerIdentityResponse> {
+    ) -> TalosResult<DesktopComputerIdentityResponse> {
         // Serialize host enrollment and shutdown; ConfigStore's barrier also prevents a second process creating a duplicate.
         let mut active = self.worker.lock().await;
         let expected_token = match request_actor {
@@ -178,7 +178,7 @@ impl ComputerEnrollment<'_> {
             *active = Some(ConnectionsSession::start(client, credential, system_info));
         }
         let runner = config.agent_node.runner.expect("prepared identity");
-        Ok(DesktopWorkerIdentityResponse {
+        Ok(DesktopComputerIdentityResponse {
             system_info: self.execution.system_info().clone(),
             node_id: Some(runner.node_id),
             control_plane_endpoint: Some(runner.control_plane_endpoint),
@@ -348,7 +348,6 @@ impl ComputerEnrollment<'_> {
                     token,
                     &CreateNodeRequest {
                         display_name: self.device_name.to_owned(),
-                        endpoint: None,
                         owner_user_id: None,
                         credential_expires_at: expires_at,
                     },
@@ -373,7 +372,6 @@ impl ComputerEnrollment<'_> {
             };
             if created.node.owner_user_id.as_deref() != Some(&actor.user_id)
                 || created.node.mode != NodeMode::Remote
-                || created.node.endpoint.is_some()
             {
                 return Err(TalosError::internal(
                     "Control plane returned an invalid Worker ownership or transport",

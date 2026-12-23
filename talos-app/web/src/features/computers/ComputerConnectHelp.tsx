@@ -11,7 +11,7 @@ export function ComputerConnectHelp({ scope }: { scope: string }) {
   const reconnect = useMutation({
     mutationFn: async () => {
       const bridge = getDesktopBridge();
-      if (bridge) await createElectronAppServerClient(bridge).desktop.enrollWorker({});
+      if (bridge) await createElectronAppServerClient(bridge).desktop.enrollComputer({});
     },
     onSuccess: () => queries.invalidateQueries({ queryKey: ["talos", scope] }),
   });

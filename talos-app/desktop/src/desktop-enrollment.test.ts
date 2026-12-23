@@ -56,7 +56,7 @@ describe("Desktop account lifecycle", () => {
     const factory = vi.fn().mockReturnValue(bridge);
     const invoke = bridge.invoke.bind(bridge);
     vi.spyOn(bridge, "invoke").mockImplementation(<T>(method: AppProtocol.ClientMethod, params: unknown): Promise<T> => {
-      if (method === "desktop/workerIdentity") {
+      if (method === "desktop/computerIdentity") {
         return Promise.reject(new Error("Worker identity unavailable"));
       }
       return invoke<T>(method, params);
@@ -66,7 +66,7 @@ describe("Desktop account lifecycle", () => {
     const controller = new DesktopAppServerController({ desktopHost: true, bridgeFactory: factory, onRuntimeState: states });
     try {
       await controller.connect();
-      await expect(controller.invoke("desktop/workerIdentity", null)).rejects.toThrow("Worker identity unavailable");
+      await expect(controller.invoke("desktop/computerIdentity", null)).rejects.toThrow("Worker identity unavailable");
       expect(states.mock.calls.at(-1)?.[0].kind).toBe("ready");
       const login = await controller.invoke<AppProtocol.CloudLoginStatusResponse>("auth/login/status", { login_id: "login-1" });
       expect(login.status).toBe("authenticated");
@@ -84,7 +84,7 @@ it.each(["permissionDenied", "serviceUnavailable"] as const)("keeps %s Worker re
     await controller.connect();
     const error: AppProtocol.ApiError = { code, message: "Worker registration failed.", localization: null };
     const connectedStateCount = states.mock.calls.length;
-    bridge.emitNotification({ jsonrpc: "2.0", method: "desktop/worker/failed", params: error });
+    bridge.emitNotification({ jsonrpc: "2.0", method: "desktop/computer/failed", params: error });
     expect(states.mock.calls).toHaveLength(connectedStateCount);
     expect(states.mock.calls.at(-1)).toEqual([{ kind: "ready", message: null }]);
     await expect(controller.invoke("auth/session/read", {})).resolves.toMatchObject({ session: { user: { user_id: "owner" } } });
@@ -92,7 +92,7 @@ it.each(["permissionDenied", "serviceUnavailable"] as const)("keeps %s Worker re
     expect(bridge.requests.some((request) => request.method === "auth/session/clear")).toBe(false);
     await controller.close();
     const count = states.mock.calls.length;
-    bridge.emitNotification({ jsonrpc: "2.0", method: "desktop/worker/failed", params: error });
+    bridge.emitNotification({ jsonrpc: "2.0", method: "desktop/computer/failed", params: error });
     expect(states.mock.calls).toHaveLength(count);
   } finally { await controller.close(); }
 });
@@ -103,7 +103,7 @@ it("serves local history while a Worker identity read is pending", async () => {
   let release!: () => void;
   const identity = new Promise<void>((resolve) => { release = resolve; });
   vi.spyOn(bridge, "invoke").mockImplementation(<T>(method: AppProtocol.ClientMethod, params: unknown): Promise<T> => {
-    if (method === "desktop/workerIdentity") {
+    if (method === "desktop/computerIdentity") {
       bridge.requests.push({ method, params });
       return identity.then(() => ({ nodeId: "stable-uuid" }) as T);
     }
@@ -120,9 +120,9 @@ it("serves local history while a Worker identity read is pending", async () => {
     const cache = controller.invoke("auth/session/read", {}).then(() => { restored = true; });
     await vi.waitFor(() => expect(restored).toBe(true));
     await cache;
-    const status = controller.invoke("desktop/workerIdentity", null);
+    const status = controller.invoke("desktop/computerIdentity", null);
     await controller.invoke("session/history", { sessionId: "retained", cursor: null, limit: null });
-    expect(bridge.requests.filter((request) => request.method === "desktop/workerIdentity")).toHaveLength(1);
+    expect(bridge.requests.filter((request) => request.method === "desktop/computerIdentity")).toHaveLength(1);
     expect(bridge.requests.at(-1)?.method).toBe("session/history");
     await controller.close();
     const count = states.mock.calls.length;

@@ -104,7 +104,6 @@ fn remote_node(node_id: &str, owner: &str, name: &str) -> NodeInfo {
         node_id: node_id.to_owned(),
         display_name: name.to_owned(),
         mode: NodeMode::Remote,
-        endpoint: None,
         status: NodeStatus::Enabled,
         health: NodeHealth::Healthy,
         lease_expires_at: None,

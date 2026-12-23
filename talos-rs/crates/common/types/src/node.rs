@@ -75,7 +75,7 @@ pub struct NodeSystemInfo {
     pub board_model: Option<String>,
     pub network_interfaces: Vec<NodeNetworkInterface>,
     pub graphics: Vec<String>,
-    pub worker_version: String,
+    pub runtime_version: String,
 }
 
 /// Public node state; credential and lease hashes stay inside the Store.
@@ -86,7 +86,6 @@ pub struct NodeInfo {
     pub node_id: String,
     pub display_name: String,
     pub mode: NodeMode,
-    pub endpoint: Option<String>,
     pub status: NodeStatus,
     pub health: NodeHealth,
     #[ts(type = "number | null")]
@@ -125,13 +124,10 @@ pub struct CreatedNode {
 
 /// Creates a node with a control-plane-generated, immutable UUID.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]
 pub struct CreateNodeRequest {
     pub display_name: String,
-    /// None selects an outbound connection; Some requires a nonempty HTTPS origin.
-    #[ts(optional = nullable)]
-    pub endpoint: Option<String>,
     #[ts(optional = nullable)]
     pub owner_user_id: Option<String>,
     #[ts(type = "number")]
@@ -176,7 +172,7 @@ pub struct ComputerListResponse {
     pub total: u64,
 }
 
-/// Only the display name changes; endpoint, lease and status remain intact.
+/// Only the display name changes; lease and status remain intact.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]

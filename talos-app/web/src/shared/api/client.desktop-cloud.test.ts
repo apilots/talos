@@ -135,7 +135,7 @@ it("prepares an attachment on its Server and uses the issued native grant for pr
 
 it("keeps bot management on Server while a registered local bot's Session and Library use Desktop", async () => {
   const { http, invoke } = desktopAccount();
-  invoke.mockImplementation((method: string) => Promise.resolve({ status: "success", data: method === "desktop/workerIdentity" ? { nodeId: "local-uuid" } : { session: { id: "bot-session", nodeId: "local-uuid" } } }));
+  invoke.mockImplementation((method: string) => Promise.resolve({ status: "success", data: method === "desktop/computerIdentity" ? { nodeId: "local-uuid" } : { session: { id: "bot-session", nodeId: "local-uuid" } } }));
   window.history.replaceState(null, "", "/agents/local-uuid/reviewer");
   await (await getTalosClient({ service: "server" })).agents.list({ nodeId: "local-uuid", agentId: "reviewer" });
   await (await getTalosClient({ sessionId: "bot-session" })).sessions.get({ sessionId: "bot-session" });
@@ -161,7 +161,7 @@ it.each([false, true])("keeps Agent management on Server and reads avatars on th
     expect(headers.get("authorization")).toBe("Bearer alice-token");
   }
   expect(invoke).not.toHaveBeenCalled();
-  invoke.mockImplementation((method: string) => Promise.resolve({ status: "success", data: method === "desktop/workerIdentity" ? { nodeId: "local-uuid" } : {} }));
+  invoke.mockImplementation((method: string) => Promise.resolve({ status: "success", data: method === "desktop/computerIdentity" ? { nodeId: "local-uuid" } : {} }));
   http.mockClear();
   const { files } = await getTalosClient({ service: "files", nodeId: agentRef.nodeId });
   await files.read({ fileId: "avatar" });
@@ -177,7 +177,7 @@ it("routes synchronous getTalosClient() agents and agentProviders calls on Deskt
   const { http, invoke, scope } = desktopAccount();
   invoke.mockImplementation((method: string) => Promise.resolve({
     status: "success",
-    data: method === "desktop/workerIdentity" ? { nodeId: "local-uuid" } : {},
+    data: method === "desktop/computerIdentity" ? { nodeId: "local-uuid" } : {},
   }));
   http.mockImplementation(() => Promise.resolve(Response.json({ status: "success", data: { data: [], nextCursor: null } })));
   useAppStore.getState().selectComputer(scope, "remote-computer");
@@ -209,7 +209,7 @@ it("routes synchronous getTalosClient() agents and agentProviders calls on Deskt
     [DESKTOP_CLOUD_ORIGIN + "/v1/computers/remote-computer/agent-providers", "GET", "remote-computer"],
   ]);
   expect(invoke.mock.calls.map(([method]) => String(method))).toEqual(
-    Array<string>(8).fill("desktop/workerIdentity"),
+    Array<string>(8).fill("desktop/computerIdentity"),
   );
 });
 
@@ -217,7 +217,7 @@ it("keeps synchronous getTalosClient() agents and agentProviders calls on local 
   const { http, invoke, scope } = desktopAccount();
   invoke.mockImplementation((method: string) => Promise.resolve({
     status: "success",
-    data: method === "desktop/workerIdentity" ? { nodeId: "local-uuid" } : { data: [], nextCursor: null },
+    data: method === "desktop/computerIdentity" ? { nodeId: "local-uuid" } : { data: [], nextCursor: null },
   }));
   useAppStore.getState().selectComputer(scope, "local-uuid");
 
@@ -226,9 +226,9 @@ it("keeps synchronous getTalosClient() agents and agentProviders calls on local 
 
   expect(http).not.toHaveBeenCalled();
   expect(invoke.mock.calls.map(([method]) => String(method))).toEqual([
-    "desktop/workerIdentity",
+    "desktop/computerIdentity",
     "agent/list",
-    "desktop/workerIdentity",
+    "desktop/computerIdentity",
     "agentProvider/list",
   ]);
 });

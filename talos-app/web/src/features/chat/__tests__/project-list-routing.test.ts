@@ -36,7 +36,7 @@ it.each(["offline", "removed"])("keeps remote project failure authoritative when
     code: AppProtocol.ErrorCode.ResourceNotFound, message: "Computer not found.", localization: null,
   } }, { status: 404 }));
   await expect(listProjects("retained-node")).rejects.toBeDefined();
-  expect(invoke.mock.calls.map(([method]) => method)).toEqual(["desktop/workerIdentity"]);
+  expect(invoke.mock.calls.map(([method]) => method)).toEqual(["desktop/computerIdentity"]);
 });
 
 it("keeps a directory not-found authoritative for Computer details even when Desktop can answer", async () => {
@@ -51,7 +51,7 @@ it("keeps a directory not-found authoritative for Computer details even when Des
     return client.computers.read({ nodeId: "removed-node" });
   };
   await expect(readComputer()).rejects.toMatchObject({ code: AppProtocol.ErrorCode.ResourceNotFound });
-  expect(invoke.mock.calls.map(([method]) => method)).toEqual(["desktop/workerIdentity"]);
+  expect(invoke.mock.calls.map(([method]) => method)).toEqual(["desktop/computerIdentity"]);
 });
 
 it("does not fall back to local project metadata after a directory permission failure", async () => {
@@ -61,7 +61,7 @@ it("does not fall back to local project metadata after a directory permission fa
   } }, { status: 403 }));
 
   await expect(listProjects("restricted-node")).rejects.toMatchObject({ code: AppProtocol.ErrorCode.PermissionDenied });
-  expect(invoke.mock.calls.map(([method]) => method)).toEqual(["desktop/workerIdentity"]);
+  expect(invoke.mock.calls.map(([method]) => method)).toEqual(["desktop/computerIdentity"]);
 });
 
 it("keeps remote project metadata on its Server and sends the requested Computer ID", async () => {
@@ -70,5 +70,5 @@ it("keeps remote project metadata on its Server and sends the requested Computer
 
   await expect(listProjects("remote-node")).resolves.toEqual([]);
   expect(http).toHaveBeenCalledExactlyOnceWith(DESKTOP_CLOUD_ORIGIN + "/v1/projects?nodeId=remote-node", expect.anything());
-  expect(invoke.mock.calls.map(([method]) => method)).toEqual(["desktop/workerIdentity"]);
+  expect(invoke.mock.calls.map(([method]) => method)).toEqual(["desktop/computerIdentity"]);
 });

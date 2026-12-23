@@ -37,7 +37,6 @@ impl TestRelayFixture {
                 &owner,
                 CreateNodeRequest {
                     display_name: "Personal".into(),
-                    endpoint: None,
                     owner_user_id: None,
                     credential_expires_at: now + 3600,
                 },

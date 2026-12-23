@@ -51,7 +51,7 @@ pub struct AppProtocolSchemaRoot {
     pub delete_computer_response: talos_types::DeleteComputerResponse,
     pub local_computer_response: talos_types::LocalComputerResponse,
     pub computer_list_response: talos_types::ComputerListResponse,
-    pub desktop_worker_identity_response: talos_types::DesktopWorkerIdentityResponse,
+    pub desktop_computer_identity_response: talos_types::DesktopComputerIdentityResponse,
     pub node_info: talos_types::NodeInfo,
     pub created_node: talos_types::CreatedNode,
     pub node_credential: talos_types::NodeCredential,

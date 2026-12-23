@@ -80,7 +80,7 @@ fn sample_system_info() -> NodeSystemInfo {
         board_model: None,
         network_interfaces: vec![],
         graphics: vec![],
-        worker_version: "0.1.0-test".into(),
+        runtime_version: "0.1.0-test".into(),
     }
 }
 
@@ -195,7 +195,6 @@ async fn connections_server_client_and_relay_host_work_end_to_end() {
             &alice,
             CreateNodeRequest {
                 display_name: "Alice Studio".into(),
-                endpoint: None,
                 owner_user_id: None,
                 credential_expires_at: chrono::Utc::now().timestamp() + 3600,
             },
@@ -472,7 +471,6 @@ async fn server_product_outbound_relay_serves_models_and_sessions_end_to_end() {
             &alice,
             CreateNodeRequest {
                 display_name: "Alice Talos Server".into(),
-                endpoint: None,
                 owner_user_id: None,
                 credential_expires_at: chrono::Utc::now().timestamp() + 3600,
             },
@@ -795,7 +793,6 @@ async fn desktop_relay_delegated_auth_works_end_to_end_with_real_host() {
             &alice,
             CreateNodeRequest {
                 display_name: "Alice Desktop".into(),
-                endpoint: None,
                 owner_user_id: None,
                 credential_expires_at: chrono::Utc::now().timestamp() + 3600,
             },

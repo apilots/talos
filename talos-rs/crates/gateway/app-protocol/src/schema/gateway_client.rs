@@ -290,7 +290,7 @@ macro_rules! collect_gateway_client_entries {
                     let transport_only = ($wire.starts_with("file/") && stringify!($transfer) == "file") || matches!(
                         $wire,
                         "initialize" | "desktop/streamOpen" | "desktop/streamSend"
-                            | "desktop/streamClose" | "desktop/workerIdentity" | "desktop/workerEnroll"
+                            | "desktop/streamClose" | "desktop/computerIdentity" | "desktop/computerEnroll"
                     );
                     write_client_method(&mut methods, $wire, stringify!($fn), stringify!($param_def) == "null", transport_only);
                     let has_http = http_route_spec($wire, stringify!($target)).is_some();

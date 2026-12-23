@@ -153,7 +153,6 @@ async fn server_directory_pagination_ignores_legacy_local_rows_and_sync_markers(
                 node_id: format!("000-stale-{n:02}"),
                 display_name: "Stale former registration".into(),
                 mode: talos_types::NodeMode::Remote,
-                endpoint: None,
                 status: talos_types::NodeStatus::Enabled,
                 health: talos_types::NodeHealth::Healthy,
                 lease_expires_at: None,
@@ -199,7 +198,6 @@ async fn create_and_delete_confirmations_update_cache_during_directory_outage_an
             &actor,
             talos_types::CreateNodeRequest {
                 display_name: "Created through Server".into(),
-                endpoint: None,
                 owner_user_id: None,
                 credential_expires_at: chrono::Utc::now().timestamp() + 3600,
             },
@@ -655,7 +653,6 @@ async fn accepts_mutation_committed_after_a_directory_snapshot(mutation: Pending
                         &mutation_actor,
                         talos_types::CreateNodeRequest {
                             display_name: "Committed after snapshot".into(),
-                            endpoint: None,
                             owner_user_id: None,
                             credential_expires_at: chrono::Utc::now().timestamp() + 3600,
                         },

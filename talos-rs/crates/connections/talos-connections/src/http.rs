@@ -479,8 +479,21 @@ async fn list_computers_handler(
 async fn create_computer_handler(
     State(server): State<ConnectionsServer>,
     AuthActor(actor): AuthActor,
-    Json(req): Json<CreateNodeRequest>,
+    Json(raw): Json<serde_json::Value>,
 ) -> Result<Response, ApiError> {
+    if raw.get("endpoint").is_some_and(|value| !value.is_null()) {
+        return Err(TalosError::new(
+            ErrorCode::InvalidRequest,
+            "Computer endpoint is not supported.",
+        )
+        .into());
+    }
+    let req: CreateNodeRequest = serde_json::from_value(raw).map_err(|_| {
+        TalosError::new(
+            ErrorCode::InvalidRequest,
+            "Computer creation request is invalid.",
+        )
+    })?;
     Ok(no_store_success(
         server.directory.create_computer(&actor, req).await?,
     ))

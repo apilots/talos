@@ -58,7 +58,7 @@ export function ComputerInspector({
       if (action === "recover") {
         const bridge = getDesktopBridge();
         if (bridge)
-          await createElectronAppServerClient(bridge).desktop.enrollWorker({
+          await createElectronAppServerClient(bridge).desktop.enrollComputer({
             nodeId: localId ?? node.nodeId,
           });
       } else if (action === "rename") {
@@ -89,7 +89,6 @@ export function ComputerInspector({
   const canRecover =
     Boolean(getDesktopBridge()) &&
     personal &&
-    node.endpoint === null &&
     (!localId || node.nodeId === localId);
   return (
     <>

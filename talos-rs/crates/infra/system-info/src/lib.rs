@@ -88,7 +88,7 @@ fn collect_system() -> TalosResult<NodeSystemInfo> {
         board_model,
         network_interfaces,
         graphics: Vec::new(),
-        worker_version: env!("CARGO_PKG_VERSION").into(),
+        runtime_version: env!("CARGO_PKG_VERSION").into(),
     })
 }
 

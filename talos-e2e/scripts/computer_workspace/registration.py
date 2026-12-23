@@ -76,7 +76,7 @@ class Desktop:
 
     def enrolled_identity(self):
         def identity():
-            current = self.call('desktop/workerIdentity')
+            current = self.call('desktop/computerIdentity')
             return current if current['nodeId'] != 'local' else None
 
         return wait_for(identity, f'{self.name} Worker enrollment')
@@ -150,7 +150,7 @@ def run(cluster):
     first = Desktop(cluster, home, 'desktop-a')
     second = None
     try:
-        initial = first.call('desktop/workerIdentity')
+        initial = first.call('desktop/computerIdentity')
         require(initial['nodeId'] == 'local' and initial['controlPlaneEndpoint'] == cluster.ingress,
                 'Fresh Desktop must expose its unregistered identity and configured Server')
         require(initial['controlPlaneTrustedCaPem'] == cluster.cert.read_text(), 'Desktop omitted its public trust roots')
@@ -162,7 +162,7 @@ def run(cluster):
         require(str(uuid.UUID(node_id)) == node_id, 'Control plane did not create UUID')
         node = registered(cluster, node_id)
         require(node['ownerUserId'] == cluster.users['alice']['user']['user_id'], 'Node owner mismatch')
-        require(node['mode'] == 'remote' and node['endpoint'] is None, 'Desktop exposed a direct listener')
+        require(node['mode'] == 'remote' and 'endpoint' not in node, 'Desktop exposed a direct listener')
         import yaml
         config = yaml.safe_load((home / 'conf/talos.yaml').read_text())
         runner = config['agent_node']['runner']
@@ -205,7 +205,7 @@ def run(cluster):
         first.close()
         require(info(cluster, node_id)['leaseExpiresAt'] is None, 'Desktop exit did not unregister lease')
         first = Desktop(cluster, home, 'desktop-a-renamed-host')
-        require(first.call('desktop/workerIdentity') == identity, 'Restart changed identity or control plane')
+        require(first.call('desktop/computerIdentity') == identity, 'Restart changed identity or control plane')
         restarted = registered(cluster, node_id)
         require(restarted['displayName'] == 'Renamed personal computer', 'Restart overwrote display name')
         require(credential.read_text() == secrets[0], 'Normal restart rotated registration credential')
@@ -232,7 +232,7 @@ def run(cluster):
         data(public(cluster, f'/v1/computers/{node_id}/status', method='PUT',
                     body={'nodeId': node_id, 'status': 'enabled'}))
         saved_token = json.loads((home / 'auth/cloud-session.json').read_text())['access_token']
-        first.call('desktop/workerEnroll', {'nodeId': node_id}, token=saved_token)
+        first.call('desktop/computerEnroll', {'nodeId': node_id}, token=saved_token)
         require(credential.read_text() != secrets[0], 'Explicit recovery did not rotate credential')
         secrets.append(credential.read_text())
         rej_status, rejected = connection_post(
@@ -266,7 +266,7 @@ def run(cluster):
         require(first.call('auth/session/read', {})['session'] is None, 'Sign-out retained login')
         first.login('bob')
         require(info(cluster, node_id)['leaseExpiresAt'] is None, 'Other account resumed old owner Worker')
-        require('error' in first.request('desktop/workerEnroll', {'nodeId': None}, token=first.login_tokens[-1]),
+        require('error' in first.request('desktop/computerEnroll', {'nodeId': None}, token=first.login_tokens[-1]),
                 'Other account reused stored identity')
         first.call('auth/session/clear', {})
         first.login('alice')

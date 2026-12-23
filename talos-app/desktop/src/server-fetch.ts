@@ -17,7 +17,7 @@ export function trustedServerUrl(value: string): URL {
 export function serverFetch(runtime: DesktopAppServerController): typeof fetch {
   let configured: Promise<{ origin: URL; dispatcher?: Agent }> | undefined;
   function connection() {
-    return configured ??= runtime.invoke<AppProtocol.DesktopWorkerIdentityResponse>("desktop/workerIdentity", null)
+    return configured ??= runtime.invoke<AppProtocol.DesktopComputerIdentityResponse>("desktop/computerIdentity", null)
       .then(identity => {
         if (!identity.controlPlaneEndpoint) throw new Error("The Desktop Server is unavailable.");
         const origin = trustedServerUrl(identity.controlPlaneEndpoint);

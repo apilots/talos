@@ -13,7 +13,6 @@ const node = (nodeId: string, displayName: string, available: boolean): AppProto
   nodeId,
   displayName,
   mode: "remote",
-  endpoint: null,
   status: "enabled",
   health: available ? "healthy" : "unknown",
   leaseExpiresAt: null,

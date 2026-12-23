@@ -10,7 +10,7 @@ use talos_auth::AuthService;
 use talos_config::{Config, YamlConfigStore};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_service::{AccountService, Actor, TimelineSubscription};
-use talos_types::{DesktopWorkerIdentityResponse, StartTurnRequest, SubscribeTimelineRequest};
+use talos_types::{DesktopComputerIdentityResponse, StartTurnRequest, SubscribeTimelineRequest};
 use tokio::sync::Mutex;
 
 pub(crate) struct DesktopApplication {
@@ -115,8 +115,10 @@ impl DesktopApplication {
                 self.media.close(actor, params)?;
                 value(())
             }
-            ClientRequestParams::DesktopWorkerIdentity(_) => value(self.worker_identity().await?),
-            ClientRequestParams::DesktopWorkerEnroll(params) => {
+            ClientRequestParams::DesktopComputerIdentity(_) => {
+                value(self.computer_identity().await?)
+            }
+            ClientRequestParams::DesktopComputerEnroll(params) => {
                 let _account_change = self.account_change.lock().await;
                 value(self.enroll_worker(params.node_id, Some(actor)).await?)
             }
@@ -127,8 +129,8 @@ impl DesktopApplication {
         }
     }
 
-    async fn worker_identity(&self) -> TalosResult<DesktopWorkerIdentityResponse> {
-        Ok(DesktopWorkerIdentityResponse {
+    async fn computer_identity(&self) -> TalosResult<DesktopComputerIdentityResponse> {
+        Ok(DesktopComputerIdentityResponse {
             system_info: self.execution.system_info().clone(),
             node_id: Some(self.host.local_computer_id().await?),
             control_plane_endpoint: Some(self.config.cloud.agent_base_url.clone()),
@@ -269,8 +271,8 @@ impl AppServerApplication for DesktopApplication {
             ClientRequestParams::DesktopStreamOpen(_)
                 | ClientRequestParams::DesktopStreamSend(_)
                 | ClientRequestParams::DesktopStreamClose(_)
-                | ClientRequestParams::DesktopWorkerIdentity(_)
-                | ClientRequestParams::DesktopWorkerEnroll(_)
+                | ClientRequestParams::DesktopComputerIdentity(_)
+                | ClientRequestParams::DesktopComputerEnroll(_)
         );
         if !host_method {
             if matches!(

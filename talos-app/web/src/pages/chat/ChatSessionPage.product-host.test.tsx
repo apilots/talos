@@ -42,7 +42,7 @@ it.each([
   const modelCatalog = { models: [], defaultModelSelection: { modelRef: { provider: "mock", id: "model-1" }, reasoningEffort: null } };
   const projects = { projects: [{ project_id: "project-1", nodeId: "local", name: "Host project", directory: "/project", status: "available", session_count: 1 }] };
   const invoke = vi.fn().mockImplementation((method: string) => Promise.resolve({ status: "success", data:
-    method === "desktop/workerIdentity" ? { nodeId: "own-registered-uuid" }
+    method === "desktop/computerIdentity" ? { nodeId: "own-registered-uuid" }
       : method === "session/get" ? { session: wireSession }
         : method === "project/list" ? projects
           : method === "config/get" ? { type: "sessionMessageSendPolicy", policy: "queue" }

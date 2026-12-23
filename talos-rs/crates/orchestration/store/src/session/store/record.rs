@@ -10,11 +10,13 @@ use crate::sqlite_helpers::{
 use agent_protocol::{SessionSettings, SessionStatistics};
 use talos_error::{TalosError, TalosResult};
 use talos_storage::Row;
-use talos_types::{ContextUsage, SessionConf, SessionUsage, TokenUsage, DEFAULT_SESSION_TITLE};
+use talos_types::{
+    ContextUsage, SessionConf, SessionKind, SessionUsage, TokenUsage, DEFAULT_SESSION_TITLE,
+};
 
-pub(super) const SESSION_COLUMNS: &str = "session_key, session_kind, agent_id, tree_root_session_id, user_id, source_type, source_provider, created_at, workspace_id, project_id";
+pub(super) const SESSION_COLUMNS: &str = "session_key, agent_id, tree_root_session_id, user_id, source_type, source_provider, created_at, workspace_id, project_id";
 
-pub(super) const HYDRATED_SESSION_SELECT: &str = "sessions.session_key, sessions.session_kind, sessions.agent_id, sessions.tree_root_session_id, sessions.user_id, sessions.source_type, sessions.source_provider, sessions.created_at, sessions.workspace_id, sessions.project_id,
+pub(super) const HYDRATED_SESSION_SELECT: &str = "sessions.session_key, sessions.agent_id, sessions.tree_root_session_id, sessions.user_id, sessions.source_type, sessions.source_provider, sessions.created_at, sessions.workspace_id, sessions.project_id,
     COALESCE(sessions.workspace_user_id, sessions.user_id) AS namespace,
     COALESCE(
         NULLIF(sessions.title, ''),
@@ -138,7 +140,7 @@ impl SqliteSessionStore {
         let created_at = non_negative_i64_as(row, "created_at");
         Ok(SessionBinding {
             id,
-            session_kind: row.enum_col("session_kind", "session kind")?,
+            session_kind: SessionKind::Standard,
             agent_id,
             tree_root_session_id,
             workspace_id,

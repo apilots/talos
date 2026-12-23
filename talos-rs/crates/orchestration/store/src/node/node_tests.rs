@@ -21,7 +21,6 @@ async fn local_and_cached_remote_nodes_persist_and_delete_cleanly() {
         owner_user_id: Some("user-1".into()),
         display_name: "Laptop".into(),
         mode: NodeMode::Remote,
-        endpoint: None,
         status: NodeStatus::Enabled,
         health: NodeHealth::Unknown,
         lease_expires_at: None,
@@ -41,7 +40,7 @@ async fn local_and_cached_remote_nodes_persist_and_delete_cleanly() {
             board_model: None,
             network_interfaces: vec![],
             graphics: vec!["Apple M2 Pro".into()],
-            worker_version: "test".into(),
+            runtime_version: "test".into(),
         }),
     };
     nodes.confirm_remote_computer(&remote).await.unwrap();
@@ -126,7 +125,6 @@ async fn replace_remote_computers_prunes_stale_entries_for_owner() {
         owner_user_id: Some("owner".into()),
         display_name: "Laptop".into(),
         mode: NodeMode::Remote,
-        endpoint: None,
         status: NodeStatus::Enabled,
         health: NodeHealth::Unknown,
         lease_expires_at: None,

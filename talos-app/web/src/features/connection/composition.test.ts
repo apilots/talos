@@ -9,7 +9,7 @@ const desktopWindow = window as Window & { talos?: DesktopRendererBridge };
 const success = (data: unknown) => ({ status: "success", data });
 function installHost() {
   const invoke = vi.fn((method: string) => {
-    if (method === "desktop/workerIdentity") return Promise.resolve(success({ nodeId: "computer-a", controlPlaneEndpoint: "https://agent.example" }));
+    if (method === "desktop/computerIdentity") return Promise.resolve(success({ nodeId: "computer-a", controlPlaneEndpoint: "https://agent.example" }));
     if (method === "model/list") return Promise.resolve(success({ models: [], defaultModelSelection: null }));
     if (method === "user/current") return Promise.resolve(success({ user: { user_id: "alice", username: "Alice", role: "user", type: "Free" } }));
     return Promise.reject(new Error("Unexpected host business request"));

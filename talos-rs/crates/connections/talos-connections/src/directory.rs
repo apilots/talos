@@ -102,12 +102,6 @@ impl ConnectionsDirectory {
                 "Computers may only be created for the authenticated owner.",
             ));
         }
-        if request.endpoint.is_some() {
-            return Err(TalosError::new(
-                ErrorCode::InvalidRequest,
-                "Computer endpoint is not supported.",
-            ));
-        }
         let display_name = normalize_display_name(&request.display_name)?;
         let now = now_secs();
         validate_future_expiry(request.credential_expires_at, now)?;
@@ -635,7 +629,6 @@ fn to_node_info(node: StoredNode, available: bool) -> NodeInfo {
         node_id: node.node_id,
         display_name: node.display_name,
         mode: NodeMode::Remote,
-        endpoint: None,
         status: node.status,
         health: node.health,
         lease_expires_at: node.lease_expires_at,

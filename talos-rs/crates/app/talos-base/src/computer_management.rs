@@ -144,12 +144,6 @@ impl talos_service::ComputerManagement for GatewayComputerManagement {
             if owner != actor.user_id {
                 return Err(TalosError::authorization_denied());
             }
-            if request.endpoint.is_some() {
-                return Err(TalosError::new(
-                    ErrorCode::InvalidRequest,
-                    "Computer endpoint is not supported.",
-                ));
-            }
             let normalized_display_name = normalize_display_name(&request.display_name)?;
             request.display_name = normalized_display_name.clone();
             let started = Instant::now();
@@ -163,7 +157,6 @@ impl talos_service::ComputerManagement for GatewayComputerManagement {
                 || created.node.mode != talos_types::NodeMode::Remote
                 || created.node.owner_user_id.as_deref() != Some(owner)
                 || created.node.display_name != normalized_display_name
-                || created.node.endpoint.is_some()
                 || created.credential.node_id != created.node.node_id
                 || created.credential.expires_at != request.credential_expires_at
             {

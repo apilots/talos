@@ -192,10 +192,10 @@ where
                             }
                         };
                         if outgoing_tx.send(OutgoingMessage::Notification(JsonRpcNotification::new(
-                            "desktop/worker/failed", Some(params),
+                            "desktop/computer/failed", Some(params),
                         ))).await.is_err() { break; }
                     } else if outgoing_tx.send(OutgoingMessage::Notification(JsonRpcNotification::new(
-                        "desktop/worker/ready", None,
+                        "desktop/computer/ready", None,
                     ))).await.is_err() { break; }
                 }
 
@@ -572,8 +572,8 @@ async fn resolve_request_actor(
 
     if matches!(
         method,
-        ClientMethod::DesktopWorkerIdentity
-            | ClientMethod::DesktopWorkerEnroll
+        ClientMethod::DesktopComputerIdentity
+            | ClientMethod::DesktopComputerEnroll
             | ClientMethod::AuthLoginStart
             | ClientMethod::AuthLoginStatus
             | ClientMethod::AuthLoginCancel

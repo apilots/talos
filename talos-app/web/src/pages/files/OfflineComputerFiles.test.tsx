@@ -35,7 +35,7 @@ function offlineLocalComputer(localComputer: boolean = true) {
     sizeBytes: 5, metadata: {}, createdAt: 1, updatedAt: 1, scope: { type: "project", projectId } as const };
   http.mockReset().mockRejectedValue(new TypeError("Server offline"));
   invoke.mockImplementation((method: string, params: AppProtocol.FileUploadParams) => {
-    if (method === "desktop/workerIdentity") return Promise.resolve({ status: "success", data: { nodeId: localComputer ? nodeId : "this-computer" } });
+    if (method === "desktop/computerIdentity") return Promise.resolve({ status: "success", data: { nodeId: localComputer ? nodeId : "this-computer" } });
     if (method === "computer/read" || method === "model/list") return Promise.resolve({ status: "error", error: {
       code: "serviceUnavailable", message: "Computer directory offline.", localization: null,
     } });

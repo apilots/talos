@@ -156,7 +156,7 @@ async fn lifecycle_endpoints_happy_paths_send_expected_headers_and_bodies() {
         board_model: None,
         network_interfaces: vec![],
         graphics: vec![],
-        worker_version: "0.1.0".into(),
+        runtime_version: "0.1.0".into(),
     };
 
     let registered = client
@@ -439,7 +439,6 @@ fn sample_node_info(
         node_id: node_id.into(),
         display_name: display_name.into(),
         mode: talos_types::NodeMode::Remote,
-        endpoint: None,
         status,
         health: NodeHealth::Healthy,
         lease_expires_at: Some(2000),
@@ -592,7 +591,6 @@ async fn computer_management_endpoints_encode_routes_queries_and_bearer_auth() {
             "user-tok",
             &CreateNodeRequest {
                 display_name: "Studio".into(),
-                endpoint: None,
                 owner_user_id: None,
                 credential_expires_at: 5000,
             },

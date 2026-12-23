@@ -17,7 +17,7 @@ vi.mock("@/shared/api/desktop-client", async (importOriginal) => ({
 }));
 vi.mock("@talos/sdk-app-server/desktop", async (importOriginal) => ({
   ...await importOriginal<typeof import("@talos/sdk-app-server/desktop")>(),
-  createElectronAppServerClient: () => ({ desktop: { workerIdentity: api.identity } }),
+  createElectronAppServerClient: () => ({ desktop: { computerIdentity: api.identity } }),
 }));
 vi.mock("@/features/chat", async (importOriginal) => {
   const support = await import("./ChatSessionPage.test-support");

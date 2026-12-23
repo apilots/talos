@@ -510,7 +510,7 @@ fn sample_system_info() -> NodeSystemInfo {
         board_model: None,
         network_interfaces: vec![],
         graphics: vec![],
-        worker_version: "0.1.0".into(),
+        runtime_version: "0.1.0".into(),
     }
 }
 

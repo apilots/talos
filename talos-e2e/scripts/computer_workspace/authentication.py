@@ -45,7 +45,7 @@ def run(cluster):
         host.login('alice')
 
         def registered_host():
-            node_id = host.call('desktop/workerIdentity')['nodeId']
+            node_id = host.call('desktop/computerIdentity')['nodeId']
             if node_id == 'local':
                 return None
             response = http(f'{cluster.url}/v1/computers/{node_id}', token=token)

@@ -23,7 +23,7 @@ afterEach(() => {
 
 it.each([false, true])("separates Agent identity queries from ordinary Session metadata (Desktop=%s)", async desktop => {
   const invoke = vi.fn().mockImplementation((method: string, params: { includeAgentIdentity?: boolean }) => Promise.resolve({
-    status: "success", data: method === "desktop/workerIdentity" ? { nodeId: "worker" }
+    status: "success", data: method === "desktop/computerIdentity" ? { nodeId: "worker" }
       : { session: { id: "session", nodeId: "local", ...(params.includeAgentIdentity ? { agentId: "reviewer" } : {}) } },
   }));
   if (desktop) Object.defineProperty(window, "talos", { configurable: true, value: { invoke } });

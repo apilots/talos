@@ -8,7 +8,6 @@ export const topologyNodes: AppProtocol.NodeInfo[] = [
   displayName: String(name),
   available: Boolean(available),
   mode: "remote",
-  endpoint: null,
   status: "enabled",
   health: "healthy",
   leaseExpiresAt: null,

@@ -124,7 +124,6 @@ async fn run(finish: Finish) {
             &actor,
             CreateNodeRequest {
                 display_name: "Automation Outbound".into(),
-                endpoint: None,
                 owner_user_id: None,
                 credential_expires_at: chrono::Utc::now().timestamp() + 3600,
             },

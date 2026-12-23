@@ -22,7 +22,7 @@ vi.mock("@/shared/api/desktop-client", () => ({
 }));
 vi.mock("@talos/sdk-app-server/desktop", async (importOriginal) => ({
   ...await importOriginal<typeof import("@talos/sdk-app-server/desktop")>(),
-  createElectronAppServerClient: () => ({ desktop: { workerIdentity: desktop.identity } }),
+  createElectronAppServerClient: () => ({ desktop: { computerIdentity: desktop.identity } }),
 }));
 const computers = { list: vi.fn(), read: vi.fn(), local: vi.fn() };
 const nodes = ["server-worker", "desktop-worker"].map((nodeId) => ({ nodeId }));

@@ -5,7 +5,6 @@ use std::sync::atomic::Ordering;
 fn create_request() -> talos_types::CreateNodeRequest {
     talos_types::CreateNodeRequest {
         display_name: "Committed create".into(),
-        endpoint: None,
         owner_user_id: None,
         credential_expires_at: chrono::Utc::now().timestamp() + 3600,
     }
@@ -173,7 +172,7 @@ async fn malformed_create_responses_do_not_deliver_credentials_or_enter_the_cach
         match invalid {
             "owner" => response.owner_user_id = Some("another-account".into()),
             "mode" => response.mode = talos_types::NodeMode::Local,
-            "request" => response.endpoint = Some("https://unexpected.example.invalid".into()),
+            "request" => response.display_name = "Unexpected Name".into(),
             _ => unreachable!(),
         }
         *fixture.created_response.write().unwrap() = Some(response);

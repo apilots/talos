@@ -184,11 +184,11 @@ try {
   const subscribed = await controller.invoke<AppProtocol.SubscribeTimelineResponse>("event/subscribe", params, options);
   await waitFor(async () => events.some((event) => event.event.type === "agent" && event.event.data.payload.type === "turnCompleted"));
   const cursor = events.at(-1)!.eventId;
-  const identity = await controller.invoke<AppProtocol.DesktopWorkerIdentityResponse>("desktop/workerIdentity", null);
+  const identity = await controller.invoke<AppProtocol.DesktopComputerIdentityResponse>("desktop/computerIdentity", null);
   assert.equal(identity.nodeId, computerId);
   assert(identity.systemInfo?.architecture);
   assert(identity.systemInfo.logicalCpuCount > 0);
-  assert(identity.systemInfo.workerVersion);
+  assert(identity.systemInfo.runtimeVersion);
   const beforeIds = events.map((event) => event.eventId);
   assert(bridges[0]!.client.transport.terminate("SIGTERM"));
   const deadline = Date.now() + 30000;
@@ -196,7 +196,7 @@ try {
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   await controller.invoke("user/current", {}, options);
-  assert.deepEqual(await controller.invoke("desktop/workerIdentity", null), identity);
+  assert.deepEqual(await controller.invoke("desktop/computerIdentity", null), identity);
   assert.equal(await waitForOwnedComputer(controller, options), computerId);
   await waitFor(async () => {
     const response = await fetch(`${connectionsOrigin}/v1/computers/${computerId}`, { headers });
@@ -205,7 +205,7 @@ try {
   const registered = await fetch(`${connectionsOrigin}/v1/computers/${computerId}`, { headers });
   const registeredWorker = (await registered.json()).data as AppProtocol.NodeInfo;
   assert.equal(registeredWorker.systemInfo?.architecture, identity.systemInfo.architecture);
-  assert.equal(registeredWorker.systemInfo?.workerVersion, identity.systemInfo.workerVersion);
+  assert.equal(registeredWorker.systemInfo?.runtimeVersion, identity.systemInfo.runtimeVersion);
   assert.equal(typeof registeredWorker.lastHeartbeatAt, "number");
   await controller.invoke("turn/start", { ...turn, input: { content: [{ type: "text", text: "after restart" }] }, clientRequestId: randomUUID() }, options);
   await waitFor(async () => events.filter((event) => event.event.type === "agent" && event.event.data.payload.type === "turnCompleted").length === 2);
@@ -266,7 +266,7 @@ try {
     writer.close();
   }
   await controller.invoke("session/delete", { sessionId: params.sessionId }, options);
-  assert.deepEqual(await controller.invoke("desktop/workerIdentity", null), identity);
+  assert.deepEqual(await controller.invoke("desktop/computerIdentity", null), identity);
   console.log("CASE desktop_worker_hardware_survives_restart_and_cloud_outage PASS");
   assert.deepEqual({ introspections, accountReads }, beforeOffline, "local reads/Live/deletion must not call Cloud");
   cloudAvailable = true;

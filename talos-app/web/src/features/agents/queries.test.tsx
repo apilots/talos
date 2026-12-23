@@ -111,7 +111,7 @@ it("refreshes a filtered Agent list on window focus and scoped catalog invalidat
 
 it("aggregates All Computers Agents concurrently and reports unavailable Computers", async () => {
   const mkNode = (nodeId: string, displayName: string, available: boolean): AppProtocol.NodeInfo => ({
-    nodeId, displayName, mode: "remote", endpoint: null, status: "enabled", health: available ? "healthy" : "unknown",
+    nodeId, displayName, mode: "remote", status: "enabled", health: available ? "healthy" : "unknown",
     leaseExpiresAt: null, lastHeartbeatAt: null, createdAt: 0, updatedAt: 0, ownerUserId: "u1", available, credentialExpiresAt: null, systemInfo: null,
   });
   const mkAgent = (nodeId: string, agentId: string, name: string, lastActivityAt: number): AppProtocol.AgentSummary => ({

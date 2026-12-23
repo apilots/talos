@@ -137,7 +137,6 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
             &actor,
             CreateNodeRequest {
                 display_name: "Personal product".into(),
-                endpoint: None,
                 owner_user_id: None,
                 credential_expires_at: chrono::Utc::now().timestamp() + 3600,
             },

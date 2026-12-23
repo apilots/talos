@@ -17,8 +17,8 @@ describe("DesktopAppServerController runtime health", () => {
     const active = { sessionId: "shared", state: { activeTurn: null, latestEventId: null } };
     bridge.emitNotification({ jsonrpc: "2.0", method: "session/activeTurnChanged", params: active });
     bridge.emitNotification({ jsonrpc: "2.0", method: "messageQueue/changed", params: { sessionId: "shared", revision: 2 } });
-    bridge.emitNotification({ jsonrpc: "2.0", method: "desktop/worker/failed", params: { code: AppProtocol.ErrorCode.ServiceUnavailable, message: "Computer unavailable", localization: null } });
-    bridge.emitNotification({ jsonrpc: "2.0", method: "desktop/worker/ready", params: null });
+    bridge.emitNotification({ jsonrpc: "2.0", method: "desktop/computer/failed", params: { code: AppProtocol.ErrorCode.ServiceUnavailable, message: "Computer unavailable", localization: null } });
+    bridge.emitNotification({ jsonrpc: "2.0", method: "desktop/computer/ready", params: null });
     bridge.emitNotification({ jsonrpc: "2.0", method: "automation/changed", params: { sessionId: "shared" } });
     bridge.emitNotification({ jsonrpc: "2.0", method: "automation/changed", params: { sessionId: "other-session" } });
     expect(onAutomationChanged.mock.calls).toEqual([[{ sessionId: "shared" }]]);
@@ -58,8 +58,8 @@ describe("DesktopAppServerController runtime health", () => {
       bridge.emitError(new TalosApiError(failure));
       expect(states.mock.calls.at(-1)?.[0].kind).toBe("error");
       const count = states.mock.calls.length;
-      bridge.emitNotification({ jsonrpc: "2.0", method: "desktop/worker/ready", params: null });
-      await controller.invoke("desktop/workerEnroll", {});
+      bridge.emitNotification({ jsonrpc: "2.0", method: "desktop/computer/ready", params: null });
+      await controller.invoke("desktop/computerEnroll", {});
       expect(states.mock.calls).toHaveLength(count);
       const actualError = states.mock.calls.at(-1)?.[0];
       expect(actualError).toMatchObject({ kind: "error", error: failure });

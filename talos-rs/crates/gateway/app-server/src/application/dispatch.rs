@@ -6,7 +6,7 @@ talos_app_protocol::gateway_method_policy! {
     no_arg: TrajectoryCapabilities;
     reject:
         Initialize, DesktopStreamOpen, DesktopStreamSend, DesktopStreamClose,
-        DesktopWorkerIdentity, DesktopWorkerEnroll, TurnStart, EventSubscribe, EventUnsubscribe;
+        DesktopComputerIdentity, DesktopComputerEnroll, TurnStart, EventSubscribe, EventUnsubscribe;
 }
 
 macro_rules! dispatch_arm {

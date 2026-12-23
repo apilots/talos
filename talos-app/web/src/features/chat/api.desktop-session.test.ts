@@ -43,7 +43,7 @@ describe("Desktop session routing", () => {
     expect(detail.session).toEqual(session);
     await expect(updateSessionPermissionMode(session.id, "approveForMe")).resolves.toEqual({ ...session, effectiveMode: "approveForMe" });
 
-    expect(invoke.mock.calls.map(([method]) => method)).toEqual(["desktop/workerIdentity", "desktop/workerIdentity"]);
+    expect(invoke.mock.calls.map(([method]) => method)).toEqual(["desktop/computerIdentity", "desktop/computerIdentity"]);
     expect(http.mock.calls.map(([, request]) => request?.method)).toEqual(["GET", "PATCH"]);
     expect(http).toHaveBeenLastCalledWith(DESKTOP_CLOUD_ORIGIN + "/v1/sessions/web-chat", expect.objectContaining({ method: "PATCH" }));
   });
@@ -56,7 +56,7 @@ describe("Desktop session routing", () => {
 
     await expect(updateSessionPermissionMode("remote-chat", "approveForMe")).rejects.toMatchObject({ apiError: denied });
 
-    expect(invoke.mock.calls.map(([method]) => method)).toEqual(["desktop/workerIdentity"]);
+    expect(invoke.mock.calls.map(([method]) => method)).toEqual(["desktop/computerIdentity"]);
     expect(http).toHaveBeenCalledTimes(1);
     expect(http).toHaveBeenCalledWith(DESKTOP_CLOUD_ORIGIN + "/v1/sessions/remote-chat", expect.objectContaining({
       method: "PATCH", headers: expect.objectContaining({ Authorization: "Bearer alice-token" }) as unknown,

@@ -321,7 +321,6 @@ async fn verify_saved_credential_against_real_server_preserves_active_lease_and_
             &Actor::regular("alice"),
             CreateNodeRequest {
                 display_name: "Verify Regression Box".into(),
-                endpoint: None,
                 owner_user_id: None,
                 credential_expires_at: chrono::Utc::now().timestamp() + 3600,
             },

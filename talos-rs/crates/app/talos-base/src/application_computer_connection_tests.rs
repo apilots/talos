@@ -105,7 +105,6 @@ async fn create_computer_handler(
     }
     let mut node = directory_node("created");
     node.display_name = request.display_name;
-    node.endpoint = request.endpoint;
     node.owner_user_id = Some(request.owner_user_id.unwrap_or_else(|| "account".into()));
     gateway.directory.write().unwrap().push(node.clone());
     if gateway
@@ -178,7 +177,6 @@ async fn get_computer_handler(
         display_name: node_id.clone(),
         node_id,
         mode: talos_types::NodeMode::Remote,
-        endpoint: None,
         status: talos_types::NodeStatus::Enabled,
         health: talos_types::NodeHealth::Healthy,
         lease_expires_at: Some(now + 60),
@@ -391,7 +389,6 @@ impl Fixture {
                     node_id: node_id.into(),
                     display_name: node_id.into(),
                     mode: talos_types::NodeMode::Remote,
-                    endpoint: None,
                     status: talos_types::NodeStatus::Enabled,
                     health: talos_types::NodeHealth::Healthy,
                     lease_expires_at: None,
@@ -582,7 +579,6 @@ fn directory_node(id: &str) -> talos_types::NodeInfo {
         display_name: format!("Server {id}"),
         owner_user_id: Some("account".into()),
         mode: talos_types::NodeMode::Remote,
-        endpoint: None,
         status: talos_types::NodeStatus::Enabled,
         health: talos_types::NodeHealth::Healthy,
         available: true,

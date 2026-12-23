@@ -87,7 +87,7 @@ it("reports the encoded bytes delivered through the fixed Desktop Server transpo
     expect(forbiddenHeader).toBeUndefined();
     expect(progress.length).toBeGreaterThan(2);
     expect(progress.at(-1)).toEqual({ loadedBytes: receivedBytes, totalBytes: receivedBytes });
-    expect(invoke).toHaveBeenCalledWith("desktop/workerIdentity", null);
+    expect(invoke).toHaveBeenCalledWith("desktop/computerIdentity", null);
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));

@@ -172,7 +172,7 @@ impl TalosService {
             )
             .await?;
         let metadata = catalog
-            .read_agent_presentation(&local.node_id, &local.agent_id, &actor.user_id)
+            .read_agent_presentation(&local.agent_id, &actor.user_id)
             .await?
             .map(|value| Self::decode_presentation(&local, value))
             .transpose()?;
@@ -194,7 +194,7 @@ impl TalosService {
             self.active_agent_environment(actor, &local.node_id).await?;
         Self::validate_agent_avatar(environment.as_ref(), actor, &request.avatar).await?;
         if let Some(value) = catalog
-            .read_agent_presentation(&local.node_id, &local.agent_id, &actor.user_id)
+            .read_agent_presentation(&local.agent_id, &actor.user_id)
             .await?
         {
             let record = Self::decode_presentation(&local, value)?;
@@ -264,7 +264,7 @@ impl TalosService {
             self.active_agent_environment(actor, &local.node_id).await?;
         Self::validate_agent_avatar(environment.as_ref(), actor, &request.avatar).await?;
         let previous = catalog
-            .read_agent_presentation(&local.node_id, &local.agent_id, &actor.user_id)
+            .read_agent_presentation(&local.agent_id, &actor.user_id)
             .await?
             .map(|value| Self::decode_presentation(&local, value))
             .transpose()?;

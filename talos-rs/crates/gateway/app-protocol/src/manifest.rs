@@ -23,8 +23,8 @@ macro_rules! gateway_api_manifest {
             (DesktopStreamOpen, "desktop/streamOpen", desktop_stream_open, $crate::__reexports::talos_types::DesktopStreamOpen, (), [], obj, normal, none);
             (DesktopStreamSend, "desktop/streamSend", desktop_stream_send, $crate::__reexports::talos_types::DesktopStreamSend, (), [], obj, normal, none);
             (DesktopStreamClose, "desktop/streamClose", desktop_stream_close, $crate::__reexports::talos_types::DesktopStreamClose, (), [], obj, normal, none);
-            (DesktopWorkerIdentity, "desktop/workerIdentity", desktop_worker_identity, Option<()>, $crate::__reexports::talos_types::DesktopWorkerIdentityResponse, [#[ts(type = "null")]], null, normal, none);
-            (DesktopWorkerEnroll, "desktop/workerEnroll", desktop_worker_enroll, $crate::__reexports::talos_types::DesktopWorkerEnrollParams, $crate::__reexports::talos_types::DesktopWorkerIdentityResponse, [], obj, normal, none);
+            (DesktopComputerIdentity, "desktop/computerIdentity", desktop_computer_identity, Option<()>, $crate::__reexports::talos_types::DesktopComputerIdentityResponse, [#[ts(type = "null")]], null, normal, none);
+            (DesktopComputerEnroll, "desktop/computerEnroll", desktop_computer_enroll, $crate::__reexports::talos_types::DesktopComputerEnrollParams, $crate::__reexports::talos_types::DesktopComputerIdentityResponse, [], obj, normal, none);
             (ComputerLocal, "computer/local", local_computer, Option<()>, $crate::__reexports::talos_types::LocalComputerResponse, [#[ts(type = "null")]], null, normal, none);
             (ComputerList, "computer/list", list_computers, $crate::__reexports::talos_types::ComputerListRequest, $crate::__reexports::talos_types::ComputerListResponse, [], obj, normal, none);
             (ComputerRead, "computer/read", read_computer, $crate::__reexports::talos_types::GetNodeRequest, $crate::__reexports::talos_types::NodeInfo, [], obj, normal, none);

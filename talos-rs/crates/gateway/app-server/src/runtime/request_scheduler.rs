@@ -70,7 +70,7 @@ impl RequestClass {
             ClientMethod::EventSubscribe
             | ClientMethod::EventUnsubscribe
             | ClientMethod::ComputerLocal
-            | ClientMethod::DesktopWorkerIdentity
+            | ClientMethod::DesktopComputerIdentity
             | ClientMethod::AuthSessionRead
             | ClientMethod::SessionList
             | ClientMethod::SessionGet

@@ -35,7 +35,7 @@ def run(cluster):
         'os': 'linux', 'osVersion': 'Ubuntu 24.04',
         'architecture': 'x86_64', 'hostname': 'fixture-worker', 'cpuModel': 'AMD Ryzen 7 7700',
         'logicalCpuCount': 16, 'memoryBytes': 32 * 1024**3, 'boardModel': 'ASUS TUF B650',
-        'networkInterfaces': [], 'graphics': ['AMD Radeon Graphics'], 'workerVersion': '0.1.20',
+        'networkInterfaces': [], 'graphics': ['AMD Radeon Graphics'], 'runtimeVersion': '0.1.20',
     }
     for record in records:
         node_id = record['node']['nodeId']
