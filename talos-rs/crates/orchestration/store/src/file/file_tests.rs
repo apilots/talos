@@ -283,7 +283,7 @@ async fn incomplete_cursor_project_count_and_storage_ids_are_deterministic() {
 }
 
 #[tokio::test]
-async fn standalone_file_catalog_filters_session_before_limit_and_persists() {
+async fn file_catalog_filters_session_before_limit_and_persists() {
     use crate::project::{ProjectStore, SqliteProjectStore};
 
     let dir = tempfile::tempdir().unwrap();

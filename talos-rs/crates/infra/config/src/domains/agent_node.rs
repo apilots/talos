@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
-/// Network configuration for a standalone Agent node.
+/// Network configuration for a Talos Computer node.
 /// This section is optional for local-only deployments.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -11,7 +11,7 @@ pub struct AgentNodeConfig {
     pub runner: Option<AgentNodeRunnerConfig>,
 }
 
-/// Stable identity and TLS endpoints for a standalone Agent node.
+/// Stable identity and TLS endpoints for a Talos Computer node.
 ///
 /// The registration credential is read from a protected file, not from the
 /// Workspace or the serialized configuration value.

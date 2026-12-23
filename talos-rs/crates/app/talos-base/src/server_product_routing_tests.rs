@@ -118,7 +118,7 @@ fn remote_node(node_id: &str, owner: &str, name: &str) -> NodeInfo {
 }
 
 #[tokio::test]
-async fn standalone_authenticated_server_exposes_embedded_computer_without_connections_lease() {
+async fn authenticated_server_exposes_local_computer_without_connections_lease() {
     let dir = tempfile::tempdir().unwrap();
     let config = test_server_config(dir.path(), "http://127.0.0.1:9".into(), true);
     let runtime = build_server_runtime(config).await;

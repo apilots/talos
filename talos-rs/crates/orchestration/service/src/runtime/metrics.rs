@@ -1,4 +1,4 @@
-//! Local Agent inventory and host info exposed to embedded and standalone runtimes.
+//! Local Agent inventory and host info exposed to Server and Desktop runtimes.
 
 impl crate::runtime::ExecutionRuntime {
     pub fn agent_inventory_updates(&self) -> tokio::sync::watch::Receiver<()> {

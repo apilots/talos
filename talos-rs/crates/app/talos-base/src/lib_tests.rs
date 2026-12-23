@@ -337,7 +337,7 @@ async fn application_runtime_routes_new_sessions_to_enabled_agent_and_keeps_disa
 
 #[cfg(feature = "server")]
 #[tokio::test]
-async fn standalone_server_without_connections_enforces_runtime_eligibility_and_history() {
+async fn server_without_connections_enforces_runtime_eligibility_and_history() {
     use talos_types::{
         AgentAvatar, AgentAvatarColor, AgentAvatarShape, AgentCreateRequest, AgentDeleteRequest,
         AgentProviderKind, AgentRef, AgentUpdateRequest, RecoverTimelineRequest,
@@ -345,7 +345,7 @@ async fn standalone_server_without_connections_enforces_runtime_eligibility_and_
     };
 
     let mut config = Config::default();
-    let workspace = isolate_runtime_workspace(&mut config, "standalone-server-eligibility");
+    let workspace = isolate_runtime_workspace(&mut config, "server-eligibility");
     config.gateway.auth = false;
     config.storage.connection_string = workspace.join("server.sqlite").to_string_lossy().into();
     config.llm.model = "global-model".to_string();

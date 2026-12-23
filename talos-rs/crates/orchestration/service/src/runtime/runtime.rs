@@ -25,7 +25,7 @@ pub struct SessionResources {
     pub session_owner: Option<String>,
 }
 
-/// One Agent execution runtime shared by embedded and standalone hosts.
+/// One Agent execution runtime shared by Server and Desktop hosts.
 #[derive(Clone)]
 pub struct ExecutionRuntime {
     pub(crate) resource_bindings: crate::runtime::resource_binding::ResourceBindings,

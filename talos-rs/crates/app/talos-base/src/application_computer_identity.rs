@@ -74,7 +74,7 @@ impl ApplicationHost {
             .await?
             .is_some_and(|node| node.owner_user_id.as_deref() == Some(actor.user_id.as_str())))
     }
-    async fn is_standalone_unenrolled(&self) -> TalosResult<bool> {
+    async fn is_local_unenrolled(&self) -> TalosResult<bool> {
         if !self.service.nodes.is_local() {
             return Ok(false);
         }
@@ -119,7 +119,7 @@ impl ApplicationHost {
         Ok(self.execution.is_some()
             && !actor.auth_disabled
             && !actor.user_id.trim().is_empty()
-            && self.is_standalone_unenrolled().await?)
+            && self.is_local_unenrolled().await?)
     }
     pub(crate) async fn local_computer(&self, actor: &Actor) -> TalosResult<Option<String>> {
         let local = self.local_computer_id().await?;
