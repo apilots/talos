@@ -104,7 +104,8 @@ class PreviewCluster(ContractAuthCluster):
 
     def start_preview_worker(self, name="preview", transport="outbound"):
         require(transport == "outbound", "Only outbound WSS Relay transport is supported")
-        node_id, token, _ = self.enroll_node('alice', 'Preview Computer')
+        display_name = 'Preview Computer' if name == 'preview' else f'Preview Computer {name}'
+        node_id, token, _ = self.enroll_node('alice', display_name)
         self.start_node(name, owner='alice', node_id=node_id, credential_token=token)
         require(self.info(name)['available'], 'Preview execution Worker did not register')
 
