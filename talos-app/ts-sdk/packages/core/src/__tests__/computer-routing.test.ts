@@ -21,15 +21,15 @@ describe("Computer routing through both client transports", () => {
     expect(request.mock.calls[2][1]?.headers).toEqual({ "x-talos-computer": "computer-c" });
   });
 
-  it("keeps File conversion on the selected Worker and Session paths on their saved owner", async () => {
+  it("keeps File conversion on the selected Computer and Session paths on their saved owner", async () => {
     const request = vi.fn<HttpAdapter["request"]>().mockResolvedValue({});
-    const client = createHttpClient(request, "https://talos.test").forComputer("worker-b");
+    const client = createHttpClient(request, "https://talos.test").forComputer("computer-b");
     await client.files.preview.prepare({ source: { kind: "file", fileId: "report" } });
-    await client.files.preview.prepare({ source: { kind: "file", fileId: "report", nodeId: "worker-c" } });
+    await client.files.preview.prepare({ source: { kind: "file", fileId: "report", nodeId: "computer-c" } });
     await client.files.preview.prepare({ source: { kind: "sessionPath", sessionId: "saved", path: "report.docx" } });
     expect(request.mock.calls.map(([, options]) => JSON.parse(options!.body as string) as unknown)).toEqual([
-      { source: { kind: "file", fileId: "report", nodeId: "worker-b" } },
-      { source: { kind: "file", fileId: "report", nodeId: "worker-c" } },
+      { source: { kind: "file", fileId: "report", nodeId: "computer-b" } },
+      { source: { kind: "file", fileId: "report", nodeId: "computer-c" } },
       { source: { kind: "sessionPath", sessionId: "saved", path: "report.docx" } },
     ]);
   });
@@ -47,20 +47,20 @@ describe("Computer routing through both client transports", () => {
     expect(transport.requests).toEqual([{ method: "git/checkout/read", params: selector }]);
   });
 
-  it("targets the same Worker for Agent Provider configuration over HTTP and JSON-RPC", async () => {
+  it("targets the same Computer for Agent Provider configuration over HTTP and JSON-RPC", async () => {
     const request = vi.fn<HttpAdapter["request"]>().mockResolvedValue({});
     const http = createHttpClient(request);
     const transport = new RecordingTransport();
     const rpc = new AppServerClient(transport);
-    const target = { nodeId: "worker-b" };
+    const target = { nodeId: "computer-b" };
     const value = { type: "agentProviders", value: { providerKind: "codex", defaults: null } } as const;
     await http.config.get("agentProviders", target);
     await http.config.update(value, target);
     await rpc.configGet("agentProviders", target);
     await rpc.configUpdate(value, target);
     expect(request.mock.calls).toEqual([
-      ["http://localhost:8080/v1/config/agentProviders?nodeId=worker-b"],
-      ["http://localhost:8080/v1/config?nodeId=worker-b", { method: "PUT", body: JSON.stringify(value) }],
+      ["http://localhost:8080/v1/config/agentProviders?nodeId=computer-b"],
+      ["http://localhost:8080/v1/config?nodeId=computer-b", { method: "PUT", body: JSON.stringify(value) }],
     ]);
     expect(transport.requests).toEqual([
       { method: "config/get", params: { path: "agentProviders", ...target } },
@@ -81,20 +81,20 @@ describe("Computer routing through both client transports", () => {
   it("routes workspace, model and project queries to the selected Computer", async () => {
     const request = vi.fn<(url: string, options?: import("../adapters").HttpRequestOptions) => Promise<unknown>>().mockResolvedValue({});
     const client = createHttpClient(request, "http://localhost:8080/");
-    await client.workspaceDocs.info({ nodeId: "worker-1" });
-    await client.models.list({ nodeId: "worker-1" });
-    await client.projects.list({ nodeId: "worker-1" });
+    await client.workspaceDocs.info({ nodeId: "computer-1" });
+    await client.models.list({ nodeId: "computer-1" });
+    await client.projects.list({ nodeId: "computer-1" });
     expect(request.mock.calls.map(([url]) => url)).toEqual([
-      "http://localhost:8080/v1/workspace/info?nodeId=worker-1",
-      "http://localhost:8080/v1/models?nodeId=worker-1",
-      "http://localhost:8080/v1/projects?nodeId=worker-1",
+      "http://localhost:8080/v1/workspace/info?nodeId=computer-1",
+      "http://localhost:8080/v1/models?nodeId=computer-1",
+      "http://localhost:8080/v1/projects?nodeId=computer-1",
     ]);
   });
 
   it("keeps the selected Computer across directory and document operations", async () => {
     const request = vi.fn<(url: string, options?: import("../adapters").HttpRequestOptions) => Promise<unknown>>().mockResolvedValue({});
     const client = createHttpClient(request);
-    const target = { nodeId: "worker-b" };
+    const target = { nodeId: "computer-b" };
     await client.config.get("llm", target);
     await client.config.reload(target);
     await client.fs.directory.read({ path: null, ...target });
@@ -103,17 +103,17 @@ describe("Computer routing through both client transports", () => {
     await client.skills.refresh(target);
     await client.workspaceDocs.list({ ...target, agentId: "reviewer" });
     await client.workspaceDocs.get("soul", { ...target, agentId: "reviewer" });
-    await client.workspaceDocs.put("soul", { content: "worker document", base_version: { mode: "must_not_exist" } }, { ...target, agentId: "reviewer" });
+    await client.workspaceDocs.put("soul", { content: "computer document", base_version: { mode: "must_not_exist" } }, { ...target, agentId: "reviewer" });
     expect(request.mock.calls.map(([url]) => url)).toEqual([
-      "http://localhost:8080/v1/config/llm?nodeId=worker-b",
-      "http://localhost:8080/v1/config/reload?nodeId=worker-b",
-      "http://localhost:8080/v1/fs/directory?nodeId=worker-b",
-      "http://localhost:8080/v1/memory/files/2026-10-11?nodeId=worker-b",
-      "http://localhost:8080/v1/memory/entries/memory-1?nodeId=worker-b",
-      "http://localhost:8080/v1/skills/refresh?nodeId=worker-b",
-      "http://localhost:8080/v1/workspace/docs?nodeId=worker-b&agentId=reviewer",
-      "http://localhost:8080/v1/workspace/docs/soul?nodeId=worker-b&agentId=reviewer",
-      "http://localhost:8080/v1/workspace/docs/soul?nodeId=worker-b&agentId=reviewer",
+      "http://localhost:8080/v1/config/llm?nodeId=computer-b",
+      "http://localhost:8080/v1/config/reload?nodeId=computer-b",
+      "http://localhost:8080/v1/fs/directory?nodeId=computer-b",
+      "http://localhost:8080/v1/memory/files/2026-10-11?nodeId=computer-b",
+      "http://localhost:8080/v1/memory/entries/memory-1?nodeId=computer-b",
+      "http://localhost:8080/v1/skills/refresh?nodeId=computer-b",
+      "http://localhost:8080/v1/workspace/docs?nodeId=computer-b&agentId=reviewer",
+      "http://localhost:8080/v1/workspace/docs/soul?nodeId=computer-b&agentId=reviewer",
+      "http://localhost:8080/v1/workspace/docs/soul?nodeId=computer-b&agentId=reviewer",
     ]);
   });
 
@@ -153,27 +153,27 @@ describe("Computer routing through both client transports", () => {
   it("preserves the selected Computer across environment JSON-RPC methods", async () => {
     const transport = new RecordingTransport();
     const client = new AppServerClient(transport);
-    await client.workspaceInfo({ nodeId: "worker-1" });
-    await client.listModels({ nodeId: "worker-1" });
-    await client.listProjects({ nodeId: "worker-1" });
+    await client.workspaceInfo({ nodeId: "computer-1" });
+    await client.listModels({ nodeId: "computer-1" });
+    await client.listProjects({ nodeId: "computer-1" });
     expect(transport.requests.map(({ method, params }) => ({ method, params }))).toEqual([
-      { method: "workspace/info", params: { nodeId: "worker-1" } },
-      { method: "model/list", params: { nodeId: "worker-1" } },
-      { method: "project/list", params: { nodeId: "worker-1" } },
+      { method: "workspace/info", params: { nodeId: "computer-1" } },
+      { method: "model/list", params: { nodeId: "computer-1" } },
+      { method: "project/list", params: { nodeId: "computer-1" } },
     ]);
   });
 
   it("passes Computer routing through document JSON-RPC without changing content/version", async () => {
     const transport = new RecordingTransport();
     const client = new AppServerClient(transport);
-    const target = { nodeId: "worker-b", agentId: "reviewer" };
+    const target = { nodeId: "computer-b", agentId: "reviewer" };
     await client.configGet("llm", target);
     await client.configReload(target);
     await client.readMemoryFile({ date: "2026-10-11", ...target });
     await client.refreshSkills(target);
     await client.listWorkspaceDocs(target);
     await client.readWorkspaceDoc("soul", target);
-    await client.writeWorkspaceDoc("soul", "worker document", "version-1", target);
+    await client.writeWorkspaceDoc("soul", "computer document", "version-1", target);
     expect(transport.requests).toEqual([
       { method: "config/get", params: { path: "llm", ...target } },
       { method: "config/reload", params: target },
@@ -181,18 +181,18 @@ describe("Computer routing through both client transports", () => {
       { method: "skills/refresh", params: target },
       { method: "workspace/doc/list", params: target },
       { method: "workspace/doc/read", params: { kind: "soul", ...target } },
-      { method: "workspace/doc/write", params: { kind: "soul", content: "worker document", expected_version: "version-1", ...target } },
+      { method: "workspace/doc/write", params: { kind: "soul", content: "computer document", expected_version: "version-1", ...target } },
     ]);
   });
 });
 
 
 it("exposes owner deletion with the same response over HTTP and JSON-RPC", async () => {
-  const response = { nodeId: "worker/old" };
+  const response = { nodeId: "computer/old" };
   const request = vi.fn<(url: string, options?: import("../adapters").HttpRequestOptions) => Promise<unknown>>().mockResolvedValue(response);
   const browser = createHttpClient(request);
   await expect(browser.computers.delete(response)).resolves.toEqual(response);
-  expect(request).toHaveBeenCalledExactlyOnceWith("http://localhost:8080/v1/computers/worker%2Fold", { method: "DELETE" });
+  expect(request).toHaveBeenCalledExactlyOnceWith("http://localhost:8080/v1/computers/computer%2Fold", { method: "DELETE" });
   const transport = new RecordingTransport();
   vi.spyOn(transport, "request").mockResolvedValue(response);
   const app = new AppServerClient(transport);
@@ -204,27 +204,27 @@ it("forwards AbortSignal to HTTP Computer reads only when provided", async () =>
   const request = vi.fn<(url: string, options?: import("../adapters").HttpRequestOptions) => Promise<unknown>>().mockResolvedValue({});
   const http = createHttpClient(request);
   const controller = new AbortController();
-  await http.computers.read({ nodeId: "worker/1" });
-  await http.computers.read({ nodeId: "worker/1" }, controller.signal);
+  await http.computers.read({ nodeId: "computer/1" });
+  await http.computers.read({ nodeId: "computer/1" }, controller.signal);
   expect(request.mock.calls).toEqual([
-    ["http://localhost:8080/v1/computers/worker%2F1"],
-    ["http://localhost:8080/v1/computers/worker%2F1", { signal: controller.signal }],
+    ["http://localhost:8080/v1/computers/computer%2F1"],
+    ["http://localhost:8080/v1/computers/computer%2F1", { signal: controller.signal }],
   ]);
 });
 
 it("applies selected Computer scope once across special and generated endpoints", async () => {
   const request = vi.fn<(url: string, options?: import("../adapters").HttpRequestOptions) => Promise<unknown>>().mockResolvedValue({});
-  const scoped = createHttpClient(request).forComputer("worker-b");
+  const scoped = createHttpClient(request).forComputer("computer-b");
   await scoped.llm.get();
   await scoped.config.get("llm");
   await scoped.workspaceDocs.get("soul");
   await scoped.models.list();
   await scoped.sessions.list();
   expect(request.mock.calls.map(([url]) => url)).toEqual([
-    "http://localhost:8080/v1/llm?nodeId=worker-b",
-    "http://localhost:8080/v1/config/llm?nodeId=worker-b",
-    "http://localhost:8080/v1/workspace/docs/soul?nodeId=worker-b",
-    "http://localhost:8080/v1/models?nodeId=worker-b",
-    "http://localhost:8080/v1/sessions?nodeId=worker-b",
+    "http://localhost:8080/v1/llm?nodeId=computer-b",
+    "http://localhost:8080/v1/config/llm?nodeId=computer-b",
+    "http://localhost:8080/v1/workspace/docs/soul?nodeId=computer-b",
+    "http://localhost:8080/v1/models?nodeId=computer-b",
+    "http://localhost:8080/v1/sessions?nodeId=computer-b",
   ]);
 });

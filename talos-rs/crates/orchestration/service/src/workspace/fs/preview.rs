@@ -1,4 +1,4 @@
-//! Worker filesystem ownership for ephemeral preview directory handles.
+//! Local filesystem ownership for ephemeral preview directory handles.
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -6,7 +6,7 @@ use std::{
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::{
-    FilePreviewBytes, FilePreviewMetadata, WorkerPreviewRequest, WorkerPreviewResponse,
+    FilePreviewBytes, FilePreviewMetadata, PreviewResourceRequest, PreviewResourceResponse,
 };
 
 #[derive(Default)]
@@ -35,11 +35,11 @@ impl PreviewRoots {
     pub(crate) async fn operate(
         &self,
         owner: String,
-        request: WorkerPreviewRequest,
-    ) -> TalosResult<WorkerPreviewResponse> {
+        request: PreviewResourceRequest,
+    ) -> TalosResult<PreviewResourceResponse> {
         let now = chrono::Utc::now().timestamp();
         match request {
-            WorkerPreviewRequest::Open {
+            PreviewResourceRequest::Open {
                 root,
                 path,
                 expires_at,
@@ -49,13 +49,13 @@ impl PreviewRoots {
                         .await
                         .map_err(join_error)??;
                 let handle = self.insert(owner, expires_at, source)?;
-                Ok(WorkerPreviewResponse::Opened {
+                Ok(PreviewResourceResponse::Opened {
                     handle,
                     resource_path,
                     metadata,
                 })
             }
-            WorkerPreviewRequest::Read {
+            PreviewResourceRequest::Read {
                 handle,
                 path,
                 offset,
@@ -74,7 +74,9 @@ impl PreviewRoots {
                     .as_ref()
                     .filter(|document| document.handles(&path.to_string_lossy()))
                 {
-                    return Ok(WorkerPreviewResponse::Content(document.read(offset, limit)));
+                    return Ok(PreviewResourceResponse::Content(
+                        document.read(offset, limit),
+                    ));
                 }
                 let resource = match source {
                     PreviewSource::SessionFile {
@@ -96,9 +98,9 @@ impl PreviewRoots {
                     }
                     PreviewSource::File { .. } => return Err(not_found()),
                 };
-                Ok(WorkerPreviewResponse::Content(resource))
+                Ok(PreviewResourceResponse::Content(resource))
             }
-            WorkerPreviewRequest::OpenFile {
+            PreviewResourceRequest::OpenFile {
                 metadata,
                 expires_at,
                 max_bytes,
@@ -115,13 +117,13 @@ impl PreviewRoots {
                         bytes: Arc::default(),
                     },
                 )?;
-                Ok(WorkerPreviewResponse::Opened {
+                Ok(PreviewResourceResponse::Opened {
                     handle,
                     resource_path,
                     metadata,
                 })
             }
-            WorkerPreviewRequest::Write {
+            PreviewResourceRequest::Write {
                 handle,
                 offset,
                 data,
@@ -138,9 +140,9 @@ impl PreviewRoots {
                     return Err(invalid_input());
                 }
                 bytes.extend_from_slice(&data);
-                Ok(WorkerPreviewResponse::Written)
+                Ok(PreviewResourceResponse::Written)
             }
-            WorkerPreviewRequest::PrepareDocument { handle, max_bytes } => {
+            PreviewResourceRequest::PrepareDocument { handle, max_bytes } => {
                 let (source, document) = self.resource(&owner, &handle, now)?;
                 let (metadata, bytes) = match source {
                     PreviewSource::SessionFile { file, .. } => {
@@ -181,15 +183,15 @@ impl PreviewRoots {
                     ),
                 };
                 *document.lock().map_err(|_| state_error())? = prepared;
-                Ok(WorkerPreviewResponse::Document(description))
+                Ok(PreviewResourceResponse::Document(description))
             }
-            WorkerPreviewRequest::Close { handle } => {
+            PreviewResourceRequest::Close { handle } => {
                 let mut roots = self.0.lock().map_err(|_| state_error())?;
                 if roots.get(&handle).is_some_and(|root| root.owner != owner) {
                     return Err(not_found());
                 }
                 roots.remove(&handle);
-                Ok(WorkerPreviewResponse::Closed)
+                Ok(PreviewResourceResponse::Closed)
             }
         }
     }
@@ -296,7 +298,7 @@ fn not_found() -> TalosError {
     )
 }
 fn state_error() -> TalosError {
-    TalosError::internal("Worker preview state is unavailable.")
+    TalosError::internal("Preview state is unavailable.")
 }
 fn join_error(error: tokio::task::JoinError) -> TalosError {
     TalosError::internal_with_source(

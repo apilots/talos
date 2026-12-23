@@ -322,7 +322,7 @@ fn default_agent_name() -> String {
 }
 
 impl AgentConfig {
-    /// Use the Worker-wide Kernel override, falling back to the selected Kernel's own policy.
+    /// Use the host-wide Kernel override, falling back to the selected Kernel's own policy.
     pub fn default_kernel_permission_mode<'a>(
         &'a self,
         kernel: &'a AgentKernelConfig,

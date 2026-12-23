@@ -14,11 +14,11 @@ const DEFAULT_HISTORY_PAGE_SIZE: usize = 100;
 const MAX_HISTORY_PAGE_SIZE: usize = 1000;
 const HISTORY_CURSOR_PREFIX: &str = "history_";
 
-/// Worker history pagination preserves Timeline IDs and product notices.
+/// Execution history pagination preserves Timeline IDs and product notices.
 ///
 /// History is reduced only from durable Agent events. It does not merge Kernel
 /// artifacts, legacy Timeline items, or transport DTOs into a second history
-/// model. Provider context is read exclusively from the Worker's execution Store.
+/// model. Provider context is read exclusively from the execution Store.
 #[derive(Clone)]
 pub struct SessionHistoryService {
     event_service: Arc<TimelineEventService>,

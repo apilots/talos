@@ -5,7 +5,7 @@ use talos_fs::{FilePermissions, FileSystem, WriteOptions};
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct WorkerState {
+struct HostEnrollmentState {
     enrollment_pending: bool,
     #[serde(default)]
     removed_owner: Option<String>,
@@ -14,7 +14,7 @@ struct WorkerState {
 impl YamlConfigStore {
     /// Only a verified owner-facing directory deletion response establishes this state.
     pub fn removed_registration_owner(&self) -> TalosResult<Option<String>> {
-        Ok(self.load_worker_state()?.removed_owner)
+        Ok(self.load_host_state()?.removed_owner)
     }
     pub fn mark_registration_removed(&self, node_id: &str, owner: &str) -> TalosResult<()> {
         let _lock = talos_fs::std_fs().with_file_lock(&self.lock_path())?;
@@ -26,18 +26,18 @@ impl YamlConfigStore {
         {
             return Err(TalosError::new(
                 ErrorCode::Conflict,
-                "Worker identity changed during registration removal.",
+                "Computer identity changed during registration removal.",
             ));
         }
-        let mut state = self.load_worker_state()?;
+        let mut state = self.load_host_state()?;
         state.removed_owner = Some(owner.into());
-        talos_fs::write_json_pretty(&self.worker_state_path(), &state)
+        talos_fs::write_json_pretty(&self.host_state_path(), &state)
     }
     /// Explicit owner intent retires the old UUID before creating a fresh enrollment.
     /// Keep the removal marker until the replacement credential is durably saved.
     pub fn retire_removed_registration(&self, owner: &str) -> TalosResult<()> {
         let _lock = talos_fs::std_fs().with_file_lock(&self.lock_path())?;
-        let state = self.load_worker_state()?;
+        let state = self.load_host_state()?;
         if state.removed_owner.as_deref() != Some(owner) {
             return Err(TalosError::new(
                 ErrorCode::PermissionDenied,
@@ -58,7 +58,7 @@ impl YamlConfigStore {
     /// Read private recovery state; never infer it from a lock file's existence.
     pub fn node_enrollment_pending(&self) -> TalosResult<bool> {
         let _lock = talos_fs::std_fs().with_file_lock(&self.lock_path())?;
-        Ok(self.load_worker_state()?.enrollment_pending)
+        Ok(self.load_host_state()?.enrollment_pending)
     }
 
     pub fn load_agent_node(&self) -> TalosResult<AgentNodeConfig> {
@@ -75,15 +75,15 @@ impl YamlConfigStore {
         if nodes.runner.as_ref().map(|runner| runner.node_id.as_str()) != expected_node_id {
             return Err(TalosError::new(
                 ErrorCode::Conflict,
-                "Worker identity changed during enrollment",
+                "Computer identity changed during enrollment",
             ));
         }
-        if self.load_worker_state()?.enrollment_pending {
+        if self.load_host_state()?.enrollment_pending {
             return Err(TalosError::new(ErrorCode::Conflict,
-                "Worker enrollment was not confirmed. Select the existing computer to recover its credential."));
+                "Computer enrollment was not confirmed. Select the existing computer to recover its credential."));
         }
-        let _worker_lock = talos_fs::std_fs().with_file_lock(&self.worker_lock_path())?;
-        self.save_worker_pending()
+        let _state_lock = talos_fs::std_fs().with_file_lock(&self.host_lock_path())?;
+        self.save_enrollment_pending()
     }
 
     /// Clear a definitely rejected CreateNode attempt. Never use this for an uncertain network result.
@@ -94,11 +94,11 @@ impl YamlConfigStore {
         if nodes.runner.is_some() {
             return Err(TalosError::new(
                 ErrorCode::Conflict,
-                "Worker identity already exists",
+                "Computer identity already exists",
             ));
         }
-        let _worker_lock = talos_fs::std_fs().with_file_lock(&self.worker_lock_path())?;
-        self.clear_worker_state()
+        let _state_lock = talos_fs::std_fs().with_file_lock(&self.host_lock_path())?;
+        self.clear_host_state()
     }
 
     /// Commit UUID first, then the protected credential, then clear the barrier.
@@ -133,13 +133,13 @@ impl YamlConfigStore {
         let parent = runner.credential_file.parent().ok_or_else(|| {
             TalosError::new(
                 ErrorCode::InvalidRequest,
-                "Worker credential directory is missing",
+                "Computer credential directory is missing",
             )
         })?;
         if !runner.credential_file.is_absolute()
             || parent.canonicalize().map_err(|error| {
                 TalosError::internal_with_source(
-                    "Resolve Worker credential directory; technical details were withheld.",
+                    "Resolve Computer credential directory; technical details were withheld.",
                     error,
                 )
             })? != conf_dir.canonicalize().map_err(|error| {
@@ -152,7 +152,7 @@ impl YamlConfigStore {
         {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
-                "Worker credential must be nonempty and stored inside the configuration directory",
+                "Computer credential must be nonempty and stored inside the configuration directory",
             ));
         }
         let _lock = talos_fs::std_fs().with_file_lock(&self.lock_path())?;
@@ -164,18 +164,18 @@ impl YamlConfigStore {
         }) {
             return Err(TalosError::new(
                 ErrorCode::Conflict,
-                "Saved worker identity belongs to another computer or control plane",
+                "Saved Computer identity belongs to another computer or control plane",
             ));
         }
         let has_runner = nodes.runner.is_some();
         nodes.runner = Some(runner.clone());
         set_section(&mut root, "agent_node", &nodes)?;
         if fresh_only {
-            let state = self.load_worker_state()?;
+            let state = self.load_host_state()?;
             if state.enrollment_pending || state.removed_owner.is_some() || has_runner {
                 return Err(TalosError::new(
                     ErrorCode::Conflict,
-                    "Worker identity changed during setup.",
+                    "Computer identity changed during setup.",
                 ));
             }
             // Publish the runner only after its credential is durable. Interrupted
@@ -187,15 +187,15 @@ impl YamlConfigStore {
             )?;
             return self.write_host_root(&root);
         }
-        let _worker_lock = talos_fs::std_fs().with_file_lock(&self.worker_lock_path())?;
-        self.save_worker_pending()?;
+        let _state_lock = talos_fs::std_fs().with_file_lock(&self.host_lock_path())?;
+        self.save_enrollment_pending()?;
         self.write_host_root(&root)?;
         talos_fs::std_fs().write_file_with(
             &runner.credential_file,
             token,
             WriteOptions::default().with_permissions(FilePermissions::unix(0o600)),
         )?;
-        self.clear_worker_state()
+        self.clear_host_state()
     }
 
     /// A successful lease proves that a saved credential works after an interrupted
@@ -203,17 +203,17 @@ impl YamlConfigStore {
     pub fn complete_node_enrollment(&self, node_id: &str, credential: &str) -> TalosResult<()> {
         // Ordinary registration needs no config write access when no recovery
         // files exist. A concurrent new enrollment must keep its own marker.
-        if !self.worker_state_path().try_exists().map_err(|error| {
-            TalosError::internal_with_source("Inspect Worker recovery state", error)
+        if !self.host_state_path().try_exists().map_err(|error| {
+            TalosError::internal_with_source("Inspect host enrollment recovery state", error)
         })? && !self
-            .worker_lock_path()
+            .host_lock_path()
             .try_exists()
-            .map_err(|error| TalosError::internal_with_source("Inspect Worker state lock", error))?
+            .map_err(|error| TalosError::internal_with_source("Inspect host state lock", error))?
         {
             return Ok(());
         }
         let _lock = talos_fs::std_fs().with_file_lock(&self.lock_path())?;
-        self.load_worker_state()?;
+        self.load_host_state()?;
         let Some(runner) = self
             .load_agent_node()?
             .runner
@@ -222,42 +222,42 @@ impl YamlConfigStore {
             return Ok(());
         };
         let saved = std::fs::read_to_string(&runner.credential_file).map_err(|error| {
-            TalosError::internal_with_source("Read saved Worker credential", error)
+            TalosError::internal_with_source("Read saved Computer credential", error)
         })?;
         if saved.trim() != credential.trim() {
             return Ok(());
         }
-        let _worker_lock = talos_fs::std_fs().with_file_lock(&self.worker_lock_path())?;
-        self.clear_worker_state()
+        let _state_lock = talos_fs::std_fs().with_file_lock(&self.host_lock_path())?;
+        self.clear_host_state()
     }
 
-    fn worker_state_path(&self) -> std::path::PathBuf {
+    fn host_state_path(&self) -> std::path::PathBuf {
         self.env_path.with_file_name(".worker-state.json")
     }
 
-    fn worker_lock_path(&self) -> std::path::PathBuf {
+    fn host_lock_path(&self) -> std::path::PathBuf {
         self.env_path.with_file_name(".worker-state.lock")
     }
 
-    fn load_worker_state(&self) -> TalosResult<WorkerState> {
-        talos_fs::read_json_or_default(&self.worker_state_path())
+    fn load_host_state(&self) -> TalosResult<HostEnrollmentState> {
+        talos_fs::read_json_or_default(&self.host_state_path())
     }
 
-    fn save_worker_pending(&self) -> TalosResult<()> {
+    fn save_enrollment_pending(&self) -> TalosResult<()> {
         talos_fs::write_json_pretty(
-            &self.worker_state_path(),
-            &WorkerState {
+            &self.host_state_path(),
+            &HostEnrollmentState {
                 enrollment_pending: true,
-                removed_owner: self.load_worker_state()?.removed_owner,
+                removed_owner: self.load_host_state()?.removed_owner,
             },
         )
     }
 
-    fn clear_worker_state(&self) -> TalosResult<()> {
-        // Every root Worker lock acquisition is nested under the stable config
+    fn clear_host_state(&self) -> TalosResult<()> {
+        // Every host enrollment lock acquisition is nested under the stable config
         // lock. No waiter can retain the old inode while these files are removed.
-        talos_fs::std_fs().remove_file(&self.worker_state_path())?;
-        talos_fs::std_fs().remove_file(&self.worker_lock_path())
+        talos_fs::std_fs().remove_file(&self.host_state_path())?;
+        talos_fs::std_fs().remove_file(&self.host_lock_path())
     }
 
     fn write_host_root(&self, root: &serde_yaml::Value) -> TalosResult<()> {

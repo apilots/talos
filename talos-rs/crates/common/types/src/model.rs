@@ -252,7 +252,7 @@ impl ModelSelection {
         }
     }
 
-    /// Apply the same selection checks at settings validation and Worker admission.
+    /// Apply the same selection checks at settings validation and execution admission.
     pub fn resolve_in_catalog(&self, catalog: Vec<ModelInfo>) -> crate::TalosResult<ModelInfo> {
         let model = catalog
             .into_iter()

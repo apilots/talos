@@ -17,7 +17,7 @@ fn identity_survives_restart_and_preserves_other_configuration() {
         transport: Some(AgentNodeTransport::Outbound),
         node_id: "a03f484f-dfb3-4bf8-8796-35c6ce239d31".into(),
         control_plane_endpoint: "https://connections.talos.love".into(),
-        credential_file: conf.join("worker.credential"),
+        credential_file: conf.join("computer.credential"),
         trusted_ca_file: None,
     };
     store.begin_node_enrollment(None).unwrap();

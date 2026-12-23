@@ -82,7 +82,7 @@ impl ExecutionEngine {
             let _ =
                 tokio::time::timeout(Duration::from_secs(5), changes.wait_for(|v| v != seen)).await;
         }
-        let worker = self.clone();
+        let engine = self.clone();
         let peer = coordinator.to_owned();
         // Keep mutations and permit acknowledgement together on caller cancellation.
         tokio::spawn(async move {
@@ -90,16 +90,16 @@ impl ExecutionEngine {
             let refresh = matches!(command, QueueCommand::RefreshBinding);
             let result: TalosResult<QueueReply> = async {
                 let _refresh = if refresh {
-                    Some(worker.automation_mutations.write().await)
+                    Some(engine.automation_mutations.write().await)
                 } else {
                     None
                 };
                 let mut pending = state.pending.lock().await;
-                worker.authorize_queue(&context.session)?;
+                engine.authorize_queue(&context.session)?;
                 if let Some((binding, _)) = &pending.source {
-                    worker.check_session_binding(&context.session, binding)?;
+                    engine.check_session_binding(&context.session, binding)?;
                 }
-                if let Some(store) = &worker.execution_store {
+                if let Some(store) = &engine.execution_store {
                     if store.is_retired(&id).await? {
                         return Err(TalosError::new(
                             ErrorCode::SessionNotFound,
@@ -107,41 +107,41 @@ impl ExecutionEngine {
                         ));
                     }
                 }
-                let before = worker.message_queue.list(&id)?.revision;
+                let before = engine.message_queue.list(&id)?.revision;
                 let mut started = None;
                 if !matches!(command, QueueCommand::List | QueueCommand::Watch(_)) {
-                    let _ownership = worker.session_owner().pin(&id)?;
+                    let _ownership = engine.session_owner().pin(&id)?;
                     let _reservation = if refresh {
                         Some(
-                            worker
+                            engine
                                 .reserve_binding_update(&context.session, &peer)
                                 .await?,
                         )
                     } else {
                         None
                     };
-                    let previous = worker.queue_binding(&id);
-                    let binding = worker.bind_session(context.clone(), &peer)?;
+                    let previous = engine.queue_binding(&id);
+                    let binding = engine.bind_session(context.clone(), &peer)?;
                     let mut candidate = Pending {
                         source: Some((binding.clone(), bind)),
                     };
                     started = async {
                         if refresh {
-                            worker
+                            engine
                                 .refresh_automation_context(&binding, /*idle_refresh*/ true)
                                 .await?;
                         }
-                        worker.apply_queue(&id, &mut candidate, command).await
+                        engine.apply_queue(&id, &mut candidate, command).await
                     }
                     .await
                     .inspect_err(|_| {
                         if let Some(previous) = &previous {
-                            worker.restore_queue_binding(&binding, previous);
+                            engine.restore_queue_binding(&binding, previous);
                         }
                     })?;
                     *pending = candidate;
                 }
-                let queue = worker.message_queue.list(&id)?;
+                let queue = engine.message_queue.list(&id)?;
                 if queue.messages.is_empty() {
                     pending.source = None;
                 }
@@ -149,13 +149,13 @@ impl ExecutionEngine {
                     state.notify();
                 }
                 let revision = *state.changed.borrow();
-                let active = worker
+                let active = engine
                     .durable_state(&context.session)
                     .await?
                     .active_turn
                     .is_some()
                     || state.dispatching.load(std::sync::atomic::Ordering::Acquire) > 0;
-                let waiting_for_input = match &worker.execution_store {
+                let waiting_for_input = match &engine.execution_store {
                     Some(store) if active => {
                         store
                             .active_turn_state(&id)
@@ -180,13 +180,13 @@ impl ExecutionEngine {
                     reply.queue.messages.is_empty()
                         && (!reply.active || reading && reply.revision == 0)
                 }
-                Err(_) => worker
+                Err(_) => engine
                     .message_queue
                     .list(&id)
                     .is_ok_and(|q| q.messages.is_empty()),
             };
             if cleanup {
-                let mut sessions = worker.queue_dispatch.0.lock().expect("queue dispatch lock");
+                let mut sessions = engine.queue_dispatch.0.lock().expect("queue dispatch lock");
                 if Arc::strong_count(&state) == 2
                     && sessions.get(&id).is_some_and(|s| Arc::ptr_eq(s, &state))
                 {
@@ -196,7 +196,7 @@ impl ExecutionEngine {
             result
         })
         .await
-        .map_err(|e| TalosError::internal_with_source("Worker queue operation failed", e))?
+        .map_err(|e| TalosError::internal_with_source("Execution queue operation failed", e))?
     }
 
     async fn apply_queue(
@@ -267,7 +267,7 @@ impl ExecutionEngine {
         else {
             return;
         };
-        let worker = self.clone();
+        let engine = self.clone();
         state
             .dispatching
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
@@ -279,14 +279,14 @@ impl ExecutionEngine {
                 if let Some(latest) = completed.filter(|current| {
                     current.peer == binding.peer
                         && current.owner == binding.owner
-                        && worker.current_queue_binding(current)
+                        && engine.current_queue_binding(current)
                 }) {
                     *binding = latest;
                 }
-                if let Err(error) = worker.try_dispatch_next(&id, &mut pending).await {
+                if let Err(error) = engine.try_dispatch_next(&id, &mut pending).await {
                     talos_logging::report_error(&error);
                 }
-                if worker
+                if engine
                     .message_queue
                     .list(&id)
                     .is_ok_and(|q| q.messages.is_empty())

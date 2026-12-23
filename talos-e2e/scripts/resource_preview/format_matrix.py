@@ -25,7 +25,7 @@ for case in CASES:
 def verify_default_admission(cluster):
     """Exercise the real default FileService policy separately from opt-in UI tests."""
     cluster.start_control_plane()
-    cluster.start_preview_worker()
+    cluster.start_preview_node()
     node = cluster.nodes['preview']['node_id']
     results = []
     for case in [row for row in CASES if row['admission'] == 'default'] + [row for row in CASES if row['name'] in ('matrix-content.html', 'matrix-bundle.zip')]:
@@ -194,7 +194,7 @@ def assert_pdf(workspace, case, *, evidence_name=None):
 
 
 def verify_session_sources(cluster):
-    """Same fixtures enter via saved Worker paths, without Files upload/admission."""
+    """Same fixtures enter via saved Computer paths, without Files upload/admission."""
     token = cluster.users['alice']['access_token']
     node = cluster.nodes['preview']['node_id']
     info = data(http(cluster.url + '/v1/workspace/info?' + urlencode({'nodeId': node}), token=token, computer_id=node))
@@ -206,7 +206,7 @@ def verify_session_sources(cluster):
         grant = data(http(cluster.url + '/v1/file-previews', {'source': {'kind': 'sessionPath', 'sessionId': session, 'path': 'formats/' + case['name']}}, token, computer_id=node))
         try:
             expected = 'image/svg+xml' if case['name'].endswith('.svg') else case['mime']
-            require(grant['metadata']['mimeType'] == expected, 'Worker metadata differs for ' + case['name'] + ': ' + repr(grant['metadata']))
+            require(grant['metadata']['mimeType'] == expected, 'Session source metadata differs for ' + case['name'] + ': ' + repr(grant['metadata']))
             pdf = case['viewer'] == 'pdf' and case['mime'] != 'application/pdf'
             if pdf:
                 require(grant['document']['kind'] == 'pdf', 'Session Office conversion failed for ' + case['name'] + ': ' + repr(grant['document']))

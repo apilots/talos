@@ -15,7 +15,7 @@ impl Fixture {
         let repo = root.join("repo");
         repository(&repo).await;
         let store = Arc::new(
-            SqliteExecutionStore::open(&root.join("worker.sqlite"))
+            SqliteExecutionStore::open(&root.join("execution.sqlite"))
                 .await
                 .unwrap(),
         );
@@ -51,7 +51,7 @@ async fn execute(
             WorktreeUpdate::Completed(result) => return Ok((result, notices)),
         }
     }
-    panic!("Worker must return a result or an error");
+    panic!("Worktree must return a result or an error");
 }
 fn create() -> WorktreeCommand {
     named(None)
@@ -117,7 +117,7 @@ async fn creation_retries_the_recorded_suffix_after_a_failed_receipt() {
         .unwrap();
     let db = sqlx::SqlitePool::connect_with(
         sqlx::sqlite::SqliteConnectOptions::new()
-            .filename(f._directory.path().join("worker.sqlite")),
+            .filename(f._directory.path().join("execution.sqlite")),
     )
     .await
     .unwrap();
@@ -232,7 +232,7 @@ async fn removal_recovers_after_git_succeeds_before_the_receipt_commits() {
     execute(&f.owner, replacement).await.unwrap();
     let db = sqlx::SqlitePool::connect_with(
         sqlx::sqlite::SqliteConnectOptions::new()
-            .filename(f._directory.path().join("worker.sqlite")),
+            .filename(f._directory.path().join("execution.sqlite")),
     )
     .await
     .unwrap();
@@ -278,7 +278,7 @@ async fn creation_persists_binding_and_replays_the_same_checkout_after_restart()
     assert!(binding.checkout_root.starts_with(f.home.join("worktrees")));
     let reopened = WorktreeService::new(
         Arc::new(
-            SqliteExecutionStore::open(&f._directory.path().join("worker.sqlite"))
+            SqliteExecutionStore::open(&f._directory.path().join("execution.sqlite"))
                 .await
                 .unwrap(),
         ),
@@ -648,7 +648,7 @@ async fn peer_cannot_claim_checkout_between_removal_check_and_git_remove() {
     use std::{os::unix::fs::PermissionsExt, time::Duration};
     const PEER_ROOT: &str = "TALOS_TEST_WORKTREE_REMOVAL_ROOT";
     if let Some(root) = std::env::var_os(PEER_ROOT).map(PathBuf::from) {
-        let store = SqliteExecutionStore::open_current(&root.join("worker.sqlite"))
+        let store = SqliteExecutionStore::open_current(&root.join("execution.sqlite"))
             .await
             .unwrap();
         let owner = WorktreeService::new(Arc::new(store), root.join(".talos"));

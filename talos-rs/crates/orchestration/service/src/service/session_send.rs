@@ -1,4 +1,4 @@
-//! Authorize direct Session messages and route them to the owning Worker.
+//! Authorize direct Session messages and route them to the execution runtime.
 use super::{Actor, ServiceResult, TalosError, TalosService};
 
 impl TalosService {
@@ -24,7 +24,7 @@ impl TalosService {
             .load_session_binding(actor, &request.session_id)
             .await?;
         let node = talos_types::LOCAL_COMPUTER_ID;
-        self.access.ensure_worker_access(actor, node).await?;
+        self.access.ensure_local_access(actor, node).await?;
         if let talos_types::SessionSendInput::Forward { turn, .. } = &request.input {
             let _source = self
                 .access
@@ -41,8 +41,11 @@ impl TalosService {
             .ensure_execution_supported(&current.id)
             .await?;
         let current = self.sessions.resolve_settings(current).await?;
-        let reply = self.sessions.send_to_worker(&current, request).await?;
-        self.turns.observe_worker(&current, u64::MAX);
+        let reply = self
+            .sessions
+            .dispatch_session_send(&current, request)
+            .await?;
+        self.turns.observe_execution(&current, u64::MAX);
         Ok(reply)
     }
 }

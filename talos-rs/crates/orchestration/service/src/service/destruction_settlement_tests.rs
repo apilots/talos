@@ -1,10 +1,10 @@
-//! Committed Worker settlements survive Timeline reads and protect destruction.
+//! Committed execution settlements survive Timeline reads and protect destruction.
 use super::*;
 use agent_protocol::{AgentExecutionCommand, AgentExecutionSettlement, AgentSessionEventsParams};
 use talos_store::SqliteExecutionStore;
 
 #[path = "foreign_ownership_tests.rs"]
-mod foreign_worker_ownership;
+mod foreign_execution_ownership;
 
 #[path = "destruction_retirement_tests.rs"]
 mod retirement;
@@ -49,7 +49,7 @@ impl Fixture {
         storage: Arc<SqliteStorage>,
         mode: TestAgentExecutionMode,
     ) -> Self {
-        let (service, product, journal) = test_application_with_worker_storage(
+        let (service, product, journal) = test_application_with_execution_storage(
             Arc::new(TestAgentExecution { mode }),
             coordinator,
             configured_test_config(),
@@ -233,7 +233,7 @@ impl Fixture {
             self.service
                 .events
                 .event_service()
-                .pending_worker_settlements(&source.identity.session_id)
+                .pending_settlements(&source.identity.session_id)
                 .await
                 .unwrap()
                 .len(),
@@ -443,14 +443,14 @@ async fn timeline_reads_do_not_wait_for_pending_settlement_writes() {
         fixture
             .service
             .turns
-            .reconcile_worker_events(&source.identity.session_id)
+            .reconcile_execution_events(&source.identity.session_id)
             .await
             .unwrap();
         assert!(fixture
             .service
             .events
             .event_service()
-            .pending_worker_settlements(&source.identity.session_id)
+            .pending_settlements(&source.identity.session_id)
             .await
             .unwrap()
             .is_empty());
@@ -458,7 +458,7 @@ async fn timeline_reads_do_not_wait_for_pending_settlement_writes() {
         fixture
             .service
             .turns
-            .reconcile_worker_events(&source.identity.session_id)
+            .reconcile_execution_events(&source.identity.session_id)
             .await
             .unwrap();
         assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
@@ -521,7 +521,7 @@ async fn profile_failure_blocks_destruction(delete: bool) {
             .service
             .events
             .event_service()
-            .pending_worker_settlements(&source.identity.session_id)
+            .pending_settlements(&source.identity.session_id)
             .await
             .unwrap()
             .len(),
@@ -569,7 +569,7 @@ async fn profile_failure_blocks_destruction(delete: bool) {
     fixture
         .service
         .turns
-        .reconcile_worker_events(&source.identity.session_id)
+        .reconcile_execution_events(&source.identity.session_id)
         .await
         .unwrap();
     assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
@@ -586,7 +586,7 @@ async fn delete_preserves_source_and_projection_until_profile_settlement_recover
 }
 
 #[tokio::test]
-async fn destruction_ingests_unseen_worker_terminal_before_clearing_or_deleting() {
+async fn destruction_ingests_unseen_execution_terminal_before_clearing_or_deleting() {
     for delete in [false, true] {
         let fixture = Fixture::new(coordinator()).await;
         let source = fixture.finished_source("unseen-terminal").await;
@@ -607,7 +607,7 @@ async fn destruction_ingests_unseen_worker_terminal_before_clearing_or_deleting(
         fixture
             .service
             .turns
-            .reconcile_worker_events(&source.identity.session_id)
+            .reconcile_execution_events(&source.identity.session_id)
             .await
             .unwrap();
         assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
@@ -658,12 +658,16 @@ async fn policy_changes_do_not_write_server_settings() {
 }
 
 #[tokio::test]
-async fn history_pages_replay_worker_messages_at_the_original_product_cursor() {
+async fn history_pages_replay_execution_messages_at_the_original_product_cursor() {
     let f = Fixture::new(coordinator()).await;
     let id = "history-source";
     f.finished_turn(id, "first", "one").await;
     f.finished_turn(id, "second", "two").await;
-    f.service.turns.reconcile_worker_events(id).await.unwrap();
+    f.service
+        .turns
+        .reconcile_execution_events(id)
+        .await
+        .unwrap();
     let indexes:i64=sqlx::query_scalar("SELECT count(*) FROM sqlite_master WHERE name IN ('agent_active_turns','worker_event_projection','worker_projection_cursors')").fetch_one(f.storage.pool()).await.unwrap();
     assert_eq!(indexes, 0);
     let replay = f
@@ -719,7 +723,7 @@ async fn history_pages_replay_worker_messages_at_the_original_product_cursor() {
 }
 
 #[tokio::test]
-async fn first_history_page_observes_worker_clear_before_server_acknowledgement() {
+async fn first_history_page_observes_execution_clear_before_server_acknowledgement() {
     let f = Fixture::new(coordinator()).await;
     let id = "clear-before-ack";
     f.finished_turn(id, "first", "one").await;

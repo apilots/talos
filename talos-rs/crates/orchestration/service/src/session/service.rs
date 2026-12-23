@@ -104,7 +104,7 @@ impl SessionService {
         &self,
         record: &SessionRecord,
     ) -> TalosResult<Option<PathBuf>> {
-        if let Some(binding) = self.worker_worktree_binding(record).await? {
+        if let Some(binding) = self.execution_worktree_binding(record).await? {
             return Ok(Some(binding.checkout_root));
         }
         self.resolve_unbound_directory(record).await
@@ -212,7 +212,7 @@ impl SessionService {
         Ok(record)
     }
 
-    pub(crate) async fn publish_fork_worker_copy(
+    pub(crate) async fn publish_fork_execution_copy(
         &self,
         binding: &SessionRecord,
         source_id: &str,
@@ -226,8 +226,8 @@ impl SessionService {
             session_id: child_id.into(),
             ..scope.clone()
         };
-        let worker = self.coordinator.session_harness(&scope).await?;
-        let copied_through = worker
+        let harness = self.coordinator.session_harness(&scope).await?;
+        let copied_through = harness
             .fork_session_history(agent_protocol::AgentSessionForkParams {
                 source: agent_protocol::AgentSessionContext {
                     definition: None,
@@ -244,7 +244,7 @@ impl SessionService {
         if copied_through <= 0 {
             return Err(TalosError::new(
                 talos_error::ErrorCode::Conflict,
-                "The Worker did not publish a completed Fork prefix.",
+                "The execution runtime did not publish a completed Fork prefix.",
             ));
         }
         let mut child = binding.clone();
@@ -265,7 +265,7 @@ impl SessionService {
         Ok((child, copied_through))
     }
 
-    /// Prepare a product-authorized request. The Worker owns effective model and path resolution.
+    /// Prepare a product-authorized request. Execution owns effective model and path resolution.
     pub(crate) async fn build_agent_context(
         &self,
         record: &SessionRecord,
@@ -301,7 +301,7 @@ impl SessionService {
             Some(checkout) => Some(checkout),
             // Admission needs the persisted location, not permission to use it.
             // Keep stale paths pinned; checkout-dependent operations verify them separately.
-            None => match self.worker_worktree_snapshot(record).await? {
+            None => match self.execution_worktree_snapshot(record).await? {
                 Some(binding) => Some(binding.checkout_root),
                 None => self.resolve_unbound_directory(record).await?,
             },
@@ -315,7 +315,7 @@ impl SessionService {
             .map(|state| state.history_cursor)
             .unwrap_or_default();
         Ok(AgentContext {
-            tree_identity: self.worker_tree_identity(record).await?,
+            tree_identity: self.execution_tree_identity(record).await?,
             history_cursor: Some(history_cursor),
             session: session_context,
             turn_id: identity.turn_id,
@@ -448,11 +448,11 @@ impl SessionService {
         params: CreateSessionParams,
         tree_identity: SessionTreeIdentity,
     ) -> TalosResult<SessionRecord> {
-        let worker = self
+        let environment = self
             .coordinator
-            .node_environment(talos_types::LOCAL_COMPUTER_ID, &params.user_id)
+            .local_environment(talos_types::LOCAL_COMPUTER_ID, &params.user_id)
             .await?;
-        worker
+        environment
             .workspace_info(Self::environment_context(
                 &params.user_id,
                 Some(params.workspace_id.clone()),
@@ -461,7 +461,7 @@ impl SessionService {
         let session_id = params
             .session_id
             .unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
-        let catalog = worker
+        let catalog = environment
             .list_models(
                 Self::environment_context(&params.user_id, Some(params.workspace_id.clone())),
                 agent_protocol::ModelListParams {
@@ -550,7 +550,7 @@ impl SessionService {
                     .is_some();
             if conf.model_selection.is_some() || native_override {
                 let catalog = self
-                    .worker_environment(talos_types::LOCAL_COMPUTER_ID, &record.user_id)
+                    .local_environment(talos_types::LOCAL_COMPUTER_ID, &record.user_id)
                     .await?
                     .list_models(
                         Self::environment_context(
@@ -587,7 +587,7 @@ impl SessionService {
         }
         let changed =
             previous_conf != record.conf || previous_directory != record.current_directory;
-        let (session, _) = self.ensure_worker_idle(&record).await?;
+        let (session, _) = self.ensure_session_idle(&record).await?;
         let next_settings = settings::settings(&record)?;
         let Some(pinned) = self
             .session_store
@@ -610,7 +610,7 @@ impl SessionService {
         Ok(Some(record))
     }
 
-    pub(crate) async fn send_to_worker(
+    pub(crate) async fn dispatch_session_send(
         &self,
         record: &SessionRecord,
         request: talos_types::SessionSendRequest,
@@ -632,4 +632,4 @@ mod tests;
 
 #[cfg(test)]
 #[path = "binding_tests.rs"]
-mod worker_binding_tests;
+mod binding_tests;

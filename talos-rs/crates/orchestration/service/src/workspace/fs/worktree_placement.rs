@@ -1,4 +1,4 @@
-//! Applies typed branch and worktree placement on the execution Worker.
+//! Applies typed branch and worktree placement in the execution environment.
 use super::{git, git_identity, linked_checkout, path_error};
 use std::path::Path;
 use talos_error::{ErrorCode, TalosError, TalosResult};

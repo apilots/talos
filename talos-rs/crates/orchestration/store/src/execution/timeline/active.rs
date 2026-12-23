@@ -37,7 +37,7 @@ pub(super) async fn active(
     let command: AgentExecutionCommand = decode(
         command
             .as_deref()
-            .ok_or_else(|| TalosError::internal("Worker Turn admission is missing."))?,
+            .ok_or_else(|| TalosError::internal("Execution Turn admission is missing."))?,
     )?;
     let (initial_message_id, automation_input) = match command {
         AgentExecutionCommand::Run { params } => {

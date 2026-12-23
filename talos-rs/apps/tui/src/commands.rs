@@ -234,7 +234,7 @@ impl TuiApp {
                     ));
                 } else {
                     self.push_system_notice(
-                        "Worker permissions are unavailable. Run /models to refresh.",
+                        "Runtime permissions are unavailable. Run /models to refresh.",
                     );
                 }
                 Ok(false)

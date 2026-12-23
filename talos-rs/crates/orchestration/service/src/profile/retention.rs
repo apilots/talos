@@ -50,7 +50,7 @@ impl ProfileUsageRetention {
         };
         Ok(self
             .service
-            .retain_worker_profile(&node, request)
+            .retain_local_profile(&node, request)
             .await?
             .unwrap_or(0))
     }

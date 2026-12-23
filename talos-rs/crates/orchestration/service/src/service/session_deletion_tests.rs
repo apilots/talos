@@ -10,10 +10,10 @@ async fn deletion_fixture(mode: TestAgentExecutionMode) -> (TalosService, Arc<Sq
 }
 
 #[tokio::test]
-async fn unresponsive_worker_verification_or_cleanup_cannot_hang_or_delete_the_session() {
+async fn unresponsive_execution_verification_or_cleanup_cannot_hang_or_delete_the_session() {
     for mode in [
-        TestAgentExecutionMode::WorkerStateBlocked,
-        TestAgentExecutionMode::WorkerClearBlocked,
+        TestAgentExecutionMode::ExecutionStateBlocked,
+        TestAgentExecutionMode::ExecutionClearBlocked,
     ] {
         let (service, store) = deletion_fixture(mode).await;
         let actor = Actor::regular("member-user");
@@ -63,8 +63,8 @@ async fn unresponsive_worker_verification_or_cleanup_cannot_hang_or_delete_the_s
 }
 
 #[tokio::test]
-async fn worker_reported_active_turn_rejects_clear_and_deletion_with_records_preserved() {
-    let (service, store) = deletion_fixture(TestAgentExecutionMode::WorkerStateActive).await;
+async fn execution_reported_active_turn_rejects_clear_and_deletion_with_records_preserved() {
+    let (service, store) = deletion_fixture(TestAgentExecutionMode::ExecutionStateActive).await;
     let error = service
         .clear_session(&Actor::regular("member-user"), "delete-target")
         .await
@@ -86,10 +86,10 @@ async fn worker_reported_active_turn_rejects_clear_and_deletion_with_records_pre
 }
 
 #[tokio::test]
-async fn stale_parent_or_child_activity_cannot_substitute_for_worker_verification() {
+async fn stale_parent_or_child_activity_cannot_substitute_for_execution_verification() {
     for active_child in [false, true] {
-        let (service, store, journal) = test_application_with_worker(
-            TestAgentExecution::fixture(TestAgentExecutionMode::WorkerStateUnavailable),
+        let (service, store, journal) = test_application_with_execution(
+            TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionStateUnavailable),
             Arc::new(TestAgentCoordinator {}),
             configured_test_config(),
         )
@@ -225,7 +225,8 @@ async fn stale_parent_or_child_activity_cannot_substitute_for_worker_verificatio
 
 #[tokio::test]
 async fn offline_verification_reports_the_deletion_protection_and_retains_its_typed_cause() {
-    let (service, store) = deletion_fixture(TestAgentExecutionMode::WorkerStateUnavailable).await;
+    let (service, store) =
+        deletion_fixture(TestAgentExecutionMode::ExecutionStateUnavailable).await;
     let error = service
         .delete_session(&Actor::regular("member-user"), "delete-target")
         .await

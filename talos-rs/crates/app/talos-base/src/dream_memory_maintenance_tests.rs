@@ -38,7 +38,7 @@ async fn model_completion(
 ) -> axum::Json<serde_json::Value> {
     assert_eq!(
         headers.get("authorization").unwrap(),
-        "Bearer worker-only-credential"
+        "Bearer execution-only-credential"
     );
     model.requests.lock().unwrap().push(request);
     let content = model
@@ -48,7 +48,7 @@ async fn model_completion(
         .pop_front()
         .expect("queued model response");
     axum::Json(serde_json::json!({
-        "id":"worker-dream", "object":"chat.completion", "created":1, "model":"worker-inner",
+        "id":"execution-dream", "object":"chat.completion", "created":1, "model":"execution-inner",
         "choices":[{"index":0,"message":{"role":"assistant","content":content},"finish_reason":"stop"}],
         "usage":{"prompt_tokens":2,"completion_tokens":1,"total_tokens":3}
     }))
@@ -68,8 +68,8 @@ impl AuthService for TestAuthService {
 }
 
 #[tokio::test]
-async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
-    let workspace = tempfile::tempdir().expect("Worker workspace");
+async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
+    let workspace = tempfile::tempdir().expect("Execution workspace");
     let server_workspace = tempfile::tempdir().expect("Server workspace");
     let mut config =
         TalosConfig::default().with_workspace_definition(talos_config::WorkspaceDefinition::new(
@@ -122,7 +122,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
     let mut source_events = BTreeMap::new();
     for (session_id, user_id, last_activity) in [("s1", "u1", 2), ("s2", "u2", 1)] {
         let mut record = session_record(session_id, user_id, last_activity);
-        record.workspace_id = "worker-only".into();
+        record.workspace_id = "execution-only".into();
         if session_id == "s2" {
             record.conf.model_selection = None;
         }
@@ -189,38 +189,38 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         .expect("file service"),
     );
     let runtime_home = tempfile::tempdir().unwrap();
-    let mut worker_config =
+    let mut exec_config =
         config
             .clone()
             .with_workspace_definition(talos_config::WorkspaceDefinition::new(
-                "worker-only",
+                "execution-only",
                 workspace.path(),
             ));
-    worker_config.agent.kernel.timezone = agent_kernel.timezone.clone();
-    worker_config.llm = serde_json::from_value(serde_json::json!({
-        "provider":"worker-local", "model":"worker-default", "custom_providers":{
-            "worker-local":{"name":"Worker local model","protocol":"chat","base_url":endpoint,"api_key":"worker-only-credential",
-            "models":[{"id":"worker-default"},{"id":"worker-inner"}]}
+    exec_config.agent.kernel.timezone = agent_kernel.timezone.clone();
+    exec_config.llm = serde_json::from_value(serde_json::json!({
+        "provider":"execution-local", "model":"execution-default", "custom_providers":{
+            "execution-local":{"name":"Execution local model","protocol":"chat","base_url":endpoint,"api_key":"execution-only-credential",
+            "models":[{"id":"execution-default"},{"id":"execution-inner"}]}
         }
     })).unwrap();
-    worker_config.agent.inner_model = Some(ModelRef {
-        provider: "worker-local".into(),
-        id: "worker-inner".into(),
+    exec_config.agent.inner_model = Some(ModelRef {
+        provider: "execution-local".into(),
+        id: "execution-inner".into(),
     });
     config.llm.anthropic.api_key = None;
     config.llm.anthropic.base_url = Some("http://127.0.0.1:9".into());
     // The control plane need not instantiate the Agent that owns this Session.
     config.agent.agents.clear();
     config.agent.kernel.timezone = "Pacific/Honolulu".into();
-    let worker = talos_service::runtime::ExecutionRuntime::build(
-        worker_config
+    let execution = talos_service::runtime::ExecutionRuntime::build(
+        exec_config
             .clone()
             .with_runtime_paths(talos_config::TalosPaths::from_home(
                 runtime_home.path().to_path_buf(),
             )),
         talos_service::runtime::SessionResources {
             attachment_reader: file_service.clone(),
-            tool_image_store: talos_service::manager::files::InvocationFiles::for_worker(
+            tool_image_store: talos_service::manager::files::InvocationFiles::for_execution(
                 file_service.clone(),
             ),
             session_owner: None,
@@ -228,7 +228,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
     )
     .await
     .unwrap();
-    worker.use_local_resources({
+    execution.use_local_resources({
         let sessions = sessions.clone();
         let files = file_service.clone();
         move |context| {
@@ -242,7 +242,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
                 .await?;
                 Ok(talos_service::runtime::SessionResources {
                     attachment_reader: files.clone(),
-                    tool_image_store: talos_service::manager::files::InvocationFiles::for_worker(
+                    tool_image_store: talos_service::manager::files::InvocationFiles::for_execution(
                         files,
                     ),
                     session_owner: None,
@@ -251,10 +251,10 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         }
     });
     for (session_id, user) in [("s1", "u1"), ("s2", "u2")] {
-        seed_worker_turn(
-            &worker,
+        seed_execution_turn(
+            &execution,
             sessions.as_ref(),
-            &worker_config,
+            &exec_config,
             session_id,
             user,
             &format!("turn-{session_id}"),
@@ -262,16 +262,16 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         )
         .await;
     }
-    let worker_api = worker
+    let execution_host = execution
         .start(talos_error::SessionOwnerKind::Server)
         .await
         .unwrap();
-    let environment = worker.local_environment(&worker_api).unwrap();
-    let factory_worker = worker.clone();
-    let factory_host = worker_api.clone();
+    let environment = execution.local_environment(&execution_host).unwrap();
+    let factory_execution = execution.clone();
+    let factory_host = execution_host.clone();
     let coordinator_id = "11111111-1111-4111-8111-111111111111".to_owned();
     let harness_factory: talos_service::coordinator::HarnessFactory = Arc::new(move |agent_id| {
-        factory_worker.local_harness(&factory_host, agent_id, &coordinator_id)
+        factory_execution.local_harness(&factory_host, agent_id, &coordinator_id)
     });
     let coordinator = Arc::new(
         Coordinator::with_local_execution(
@@ -281,7 +281,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
             talos_service::coordinator::LocalExecution {
                 harness_factory,
                 environment: Some(environment),
-                agent_inventory: worker
+                agent_inventory: execution
                     .agent_inventory()
                     .iter()
                     .map(talos_service::coordinator::LocalAgentAvailability::from)
@@ -322,8 +322,8 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
             }
         );
     }
-    assert!(!dream_state(&worker, &worker_config, "s1", "u1").await.1);
-    assert!(!dream_state(&worker, &worker_config, "s2", "u2").await.1);
+    assert!(!dream_state(&execution, &exec_config, "s1", "u1").await.1);
+    assert!(!dream_state(&execution, &exec_config, "s2", "u2").await.1);
     for user_id in ["u1", "u2"] {
         let user_workspace = workspace.path().join(user_id);
         assert!(
@@ -370,12 +370,12 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         .iter()
         .map(|request| request["model"].as_str().unwrap().to_string())
         .collect::<Vec<_>>();
-    assert_eq!(requested_models, vec!["worker-inner", "worker-inner"]);
+    assert_eq!(requested_models, vec!["execution-inner", "execution-inner"]);
     let expected_inner_model = ModelRef {
-        provider: "worker-local".into(),
-        id: "worker-inner".into(),
+        provider: "execution-local".into(),
+        id: "execution-inner".into(),
     };
-    let worker_pool = sqlx::SqlitePool::connect_with(
+    let execution_pool = sqlx::SqlitePool::connect_with(
         sqlx::sqlite::SqliteConnectOptions::new()
             .filename(runtime_home.path().join("data/talos.db")),
     )
@@ -383,7 +383,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
     .unwrap();
     let usage_models: Vec<(String, String)> =
         sqlx::query_as("SELECT model_provider,model_id FROM turn_usage WHERE usage_kind='dream'")
-            .fetch_all(&worker_pool)
+            .fetch_all(&execution_pool)
             .await
             .unwrap();
     assert_eq!(usage_models.len(), 2);
@@ -394,10 +394,10 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
 
     let u1_workspace = workspace.path().join("u1");
     let memory_path = u1_workspace.join("MEMORY.md");
-    seed_worker_turn(
-        &worker,
+    seed_execution_turn(
+        &execution,
         sessions.as_ref(),
-        &worker_config,
+        &exec_config,
         "s1",
         "u1",
         "turn-s1-2",
@@ -409,27 +409,27 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         ),
     )
     .await;
-    let cursor_before_failure = dream_state(&worker, &worker_config, "s1", "u1").await.0;
+    let cursor_before_failure = dream_state(&execution, &exec_config, "s1", "u1").await.0;
     let record_before_failure = sessions
         .get_session_record("s1")
         .await
         .expect("load session")
         .expect("session record");
-    sqlx::query("CREATE TRIGGER fail_dream_usage BEFORE INSERT ON turn_usage WHEN NEW.usage_kind='dream' BEGIN SELECT RAISE(ABORT,'injected Worker usage failure'); END")
-        .execute(&worker_pool).await.unwrap();
+    sqlx::query("CREATE TRIGGER fail_dream_usage BEFORE INSERT ON turn_usage WHEN NEW.usage_kind='dream' BEGIN SELECT RAISE(ABORT,'injected execution usage failure'); END")
+        .execute(&execution_pool).await.unwrap();
 
     maintenance
         .process_session(record_before_failure.clone())
         .await
         .expect_err("Dream Memory must fail when usage recording fails");
     assert_eq!(
-        dream_state(&worker, &worker_config, "s1", "u1").await.0,
+        dream_state(&execution, &exec_config, "s1", "u1").await.0,
         cursor_before_failure
     );
-    assert!(dream_state(&worker, &worker_config, "s1", "u1").await.1);
+    assert!(dream_state(&execution, &exec_config, "s1", "u1").await.1);
     assert_eq!(model.requests.lock().unwrap().len(), 3);
     sqlx::query("DROP TRIGGER fail_dream_usage")
-        .execute(&worker_pool)
+        .execute(&execution_pool)
         .await
         .unwrap();
     assert!(maintenance
@@ -439,7 +439,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
     assert_eq!(
         model.requests.lock().unwrap().len(),
         3,
-        "retry must replay Worker usage without another model call"
+        "retry must replay execution usage without another model call"
     );
     assert!(!maintenance
         .process_session(record_before_failure)
@@ -447,17 +447,17 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         .unwrap());
     assert_eq!(
         sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM turn_usage WHERE usage_kind='dream'")
-            .fetch_one(&worker_pool)
+            .fetch_one(&execution_pool)
             .await
             .unwrap(),
         3,
-        "consumed Worker usage must not be charged again"
+        "consumed execution usage must not be charged again"
     );
-    let pending_cursor = dream_state(&worker, &worker_config, "s1", "u1").await.0;
-    seed_worker_turn(
-        &worker,
+    let pending_cursor = dream_state(&execution, &exec_config, "s1", "u1").await.0;
+    seed_execution_turn(
+        &execution,
         sessions.as_ref(),
-        &worker_config,
+        &exec_config,
         "s1",
         "u1",
         "turn-invalid",
@@ -473,12 +473,12 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
     let error = maintenance.process_session(record).await.unwrap_err();
     assert!(error.is_code(talos_error::ErrorCode::InternalError));
     assert_ne!(
-        dream_state(&worker, &worker_config, "s1", "u1").await.0,
+        dream_state(&execution, &exec_config, "s1", "u1").await.0,
         pending_cursor
     );
     assert_eq!(
         sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM turn_usage WHERE usage_kind='dream'")
-            .fetch_one(&worker_pool)
+            .fetch_one(&execution_pool)
             .await
             .unwrap(),
         4,
@@ -486,7 +486,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
     );
     let mut empty = session_record("empty-session", "u1", 0);
     empty.message_count = 0;
-    empty.workspace_id = "worker-only".into();
+    empty.workspace_id = "execution-only".into();
     sessions.insert_session_record(&empty).await.unwrap();
     let empty = sessions
         .get_session_record(&empty.id)
@@ -494,14 +494,14 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         .unwrap()
         .unwrap();
     assert!(!maintenance.process_session(empty).await.unwrap());
-    assert!(!dream_state(&worker, &worker_config, "s2", "u2").await.1);
-    // Reuse the same real Worker/model fixture for the migrated title path.
+    assert!(!dream_state(&execution, &exec_config, "s2", "u2").await.1);
+    // Reuse the same real execution/model fixture for the migrated title path.
     let context = agent_protocol::AgentSessionContext {
         definition: None,
         agent_id: "dream-agent".into(),
         session_id: "s1".into(),
-        workspace: worker_config
-            .resolve_workspace("worker-only", "u1")
+        workspace: exec_config
+            .resolve_workspace("execution-only", "u1")
             .unwrap(),
     };
     let harness = maintenance
@@ -518,10 +518,10 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         .responses
         .lock()
         .unwrap()
-        .extend(["Worker-owned title".into(), "  ".into()]);
+        .extend(["Execution-owned title".into(), "  ".into()]);
     let requests_before_title = model.requests.lock().unwrap().len();
-    sqlx::query("CREATE TRIGGER fail_title_usage BEFORE INSERT ON turn_usage WHEN NEW.usage_kind='title' BEGIN SELECT RAISE(ABORT,'injected Worker title usage failure'); END")
-        .execute(&worker_pool).await.unwrap();
+    sqlx::query("CREATE TRIGGER fail_title_usage BEFORE INSERT ON turn_usage WHEN NEW.usage_kind='title' BEGIN SELECT RAISE(ABORT,'injected execution title usage failure'); END")
+        .execute(&execution_pool).await.unwrap();
     harness
         .generate_session_title(title.clone())
         .await
@@ -531,7 +531,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         requests_before_title + 1
     );
     sqlx::query("DROP TRIGGER fail_title_usage")
-        .execute(&worker_pool)
+        .execute(&execution_pool)
         .await
         .unwrap();
     let (generated, replayed) = tokio::join!(
@@ -543,7 +543,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
     assert_eq!(
         generated.outcome,
         agent_protocol::AgentSessionTitleOutcome::Generated {
-            title: "Worker-owned title".into(),
+            title: "Execution-owned title".into(),
         }
     );
     assert_eq!(
@@ -563,8 +563,8 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         definition: None,
         agent_id: "dream-agent".into(),
         session_id: "s2".into(),
-        workspace: worker_config
-            .resolve_workspace("worker-only", "u2")
+        workspace: exec_config
+            .resolve_workspace("execution-only", "u2")
             .unwrap(),
     };
     let failed_harness = maintenance
@@ -588,7 +588,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
             .await
             .unwrap(),
         Some(failed.clone()),
-        "Malformed paid title replay must retain the original Worker result"
+        "Malformed paid title replay must retain the original execution result"
     );
     assert_eq!(
         model.requests.lock().unwrap().len(),
@@ -604,7 +604,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
     );
     assert_eq!(
         sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM turn_usage WHERE usage_kind='title'")
-            .fetch_one(&worker_pool)
+            .fetch_one(&execution_pool)
             .await
             .unwrap(),
         2,
@@ -738,8 +738,8 @@ fn candidate_response(title: &str) -> String {
     )
 }
 
-async fn seed_worker_turn(
-    worker: &talos_service::runtime::ExecutionRuntime,
+async fn seed_execution_turn(
+    execution: &talos_service::runtime::ExecutionRuntime,
     _product: &SqliteSessionStore,
     config: &TalosConfig,
     session_id: &str,
@@ -763,7 +763,7 @@ async fn seed_worker_turn(
             .resolve_workspace(&config.workspaces.default_workspace_id, user_id)
             .unwrap(),
     };
-    let journal = worker.execution_store();
+    let journal = execution.execution_store();
     journal
         .admit(
             &context,
@@ -816,7 +816,7 @@ async fn seed_worker_turn(
 }
 
 async fn dream_state(
-    worker: &talos_service::runtime::ExecutionRuntime,
+    execution: &talos_service::runtime::ExecutionRuntime,
     config: &TalosConfig,
     session_id: &str,
     user_id: &str,
@@ -825,9 +825,9 @@ async fn dream_state(
         definition: None,
         agent_id: "dream-agent".into(),
         session_id: session_id.into(),
-        workspace: config.resolve_workspace("worker-only", user_id).unwrap(),
+        workspace: config.resolve_workspace("execution-only", user_id).unwrap(),
     };
-    worker
+    execution
         .execution_store()
         .dream_consumption(&context)
         .await

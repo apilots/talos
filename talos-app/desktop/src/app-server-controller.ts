@@ -187,7 +187,7 @@ export class DesktopAppServerController {
         if (this.subscriptions.has(change.sessionId)) this.options.onMessageQueueChanged?.(change);
         return;
       }
-      // Worker registration describes cloud reachability, not this local
+      // Computer registration describes cloud reachability, not this local
       // process or its stdio transport. Its failures are reported by the native
       // registration owner; neither failure nor recovery changes runtime health.
     });

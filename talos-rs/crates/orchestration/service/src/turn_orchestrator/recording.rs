@@ -27,11 +27,14 @@ pub(crate) async fn waiting_run_state(
     if !state.is_some_and(|state| state.active_turn.as_ref() == Some(&identity)) {
         return Err(TalosError::new(
             ErrorCode::Conflict,
-            "Worker continuation is unavailable for this Turn.",
+            "Execution continuation is unavailable for this Turn.",
         ));
     }
     let (event, settlement) = store.settlement(&identity).await?.ok_or_else(|| {
-        TalosError::new(ErrorCode::Conflict, "Worker continuation is unavailable.")
+        TalosError::new(
+            ErrorCode::Conflict,
+            "Execution continuation is unavailable.",
+        )
     })?;
     let (
         AgentEventPayload::WaitingForInput(pending),
@@ -40,7 +43,7 @@ pub(crate) async fn waiting_run_state(
     else {
         return Err(TalosError::new(
             ErrorCode::Conflict,
-            "Worker Turn is not waiting for a User action.",
+            "Execution Turn is not waiting for a User action.",
         ));
     };
     let continuation = store
@@ -55,7 +58,7 @@ pub(crate) async fn waiting_run_state(
     if action_id != pending.action_id() {
         return Err(TalosError::new(
             ErrorCode::Conflict,
-            "User action response does not match the waiting Worker Turn.",
+            "User action response does not match the waiting Turn.",
         ));
     }
     match pending {
@@ -65,20 +68,20 @@ pub(crate) async fn waiting_run_state(
         talos_agent_api::AgentPendingInput::Message { .. } => {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
-                "Worker waiting input does not define a typed User action.",
+                "Execution waiting input does not define a typed User action.",
             ))
         }
     }
     let checkpoint = store.checkpoint(&identity).await?.ok_or_else(|| {
         TalosError::new(
             ErrorCode::Conflict,
-            "Worker waiting checkpoint is unavailable.",
+            "Execution waiting checkpoint is unavailable.",
         )
     })?;
     if checkpoint.last_sequence != event.sequence {
         return Err(TalosError::new(
             ErrorCode::Conflict,
-            "Worker waiting checkpoint does not match its settlement.",
+            "Execution waiting checkpoint does not match its settlement.",
         ));
     }
     Ok(Some(WaitingRunState {
@@ -101,7 +104,7 @@ impl<P: AgentProvider> Harness<P> {
         {
             return Err(TalosError::new(
                 ErrorCode::SessionNotFound,
-                "Worker Session was permanently deleted.",
+                "Execution Session was permanently deleted.",
             ));
         }
         let state = self.inner.execution_store.execution_state(&session).await?;
@@ -117,7 +120,7 @@ impl<P: AgentProvider> Harness<P> {
         {
             return Err(TalosError::new(
                 ErrorCode::EventCursorExpired,
-                "Worker command targets a cleared Session generation.",
+                "Execution command targets a cleared Session generation.",
             ));
         }
         let command = AgentExecutionCommand::Run {
@@ -136,7 +139,7 @@ impl<P: AgentProvider> Harness<P> {
     ) -> TalosResult<AgentRunExecution> {
         let identity = events
             .first()
-            .ok_or_else(|| TalosError::internal("Worker replay admission is empty."))?
+            .ok_or_else(|| TalosError::internal("Execution replay admission is empty."))?
             .identity
             .clone();
         let sequence = events.last().expect("nonempty admission").sequence;
@@ -212,7 +215,7 @@ impl<P: AgentProvider> Harness<P> {
                     start_tx.send(()).map_err(|_| {
                         TalosError::new(
                             ErrorCode::ServiceUnavailable,
-                            "Worker replay closed before admission.",
+                            "Execution replay closed before admission.",
                         )
                     })
                 }),

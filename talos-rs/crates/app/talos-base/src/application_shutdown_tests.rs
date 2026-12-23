@@ -3,7 +3,7 @@ use talos_app_server::BackgroundTaskDrain;
 use tokio::{io::AsyncReadExt, net::TcpListener, sync::oneshot};
 
 #[tokio::test]
-async fn stdio_delivery_drain_then_runtime_shutdown_closes_the_worker_once() {
+async fn stdio_delivery_drain_then_runtime_shutdown_closes_the_execution_once() {
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "stdio-shutdown");
     config.gateway.auth = false;
@@ -13,7 +13,7 @@ async fn stdio_delivery_drain_then_runtime_shutdown_closes_the_worker_once() {
         .await
         .unwrap();
     let drain = crate::ProductDeliveryDrain {
-        worker: runtime.worker.as_ref().unwrap().clone(),
+        execution: runtime.execution.as_ref().unwrap().clone(),
         service: runtime.service.clone(),
         automation: runtime.automation.clone(),
     };
@@ -75,7 +75,7 @@ async fn runtime_shutdown_stops_local_execution_before_draining_product_facts() 
                 session_id: session_id.into(),
                 input: AgentUserInput {
                     content: vec![AgentUserContent::Text {
-                        text: "Keep running until the Worker is stopped.".into(),
+                        text: "Keep running until the execution runtime is stopped.".into(),
                     }],
                 },
                 model_selection: None,
@@ -106,7 +106,7 @@ async fn runtime_shutdown_stops_local_execution_before_draining_product_facts() 
         .expect("local execution must settle before product delivery is drained")
         .unwrap();
     let terminal = runtime
-        .worker
+        .execution
         .as_ref()
         .unwrap()
         .execution_store()
@@ -118,7 +118,7 @@ async fn runtime_shutdown_stops_local_execution_before_draining_product_facts() 
         matches!(&terminal[0].1.payload, talos_agent_api::AgentEventPayload::TurnFailed(failure) if failure.error.code == talos_error::ErrorCode::Cancelled)
     );
     assert!(runtime
-        .worker
+        .execution
         .as_ref()
         .unwrap()
         .execution_store()

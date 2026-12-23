@@ -10,7 +10,7 @@ async fn preview_handle_pins_the_directory_and_enforces_owner_and_close() {
     let result = resources
         .operate(
             "owner".into(),
-            WorkerPreviewRequest::Open {
+            PreviewResourceRequest::Open {
                 root: root.clone(),
                 path: "report.html".into(),
                 expires_at: chrono::Utc::now().timestamp() + 60,
@@ -18,7 +18,7 @@ async fn preview_handle_pins_the_directory_and_enforces_owner_and_close() {
         )
         .await
         .unwrap();
-    let WorkerPreviewResponse::Opened {
+    let PreviewResourceResponse::Opened {
         handle, metadata, ..
     } = result
     else {
@@ -28,13 +28,13 @@ async fn preview_handle_pins_the_directory_and_enforces_owner_and_close() {
     std::fs::rename(&root, temp.path().join("original")).unwrap();
     std::fs::create_dir(&root).unwrap();
     std::fs::write(root.join("report.html"), b"outside").unwrap();
-    let read = WorkerPreviewRequest::Read {
+    let read = PreviewResourceRequest::Read {
         handle: handle.clone(),
         path: "report.html".into(),
         offset: 3,
         limit: 6,
     };
-    let WorkerPreviewResponse::Content(content) = resources
+    let PreviewResourceResponse::Content(content) = resources
         .operate("owner".into(), read.clone())
         .await
         .unwrap()
@@ -48,7 +48,7 @@ async fn preview_handle_pins_the_directory_and_enforces_owner_and_close() {
         .unwrap_err()
         .is_code(ErrorCode::ResourceNotFound));
     resources
-        .operate("owner".into(), WorkerPreviewRequest::Close { handle })
+        .operate("owner".into(), PreviewResourceRequest::Close { handle })
         .await
         .unwrap();
     assert!(resources
@@ -67,14 +67,14 @@ async fn outside_file_preview_pins_the_opened_file_and_does_not_grant_directory_
     std::fs::write(&outside, b"<p>original</p>").unwrap();
     std::fs::write(temp.path().join("other.txt"), b"other").unwrap();
     let resources = PreviewRoots::default();
-    let WorkerPreviewResponse::Opened {
+    let PreviewResourceResponse::Opened {
         handle,
         resource_path,
         ..
     } = resources
         .operate(
             "owner".into(),
-            WorkerPreviewRequest::Open {
+            PreviewResourceRequest::Open {
                 root,
                 path: outside.clone(),
                 expires_at: chrono::Utc::now().timestamp() + 60,
@@ -87,13 +87,13 @@ async fn outside_file_preview_pins_the_opened_file_and_does_not_grant_directory_
     };
     std::fs::rename(&outside, temp.path().join("original.html")).unwrap();
     std::fs::write(&outside, b"replacement").unwrap();
-    let read = |path| WorkerPreviewRequest::Read {
+    let read = |path| PreviewResourceRequest::Read {
         handle: handle.clone(),
         path,
         offset: 0,
         limit: 100,
     };
-    let WorkerPreviewResponse::Content(content) = resources
+    let PreviewResourceResponse::Content(content) = resources
         .operate("owner".into(), read(resource_path.into()))
         .await
         .unwrap()
@@ -145,10 +145,10 @@ async fn preview_directory_is_released_at_expiry_without_another_request() {
     let temp = tempfile::tempdir().unwrap();
     std::fs::write(temp.path().join("file.txt"), b"preview").unwrap();
     let resources = PreviewRoots::default();
-    let WorkerPreviewResponse::Opened { handle, .. } = resources
+    let PreviewResourceResponse::Opened { handle, .. } = resources
         .operate(
             "owner".into(),
-            WorkerPreviewRequest::Open {
+            PreviewResourceRequest::Open {
                 root: temp.path().to_owned(),
                 path: "file.txt".into(),
                 expires_at: chrono::Utc::now().timestamp() + 1,
@@ -159,13 +159,13 @@ async fn preview_directory_is_released_at_expiry_without_another_request() {
     else {
         panic!("expected open")
     };
-    let WorkerPreviewResponse::Opened {
+    let PreviewResourceResponse::Opened {
         handle: valid_handle,
         ..
     } = resources
         .operate(
             "owner".into(),
-            WorkerPreviewRequest::Open {
+            PreviewResourceRequest::Open {
                 root: temp.path().to_owned(),
                 path: "file.txt".into(),
                 expires_at: chrono::Utc::now().timestamp() + 60,
@@ -184,7 +184,7 @@ async fn preview_directory_is_released_at_expiry_without_another_request() {
         .get_mut(&handle)
         .unwrap()
         .expires_at = chrono::Utc::now().timestamp() - 1;
-    let read = |handle| WorkerPreviewRequest::Read {
+    let read = |handle| PreviewResourceRequest::Read {
         handle,
         path: "file.txt".into(),
         offset: 0,
@@ -195,7 +195,7 @@ async fn preview_directory_is_released_at_expiry_without_another_request() {
         .await
         .unwrap_err()
         .is_code(ErrorCode::ResourceNotFound));
-    let WorkerPreviewResponse::Content(content) = resources
+    let PreviewResourceResponse::Content(content) = resources
         .operate("owner".into(), read(valid_handle.clone()))
         .await
         .unwrap()
@@ -265,10 +265,10 @@ async fn file_conversion_input_enforces_contiguous_bounded_chunks_and_complete_p
         mime_type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document".into(),
         size_bytes: u64::from(talos_types::FILE_PREVIEW_MAX_READ_BYTES) + 1,
     };
-    let WorkerPreviewResponse::Opened { handle, .. } = resources
+    let PreviewResourceResponse::Opened { handle, .. } = resources
         .operate(
             "owner".into(),
-            WorkerPreviewRequest::OpenFile {
+            PreviewResourceRequest::OpenFile {
                 metadata: metadata.clone(),
                 expires_at: chrono::Utc::now().timestamp() + 60,
                 max_bytes: metadata.size_bytes,
@@ -280,16 +280,16 @@ async fn file_conversion_input_enforces_contiguous_bounded_chunks_and_complete_p
         panic!("expected open");
     };
     for request in [
-        WorkerPreviewRequest::PrepareDocument {
+        PreviewResourceRequest::PrepareDocument {
             handle: handle.clone(),
             max_bytes: metadata.size_bytes,
         },
-        WorkerPreviewRequest::Write {
+        PreviewResourceRequest::Write {
             handle: handle.clone(),
             offset: 1,
             data: b"x".to_vec().into(),
         },
-        WorkerPreviewRequest::Write {
+        PreviewResourceRequest::Write {
             handle: handle.clone(),
             offset: 0,
             data: vec![0; talos_types::FILE_PREVIEW_MAX_READ_BYTES as usize + 1].into(),
@@ -312,7 +312,7 @@ async fn file_conversion_input_enforces_contiguous_bounded_chunks_and_complete_p
             resources
                 .operate(
                     "owner".into(),
-                    WorkerPreviewRequest::Write {
+                    PreviewResourceRequest::Write {
                         handle: handle.clone(),
                         offset,
                         data: data.into()
@@ -320,28 +320,28 @@ async fn file_conversion_input_enforces_contiguous_bounded_chunks_and_complete_p
                 )
                 .await
                 .unwrap(),
-            WorkerPreviewResponse::Written
+            PreviewResourceResponse::Written
         );
     }
     assert_eq!(
         resources
             .operate(
                 "owner".into(),
-                WorkerPreviewRequest::PrepareDocument {
+                PreviewResourceRequest::PrepareDocument {
                     handle: handle.clone(),
                     max_bytes: 1
                 }
             )
             .await
             .unwrap(),
-        WorkerPreviewResponse::Document(talos_types::FilePreviewDocument::Unavailable {
+        PreviewResourceResponse::Document(talos_types::FilePreviewDocument::Unavailable {
             reason: talos_types::FilePreviewDocumentUnavailable::TooLarge
         })
     );
     resources
         .operate(
             "owner".into(),
-            WorkerPreviewRequest::Close {
+            PreviewResourceRequest::Close {
                 handle: handle.clone(),
             },
         )
@@ -350,7 +350,7 @@ async fn file_conversion_input_enforces_contiguous_bounded_chunks_and_complete_p
     assert!(resources
         .operate(
             "owner".into(),
-            WorkerPreviewRequest::Write {
+            PreviewResourceRequest::Write {
                 handle,
                 offset: 0,
                 data: bytes::Bytes::new()

@@ -6,17 +6,17 @@ async fn waiting_continuation_survives_manager_restart_without_reissuing_input()
     let execution = Arc::new(RecordingAgentExecution::default());
     let (service, _, store, _) = test_service(execution.clone()).await;
     create_test_session_record(&service, store.clone()).await;
-    seed_worker_fixture(
+    seed_execution_fixture(
         &service,
         store.as_ref(),
         execution.as_ref(),
         pending_dynamic_action_events(Some("tool-original")),
     )
     .await;
-    service.reconcile_worker_events("s1").await.unwrap();
+    service.reconcile_execution_events("s1").await.unwrap();
     assert!(execution.stream_requests.lock().unwrap().is_empty());
     assert_eq!(
-        worker_journal(&execution)
+        execution_journal(&execution)
             .active_turn_state("s1")
             .await
             .unwrap()
@@ -38,8 +38,8 @@ async fn restarted_manager() -> (
     create_test_session_record(&service, store.clone()).await;
     queue.add("s1", test_user_input("running")).unwrap();
     start_next_queued(&service).await.unwrap();
-    service.reconcile_worker_events("s1").await.unwrap();
-    let (active, _) = worker_journal(&execution)
+    service.reconcile_execution_events("s1").await.unwrap();
+    let (active, _) = execution_journal(&execution)
         .active_turn_state("s1")
         .await
         .unwrap()
@@ -53,12 +53,12 @@ async fn restarted_manager() -> (
 }
 
 #[tokio::test]
-async fn manager_restart_observes_running_worker_without_interrupting_or_resubmitting() {
+async fn manager_restart_observes_running_execution_without_interrupting_or_resubmitting() {
     let (service, execution, _store, active) = restarted_manager().await;
-    service.reconcile_worker_events("s1").await.unwrap();
+    service.reconcile_execution_events("s1").await.unwrap();
     assert_eq!(execution.stream_requests.lock().unwrap().len(), 1);
     assert_eq!(
-        worker_journal(&execution)
+        execution_journal(&execution)
             .active_turn_state("s1")
             .await
             .unwrap()
@@ -69,7 +69,7 @@ async fn manager_restart_observes_running_worker_without_interrupting_or_resubmi
 }
 
 #[tokio::test]
-async fn recover_active_turn_returns_session_held_without_projecting_foreign_worker_events() {
+async fn recover_active_turn_returns_session_held_without_projecting_foreign_execution_events() {
     use talos_error::{ErrorCode, SessionOwnerKind};
     use talos_run_control::SessionOwner;
 
@@ -83,14 +83,14 @@ async fn recover_active_turn_returns_session_held_without_projecting_foreign_wor
     let input =
         completed_agent_user_input(&identity.turn_id, "message-1", test_user_input("run"), 1)
             .unwrap();
-    seed_worker_fixture(
+    seed_execution_fixture(
         &service,
         store.as_ref(),
         execution.as_ref(),
         canonical_user_admission(identity, input, 1, true),
     )
     .await;
-    let (active, _) = worker_journal(&execution)
+    let (active, _) = execution_journal(&execution)
         .active_turn_state("s1")
         .await
         .unwrap()
@@ -102,11 +102,11 @@ async fn recover_active_turn_returns_session_held_without_projecting_foreign_wor
         .await
         .unwrap()
         .unwrap();
-    // Leave a terminal in the Worker journal, beyond the product's active-turn cursor.
-    fail_worker_fixture(execution.as_ref(), ErrorCode::InternalError).await;
+    // Leave a terminal in the execution journal, beyond the product's active-turn cursor.
+    fail_execution_fixture(execution.as_ref(), ErrorCode::InternalError).await;
     service.set_session_owner(SessionOwner::new(locks.path(), SessionOwnerKind::Desktop));
 
-    let failure = service.reconcile_worker_events("s1").await.unwrap_err();
+    let failure = service.reconcile_execution_events("s1").await.unwrap_err();
     assert_eq!(failure.error_code(), ErrorCode::SessionHeld);
     assert_eq!(
         service
@@ -117,7 +117,7 @@ async fn recover_active_turn_returns_session_held_without_projecting_foreign_wor
             .unwrap(),
         Some(projected)
     );
-    let events = worker_journal(&execution)
+    let events = execution_journal(&execution)
         .turn_events(&active)
         .await
         .unwrap();
@@ -125,14 +125,14 @@ async fn recover_active_turn_returns_session_held_without_projecting_foreign_wor
     assert!(service
         .execution
         .event_service
-        .pending_worker_settlements("s1")
+        .pending_settlements("s1")
         .await
         .unwrap()
         .is_empty());
 }
 
 #[tokio::test]
-async fn unconfirmed_cursor_without_worker_facts_cannot_manufacture_a_terminal() {
+async fn unconfirmed_cursor_without_execution_facts_cannot_manufacture_a_terminal() {
     let execution = Arc::new(RecordingAgentExecution::default());
     let (service, _, store, _) = test_service(execution.clone()).await;
     create_test_session_record(&service, store.clone()).await;
@@ -142,7 +142,7 @@ async fn unconfirmed_cursor_without_worker_facts_cannot_manufacture_a_terminal()
         .build_agent_session_context(&test_session())
         .await
         .unwrap();
-    let failure = worker_journal(&execution)
+    let failure = execution_journal(&execution)
         .read_events(agent_protocol::AgentSessionEventsParams {
             session,
             after_cursor: Some(agent_protocol::AgentSessionEventCursor {
@@ -155,8 +155,8 @@ async fn unconfirmed_cursor_without_worker_facts_cannot_manufacture_a_terminal()
         .await
         .unwrap_err();
     assert_eq!(failure.error_code(), talos_error::ErrorCode::InvalidCursor);
-    service.reconcile_worker_events("s1").await.unwrap();
-    assert!(worker_journal(&execution)
+    service.reconcile_execution_events("s1").await.unwrap();
+    assert!(execution_journal(&execution)
         .session_scope("s1")
         .await
         .unwrap()
@@ -164,7 +164,7 @@ async fn unconfirmed_cursor_without_worker_facts_cannot_manufacture_a_terminal()
     assert!(service
         .execution
         .event_service
-        .pending_worker_settlements("s1")
+        .pending_settlements("s1")
         .await
         .unwrap()
         .is_empty());
@@ -172,16 +172,16 @@ async fn unconfirmed_cursor_without_worker_facts_cannot_manufacture_a_terminal()
 }
 
 #[tokio::test]
-async fn released_node_type_lock_does_not_terminate_a_running_worker() {
+async fn released_session_owner_lock_does_not_terminate_a_running_execution() {
     let (service, execution, _store, active) = restarted_manager().await;
     let directory = tempfile::tempdir().unwrap();
     service.set_session_owner(talos_run_control::SessionOwner::new(
         directory.path(),
         talos_error::SessionOwnerKind::Tui,
     ));
-    service.reconcile_worker_events("s1").await.unwrap();
+    service.reconcile_execution_events("s1").await.unwrap();
     assert_eq!(
-        worker_journal(&execution)
+        execution_journal(&execution)
             .active_turn_state("s1")
             .await
             .unwrap()

@@ -30,7 +30,7 @@ beforeEach(async () => {
         : [
             {
               segmentId: identity.turnId,
-              sourceNodeId: "worker",
+              sourceNodeId: "computer",
               startedAt: 100 + Number(identity.turnId.split("-").at(-1) || 1) * 5,
               relation: "turnStart",
               observedThroughOffsetMs: 2000,

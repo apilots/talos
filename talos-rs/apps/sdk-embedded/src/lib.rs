@@ -6,7 +6,7 @@
 //! authentication, logging or runtime startup, the host must dispatch that
 //! argument to `talos_base::run_browser_mcp` and return when it finishes.
 //! This hidden stdio entrypoint negotiates MCP without an account or model and
-//! leaves browser execution and authorization with the existing Worker owner.
+//! leaves browser execution and authorization with the existing execution owner.
 //! `EmbeddedServerClient` only adapts an already composed runtime; it cannot
 //! install executable entrypoints on behalf of an embedding application.
 
@@ -110,7 +110,7 @@ impl EmbeddedServerClient {
         .await
     }
 
-    /// Reuse the existing SDK/Gateway for definition-only management without a Worker host.
+    /// Reuse the existing SDK/Gateway for definition-only management without an execution host.
     pub async fn from_product_runtime(
         runtime: talos_base::TalosProductRuntime,
     ) -> TalosResult<Self> {

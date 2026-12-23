@@ -280,7 +280,7 @@ async fn server_routes_own_cloud_uuid_locally_and_proxies_remote_http_and_sse() 
 
     let dir = tempfile::tempdir().unwrap();
     let mut config = test_server_config(dir.path(), base_url.clone(), true);
-    let cred_file = config.talos_paths().conf_dir.join("worker.credential");
+    let cred_file = config.talos_paths().conf_dir.join("computer.credential");
     std::fs::write(&cred_file, "secret-cred").unwrap();
     config.agent_node.runner = Some(AgentNodeRunnerConfig {
         transport: Some(AgentNodeTransport::Outbound),

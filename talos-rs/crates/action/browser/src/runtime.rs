@@ -196,7 +196,7 @@ impl BrowserRuntime {
             .load(std::sync::atomic::Ordering::Acquire)
         {
             return Err(unavailable(
-                "Browser dependencies changed. Restart this Worker before continuing.",
+                "Browser dependencies changed. Restart the runtime before continuing.",
             ));
         }
         self.backend
@@ -252,7 +252,7 @@ impl BrowserRuntime {
                     Ok(()) => backend.as_ref().map_or_else(
                         || BrowserReadiness::Unavailable {
                             error: unavailable(if self.restart_required.load(std::sync::atomic::Ordering::Acquire) {
-                                "Browser dependencies changed. Restart this Worker before continuing."
+                                "Browser dependencies changed. Restart the runtime before continuing."
                             } else { "This Computer's browser backend is unavailable." }).to_api_error(),
                         },
                         |backend| backend.readiness(*kind),

@@ -1,4 +1,4 @@
-//! Bounded title proposal from authoritative local Worker history.
+//! Bounded title proposal from authoritative local execution history.
 use agent_protocol::KeyedLocks;
 use agent_protocol::{AgentSessionTitleOutcome, AgentSessionTitleParams, AgentSessionTitleResult};
 use std::sync::{Arc, RwLock};

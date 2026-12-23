@@ -4,15 +4,6 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-/// The immutable product authority declared by an authenticated Worker registration.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-#[ts(rename_all = "camelCase")]
-pub enum NodeType {
-    Personal,
-    Managed,
-}
-
 /// Synthetic Computer ID representing this single-node host when unenrolled.
 pub const LOCAL_COMPUTER_ID: &str = "local";
 
@@ -41,7 +32,7 @@ pub enum NodeHealth {
     Degraded,
 }
 
-/// Supported Worker operating systems. Hardware is self-reported presentation metadata.
+/// Supported Computer operating systems. Hardware is self-reported presentation metadata.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
@@ -58,7 +49,7 @@ pub struct NodeNetworkInterface {
     pub mac_address: String,
 }
 
-/// Static environment visible to the Worker; unavailable optional information stays null.
+/// Static environment visible to the execution runtime; unavailable optional information stays null.
 /// No credentials, IP addresses, device serial numbers or execution state belong here.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

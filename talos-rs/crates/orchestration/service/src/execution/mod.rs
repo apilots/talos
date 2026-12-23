@@ -1,4 +1,4 @@
-//! Worker ingress for in-process local execution.
+//! Execution ingress for in-process local runtime.
 mod engine;
 
 pub(crate) use engine::QueueResourceBinder;

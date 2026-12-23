@@ -21,8 +21,8 @@ async fn cancel_user_turn(service: &TalosService, store: &AutomationStore) {
             retryable: false,
         }),
     });
-    crate::test_runtime::seed_worker_events(
-        (service.access.coordinator(), &service.test_worker),
+    crate::test_runtime::seed_execution_events(
+        (service.access.coordinator(), &service.test_runtime),
         service.sessions.as_ref(),
         store,
         &store.journal,
@@ -32,7 +32,7 @@ async fn cancel_user_turn(service: &TalosService, store: &AutomationStore) {
     .await;
     service
         .turns
-        .reconcile_worker_events("alice")
+        .reconcile_execution_events("alice")
         .await
         .unwrap();
 }
@@ -76,7 +76,7 @@ async fn direct_creation_after_old_cancel_starts_only_its_due_work() {
         assert!(store.active_turn().await.is_none());
         let deadline = make_due(&store, &result).await;
         service
-            .automation_worker()
+            .automation_harness()
             .scan_all(deadline)
             .await
             .unwrap();
@@ -130,7 +130,7 @@ async fn deferred_creation_does_not_resume_user_queue_or_override_a_new_cancel()
         .unwrap();
     let user_message = queue.messages[0].id.clone();
     service
-        .automation_worker()
+        .automation_harness()
         .scan_all(deadline)
         .await
         .unwrap();
@@ -150,7 +150,7 @@ async fn deferred_creation_does_not_resume_user_queue_or_override_a_new_cancel()
         .store(true, std::sync::atomic::Ordering::SeqCst);
     let dispatch = tokio::spawn({
         let service = service.clone();
-        async move { service.automation_worker().dispatch("alice").await }
+        async move { service.automation_harness().dispatch("alice").await }
     });
     tokio::time::timeout(std::time::Duration::from_secs(2), skills.entered.notified())
         .await

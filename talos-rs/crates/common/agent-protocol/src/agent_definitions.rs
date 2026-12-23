@@ -1,4 +1,4 @@
-//! Worker-owned durable definition management; no product metadata or launch secrets.
+//! Execution-owned durable definition management; no product metadata or launch secrets.
 use serde::{Deserialize, Serialize};
 use talos_types::AgentProviderKind;
 

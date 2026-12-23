@@ -492,7 +492,7 @@ fn interrupted() -> AgentResult<SessionTurnResult> {
 
 pub async fn open_journal(home: &std::path::Path) -> Arc<talos_store::SqliteExecutionStore> {
     Arc::new(
-        talos_store::SqliteExecutionStore::open(&home.join("worker.sqlite"))
+        talos_store::SqliteExecutionStore::open(&home.join("execution.sqlite"))
             .await
             .unwrap(),
     )

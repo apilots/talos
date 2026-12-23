@@ -3,7 +3,7 @@ use talos_error::ErrorCode;
 use talos_types::{SessionSendInput, SessionSendRequest};
 
 #[tokio::test]
-async fn send_checks_both_session_owners_and_worker_before_dispatch() {
+async fn send_checks_both_session_owners_and_execution_before_dispatch() {
     let (service, store) = test_application_mode(TestAgentExecutionMode::Accepted).await;
     let alice = Actor::regular("alice");
     let bob = Actor::regular("bob");
@@ -52,7 +52,7 @@ async fn send_checks_both_session_owners_and_worker_before_dispatch() {
 }
 
 #[tokio::test]
-async fn history_reads_session_input_provenance_from_the_worker() {
+async fn history_reads_session_input_provenance_from_the_execution_store() {
     let (service, _store) = test_application_mode(TestAgentExecutionMode::Accepted).await;
     let actor = Actor::regular("member-user");
     let id = "direct-send";
@@ -112,7 +112,7 @@ async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_
     use talos_store::node::NodeStore;
     use talos_types::{
         AgentAvatar, AgentAvatarColor, AgentAvatarShape, AgentCreateRequest, AgentProviderKind,
-        AgentRef, NodeStatus, NodeType,
+        AgentRef, NodeStatus, RuntimePolicy,
     };
 
     let home = tempfile::tempdir().unwrap();
@@ -130,7 +130,7 @@ async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_
         .remove("connection_string");
     std::fs::write(config.source_path(), serde_json::to_vec(&value).unwrap()).unwrap();
 
-    let worker = crate::runtime::ExecutionRuntime::build(
+    let runtime = crate::runtime::ExecutionRuntime::build(
         config.clone(),
         crate::runtime::SessionResources {
             attachment_reader: Arc::new(crate::runtime::host::tests::UnusedFiles),
@@ -140,7 +140,7 @@ async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_
     )
     .await
     .unwrap();
-    worker.use_local_resources(|session| {
+    runtime.use_local_resources(|session| {
         Box::pin(async move {
             Ok(crate::runtime::SessionResources {
                 attachment_reader: Arc::new(crate::runtime::host::tests::UnusedFiles),
@@ -149,7 +149,7 @@ async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_
             })
         })
     });
-    let host = worker
+    let host = runtime
         .start(talos_error::SessionOwnerKind::Server)
         .await
         .unwrap();
@@ -180,10 +180,10 @@ async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_
         .unwrap();
     let coordinator_id = uuid::Uuid::new_v4().to_string();
     let harness_factory: crate::coordinator::HarnessFactory = Arc::new({
-        let worker = worker.clone();
+        let runtime = runtime.clone();
         let host = host.clone();
         let coordinator_id = coordinator_id.clone();
-        move |agent_id| worker.local_harness(&host, agent_id, &coordinator_id)
+        move |agent_id| runtime.local_harness(&host, agent_id, &coordinator_id)
     });
     let coordinator = Arc::new(
         crate::coordinator::Coordinator::with_local_execution(
@@ -192,8 +192,8 @@ async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_
             node_store.clone(),
             crate::coordinator::LocalExecution {
                 harness_factory,
-                environment: Some(worker.local_environment(&host).unwrap()),
-                agent_inventory: worker
+                environment: Some(runtime.local_environment(&host).unwrap()),
+                agent_inventory: runtime
                     .agent_inventory()
                     .iter()
                     .map(crate::coordinator::LocalAgentAvailability::from)
@@ -216,7 +216,7 @@ async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_
         auth_service,
         user_service,
     )
-    .with_node_type(NodeType::Managed)
+    .with_runtime_policy(RuntimePolicy::SharedServer)
     .with_agent_management(Arc::new(talos_store::agent::SqliteAgentStore::new(storage)));
 
     let alice = Actor::regular("alice").with_access_token("alice");
@@ -261,7 +261,7 @@ async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_
             talos_config::AgentWorkspaceScope::Agent,
         )
         .unwrap();
-    let saved_scope = worker
+    let saved_scope = runtime
         .execution_store()
         .session_scope(&session_id)
         .await
@@ -299,7 +299,7 @@ async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_
         .unwrap_err();
     assert!(foreign.is_code(ErrorCode::ResourceNotFound), "{foreign}");
 
-    let harness = worker
+    let harness = runtime
         .local_harness(&host, agent_id, &coordinator_id)
         .unwrap();
     for (owner, workspace_id, workspace_user_id, expected) in [
@@ -361,5 +361,5 @@ async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_
     }
 
     host.shutdown().await.unwrap();
-    worker.shutdown().await.unwrap();
+    runtime.shutdown().await.unwrap();
 }

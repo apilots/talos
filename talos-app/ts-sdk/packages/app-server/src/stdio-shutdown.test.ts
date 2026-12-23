@@ -4,7 +4,7 @@ import path from "node:path";
 import { expect, it } from "vitest";
 import { JsonRpcStdioTransport } from "./stdio";
 
-it("allows the host to finish Worker cleanup on stdin EOF before process exit", async () => {
+it("allows the host to finish Computer cleanup on stdin EOF before process exit", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "talos-stdio-shutdown-"));
   const marker = path.join(directory, "cleanup.txt");
   const transport = new JsonRpcStdioTransport({
@@ -13,7 +13,7 @@ it("allows the host to finish Worker cleanup on stdin EOF before process exit", 
       process.on("SIGTERM", () => process.exit(9));
       process.stdin.resume();
       process.stdin.on("end", () => {
-        fs.writeFileSync(process.argv[1], "Worker unregistered");
+        fs.writeFileSync(process.argv[1], "Computer unregistered");
         process.exit(0);
       });`, marker],
   });
@@ -22,7 +22,7 @@ it("allows the host to finish Worker cleanup on stdin EOF before process exit", 
   try {
     transport.start();
     await Promise.all([transport.close(), transport.close()]);
-    expect(await readFile(marker, "utf8")).toBe("Worker unregistered");
+    expect(await readFile(marker, "utf8")).toBe("Computer unregistered");
     expect(exits).toEqual([{ code: 0, signal: null }]);
   } finally {
     await transport.close();

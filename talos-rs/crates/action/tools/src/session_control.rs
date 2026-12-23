@@ -1,4 +1,4 @@
-//! Worker-local Session communication capability consumed by the built-in `session` Tool.
+//! Local Session communication capability consumed by the built-in `session` Tool.
 use std::{future::Future, pin::Pin};
 use talos_error::TalosResult;
 use talos_types::{
@@ -20,7 +20,7 @@ pub trait SessionControl: Send + Sync {
         Box::pin(async {
             Err(talos_error::TalosError::new(
                 talos_error::ErrorCode::PermissionDenied,
-                "Session sending is unavailable on this Worker.",
+                "Session sending is unavailable in this runtime.",
             ))
         })
     }

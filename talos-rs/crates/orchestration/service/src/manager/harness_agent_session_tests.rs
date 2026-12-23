@@ -4,24 +4,24 @@ use talos_types::{AgentPath, AgentTurnRef, SessionTreeIdentity};
 #[tokio::test]
 async fn personal_subagents_inherit_the_admitted_parent_scope_and_resume() {
     let home = tempfile::tempdir().unwrap();
-    let worker = build_worker(home.path()).await;
-    let definition = worker
+    let execution = build_execution_runtime(home.path()).await;
+    let definition = execution
         .agent_definitions()
         .create(context(), create())
         .await
         .unwrap();
-    let harness = worker.router.harness(&definition.agent_id).unwrap();
-    let root = run(&worker, &definition.agent_id, "ignored");
+    let harness = execution.router.harness(&definition.agent_id).unwrap();
+    let root = run(&execution, &definition.agent_id, "ignored");
     let root_id = root.context.session.session_id.clone();
     admit(harness.as_ref(), root.clone()).await;
-    let parent = worker
+    let parent = execution
         .execution_store()
         .session_scope(&root_id)
         .await
         .unwrap()
         .unwrap();
 
-    worker
+    execution
         .agent_definitions()
         .update(
             context(),
@@ -49,7 +49,7 @@ async fn personal_subagents_inherit_the_admitted_parent_scope_and_resume() {
         .unwrap()
         .is_none());
     admit(harness.as_ref(), child.clone()).await;
-    let saved = worker
+    let saved = execution
         .execution_store()
         .session_scope("child-session")
         .await
@@ -79,20 +79,20 @@ async fn personal_subagents_inherit_the_admitted_parent_scope_and_resume() {
     child.input.turn_id = "turn-2".into();
     child.input.message_id = "message-2".into();
     admit(harness.as_ref(), child).await;
-    worker.shutdown().await.unwrap();
+    execution.shutdown().await.unwrap();
 }
 
 #[tokio::test]
 async fn personal_subagent_admission_keeps_the_fixed_root_and_owner_boundary() {
     let home = tempfile::tempdir().unwrap();
-    let worker = build_worker(home.path()).await;
-    let definition = worker
+    let execution = build_execution_runtime(home.path()).await;
+    let definition = execution
         .agent_definitions()
         .create(context(), create())
         .await
         .unwrap();
-    let harness = worker.router.harness(&definition.agent_id).unwrap();
-    let root = run(&worker, &definition.agent_id, "ignored");
+    let harness = execution.router.harness(&definition.agent_id).unwrap();
+    let root = run(&execution, &definition.agent_id, "ignored");
     admit(harness.as_ref(), root.clone()).await;
     let mut child = root.clone();
     child.context.session.session_id = "child-session".into();
@@ -136,21 +136,21 @@ async fn personal_subagent_admission_keeps_the_fixed_root_and_owner_boundary() {
         .err()
         .unwrap()
         .is_code(ErrorCode::PermissionDenied));
-    assert!(worker
+    assert!(execution
         .execution_store()
         .session_scope("child-session")
         .await
         .unwrap()
         .is_none());
-    worker.shutdown().await.unwrap();
+    execution.shutdown().await.unwrap();
 }
 
 #[tokio::test]
 async fn personal_subagent_fix_preserves_ordinary_admission_without_a_saved_parent() {
     let home = tempfile::tempdir().unwrap();
-    let worker = build_worker(home.path()).await;
-    let harness = worker.router.harness("default").unwrap();
-    let mut child = run(&worker, "default", "ordinary-child");
+    let execution = build_execution_runtime(home.path()).await;
+    let harness = execution.router.harness("default").unwrap();
+    let mut child = run(&execution, "default", "ordinary-child");
     child.context.working_directory = None;
     child.context.tree_identity = SessionTreeIdentity::Subagent {
         parent: AgentTurnRef::new("ordinary-root", "turn-parent"),
@@ -172,7 +172,7 @@ async fn personal_subagent_fix_preserves_ordinary_admission_without_a_saved_pare
         .await
         .unwrap_err()
         .is_code(ErrorCode::PermissionDenied));
-    let store = worker.execution_store();
+    let store = execution.execution_store();
     assert!(store
         .session_scope("ordinary-child")
         .await
@@ -181,7 +181,7 @@ async fn personal_subagent_fix_preserves_ordinary_admission_without_a_saved_pare
 
     // A legacy directory may contain an ordinary parent without a journal.
     // Import that topology under an admitted root, retaining the absent parent scope.
-    let mut root = run(&worker, "default", "root");
+    let mut root = run(&execution, "default", "root");
     root.context.working_directory = None;
     admit(harness.as_ref(), root.clone()).await;
     let path = AgentPath::root().join("parent").unwrap();
@@ -221,5 +221,5 @@ async fn personal_subagent_fix_preserves_ordinary_admission_without_a_saved_pare
         path: child_path,
     };
     admit(harness.as_ref(), child).await;
-    worker.shutdown().await.unwrap();
+    execution.shutdown().await.unwrap();
 }

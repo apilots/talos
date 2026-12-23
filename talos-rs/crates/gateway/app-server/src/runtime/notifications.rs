@@ -5,10 +5,10 @@ use talos_app_protocol::events::{
     TimelineEventNotification,
 };
 use talos_app_protocol::jsonrpc::JsonRpcNotification;
-use talos_error::TalosError;
+use talos_error::{ApiError, TalosError};
 use talos_logging::report_error;
 use talos_service::TimelineSubscriptionCloseReason;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 pub(super) async fn send_active_turn_changed(
     change: talos_agent_api::SessionActiveTurnChangedNotification,
@@ -133,4 +133,55 @@ pub(super) async fn send_subscription_terminated(
         )))
         .await
         .map_err(|_| ())
+}
+
+pub(super) async fn wait_failure_change(
+    receiver: &mut Option<watch::Receiver<Option<ApiError>>>,
+) -> Result<(), watch::error::RecvError> {
+    match receiver {
+        Some(receiver) => receiver.changed().await,
+        None => std::future::pending().await,
+    }
+}
+
+pub(super) async fn emit_failure_watch_update(
+    changed: Result<(), watch::error::RecvError>,
+    receiver: &mut Option<watch::Receiver<Option<ApiError>>>,
+    other: &Option<watch::Receiver<Option<ApiError>>>,
+    kind: &str,
+    outgoing_tx: &mpsc::Sender<OutgoingMessage>,
+) -> bool {
+    if changed.is_err() {
+        *receiver = None;
+        return true;
+    }
+    if let Some(error) = receiver.as_ref().and_then(|rx| rx.borrow().clone()) {
+        report_error(&TalosError::new(
+            error.code,
+            format!("{kind} failed: {}", error.message),
+        ));
+        let params = match serde_json::to_value(error) {
+            Ok(params) => params,
+            Err(source) => {
+                report_error(&TalosError::internal_with_source(
+                    format!("Serialize {kind} failure."),
+                    source,
+                ));
+                return false;
+            }
+        };
+        let note = JsonRpcNotification::new("desktop/computer/failed", Some(params));
+        return outgoing_tx
+            .send(OutgoingMessage::Notification(note))
+            .await
+            .is_ok();
+    }
+    if other.as_ref().is_none_or(|rx| rx.borrow().is_none()) {
+        let note = JsonRpcNotification::new("desktop/computer/ready", None);
+        return outgoing_tx
+            .send(OutgoingMessage::Notification(note))
+            .await
+            .is_ok();
+    }
+    true
 }

@@ -1,4 +1,4 @@
-//! A foreign owner protects both unread Worker events and already-projected settlements.
+//! A foreign owner protects both unread execution events and already-projected settlements.
 use super::*;
 use agent_protocol::AgentSessionEventCursor;
 use talos_error::SessionOwnerKind;
@@ -40,7 +40,7 @@ async fn assert_backlog_untouched(fixture: &Fixture, projected: &AgentSessionEve
         .service
         .events
         .event_service()
-        .pending_worker_settlements(A)
+        .pending_settlements(A)
         .await
         .unwrap();
     assert_eq!(pending.len(), 1);
@@ -55,7 +55,7 @@ fn hold_a(service: &TalosService, locks: &std::path::Path) -> SessionLease {
 }
 
 #[tokio::test]
-async fn foreign_timeline_reads_replay_worker_facts_without_advancing_delivery() {
+async fn foreign_timeline_reads_replay_execution_facts_without_advancing_delivery() {
     let fixture = Fixture::new(coordinator()).await;
     let projected = backlog(&fixture).await;
     let locks = tempfile::tempdir().unwrap();

@@ -305,7 +305,7 @@ impl SqliteExecutionStore {
             .map(|event| match event.payload {
                 AgentEventPayload::MessageCompleted(message) => Ok(message),
                 _ => Err(TalosError::internal(
-                    "Worker message index references another record kind.",
+                    "Execution message index references another record kind.",
                 )),
             })
             .collect()
@@ -317,7 +317,7 @@ impl SqliteExecutionStore {
             .bind(agent_protocol::MAX_EXECUTION_EVENT_BYTES as i64).bind(&identity.session_id)
             .bind(&identity.turn_id).bind(&identity.session_id).fetch_optional(&self.pool).await.map_err(database_error)?;
         let (body,) =
-            row.ok_or_else(|| TalosError::internal("Worker terminal checkpoint is missing."))?;
+            row.ok_or_else(|| TalosError::internal("Execution terminal checkpoint is missing."))?;
         decode(&body.ok_or_else(history_limit)?)
     }
 }
@@ -325,6 +325,6 @@ impl SqliteExecutionStore {
 fn history_limit() -> TalosError {
     TalosError::new(
         ErrorCode::ContextWindowExceeded,
-        "One Worker history item exceeds the local context read budget.",
+        "One history item exceeds the local context read budget.",
     )
 }

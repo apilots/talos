@@ -1,4 +1,4 @@
-//! Shared synthetic Worker facts for product-side projection tests.
+//! Shared synthetic execution facts for product-side projection tests.
 use crate::session::{SessionStore, SqliteSessionStore};
 use agent_protocol::{
     AgentCommittedEvent, AgentExecutionPurpose, AgentExecutionSettlement, AgentSessionEventCursor,
@@ -41,7 +41,7 @@ pub fn last_projected_event(commit: DeliveryCommit) -> crate::session::AgentEven
         .events
         .into_iter()
         .last()
-        .expect("terminal Worker projection")
+        .expect("terminal execution projection")
 }
 
 pub trait ProjectTestEvents {
@@ -55,25 +55,25 @@ impl ProjectTestEvents for SqliteSessionStore {
         let first = batch
             .events
             .first()
-            .ok_or_else(|| TalosError::internal("Worker fixture needs events"))?;
+            .ok_or_else(|| TalosError::internal("Execution fixture needs events"))?;
         let session_id = first.identity.session_id.clone();
         self.get_session_record(&session_id)
             .await?
-            .ok_or_else(|| TalosError::internal("Worker fixture needs a product Session"))?;
+            .ok_or_else(|| TalosError::internal("Execution fixture needs a product Session"))?;
         let journal = self.test_journal().await;
         let scope = agent_protocol::AgentSessionContext {
             session_id: session_id.clone(),
             ..crate::test_fixtures::session()
         };
         let generation = journal
-            .worker
+            .execution
             .execution_state(&scope)
             .await?
             .map(|state| state.history_cursor.history_generation)
             .unwrap_or_default();
         let after_cursor = match batch.after_cursor {
             Some(cursor) => cursor,
-            None => crate::test_fixtures::delivery_cursor(&journal.worker, &session_id).await?,
+            None => crate::test_fixtures::delivery_cursor(&journal.execution, &session_id).await?,
         };
         let offset = after_cursor.as_ref().map_or(0, |cursor| cursor.offset);
         let events = batch
@@ -130,22 +130,22 @@ impl ProjectTestEvents for SqliteSessionStore {
                 }
             })
             .collect::<Vec<_>>();
-        crate::test_fixtures::seed_events(&journal.worker, &session_id, generation, &events)
+        crate::test_fixtures::seed_events(&journal.execution, &session_id, generation, &events)
             .await?;
-        // Event offsets belong to the complete Worker journal, not one Session.
+        // Event offsets belong to the complete execution journal, not one Session.
         // Read the committed pages instead of inventing offsets for later Sessions.
         let mut committed = Vec::new();
         let mut after = after_cursor;
         let cursor = loop {
             let page = journal
-                .worker
+                .execution
                 .read_events(agent_protocol::AgentSessionEventsParams {
                     session: scope.clone(),
                     after_cursor: after,
                     limit: agent_protocol::MAX_EXECUTION_PAGE_EVENTS,
                 })
                 .await?;
-            crate::test_fixtures::acknowledge(&journal.worker, &page).await?;
+            crate::test_fixtures::acknowledge(&journal.execution, &page).await?;
             let more = page.has_more;
             let cursor = page.next_cursor;
             committed.extend(page.events);
@@ -200,7 +200,7 @@ impl ProjectTestEvents for SqliteSessionStore {
     }
 }
 
-/// Minimal product binding for tests that only inspect synthetic Worker facts.
+/// Minimal product binding for tests that only inspect synthetic execution facts.
 pub fn test_session_record(session_id: &str) -> crate::session::SessionRecord {
     crate::session::SessionRecord {
         session_kind: talos_types::SessionKind::Standard,
@@ -225,20 +225,20 @@ pub fn test_session_record(session_id: &str) -> crate::session::SessionRecord {
     }
 }
 
-/// Isolated real Worker database and JSONL files, created only for journal tests.
+/// Isolated real execution database and JSONL files, created only for journal tests.
 pub struct Journal {
-    pub worker: std::sync::Arc<crate::SqliteExecutionStore>,
+    pub execution: std::sync::Arc<crate::SqliteExecutionStore>,
     _dir: tempfile::TempDir,
 }
 
 impl Journal {
     pub(crate) async fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let worker = crate::SqliteExecutionStore::open(&dir.path().join("worker.sqlite"))
+        let execution = crate::SqliteExecutionStore::open(&dir.path().join("execution.sqlite"))
             .await
             .unwrap();
         Self {
-            worker: std::sync::Arc::new(worker),
+            execution: std::sync::Arc::new(execution),
             _dir: dir,
         }
     }
@@ -253,7 +253,7 @@ impl Journal {
         request.agent_id = scope.agent_id;
         request.session_id = id.into();
         request.generation = generation;
-        self.worker
+        self.execution
             .session_timeline(&scope.workspace.user_id, request)
             .await
     }

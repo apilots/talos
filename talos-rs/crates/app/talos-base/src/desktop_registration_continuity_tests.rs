@@ -1,12 +1,12 @@
 use super::*;
 
 #[tokio::test]
-async fn deleted_desktop_registration_preserves_local_worker_and_explicitly_enrolls_new_uuid() {
+async fn deleted_desktop_registration_preserves_local_identity_and_explicitly_enrolls_new_uuid() {
     let fixture = DesktopFixture::new().await;
     fixture.login("user-1");
     let host = fixture.host("Disposable laptop");
     let old = host
-        .enroll_worker(None, None)
+        .enroll_computer(None, None)
         .await
         .unwrap()
         .node_id
@@ -37,9 +37,9 @@ async fn deleted_desktop_registration_preserves_local_worker_and_explicitly_enro
         fixture.runtime.host.local_computer_id().await.unwrap(),
         talos_types::LOCAL_COMPUTER_ID
     );
-    assert!(!host.rpc.is_finished());
+    assert!(!host.execution_host.is_finished());
     let new = host
-        .enroll_worker(None, None)
+        .enroll_computer(None, None)
         .await
         .unwrap()
         .node_id
@@ -66,7 +66,7 @@ async fn deleted_desktop_registration_preserves_local_worker_and_explicitly_enro
             .error_code(),
         ErrorCode::ResourceNotFound
     );
-    assert!(!host.rpc.is_finished());
+    assert!(!host.execution_host.is_finished());
     host.stop_registration().await.unwrap();
     fixture.runtime.shutdown_host().await.unwrap();
     fixture.stop.cancel();
@@ -84,7 +84,7 @@ async fn retained_metadata_and_identity_do_not_wait_for_registration_retirement(
     fixture.login("user-1");
     let host = fixture.host("Local metadata");
     let registered = host
-        .enroll_worker(None, None)
+        .enroll_computer(None, None)
         .await
         .unwrap()
         .node_id
@@ -168,7 +168,7 @@ async fn signed_in_desktop_routes_local_and_remote_agent_management_through_comp
     let fixture = DesktopFixture::new().await;
     fixture.login("user-1");
     let host = Arc::new(fixture.host("Desktop"));
-    let local_identity = host.enroll_worker(None, None).await.unwrap();
+    let local_identity = host.enroll_computer(None, None).await.unwrap();
     let local_node_id = local_identity.node_id.clone().unwrap();
     fixture.registered(&local_node_id).await;
 
@@ -399,7 +399,7 @@ async fn registration_removal_and_reregistration_preserve_sessions_projects_and_
 
     // 1. Register as old_uuid and create Project + Agent + Session + initial Turn.
     let old_uuid = host
-        .enroll_worker(None, None)
+        .enroll_computer(None, None)
         .await
         .unwrap()
         .node_id
@@ -519,7 +519,7 @@ async fn registration_removal_and_reregistration_preserve_sessions_projects_and_
 
     // 3. Re-register with a brand new Computer UUID.
     let new_uuid = host
-        .enroll_worker(None, None)
+        .enroll_computer(None, None)
         .await
         .unwrap()
         .node_id

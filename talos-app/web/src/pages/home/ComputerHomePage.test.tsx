@@ -52,8 +52,8 @@ it("uses the existing computer rows and selects even an offline computer without
   show();
   expect(await screen.findByRole("heading", { name: "Choose a computer" })).toBeVisible();
   expect(await screen.findByRole("button", { name: "Studio · Online" })).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "Build Worker · Offline" }));
-  expect(useAppStore.getState().selectedComputers[connectionScope(useAppStore.getState().connection)]).toBe("worker-b");
+  fireEvent.click(screen.getByRole("button", { name: "Build Computer · Offline" }));
+  expect(useAppStore.getState().selectedComputers[connectionScope(useAppStore.getState().connection)]).toBe("computer-b");
   expect(screen.getByLabelText("Location")).toHaveTextContent("/");
 });
 
@@ -112,7 +112,7 @@ it.each([false, true])("hides cached remotes after directory failure while prese
   list.mockRejectedValue(new TypeError("Offline"));
   await act(async () => { await query.refetchQueries({ queryKey: ["talos", scope, "computers"] }); });
   expect(await screen.findByRole("alert")).toHaveTextContent(i18n.t("computers:networkError"));
-  expect(screen.queryByRole("button", { name: /Studio|Build Worker/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Studio|Build Computer/ })).not.toBeInTheDocument();
   expect(useAppStore.getState().selectedComputers[scope]).not.toBe(topologyNodes[0].nodeId);
   if (native) {
     const local = screen.getByRole("button", { name: "This computer · This computer · Ready" });

@@ -73,7 +73,7 @@ function topologyLayout(narrow: boolean) {
     control: { x: narrow ? 0 : 340, y: narrow ? 0 : 34 },
     personalX: 0,
     headingY: narrow ? 121 : 0,
-    workerY: narrow ? 155 : 34,
+    computerY: narrow ? 155 : 34,
     rowGap: 116,
   };
 }
@@ -138,12 +138,12 @@ function TopologyCanvas({
       data: { title: t("personalComputers") },
     });
     personal.forEach((node, index) => {
-      const id = `worker:${node.nodeId}`;
+      const id = `computer:${node.nodeId}`;
       const status = computerStatus(node, node.nodeId === localId, localRuntime);
       const port = narrow ? Position.Top : Position.Right;
       nodes.push({
         id, type: "card", width, height, targetPosition: port,
-        position: { x: layout.personalX, y: layout.workerY + index * layout.rowGap },
+        position: { x: layout.personalX, y: layout.computerY + index * layout.rowGap },
         data: {
           kind: "personal", name: node.displayName, subtitle: computerPlatform(node) ?? t("systemNotReported"),
           label: t("inspectComputer", { name: node.displayName }), selected: selectedId === node.nodeId,

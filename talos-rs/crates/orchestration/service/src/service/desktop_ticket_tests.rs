@@ -31,7 +31,7 @@ fn seed_ticket(service: &TalosService, actor: Actor) -> String {
 }
 
 #[tokio::test]
-async fn anonymous_desktop_admission_only_routes_to_the_local_worker() {
+async fn anonymous_desktop_admission_only_routes_to_the_local_runtime() {
     let service = service().await;
     for (node_id, expected) in [
         (

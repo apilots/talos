@@ -1,5 +1,5 @@
-//! One Worker boundary shared by every Harness and transport. Only a small
-//! causal marker fences ingress; complete execution facts stay in the Worker journal.
+//! One execution boundary shared by every Harness and transport. Only a small
+//! causal marker fences ingress; complete execution facts stay in the execution journal.
 //! Local work holds only its trusted execution context, never a transport credential.
 use super::BoundSession;
 use agent_protocol::{AgentSessionContext, SessionExecutionState, SessionHistoryCursor};
@@ -134,7 +134,7 @@ impl super::ExecutionEngine {
 
 impl SessionGate {
     fn lock_state(&self) -> MutexGuard<'_, State> {
-        self.state.lock().expect("Worker Session gate lock")
+        self.state.lock().expect("Execution Session gate lock")
     }
 
     fn reservation(
@@ -176,7 +176,7 @@ impl SessionGate {
     }
 
     /// Configuration changes exclude every unfinished Session, including waiting
-    /// continuations and recovery markers loaded after a Worker restart.
+    /// continuations and recovery markers loaded after a runtime restart.
     pub(super) fn reserve_configuration(&self) -> TalosResult<Reservation> {
         self.reserve_exclusive(true)
     }
@@ -202,7 +202,7 @@ impl SessionGate {
     fn decode_marker(bytes: &[u8]) -> TalosResult<Marker> {
         serde_json::from_slice(bytes).map_err(|error| {
             TalosError::internal_with_source(
-                "Worker execution marker is invalid; recovery is required.",
+                "Execution marker is invalid; recovery is required.",
                 error,
             )
         })
@@ -300,7 +300,7 @@ impl SessionGate {
         )))
     }
 
-    /// The caller holds the Worker session lease. Reconcile only the marker
+    /// The caller holds the execution session lease. Reconcile only the marker
     /// authorized for this coordinator and exact Turn.
     pub(super) fn confirm_orphan_cleanup(
         &self,
@@ -398,7 +398,7 @@ impl SessionGate {
         session: &AgentSessionContext,
         owner: Option<&str>,
     ) -> TalosResult<()> {
-        // An idle or restarted Worker may have no live binding. Claimed local
+        // An idle or restarted runtime may have no live binding. Claimed local
         // Sessions retain their original filesystem namespace.
         let user = session.workspace.user_id.as_str();
         if owner.is_some_and(|account| {
@@ -505,7 +505,7 @@ impl SessionGate {
             if !marker.cleanup_confirmed {
                 return Err(TalosError::new(
                     ErrorCode::RunCleanupUnconfirmed,
-                    "Worker Session cleanup requires recovery by its last coordinator",
+                    "Execution Session cleanup requires recovery by its last coordinator",
                 ));
             }
             if marker.active.is_some()
@@ -560,7 +560,7 @@ impl SessionGate {
         marker.cleanup_confirmed = true;
         self.save_and_sync(&mut state, &identity.session_id, marker)
     }
-    /// Advance the causal marker from the Worker's own committed terminal facts.
+    /// Advance the causal marker from the runtime's own committed terminal facts.
     pub(super) fn settled(
         &self,
         context: &AgentSessionContext,
@@ -786,19 +786,19 @@ fn binding(marker: &Marker, context: &AgentSessionContext) -> TalosResult<()> {
 fn conflict() -> TalosError {
     TalosError::new(
         ErrorCode::Conflict,
-        "Session execution boundary does not match the bound Worker",
+        "Session execution boundary does not match the bound runtime",
     )
 }
 fn busy() -> TalosError {
     TalosError::new(
         ErrorCode::ActiveTurnRunning,
-        "Session is reserved or active on this Worker",
+        "Session is reserved or active in this runtime",
     )
 }
 fn io_error(error: std::io::Error) -> TalosError {
     TalosError::from_source(
         ErrorCode::ServiceUnavailable,
-        "Worker execution marker could not be persisted",
+        "Execution marker could not be persisted",
         error,
     )
 }

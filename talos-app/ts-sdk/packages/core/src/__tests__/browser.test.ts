@@ -6,7 +6,7 @@ import { RecordingTransport } from "./app-server.fixture";
 it("keeps Browser commands typed and bound to the selected Computer in both transports", async () => {
   const request = vi.fn().mockResolvedValue({ enabled: false });
   const client = new TalosClient({ request }, { stream: vi.fn() }, "http://localhost:8080");
-  const params = { nodeId: "worker-1", operation: { kind: "pause" as const, expectedRevision: 7 } };
+  const params = { nodeId: "computer-1", operation: { kind: "pause" as const, expectedRevision: 7 } };
   await client.browser.operate(params);
   expect(request).toHaveBeenCalledWith("http://localhost:8080/v1/browser", { method: "POST", body: JSON.stringify(params) });
   const transport = new RecordingTransport();

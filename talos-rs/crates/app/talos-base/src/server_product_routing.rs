@@ -56,11 +56,11 @@ impl ServerProductRouter {
                 self.host.local_computer_for_client(actor).await?.is_some(),
             ));
         }
-        if self.host.worker.is_none() {
+        if self.host.execution.is_none() {
             return Ok(None);
         }
         let lease_match = {
-            let guard = self.host.worker_registration.lock().await;
+            let guard = self.host.connections_session.lock().await;
             guard.as_ref().and_then(|session| {
                 session
                     .lease_updates()

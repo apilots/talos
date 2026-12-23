@@ -15,17 +15,17 @@ impl AutomationControl for ModelControl {
                 .upgrade()
                 .filter(|h| !h.is_finished())
                 .ok_or_else(TalosError::authorization_denied)?;
-            let worker = &host.execution;
+            let execution = &host.execution;
             let caller = &request.caller;
             if self.session.agent_id != caller.agent_id
                 || self.session.session_id != caller.session_id
             {
                 return Err(TalosError::authorization_denied());
             }
-            let peer = worker.active_caller_peer(&self.session, caller)?;
-            let binding = worker.child_parent(&self.session, &peer)?;
+            let peer = execution.active_caller_peer(&self.session, caller)?;
+            let binding = execution.child_parent(&self.session, &peer)?;
             let context = binding.context();
-            let policy = worker.automation_service()?;
+            let policy = execution.automation_service()?;
             let owner = self
                 .owner
                 .as_deref()
@@ -36,7 +36,7 @@ impl AutomationControl for ModelControl {
                 .await?;
             let result = policy
                 .execute(
-                    worker,
+                    execution,
                     context,
                     request.action,
                     AutomationCaller::Model {
@@ -45,7 +45,7 @@ impl AutomationControl for ModelControl {
                     },
                 )
                 .await?;
-            worker.notify_queue(&caller.session_id);
+            execution.notify_queue(&caller.session_id);
             Ok(result)
         })
     }

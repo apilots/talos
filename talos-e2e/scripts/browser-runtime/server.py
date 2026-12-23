@@ -44,7 +44,7 @@ class Page(JsonFixtureHandler):
 
 
 def tui(env):
-    # Each product entry owns its Worker namespace; packaged TUI is a local
+    # Each product entry owns its runtime namespace; packaged TUI is a local
     # product, not a second execution owner of the running cloud Server.
     tui_home = Path(env['TALOS_HOME']).with_name('tui-home')
     tui_home.mkdir()
@@ -107,7 +107,7 @@ def browser_task(report):
     results = fixture.tool_results(events)
     browser = [result for result in results if 'browser_' in result['toolName']]
     assert len(browser) == 7 and not any(result['isError'] for result in browser), browser
-    assert 'Hello Worker' in json.dumps(results)
+    assert 'Hello Computer' in json.dumps(results)
     images = [item for result in results for item in result['content'] if item['type'] == 'image']
     assert len(images) == 1 and images[0].get('fileId'), images
     content = api('/v1/files/' + images[0]['fileId'] + '/content')

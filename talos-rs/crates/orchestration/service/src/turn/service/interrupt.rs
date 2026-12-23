@@ -69,12 +69,12 @@ impl TurnService {
             return Ok(cleanup);
         }
         // Waiting and autonomous Turns do not have a local delivery task.
-        if let Err(error) = self.reconcile_worker_events(&identity.session_id).await {
+        if let Err(error) = self.reconcile_execution_events(&identity.session_id).await {
             self.execution.report_warning(&identity, error).await;
             let service = self.clone();
             self.execution.spawn_delivery(async move {
                 service
-                    .retry_worker_delivery(&identity.session_id, true)
+                    .retry_execution_delivery(&identity.session_id, true)
                     .await;
             });
         }

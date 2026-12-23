@@ -1,4 +1,4 @@
-//! Login and configuration policy over the existing Worker registration and auth owners.
+//! Login and configuration policy over computer registration and auth owners.
 use super::application_host::ApplicationHost;
 use agent_protocol::AgentFuture;
 use std::sync::Arc;
@@ -11,8 +11,8 @@ use talos_service::{Actor, ManagementHost};
 pub(crate) enum RefreshPhase {
     AwaitLifecycle,
     VerifyAccount,
-    ReconcileWorker,
-    ObserveWorker,
+    ReconcileRegistration,
+    ObserveRegistration,
 }
 
 pub(crate) struct AccountCredential {
@@ -51,7 +51,7 @@ impl ApplicationHost {
     ) -> TalosResult<()> {
         *phase = RefreshPhase::VerifyAccount;
         let verified = self.verified_actor(actor).await?;
-        *phase = RefreshPhase::ReconcileWorker;
+        *phase = RefreshPhase::ReconcileRegistration;
         self.attach_signed_in(&verified).await?.map_or(Ok(()), Err)
     }
 
@@ -114,17 +114,17 @@ impl ApplicationHost {
         Ok(runner.node_id)
     }
 
-    /// The first signed-in user claims an unowned local Worker. Later logins
+    /// The first signed-in user claims an unowned local computer. Later logins
     /// must preserve that owner and must not interrupt its registration.
-    async fn can_enroll_local_worker(&self, actor: &RequestIdentity) -> TalosResult<bool> {
-        if self.worker.is_none() {
+    async fn can_enroll_local_computer(&self, actor: &RequestIdentity) -> TalosResult<bool> {
+        if self.execution.is_none() {
             return Ok(false);
         }
         let store = YamlConfigStore::new(self.config.source_path());
         if store.removed_registration_owner()?.is_some() {
             return Ok(false);
         }
-        if self.node_type == talos_types::NodeType::Personal {
+        if self.runtime_policy == talos_types::RuntimePolicy::PersonalDesktop {
             return Ok(true);
         }
         if let Some(owner) = self
@@ -139,7 +139,7 @@ impl ApplicationHost {
             return Ok(true);
         };
         if let Some(lease_owner) =
-            self.worker_registration
+            self.connections_session
                 .lock()
                 .await
                 .as_ref()
@@ -198,15 +198,15 @@ impl ApplicationHost {
             .read()
             .expect("local computer owner lock")
             .clone();
-        if self.node_type == talos_types::NodeType::Personal
+        if self.runtime_policy == talos_types::RuntimePolicy::PersonalDesktop
             && previous
                 .as_ref()
                 .is_some_and(|owner| owner != &actor.user_id)
         {
             self.stop_account(previous.as_deref().expect("previous account"))
                 .await?;
-            if let Some(worker) = self.worker_registration.lock().await.take() {
-                worker.shutdown().await?;
+            if let Some(session) = self.connections_session.lock().await.take() {
+                session.shutdown().await?;
             }
             *self.local_owner.write().expect("local computer owner lock") = None;
         }
@@ -216,8 +216,8 @@ impl ApplicationHost {
             .expect("local computer owner lock")
             .as_deref()
             == Some(&actor.user_id);
-        let inactive = self.worker_registration.lock().await.is_none();
-        if (!owner_matches || inactive) && self.can_enroll_local_worker(actor).await? {
+        let inactive = self.connections_session.lock().await.is_none();
+        if (!owner_matches || inactive) && self.can_enroll_local_computer(actor).await? {
             let name = std::env::var("TALOS_DESKTOP_HOSTNAME")
                 .unwrap_or_else(|_| self.config.agent.name.clone());
             let enrollment = super::desktop_enrollment::ComputerEnrollment {
@@ -226,15 +226,15 @@ impl ApplicationHost {
                 store: &store,
                 account: &self.service.account,
                 auth: &self.auth_service,
-                worker: &self.worker_registration,
+                connections_session: &self.connections_session,
                 execution: self
-                    .worker
+                    .execution
                     .as_ref()
-                    .expect("Enrollment requires a local Worker"),
+                    .expect("Enrollment requires a local execution runtime"),
                 device_name: &name,
-                worker_failures: &self.worker_failures,
+                registration_failures: &self.registration_failures,
             }
-            .enroll_worker(None, Some(actor))
+            .enroll_computer(None, Some(actor))
             .await;
             match enrollment {
                 Ok(_) => {
@@ -244,8 +244,8 @@ impl ApplicationHost {
                 Err(error) => {
                     // Another administrator may have claimed during the initial check.
                     // Only the current owner can report this host's enrollment failure.
-                    if self.can_enroll_local_worker(actor).await? {
-                        self.worker_failures
+                    if self.can_enroll_local_computer(actor).await? {
+                        self.registration_failures
                             .send_replace(Some(error.to_api_error()));
                         enrollment_error = Some(error);
                     }
@@ -260,7 +260,7 @@ impl ApplicationHost {
 
     #[cfg(feature = "relay-client")]
     fn should_stop_product_relay_for(&self, account_id: &str) -> bool {
-        self.node_type == talos_types::NodeType::Personal
+        self.runtime_policy == talos_types::RuntimePolicy::PersonalDesktop
             || self
                 .local_owner
                 .read()

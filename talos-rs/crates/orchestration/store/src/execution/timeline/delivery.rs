@@ -1,4 +1,4 @@
-//! Advance delivery only over facts committed by this Worker.
+//! Advance delivery only over facts committed by this execution runtime.
 use super::*;
 use agent_protocol::PendingEffect;
 

@@ -49,7 +49,7 @@ describe("ChatSessionPage composer", () => {
   beforeEach(() => {
     Element.prototype.scrollIntoView = vi.fn();
     resetChatSessionPageMocks();
-    apiMocks.list.mockReset().mockResolvedValue({ data: ["goal", "loop"].map((name) => ({ name, scope: "system", enabled: true, read_only: true, path: `/actual-worker/${name}/SKILL.md` })) });
+    apiMocks.list.mockReset().mockResolvedValue({ data: ["goal", "loop"].map((name) => ({ name, scope: "system", enabled: true, read_only: true, path: `/actual-computer/${name}/SKILL.md` })) });
 
   });
   afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -86,7 +86,7 @@ describe("ChatSessionPage composer", () => {
     await waitFor(() => expect(apiMocks.list).toHaveBeenCalledOnce());
     mocks.session = { ...mocks.session as object, nodeId: "other-computer" };
     view.rerender(<MemoryRouter initialEntries={["/sessions/sess-1"]}><Routes><Route element={<ChatSessionPage />} path="/sessions/:sessionId" /></Routes></MemoryRouter>);
-    await act(() => { release({ data: [{ name: "goal", scope: "system", enabled: true, read_only: true, path: "/actual-worker/goal/SKILL.md" }] });  return Promise.resolve(); });
+    await act(() => { release({ data: [{ name: "goal", scope: "system", enabled: true, read_only: true, path: "/actual-computer/goal/SKILL.md" }] });  return Promise.resolve(); });
     expect(await observed).toBe("AbortError");
     expect(mocks.sendTurn).not.toHaveBeenCalled();
   });
@@ -97,7 +97,7 @@ describe("ChatSessionPage composer", () => {
     ["conflict", "会话已更新，请重试。"],
   ] as const)("localizes %s and retries only the failed session read", async (code, message) => {
     mocks.session = undefined;
-    mocks.sessionError = new TalosApiError({ code, message: "Worker read failed.", localization: null });
+    mocks.sessionError = new TalosApiError({ code, message: "Computer read failed.", localization: null });
     await i18n.changeLanguage("zh-CN");
     try {
       renderSessionPage();

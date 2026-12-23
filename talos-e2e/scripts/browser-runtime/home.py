@@ -252,5 +252,5 @@ print(json.dumps(result))"""
         raise
     finally:
         for viewer in viewers:viewer.close()
-        # Let Worker/ingress retire this initial viewer before capacity acceptance starts.
+        # Let Computer/ingress retire this initial viewer before capacity acceptance starts.
         time.sleep(.2)

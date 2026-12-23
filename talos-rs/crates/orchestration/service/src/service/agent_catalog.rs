@@ -1,4 +1,4 @@
-//! Resolve authorized bindings, metadata, and activity against the current Worker definitions.
+//! Resolve authorized bindings, metadata, and activity against the current agent definitions.
 use super::TalosService;
 use crate::Actor;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -94,13 +94,13 @@ impl TalosService {
         let environment = self
             .access
             .coordinator()
-            .node_environment(LOCAL_COMPUTER_ID, &actor.user_id)
+            .local_environment(LOCAL_COMPUTER_ID, &actor.user_id)
             .await?;
         // Routing uses the internal binding. The merge and its cursor use the
         // same Computer ID that clients receive in each Agent reference.
         let public_id = public_node_id(LOCAL_COMPUTER_ID, alias.as_deref());
         let definitions = environment
-            .list_agent_definitions(crate::access::worker_environment_context(actor))
+            .list_agent_definitions(crate::access::environment_context(actor))
             .await?
             .data;
         let query = request.query.unwrap_or_default().to_ascii_lowercase();

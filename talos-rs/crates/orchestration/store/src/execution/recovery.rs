@@ -109,7 +109,7 @@ impl SqliteExecutionStore {
         .await
         .map_err(database_error)?;
         if let Some((binding, _)) = row {
-            // History requests carry identity. The Worker owns the root and definition.
+            // History requests carry identity. The execution runtime owns the root and definition.
             let saved: AgentSessionContext = decode(&binding)?;
             if saved.session_id != context.session_id
                 || context.session_id != identity.session_id
@@ -143,7 +143,7 @@ impl SqliteExecutionStore {
         )?;
         let failure = TalosError::new(
             ErrorCode::Cancelled,
-            "Worker stopped before this Turn completed.",
+            "Execution stopped before this Turn completed.",
         );
         let event = talos_agent_api::AgentEvent {
             identity,

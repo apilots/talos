@@ -89,7 +89,7 @@ impl ExecutionEngine {
         .then(|| {
             self.config
                 .read()
-                .expect("Worker config lock")
+                .expect("Execution config lock")
                 .agent
                 .subagent_admission
                 .max_active_turns
@@ -115,7 +115,7 @@ impl ExecutionEngine {
         self.execution_store.clone().ok_or_else(|| {
             TalosError::new(
                 ErrorCode::ServiceUnavailable,
-                "Worker Session journal is unavailable.",
+                "Execution Session journal is unavailable.",
             )
         })
     }
@@ -182,7 +182,7 @@ impl ExecutionEngine {
         &self,
         session: &agent_protocol::AgentSessionContext,
     ) -> TalosResult<talos_config::EffectiveWorkspace> {
-        let config = self.config.read().expect("Worker config lock");
+        let config = self.config.read().expect("Execution config lock");
         let scope = config
             .agent
             .agents
@@ -261,13 +261,13 @@ impl ExecutionEngine {
     ) -> Self {
         let data_dir = config
             .read()
-            .expect("Worker config lock")
+            .expect("Execution config lock")
             .talos_paths()
             .data_dir
             .clone();
         let queue_limit = config
             .read()
-            .expect("Worker config lock")
+            .expect("Execution config lock")
             .agent
             .message_queue
             .max_messages_per_session;
@@ -278,7 +278,7 @@ impl ExecutionEngine {
             message_queue: crate::agent::message_queue::SessionMessageQueueService::new(
                 queue_limit,
             )
-            .expect("validated Worker queue capacity"),
+            .expect("validated queue capacity"),
             send_gates: Default::default(),
             queue_dispatch: Default::default(),
             automation_mutations: Default::default(),
@@ -355,18 +355,18 @@ impl ExecutionEngine {
         Arc<dyn AgentHarness>,
         crate::agent::automation::test_support::AutomationHarness,
     )> {
-        let mut worker = self.with_execution_store(store);
-        worker.message_queue = queue;
-        worker.queue_delivery = Some(delivery);
+        let mut engine = self.with_execution_store(store);
+        engine.message_queue = queue;
+        engine.queue_delivery = Some(delivery);
         let peer = uuid::Uuid::new_v4().to_string();
-        let client = worker.local_harness(
+        let client = engine.local_harness(
             agent_id,
             peer.clone(),
             Arc::new(|_| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) })),
         )?;
         Ok((
             client,
-            crate::agent::automation::test_support::AutomationHarness::new(worker, peer),
+            crate::agent::automation::test_support::AutomationHarness::new(engine, peer),
         ))
     }
 
@@ -412,7 +412,7 @@ impl ExecutionEngine {
         Ok(())
     }
 
-    /// Share the Worker-owned route publication with every ingress.
+    /// Share the execution-owned route publication with every ingress.
     #[must_use]
     pub(crate) fn with_runtime_routes(
         mut self,
@@ -472,7 +472,7 @@ impl ExecutionEngine {
     pub(crate) fn subagent_depth(&self) -> usize {
         self.config
             .read()
-            .expect("Worker config lock")
+            .expect("Execution config lock")
             .agent
             .subagent_admission
             .max_depth
@@ -579,7 +579,7 @@ fn invalid_request() -> TalosError {
 fn service_unavailable() -> TalosError {
     TalosError::new(
         ErrorCode::ServiceUnavailable,
-        "Worker execution entry has stopped.",
+        "Execution entry has stopped.",
     )
 }
 async fn interrupt_disconnected(

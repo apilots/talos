@@ -17,7 +17,7 @@ impl OAuthAuthorization {
         Self::start_with_redirect(url, config, client_secret, /*relay_uri*/ None).await
     }
 
-    /// Uses a trusted HTTPS relay; no callback listener is opened on the Worker.
+    /// Uses a trusted HTTPS relay; no callback listener is opened locally.
     pub async fn start_relay(
         url: &str,
         config: &McpOAuthConfig,

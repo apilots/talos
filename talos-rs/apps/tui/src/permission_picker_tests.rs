@@ -36,7 +36,7 @@ fn renders_the_canonical_permission_picker_title_and_modes() {
         .map(|cell| cell.symbol())
         .collect::<String>();
     assert!(text.contains("Choose what Talos is allowed to do"));
-    assert!(text.contains("Worker default  Ask for approval"));
+    assert!(text.contains("Runtime default  Ask for approval"));
     assert!(text.contains("Approve for me (current)"));
     assert!(text.contains("Full access"));
 }

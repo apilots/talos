@@ -89,9 +89,9 @@ def run(cluster):
     result = command('cli-cache', cli)
     require(result.returncode == 0, 'Cached CLI authorization failed; inspect cli-cache.log')
     models = json.loads((REPORT / 'cli-cache.stdout').read_text())
-    require(isinstance(models, list) and models, 'CLI did not read the owned Worker model catalog')
+    require(isinstance(models, list) and models, 'CLI did not read the owned Computer model catalog')
     saved = yaml.safe_load(config_file.read_text())['agent_node']['runner']
-    require(saved['node_id'] == node_id and credential_file.read_bytes() == credential, 'Cache restoration replaced Worker identity')
+    require(saved['node_id'] == node_id and credential_file.read_bytes() == credential, 'Cache restoration replaced Computer identity')
     owned = data(http(cluster.url + '/v1/computers', token=token))['data']
     require([node['nodeId'] for node in owned] == [node_id], 'Cache restoration created duplicate Computers')
     proof('cli_existing_owned_session_preserves_identity')
@@ -101,7 +101,7 @@ def run(cluster):
     cluster.stop(cloud)
     offline = command('cli-cache-offline', cli)
     require(offline.returncode != 0, 'CLI authorized from cache while Auth was offline')
-    require(credential_file.read_bytes() == credential, 'Offline validation changed Worker credentials')
+    require(credential_file.read_bytes() == credential, 'Offline validation changed Computer credentials')
     proof('cli_cached_session_requires_cloud_validation')
     for path in REPORT.iterdir():
         if path.suffix not in ('.log', '.stdout'):

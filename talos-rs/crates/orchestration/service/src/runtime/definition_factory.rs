@@ -1,4 +1,4 @@
-//! Composition of one callable Agent definition using the existing Worker owners.
+//! Composition of one callable Agent definition using the existing execution owners.
 use super::runtime::PluginSkillRootsResolver;
 use crate::create_agent_harness;
 use crate::manager::plugins::PluginManagerService;
@@ -20,7 +20,7 @@ use talos_types::AgentProviderKind;
 /// Exclude implicit entries from every workspace and forward only PATH.
 pub(crate) fn provider_environment(
     config: &Config,
-    tool_environment: &talos_tools::WorkerToolEnvironment,
+    tool_environment: &talos_tools::ToolEnvironment,
 ) -> BTreeMap<String, String> {
     let paths = config.talos_paths();
     let roots: Vec<_> = config
@@ -306,7 +306,7 @@ impl DefinitionFactory {
             workspace_memory_writer: Some(self.user_workspace_memory.clone()),
             ..Default::default()
         };
-        // Never send a native Agent's transcript to the Worker's built-in LLM.
+        // Never send a native Agent's transcript to the built-in LLM.
         if kernel {
             services.terminal_observer = Some(Arc::new({
                 let reflection = crate::agent::memory_reflection::UserWorkspaceMemoryReflection {
@@ -360,7 +360,7 @@ fn external_config_prepare(
         if external_launch(&definition.provider) != Some(&launch) {
             return Err(TalosError::new(
                 ErrorCode::Conflict,
-                "Restart the Worker to apply external Agent launch changes.",
+                "Restart Talos to apply external Agent launch changes.",
             ));
         }
         Ok(crate::config::ConfigReloadPlan::new(|| {}))

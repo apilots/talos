@@ -1,4 +1,4 @@
-# The Worker supplies the pinned release and the approved directory identity.
+# The execution runtime supplies the pinned release and the approved directory identity.
 exec </dev/null >/dev/null 2>&1
 set -eu
 umask 077

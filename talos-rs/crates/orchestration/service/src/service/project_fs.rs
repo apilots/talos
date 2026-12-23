@@ -6,7 +6,7 @@ use std::sync::Arc;
 use talos_types::*;
 
 impl TalosService {
-    pub(crate) async fn worker_environment(
+    pub(crate) async fn local_environment(
         &self,
         actor: &Actor,
         node_id: Option<&str>,
@@ -14,16 +14,16 @@ impl TalosService {
         let node = self
             .connect_selected_computer(actor, node_id.unwrap_or(LOCAL_COMPUTER_ID))
             .await?;
-        self.access.worker_environment(actor, &node).await
+        self.access.local_environment(actor, &node).await
     }
     pub async fn workspace_info(
         &self,
         actor: &Actor,
         request: WorkspaceInfoRequest,
     ) -> ServiceResult<WorkspaceInfoResponse> {
-        self.worker_environment(actor, request.node_id.as_deref())
+        self.local_environment(actor, request.node_id.as_deref())
             .await?
-            .workspace_info(crate::access::worker_environment_context(actor))
+            .workspace_info(crate::access::environment_context(actor))
             .await
     }
     pub async fn list_projects(
@@ -99,10 +99,10 @@ impl TalosService {
         request: FsDirectoryReadRequest,
     ) -> ServiceResult<FsDirectorySnapshot> {
         let environment = self
-            .worker_environment(actor, request.node_id.as_deref())
+            .local_environment(actor, request.node_id.as_deref())
             .await?;
         environment
-            .read_directory(crate::access::worker_environment_context(actor), request)
+            .read_directory(crate::access::environment_context(actor), request)
             .await
     }
     pub async fn create_fs_directory(
@@ -111,10 +111,10 @@ impl TalosService {
         request: FsDirectoryCreateRequest,
     ) -> ServiceResult<FsDirectoryCreateResponse> {
         let environment = self
-            .worker_environment(actor, request.node_id.as_deref())
+            .local_environment(actor, request.node_id.as_deref())
             .await?;
         environment
-            .create_directory(crate::access::worker_environment_context(actor), request)
+            .create_directory(crate::access::environment_context(actor), request)
             .await
     }
 }

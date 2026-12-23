@@ -1,4 +1,4 @@
-//! Worker-local Session policy for subsequent Turn admission.
+//! Local Session policy for subsequent Turn admission.
 use crate::execution::{ExecutionEngine, LocalResourceBinder};
 use agent_protocol::{AgentContext, AgentRunExecution, AgentRunParams};
 use std::sync::Arc;
@@ -23,7 +23,7 @@ impl BoundSession {
     /// both projection receivers.
     pub async fn start(
         self: &Arc<Self>,
-        worker: &ExecutionEngine,
+        execution: &ExecutionEngine,
         mut params: AgentRunParams,
         bind: LocalResourceBinder,
     ) -> TalosResult<AgentRunExecution> {
@@ -39,7 +39,7 @@ impl BoundSession {
         params.context = AgentContext {
             turn_id: params.context.turn_id,
             history_cursor: Some(
-                worker
+                execution
                     .durable_state(&self.context.session)
                     .await?
                     .history_cursor,
@@ -47,7 +47,7 @@ impl BoundSession {
             ..self.context.clone()
         };
         params.validate()?;
-        worker
+        execution
             .admit_start(params, &self.peer, Some(self), |session| bind(session))
             .await?
     }
@@ -65,7 +65,7 @@ impl ExecutionEngine {
         let store = self.execution_store.as_ref().ok_or_else(|| {
             TalosError::new(
                 ErrorCode::ServiceUnavailable,
-                "Worker execution history is unavailable.",
+                "Execution history is unavailable.",
             )
         })?;
         if store.active_turn_state(session_id).await?.is_some() {

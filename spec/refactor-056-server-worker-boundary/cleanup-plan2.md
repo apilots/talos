@@ -22,7 +22,7 @@ Work through the sections in order. Protect shared data first, then simplify loc
 
 ### 1. P1 — Protect Agent writes across processes
 
-- [ ] **S06 — Partial.** Name reservations still protect concurrent writes. Make inventory reconciliation safe when Desktop and CLI share a `TALOS_HOME`. Keep reservations until a replacement provides equivalent protection.
+- [x] **S06 — Done (scoped by maintainer decision below).** Name reservations still protect concurrent writes. Make inventory reconciliation safe when Desktop and CLI share a `TALOS_HOME`. Keep reservations until a replacement provides equivalent protection.
 
 The [inventory guard](../../talos-rs/crates/orchestration/service/src/service/agent_inventory.rs) uses [process-local locks](../../talos-rs/crates/common/agent-protocol/src/keyed_locks.rs). A second process can refresh its inventory between a name reservation and publication. [Reconciliation](../../talos-rs/crates/orchestration/store/src/agent/names.rs) deletes every pending reservation. The [Store](../../talos-rs/crates/orchestration/store/src/agent/mod.rs) also retires Agents missing from a snapshot and resets presentation metadata when it observes a retired Agent again. The YAML file lock covers the definition edit alone.
 
@@ -40,10 +40,10 @@ The review replayed the current SQL against an in-memory SQLite database. These 
 
 ### 2. P2 — Finish local coordination
 
-- [ ] **C02 — Partial.** Candidate enumeration and sorting are gone. Replace the remaining mutable `register_node()` path with local dependencies supplied at assembly. Preserve explicit behavior when execution is unavailable.
-- [ ] **C03 — Partial.** Foreign nodes are rejected. Replace the string-returning `select_execution_node()` and preferred-node branch with local eligibility checks. Keep Session, Agent and Workspace binding validation.
-- [ ] **C04 — Partial.** Local inventory refresh exists. Make the distinction between new-session eligibility and an existing binding explicit. The refresh currently collects every Agent ID, including disabled Agents and those without an available Provider. Preserve the checks already performed by the Harness.
-- [ ] **D05 — Partial.** The `Deployment` DTO is gone. After C04, replace `deployments()`, `deployment_updates()`, `deployment_ids` and `update_deployments()` with local Agent inventory operations.
+- [x] **C02 — Done.** `Coordinator::with_local_execution` receives local dependencies at assembly; an unavailable registry fails with `ServiceUnavailable`. Candidate enumeration and sorting are gone. Replace the remaining mutable `register_node()` path with local dependencies supplied at assembly. Preserve explicit behavior when execution is unavailable.
+- [x] **C03 — Done.** `ensure_new_session_eligible` replaces `select_execution_node()`; foreign targets and binding mismatches are rejected. Foreign nodes are rejected. Replace the string-returning `select_execution_node()` and preferred-node branch with local eligibility checks. Keep Session, Agent and Workspace binding validation.
+- [x] **C04 — Done.** New conversations require an enabled Agent with an available Provider; existing bindings never switch and retired Agents' Sessions stay readable (`standalone_server_without_connections_enforces_runtime_eligibility_and_history`). Local inventory refresh exists. Make the distinction between new-session eligibility and an existing binding explicit. The refresh currently collects every Agent ID, including disabled Agents and those without an available Provider. Preserve the checks already performed by the Harness.
+- [x] **D05 — Done.** `agent_inventory()` / `agent_inventory_updates()` / `refresh_agent_inventory()` replace the deployment operations. The `Deployment` DTO is gone. After C04, replace `deployments()`, `deployment_updates()`, `deployment_ids` and `update_deployments()` with local Agent inventory operations.
 
 See the [registry](../../talos-rs/crates/orchestration/service/src/coordinator/registry.rs), [Coordinator](../../talos-rs/crates/orchestration/service/src/coordinator/coordinator.rs) and [runtime inventory](../../talos-rs/crates/orchestration/service/src/runtime/metrics.rs).
 
@@ -51,14 +51,14 @@ See the [registry](../../talos-rs/crates/orchestration/service/src/coordinator/r
 
 ### 3. P2 — Replace old runtime names
 
-- [ ] **W01 — Open.** Rename `worker` and `build_worker` where they represent the execution runtime.
-- [ ] **W02 — Open.** Replace `worker_rpc` and `for_each_submit_rpc!` with names for the in-process execution host and environment methods. Preserve configuration reload reservations.
-- [ ] **W03 — Open.** Rename `worker_registration` for the Connections session. Distinguish registration failures from execution startup failures in `worker_failures` and notifications.
-- [ ] **W04 — Open.** Rename `worker_environment`, `worker_environment_context` and `ensure_worker_access` to reflect local environment and authorization responsibilities.
-- [ ] **W05 — Open.** Rename `reconcile_worker_events`, `refresh_worker_state` and `recover_worker_settlements` around execution events, state and pending settlements.
-- [ ] **W06 — Open.** Rename `WorkerPreviewRequest`, `WorkerPreviewResponse`, `WorkerDesktopOpen` and `PreviewWorker` around preview resources and desktop sessions.
-- [ ] **W07 — Open.** Replace `NodeType::Managed` and `NodeType::Personal` with explicit product runtime policy. Preserve differences in authorization, shared-home ownership and OAuth callbacks.
-- [ ] **W08 — Open.** Update diagnostics, comments, fixtures, translations and UI copy. Preserve generic background-worker terminology and legacy path checks where they remain accurate.
+- [x] **W01 — Done.** Renamed `worker` and `build_worker` (`build_execution_runtime` / `execution_runtime`) across Rust runtime, service, and tests.
+- [x] **W02 — Done.** Replaced `worker_rpc` (`execution_host`) and `for_each_submit_rpc!` (`for_each_environment_method!`), preserving configuration reload reservations and legacy config rejection tests.
+- [x] **W03 — Done.** Renamed `worker_registration` (`connections_session`), split `worker_failures` into `registration_failures` and `execution_startup_failures`, and emitted distinct failure diagnostics over `desktop/computer/failed`.
+- [x] **W04 — Done.** Renamed `worker_environment`, `worker_environment_context`, `ensure_worker_access`, `WorkerToolEnvironment`, `node_environment`, and `refresh_node_inventory` (`AgentCoordinator::refresh_agent_inventory`, unused node ID removed) to local environment and authorization names.
+- [x] **W05 — Done.** Renamed `reconcile_worker_events`, `refresh_worker_state`, and `recover_worker_settlements` to `reconcile_execution_events`, `refresh_execution_state`, and `recover_pending_settlements`.
+- [x] **W06 — Done.** Renamed `WorkerPreviewRequest`, `WorkerPreviewResponse`, `WorkerDesktopOpen`, and `PreviewWorker` to `PreviewResourceRequest`, `PreviewResourceResponse`, `DesktopSessionOpen`, and `PreviewHost`.
+- [x] **W07 — Done.** Replaced `NodeType::Managed` and `NodeType::Personal` with `RuntimePolicy::{SharedServer, PersonalDesktop}`, preserving authorization, shared-home ownership, OAuth callbacks, and relay teardown behavior.
+- [x] **W08 — Done.** Updated diagnostics, schema descriptions, comments, fixtures, translations, docs, and UI copy across Rust, `talos-app`, `talos-e2e`, `scripts/`, and `docs/`, while preserving generic background/Web Worker terminology, legacy rejection checks, and the wire-compatible `BrowserSuspensionReason::WorkerRestarted` variant.
 
 Start with [runtime assembly](../../talos-rs/crates/app/talos-base/src/application_runtime.rs), [environment methods](../../talos-rs/crates/common/agent-protocol/src/environment.rs) and [Turn completion](../../talos-rs/crates/orchestration/service/src/turn/service/completion.rs).
 
@@ -103,7 +103,7 @@ Update the [manifest](../../talos-rs/crates/gateway/app-protocol/src/manifest.rs
 
 ## Additional review findings outside the 29 items
 
-**Open — Redundant execution checks and arguments.** [Session execution checks](../../talos-rs/crates/orchestration/service/src/session/execution_boundary.rs) named `ensure_execution_product_binding()` and `ensure_session_source()` unconditionally return success. Trace their callers and verify ownership checks before removing them. Review unused Agent Store `_node_id` arguments, Turn execution ID forwarding and [Project access](../../talos-rs/crates/orchestration/service/src/access/service.rs) calls that discard the environment. Preserve their authorization and availability checks.
+**Done — Redundant execution checks and arguments.** Removed `ensure_execution_product_binding()`, `ensure_session_source()`, unused Agent Store `node_id` arguments, unused Turn execution-node forwarding and discarded Project environment fetches; ownership checks remain in `access/service.rs` (`ensure_session_visibility`) and `Coordinator::validate_session_binding`. Original finding: [Session execution checks](../../talos-rs/crates/orchestration/service/src/session/execution_boundary.rs) named `ensure_execution_product_binding()` and `ensure_session_source()` unconditionally return success. Trace their callers and verify ownership checks before removing them. Review unused Agent Store `_node_id` arguments, Turn execution ID forwarding and [Project access](../../talos-rs/crates/orchestration/service/src/access/service.rs) calls that discard the environment. Preserve their authorization and availability checks.
 
 **Resolved after review — Web Preview fixture.** The [failed job](https://github.com/apilots/talos/actions/runs/51249934685/job/158310017559) enrolled two Computers as `Preview Computer` under the same owner. Commit `81d98fbbd` gives the second Computer a distinct display name. The [Web Preview rerun](https://github.com/apilots/talos/actions/runs/51254583069/job/158333307018) and [module gates](https://github.com/apilots/talos/actions/runs/51254583069) passed.
 

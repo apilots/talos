@@ -1,4 +1,4 @@
-//! Exercises the product management protocol against the real embedded Worker.
+//! Exercises the product management protocol against the real embedded runtime.
 use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value};
 use std::process::Stdio;
@@ -92,7 +92,7 @@ pub(crate) async fn run(binary: &str) -> Result<()> {
         memory["doc"]["exists"] == false,
         "a new Agent must not inherit another workspace's memory"
     );
-    // A second editor knows the current Worker revision but has stale presentation metadata.
+    // A second editor knows the current definition revision but has stale presentation metadata.
     edit["expectedDefinitionRevision"] = updated["definition"]["definitionRevision"].clone();
     edit["description"] = json!("Stale edit");
     let error = request(&mut input, &mut output, 8, "agent/update", edit)

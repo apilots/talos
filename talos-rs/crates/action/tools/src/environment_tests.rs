@@ -3,7 +3,7 @@ use super::*;
 #[cfg(unix)]
 #[test]
 fn merges_in_precedence_order_and_deduplicates_exact_entries() {
-    let environment = WorkerToolEnvironment::assemble(
+    let environment = ToolEnvironment::assemble(
         &["/configured".into(), "/shared".into(), "/bad:entry".into()],
         Some(OsStr::new("/shared::relative:/discovered:/shared/")),
         Some(OsStr::new("/inherited:/discovered:.:/shared")),
@@ -32,7 +32,7 @@ fn skips_broken_and_non_executable_candidates_and_disallows_relative_programs() 
     let executable = directories[2].join("tool");
     fs::write(&executable, "#!/bin/sh\n").unwrap();
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
-    let environment = WorkerToolEnvironment::assemble(&directories, None, None).search_path(&[]);
+    let environment = ToolEnvironment::assemble(&directories, None, None).search_path(&[]);
     assert_eq!(environment.resolve("tool"), Some(executable.clone()));
     assert_eq!(
         environment.resolve(executable.to_str().unwrap()),
@@ -69,18 +69,18 @@ fn skips_broken_and_non_executable_candidates_and_disallows_relative_programs() 
 #[test]
 fn no_usable_paths_never_searches_the_working_directory_or_default_paths() {
     let root = tempfile::tempdir().unwrap();
-    let executable = root.path().join("worker-fixture");
+    let executable = root.path().join("tool-fixture");
     use std::os::unix::fs::PermissionsExt;
     fs::write(&executable, "#!/bin/sh\nexit 42\n").unwrap();
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
-    let environment = WorkerToolEnvironment::assemble(&[], None, Some(OsStr::new(":.:relative")))
-        .search_path(&[]);
+    let environment =
+        ToolEnvironment::assemble(&[], None, Some(OsStr::new(":.:relative"))).search_path(&[]);
     assert_eq!(environment.resolve("sh"), None);
     let status = std::process::Command::new("/bin/sh")
         .current_dir(root.path())
         .env_clear()
         .env("PATH", environment.as_str())
-        .args(["-c", "command -v worker-fixture >/dev/null && exit 42; command -v ls >/dev/null && exit 43; exit 0"])
+        .args(["-c", "command -v tool-fixture >/dev/null && exit 42; command -v ls >/dev/null && exit 43; exit 0"])
         .status()
         .unwrap();
     assert!(status.success());
@@ -89,7 +89,7 @@ fn no_usable_paths_never_searches_the_working_directory_or_default_paths() {
 #[cfg(unix)]
 #[test]
 fn discovered_exports_reach_tool_children_and_configured_path_keeps_precedence() {
-    let worker = WorkerToolEnvironment::from_discovery(
+    let env = ToolEnvironment::from_discovery(
         &["/configured".into()],
         BTreeMap::from([
             ("PATH".into(), "/discovered".into()),
@@ -101,7 +101,7 @@ fn discovered_exports_reach_tool_children_and_configured_path_keeps_precedence()
         ]),
         Some(OsStr::new("/inherited")),
     );
-    let path = worker.search_path(&[]);
+    let path = env.search_path(&[]);
     let environment = crate::runtimes::process_environment(&path).unwrap();
     let output = std::process::Command::new("/bin/sh")
         .env_clear()
@@ -125,7 +125,7 @@ async fn structured_grep_ignores_personal_ripgrep_configuration() {
     let config = root.path().join("ripgrep.conf");
     fs::write(&config, "--ignore-case\n").unwrap();
     fs::write(root.path().join("sample.txt"), "HELLO\n").unwrap();
-    let worker = WorkerToolEnvironment::from_discovery(
+    let env = ToolEnvironment::from_discovery(
         &[],
         BTreeMap::from([(
             "RIPGREP_CONFIG_PATH".into(),
@@ -136,7 +136,7 @@ async fn structured_grep_ignores_personal_ripgrep_configuration() {
     let mut context = crate::test_support::full_access_process_context(
         crate::ToolContext::new("grep-config", "user").with_project_root(root.path()),
     );
-    context.bind_worker_environment(Arc::new(worker));
+    context.bind_tool_environment(Arc::new(env));
     let mut request: crate::runtimes::fs_search::GrepFilesRequest = serde_json::from_value(
         serde_json::json!({"pattern": "hello", "glob": "*.txt", "output_mode": "content"}),
     )
@@ -153,7 +153,7 @@ async fn structured_grep_ignores_personal_ripgrep_configuration() {
 
 #[test]
 fn oversized_discovered_export_does_not_hide_valid_exports() {
-    let worker = WorkerToolEnvironment::from_discovery(
+    let env = ToolEnvironment::from_discovery(
         &[],
         BTreeMap::from([
             (
@@ -165,8 +165,7 @@ fn oversized_discovered_export_does_not_hide_valid_exports() {
         Some(OsStr::new("/usr/bin:/bin")),
     );
     let mut environment = BTreeMap::new();
-    worker
-        .search_path(&[])
+    env.search_path(&[])
         .apply_environment(&mut environment)
         .unwrap();
     assert_eq!(environment.get("LARGE_EXPORT"), None);
@@ -177,8 +176,8 @@ fn oversized_discovered_export_does_not_hide_valid_exports() {
 }
 
 #[test]
-fn oversized_inherited_export_does_not_block_worker_environment() {
-    let worker = WorkerToolEnvironment::assemble(&[], None, Some(OsStr::new("/usr/bin:/bin")));
+fn oversized_inherited_export_does_not_block_tool_environment() {
+    let env = ToolEnvironment::assemble(&[], None, Some(OsStr::new("/usr/bin:/bin")));
     let mut environment = BTreeMap::from([
         (
             "LARGE_EXPORT".into(),
@@ -186,8 +185,7 @@ fn oversized_inherited_export_does_not_block_worker_environment() {
         ),
         ("GOPROXY".into(), "https://proxy.invalid".into()),
     ]);
-    worker
-        .search_path(&[])
+    env.search_path(&[])
         .apply_environment(&mut environment)
         .unwrap();
     assert_eq!(environment.get("LARGE_EXPORT"), None);
@@ -199,7 +197,7 @@ fn oversized_inherited_export_does_not_block_worker_environment() {
 
 #[test]
 fn merged_export_budget_preserves_required_environment_and_later_injections() {
-    let worker = WorkerToolEnvironment::from_discovery(
+    let env = ToolEnvironment::from_discovery(
         &[],
         (0..200)
             .map(|i| (format!("DISCOVERED_{i:03}"), "value".into()))
@@ -213,8 +211,7 @@ fn merged_export_budget_preserves_required_environment_and_later_injections() {
     environment.insert("TMPDIR".into(), "/fixture/tmp".into());
     environment.insert("TERM".into(), "xterm-256color".into());
     environment.insert("xcrun_nocache".into(), "1".into());
-    worker
-        .search_path(&[])
+    env.search_path(&[])
         .apply_environment(&mut environment)
         .unwrap();
     assert_eq!(
@@ -245,7 +242,7 @@ fn merged_export_budget_preserves_required_environment_and_later_injections() {
 
 #[test]
 fn merged_export_bytes_leave_room_for_sandbox_injections() {
-    let worker = WorkerToolEnvironment::assemble(&[], None, Some(OsStr::new("/usr/bin:/bin")));
+    let env = ToolEnvironment::assemble(&[], None, Some(OsStr::new("/usr/bin:/bin")));
     let mut environment = (0..12)
         .map(|i| {
             (
@@ -254,8 +251,7 @@ fn merged_export_bytes_leave_room_for_sandbox_injections() {
             )
         })
         .collect();
-    worker
-        .search_path(&[])
+    env.search_path(&[])
         .apply_environment(&mut environment)
         .unwrap();
     environment.insert("TMPDIR".into(), "x".repeat(MAX_ENVIRONMENT_VALUE_BYTES));
@@ -272,10 +268,10 @@ fn merged_export_bytes_leave_room_for_sandbox_injections() {
 
 #[test]
 fn oversized_required_export_fails_without_discarding_it() {
-    let worker = WorkerToolEnvironment::assemble(&[], None, Some(OsStr::new("/usr/bin:/bin")));
+    let env = ToolEnvironment::assemble(&[], None, Some(OsStr::new("/usr/bin:/bin")));
     let mut environment =
         BTreeMap::from([("HOME".into(), "x".repeat(MAX_ENVIRONMENT_VALUE_BYTES + 1))]);
-    let error = worker
+    let error = env
         .search_path(&[])
         .apply_environment(&mut environment)
         .unwrap_err();
@@ -313,14 +309,13 @@ fn required_exports_keep_priority_when_replaceable_exports_exhaust_the_budget() 
 
 #[test]
 fn oversized_replaceable_exports_do_not_block_tool_environment() {
-    let worker = WorkerToolEnvironment::assemble(&[], None, Some(OsStr::new("/usr/bin:/bin")));
+    let env = ToolEnvironment::assemble(&[], None, Some(OsStr::new("/usr/bin:/bin")));
     let mut environment: BTreeMap<_, _> = ["TMPDIR", "TERM", "xcrun_nocache"]
         .into_iter()
         .map(|name| (name.into(), "x".repeat(MAX_ENVIRONMENT_VALUE_BYTES + 1)))
         .collect();
     environment.insert("JAVA_HOME".into(), "/fixture/java".into());
-    worker
-        .search_path(&[])
+    env.search_path(&[])
         .apply_environment(&mut environment)
         .unwrap();
     assert_eq!(
@@ -343,7 +338,7 @@ fn provider_path_keeps_shell_bins_and_excludes_workspace_aliases() {
     fs::create_dir(&bin).unwrap();
     std::os::unix::fs::symlink(&workspace, &alias).unwrap();
     let discovered = env::join_paths([&workspace, &alias, &bin]).unwrap();
-    let account = WorkerToolEnvironment::from_discovery(
+    let account = ToolEnvironment::from_discovery(
         &[],
         BTreeMap::from([("PATH".into(), discovered.into_string().unwrap())]),
         Some(OsStr::new("/usr/bin:/bin")),

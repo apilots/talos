@@ -325,9 +325,9 @@ fn automation_notification_is_a_session_invalidation_without_runtime_identity() 
 #[test]
 fn product_scope_binds_typed_defaults_and_rejects_conflicting_targets() {
     let mut request = ClientRequestParams::ModelList(ModelListRequest::default());
-    request.bind_computer_target("worker-a").unwrap();
-    assert_eq!(request.computer_target(), Some("worker-a"));
-    assert!(request.bind_computer_target("worker-b").is_err());
+    request.bind_computer_target("computer-a").unwrap();
+    assert_eq!(request.computer_target(), Some("computer-a"));
+    assert!(request.bind_computer_target("computer-b").is_err());
 }
 
 #[test]
@@ -338,7 +338,7 @@ fn product_scope_never_rebinds_session_identity() {
         include_agent_identity: false,
     });
     let before = request.clone();
-    request.bind_computer_target("worker-a").unwrap();
+    request.bind_computer_target("computer-a").unwrap();
     assert_eq!(request, before);
 }
 

@@ -9,7 +9,7 @@ use talos_agent::{
 impl<P: AgentProvider> Harness<P> {
     pub(super) fn provider_defaults(&self) -> Option<talos_config::AgentProviderDefaults> {
         let binding = self.inner.services.binding.as_ref()?;
-        let config = binding.config.read().expect("Worker config lock");
+        let config = binding.config.read().expect("Execution config lock");
         let definition = binding.definition.read().expect("Agent definition lock");
         config
             .agent
@@ -28,8 +28,11 @@ impl<P: AgentProvider> Harness<P> {
         let Some(binding) = &self.inner.services.binding else {
             return Ok(session);
         };
-        let config = binding.config.read().expect("Worker config lock");
-        let definition = binding.definition.read().expect("Worker definition lock");
+        let config = binding.config.read().expect("Execution config lock");
+        let definition = binding
+            .definition
+            .read()
+            .expect("Execution definition lock");
         if !definition.enabled {
             return Err(talos_error::TalosError::new(
                 talos_error::ErrorCode::Conflict,
@@ -67,8 +70,11 @@ impl<P: AgentProvider> Harness<P> {
         let Some(binding) = &self.inner.services.binding else {
             return Ok(session);
         };
-        let config = binding.config.read().expect("Worker config lock");
-        let definition = binding.definition.read().expect("Worker definition lock");
+        let config = binding.config.read().expect("Execution config lock");
+        let definition = binding
+            .definition
+            .read()
+            .expect("Execution definition lock");
         bind_session(session, &config, &definition)
     }
 
@@ -142,7 +148,10 @@ impl<P: AgentProvider> Harness<P> {
             context.model = None;
             return Ok(());
         }
-        let config = binding.config.read().expect("Worker config lock poisoned");
+        let config = binding
+            .config
+            .read()
+            .expect("Execution config lock poisoned");
         let catalog = talos_types::resolve_model_catalog(&config.llm);
         context.model = Some(context.model_selection.resolve_in_catalog(catalog)?);
         Ok(())

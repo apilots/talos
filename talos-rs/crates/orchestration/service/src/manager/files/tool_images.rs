@@ -117,7 +117,7 @@ pub struct InvocationFiles {
     files: Arc<FileService>,
 }
 impl InvocationFiles {
-    pub fn for_worker(files: Arc<FileService>) -> Arc<Self> {
+    pub fn for_execution(files: Arc<FileService>) -> Arc<Self> {
         Arc::new(Self {
             files,
             owner_user_id: None,

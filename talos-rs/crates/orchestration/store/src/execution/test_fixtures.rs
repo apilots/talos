@@ -370,7 +370,7 @@ pub fn pool(store: &super::SqliteExecutionStore) -> &sqlx::SqlitePool {
     &store.pool
 }
 
-/// Bind a Worker execution view onto an already-migrated unified SQLite pool.
+/// Bind an execution view onto an already-migrated unified SQLite pool.
 pub fn store_from_pool(path: &std::path::Path, pool: sqlx::SqlitePool) -> SqliteExecutionStore {
     SqliteExecutionStore::from_pool(path, pool, super::OpenMode::ExclusiveInitializer)
 }

@@ -25,7 +25,7 @@ try:
     status = data(http(cluster.url + '/v1/computers/local'))
     require(status['nodeId'] == 'local', 'Local Server identity')
     computers = data(http(cluster.url + '/v1/computers'))['data']
-    require(len(computers) == 1 and computers[0]['nodeId'] == 'local' and computers[0]['available'], 'Unregistered embedded Worker unavailable')
+    require(len(computers) == 1 and computers[0]['nodeId'] == 'local' and computers[0]['available'], 'Unregistered embedded runtime unavailable')
     models = data(http(cluster.url + '/v1/models'))['models']
     wanted = os.environ.get('TALOS_E2E_PREFERRED_MODELS', 'deepseek-flash').split(',')
     model = next((m for identifier in wanted for m in models if m['id'] == identifier), models[0])
@@ -44,17 +44,17 @@ try:
             terminal = next((t['result'] for t in turns if t['identity']['turnId'] == ack['turnId']), None)
             if terminal is None:
                 return False
-            require(terminal['status'] == 'completed', 'Local Worker task failed')
+            require(terminal['status'] == 'completed', 'Local runtime task failed')
             return turns
         return wait_for(completed, 'Local real model task', seconds=120)
     first = run(f'Use Bash once to write exactly {marker} into {filename} in the current workspace. Then reply exactly {marker}.')
     files = list(cluster.server_home.rglob(filename))
-    require(len(files) == 1 and files[0].read_text().strip() == marker, 'Local Worker file missing')
+    require(len(files) == 1 and files[0].read_text().strip() == marker, 'Local runtime file missing')
     cluster.stop(server)
     server = start()
     require(history() == first, 'Unregistered local Server lost history on restart')
     complete = run(f'Use Bash to read {filename}. Reply with its contents and append LOCAL_RESTART_OK.')
-    require(len(complete) == 2 and marker in json.dumps(complete[-1]['result']), 'Local continuation lost Worker state')
+    require(len(complete) == 2 and marker in json.dumps(complete[-1]['result']), 'Local continuation lost runtime state')
     started = 'local-running-' + uuid.uuid4().hex
     forbidden = 'local-cancelled-' + uuid.uuid4().hex
     running = data(http(cluster.url + '/v1/turns/start', {'nodeId': 'local', 'sessionId': session,
@@ -68,7 +68,7 @@ try:
         'clientRequestId': str(uuid.uuid4())}))
     require(admitted['identity'] == identity, 'No-cloud Input admitted to the wrong Turn')
     interrupted = data(http(cluster.url + '/v1/turns/interrupt', {'identity': identity}))
-    require(interrupted['identity'] == identity and interrupted['outcome']['type'] == 'cancelled', 'No-cloud cancellation did not reach embedded Worker')
+    require(interrupted['identity'] == identity and interrupted['outcome']['type'] == 'cancelled', 'No-cloud cancellation did not reach embedded runtime')
     wait_for(lambda: data(http(cluster.url + '/v1/sessions/' + session + '/active-turn'))['activeTurn'] is None, 'No-cloud cancellation cleanup')
     require(not list(cluster.server_home.rglob(forbidden)), 'Cancelled local tool produced a delayed effect')
     print('CASE local_input_and_cancel_without_cloud PASS', flush=True)

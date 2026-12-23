@@ -1,4 +1,4 @@
-//! Protocol adaptation for Worker-owned management APIs.
+//! Protocol adaptation for local execution management APIs.
 use super::*;
 use agent_protocol::{
     AgentFuture, NodeEnvironment, PluginChange, PluginInstall, PluginPrepared, PluginUpdate,
@@ -165,7 +165,7 @@ impl NodeEnvironment for Manager {
                 let owner = self.session_owner.as_ref().ok_or_else(|| {
                     TalosError::new(
                         ErrorCode::ServiceUnavailable,
-                        "Worker execution is unavailable.",
+                        "Execution runtime is unavailable.",
                     )
                 })?;
                 Some(owner.pin(&params.session_id)?)
@@ -309,7 +309,7 @@ impl NodeEnvironment for Manager {
     fn desktop_open(
         &self,
         context: EnvironmentContext,
-        params: WorkerDesktopOpen,
+        params: DesktopSessionOpen,
     ) -> AgentFuture<'_, TalosResult<()>> {
         Box::pin(async move {
             actor(&context)?;
@@ -642,8 +642,8 @@ impl NodeEnvironment for Manager {
     fn preview_resource(
         &self,
         context: EnvironmentContext,
-        params: WorkerPreviewRequest,
-    ) -> AgentFuture<'_, TalosResult<WorkerPreviewResponse>> {
+        params: PreviewResourceRequest,
+    ) -> AgentFuture<'_, TalosResult<PreviewResourceResponse>> {
         self.workspace.preview_resource(context, params)
     }
     fn read_directory(

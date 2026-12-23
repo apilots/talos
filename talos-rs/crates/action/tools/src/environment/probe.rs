@@ -10,18 +10,18 @@ use talos_tools_sandbox::{filter_inherited_tool_environment, ToolProcessTerminat
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
-use super::{is_executable, ToolEnvironmentConfig, WorkerToolEnvironment};
+use super::{is_executable, ToolEnvironment, ToolEnvironmentConfig};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_OUTPUT: u64 = 256 * 1024;
-const FRAME: &[u8] = b"\0talos-worker-environment\0";
-const END_FRAME: &[u8] = b"\0talos-worker-environment-end\0";
-const CAPTURE: &str = r#"\command printf '\000talos-worker-environment\000' &&
+const FRAME: &[u8] = b"\0talos-tool-environment\0";
+const END_FRAME: &[u8] = b"\0talos-tool-environment-end\0";
+const CAPTURE: &str = r#"\command printf '\000talos-tool-environment\000' &&
 /usr/bin/env -0 &&
-\command printf '\000talos-worker-environment-end\000'"#;
-const ZSH_CAPTURE: &str = r#"\builtin printf '\000talos-worker-environment\000' &&
+\command printf '\000talos-tool-environment-end\000'"#;
+const ZSH_CAPTURE: &str = r#"\builtin printf '\000talos-tool-environment\000' &&
 /usr/bin/env -0 &&
-\builtin printf '\000talos-worker-environment-end\000'"#;
+\builtin printf '\000talos-tool-environment-end\000'"#;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Unavailable {
@@ -45,7 +45,7 @@ pub(super) async fn discover_environment(
     inherited: Option<&OsStr>,
     workspace_root: &Path,
 ) -> Result<BTreeMap<String, String>, Unavailable> {
-    let account = tokio::time::timeout(TIMEOUT, tokio::task::spawn_blocking(worker_account))
+    let account = tokio::time::timeout(TIMEOUT, tokio::task::spawn_blocking(runtime_account))
         .await
         .map_err(|_| Unavailable::Timeout)?
         .map_err(|_| Unavailable::Account)??;
@@ -54,7 +54,7 @@ pub(super) async fn discover_environment(
     {
         return Err(Unavailable::Account);
     }
-    let inherited = WorkerToolEnvironment::assemble(&[], None, inherited);
+    let inherited = ToolEnvironment::assemble(&[], None, inherited);
     let mut command = Command::new(&account.shell);
     command
         .args([mode, script])
@@ -85,7 +85,7 @@ fn shell_probe(shell: &Path) -> Option<(&'static str, &'static str)> {
     }
 }
 
-fn worker_account() -> Result<Account, Unavailable> {
+fn runtime_account() -> Result<Account, Unavailable> {
     let mut pwd = MaybeUninit::<libc::passwd>::uninit();
     let mut result = std::ptr::null_mut();
     let mut buf = vec![0_u8; 64 * 1024];

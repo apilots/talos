@@ -33,7 +33,7 @@ def run(cluster):
         records.append(data(public(cluster, '/v1/computers', 'POST', {'displayName': name, 'credentialExpiresAt': 2_000_000_000})))
     report = {
         'os': 'linux', 'osVersion': 'Ubuntu 24.04',
-        'architecture': 'x86_64', 'hostname': 'fixture-worker', 'cpuModel': 'AMD Ryzen 7 7700',
+        'architecture': 'x86_64', 'hostname': 'fixture-computer', 'cpuModel': 'AMD Ryzen 7 7700',
         'logicalCpuCount': 16, 'memoryBytes': 32 * 1024**3, 'boardModel': 'ASUS TUF B650',
         'networkInterfaces': [], 'graphics': ['AMD Radeon Graphics'], 'runtimeVersion': '0.1.20',
     }
@@ -56,9 +56,9 @@ def run(cluster):
         )
         require(unreg_status == 200 and data(unreg_body)['unregistered'], f'Unregister failed ({unreg_status}): {unreg_body}')
         offline = data(public(cluster, '/v1/computers/' + node_id))
-        require(not offline['available'], 'Unregistered Worker is still available')
-        require(offline['systemInfo']['hostname'] == report['hostname'], 'Offline Worker lost its system report')
-        require(offline['lastHeartbeatAt'] is not None, 'Offline Worker lost its last heartbeat')
+        require(not offline['available'], 'Unregistered Computer is still available')
+        require(offline['systemInfo']['hostname'] == report['hostname'], 'Offline Computer lost its system report')
+        require(offline['lastHeartbeatAt'] is not None, 'Offline Computer lost its last heartbeat')
     nodes = [record['node']['nodeId'] for record in records]
     old = nodes[1]
     path = '/v1/computers/' + old
@@ -88,7 +88,7 @@ def run(cluster):
         expect(control_plane).to_be_visible()
         require(personal.bounding_box()['x'] < control_plane.bounding_box()['x'],
                 'Wide topology does not place personal computers left of Talos Connections')
-        curve = topology.get_by_test_id(f'rf__edge-worker:{nodes[0]}').locator('.react-flow__edge-path')
+        curve = topology.get_by_test_id(f'rf__edge-computer:{nodes[0]}').locator('.react-flow__edge-path')
         expect(curve).to_have_attribute('d', re.compile(r'C'))
         control_plane.click()
         inspector = page.get_by_role('complementary', name='管理 Computer')
@@ -105,7 +105,7 @@ def run(cluster):
         page.mouse.down()
         page.mouse.move(before['x'] + before['width'] / 2 + 24, before['y'] + before['height'] / 2 + 30, steps=8)
         page.mouse.up()
-        require(personal.bounding_box()['y'] > before['y'] + 15, 'Worker did not move with the drag')
+        require(personal.bounding_box()['y'] > before['y'] + 15, 'Computer did not move with the drag')
         expect(curve).not_to_have_attribute('d', before_curve)
         expect(page.locator('.cmp-inspector h2')).to_have_text('Talos 连接')
         viewport = topology.locator('.react-flow__viewport')
@@ -127,21 +127,21 @@ def run(cluster):
         expect(personal).to_be_visible()
         expect(control_plane).to_be_visible()
         require(control_plane.bounding_box()['y'] < personal.bounding_box()['y'],
-                'Narrow topology does not show the Control Plane above its Workers')
+                'Narrow topology does not show Talos Connections above its Computers')
         page.screenshot(path=str(REPORT / 'computers-topology-narrow.png'), full_page=True)
         page.set_viewport_size({'width': 1560, 'height': 1050})
-        print('CASE control_plane_centered_worker_topology PASS', flush=True)
+        print('CASE control_plane_centered_computer_topology PASS', flush=True)
 
         page.locator('.cmp-content').get_by_role('button', name=re.compile('旧测试工作站')).first.click()
         expect(page.locator('.cmp-inspector h2')).to_have_text('旧测试工作站')
         expect(inspector.get_by_text('Talos 版本', exact=True)).to_be_visible()
         expect(inspector.get_by_text('最近心跳', exact=True)).to_be_visible()
         expect(inspector.get_by_text('Ubuntu 24.04', exact=True)).to_be_visible()
-        expect(inspector.get_by_text('fixture-worker', exact=True)).to_be_visible()
+        expect(inspector.get_by_text('fixture-computer', exact=True)).to_be_visible()
         expect(inspector.get_by_text('0.1.20', exact=True)).to_be_visible()
         expect(inspector.get_by_text('最近心跳', exact=True).locator('..').locator('dd')).not_to_have_text('N/A')
-        print('CASE offline_worker_retains_hardware_and_heartbeat PASS', flush=True)
-        # Project details live on each Worker. Use the same path on both Computers
+        print('CASE offline_computer_retains_hardware_and_heartbeat PASS', flush=True)
+        # Project details live on each Computer. Use the same path on both Computers
         # so switching the sidebar must follow the selected Computer's identity.
         project_names = ('Laptop Project', 'Workstation Project')
         directory = cluster.root / 'shared-project'
@@ -166,7 +166,7 @@ def run(cluster):
         print('CASE web_project_sidebar_follows_selected_computer PASS', flush=True)
         for node in nodes:
             cluster.stop(cluster.nodes[node]['process'])
-            wait_for(lambda node=node: not cluster.info(node).get('available'), 'Worker offline before deletion')
+            wait_for(lambda node=node: not cluster.info(node).get('available'), 'Computer offline before deletion')
         page.goto(url + '/computers')
         page.locator('.cmp-content').get_by_role('button', name=re.compile('旧测试工作站')).first.click()
         actions = page.locator('.cmp-registration-actions')
@@ -187,13 +187,13 @@ def run(cluster):
         disabled = data(public(cluster, path))
         require(disabled['status'] == 'disabled' and not disabled['available'], 'Disable did not reach the real Service')
         require(disabled['systemInfo'] == previously_reported['systemInfo'] and
-                disabled['lastHeartbeatAt'] == previously_reported['lastHeartbeatAt'], 'Disable cleared reported Worker details')
+                disabled['lastHeartbeatAt'] == previously_reported['lastHeartbeatAt'], 'Disable cleared reported Computer details')
         actions.get_by_role('button', name='启用', exact=True).click()
         expect(actions.get_by_role('button', name='停用', exact=True)).to_be_visible()
         enabled = data(public(cluster, path))
         require(enabled['status'] == 'enabled' and not enabled['available'], 'Enable must wait for a new lease')
         require(enabled['lastHeartbeatAt'] == previously_reported['lastHeartbeatAt'], 'Enable cleared the last heartbeat')
-        print('CASE personal_worker_retains_report_through_disable_enable PASS', flush=True)
+        print('CASE personal_computer_retains_report_through_disable_enable PASS', flush=True)
         actions.get_by_role('button', name='移除注册', exact=True).click()
         dialog = page.get_by_role('dialog')
         expect(dialog).to_contain_text('工作区文件均会保留')
@@ -259,7 +259,7 @@ def run(cluster):
 
         # Search must discover a Computer outside the initial directory response.
         registered = [data(public(cluster, '/v1/computers', 'POST', {
-            'displayName': f'Homepage Worker {index:02}', 'credentialExpiresAt': 2_000_000_000,
+            'displayName': f'Homepage Computer {index:02}', 'credentialExpiresAt': 2_000_000_000,
         }))['node'] for index in range(1, 26)]
         initial = data(public(cluster, '/v1/computers?limit=20'))
         loaded = {node['nodeId'] for node in initial['data']}

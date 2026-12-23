@@ -30,8 +30,8 @@ def verify(connection, goal_marker, loop_marker):
     assert tasks["loop"]["stop_reason"] == "modelStopped", tasks["loop"]
     turns = {}
     events = read_events(connection, session_id)
-    with sqlite3.connect(f'file:{connection}?mode=ro', uri=True) as worker:
-        notices = [json.loads(row[0])["notice"] for row in worker.execute(
+    with sqlite3.connect(f'file:{connection}?mode=ro', uri=True) as db:
+        notices = [json.loads(row[0])["notice"] for row in db.execute(
             "SELECT notice_json FROM timeline WHERE session_id=? AND notice_json IS NOT NULL ORDER BY event_seq",
             (session_id,))]
     errors = [notice for notice in notices if notice["content"]["type"] == "error"]

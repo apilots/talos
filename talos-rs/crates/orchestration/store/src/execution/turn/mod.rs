@@ -14,7 +14,7 @@ pub(super) mod events;
 mod fork;
 
 #[derive(Clone)]
-/// Worker Turn record storage, also used for offline Upgrade.
+/// Execution Turn record storage, also used for offline Upgrade.
 pub struct TurnLog {
     root: PathBuf,
 }
@@ -124,7 +124,7 @@ impl TurnLog {
                 .map_err(|_| TalosError::internal("Turn log record length is invalid."))?;
             if bytes as u64 > length.saturating_sub(offset) {
                 return Err(TalosError::internal(
-                    "Worker Turn range exceeds the retained log.",
+                    "Execution Turn range exceeds the retained log.",
                 ));
             }
             file.seek(SeekFrom::Start(offset)).map_err(log_error)?;
@@ -272,7 +272,7 @@ impl TurnLog {
         }
         if !retained.is_empty() {
             return Err(TalosError::internal(
-                "A committed Worker Turn log is missing.",
+                "A committed execution Turn log is missing.",
             ));
         }
         if removed {
@@ -330,11 +330,11 @@ fn is_turn_log_path(path: &Path) -> bool {
 }
 
 fn invalid_range() -> TalosError {
-    TalosError::internal("Worker Turn log has an invalid record range.")
+    TalosError::internal("Execution Turn log has an invalid record range.")
 }
 
 fn log_error(error: std::io::Error) -> TalosError {
-    TalosError::internal_with_source("Access Worker Turn log.", error)
+    TalosError::internal_with_source("Access execution Turn log.", error)
 }
 
 #[cfg(test)]

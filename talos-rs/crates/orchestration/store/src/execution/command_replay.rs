@@ -1,4 +1,4 @@
-//! Resolve product commands against original Worker admissions.
+//! Resolve product commands against original execution admissions.
 use super::{database_error, decode, encode, SqliteExecutionStore};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
@@ -29,7 +29,7 @@ pub(super) struct DuplicateAdmission;
 
 impl std::fmt::Display for DuplicateAdmission {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Worker input already admitted")
+        f.write_str("Execution input already admitted")
     }
 }
 
@@ -110,7 +110,7 @@ impl SqliteExecutionStore {
             .ok_or_else(|| {
                 TalosError::new(
             ErrorCode::IdempotencyConflict,
-            "Worker command identity was already admitted with different or unverifiable input.",
+            "Execution command identity was already admitted with different or unverifiable input.",
         )
             })?;
         Ok(agent_protocol::CommandReplay {

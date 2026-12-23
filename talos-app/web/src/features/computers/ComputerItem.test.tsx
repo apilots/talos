@@ -50,7 +50,7 @@ for (const locale of ["en", "zh-CN"] as const) {
   });
 }
 
-it.each([true, false])("reports Worker availability when Desktop runtime events are unavailable (%s)", async (available) => {
+it.each([true, false])("reports Computer availability when Desktop runtime events are unavailable (%s)", async (available) => {
   await show("en", { local: true, node: { ...topologyNodes[0], available } });
   expect(screen.getByRole("button", { name: `Studio · This computer · ${available ? "Online" : "Offline"}` })).toBeVisible();
 });

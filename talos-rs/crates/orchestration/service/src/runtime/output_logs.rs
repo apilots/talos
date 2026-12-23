@@ -51,7 +51,12 @@ async fn run_round(
     round_budget: Duration,
     workspace_budget: Duration,
 ) -> TalosResult<()> {
-    let initial = Arc::new(config.read().expect("Worker config lock poisoned").clone());
+    let initial = Arc::new(
+        config
+            .read()
+            .expect("Execution config lock poisoned")
+            .clone(),
+    );
     let reason = match context.reason() {
         GuardTaskReason::Startup => "startup",
         GuardTaskReason::Periodic => "periodic",
@@ -140,7 +145,7 @@ async fn run_round(
         }
         let entry = active.pop_front().expect("active Workspace exists");
         let policy = {
-            let current = config.read().expect("Worker config lock poisoned");
+            let current = config.read().expect("Execution config lock poisoned");
             if !current
                 .resolve_workspace(&entry.workspace.workspace_id, &entry.workspace.user_id)
                 .is_ok_and(|workspace| workspace.root == entry.workspace.root)

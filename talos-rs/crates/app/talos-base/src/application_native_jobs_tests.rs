@@ -104,7 +104,7 @@ async fn only_open_mode_accepts_local_anonymous_aliases() {
     let storage = storage().await;
     insert_session(storage.clone(), "anonymous").await;
     let home = tempfile::tempdir().unwrap();
-    let execution = talos_store::SqliteExecutionStore::open(&home.path().join("worker.sqlite"))
+    let execution = talos_store::SqliteExecutionStore::open(&home.path().join("execution.sqlite"))
         .await
         .unwrap();
     insert_usage(&execution, talos_types::LOCAL_COMPUTER_ID, "turn", "1").await;
@@ -266,7 +266,7 @@ async fn execution_host_owner_can_manage_existing_jobs_with_historical_data() {
         &fixture
             .runtime
             .host
-            .worker
+            .execution
             .as_ref()
             .unwrap()
             .execution_store(),

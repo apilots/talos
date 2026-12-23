@@ -1,4 +1,4 @@
-//! Test composition reuses the production Worker journal instead of a product-side writer.
+//! Test composition reuses the production execution journal instead of a product-side writer.
 use crate::coordinator::{AgentCoordinator, AgentSelectionParams};
 use agent_protocol::*;
 use async_trait::async_trait;
@@ -22,7 +22,7 @@ pub(crate) type TestRuntimeHandle =
 pub(crate) type TestRuntimeSlot = Arc<TestRuntimeHandle>;
 
 struct DurableCoordinator<P: talos_agent::AgentProvider> {
-    worker: TestRuntimeSlot,
+    runtime: TestRuntimeSlot,
     delegate: Arc<dyn AgentCoordinator>,
     harnesses: Mutex<std::collections::HashMap<String, Arc<dyn AgentHarness>>>,
     provider: P,
@@ -64,7 +64,7 @@ impl<P: talos_agent::AgentProvider> DurableCoordinator<P> {
                                 if let Some(code) = title_error {
                                     return Err(talos_error::TalosError::new(
                                         code,
-                                        "Worker Session maintenance is busy.",
+                                        "Execution Session maintenance is busy.",
                                     ));
                                 }
                                 store.read_session_title(&params).await
@@ -90,7 +90,7 @@ impl<P: talos_agent::AgentProvider> DurableCoordinator<P> {
                         return Err(AgentAdmissionUnconfirmed::wrap(
                             talos_error::TalosError::new(
                                 talos_error::ErrorCode::ServiceUnavailable,
-                                "Worker queue dispatch disconnected.",
+                                "Execution queue dispatch disconnected.",
                             ),
                         ));
                     }
@@ -108,7 +108,7 @@ impl<P: talos_agent::AgentProvider> DurableCoordinator<P> {
                     delivery,
                 )
                 .unwrap();
-                let _ = self.worker.set(runtime);
+                let _ = self.runtime.set(runtime);
                 client
             })
             .clone()
@@ -129,12 +129,12 @@ impl<P: talos_agent::AgentProvider> AgentCoordinator for DurableCoordinator<P> {
             .ensure_new_session_eligible(agent_id, user_id, target_node_id)
             .await
     }
-    async fn node_environment(
+    async fn local_environment(
         &self,
         node_id: &str,
         user_id: &str,
     ) -> TalosResult<Arc<dyn NodeEnvironment>> {
-        self.delegate.node_environment(node_id, user_id).await
+        self.delegate.local_environment(node_id, user_id).await
     }
     async fn session_harness(
         &self,
@@ -189,7 +189,7 @@ impl<P: talos_agent::AgentProvider> AgentCoordinator for DurableCoordinator<P> {
                     Err(AgentAdmissionUnconfirmed::wrap(
                         talos_error::TalosError::new(
                             talos_error::ErrorCode::ServiceUnavailable,
-                            "Worker admission confirmation disconnected.",
+                            "Execution admission confirmation disconnected.",
                         ),
                     ))
                 });
@@ -246,7 +246,7 @@ pub(crate) async fn durable_with_provider_and_fault_and_queue<P: talos_agent::Ag
     admission_fault: Arc<Mutex<AdmissionFault>>,
     queue: SessionMessageQueueService,
     config: talos_config::Config,
-    worker: TestRuntimeSlot,
+    runtime: TestRuntimeSlot,
 ) -> (
     Arc<dyn AgentCoordinator>,
     Arc<talos_store::SqliteExecutionStore>,
@@ -258,7 +258,7 @@ pub(crate) async fn durable_with_provider_and_fault_and_queue<P: talos_agent::Ag
     ));
     (
         Arc::new(DurableCoordinator {
-            worker,
+            runtime,
             delegate: coordinator.clone(),
             harnesses: Default::default(),
             provider,
@@ -272,9 +272,9 @@ pub(crate) async fn durable_with_provider_and_fault_and_queue<P: talos_agent::Ag
     )
 }
 
-/// Write an explicit fixture source into the Worker before projecting its committed page.
-pub(crate) async fn seed_worker_events(
-    worker: (&dyn AgentCoordinator, &TestRuntimeSlot),
+/// Write an explicit fixture source into the execution store before projecting its committed page.
+pub(crate) async fn seed_execution_events(
+    execution: (&dyn AgentCoordinator, &TestRuntimeSlot),
     sessions: &crate::session::SessionService,
     product: &talos_store::session::SqliteSessionStore,
     journal: &talos_store::SqliteExecutionStore,
@@ -291,10 +291,10 @@ pub(crate) async fn seed_worker_events(
         })
         .map(|event| event.identity.clone());
     let projected =
-        seed_worker_events_with_origin(sessions, product, journal, events, continuation, None)
+        seed_execution_events_with_origin(sessions, product, journal, events, continuation, None)
             .await;
     if let Some(identity) = waiting {
-        let (coordinator, slot) = worker;
+        let (coordinator, slot) = execution;
         let scope = journal
             .session_scope(&identity.session_id)
             .await
@@ -310,7 +310,7 @@ pub(crate) async fn seed_worker_events(
     projected
 }
 
-pub(crate) async fn seed_worker_events_with_origin(
+pub(crate) async fn seed_execution_events_with_origin(
     sessions: &crate::session::SessionService,
     _product: &talos_store::session::SqliteSessionStore,
     journal: &talos_store::SqliteExecutionStore,
@@ -320,7 +320,7 @@ pub(crate) async fn seed_worker_events_with_origin(
 ) -> Vec<talos_store::session::AgentEventRecord> {
     let identity = events
         .first()
-        .expect("Worker fixture events")
+        .expect("Execution fixture events")
         .identity
         .clone();
     let session = sessions
@@ -397,7 +397,7 @@ pub(crate) async fn seed_journal(
                 }
                 _ => None,
             })
-            .expect("Worker fixture admission input");
+            .expect("Execution fixture admission input");
         let admission = events[..index].to_vec();
         for event in &admission {
             reducer.apply(event.clone()).unwrap();
@@ -423,7 +423,7 @@ pub(crate) async fn seed_journal(
             .unwrap();
         (index, context.session)
     } else {
-        // Append fixture facts to the admitted Worker scope without requesting a handoff.
+        // Append fixture facts to the admitted execution scope without requesting a handoff.
         (
             0,
             journal
@@ -448,7 +448,7 @@ pub(crate) async fn seed_journal(
                         event.sequence,
                         continuation
                             .as_ref()
-                            .expect("Worker fixture waiting continuation"),
+                            .expect("Execution fixture waiting continuation"),
                     )
                     .await
                     .unwrap();
@@ -473,14 +473,14 @@ pub(crate) async fn seed_journal(
     scope
 }
 
-pub(crate) async fn seed_running_worker(
+pub(crate) async fn seed_running_turn(
     sessions: &crate::session::SessionService,
     product: &talos_store::session::SqliteSessionStore,
     journal: &talos_store::SqliteExecutionStore,
     identity: talos_agent_api::AgentTurnRef,
     message: talos_agent_api::AgentMessage,
 ) {
-    seed_worker_events_with_origin(
+    seed_execution_events_with_origin(
         sessions,
         product,
         journal,

@@ -195,7 +195,7 @@ impl AgentCoordinator for Coordinator {
             .await
     }
 
-    async fn node_environment(
+    async fn local_environment(
         &self,
         node_id: &str,
         _user_id: &str,
@@ -204,7 +204,7 @@ impl AgentCoordinator for Coordinator {
         self.registry.environment(node_id)
     }
 
-    async fn ensure_node_environment_available(
+    async fn ensure_local_environment_available(
         &self,
         node_id: &str,
         _user_id: &str,
@@ -213,15 +213,11 @@ impl AgentCoordinator for Coordinator {
         self.registry.ensure_environment_available(node_id)
     }
 
-    async fn refresh_node_inventory(
+    async fn refresh_agent_inventory(
         &self,
-        node_id: &str,
         context: agent_protocol::EnvironmentContext,
     ) -> TalosResult<Vec<agent_protocol::AgentDefinitionObservation>> {
-        if node_id != LOCAL_COMPUTER_ID {
-            return Err(node_unavailable());
-        }
-        let environment = self.registry.environment(node_id)?;
+        let environment = self.registry.environment(LOCAL_COMPUTER_ID)?;
         let inventory = environment.list_agent_definitions(context).await?.data;
         self.registry
             .refresh_agent_inventory(inventory.iter().map(LocalAgentAvailability::from).collect())
@@ -400,13 +396,13 @@ mod affinity_tests {
             .unwrap_err()
             .is_code(ErrorCode::ServiceUnavailable));
         assert!(coordinator
-            .node_environment(LOCAL_COMPUTER_ID, "user-1")
+            .local_environment(LOCAL_COMPUTER_ID, "user-1")
             .await
             .err()
             .unwrap()
             .is_code(ErrorCode::ServiceUnavailable));
         assert!(coordinator
-            .ensure_node_environment_available(LOCAL_COMPUTER_ID, "user-1")
+            .ensure_local_environment_available(LOCAL_COMPUTER_ID, "user-1")
             .await
             .unwrap_err()
             .is_code(ErrorCode::ServiceUnavailable));
@@ -489,11 +485,11 @@ mod affinity_tests {
             .unwrap_err()
             .is_code(ErrorCode::InvalidRequest));
         assert!(coordinator
-            .node_environment(LOCAL_COMPUTER_ID, "user-1")
+            .local_environment(LOCAL_COMPUTER_ID, "user-1")
             .await
             .is_ok());
         assert!(coordinator
-            .node_environment("z-laptop", "user-1")
+            .local_environment("z-laptop", "user-1")
             .await
             .err()
             .unwrap()
@@ -534,7 +530,7 @@ mod affinity_tests {
             .unwrap_err()
             .is_code(ErrorCode::ServiceUnavailable));
         assert!(coordinator
-            .node_environment(LOCAL_COMPUTER_ID, "user-1")
+            .local_environment(LOCAL_COMPUTER_ID, "user-1")
             .await
             .err()
             .unwrap()

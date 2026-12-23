@@ -116,7 +116,7 @@ async fn deleting_root_retires_parent_child_and_grandchild_payloads_and_checkpoi
         fixture
             .service
             .turns
-            .reconcile_worker_events(&source.identity.session_id)
+            .reconcile_execution_events(&source.identity.session_id)
             .await
             .unwrap();
         assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
@@ -140,7 +140,7 @@ async fn partial_retirement_keeps_product_tree_and_retries_already_retired_sibli
         .service
         .delete_session(&fixture.actor, "tree-root")
         .await
-        .expect_err("partial Worker retirement must retain the product tree");
+        .expect_err("partial execution retirement must retain the product tree");
     let mut retired = 0;
     for source in &sources {
         let is_retired = fixture
@@ -155,7 +155,7 @@ async fn partial_retirement_keeps_product_tree_and_retries_already_retired_sibli
             .await
             .unwrap()
             .is_some());
-        // The Worker resets its cursor atomically with retirement. Only the
+        // Execution resets its cursor atomically with retirement. Only the
         // Server bindings must remain intact until the entire tree succeeds.
         let cursor = fixture
             .service
@@ -185,7 +185,7 @@ async fn partial_retirement_keeps_product_tree_and_retries_already_retired_sibli
 }
 
 #[tokio::test]
-async fn clear_retries_failed_worker_transaction_without_rebilling() {
+async fn clear_retries_failed_execution_transaction_without_rebilling() {
     let fixture = Fixture::new(coordinator()).await;
     let source = fixture.finished_source("clear-commit-failure").await;
     fixture.project(&source).await;
@@ -203,7 +203,7 @@ async fn clear_retries_failed_worker_transaction_without_rebilling() {
         .service
         .clear_session(&fixture.actor, &source.identity.session_id)
         .await
-        .expect_err("the failed Worker transaction must preserve its old generation");
+        .expect_err("the failed execution transaction must preserve its old generation");
     assert!(fixture
         .journal
         .checkpoint(&source.identity)
@@ -236,7 +236,7 @@ async fn clear_retries_failed_worker_transaction_without_rebilling() {
         .service
         .events
         .event_service()
-        .pending_worker_settlements(&source.identity.session_id)
+        .pending_settlements(&source.identity.session_id)
         .await
         .unwrap()
         .is_empty());
@@ -280,7 +280,7 @@ async fn clear_retries_failed_worker_transaction_without_rebilling() {
     fixture
         .service
         .turns
-        .reconcile_worker_events(&source.identity.session_id)
+        .reconcile_execution_events(&source.identity.session_id)
         .await
         .unwrap();
     assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
@@ -297,7 +297,7 @@ async fn failed_clear_then_failed_delete_can_retry_without_exhausting_source_gen
         .service
         .clear_session(&fixture.actor, &source.identity.session_id)
         .await
-        .expect_err("failed Worker clear must preserve the original generation");
+        .expect_err("failed execution clear must preserve the original generation");
     assert!(fixture
         .journal
         .checkpoint(&source.identity)
@@ -346,7 +346,7 @@ async fn failed_clear_then_failed_delete_can_retry_without_exhausting_source_gen
     fixture
         .service
         .turns
-        .reconcile_worker_events(&source.identity.session_id)
+        .reconcile_execution_events(&source.identity.session_id)
         .await
         .unwrap();
     assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));

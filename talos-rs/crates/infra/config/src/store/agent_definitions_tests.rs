@@ -63,7 +63,7 @@ fn durable_definition_edits_preserve_comments_and_reject_stale_writers() {
 fn edit_preserves_handwritten_agent_and_unmodified_fields_byte_for_byte() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("talos.yaml");
-    let initial = "# Worker config\nagent:\n  agents:\n    - id: manual\n      name: 'My agent' # My name\n      description: |- # My detailed instructions\n        Original\n        With lines\n    - id: second\n      name: \"Another agent\" # Second name\n";
+    let initial = "# Runtime config\nagent:\n  agents:\n    - id: manual\n      name: 'My agent' # My name\n      description: |- # My detailed instructions\n        Original\n        With lines\n    - id: second\n      name: \"Another agent\" # Second name\n";
     std::fs::write(&path, initial).unwrap();
     let store = YamlConfigStore::new(path.clone());
     let previous = store.load_agent_definitions_raw().unwrap();

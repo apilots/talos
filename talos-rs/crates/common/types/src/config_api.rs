@@ -152,7 +152,7 @@ pub enum ConfigValue {
 }
 
 impl ConfigValue {
-    /// Whether applying this update replaces live Worker components.
+    /// Whether applying this update replaces live execution runtime components.
     pub fn requires_runtime_reload(&self) -> bool {
         match self {
             Self::Llm(_) | Self::WebSearch(_) | Self::AgentProviders { .. } => true,

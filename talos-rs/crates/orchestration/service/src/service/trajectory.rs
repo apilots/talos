@@ -78,7 +78,7 @@ impl TalosService {
                 "Turn ID is required.",
             ));
         }
-        self.ensure_session_worker_ready(&session).await?;
+        self.ensure_session_execution_ready(&session).await?;
         let scope = self.sessions.build_agent_session_context(&session).await?;
         let mut supplement = None;
         let found = self

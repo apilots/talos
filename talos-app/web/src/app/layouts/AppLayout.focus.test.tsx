@@ -72,10 +72,10 @@ it("immediately retires sidebar focus on close without waiting for its visual tr
 
 it("does not reopen a covered narrow sidebar after the workspace closes",()=>{
  fixture.wide=false;useAppStore.setState({sidebarOpen:true});show();
- fireEvent.click(screen.getByRole("button",{name:"Open sidebar"}));open("worker");
+ fireEvent.click(screen.getByRole("button",{name:"Open sidebar"}));open("computer");
  expect(useAppStore.getState().sidebarOpen).toBe(true);
  const panel=screen.getByRole("dialog",{name:"Right workspace"});
- within(panel).getByRole("button",{name:"Worker action"}).focus();
+ within(panel).getByRole("button",{name:"Computer action"}).focus();
  fireEvent(panel,new Event("cancel",{cancelable:true}));
  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
  expect(screen.getByRole("button",{name:/^Show workspace/})).toHaveFocus();

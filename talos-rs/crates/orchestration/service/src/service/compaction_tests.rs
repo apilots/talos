@@ -6,7 +6,7 @@ use talos_run_control::SessionOwner;
 async fn dropped_compaction_request_holds_session_until_background_work_settles() {
     let reached = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
-    let (service, _, journal) = test_application_with_worker(
+    let (service, _, journal) = test_application_with_execution(
         TestAgentExecution::fixture(TestAgentExecutionMode::AdmissionBlocked {
             reached: reached.clone(),
             release: release.clone(),
@@ -101,7 +101,7 @@ async fn explicit_compaction_returns_original_failure_after_durable_settlement()
     assert!(service
         .events
         .event_service()
-        .pending_worker_settlements("compact-failed")
+        .pending_settlements("compact-failed")
         .await
         .unwrap()
         .is_empty());
@@ -137,7 +137,7 @@ async fn explicit_compaction_returns_original_failure_after_durable_settlement()
 }
 
 #[tokio::test]
-async fn explicit_compaction_records_worker_usage_and_accounting() {
+async fn explicit_compaction_records_execution_usage_and_accounting() {
     let compaction_usage = TokenUsage {
         input_tokens: 3,
         output_tokens: 2,
@@ -187,7 +187,7 @@ async fn compaction_preserves_measured_context_and_accumulates_existing_usage() 
             total_tokens: 5,
             ..Default::default()
         };
-        let (service, _, journal) = test_application_with_worker(
+        let (service, _, journal) = test_application_with_execution(
             TestAgentExecution::fixture(TestAgentExecutionMode::Compaction {
                 usage: compaction_usage.clone(),
                 error: None,
@@ -284,7 +284,7 @@ async fn compaction_preserves_measured_context_and_accumulates_existing_usage() 
             .unwrap();
         service
             .turns
-            .reconcile_worker_events(session_id)
+            .reconcile_execution_events(session_id)
             .await
             .unwrap();
         let before = service.get_session(&actor, session_id).await.unwrap();

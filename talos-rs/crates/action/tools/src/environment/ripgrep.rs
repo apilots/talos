@@ -26,7 +26,7 @@ use crate::{InvocationCancellation, ToolContext, ToolDispatchOutcome};
 const INSTALLER: &str = include_str!("ripgrep_install.sh");
 const VERSION: &str = "15.1.0";
 const INSTALL_TOOL: &str = "Install ripgrep for Grep";
-const MANUAL: &str = "Install ripgrep on the executing Worker, or add its executable directory to agent.kernel.tools.environment.path_prepend, then restart the Worker.";
+const MANUAL: &str = "Install ripgrep in the execution environment, or add its executable directory to agent.kernel.tools.environment.path_prepend, then restart Talos.";
 
 struct Release {
     target: &'static str,
@@ -74,7 +74,7 @@ impl Release {
 pub(crate) struct RipgrepRecovery {
     root: AbsolutePathBuf,
     directory_identity: String,
-    worker_name: String,
+    host_name: String,
     instance: uuid::Uuid,
     release: Release,
     last_failure: Mutex<Option<InstallFailure>>,
@@ -88,11 +88,11 @@ impl RipgrepRecovery {
         let (root, directory_identity) = match private_install_dir(home) {
             Ok(directory) => directory,
             Err(_) => {
-                tracing::warn!("Worker ripgrep recovery directory is unavailable");
+                tracing::warn!("Tool ripgrep recovery directory is unavailable");
                 return None;
             }
         };
-        let worker_name = hostname
+        let host_name = hostname
             .map(|name| {
                 name.chars()
                     .filter(|ch| !ch.is_control())
@@ -100,11 +100,11 @@ impl RipgrepRecovery {
                     .collect()
             })
             .filter(|name: &String| !name.trim().is_empty())
-            .unwrap_or_else(|| "the selected Worker".to_string());
+            .unwrap_or_else(|| "the local computer".to_string());
         Some(Self {
             root,
             directory_identity,
-            worker_name,
+            host_name,
             instance: uuid::Uuid::new_v4(),
             release,
             last_failure: Mutex::new(None),
@@ -266,7 +266,7 @@ impl RipgrepRecovery {
                     presentation: SandboxApprovalPresentation::Network {
                         scope: format!(
                             "Download the verified ripgrep {VERSION} release from GitHub and install it in the private Talos tool directory on {}. Then continue the original Grep call.",
-                            self.worker_name
+                            self.host_name
                         ),
                     },
                     available_decisions: vec![
@@ -467,12 +467,12 @@ impl InstallFailure {
             Self::Cancelled => {
                 return TalosError::new(ErrorCode::Cancelled, "Ripgrep installation was cancelled.")
             }
-            Self::Sandbox => "the Worker sandbox could not run the installer",
+            Self::Sandbox => "the runtime sandbox could not run the installer",
             Self::Download => "the release download failed",
             Self::Integrity => "the downloaded release failed integrity verification",
             Self::Unpack => "the verified release could not be unpacked",
             Self::Executable => "the installed executable could not be verified",
-            Self::Storage => "the Worker could not publish the executable",
+            Self::Storage => "the runtime could not publish the executable",
             Self::Timeout => "the installer timed out",
             Self::Interrupted => "the installer was interrupted",
         };

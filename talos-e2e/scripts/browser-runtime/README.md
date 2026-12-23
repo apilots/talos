@@ -1,6 +1,6 @@
-# Browser Worker acceptance
+# Browser Computer acceptance
 
-This secretless scenario uses current product binaries, the standard Worker image,
+This secretless scenario uses current product binaries, the standard Server image,
 a deterministic local model and synthetic account authentication. It does not use
 funded models, saved user profiles, production credentials or external accounts.
 
@@ -9,10 +9,10 @@ Run the standard numbered `20_browser_workspace` group; see its
 The individual helpers below are implementation details of its numbered cases,
 not a second acceptance runner.
 
-Build the Server, Worker and app-server from the same source. Build the source
+Build the Server, Connections and app-server from the same source. Build the source
 Server image with `build/server/Dockerfile`, or copy matching Linux Server and
 sandbox binaries into `.release-product/bin` and build with `PRODUCT_STAGE=packaged`.
-The Docker context must contain the repository as `talos/`, as in the Worker build
+The Docker context must contain the repository as `talos/`, as in the Server build
 README. Install `requirements.txt` in a test Python environment.
 
 For native coverage, install the repository's existing frontend dependencies and
@@ -68,8 +68,8 @@ Run the HTTP contract tests with `python -m unittest discover -s talos-e2e/scrip
 These tests also execute the packaged Python adapter against partial, failing
 and hanging Browser Use sessions. Startup and stop share one cleanup owner;
 their cooperative budgets reuse the dependency's 15-second CDP connection and
-Worker's 5-second cleanup limits. Cancellation-resistant dependencies remain
-bounded by the existing outer 120-second Worker/process deadline. Cleanup failure
+runtime's 5-second cleanup limits. Cancellation-resistant dependencies remain
+bounded by the existing outer 120-second process deadline. Cleanup failure
 must fail the operation, even if its browser action already completed.
 
 Evidence uses the standard scenario report directory (`TALOS_SCENARIO_REPORT_DIR`);
@@ -99,7 +99,7 @@ acceptance. Follow the real-model selection contract in
 `spec/feat-047-browser-computer-desktop/design.md`, section 11: choose the configured
 image-capable DeepSeek model and the lowest supported reasoning setting in the
 normal product model selector (`deepseek-flash`, `light`; verify its
-provider mapping is `low`). Record both the execution Worker's selection and the
+provider mapping is `low`). Record both the execution Computer's selection and the
 management Server's independent `agent.inner_model` selection; changing the
 Session model does not change the auxiliary title/memory model. Keep synthetic
 and real-provider evidence separate. Read and scroll the public `talos.love`

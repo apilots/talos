@@ -44,7 +44,7 @@ impl<P: AgentProvider> AgentHarness for Harness<P> {
                 let Some(binding) = &self.inner.services.binding else {
                     return Ok(None);
                 };
-                let config = binding.config.read().expect("Worker config lock");
+                let config = binding.config.read().expect("Execution config lock");
                 return talos_types::ModelListResponse::configured(
                     &config,
                     self.inner.provider.default_permission_mode(),
@@ -303,7 +303,7 @@ impl<P: AgentProvider> AgentHarness for Harness<P> {
                     {
                         return Err(TalosError::new(
                             ErrorCode::InvalidRequest,
-                            "Cannot fork a native Session bound to a Worker-managed worktree.",
+                            "Cannot fork a native Session bound to a managed worktree.",
                         ));
                     }
                     let cached = self

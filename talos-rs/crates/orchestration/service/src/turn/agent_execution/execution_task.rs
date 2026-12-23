@@ -32,7 +32,7 @@ impl AgentExecutionDriver {
             .last()
             .filter(|event| event.identity == *identity)
             .ok_or_else(|| {
-                TalosError::internal("Worker admission does not match the requested Turn.")
+                TalosError::internal("Execution admission does not match the requested Turn.")
             })?
             .sequence;
         let identity = identity.clone();

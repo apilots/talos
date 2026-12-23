@@ -6,7 +6,7 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::LOCAL_COMPUTER_ID;
 use tokio::sync::RwLock;
 
-/// Resolve one Agent endpoint owned by the local Worker.
+/// Resolve one Agent endpoint owned by the local execution runtime.
 pub type HarnessFactory = Arc<dyn Fn(&str) -> AgentResult<Arc<dyn AgentHarness>> + Send + Sync>;
 
 /// Local Agent inventory entry used for new-Session eligibility.
@@ -93,20 +93,20 @@ impl HarnessRegistry {
         agent_inventory: Vec<LocalAgentAvailability>,
     ) -> AgentResult<()> {
         let inventory = validate_agent_inventory(agent_inventory)?;
-        let local = self.local.as_ref().ok_or_else(worker_unavailable)?;
+        let local = self.local.as_ref().ok_or_else(execution_unavailable)?;
         *local.agent_inventory.write().await = inventory;
         Ok(())
     }
 
     pub(crate) fn ensure_environment_available(&self, node_id: &str) -> TalosResult<()> {
         if node_id != LOCAL_COMPUTER_ID {
-            return Err(worker_unavailable());
+            return Err(execution_unavailable());
         }
         self.local
             .as_ref()
             .and_then(|local| local.environment.as_ref())
             .map(|_| ())
-            .ok_or_else(worker_unavailable)
+            .ok_or_else(execution_unavailable)
     }
 
     pub(crate) fn environment(
@@ -114,17 +114,17 @@ impl HarnessRegistry {
         node_id: &str,
     ) -> AgentResult<Arc<dyn agent_protocol::NodeEnvironment>> {
         if node_id != LOCAL_COMPUTER_ID {
-            return Err(worker_unavailable());
+            return Err(execution_unavailable());
         }
         self.local
             .as_ref()
             .and_then(|local| local.environment.clone())
-            .ok_or_else(worker_unavailable)
+            .ok_or_else(execution_unavailable)
     }
 
     /// Resolve a Harness through the local execution endpoint without consulting new-Session eligibility.
     pub(crate) fn harness(&self, agent_id: &str) -> AgentResult<Arc<dyn AgentHarness>> {
-        let local = self.local.as_ref().ok_or_else(worker_unavailable)?;
+        let local = self.local.as_ref().ok_or_else(execution_unavailable)?;
         (local.harness_factory)(agent_id)
     }
 
@@ -137,7 +137,7 @@ impl HarnessRegistry {
                 "Agent ID cannot be empty",
             ));
         }
-        let local = self.local.as_ref().ok_or_else(worker_unavailable)?;
+        let local = self.local.as_ref().ok_or_else(execution_unavailable)?;
         let inventory = local.agent_inventory.read().await;
         let entry = inventory.get(agent_id).ok_or_else(|| {
             TalosError::new(
@@ -177,10 +177,10 @@ fn validate_agent_inventory(
     Ok(map)
 }
 
-fn worker_unavailable() -> TalosError {
+fn execution_unavailable() -> TalosError {
     TalosError::new(
         ErrorCode::ServiceUnavailable,
-        "Worker endpoint is unavailable",
+        "Execution runtime is unavailable",
     )
 }
 

@@ -6,8 +6,8 @@ use desktop_host::{complete_host_error, complete_host_response};
 
 mod notifications;
 use notifications::{
-    map_subscription_close_reason, send_active_turn_changed, send_event,
-    send_message_queue_changed, send_subscription_terminated,
+    emit_failure_watch_update, map_subscription_close_reason, send_active_turn_changed, send_event,
+    send_message_queue_changed, send_subscription_terminated, wait_failure_change,
 };
 
 use std::sync::Arc;
@@ -171,32 +171,37 @@ where
         let mut line = Vec::new();
         let mut frame_permit = None;
         let mut writer_finished = false;
-        let mut worker_failures = app.subscribe_worker_failures();
+        let mut registration_failures = app.subscribe_registration_failures();
+        let mut execution_startup_failures = app.subscribe_execution_startup_failures();
 
         loop {
             tokio::select! {
-                changed = async {
-                    match &mut worker_failures {
-                        Some(receiver) => receiver.changed().await,
-                        None => std::future::pending().await,
+                changed = wait_failure_change(&mut registration_failures) => {
+                    if !emit_failure_watch_update(
+                        changed,
+                        &mut registration_failures,
+                        &execution_startup_failures,
+                        "Computer registration",
+                        &outgoing_tx,
+                    )
+                    .await
+                    {
+                        break;
                     }
-                } => {
-                    if changed.is_err() {
-                        worker_failures = None;
-                    } else if let Some(error) = worker_failures.as_ref().and_then(|receiver| receiver.borrow().clone()) {
-                        let params = match serde_json::to_value(error) {
-                            Ok(params) => params,
-                            Err(source) => {
-                                report_error(&TalosError::internal_with_source("Serialize Worker registration failure.", source));
-                                break;
-                            }
-                        };
-                        if outgoing_tx.send(OutgoingMessage::Notification(JsonRpcNotification::new(
-                            "desktop/computer/failed", Some(params),
-                        ))).await.is_err() { break; }
-                    } else if outgoing_tx.send(OutgoingMessage::Notification(JsonRpcNotification::new(
-                        "desktop/computer/ready", None,
-                    ))).await.is_err() { break; }
+                }
+
+                changed = wait_failure_change(&mut execution_startup_failures) => {
+                    if !emit_failure_watch_update(
+                        changed,
+                        &mut execution_startup_failures,
+                        &registration_failures,
+                        "Execution runtime startup",
+                        &outgoing_tx,
+                    )
+                    .await
+                    {
+                        break;
+                    }
                 }
 
                 line_result = async {match line_rx.recv().await {Some((result,frame,permit))=>{line=frame;frame_permit=permit;result},None=>Ok(BoundedLineRead::Eof)}} => {

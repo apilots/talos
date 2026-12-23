@@ -1,4 +1,4 @@
-//! Authenticate the product request and route it to the Session's Worker.
+//! Authenticate the product request and route it to the local execution runtime.
 use super::*;
 use agent_protocol::{AutomationCommandAction as Action, AutomationReply};
 use talos_store::automation::goal_loop::SqliteAutomationStore;
@@ -41,7 +41,7 @@ impl TalosService {
         self.automation_request(actor, &request.session_id, Action::Execute(request.action))
             .await?
             .result
-            .ok_or_else(|| TalosError::internal("Worker omitted automation result."))
+            .ok_or_else(|| TalosError::internal("Execution runtime omitted automation result."))
     }
 
     pub async fn list_automation(
@@ -57,7 +57,7 @@ impl TalosService {
                 .selected_computer
                 .as_deref()
                 .unwrap_or(talos_types::LOCAL_COMPUTER_ID);
-            self.access.ensure_worker_access(actor, node).await?;
+            self.access.ensure_local_access(actor, node).await?;
             let Some(id) = route.store.list_binding(&actor.user_id, None).await? else {
                 return Ok(AutomationListResponse {
                     data: vec![],
@@ -71,11 +71,9 @@ impl TalosService {
             let action = Action::List(request.clone());
             async move {
                 let session = self.access.load_session(actor, &key).await?;
-                let page = route
-                    .request(&session, action)
-                    .await?
-                    .list
-                    .ok_or_else(|| TalosError::internal("Worker omitted automation page."))?;
+                let page = route.request(&session, action).await?.list.ok_or_else(|| {
+                    TalosError::internal("Execution runtime omitted automation page.")
+                })?;
                 Ok::<_, TalosError>((session, page))
             }
         };

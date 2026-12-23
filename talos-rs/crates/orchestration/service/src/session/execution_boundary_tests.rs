@@ -1,4 +1,4 @@
-//! Worker idleness controls manager transfer independently of product copies and Sync.
+//! Execution idleness controls manager transfer independently of product copies and Sync.
 use super::*;
 use crate::coordinator::{AgentCoordinator, AgentSelectionParams};
 use crate::test_support::{
@@ -46,7 +46,7 @@ async fn fixture() -> (
     let service = super::super::SessionService::new(
         store.clone(),
         projects,
-        crate::test_support::with_worker_environment(
+        crate::test_support::with_local_environment(
             coordinator.clone(),
             Arc::new(
                 crate::manager::Manager::new(
@@ -96,7 +96,7 @@ async fn fixture() -> (
 }
 
 #[tokio::test]
-async fn idle_worker_allows_manager_transfer_without_shared_confirmation() {
+async fn idle_execution_allows_manager_transfer_without_shared_confirmation() {
     let (service, record, coordinator, _home) = fixture().await;
     assert!(!coordinator.state.lock().unwrap().handoff_ready);
     assert_eq!(
@@ -106,7 +106,7 @@ async fn idle_worker_allows_manager_transfer_without_shared_confirmation() {
 }
 
 #[tokio::test]
-async fn another_managers_nonterminal_turn_blocks_transfer_until_worker_is_idle() {
+async fn another_managers_nonterminal_turn_blocks_transfer_until_execution_is_idle() {
     let (service, record, coordinator, _home) = fixture().await;
     coordinator.state.lock().unwrap().active_turn = Some(AgentTurnRef::new(&record.id, "active"));
     assert_eq!(
@@ -125,7 +125,7 @@ async fn another_managers_nonterminal_turn_blocks_transfer_until_worker_is_idle(
 }
 
 #[tokio::test]
-async fn matching_imported_terminal_does_not_release_a_nonterminal_worker() {
+async fn matching_imported_terminal_does_not_release_a_nonterminal_execution() {
     let (service, record, coordinator, _home) = fixture().await;
     coordinator.state.lock().unwrap().active_turn =
         Some(AgentTurnRef::new(&record.id, "finished-turn"));
@@ -140,7 +140,7 @@ async fn matching_imported_terminal_does_not_release_a_nonterminal_worker() {
 }
 
 #[tokio::test]
-async fn current_manager_retains_the_active_session_for_worker_control() {
+async fn current_manager_retains_the_active_session_for_execution_control() {
     let (service, record, coordinator, _home) = fixture().await;
     service.set_coordinator_id(SOURCE.into());
     coordinator.state.lock().unwrap().active_turn = Some(AgentTurnRef::new(&record.id, "active"));
@@ -151,7 +151,7 @@ async fn current_manager_retains_the_active_session_for_worker_control() {
 }
 
 #[tokio::test]
-async fn stale_product_projection_cannot_override_an_idle_worker() {
+async fn stale_product_projection_cannot_override_an_idle_execution() {
     let (service, record, coordinator, _home) = fixture().await;
     coordinator
         .state
@@ -192,7 +192,7 @@ crate::test_support::impl_noop_agent_coordinator!(BoundaryCoordinator {
 });
 
 #[tokio::test]
-async fn history_generation_comes_from_the_worker() {
+async fn history_generation_comes_from_the_execution_store() {
     let (service, record, coordinator, _home) = fixture().await;
     coordinator
         .state

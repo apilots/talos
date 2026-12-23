@@ -7,8 +7,8 @@ const UNCONFIRMED_DELETION_MESSAGE: &str =
 const DELETION_PREFLIGHT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl TalosService {
-    /// Bound Worker verification and cleanup for the entire Session tree.
-    /// An unavailable Worker never proves idleness. Only a successful preflight
+    /// Execution verification and cleanup for the entire Session tree.
+    /// An unavailable environment never proves idleness. Only a successful preflight
     /// permits the original Store deletion and transactional Sync capture.
     pub async fn delete_session(&self, actor: &Actor, session_id: &str) -> ServiceResult<bool> {
         let session = self.access.load_session_binding(actor, session_id).await?;
@@ -34,7 +34,7 @@ impl TalosService {
                 .sessions
                 .list_subagent_tree_records(session_id.into(), None)
                 .await?;
-            // Worker pages supply depth. Previously bound children may already
+            // Execution tree pages supply depth. Previously bound children may already
             // have been retired, so keep them in the cleanup with depth zero.
             tree.sort_by_key(|record| {
                 std::cmp::Reverse(depths.get(&record.id).copied().unwrap_or_default())

@@ -166,9 +166,8 @@ for protocol and migration changes.
 `data/talos.db` and `logs/talos.log`. Keep secrets in `.env` and reference
 them by name. Edit [repository templates](../../conf) for defaults.
 
-Development, production and default templates share one schema. Both Docker
-images package `talos-prod.yaml` as `conf/talos.yaml`. The entrypoint selects
-Server or Worker capabilities. Keep derived paths and private registration
+Development, production and default templates share one schema. The Docker
+image packages `talos-prod.yaml` as `conf/talos.yaml`. Keep derived paths and private registration
 state outside YAML.
 
 [Managed configuration](../../deploy/README.md#computer-identity-transport-and-configuration-access)

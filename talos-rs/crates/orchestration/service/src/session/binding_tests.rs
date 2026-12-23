@@ -1,34 +1,34 @@
 use super::*;
-use crate::test_support::{with_worker_environment, NoopAgentCoordinator};
+use crate::test_support::{with_local_environment, NoopAgentCoordinator};
 use talos_config::{TalosPaths, WorkspaceConfig, WorkspaceDefinition};
 use talos_store::{project::SqliteProjectStore, session::SqliteSessionStore};
 use talos_types::{TalosConfig, LOCAL_COMPUTER_ID};
 
 #[tokio::test]
-async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes() {
+async fn session_uses_local_catalog_and_saved_workspace_after_default_changes() {
     let home = tempfile::tempdir().unwrap();
-    let mut worker =
+    let mut cfg =
         TalosConfig::default().with_runtime_paths(TalosPaths::from_home(home.path().into()));
-    worker.workspaces = WorkspaceConfig {
+    cfg.workspaces = WorkspaceConfig {
         default_workspace_id: "pc".into(),
         definitions: vec![
             WorkspaceDefinition::new("pc", "pc-files"),
             WorkspaceDefinition::new("other", "other-files"),
         ],
     };
-    worker.llm.model = "worker-model".into();
-    worker.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
-        name: "Worker model".into(),
+    cfg.llm.model = "local-model".into();
+    cfg.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
+        name: "Local model".into(),
         context_window: 32_768,
-        ..talos_config::ProviderModelConfig::new("worker-model")
+        ..talos_config::ProviderModelConfig::new("local-model")
     }];
-    let config = Arc::new(RwLock::new(worker));
+    let config = Arc::new(RwLock::new(cfg));
     let history = Arc::new(
-        talos_store::SqliteExecutionStore::open(&home.path().join("worker.sqlite"))
+        talos_store::SqliteExecutionStore::open(&home.path().join("execution.sqlite"))
             .await
             .unwrap(),
     );
-    let coordinator = with_worker_environment(
+    let coordinator = with_local_environment(
         Arc::new(NoopAgentCoordinator),
         Arc::new(
             crate::manager::Manager::new(config.clone(), Some(home.path().into()))
@@ -71,7 +71,7 @@ async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes()
         .unwrap();
     assert_eq!(
         record.conf.model_selection.as_ref().unwrap().model_ref.id,
-        "worker-model"
+        "local-model"
     );
     assert_eq!(
         service.session_info(&record).await.unwrap().node_id,
@@ -89,10 +89,10 @@ async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes()
     assert_eq!(context.session.workspace.workspace_id, "pc");
     assert!(context.session.workspace.root.as_os_str().is_empty());
     assert!(context.model.is_none());
-    assert_eq!(context.model_selection.model_ref.id, "worker-model");
+    assert_eq!(context.model_selection.model_ref.id, "local-model");
     let workspace = || async {
         service
-            .worker_environment(&node_id, &record.user_id)
+            .local_environment(&node_id, &record.user_id)
             .await
             .unwrap()
             .workspace_info(SessionService::environment_context(

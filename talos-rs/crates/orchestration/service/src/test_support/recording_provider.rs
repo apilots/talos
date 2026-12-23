@@ -16,9 +16,9 @@ use tokio::sync::Notify;
 #[derive(Default)]
 pub(crate) struct RecordingAgentExecution {
     pub(crate) extra_rich_input: Vec<agent_protocol::AgentUserContentKind>,
-    // The Worker owns this provider. A strong link back would leak the fixture.
-    pub(crate) worker: Mutex<std::sync::Weak<crate::test_runtime::TestRuntimeHandle>>,
-    pub(crate) worker_store: Mutex<Option<Arc<talos_store::SqliteExecutionStore>>>,
+    // The execution runtime owns this provider. A strong link back would leak the fixture.
+    pub(crate) runtime: Mutex<std::sync::Weak<crate::test_runtime::TestRuntimeHandle>>,
+    pub(crate) execution_store: Mutex<Option<Arc<talos_store::SqliteExecutionStore>>>,
     pub(crate) stream_requests: Mutex<Vec<AgentRunParams>>,
     pub(crate) stream_request_received: Notify,
     pub(crate) input_delivery_error: Mutex<Option<talos_error::TalosError>>,
@@ -185,7 +185,13 @@ impl AgentSession for RecordingProvider {
             return Err(error);
         }
         if turn.continuation.is_some() {
-            let journal = self.execution.worker_store.lock().unwrap().clone().unwrap();
+            let journal = self
+                .execution
+                .execution_store
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap();
             let checkpoint = journal.checkpoint(&turn.context.identity()).await?.unwrap();
             for message in checkpoint
                 .messages

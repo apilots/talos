@@ -7,7 +7,7 @@ fn context() -> AgentSessionContext {
         workspace: talos_config::EffectiveWorkspace {
             workspace_id: "pc".into(),
             user_id: "user".into(),
-            root: "/worker/files".into(),
+            root: "/execution/files".into(),
         },
     }
 }
@@ -61,7 +61,7 @@ fn every_ingress_shares_the_same_session_reservation() {
 }
 
 #[test]
-fn manager_transfer_requires_worker_terminal_settlement_and_idle_marker() {
+fn manager_transfer_requires_execution_terminal_settlement_and_idle_marker() {
     let home = tempfile::tempdir().unwrap();
     let root = home.path().join("gate");
     let gate = SessionGate::new(root.clone());

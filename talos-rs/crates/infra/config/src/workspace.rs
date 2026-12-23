@@ -147,7 +147,7 @@ impl WorkspaceDefinition {
 
 /// Authorized effective workspace for one logical Workspace, user and Agent binding.
 ///
-/// The owning Worker resolves the root or restores its saved Session binding.
+/// The execution runtime resolves the root or restores its saved Session binding.
 /// Consumers keep its logical identity and root unchanged; clients cannot supply paths.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EffectiveWorkspace {

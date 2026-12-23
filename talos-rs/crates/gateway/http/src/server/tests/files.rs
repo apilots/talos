@@ -15,7 +15,7 @@ fn file_router(state: Arc<HttpApiState>) -> Router {
 async fn file_upload_never_falls_back_to_local_for_a_selected_machine() {
     let app =
         file_router(test_state(false).await).layer(axum::Extension(crate::SelectedComputer {
-            computer_id: "unknown-worker".into(),
+            computer_id: "unknown-computer".into(),
             requested_alias: Some("talo".into()),
         }));
     let response = app

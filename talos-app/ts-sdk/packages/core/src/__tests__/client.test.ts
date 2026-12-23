@@ -6,11 +6,11 @@ import type { HttpAdapter } from "../adapters";
 describe("TalosClient", () => {
   it("pages subagents on the selected Computer with an encoded root Session ID", async () => {
     const request = vi.fn().mockResolvedValue({ data: [], nextCursor: null });
-    const client = createHttpClient(request).forComputer("worker-1");
+    const client = createHttpClient(request).forComputer("computer-1");
     await client.sessions.subagents({ sessionId: "root/a", cursor: "next+page", limit: 32 });
     expect(request).toHaveBeenCalledExactlyOnceWith(
       "http://localhost:8080/v1/sessions/root%2Fa/subagents?cursor=next%2Bpage&limit=32",
-      { headers: { "x-talos-computer": "worker-1" } },
+      { headers: { "x-talos-computer": "computer-1" } },
     );
   });
 
@@ -22,17 +22,17 @@ describe("TalosClient", () => {
   });
 
   it("lists the account Computer directory with unchanged filters and optional cancellation", async () => {
-    const directory = { data: [{ nodeId: "worker-1" }], nextCursor: null, total: 1 };
+    const directory = { data: [{ nodeId: "computer-1" }], nextCursor: null, total: 1 };
     const request = vi.fn().mockResolvedValue(directory);
     const client = createHttpClient(request, "http://localhost:8080/");
     const controller = new AbortController();
 
     expect(await client.computers.list()).toEqual(directory);
     expect(request).toHaveBeenNthCalledWith(1, "http://localhost:8080/v1/computers");
-    expect(await client.computers.list({ query: "My Worker", cursor: "next/page", limit: 20 }, controller.signal)).toEqual(directory);
+    expect(await client.computers.list({ query: "My Computer", cursor: "next/page", limit: 20 }, controller.signal)).toEqual(directory);
     expect(request).toHaveBeenNthCalledWith(
       2,
-      "http://localhost:8080/v1/computers?query=My+Worker&cursor=next%2Fpage&limit=20",
+      "http://localhost:8080/v1/computers?query=My+Computer&cursor=next%2Fpage&limit=20",
       { signal: controller.signal },
     );
   });

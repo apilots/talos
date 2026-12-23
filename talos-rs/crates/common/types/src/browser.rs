@@ -239,7 +239,7 @@ impl std::fmt::Debug for DesktopReservation {
     }
 }
 
-/// Immutable Worker-side input authority. Never update an existing RFB stream's epoch.
+/// Immutable execution-side input authority. Never update an existing RFB stream's epoch.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DesktopStreamBinding {
@@ -252,11 +252,11 @@ pub struct DesktopStreamBinding {
     pub input_epoch: Option<u64>,
 }
 
-/// Private control-plane-to-Worker setup; the nonce only correlates the separate
-/// outbound media RPC at the Worker's preconfigured trusted ingress.
+/// Private desktop stream setup; the nonce correlates the outbound media
+/// session at the host's local desktop ingress.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct WorkerDesktopOpen {
+pub struct DesktopSessionOpen {
     pub binding: DesktopStreamBinding,
     pub nonce: String,
 }

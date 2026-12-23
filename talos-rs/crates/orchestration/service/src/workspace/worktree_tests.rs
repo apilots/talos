@@ -27,7 +27,7 @@ async fn call(
 }
 
 #[tokio::test]
-async fn deferred_tool_discovers_the_worker_and_binds_without_a_product_callback() {
+async fn deferred_tool_discovers_the_runtime_and_binds_without_a_product_callback() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().canonicalize().unwrap();
     let repository = root.join("repo");
@@ -55,7 +55,7 @@ async fn deferred_tool_discovers_the_worker_and_binds_without_a_product_callback
             .success());
     }
     let store = Arc::new(
-        talos_store::SqliteExecutionStore::open(&root.join("worker.sqlite"))
+        talos_store::SqliteExecutionStore::open(&root.join("execution.sqlite"))
             .await
             .unwrap(),
     );

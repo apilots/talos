@@ -1,4 +1,4 @@
-"""Stage current-checkout inputs shared by the product Server and Worker images."""
+"""Stage current-checkout inputs shared by product Server image builds."""
 from pathlib import Path
 import shutil
 import subprocess

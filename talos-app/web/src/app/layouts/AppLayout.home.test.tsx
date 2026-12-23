@@ -27,7 +27,7 @@ it.each([true, false])("restores the existing work area for a selected computer 
   fixture.available = available;
   useAppStore.setState({ sidebarOpen: true });
   show("/");
-  fixture.selectedId = "selected-worker";
+  fixture.selectedId = "selected-computer";
   fireEvent(window, new Event("resize"));
   expect(screen.queryByRole("heading", { name: "Choose a computer" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Sidebar action" })).toBeVisible();

@@ -149,7 +149,7 @@ async fn lifecycle_endpoints_happy_paths_send_expected_headers_and_bodies() {
         os: NodeOperatingSystem::Linux,
         os_version: Some("6.8".into()),
         architecture: "x86_64".into(),
-        hostname: Some("worker-box".into()),
+        hostname: Some("computer-box".into()),
         cpu_model: None,
         logical_cpu_count: 8,
         memory_bytes: 16 * 1024 * 1024 * 1024,

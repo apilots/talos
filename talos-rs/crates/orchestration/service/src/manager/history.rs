@@ -5,7 +5,7 @@ impl Manager {
         self.store.as_deref().ok_or_else(|| {
             TalosError::new(
                 ErrorCode::ServiceUnavailable,
-                "Worker execution history is unavailable.",
+                "Execution history is unavailable.",
             )
         })
     }
@@ -20,7 +20,7 @@ impl Manager {
         {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
-                "Worker history requires a complete Session identity.",
+                "Execution history requires a complete Session identity.",
             ));
         }
         Ok(self

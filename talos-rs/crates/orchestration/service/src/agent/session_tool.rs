@@ -1,4 +1,4 @@
-//! Bind the Kernel `session` Tool directly to its Worker-local execution Store owner.
+//! Bind the Kernel `session` Tool directly to its local execution Store owner.
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

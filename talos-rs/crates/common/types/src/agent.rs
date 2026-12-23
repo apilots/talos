@@ -1,7 +1,7 @@
-//! Agent management contracts. Executable definitions remain Worker-owned.
+//! Agent management contracts. Executable definitions remain execution-owned.
 //!
 //! Callers must authorize the exact Computer. Agent identifiers are immutable and retained
-//! across retries. Definition writes commit at the Worker before optional metadata writes;
+//! across retries. Definition writes commit at the execution host before optional metadata writes;
 //! their revisions and failures remain independent. Provider changes require a new Agent.
 //! Store observations grant no execution or file permissions. Image avatars reference the
 //! owning product's authorized FileService identity; they never carry paths or image bytes.
@@ -18,7 +18,7 @@ pub struct AgentRef {
     pub agent_id: String,
 }
 
-/// Default launch prerequisites on the selected Worker. Never expose host paths.
+/// Default launch prerequisites on the selected Computer. Never expose host paths.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
@@ -30,7 +30,7 @@ pub enum AgentProviderUnavailableReason {
     MissingAdapter,
 }
 
-/// Provider execution support on the selected Worker, independent of account state.
+/// Provider execution support on the selected Computer, independent of account state.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]
@@ -108,7 +108,7 @@ pub struct AgentDefinitionInfo {
     pub enabled: bool,
     pub description: String,
     pub provider_kind: AgentProviderKind,
-    /// Live Worker fact. Admitted Session snapshots already had an executable Provider.
+    /// Live Computer fact. Admitted Session snapshots already had an executable Provider.
     #[serde(skip, default = "default_true")]
     #[ts(skip)]
     pub provider_available: bool,

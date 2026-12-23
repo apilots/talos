@@ -1,4 +1,4 @@
-//! Retained background maintenance facts with recoverable Worker-local model accounting.
+//! Retained background maintenance facts with recoverable local model accounting.
 
 use super::*;
 use agent_protocol::{
@@ -22,13 +22,13 @@ impl SqliteExecutionStore {
         if retired != 0 {
             return Err(TalosError::new(
                 ErrorCode::SessionNotFound,
-                "Worker Session was permanently deleted.",
+                "Execution Session was permanently deleted.",
             ));
         }
         if active.is_some() {
             return Err(TalosError::new(
                 ErrorCode::ActiveTurnRunning,
-                "Dream Memory requires an idle Worker Session.",
+                "Dream Memory requires an idle execution Session.",
             ));
         }
         let after = match &params.after_cursor {
@@ -74,9 +74,8 @@ impl SqliteExecutionStore {
         Ok(DreamMemoryResult {
             formation,
             next_cursor: DreamMemoryCursor { generation, offset },
-            processed_until_seq: u64::try_from(processed_until).map_err(|error| {
-                TalosError::internal_with_source("Read Worker Dream progress.", error)
-            })?,
+            processed_until_seq: u64::try_from(processed_until)
+                .map_err(|error| TalosError::internal_with_source("Read Dream progress.", error))?,
         })
     }
 
@@ -155,7 +154,7 @@ impl SqliteExecutionStore {
 }
 
 impl SqliteExecutionStore {
-    /// Resolve the durable consumption position and eligibility under the Worker binding.
+    /// Resolve the durable consumption position and eligibility under the execution binding.
     pub async fn dream_consumption(
         &self,
         session: &AgentSessionContext,
@@ -165,7 +164,7 @@ impl SqliteExecutionStore {
         if active.is_some() {
             return Err(TalosError::new(
                 ErrorCode::ActiveTurnRunning,
-                "Dream Memory requires an idle Worker Session.",
+                "Dream Memory requires an idle execution Session.",
             ));
         }
         let (retired, child): (bool, bool) = sqlx::query_as(
@@ -179,7 +178,7 @@ impl SqliteExecutionStore {
         if retired {
             return Err(TalosError::new(
                 ErrorCode::SessionNotFound,
-                "Worker Session was permanently deleted.",
+                "Execution Session was permanently deleted.",
             ));
         }
         let row: Option<(i64, i64, i64)> = sqlx::query_as(
@@ -250,7 +249,7 @@ impl SqliteExecutionStore {
         if retired {
             return Err(TalosError::new(
                 ErrorCode::SessionNotFound,
-                "Worker Session was permanently deleted.",
+                "Execution Session was permanently deleted.",
             ));
         }
         let current: Option<(i64, i64)> = sqlx::query_as("SELECT formation_offset,covered_until_source_seq FROM dream_cursors WHERE session_id=? AND generation=?")
@@ -309,7 +308,7 @@ impl SqliteExecutionStore {
                 Ok((_, true)) => return Ok(Some(root)),
                 Ok((_, false)) => (),
                 Err(error) if error.is_code(ErrorCode::ActiveTurnRunning) => {
-                    // A live Turn must settle before the Worker can sleep.
+                    // A live Turn must settle before Dream can sleep.
                     return Err(error);
                 }
                 Err(error) => return Err(error),

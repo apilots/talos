@@ -3,7 +3,7 @@ use super::*;
 
 impl TalosService {
     /// Run bounded retention on an already running Computer without waking it.
-    pub(crate) async fn retain_worker_profile(
+    pub(crate) async fn retain_local_profile(
         &self,
         target: &talos_store::node::NodeRecord,
         request: agent_protocol::ProfileRetentionRequest,
@@ -23,10 +23,10 @@ impl TalosService {
         let environment = self
             .access
             .coordinator()
-            .node_environment(node, &actor.user_id)
+            .local_environment(node, &actor.user_id)
             .await?;
         let result = environment
-            .retain_profile(crate::access::worker_environment_context(&actor), request)
+            .retain_profile(crate::access::environment_context(&actor), request)
             .await?;
         Ok(Some(result.deleted))
     }
@@ -38,25 +38,25 @@ impl TalosService {
         session_id: &str,
     ) -> ServiceResult<SessionInfo> {
         let session = self.access.load_session_binding(actor, session_id).await?;
-        self.ensure_session_worker_ready(&session).await?;
+        self.ensure_session_execution_ready(&session).await?;
         let _ownership = self.turns.pin_session(session_id)?;
         let _execution_guard = self
             .execution_gate
             .for_key(talos_types::LOCAL_COMPUTER_ID)
             .write_owned()
             .await;
-        self.turns.refresh_worker_state(&session).await?;
+        self.turns.refresh_execution_state(&session).await?;
         self.turns.settle_pending_if_idle(session_id).await?;
         let refreshed = self.sessions.resolve_settings(session).await?;
         self.session_for_client(actor, self.sessions.session_info(&refreshed).await?)
             .await
     }
 
-    /// Exclude local admissions before wake, then verify idleness on the owning Worker.
-    /// Retain admission through settlement without waking a sleeping Worker.
-    /// Resolve the saved Workspace and namespace through that Worker before the
+    /// Exclude local admissions before wake, then verify idleness on the execution runtime.
+    /// Retain admission through settlement without waking a sleeping runtime.
+    /// Resolve the saved Workspace and namespace through the execution environment before the
     /// operation; product-host filesystem configuration never supplies execution paths.
-    pub async fn run_idle_worker_maintenance<T, F, Fut>(
+    pub async fn run_idle_execution_maintenance<T, F, Fut>(
         &self,
         session_id: &str,
         operation: F,
@@ -94,10 +94,10 @@ impl TalosService {
                 {
                     return Err(TalosError::new(
                         talos_error::ErrorCode::Conflict,
-                        "Dream Memory Session binding changed while waiting for its Worker.",
+                        "Dream Memory Session binding changed while waiting for its execution runtime.",
                     ));
                 }
-                let context = match self.sessions.ensure_worker_idle(&current).await {
+                let context = match self.sessions.ensure_session_idle(&current).await {
                     Ok((context, _)) => context,
                     Err(error) if error.is_code(talos_error::ErrorCode::ActiveTurnRunning) => {
                         return Ok(None)

@@ -1,4 +1,4 @@
-"""Actual Worker filesystem, Project and pinned Workspace acceptance through product APIs."""
+"""Actual Computer filesystem, Project and pinned Workspace acceptance through product APIs."""
 import uuid
 import os
 import signal
@@ -18,7 +18,7 @@ class WorkspaceCluster(Cluster):
         super().start(require_model=require_model)
         self.start_node('bob-a', owner='bob')
 
-    def start_worker(self, name):
+    def restart_node(self, name):
         record = self.nodes[name]
         server_bin = _resolve_binary('TALOS_E2E_SERVER_BIN', 'talos-rs/target/debug/talos-server')
         proc = self.start_process(name, [server_bin], record['env'])
@@ -52,16 +52,16 @@ def workspace(cluster):
     node_id = selected['node_id']
     query = urlencode({'nodeId': node_id})
     info = data(http(f'{cluster.url}/v1/workspace/info?{query}', token=token, computer_id=node_id))
-    require(info['workspaceId'] == f'pc-{selected["home"].name}', 'Control-plane Workspace default leaked into Worker')
-    require(Path(info['userWorkspaceDir']).is_relative_to(selected['home']), 'Workspace root is not on selected Worker')
+    require(info['workspaceId'] == f'pc-{selected["home"].name}', 'Control-plane Workspace default leaked into Computer')
+    require(Path(info['userWorkspaceDir']).is_relative_to(selected['home']), 'Workspace root is not on selected Computer')
     directory = data(http(f'{cluster.url}/v1/fs/directory?{query}', token=token, computer_id=node_id))['directory']
     require(Path(directory['path']) == selected['home'], 'Directory picker ran on control plane')
-    require(data(http(f'{cluster.url}/v1/models?{query}', token=token, computer_id=node_id))['models'], 'Selected Worker model catalog missing')
+    require(data(http(f'{cluster.url}/v1/models?{query}', token=token, computer_id=node_id))['models'], 'Selected Computer model catalog missing')
     bob_node_id = cluster.nodes['bob-a']['node_id']
     bob_query = urlencode({'nodeId': bob_node_id})
     bob_directory = data(http(f'{cluster.url}/v1/fs/directory?{bob_query}', token=cluster.users['bob']['access_token'], computer_id=bob_node_id))['directory']
     require(Path(bob_directory['path']) == cluster.nodes['bob-a']['home'], 'Bob directory did not use his Computer')
-    passed('selected_worker_workspace_directory_models_and_owner')
+    passed('selected_computer_workspace_directory_models_and_owner')
 
     name = 'project-' + uuid.uuid4().hex
     created = data(http(f'{cluster.url}/v1/fs/directory', {'nodeId': node_id, 'parent': str(selected['home']), 'name': name}, token, computer_id=node_id))
@@ -70,15 +70,15 @@ def workspace(cluster):
     require(not (cluster.server_home / name).exists(), 'Directory was created on control plane')
     listed = data(http(f'{cluster.url}/v1/projects?{query}', token=token, computer_id=node_id))['projects']
     require([item['project_id'] for item in listed] == [project['project_id']], 'Project list ignored Computer filter')
-    passed('worker_directory_creates_node_owned_project')
+    passed('computer_directory_creates_node_owned_project')
 
     marker = uuid.uuid4().hex
     filename = 'result-' + marker + '.txt'
     session, answer, events = cluster.turn('alice', f"Use Bash once to run: printf '{marker}' > {filename}. Then reply exactly {marker}.", node_id=node_id, project_id=project['project_id'])
     require(marker in answer and (Path(created['path']) / filename).read_text() == marker, 'Turn did not execute in selected Project')
-    require(any(event['payload']['type'] == 'messageBlockDelta' for event in events), 'No live feedback from Worker')
+    require(any(event['payload']['type'] == 'messageBlockDelta' for event in events), 'No live feedback from Computer')
     stored = cluster.node_query('alice-b', 'SELECT workspace_id, project_id FROM sessions WHERE session_key=?', (session,))
-    require(stored == [(info['workspaceId'], project['project_id'])], f'Session did not persist target Worker defaults: {stored!r}')
+    require(stored == [(info['workspaceId'], project['project_id'])], f'Session did not persist target Computer defaults: {stored!r}')
     sessions = data(http(f'{cluster.url}/v1/sessions?{query}', token=token, computer_id=node_id))['sessions']
     require(any(item['id'] == session and item['nodeId'] == node_id for item in sessions), 'Session node projection/filter missing')
     other_node_id = cluster.nodes['alice-a']['node_id']
@@ -103,53 +103,53 @@ def workspace(cluster):
     require(rejected.get('error', {}).get('code') in ('invalidRequest', 'permissionDenied'), f'Project and Computer mismatch was accepted: {rejected!r}')
     _, rejected_other = cluster.start_turn('alice', 'Never execute this.', node_id=other_node_id, project_id=project['project_id'])
     require(rejected_other.get('error', {}).get('code') == 'resourceNotFound', f'Other Computer resolved foreign node Project: {rejected_other!r}')
-    passed('project_turn_worker_file_timeline_and_immutable_session')
+    passed('project_turn_computer_file_timeline_and_immutable_session')
 
     project_url = f'{cluster.url}/v1/projects/{project["project_id"]}'
     stored_project = data(http(project_url, token=token, computer_id=node_id))['project']
     bob_token = cluster.users['bob']['access_token']
     foreign_before = http(project_url, token=bob_token, computer_id=node_id).get('error', {}).get('code')
     require(foreign_before in ('permissionDenied', 'resourceNotFound'), f'Unexpected foreign Project read code: {foreign_before}')
-    # Keep the Worker channel open while its process cannot answer filesystem probes.
+    # Keep the Computer channel open while its process cannot answer filesystem probes.
     os.kill(selected['process'].pid, signal.SIGSTOP)
     try:
         for url in (f'{cluster.url}/v1/projects?{query}', project_url):
             paused = http(url, token=token, timeout=60, computer_id=node_id)
             require(paused.get('error', {}).get('code') in ('timeout', 'serviceUnavailable'),
-                    f'Stalled Worker did not bound Project read: {paused!r}')
+                    f'Stalled Computer did not bound Project read: {paused!r}')
         foreign_paused = http(project_url, token=bob_token, timeout=5, computer_id=node_id).get('error', {}).get('code')
         require(foreign_paused == foreign_before,
-                f'Foreign Project read code changed with the Worker paused: {foreign_paused}')
+                f'Foreign Project read code changed with the Computer paused: {foreign_paused}')
     finally:
         os.kill(selected['process'].pid, signal.SIGCONT)
-    passed('paused_worker_bounds_project_reads_and_preserves_owner_isolation')
+    passed('paused_computer_bounds_project_reads_and_preserves_owner_isolation')
 
     cluster.stop(selected['process'])
-    wait_for(lambda: not cluster.info('alice-b').get('available'), 'Worker disconnect')
+    wait_for(lambda: not cluster.info('alice-b').get('available'), 'Computer disconnect')
     offline = http(project_url, token=token, timeout=5, computer_id=node_id)
     require(offline.get('error', {}).get('code') == 'serviceUnavailable',
-            f'Offline Project did not report its unavailable Worker: {offline!r}')
+            f'Offline Project did not report its unavailable Computer: {offline!r}')
     config_path = Path(selected['env']['TALOS_CONFIG'])
     config = yaml.safe_load(config_path.read_text())
     config['workspaces']['default_workspace_id'] = 'next'
     config_path.write_text(yaml.safe_dump(config, sort_keys=False))
-    cluster.start_worker('alice-b')
-    wait_for(lambda: cluster.info('alice-b').get('available'), 'Worker restart with changed default')
+    cluster.restart_node('alice-b')
+    wait_for(lambda: cluster.info('alice-b').get('available'), 'Computer restart with changed default')
     require(data(http(project_url, token=token, computer_id=node_id))['project'] == stored_project,
-            'Worker restart changed Project details')
+            'Computer restart changed Project details')
     require(data(http(f'{cluster.url}/v1/projects?{query}', token=token, computer_id=node_id))['projects'] == [stored_project],
-            'Worker restart changed Project list')
+            'Computer restart changed Project list')
     cluster.turn('alice', f'Read {filename} using Bash and reply with its content.', session, node_id=node_id)
     require(cluster.node_query('alice-b', 'SELECT workspace_id FROM sessions WHERE session_key=?', (session,)) == [(info['workspaceId'],)], 'Changed default rebound an existing Session')
     fresh, _, _ = cluster.turn('alice', 'Reply exactly NEW_DEFAULT.', node_id=node_id)
-    require(cluster.node_query('alice-b', 'SELECT workspace_id FROM sessions WHERE session_key=?', (fresh,)) == [('next',)], 'New Session did not use changed Worker default')
+    require(cluster.node_query('alice-b', 'SELECT workspace_id FROM sessions WHERE session_key=?', (fresh,)) == [('next',)], 'New Session did not use changed Computer default')
     passed('offline_metadata_restart_and_saved_workspace_binding')
 
     cluster.stop(selected['process'])
     config['workspaces']['definitions'] = [item for item in config['workspaces']['definitions'] if item['workspace_id'] == 'next']
     config_path.write_text(yaml.safe_dump(config, sort_keys=False))
-    cluster.start_worker('alice-b')
-    wait_for(lambda: cluster.info('alice-b').get('available'), 'Worker restart after Workspace removal')
+    cluster.restart_node('alice-b')
+    wait_for(lambda: cluster.info('alice-b').get('available'), 'Computer restart after Workspace removal')
     _, rejected = cluster.start_turn('alice', 'Never execute this.', session, node_id=node_id)
     require(rejected.get('error', {}).get('code') == 'invalidRequest', 'Removed saved Workspace fell back to a new default')
     require(data(http(f'{cluster.url}/v1/sessions/{session}', token=token, computer_id=node_id))['session']['nodeId'] == node_id, 'Session metadata disappeared after Workspace removal')

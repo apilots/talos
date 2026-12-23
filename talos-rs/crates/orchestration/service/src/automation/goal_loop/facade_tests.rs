@@ -248,7 +248,7 @@ async fn normal_end(
                 .events
                 .into_iter()
                 .last()
-                .expect("terminal Worker projection")
+                .expect("terminal execution projection")
         })
         .unwrap();
     event
@@ -273,7 +273,7 @@ async fn dynamic_decision_schedules_next_run_after_normal_terminal() {
     .await;
     let caller = caller(&store, &identity).await;
     service
-        .automation_worker()
+        .automation_harness()
         .model(AutomationModelRequest {
             caller,
             call_id: uuid::Uuid::new_v4().to_string(),
@@ -292,7 +292,7 @@ async fn dynamic_decision_schedules_next_run_after_normal_terminal() {
         .unwrap();
     assert_eq!(db.loop_task("loop").await.unwrap().next_due_at, None);
     let event = normal_end(&store, identity, commit).await;
-    let automation = service.automation_worker();
+    let automation = service.automation_harness();
     automation
         .settle(&event, Some(&AgentRunMetrics::default()))
         .await
@@ -316,7 +316,7 @@ async fn goal_budget_is_charged_from_bound_metrics_and_pauses_at_boundary() {
     let (identity, commit) = admitted(&service, &store, None, input).await;
     let caller = caller(&store, &identity).await;
     let result = service
-        .automation_worker()
+        .automation_harness()
         .model(AutomationModelRequest {
             caller,
             call_id: "goal-create".into(),
@@ -350,7 +350,7 @@ async fn goal_budget_is_charged_from_bound_metrics_and_pauses_at_boundary() {
     };
     metrics.usage.total_tokens = 11;
     service
-        .automation_worker()
+        .automation_harness()
         .settle(&event, Some(&metrics))
         .await
         .unwrap();
@@ -374,7 +374,7 @@ async fn completed_goal_is_readable_but_not_a_mode_and_clear_hides_the_definitio
         Some(complete.clone())
     );
     let session = store.get_session_record("alice").await.unwrap().unwrap();
-    let automation = service.automation_worker();
+    let automation = service.automation_harness();
     automation
         .user(
             &session.id,
@@ -459,7 +459,7 @@ async fn automation_changes_have_typed_notifications_independent_of_queue_revisi
     db.create_goal(&goal("g", "alice", GoalStatus::Paused), None)
         .await
         .unwrap();
-    let mut changes = service.automation_worker().subscribe();
+    let mut changes = service.automation_harness().subscribe();
     execute_as_alice(
         &service,
         AutomationAction::Goal {
@@ -482,7 +482,7 @@ async fn automation_changes_have_typed_notifications_independent_of_queue_revisi
     l.session_id = "bob".into();
     l.next_due_at = Some(1);
     db.create_loop(&l).await.unwrap();
-    service.automation_worker().scan_all(2).await.unwrap();
+    service.automation_harness().scan_all(2).await.unwrap();
     assert_eq!(
         changes.try_recv().unwrap(),
         AutomationChangedNotification {
@@ -521,7 +521,7 @@ async fn same_prompt_loops_read_the_exact_admitted_bound_origin() {
         },
     ] {
         let result = service
-            .automation_worker()
+            .automation_harness()
             .model(AutomationModelRequest {
                 caller: caller.clone(),
                 call_id: uuid::Uuid::new_v4().to_string(),
@@ -581,7 +581,7 @@ async fn committed_user_steer_retains_bound_definition_management() {
     assert!(db.has_user_steer(&identity).await.unwrap());
     let caller = caller(&store, &identity).await;
     service
-        .automation_worker()
+        .automation_harness()
         .model(AutomationModelRequest {
             caller: caller.clone(),
             call_id: "steer-management".into(),
@@ -595,7 +595,7 @@ async fn committed_user_steer_retains_bound_definition_management() {
         .unwrap();
     assert_eq!(db.goal("g").await.unwrap().status, GoalStatus::Active);
     let rejected = service
-        .automation_worker()
+        .automation_harness()
         .model(AutomationModelRequest {
             caller,
             call_id: "forbidden-mode".into(),

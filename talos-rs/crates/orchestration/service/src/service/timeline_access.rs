@@ -1,4 +1,4 @@
-//! Authorized Worker snapshots and live timeline observation.
+//! Authorized execution snapshots and live timeline observation.
 use super::TalosService;
 use crate::timeline::TimelineEventId;
 use crate::timeline::TimelineSubscribeCommand;
@@ -82,14 +82,14 @@ impl TalosService {
             } else {
                 session
             };
-        let scope = self.prepare_worker_timeline_read(&session).await?;
+        let scope = self.prepare_execution_timeline_read(&session).await?;
         Ok((
             session,
             self.events.for_session(&self.sessions.coordinator, scope),
         ))
     }
 
-    async fn prepare_worker_timeline_read(
+    async fn prepare_execution_timeline_read(
         &self,
         session: &talos_store::session::SessionRecord,
     ) -> ServiceResult<agent_protocol::AgentSessionContext> {
@@ -101,7 +101,7 @@ impl TalosService {
             }
             Err(error) => return Err(error),
         };
-        let (scope, state) = self.turns.refresh_worker_state(session).await?;
+        let (scope, state) = self.turns.refresh_execution_state(session).await?;
         self.turns.select_automation_session(session).await;
         self.turns.select_session_for_scan(&session.id);
         if !self.turns.has_local_delivery(&session.id) {
@@ -109,7 +109,7 @@ impl TalosService {
                 .as_ref()
                 .is_some_and(|state| state.active_turn.is_some())
             {
-                self.turns.observe_worker(session, u64::MAX);
+                self.turns.observe_execution(session, u64::MAX);
             } else if state.is_some() {
                 self.turns.settle_delivered(&session.id);
             }

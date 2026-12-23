@@ -1,4 +1,4 @@
-//! Worker-local Session discovery over persisted execution scope metadata.
+//! Local Session discovery over persisted execution scope metadata.
 use agent_protocol::AgentSessionContext;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::{SessionTreeIdentity, DEFAULT_SESSION_TITLE};
@@ -74,9 +74,7 @@ pub(crate) fn extract_stored_session_scope(
     };
     serde_json::from_value(scope.clone())
         .map(Some)
-        .map_err(|error| {
-            TalosError::internal_with_source("Decode Worker execution session scope.", error)
-        })
+        .map_err(|error| TalosError::internal_with_source("Decode execution session scope.", error))
 }
 
 pub(crate) fn attach_stored_session_scope(
@@ -84,23 +82,20 @@ pub(crate) fn attach_stored_session_scope(
     scope: Option<&StoredSessionScope>,
 ) -> TalosResult<String> {
     let mut value = serde_json::to_value(session).map_err(|error| {
-        TalosError::internal_with_source("Encode Worker execution session binding.", error)
+        TalosError::internal_with_source("Encode execution session binding.", error)
     })?;
     if let Some(scope) = scope {
         if let Some(object) = value.as_object_mut() {
             object.insert(
                 SESSION_SCOPE_FIELD.to_string(),
                 serde_json::to_value(scope).map_err(|error| {
-                    TalosError::internal_with_source(
-                        "Encode Worker execution session scope.",
-                        error,
-                    )
+                    TalosError::internal_with_source("Encode execution session scope.", error)
                 })?,
             );
         }
     }
     serde_json::to_string(&value).map_err(|error| {
-        TalosError::internal_with_source("Serialize Worker execution session binding.", error)
+        TalosError::internal_with_source("Serialize execution session binding.", error)
     })
 }
 
@@ -233,7 +228,7 @@ impl SqliteExecutionStore {
             if after.session_id.trim().is_empty() {
                 return Err(TalosError::new(
                     ErrorCode::InvalidCursor,
-                    "Worker session list cursor is invalid.",
+                    "Execution session list cursor is invalid.",
                 ));
             }
         }
@@ -358,7 +353,7 @@ where
     value["last_activity"] = 0.into();
     serde_json::from_value(value)
         .map(Some)
-        .map_err(|error| TalosError::internal_with_source("Decode Worker admission scope.", error))
+        .map_err(|error| TalosError::internal_with_source("Decode admission scope.", error))
 }
 
 #[cfg(test)]

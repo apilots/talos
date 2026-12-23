@@ -164,7 +164,7 @@ impl AppServerClient {
 
     /// Connect to one product through the account's Talos Server. The Server
     /// authenticates the target and routes personal products through its Relay.
-    /// Local products continue to use the embedded Worker without network I/O.
+    /// Local products continue to use the embedded execution runtime without network I/O.
     pub fn connect_product_http(
         endpoint: &str,
         access_token: String,

@@ -11,14 +11,14 @@ async fn waiting_interrupt_discards_usage_without_dispatching_the_queue() {
     )
     .await;
     create_test_session_record(&service, store.clone()).await;
-    seed_worker_fixture(
+    seed_execution_fixture(
         &service,
         store.as_ref(),
         execution.as_ref(),
         pending_dynamic_action_events(None),
     )
     .await;
-    let journal = worker_journal(&execution);
+    let journal = execution_journal(&execution);
     let profile = journal.profile_store();
     let session = test_session();
     profile
@@ -59,7 +59,7 @@ async fn waiting_interrupt_discards_usage_without_dispatching_the_queue() {
         ),
         (AgentInterruptOutcome::Cancelled, 0, 1, 0),
     );
-    assert!(worker_journal(&execution)
+    assert!(execution_journal(&execution)
         .active_turn_state("s1")
         .await
         .unwrap()

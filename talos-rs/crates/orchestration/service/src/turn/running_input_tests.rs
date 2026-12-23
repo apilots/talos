@@ -43,7 +43,7 @@ async fn provider_execution_outlives_request_cancellation_after_admission() {
     assert_eq!(
         (
             service.is_turn_execution_active(&identity),
-            worker_journal(&execution)
+            execution_journal(&execution)
                 .active_turn_state("s1")
                 .await
                 .unwrap()
@@ -207,7 +207,7 @@ async fn steer_accepts_text_and_files_but_rejects_skills_without_consuming_them(
     let mut reducer = agent_protocol::AgentEventReducer::new(identity);
     reducer.apply(event.clone()).unwrap();
     let journal = agent_execution
-        .worker_store
+        .execution_store
         .lock()
         .unwrap()
         .clone()

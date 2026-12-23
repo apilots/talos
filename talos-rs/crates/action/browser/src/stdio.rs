@@ -68,7 +68,7 @@ impl ServerHandler for BrowserMcp {
                 .ok_or_else(|| {
                     TalosError::new(
                         ErrorCode::PermissionDenied,
-                        "A trusted Worker invocation is required.",
+                        "A trusted tool invocation is required.",
                     )
                 })?;
             let arguments = params.arguments.map_or_else(|| json!({}), Value::Object);
@@ -78,7 +78,7 @@ impl ServerHandler for BrowserMcp {
                 let path = self.socket.as_ref().ok_or_else(|| {
                     TalosError::new(
                         ErrorCode::ServiceUnavailable,
-                        "Browser Worker bridge is not configured.",
+                        "Browser bridge is not configured.",
                     )
                 })?;
                 crate::ipc::call(path, capability.into(), params.name.into_owned(), arguments).await

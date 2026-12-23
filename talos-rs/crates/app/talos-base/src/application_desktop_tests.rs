@@ -1,7 +1,7 @@
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use talos_auth::{ProductRequestOrigin, RequestIdentity, UserRole};
-use talos_types::{BrowserInputMode, WorkerDesktopOpen};
+use talos_types::{BrowserInputMode, DesktopSessionOpen};
 use tokio_util::sync::CancellationToken;
 
 struct LocalAuth(AtomicBool);
@@ -63,9 +63,9 @@ async fn pair(
         )
         .await
         .unwrap();
-    let worker = ingress
+    let session = ingress
         .local
-        .attach_local_worker(WorkerDesktopOpen {
+        .attach_local_session(DesktopSessionOpen {
             binding: binding.clone(),
             nonce: reservation.nonce,
         })
@@ -80,15 +80,15 @@ async fn pair(
         )
         .await
         .unwrap();
-    (worker, viewer)
+    (session, viewer)
 }
 
 #[tokio::test]
 async fn anonymous_embedded_media_works_without_cloud_and_cannot_route_to_remote() {
     let ingress = ingress(Arc::new(LocalAuth(AtomicBool::new(false)))).await;
     let actor = Actor::auth_disabled();
-    let (worker, mut viewer) = pair(&ingress, &actor).await;
-    worker
+    let (session, mut viewer) = pair(&ingress, &actor).await;
+    session
         .outgoing
         .send(b"local desktop bytes".to_vec())
         .await
@@ -115,10 +115,10 @@ async fn authenticated_local_media_uses_cached_identity_and_closes_on_logout() {
     let auth = Arc::new(LocalAuth(AtomicBool::new(true)));
     let ingress = ingress(auth.clone()).await;
     let actor = Actor::regular("alice").with_access_token("verified-local-session");
-    let (mut worker, viewer) = pair(&ingress, &actor).await;
+    let (mut execution, viewer) = pair(&ingress, &actor).await;
     viewer.outgoing.send(b"input bytes".to_vec()).await.unwrap();
     assert_eq!(
-        worker.incoming.recv().await.unwrap().unwrap(),
+        execution.incoming.recv().await.unwrap().unwrap(),
         b"input bytes"
     );
     auth.logout(&auth.local_identity("verified-local-session").unwrap())
@@ -130,15 +130,15 @@ async fn authenticated_local_media_uses_cached_identity_and_closes_on_logout() {
     )
     .await
     .unwrap();
-    assert!(worker.stopped.is_cancelled());
+    assert!(execution.stopped.is_cancelled());
 }
 
 #[tokio::test]
 async fn relay_delegated_media_succeeds_without_access_token() {
     let ingress = ingress(Arc::new(LocalAuth(AtomicBool::new(false)))).await;
     let actor = Actor::regular("alice").with_request_origin(ProductRequestOrigin::RelayDelegated);
-    let (worker, mut viewer) = pair(&ingress, &actor).await;
-    worker
+    let (execution, mut viewer) = pair(&ingress, &actor).await;
+    execution
         .outgoing
         .send(b"relay desktop bytes".to_vec())
         .await

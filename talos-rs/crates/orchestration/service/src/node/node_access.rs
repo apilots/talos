@@ -569,7 +569,7 @@ fn unavailable() -> TalosError {
 fn denied() -> TalosError {
     TalosError::new(
         ErrorCode::PermissionDenied,
-        "Personal products operate only their local Worker.",
+        "Personal products operate only their local execution runtime.",
     )
 }
 

@@ -7,7 +7,7 @@ use crate::{AgentFuture, AgentResult};
 pub enum SessionHistoryWindow {
     Latest,
     OldestAfter {
-        /// Exclusive Worker fact position, including message creation positions
+        /// Exclusive execution fact position, including message creation positions
         /// inside an already completed Turn when resuming a partial window.
         completed_event_seq: i64,
     },

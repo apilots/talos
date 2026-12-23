@@ -336,7 +336,7 @@ async fn requested_branch_placement_updates_the_session_checkout_on_send() {
         .unwrap();
     assert!(service
         .sessions
-        .worker_worktree_snapshot(&record)
+        .execution_worktree_snapshot(&record)
         .await
         .unwrap()
         .is_none());
@@ -405,7 +405,7 @@ async fn failed_branch_creation_keeps_checkout_and_one_terminal_notice_on_retry(
 }
 
 #[tokio::test]
-async fn worker_receipt_recovers_a_missing_product_result_notice() {
+async fn execution_receipt_recovers_a_missing_product_result_notice() {
     use talos_agent_api::GitPlacementStatus;
     use talos_storage::Storage;
 
@@ -421,7 +421,7 @@ async fn worker_receipt_recovers_a_missing_product_result_notice() {
                 .await
                 .unwrap(),
         );
-        let (service, _, _journal) = test_application_with_worker_storage(
+        let (service, _, _journal) = test_application_with_execution_storage(
             TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
             Arc::new(TestAgentCoordinator {}),
             config,
@@ -430,13 +430,13 @@ async fn worker_receipt_recovers_a_missing_product_result_notice() {
             None,
         )
         .await;
-        let worker_storage = storage.clone();
+        let execution_storage = storage.clone();
         let status = if stage == "finished" {
             "succeeded"
         } else {
             "started"
         };
-        worker_storage
+        execution_storage
             .execute(
                 &format!(
                     "CREATE TRIGGER fail_placement_result BEFORE INSERT ON timeline
@@ -470,7 +470,7 @@ async fn worker_receipt_recovers_a_missing_product_result_notice() {
             .start_turn(&actor, request_source(), request.clone(), Some(key.into()))
             .await
             .unwrap_err();
-        worker_storage
+        execution_storage
             .execute("DROP TRIGGER fail_placement_result", &[])
             .await
             .unwrap();
@@ -694,7 +694,7 @@ async fn typed_request_rebinds_an_idle_session_to_a_named_checkout_from_selected
         .unwrap();
     let binding = service
         .sessions
-        .worker_worktree_binding(&record)
+        .execution_worktree_binding(&record)
         .await
         .unwrap()
         .unwrap();
@@ -723,7 +723,7 @@ async fn typed_request_rebinds_an_idle_session_to_a_named_checkout_from_selected
 }
 
 #[tokio::test]
-async fn registered_office_preview_rejects_an_unavailable_selected_worker() {
+async fn registered_office_preview_rejects_an_unavailable_selected_computer() {
     let (service, _) = test_application_mode(TestAgentExecutionMode::Accepted).await;
     let actor = Actor::regular("preview-owner");
     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -750,7 +750,7 @@ async fn registered_office_preview_rejects_an_unavailable_selected_worker() {
             FilePreviewPrepareRequest {
                 source: FilePreviewSource::File {
                     file_id: uploaded.file_id,
-                    node_id: Some("missing-worker".into()),
+                    node_id: Some("missing-computer".into()),
                 },
             },
         )

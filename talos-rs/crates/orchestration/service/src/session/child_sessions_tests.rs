@@ -43,7 +43,7 @@ async fn test_services() -> TestServices {
         Default::default(),
     )
     .await;
-    let coordinator = crate::test_support::with_worker_environment(
+    let coordinator = crate::test_support::with_local_environment(
         coordinator,
         Arc::new(
             crate::manager::Manager::new(
@@ -109,7 +109,7 @@ async fn create_parent(services: &TestServices, id: &str, turn: &str) -> AgentTu
         1,
     )
     .unwrap();
-    crate::test_runtime::seed_running_worker(
+    crate::test_runtime::seed_running_turn(
         &services.sessions,
         &services.store,
         &services.journal,
@@ -236,7 +236,11 @@ async fn session_page_lists_only_admitted_children_active_first_with_independent
     );
     assert_eq!(row.tree_root_session_id.as_ref(), Some(&root.id));
     assert_eq!(
-        services.sessions.worker_tree_identity(&row).await.unwrap(),
+        services
+            .sessions
+            .execution_tree_identity(&row)
+            .await
+            .unwrap(),
         SessionTreeIdentity::Subagent {
             tree_root_session_id: root.id.clone(),
             parent: running.parent.clone(),
@@ -249,7 +253,7 @@ async fn session_page_lists_only_admitted_children_active_first_with_independent
 }
 
 #[tokio::test]
-async fn worker_directory_preserves_children_without_a_turn() {
+async fn execution_directory_preserves_children_without_a_turn() {
     let services = test_services().await;
     let root = services
         .sessions
@@ -388,7 +392,7 @@ async fn replayed_spawn_projects_child_history_before_the_first_page_request() {
     .await
     .unwrap();
     assert!(event_service
-        .pending_worker_settlements(&child.session_id)
+        .pending_settlements(&child.session_id)
         .await
         .unwrap()
         .is_empty());

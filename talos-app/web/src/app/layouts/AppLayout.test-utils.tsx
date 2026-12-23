@@ -6,7 +6,7 @@ import { StrictMode, useEffect } from "react";
 import "@/shared/i18n/setup";
 import { useAppStore } from "@/shared/store/app-store";
 import { AppLayout } from "./AppLayout";
-const fixture = vi.hoisted(() => ({ browserRequest: vi.fn(()=>Promise.resolve(null)), wide: true, selectedId: "selected-worker" as string | undefined, available: true, mounted: [] as string[], closed: [] as string[] }));
+const fixture = vi.hoisted(() => ({ browserRequest: vi.fn(()=>Promise.resolve(null)), wide: true, selectedId: "selected-computer" as string | undefined, available: true, mounted: [] as string[], closed: [] as string[] }));
 vi.mock("@/features/computers", () => ({
   SessionDesktopShortcut: () => null,
   ComputerRail: () => <nav aria-label="Computer rail" />,
@@ -14,20 +14,20 @@ vi.mock("@/features/computers", () => ({
   useComputer: (nodeId: string) => ({ data: { displayName: nodeId, available: true } }),
   ComputerDesktop: ({ nodeId }: { nodeId: string }) => {
     useEffect(() => { fixture.mounted.push(nodeId); return () => { fixture.closed.push(nodeId); }; }, [nodeId]);
-    return <section aria-label="Computer viewer">{nodeId}<button>Worker action</button></section>;
+    return <section aria-label="Computer viewer">{nodeId}<button>Computer action</button></section>;
   },
 }));
 vi.mock("@/pages/home/ComputerHomePage", () => ({ ComputerHomePage: () => <h1>Choose a computer</h1> }));
 vi.mock("@/features/chat", () => ({
   SidebarContainer: () => <aside>Project and session sidebar<button>Sidebar action</button></aside>,
-  useSessionQuery: (id: string) => ({ data: id ? { title: "Bound session", projectId: "bound-project", nodeId: "session-worker" } : undefined }),
+  useSessionQuery: (id: string) => ({ data: id ? { title: "Bound session", projectId: "bound-project", nodeId: "session-computer" } : undefined }),
   useProjectsQuery: () => ({ data: [{ id: "bound-project", name: "Bound project", origin: "remote", updatedAt: 1 }] }),
 }));
 vi.mock("@/features/files", () => ({ useFileMetadata: () => ({ data: { originalFilename: "review.md" } }), FilePreview: () => <section aria-label="Markdown preview">Actual file</section> }));
 vi.mock("@/features/web-preview", () => ({ DesktopBrowserPage: () => <section aria-label="Native webpage" />, desktopBrowserRequest: fixture.browserRequest, useDesktopBrowserWorkspace: () => {}, useWorkspaceWebpageCreation: () => ({create: useAppStore.getState().createWorkspaceWebpage, disabled:false,error:false}), OpenWebpageButton: ({ icon }: { icon: string }) => <button>{icon === "plus" ? "New webpage tab" : "Open webpage preview"}</button>, WebPagePreview: ({ url }: { url: string }) => <section aria-label="Webpage preview">{url}<input aria-label="Preview address" /><iframe title="Preview content" /></section> }));
 beforeEach(() => {
   fixture.browserRequest.mockReset().mockResolvedValue(null);
-  fixture.wide = true; fixture.selectedId = "selected-worker"; fixture.available = true; fixture.mounted = []; fixture.closed = [];
+  fixture.wide = true; fixture.selectedId = "selected-computer"; fixture.available = true; fixture.mounted = []; fixture.closed = [];
   vi.stubGlobal("matchMedia", () => ({ get matches() { return fixture.wide; }, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
   HTMLElement.prototype.setPointerCapture=vi.fn();HTMLElement.prototype.hasPointerCapture=vi.fn(()=>true);HTMLElement.prototype.releasePointerCapture=vi.fn();
   HTMLDialogElement.prototype.showModal = function () { this.open = true;this.querySelector<HTMLElement>("button,input,[tabindex]")?.focus(); };

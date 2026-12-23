@@ -2,7 +2,7 @@ use super::*;
 
 #[tokio::test]
 async fn interrupt_requires_the_current_turn_and_pauses_until_explicit_queue_start() {
-    let (service, _store, journal) = test_application_with_worker(
+    let (service, _store, journal) = test_application_with_execution(
         TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
         Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
@@ -91,7 +91,7 @@ async fn interrupting_a_waiting_action_commits_one_canonical_terminal_fact() {
         DynamicToolResultParams, PendingUserAction, UserActionParams, UserActionState,
     };
 
-    let (service, store, journal) = test_application_with_worker(
+    let (service, store, journal) = test_application_with_execution(
         TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
         Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
@@ -166,7 +166,7 @@ async fn interrupting_a_waiting_action_commits_one_canonical_terminal_fact() {
             },
         ),
     });
-    seed_worker_fixture(
+    seed_execution_fixture(
         &service,
         store.as_ref(),
         journal.as_ref(),
@@ -197,7 +197,7 @@ async fn interrupting_a_waiting_action_commits_one_canonical_terminal_fact() {
         service
             .events
             .event_service()
-            .pending_worker_settlements(&identity.session_id)
+            .pending_settlements(&identity.session_id)
             .await
             .unwrap()
             .is_empty(),

@@ -28,7 +28,7 @@ function offlineLocalComputer(localComputer: boolean = true) {
   vi.stubGlobal("fetch", http);
   useAppStore.getState().setConnection({ authStatus: "authenticated", userId: "alice",
     accountType: "Max", authToken: "alice-token", controlPlaneEndpoint: "https://server.example" });
-  const nodeId = "registered-worker";
+  const nodeId = "registered-computer";
   const sessionId = "saved-chat";
   const projectId = "project";
   const file = { fileId: "notes", originalFilename: "notes.txt", mimeType: "text/plain", tags: [],

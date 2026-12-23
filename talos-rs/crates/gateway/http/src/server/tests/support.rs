@@ -331,11 +331,11 @@ pub(crate) async fn waiting_agent_events(
 
 pub(crate) async fn mock_provider_turn(
     params: talos_agent::SessionTurnParams,
-    worker: Arc<talos_store::SqliteExecutionStore>,
+    execution_store: Arc<talos_store::SqliteExecutionStore>,
 ) -> TalosResult<talos_agent::SessionTurnResult> {
     let identity = params.context.identity();
     let checkpoint = if params.continuation.is_some() {
-        worker.checkpoint(&identity).await?
+        execution_store.checkpoint(&identity).await?
     } else {
         None
     };

@@ -40,14 +40,14 @@ fn unavailable() -> TalosError {
 }
 
 pub async fn read_range(
-    worker: &(impl NodeEnvironment + ?Sized),
+    environment: &(impl NodeEnvironment + ?Sized),
     scope: EnvironmentContext,
     id: &str,
     range: std::ops::Range<u64>,
     attachment: bool,
 ) -> TalosResult<FileContent> {
     let limit = range.end.saturating_sub(range.start);
-    let part = worker
+    let part = environment
         .read_file_range(
             scope,
             ManagedFileRange {

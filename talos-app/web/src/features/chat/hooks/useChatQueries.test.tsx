@@ -58,8 +58,8 @@ describe("useProjectsQuery", () => {
     const missing = { ...pending, id: "missing", name: "missing", status: { state: "missing", reason: "path_not_found" } } as const;
     apiMocks.listProjects.mockResolvedValue([pending, available, missing]);
     const { result } = renderHook(() => ({
-      sidebar: useProjectsQuery("worker-a", true, "sidebar").data,
-      selection: useProjectsQuery("worker-a").data,
+      sidebar: useProjectsQuery("computer-a", true, "sidebar").data,
+      selection: useProjectsQuery("computer-a").data,
     }), { wrapper });
     await waitFor(() => expect(result.current.sidebar).toEqual([pending, available, missing]));
     expect(result.current.selection).toEqual([available, missing]);
@@ -75,9 +75,9 @@ describe("useProjectsQuery", () => {
     expect(result.current.fetchStatus).toBe("idle");
     expect(apiMocks.listProjects).not.toHaveBeenCalled();
 
-    rerender({ nodeId: "worker-a" });
+    rerender({ nodeId: "computer-a" });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(apiMocks.listProjects).toHaveBeenCalledExactlyOnceWith("worker-a");
+    expect(apiMocks.listProjects).toHaveBeenCalledExactlyOnceWith("computer-a");
   });
 });
 

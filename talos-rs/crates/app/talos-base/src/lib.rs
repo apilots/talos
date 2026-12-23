@@ -80,7 +80,7 @@ impl Default for SessionOwnershipPolicy {
     }
 }
 
-/// Whether the host publishes its local Worker to the control plane.
+/// Whether the host publishes its local Computer to the control plane.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ComputerRegistration {
     #[default]
@@ -126,13 +126,15 @@ pub struct EmbeddedProductServer {
 pub struct TalosApplicationRuntime {
     pub(crate) host: Arc<application_host::ApplicationHost>,
     pub(crate) host_id: String,
-    pub(crate) worker: Option<talos_service::runtime::ExecutionRuntime>,
-    pub(crate) worker_rpc: Option<Arc<talos_service::runtime::ExecutionHost>>,
+    pub(crate) execution: Option<talos_service::runtime::ExecutionRuntime>,
+    pub(crate) execution_host: Option<Arc<talos_service::runtime::ExecutionHost>>,
     pub(crate) resource_stop: tokio_util::sync::CancellationToken,
     _resource_stop_guard: Arc<tokio_util::sync::DropGuard>,
-    pub(crate) worker_registration:
+    pub(crate) connections_session:
         Arc<tokio::sync::Mutex<Option<crate::connections_session::ConnectionsSession>>>,
-    pub(crate) worker_failures: tokio::sync::watch::Sender<Option<talos_error::ApiError>>,
+    pub(crate) registration_failures: tokio::sync::watch::Sender<Option<talos_error::ApiError>>,
+    pub(crate) execution_startup_failures:
+        tokio::sync::watch::Sender<Option<talos_error::ApiError>>,
     pub config: Config,
     pub service: Arc<TalosService>,
     pub event_service: Arc<TimelineEventService>,
@@ -203,14 +205,15 @@ pub async fn run_embedded_app_server(
     Ok(EmbeddedAppServer { log_guard, runtime })
 }
 
-/// Open existing product definitions without starting Worker, Sync, registration or schedulers.
+/// Open existing product definitions without starting execution, Sync, registration or schedulers.
 pub async fn run_embedded_product_server(
     options: Option<&TalosServerOptions>,
-    manage_worker: bool,
+    manage_execution: bool,
 ) -> TalosResult<EmbeddedProductServer> {
     let log_guard = startup::prepare_startup(options)?;
     let config = load_runtime_config()?;
-    let runtime = application_runtime::build_product_runtime(config, None, manage_worker).await?;
+    let runtime =
+        application_runtime::build_product_runtime(config, None, manage_execution).await?;
     Ok(EmbeddedProductServer { log_guard, runtime })
 }
 
@@ -249,7 +252,7 @@ pub fn exit_with_error(context: &str, error: TalosError) -> ! {
 /// Stops local execution and drains product delivery before subscriptions close.
 /// The runtime alone owns final Coordinator and Provider teardown.
 struct ProductDeliveryDrain {
-    worker: talos_service::runtime::ExecutionRuntime,
+    execution: talos_service::runtime::ExecutionRuntime,
     service: Arc<TalosService>,
     automation: Automation,
 }
@@ -260,7 +263,7 @@ impl BackgroundTaskDrain for ProductDeliveryDrain {
         let result = self.automation.shutdown().await;
         self.service.begin_execution_drain();
         let result =
-            application_automation::combine(result, self.worker.stop_execution(timeout).await);
+            application_automation::combine(result, self.execution.stop_execution(timeout).await);
         application_automation::combine(
             result,
             application_automation::drain_product_delivery(&self.service, timeout).await,
@@ -311,9 +314,9 @@ async fn run_json_rpc_stdio_after_startup(
     let desktop_host_bridge = if desktop_host_name.is_some() {
         let bridge = talos_app_server::DesktopHostBridge::new();
         runtime
-            .worker
+            .execution
             .as_ref()
-            .expect("Computer composition owns its embedded Worker")
+            .expect("Computer composition owns its embedded execution runtime")
             .browser()
             .set_backend(talos_browser::NativeBrowser::new(bridge.clone()))?;
         Some(bridge)
@@ -325,10 +328,10 @@ async fn run_json_rpc_stdio_after_startup(
     let app = Arc::new(
         talos_app_server::TalosApplicationAdapter::new(service.clone(), replay_limit)
             .with_drain_provider(Box::new(ProductDeliveryDrain {
-                worker: runtime
-                    .worker
+                execution: runtime
+                    .execution
                     .clone()
-                    .expect("Computer composition owns its embedded Worker"),
+                    .expect("Computer composition owns its embedded execution runtime"),
                 service: service.clone(),
                 automation: runtime.automation.clone(),
             }))
@@ -385,7 +388,7 @@ async fn run_json_rpc_stdio_after_startup(
 
 /// Product capability discovery reports assembly, independently of account settings.
 #[cfg(any(feature = "server", feature = "relay-client", test))]
-pub(crate) fn product_capability_routes(_owner: talos_types::NodeType) -> axum::Router {
+pub(crate) fn product_capability_routes(_policy: talos_types::RuntimePolicy) -> axum::Router {
     axum::Router::new().route(
         "/v1/capabilities",
         axum::routing::get(move || async move {

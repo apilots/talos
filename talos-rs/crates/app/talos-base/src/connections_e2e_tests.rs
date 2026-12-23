@@ -482,7 +482,7 @@ async fn server_product_outbound_relay_serves_models_and_sessions_end_to_end() {
     let home = tempfile::tempdir().unwrap();
     let paths = TalosPaths::from_home(home.path().to_path_buf());
     paths.ensure_base_dirs().unwrap();
-    let credential_file = paths.conf_dir.join("worker.credential");
+    let credential_file = paths.conf_dir.join("computer.credential");
     talos_fs::write_bytes_with(
         &credential_file,
         created.credential.token.as_bytes(),
@@ -601,7 +601,7 @@ async fn server_product_outbound_relay_serves_models_and_sessions_end_to_end() {
     .await;
     assert_eq!(bob_status, StatusCode::FORBIDDEN);
 
-    if let Some(registration) = runtime.worker_registration.lock().await.take() {
+    if let Some(registration) = runtime.connections_session.lock().await.take() {
         registration.shutdown().await.unwrap();
     }
     runtime.shutdown().await.unwrap();
@@ -629,7 +629,7 @@ async fn desktop_relay_delegated_auth_works_end_to_end_with_real_host() {
         session::{SessionStore, SqliteSessionStore},
     };
     use talos_types::{
-        BrowserHostKind, BrowserReadiness, BrowserTargetKind, McpCallToolResponse, NodeType,
+        BrowserHostKind, BrowserReadiness, BrowserTargetKind, McpCallToolResponse, RuntimePolicy,
     };
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -725,14 +725,14 @@ async fn desktop_relay_delegated_auth_works_end_to_end_with_real_host() {
             }
         };
     }
-    macro_rules! expand_desktop_env_rpc {
+    macro_rules! expand_desktop_env_method {
         ($(($method:ident, ($($params:ty)?), $result:ty, ($reserve:expr)))*) => {
             $(desktop_env_rpc!($method, ($($params)?), $result, ($reserve));)*
         };
     }
 
     impl NodeEnvironment for DesktopNodeEnv {
-        agent_protocol::for_each_submit_rpc!(expand_desktop_env_rpc);
+        agent_protocol::for_each_environment_method!(expand_desktop_env_method);
     }
 
     let desktop_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -804,7 +804,7 @@ async fn desktop_relay_delegated_auth_works_end_to_end_with_real_host() {
     let home = tempfile::tempdir().unwrap();
     let paths = TalosPaths::from_home(home.path().to_path_buf());
     paths.ensure_base_dirs().unwrap();
-    let credential_file = paths.conf_dir.join("worker.credential");
+    let credential_file = paths.conf_dir.join("computer.credential");
     talos_fs::write_bytes_with(
         &credential_file,
         created.credential.token.as_bytes(),
@@ -856,7 +856,7 @@ async fn desktop_relay_delegated_auth_works_end_to_end_with_real_host() {
     browser
         .set_desktop_connector(Arc::new(move |request| {
             let local = media_connector.clone();
-            Box::pin(async move { local.attach_local_worker(request).await })
+            Box::pin(async move { local.attach_local_session(request).await })
         }))
         .unwrap();
     let generation = browser.snapshot().unwrap().control.generation;
@@ -895,7 +895,7 @@ async fn desktop_relay_delegated_auth_works_end_to_end_with_real_host() {
             auth_service.clone(),
             Arc::new(OpenModeUserService),
         )
-        .with_node_type(NodeType::Managed),
+        .with_runtime_policy(RuntimePolicy::SharedServer),
     );
     service
         .set_desktop_ingress(Arc::new(
@@ -932,7 +932,7 @@ async fn desktop_relay_delegated_auth_works_end_to_end_with_real_host() {
         product_router,
         product_relay: Default::default(),
         config,
-        node_type: NodeType::Managed,
+        runtime_policy: RuntimePolicy::SharedServer,
         stores: Arc::new(crate::application_host::ApplicationStores {
             storage,
             sessions: sessions_impl,
@@ -940,9 +940,9 @@ async fn desktop_relay_delegated_auth_works_end_to_end_with_real_host() {
         }),
         auth_service,
         service,
-        worker: None,
-        worker_registration: Arc::new(tokio::sync::Mutex::new(Some(session))),
-        worker_failures: tokio::sync::watch::channel(None).0,
+        execution: None,
+        connections_session: Arc::new(tokio::sync::Mutex::new(Some(session))),
+        registration_failures: tokio::sync::watch::channel(None).0,
         local_owner: Default::default(),
         tokens: Default::default(),
         lifecycle: Default::default(),
@@ -1057,7 +1057,7 @@ async fn desktop_relay_delegated_auth_works_end_to_end_with_real_host() {
     assert!(saw_rfb.load(Ordering::Acquire));
 
     drop(alice_ws);
-    if let Some(registration) = host.worker_registration.lock().await.take() {
+    if let Some(registration) = host.connections_session.lock().await.take() {
         registration.shutdown().await.unwrap();
     }
     host.shutdown().await.unwrap();

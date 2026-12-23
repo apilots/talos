@@ -30,7 +30,7 @@ impl NativeJobHost for ApplicationNativeJobHost {
                     "Native job host is unavailable",
                 )
             })?;
-            if host.worker.is_none() {
+            if host.execution.is_none() {
                 return Err(scope_denied());
             }
             if !actor.auth_disabled && !host.owns_local_computer(actor).await? {
@@ -59,8 +59,8 @@ impl NativeJobHost for ApplicationNativeJobHost {
                 {
                     return Err(scope_denied());
                 }
-                if let Some(worker) = &host.worker {
-                    worker
+                if let Some(execution) = &host.execution {
+                    execution
                         .verify_anonymous_profile_owner(&actor.user_id)
                         .await?;
                 }

@@ -17,7 +17,7 @@ async fn message_queue_handlers_return_shared_queue_and_typed_full_error() {
     let mut config = test_config();
     config.agent.message_queue.max_messages_per_session = 1;
     let state = build_test_state(TestStateConfig {
-        worker_fixture: Some(running_agent_events("mock-session", "turn-1").await),
+        execution_fixture: Some(running_agent_events("mock-session", "turn-1").await),
         base_config: config,
         ..Default::default()
     })
@@ -71,7 +71,7 @@ async fn message_queue_handlers_return_shared_queue_and_typed_full_error() {
 #[tokio::test]
 async fn session_sse_delivers_live_message_queue_change_without_timeline_id() {
     let state = build_test_state(TestStateConfig {
-        worker_fixture: Some(running_agent_events("mock-session", "turn-1").await),
+        execution_fixture: Some(running_agent_events("mock-session", "turn-1").await),
         ..Default::default()
     })
     .await;

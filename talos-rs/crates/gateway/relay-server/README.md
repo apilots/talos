@@ -47,7 +47,7 @@ transport and can read relayed requests and responses.
   updates its deadline without interrupting existing requests. Host task abort,
   logout, retirement, and shutdown cancel all child delivery scopes.
 - Dropping delivery cancels only that HTTP stream. Already admitted Agent turns
-  retain the Worker execution lifetime and are observed through bounded cursor
+  retain the Computer execution lifetime and are observed through bounded cursor
   replay after reconnecting.
 - HTTP Upgrade and provisional responses are rejected. Existing permissioned
   node media transports retain WebSocket desktop/browser delivery.

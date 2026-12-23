@@ -16,13 +16,13 @@ impl TalosService {
                 .await?;
             self.access
                 .coordinator()
-                .node_environment(&node, &actor.user_id)
+                .local_environment(&node, &actor.user_id)
                 .await?
         } else {
-            self.worker_environment(actor, node.as_deref()).await?
+            self.local_environment(actor, node.as_deref()).await?
         };
         environment
-            .get_config(crate::access::worker_environment_context(actor), request)
+            .get_config(crate::access::environment_context(actor), request)
             .await
     }
     pub async fn update_config(
@@ -45,9 +45,9 @@ impl TalosService {
         } else {
             None
         };
-        let environment = self.worker_environment(actor, Some(&node)).await?;
+        let environment = self.local_environment(actor, Some(&node)).await?;
         environment
-            .update_config(crate::access::worker_environment_context(actor), request)
+            .update_config(crate::access::environment_context(actor), request)
             .await
     }
     pub async fn delete_config(
@@ -61,9 +61,9 @@ impl TalosService {
             .unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned());
         let node = self.resolve_computer_node(actor, &node).await?;
         let _guard = self.execution_gate.for_key(&node).write_owned().await;
-        let environment = self.worker_environment(actor, Some(&node)).await?;
+        let environment = self.local_environment(actor, Some(&node)).await?;
         environment
-            .delete_config(crate::access::worker_environment_context(actor), request)
+            .delete_config(crate::access::environment_context(actor), request)
             .await
     }
     pub async fn reload_config(
@@ -77,9 +77,9 @@ impl TalosService {
             .unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned());
         let node = self.resolve_computer_node(actor, &node).await?;
         let _guard = self.execution_gate.for_key(&node).write_owned().await;
-        let environment = self.worker_environment(actor, Some(&node)).await?;
+        let environment = self.local_environment(actor, Some(&node)).await?;
         environment
-            .reload_config(crate::access::worker_environment_context(actor), request)
+            .reload_config(crate::access::environment_context(actor), request)
             .await
     }
 }

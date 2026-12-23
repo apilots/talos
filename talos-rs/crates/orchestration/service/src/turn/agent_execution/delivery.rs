@@ -111,7 +111,7 @@ impl AgentExecutionDriver {
                 let last = page.events.last().ok_or_else(|| {
                     TalosError::new(
                         ErrorCode::Conflict,
-                        "Worker replay ended before the copied Fork boundary.",
+                        "Execution replay ended before the copied Fork boundary.",
                     )
                 })?;
                 page.next_cursor = last.cursor.clone();
@@ -138,7 +138,7 @@ impl AgentExecutionDriver {
                 }
             }
             // A lost Spawn response must replay directory discovery before cursor advance.
-            // Resolve identities from the Worker tree, never from untrusted tool content.
+            // Resolve identities from the execution tree, never from untrusted tool content.
             if cutoff.is_none() {
                 let (spawned, started) = referenced_children(&page.events);
                 if !spawned.is_empty() {
@@ -155,7 +155,7 @@ impl AgentExecutionDriver {
                             if started.contains(child.id.as_str())
                                 && !self.has_live_execution(&child.id)
                             {
-                                turns.observe_worker(&child, u64::MAX);
+                                turns.observe_execution(&child, u64::MAX);
                             }
                         }
                     }
@@ -217,7 +217,7 @@ impl AgentExecutionDriver {
                 .await
             {
                 // Recovery can rewind delivery between reading a page and acknowledging it.
-                // Re-read once from the Worker, never acknowledge across a gap.
+                // Re-read once from the execution store, never acknowledge across a gap.
                 Err(error)
                     if !replayed_rewind && requested > 0 && error.is_code(ErrorCode::Conflict) =>
                 {

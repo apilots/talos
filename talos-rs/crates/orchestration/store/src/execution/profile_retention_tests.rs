@@ -32,7 +32,7 @@ fn update(id: &str, completed_at_ms: i64) -> TurnUsageUpdate {
 #[tokio::test]
 async fn retention_stops_after_configured_batch_limit() {
     let directory = tempfile::tempdir().unwrap();
-    let execution = SqliteExecutionStore::open(&directory.path().join("worker.sqlite"))
+    let execution = SqliteExecutionStore::open(&directory.path().join("execution.sqlite"))
         .await
         .unwrap();
     let store = execution.profile_store();

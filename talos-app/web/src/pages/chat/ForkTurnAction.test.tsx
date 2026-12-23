@@ -27,19 +27,19 @@ function Location() {
 
 it("branches at the selected Turn and opens the returned Session on its Computer", async () => {
   generateSessionId.mockReturnValue("fork-request");
-  fork.mockResolvedValue({ id: "child", nodeId: "worker" });
+  fork.mockResolvedValue({ id: "child", nodeId: "computer" });
   render(
     <QueryClientProvider client={new QueryClient()}>
       <MemoryRouter>
-        <ForkTurnAction sessionId="parent" turnId="turn-two" computerId="worker" />
+        <ForkTurnAction sessionId="parent" turnId="turn-two" computerId="computer" />
         <Location />
       </MemoryRouter>
     </QueryClientProvider>,
   );
   fireEvent.keyDown(screen.getByRole("button", { name: "More response actions" }), { key: "Enter" });
   fireEvent.click(await screen.findByRole("menuitem", { name: "Branch in new chat" }));
-  await waitFor(() => expect(screen.getByText("/sessions/child?computerId=worker")).toBeTruthy());
-  expect(getTalosClient).toHaveBeenCalledWith({ sessionId: "parent", nodeId: "worker" });
+  await waitFor(() => expect(screen.getByText("/sessions/child?computerId=computer")).toBeTruthy());
+  expect(getTalosClient).toHaveBeenCalledWith({ sessionId: "parent", nodeId: "computer" });
   expect(fork).toHaveBeenCalledOnce();
   expect(fork).toHaveBeenCalledWith({ sessionId: "parent", atTurnId: "turn-two", requestId: "fork-request" });
 });

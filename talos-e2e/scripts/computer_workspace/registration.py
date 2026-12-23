@@ -79,7 +79,7 @@ class Desktop:
             current = self.call('desktop/computerIdentity')
             return current if current['nodeId'] != 'local' else None
 
-        return wait_for(identity, f'{self.name} Worker enrollment')
+        return wait_for(identity, f'{self.name} Computer enrollment')
 
     def close(self):
         if self.process.poll() is None:
@@ -168,7 +168,7 @@ def run(cluster):
         runner = config['agent_node']['runner']
         credential = Path(runner['credential_file'])
         require(runner['node_id'] == node_id and runner['control_plane_endpoint'] == cluster.ingress, 'Saved identity mismatch')
-        require(credential.parent == home / 'conf' and credential.stat().st_mode & 0o777 == 0o600, 'Worker credential location/permissions')
+        require(credential.parent == home / 'conf' and credential.stat().st_mode & 0o777 == 0o600, 'Computer credential location/permissions')
         require((home / 'data/talos.db').exists(), 'Desktop management runtime did not create its product DB')
         secrets = [credential.read_text(), json.loads((home / 'auth/cloud-session.json').read_text())['access_token']]
         require(all(secret not in json.dumps(identity) for secret in secrets), 'Safe identity response leaked a credential')
@@ -198,7 +198,7 @@ def run(cluster):
                            'Real lease renewal', seconds=75)
         require(cluster.connections_query('SELECT lease_token_hash FROM agent_nodes WHERE node_id = ?', (node_id,))[0][0] == initial_lease,
                 'Lease extension was re-registration instead of RenewLease')
-        proof('worker_real_heartbeat_and_renewal', renewed)
+        proof('computer_real_heartbeat_and_renewal', renewed)
 
         data(public(cluster, f'/v1/computers/{node_id}/name', method='PATCH',
                     body={'nodeId': node_id, 'displayName': 'Renamed personal computer'}))
@@ -265,7 +265,7 @@ def run(cluster):
         require(info(cluster, node_id)['leaseExpiresAt'] is None, 'Sign-out did not unregister')
         require(first.call('auth/session/read', {})['session'] is None, 'Sign-out retained login')
         first.login('bob')
-        require(info(cluster, node_id)['leaseExpiresAt'] is None, 'Other account resumed old owner Worker')
+        require(info(cluster, node_id)['leaseExpiresAt'] is None, 'Other account resumed old owner Computer')
         require('error' in first.request('desktop/computerEnroll', {'nodeId': None}, token=first.login_tokens[-1]),
                 'Other account reused stored identity')
         first.call('auth/session/clear', {})
@@ -277,7 +277,7 @@ def run(cluster):
         require(not http(cluster.cloud_url + '/v1/auth/introspect', {'token': logout_token})['active'],
                 'Logout did not revoke actual login token')
         require(first.call('auth/session/read', {})['session'] is None, 'Logout retained cache')
-        require(info(cluster, node_id)['leaseExpiresAt'] is None, 'Logout retained Worker lease')
+        require(info(cluster, node_id)['leaseExpiresAt'] is None, 'Logout retained Computer lease')
         proof('real_logout_revokes_login_and_unregisters')
     finally:
         if second is not None:
@@ -285,7 +285,7 @@ def run(cluster):
         first.close()
     for path in REPORT.glob('*.log'):
         contents = path.read_text(errors='replace')
-        require(all(secret not in contents for secret in secrets), f'Worker/login secret leaked into {path.name}')
+        require(all(secret not in contents for secret in secrets), f'Computer/login secret leaked into {path.name}')
     proof('registration_secrets_not_logged')
 
 

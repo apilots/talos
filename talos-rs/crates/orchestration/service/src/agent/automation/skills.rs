@@ -10,10 +10,7 @@ impl AutomationSkillResolver for LocalSkills {
     {
         Box::pin(async move {
             let environment = self.0.as_deref().ok_or_else(|| {
-                TalosError::new(
-                    ErrorCode::ServiceUnavailable,
-                    "Worker Skills are unavailable.",
-                )
+                TalosError::new(ErrorCode::ServiceUnavailable, "Skills are unavailable.")
             })?;
             let context = EnvironmentContext {
                 user_id: session.session.workspace.user_id.clone(),
@@ -74,7 +71,7 @@ async fn local_skills_selects_only_system_documents_despite_external_collision()
     let plugins =
         PluginManagerService::with_manager(talos_plugin::PluginManager::with_state_store(
             config.agent.kernel.plugins.clone(),
-            talos_plugin::PluginStateStore::new(home.path().join("worker-plugin-state")),
+            talos_plugin::PluginStateStore::new(home.path().join("plugin-state")),
         ));
 
     let environment = Arc::new(

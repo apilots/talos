@@ -53,7 +53,7 @@ impl Components {
             })? {
                 return Err(TalosError::from_source(
                     ErrorCode::ServiceUnavailable,
-                    "A managed browser component exited. Restart this Worker before continuing.",
+                    "A managed browser component exited. Restart the runtime before continuing.",
                     std::io::Error::other(format!("Component {index} exited with {status}.")),
                 ));
             }
@@ -203,7 +203,7 @@ impl ManagedBrowser {
         let lock = talos_fs::StdFileSystem
             .try_file_lock(&root.join("desktop.lock"))?
             .ok_or_else(|| {
-                TalosError::new(ErrorCode::Conflict, "Another Worker owns this desktop.")
+                TalosError::new(ErrorCode::Conflict, "Another runtime owns this desktop.")
             })?;
         let authority = root.join("Xauthority");
         let mut auth = Command::new("/usr/bin/xauth");
@@ -328,12 +328,14 @@ impl ManagedBrowser {
         let mut background = BrowserProcess::spawn(background, self.driver.cleanup.clone())?;
         let result = background.wait().await.map_err(|error| {
             TalosError::internal_with_source(
-                "Failed to prepare the Worker desktop background.",
+                "Failed to prepare the managed desktop background.",
                 error,
             )
         })?;
         if !result.success() {
-            return Err(unavailable("The Worker desktop background is unavailable."));
+            return Err(unavailable(
+                "The managed desktop background is unavailable.",
+            ));
         }
         let mut dock = command("/usr/bin/tint2", &authority);
         dock.args(["-c", "/opt/talos/browser/desktop/tint2rc"])
@@ -398,7 +400,7 @@ impl BrowserBackend for ManagedBrowser {
     fn readiness(&self, target: BrowserTargetKind) -> BrowserReadiness {
         if target != BrowserTargetKind::Managed {
             return BrowserReadiness::Unavailable {
-                error: unavailable("Docker Workers use their managed browser.").to_api_error(),
+                error: unavailable("Docker containers use their managed browser.").to_api_error(),
             };
         }
         match &*self.status.borrow() {
@@ -437,21 +439,21 @@ impl BrowserBackend for ManagedBrowser {
     fn connect(&self, _user: String) -> BrowserFuture<'_, ()> {
         Box::pin(async {
             Err(unavailable(
-                "Docker Workers do not connect a user's native Chrome.",
+                "Docker containers do not connect a user's native Chrome.",
             ))
         })
     }
     fn disconnect(&self, _user: String) -> BrowserFuture<'_, ()> {
         Box::pin(async {
             Err(unavailable(
-                "Docker Workers do not connect a user's native Chrome.",
+                "Docker containers do not connect a user's native Chrome.",
             ))
         })
     }
     fn open_local(&self, _user: String) -> BrowserFuture<'_, ()> {
         Box::pin(async {
             Err(unavailable(
-                "Open this Docker Worker's remote desktop from the conversation.",
+                "Open this Docker container's remote desktop from the conversation.",
             ))
         })
     }
@@ -561,7 +563,7 @@ fn protect_directory(path: &Path) -> TalosResult<()> {
     }
     Ok(())
 }
-// Called under the exclusive Worker profile lock. Docker replaces the hostname
+// Called under the exclusive browser profile lock. Docker replaces the hostname
 // and private /tmp on recreation, while the user-data directory survives.
 #[cfg(any(target_os = "linux", all(test, unix)))]
 fn recover_container_profile(profile: &Path, hostname: &str) -> std::io::Result<()> {

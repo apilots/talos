@@ -48,7 +48,7 @@ describe("ChatSessionPage", () => {
     Element.prototype.scrollIntoView = vi.fn();
     resetChatSessionPageMocks();
     apiMocks.node = "local";
-    apiMocks.list.mockReset().mockResolvedValue({ data: ["goal", "loop"].map((name) => ({ name, scope: "system", enabled: true, read_only: true, path: `/actual-worker/${name}/SKILL.md` })) });
+    apiMocks.list.mockReset().mockResolvedValue({ data: ["goal", "loop"].map((name) => ({ name, scope: "system", enabled: true, read_only: true, path: `/actual-computer/${name}/SKILL.md` })) });
     mocks.setDraft.mockReset();
   });
 
@@ -181,7 +181,7 @@ describe("ChatSessionPage", () => {
     expect(mocks.mutatePermissionMode).toHaveBeenCalledWith(null);
   });
 
-  it("follows the worker default until the user explicitly pins the same mode", () => {
+  it("follows the computer default until the user explicitly pins the same mode", () => {
     mocks.realComposer = true;
     const view = renderSessionPage();
     expect(screen.getByRole("button", { name: "Default · Full access" })).toBeTruthy();

@@ -1,4 +1,4 @@
-//! Resolve execution inputs from the local Worker.
+//! Resolve execution inputs from the local execution runtime.
 use super::*;
 use agent_protocol::{AgentSessionContext, EnvironmentContext, NodeEnvironment};
 
@@ -13,12 +13,12 @@ impl SessionService {
             workspace_id,
         }
     }
-    pub(crate) async fn worker_environment(
+    pub(crate) async fn local_environment(
         &self,
         node_id: &str,
         user_id: &str,
     ) -> TalosResult<Arc<dyn NodeEnvironment>> {
-        self.coordinator.node_environment(node_id, user_id).await
+        self.coordinator.local_environment(node_id, user_id).await
     }
     /// A claimed Session keeps its original filesystem namespace independently of its owner.
     pub(crate) async fn workspace_user_id(&self, record: &SessionRecord) -> TalosResult<String> {
@@ -54,7 +54,7 @@ impl SessionService {
         match directory {
             None => Ok(None),
             Some(directory) => self
-                .worker_environment(node_id, user_id)
+                .local_environment(node_id, user_id)
                 .await?
                 .validate_project_directory(Self::environment_context(user_id, None), directory)
                 .await

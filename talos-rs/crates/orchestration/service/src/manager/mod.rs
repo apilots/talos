@@ -37,12 +37,12 @@ impl Manager {
         self.files.as_ref().ok_or_else(|| {
             TalosError::new(
                 ErrorCode::ServiceUnavailable,
-                "Worker files are unavailable.",
+                "Execution files are unavailable.",
             )
         })
     }
 
-    /// The Worker passes its live configuration and host home at composition.
+    /// The runtime passes its live configuration and host home at composition.
     pub fn new(config: Arc<RwLock<Config>>, home: Option<PathBuf>) -> Self {
         Self {
             files: None,
@@ -118,7 +118,7 @@ impl Manager {
         self.definitions.as_ref().ok_or_else(|| {
             TalosError::new(
                 ErrorCode::ServiceUnavailable,
-                "Worker Agent management is unavailable.",
+                "Execution Agent management is unavailable.",
             )
         })
     }
@@ -127,7 +127,7 @@ impl Manager {
         self.config_service.as_ref().ok_or_else(|| {
             TalosError::new(
                 ErrorCode::ServiceUnavailable,
-                "Worker configuration service is unavailable",
+                "Execution configuration service is unavailable",
             )
         })
     }
@@ -152,7 +152,7 @@ impl Manager {
         }
     }
 
-    /// Starts authorization only for this Worker's configured callback authority.
+    /// Starts authorization only for this runtime's configured callback authority.
     pub async fn start_mcp_authentication(
         &self,
         context: EnvironmentContext,
@@ -178,14 +178,14 @@ impl Manager {
         self.plugins.as_ref().ok_or_else(|| {
             TalosError::new(
                 ErrorCode::ServiceUnavailable,
-                "Worker plugin management is unavailable",
+                "Execution plugin management is unavailable",
             )
         })
     }
     fn snapshot(&self) -> Config {
         self.config
             .read()
-            .expect("Worker config lock poisoned")
+            .expect("Execution config lock poisoned")
             .clone()
     }
 }
@@ -194,7 +194,7 @@ pub(crate) fn actor(context: &EnvironmentContext) -> TalosResult<Actor> {
     if context.user_id.trim().is_empty() {
         return Err(TalosError::new(
             ErrorCode::InvalidRequest,
-            "Worker actor cannot be empty",
+            "Execution actor cannot be empty",
         ));
     }
     Ok(Actor::regular(&context.user_id).with_username(context.username.clone()))

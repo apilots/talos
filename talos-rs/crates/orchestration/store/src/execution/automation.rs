@@ -1,4 +1,4 @@
-//! Goal and Loop persistence shares the Worker journal writer transaction.
+//! Goal and Loop persistence shares the execution journal writer transaction.
 use super::{database_error, decode, encode, SqliteExecutionStore};
 use agent_protocol::AgentContext;
 use sqlx::{Sqlite, Transaction};

@@ -79,7 +79,7 @@ pub struct TimelineActiveTurn {
     pub automation_input: Option<talos_types::AutomationInputOrigin>,
     pub identity: AgentTurnRef,
     pub initial_message_id: Option<String>,
-    /// Observed execution state, derived only from committed Worker facts.
+    /// Observed execution state, derived only from committed execution runtime facts.
     pub state: crate::ActiveTurnState,
     /// Product management has requested cancellation; this is not an execution fact.
     pub cancellation_requested: bool,

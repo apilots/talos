@@ -17,7 +17,7 @@ impl SessionAutomationService {
     }
     pub(crate) async fn continue_goal(
         &self,
-        worker: &ExecutionEngine,
+        execution: &ExecutionEngine,
         binding: &Arc<BoundSession>,
         bind: &QueueResourceBinder,
         now: i64,
@@ -77,7 +77,7 @@ impl SessionAutomationService {
             let input = automation
                 .skill_input(session, AutomationMode::Goal, goal.objective)
                 .await?;
-            worker
+            execution
                 .submit_local_input(
                     binding,
                     bind,

@@ -7,15 +7,15 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { BrowserSnapshot } from "@talos/sdk-browser";
 import {ComputerBrowserConfiguration} from "./ComputerBrowserConfiguration";
 import {useAppStore} from "@/shared/store/app-store";
-const mocks = vi.hoisted(() => ({ operate: vi.fn(), localId:"worker" as string|null,desktop:true }));
+const mocks = vi.hoisted(() => ({ operate: vi.fn(), localId:"computer" as string|null,desktop:true }));
 vi.mock("@/features/computers", async () => ({
-  useBrowser:(await import("@/features/computers/browser-query")).useBrowser, useSelectedComputerId: () => "worker",useComputers:()=>({localId:mocks.localId}),
+  useBrowser:(await import("@/features/computers/browser-query")).useBrowser, useSelectedComputerId: () => "computer",useComputers:()=>({localId:mocks.localId}),
   useProductScope:()=>"alice",
 }));
 vi.mock("@/features/computers/hooks",()=>({useProductScope:()=>"alice"}));
 vi.mock("@/shared/api/desktop-client",()=>({isDesktopRuntime:()=>mocks.desktop,getDesktopBridge:()=>null}));
 vi.mock("@/shared/api/client", () => ({ getTalosClient: () => ({ browser: { operate: mocks.operate } }) }));
-afterEach(() => { cleanup();useAppStore.setState({workspaceWindows:[],workspaceActiveKey:null,workspaceOpen:false,workspaceExpanded:false}); vi.resetAllMocks();mocks.localId="worker";mocks.desktop=true; });
+afterEach(() => { cleanup();useAppStore.setState({workspaceWindows:[],workspaceActiveKey:null,workspaceOpen:false,workspaceExpanded:false}); vi.resetAllMocks();mocks.localId="computer";mocks.desktop=true; });
 function snapshot(): BrowserSnapshot {
   return { enabled: true, host: "desktop", selectedTargetId: "managed", targets: [
     { targetId: "managed", displayName: "Talos browser", kind: "managed", readiness: { status: "ready" }, localOpen: "desktopOwned" },
@@ -25,7 +25,7 @@ function snapshot(): BrowserSnapshot {
 function setup(value: BrowserSnapshot) {
   mocks.operate.mockResolvedValue(value);
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={query}><ComputerBrowserConfiguration nodeId="worker"/></QueryClientProvider>);
+  render(<QueryClientProvider client={query}><ComputerBrowserConfiguration nodeId="computer"/></QueryClientProvider>);
   return query;
 }
 it("preserves both Desktop browser choices and sends a revision-bound target change", async () => {

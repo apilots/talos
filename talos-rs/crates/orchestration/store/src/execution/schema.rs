@@ -5,7 +5,7 @@ impl SqliteExecutionStore {
     pub async fn open(path: &Path) -> TalosResult<Self> {
         if let Some(parent) = path.parent() {
             tokio::fs::create_dir_all(parent).await.map_err(|error| {
-                TalosError::internal_with_source("Create Worker execution directory.", error)
+                TalosError::internal_with_source("Create execution directory.", error)
             })?;
         }
         let pool = connect(
@@ -34,7 +34,10 @@ impl SqliteExecutionStore {
     /// Join without creating storage, changing journal mode, migrating, or repairing logs.
     pub async fn open_current(path: &Path) -> TalosResult<Self> {
         Self::open_existing(path).await?.ok_or_else(|| {
-            TalosError::new(ErrorCode::InvalidRequest, "No initialized Worker journal.")
+            TalosError::new(
+                ErrorCode::InvalidRequest,
+                "No initialized execution journal.",
+            )
         })
     }
 

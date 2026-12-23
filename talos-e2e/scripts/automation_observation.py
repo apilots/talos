@@ -6,7 +6,7 @@ import re
 import sqlite3
 
 
-def worker_database(home):
+def node_database(home):
     return Path(home) / 'data/talos.db'
 
 
@@ -90,7 +90,7 @@ def session_display(database, session):
 if __name__ == '__main__':
     import sys
 
-    snapshot = session_display(worker_database(sys.argv[1]), sys.argv[2])
+    snapshot = session_display(node_database(sys.argv[1]), sys.argv[2])
     if len(sys.argv) == 4:
         Path(sys.argv[3]).write_text(json.dumps(snapshot, indent=2), encoding='utf-8')
     print(json.dumps(snapshot))

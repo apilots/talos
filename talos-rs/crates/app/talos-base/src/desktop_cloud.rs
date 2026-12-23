@@ -1,4 +1,4 @@
-//! Connect native desktop media and forward ordinary remote Worker jobs to their Server.
+//! Connect native desktop media and forward ordinary remote jobs to their Server.
 use std::time::Duration;
 
 use reqwest::{Client, Method, Url};

@@ -3,7 +3,7 @@ use crate::Actor;
 use talos_types::{GitCheckoutRequest, GitCheckoutResponse, GitCheckoutSource, SessionKind};
 
 impl TalosService {
-    /// Manage the authenticated Session on its owning Worker, never a client-supplied node.
+    /// Manage the authenticated Session on its execution host, never a client-supplied node.
     pub async fn manage_git_worktree(
         &self,
         actor: &Actor,
@@ -64,9 +64,9 @@ impl TalosService {
                 directory
             }
         };
-        self.worker_environment(actor, Some(talos_types::LOCAL_COMPUTER_ID))
+        self.local_environment(actor, Some(talos_types::LOCAL_COMPUTER_ID))
             .await?
-            .git_checkout(crate::access::worker_environment_context(actor), directory)
+            .git_checkout(crate::access::environment_context(actor), directory)
             .await
     }
 }

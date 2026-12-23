@@ -34,7 +34,7 @@ describe("Desktop product composition", () => {
     const invoke = installHost();
     const fetcher = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Public G offline"));
     const health = await getGatewayHealth();
-    useAppStore.getState().setConnection({ controlPlaneEndpoint: health.desktopWorker!.controlPlaneEndpoint!, authToken: "actor", authStatus: "authenticated", userId: "alice" });
+    useAppStore.getState().setConnection({ controlPlaneEndpoint: health.desktopComputer!.controlPlaneEndpoint!, authToken: "actor", authStatus: "authenticated", userId: "alice" });
     await expect(getCurrentUserWithToken("actor")).resolves.toMatchObject({ user_id: "alice" });
     await getTalosClient().models.list({ nodeId: "computer-a" });
     expect(invoke).toHaveBeenCalledWith("user/current", {}, { actorCredentials: { credential: { type: "existing_session_token", token: "actor" } } });
@@ -42,7 +42,7 @@ describe("Desktop product composition", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
-  it("keeps anonymous execution on its local stdio Worker", async () => {
+  it("keeps anonymous execution on its local stdio runtime", async () => {
     const invoke = installHost();
     const fetcher = vi.spyOn(globalThis, "fetch");
     await getGatewayHealth();

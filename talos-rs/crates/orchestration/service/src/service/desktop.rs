@@ -59,7 +59,7 @@ impl TalosService {
         }
         let environment = self.access.desktop_environment(actor, &node_id).await?;
         let snapshot = environment
-            .snapshot(crate::access::worker_environment_context(actor))
+            .snapshot(crate::access::environment_context(actor))
             .await?;
         if let BrowserDisplayCapability::Unavailable { reason } = snapshot.display {
             return Err(TalosError::localized(
@@ -95,8 +95,8 @@ impl TalosService {
         let result = async {
             environment
                 .open(
-                    crate::access::worker_environment_context(actor),
-                    WorkerDesktopOpen {
+                    crate::access::environment_context(actor),
+                    DesktopSessionOpen {
                         binding: binding.clone(),
                         nonce: reservation.nonce,
                     },
@@ -185,7 +185,7 @@ impl TalosService {
             .desktop_environment(actor, &route.node_id)
             .await?;
         let snapshot = environment
-            .snapshot(crate::access::worker_environment_context(actor))
+            .snapshot(crate::access::environment_context(actor))
             .await?;
         if !snapshot.enabled
             || snapshot.control.generation != route.binding.generation

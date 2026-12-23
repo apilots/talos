@@ -1,4 +1,4 @@
-//! The Worker owns local file metadata and resolves Library references from
+//! The execution runtime owns local file metadata and resolves Library references from
 //! its authoritative journal before applying tags, cursor and page size.
 use super::FileService;
 use std::{collections::BTreeSet, sync::Arc};
@@ -6,15 +6,15 @@ use talos_error::{TalosError, TalosResult};
 use talos_store::SqliteExecutionStore;
 
 impl FileService {
-    /// Connect before Worker startup. The runtime recovers uploads only after
-    /// the exclusive startup owner has installed the Worker schema.
+    /// Connect before execution startup. The runtime recovers uploads only after
+    /// the exclusive startup owner has installed the execution schema.
     pub async fn connect(config: &talos_config::Config) -> TalosResult<Arc<Self>> {
         let catalog = talos_storage::SqliteStorage::new(
             config
                 .talos_paths()
                 .sqlite_db
                 .to_str()
-                .ok_or_else(|| TalosError::internal("Invalid Worker catalog path"))?,
+                .ok_or_else(|| TalosError::internal("Invalid execution catalog path"))?,
         )
         .await?;
         Self::open(config, &catalog)

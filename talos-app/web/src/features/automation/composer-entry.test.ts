@@ -9,21 +9,21 @@ afterEach(async () => { await i18n.changeLanguage("en"); });
 function client() {
   const list = vi.fn().mockResolvedValue({ data: [
     { name: "goal", scope: "project", path: "/project/goal/SKILL.md", enabled: true, read_only: false },
-    { name: "goal", scope: "system", path: "/actual-worker/system/goal/SKILL.md", enabled: true, read_only: true },
-    { name: "loop", scope: "system", path: "/actual-worker/system/loop/SKILL.md", enabled: true, read_only: true },
+    { name: "goal", scope: "system", path: "/actual-computer/system/goal/SKILL.md", enabled: true, read_only: true },
+    { name: "loop", scope: "system", path: "/actual-computer/system/loop/SKILL.md", enabled: true, read_only: true },
   ] });
   const resolveCommand = vi.fn().mockResolvedValue({ command: null });
   setTalosClientFactory(() => ({ skills: { list }, automation: { resolveCommand } }) as unknown as TalosWebClient);
   return { list, resolveCommand };
 }
 describe("explicit composer automation entry", () => {
-  it("resolves Add and slash on the actual Worker and does not choose a same-name project Skill", async () => {
+  it("resolves Add and slash on the actual Computer and does not choose a same-name project Skill", async () => {
     const mocks = client();
     const fromAdd = await prepareAutomationMessage("Fix CI", "goal", "remote-node");
     mocks.resolveCommand.mockResolvedValue({ command: { type: "activate", mode: "goal", prompt: "Fix CI" } });
     const fromSlash = await prepareAutomationMessage("/goal Fix CI", undefined, "remote-node");
     expect(fromAdd).toEqual(fromSlash);
-    expect(fromAdd).toEqual({ kind: "message", prompt: "Fix CI", skillSelection: { name: "goal", path: "/actual-worker/system/goal/SKILL.md" } });
+    expect(fromAdd).toEqual({ kind: "message", prompt: "Fix CI", skillSelection: { name: "goal", path: "/actual-computer/system/goal/SKILL.md" } });
     expect(mocks.list).toHaveBeenCalledWith({ nodeId: "remote-node", include_disabled: false });
     expect(mocks.resolveCommand).toHaveBeenCalledWith({ text: "/goal Fix CI" });
   });

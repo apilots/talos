@@ -18,7 +18,7 @@ pub struct SkillsService {
 }
 
 impl SkillsService {
-    /// Uses the existing Worker installation owner.
+    /// Uses the existing plugin installation owner.
     pub fn new(config: SkillsRuntimeConfig, plugins: PluginManagerService) -> Self {
         Self { config, plugins }
     }

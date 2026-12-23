@@ -488,7 +488,7 @@ fn definition_commands_do_not_start_a_second_executor() {
         let command = Cli::try_parse_from(args).unwrap().command.unwrap();
         assert!(product_only(&command));
         assert_eq!(
-            needs_worker_management(&command),
+            needs_execution_management(&command),
             !matches!(command, Commands::Models(_) | Commands::Status)
         );
     }
@@ -525,7 +525,7 @@ async fn exec_preserves_the_typed_cleanup_error_when_observation_ends() {
             content: talos_sdk::SystemNoticeContent::Error(
                 talos_error::TalosError::new(
                     ErrorCode::RunCleanupUnconfirmed,
-                    "Worker cleanup remains unconfirmed.",
+                    "Execution cleanup remains unconfirmed.",
                 )
                 .to_api_error(),
             ),
@@ -537,7 +537,7 @@ async fn exec_preserves_the_typed_cleanup_error_when_observation_ends() {
         .send(
             talos_error::TalosError::new(
                 ErrorCode::RunCleanupUnconfirmed,
-                "Worker cleanup remains unconfirmed.",
+                "Execution cleanup remains unconfirmed.",
             )
             .to_api_error(),
         )

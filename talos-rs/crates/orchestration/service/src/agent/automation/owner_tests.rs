@@ -34,7 +34,7 @@ where
     .unwrap();
 }
 
-fn worker(
+fn execution_host(
     home: &tempfile::TempDir,
     store: Arc<talos_store::SqliteExecutionStore>,
     agent: &str,
@@ -98,7 +98,7 @@ fn create_goal() -> AutomationCommand {
 async fn exercise_local() {
     let home = tempfile::tempdir().unwrap();
     let store = open_journal(home.path()).await;
-    let (host, provider) = worker(&home, store.clone(), TEST_AGENT_ID);
+    let (host, provider) = execution_host(&home, store.clone(), TEST_AGENT_ID);
     let client: Arc<dyn AgentHarness> = host
         .execution
         .local_harness(
@@ -154,7 +154,7 @@ async fn exercise_local() {
         }
     })
     .await
-    .expect("Worker should schedule without any further request");
+    .expect("Execution runtime should schedule without any further request");
     let origin = store
         .turn_automation_origin(&identity)
         .await
@@ -186,12 +186,12 @@ async fn exercise_local() {
     .await;
 }
 #[tokio::test]
-async fn local_worker_advances_a_goal_without_management_requests() {
+async fn local_execution_advances_a_goal_without_management_requests() {
     exercise_local().await;
 }
 
 #[tokio::test]
-async fn cli_management_joins_live_and_closed_worker_without_admitting_turns() {
+async fn cli_management_joins_live_and_closed_execution_without_admitting_turns() {
     use agent_protocol::QueueCommand;
     use talos_types::{GoalStatus, LoopAction, LoopStatus};
     let home = tempfile::tempdir().unwrap();
@@ -203,7 +203,7 @@ async fn cli_management_joins_live_and_closed_worker_without_admitting_turns() {
         .initialize()
         .await
         .unwrap();
-    let (host, _) = worker(&home, journal, "default");
+    let (host, _) = execution_host(&home, journal, "default");
     let executor = &host.execution;
     let store = &executor.automation_service().unwrap().store;
     let live = executor
@@ -312,7 +312,7 @@ async fn failed_binding_updates_keep_queued_dispatch_and_automation() {
     use talos_types::UserPermissionMode;
     let home = tempfile::tempdir().unwrap();
     let store = open_journal(home.path()).await;
-    let (host, _) = worker(&home, store.clone(), TEST_AGENT_ID);
+    let (host, _) = execution_host(&home, store.clone(), TEST_AGENT_ID);
     let peer = uuid::Uuid::new_v4().to_string();
     let client = host
         .execution
@@ -353,7 +353,7 @@ async fn failed_binding_updates_keep_queued_dispatch_and_automation() {
 
     // Fail a plain refresh after the idle gate has installed the candidate binding.
     let db = sqlx::SqlitePool::connect_with(
-        sqlx::sqlite::SqliteConnectOptions::new().filename(home.path().join("worker.sqlite")),
+        sqlx::sqlite::SqliteConnectOptions::new().filename(home.path().join("execution.sqlite")),
     )
     .await
     .unwrap();

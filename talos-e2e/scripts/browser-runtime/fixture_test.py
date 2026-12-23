@@ -17,7 +17,7 @@ class AuxiliaryModelTest(unittest.TestCase):
         cls.thread.start()
         title_source = (fixture.ROOT / 'talos-rs/crates/orchestration/service/src/agent/session_title.rs').read_text()
         memory_source = (fixture.ROOT / 'talos-rs/crates/orchestration/service/src/agent/memory_reflection.rs').read_text()
-        # Use the actual Worker prompts so fixture contract drift fails this transport test.
+        # Use the actual runtime prompts so fixture contract drift fails this transport test.
         cls.title_prompt = re.search(r'const TITLE_PROMPT: &str = "(.*?)";', title_source).group(1)
         cls.memory_prompt = re.search(r'const REFLECTION_PROMPT: &str = r#"(.*?)"#;', memory_source, re.S).group(1)
 
@@ -40,7 +40,7 @@ class AuxiliaryModelTest(unittest.TestCase):
             f'http://127.0.0.1:{self.server.server_port}/v1/chat/completions', body, timeout=5)
 
     def test_title_returns_task_name_without_tools(self):
-        payload = {'user_message': 'BROWSER_WORKER_ACCEPTANCE', 'assistant_response': 'Done'}
+        payload = {'user_message': 'BROWSER_COMPUTER_ACCEPTANCE', 'assistant_response': 'Done'}
         for tools in ({}, {'tools': []}):
             with self.subTest(tools=tools):
                 status, body = self.request(self.title_prompt, payload, **tools)
@@ -126,7 +126,7 @@ class AuxiliaryModelTest(unittest.TestCase):
                 {'role': 'assistant', 'tool_calls': [{'id': str(index), 'type': 'function',
                     'function': {'name': name, 'arguments': '{}'}}]},
                 {'role': 'tool', 'tool_call_id': str(index), 'content': json.dumps({
-                    'text': 'Hello Worker permission_rejection browser-upload.png',
+                    'text': 'Hello Computer permission_rejection browser-upload.png',
                     'elements': [{'attributes': {'href': '/report.csv'}}]})},
             ])
         catalog = [{'type': 'function', 'function': {'name': name}} for name in set(sequence)]
@@ -141,7 +141,7 @@ class AuxiliaryModelTest(unittest.TestCase):
             'content': json.dumps({'files': [{'originalFilename': 'report.csv', 'fileId': 'persisted-file'}]})}])
         status, body = self.request('', {}, messages=messages, tools=catalog)
         self.assertEqual(status, 200)
-        self.assertEqual(body['choices'][0]['message']['content'], 'BROWSER_WORKER_ACCEPTANCE_OK')
+        self.assertEqual(body['choices'][0]['message']['content'], 'BROWSER_COMPUTER_ACCEPTANCE_OK')
 
     def test_download_receipt_requires_file_identity(self):
         for value in ({'href': '/report.csv'}, {'files': [{'originalFilename': 'report.csv'}]},

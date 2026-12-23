@@ -154,8 +154,8 @@ async fn patch_session_updates_permission_mode_when_idle() {
 }
 
 #[tokio::test]
-async fn patch_session_uses_worker_activity_without_a_projection() {
-    let (service, _) = test_application_mode(TestAgentExecutionMode::WorkerStateActive).await;
+async fn patch_session_uses_execution_activity_without_a_projection() {
+    let (service, _) = test_application_mode(TestAgentExecutionMode::ExecutionStateActive).await;
     let actor = Actor::regular("member-user");
     service
         .create_http_session(&actor, "session-patch-active")
@@ -169,8 +169,8 @@ async fn patch_session_uses_worker_activity_without_a_projection() {
 }
 
 #[tokio::test]
-async fn idle_worker_allows_binding_update() {
-    let (service, _store, journal) = test_application_with_worker(
+async fn idle_execution_allows_binding_update() {
+    let (service, _store, journal) = test_application_with_execution(
         TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
         Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
@@ -208,7 +208,7 @@ async fn idle_worker_allows_binding_update() {
 #[tokio::test]
 async fn patch_session_toggles_pinned_while_active_turn_is_running_without_updating_last_activity()
 {
-    let (service, store, journal) = test_application_with_worker(
+    let (service, store, journal) = test_application_with_execution(
         TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
         Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
@@ -230,7 +230,7 @@ async fn patch_session_toggles_pinned_while_active_turn_is_running_without_updat
     )
     .expect("canonical User message should be valid");
     let events = crate::test_support::canonical_user_admission(identity.clone(), message, 1, true);
-    seed_worker_fixture(&service, store.as_ref(), journal.as_ref(), events, None).await;
+    seed_execution_fixture(&service, store.as_ref(), journal.as_ref(), events, None).await;
     assert_eq!(
         journal
             .active_turn_state(&identity.session_id)

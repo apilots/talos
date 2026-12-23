@@ -47,7 +47,7 @@ when their trusted User and Workspace identities match.
 | AgentDefinition | Configured Agent identity, Provider kind and typed configuration | An LLM provider alone |
 | AgentSession | Provider-owned live execution/management handle | A second persisted Session record |
 | Turn | One logical interaction identified by AgentTurnRef | Exactly one model call or invocation |
-| AgentContext | Service-authorized inputs that Worker resolves for one Turn | A serialized duplicate of Session state |
+| AgentContext | Service-authorized inputs resolved on the Computer for one Turn | A serialized duplicate of Session state |
 
 ## Workspace and working directory
 

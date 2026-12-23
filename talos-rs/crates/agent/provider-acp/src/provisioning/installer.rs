@@ -10,7 +10,7 @@ use tokio::process::Command;
 use super::{Adapter, Reason};
 
 impl Adapter {
-    /// Best effort. The Worker owns scheduling, retries and cancellation.
+    /// Best effort. The runtime owns scheduling, retries and cancellation.
     pub async fn install(&self, home: &Path, path: &str) {
         let env = &BTreeMap::from([("PATH".into(), path.to_owned())]);
         let package = self.package;
@@ -47,7 +47,7 @@ impl Adapter {
             tracing::debug!(
                 package,
                 version,
-                "Another Worker is installing the ACP adapter"
+                "Another process is installing the ACP adapter"
             );
             return Ok(());
         };

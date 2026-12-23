@@ -16,7 +16,7 @@ from uuid import uuid4
 import yaml
 
 from model_protocol_fixture import MODEL, chat_chunks, encode_chat_sse, prepare
-from automation_observation import events as worker_events, worker_database
+from automation_observation import events as execution_events, node_database
 
 METRICS_PREFIX = "TALOS_EXEC_METRICS "
 PROVIDER = "chat-protocol-default"
@@ -91,7 +91,7 @@ class Fixture(BaseHTTPRequestHandler):
             chunks = self.delegate_chunks(call, history[user_index:])
         elif case in CHECKPOINT_CASES:
             if case == "checkpoint-unreadable":
-                # Rewind a committed product delivery checkpoint while the Worker runs.
+                # Rewind a committed product delivery checkpoint while the execution runs.
                 with sqlite3.connect(self.server.database) as db:
                     old = db.execute("SELECT delivered_offset FROM sessions WHERE session_key=?",
                                      (self.server.unreadable_session,)).fetchone()
@@ -141,11 +141,11 @@ class Fixture(BaseHTTPRequestHandler):
         self.wfile.write(json.dumps(payload).encode())
 
 
-def check_replay_after_worker_commit(server, environment, workspace, run):
+def check_replay_after_execution_commit(server, environment, workspace, run):
     session = str(uuid4())
-    worker_db = worker_database(environment["TALOS_HOME"])
+    node_db = node_database(environment["TALOS_HOME"])
     with sqlite3.connect(server.database) as product:
-        # Retain the Worker terminal while rejecting its delivery checkpoint.
+        # Retain the execution terminal while rejecting its delivery checkpoint.
         product.execute("""CREATE TRIGGER hold_terminal_projection BEFORE UPDATE OF delivered_offset ON sessions
             WHEN NEW.delivered_offset>OLD.delivered_offset AND EXISTS(
                 SELECT 1 FROM execution_events WHERE session_id=NEW.session_key AND event_offset=NEW.delivered_offset AND settlement_json IS NOT NULL)
@@ -155,14 +155,14 @@ def check_replay_after_worker_commit(server, environment, workspace, run):
         owner = subprocess.Popen(command, env=environment, cwd=workspace,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
-            with sqlite3.connect(worker_db) as worker:
+            with sqlite3.connect(node_db) as node_conn:
                 deadline = time.monotonic() + 30
                 while True:
-                    row = worker.execute("""SELECT turn_id,event_offset FROM execution_events WHERE session_id=?
+                    row = node_conn.execute("""SELECT turn_id,event_offset FROM execution_events WHERE session_id=?
                         AND json_extract(settlement_json, '$.type')='finished'""", (session,)).fetchone()
                     if row:
                         break
-                    assert time.monotonic() < deadline, "Worker did not commit the terminal result"
+                    assert time.monotonic() < deadline, "Execution did not commit the terminal result"
                     time.sleep(.05)
             assert not product.execute("SELECT 1 FROM execution_events WHERE session_id=? AND settlement_json IS NOT NULL AND settled=1", (session,)).fetchone()
             delivered = product.execute("SELECT delivered_offset FROM sessions WHERE session_key=?", (session,)).fetchone()
@@ -186,7 +186,7 @@ def exercise(root, work, report):
         server.gap_model_calls = 0
         server.workspace = workspace
         server.database = home / "data/talos.db"
-        server.worker_database = worker_database(home)
+        server.node_database = node_database(home)
         server.checkpoint_lag = False
         server.checkpoint_effects = []
         server.checkpoint_details = {}
@@ -220,13 +220,13 @@ def exercise(root, work, report):
                 (report / f"{evidence_name}.stderr.txt").write_text(result.stderr)
                 assert result.returncode == expected, (case, result.returncode, result.stderr)
                 if case in CHECKPOINT_CASES:
-                    with sqlite3.connect(server.worker_database) as db:
+                    with sqlite3.connect(server.node_database) as db:
                         title = db.execute(
                             "SELECT json_extract(result_json,'$.outcome.title') FROM session_title_results WHERE session_id=?",
                             (session,)).fetchone()
                         notices = [json.loads(row[0]) for row in db.execute(
                             "SELECT notice_json FROM timeline WHERE session_id=? AND notice_json IS NOT NULL", (session,))]
-                    history = worker_events(server.worker_database, session)
+                    history = execution_events(server.node_database, session)
                     user_messages = [event["payload"]["data"] for event in history
                                      if event["payload"]["type"] == "messageCompleted"
                                      and event["payload"]["data"]["role"] == "user"]
@@ -234,7 +234,7 @@ def exercise(root, work, report):
                     server.checkpoint_details[case] = {"title": title, "notices": notices}
                     if case == "checkpoint-unreadable":
                         server.checkpoint_details[case]["userStatus"] = user_messages[0]["status"]
-                    (report / f"{case}.worker.json").write_text(json.dumps(server.checkpoint_details[case]))
+                    (report / f"{case}.checkpoint.json").write_text(json.dumps(server.checkpoint_details[case]))
 
                 lines = result.stderr.splitlines()
                 records = [line[len(METRICS_PREFIX):] for line in lines
@@ -289,7 +289,7 @@ def exercise(root, work, report):
                          evidence_name="seed-replay")
             assert json.loads(replay.stdout.splitlines()[-1]) == json.loads(
                 first.stdout.splitlines()[-1])
-            check_replay_after_worker_commit(server, environment, workspace, run)
+            check_replay_after_execution_commit(server, environment, workspace, run)
             run("enable", 0, existing, "--dangerously-skip-permissions")
             run("saved", 0, existing)
             assert (workspace / "enable").read_text() == (workspace / "saved").read_text() == "tool-ran"
@@ -308,21 +308,21 @@ def exercise(root, work, report):
                 ("checkpoint-unreadable", "title", "PROTOCOL_OK:call_checkpoint-unreadable"),
             ], (server.checkpoint_effects, server.checkpoint_details)
             with sqlite3.connect(server.database) as db:
-                # Same-Home composition shares one physical database and one Worker index.
+                # Same-Home composition shares one physical database and one execution index.
                 assert db.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='execution_events'").fetchone() == (1,)
                 assert not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name IN ('agent_events','settlement_receipts','profile_turn_usage','session_dream_cursors')").fetchone()
                 assert {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('agent_nodes','agents','management_host_identity','projects','sessions')")} == {'agent_nodes','agents','management_host_identity','projects','sessions'}
                 assert not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name IN ('execution_sessions','managed_workers','agent_bindings')").fetchone()
             titles = {session: server.checkpoint_details[case]["title"][0] for session, case in (
                 (readable_session, "checkpoint-effects"), (server.unreadable_session, "checkpoint-unreadable"))}
-            terminal = [event["payload"]["type"] for event in worker_events(server.worker_database, server.unreadable_session)
+            terminal = [event["payload"]["type"] for event in execution_events(server.node_database, server.unreadable_session)
                         if event["payload"]["type"] in ("turnCompleted", "turnFailed")]
             assert titles == {session: "Checkpoint effects verified"
                               for session in (readable_session, server.unreadable_session)}, titles
             assert server.checkpoint_lag and server.checkpoint_details["checkpoint-unreadable"]["userStatus"] == "completed", server.checkpoint_details
             assert terminal == ["turnCompleted"], terminal
-            with sqlite3.connect(server.worker_database) as worker:
-                terminal_offset = worker.execute("""SELECT event_offset FROM execution_events WHERE session_id=?
+            with sqlite3.connect(server.node_database) as node_conn:
+                terminal_offset = node_conn.execute("""SELECT event_offset FROM execution_events WHERE session_id=?
                     AND json_extract(settlement_json,'$.type')='finished' ORDER BY event_offset DESC LIMIT 1""",
                     (server.unreadable_session,)).fetchone()
             with sqlite3.connect(server.database) as product:
@@ -331,13 +331,13 @@ def exercise(root, work, report):
             assert terminal_offset and delivered and delivered[0] >= terminal_offset[0], (delivered, terminal_offset)
 
             assert all(not details["notices"] for details in server.checkpoint_details.values()), server.checkpoint_details
-            print("CASE checkpoint_completion_effects PASS Worker title and memory tolerate a stale product checkpoint")
+            print("CASE checkpoint_completion_effects PASS Execution title and memory tolerate a stale product checkpoint")
             assert config.read_bytes() == original
             # Seed an unowned due Loop in the isolated database. The unrelated
             # exec stays alive across scan ticks while the fixture holds its model.
             loop_id = "unowned-due-loop"
             due = int(time.time()) - 1
-            database = server.worker_database
+            database = server.node_database
             with sqlite3.connect(database) as db:
                 binding = db.execute("SELECT context_json FROM automation_sessions WHERE session_id=?",
                                      (existing,)).fetchone()
@@ -403,7 +403,7 @@ def exercise(root, work, report):
             run("recovered-again", 0, crash_session)
             recovered_marker = json.loads(marker_path.read_text())
             assert recovered_marker["active"] != marker["active"], recovered_marker
-            failures = [event["payload"]["data"] for event in worker_events(database, crash_session)
+            failures = [event["payload"]["data"] for event in execution_events(database, crash_session)
                         if event["turn_id"] == marker["active"]["turnId"] and event["payload"]["type"] == "turnFailed"]
             assert len(failures) == 1
             recovered_failure = failures[0]

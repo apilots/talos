@@ -24,11 +24,11 @@ async fn host_identity_survives_storage_reopen_without_a_second_identity() {
 #[tokio::test]
 async fn capability_discovery_reports_assembled_modules_without_starting_them() {
     use tower::ServiceExt;
-    for owner in [
-        talos_types::NodeType::Personal,
-        talos_types::NodeType::Managed,
+    for policy in [
+        talos_types::RuntimePolicy::PersonalDesktop,
+        talos_types::RuntimePolicy::SharedServer,
     ] {
-        let response = crate::product_capability_routes(owner)
+        let response = crate::product_capability_routes(policy)
             .oneshot(
                 axum::http::Request::builder()
                     .uri("/v1/capabilities")

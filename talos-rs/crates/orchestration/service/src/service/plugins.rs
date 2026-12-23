@@ -1,4 +1,4 @@
-//! Actor-authorized target routing; all installation and credential I/O belongs to Worker.
+//! Actor-authorized target routing; installation and credential I/O belong to the execution host.
 use super::TalosService;
 use crate::Actor;
 use agent_protocol::{PluginChange, PluginInstall, PluginUpdate};
@@ -14,9 +14,9 @@ impl TalosService {
             .node_id
             .take()
             .unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned());
-        let environment = self.worker_environment(actor, Some(&node)).await?;
+        let environment = self.local_environment(actor, Some(&node)).await?;
         environment
-            .list_plugin_sources(crate::access::worker_environment_context(actor), request)
+            .list_plugin_sources(crate::access::environment_context(actor), request)
             .await
     }
     pub async fn add_plugin_source(
@@ -28,9 +28,9 @@ impl TalosService {
             .node_id
             .take()
             .unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned());
-        let environment = self.worker_environment(actor, Some(&node)).await?;
+        let environment = self.local_environment(actor, Some(&node)).await?;
         environment
-            .add_plugin_source(crate::access::worker_environment_context(actor), request)
+            .add_plugin_source(crate::access::environment_context(actor), request)
             .await
     }
     pub async fn refresh_plugin_source(
@@ -42,9 +42,9 @@ impl TalosService {
             .node_id
             .take()
             .unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned());
-        let environment = self.worker_environment(actor, Some(&node)).await?;
+        let environment = self.local_environment(actor, Some(&node)).await?;
         environment
-            .refresh_plugin_source(crate::access::worker_environment_context(actor), request)
+            .refresh_plugin_source(crate::access::environment_context(actor), request)
             .await
     }
     pub async fn remove_plugin_source(
@@ -56,9 +56,9 @@ impl TalosService {
             .node_id
             .take()
             .unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned());
-        let environment = self.worker_environment(actor, Some(&node)).await?;
+        let environment = self.local_environment(actor, Some(&node)).await?;
         environment
-            .remove_plugin_source(crate::access::worker_environment_context(actor), request)
+            .remove_plugin_source(crate::access::environment_context(actor), request)
             .await
     }
     pub async fn search_plugins(
@@ -70,9 +70,9 @@ impl TalosService {
             .node_id
             .take()
             .unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned());
-        let environment = self.worker_environment(actor, Some(&node)).await?;
+        let environment = self.local_environment(actor, Some(&node)).await?;
         environment
-            .search_plugins(crate::access::worker_environment_context(actor), request)
+            .search_plugins(crate::access::environment_context(actor), request)
             .await
     }
     pub async fn list_plugins(
@@ -84,9 +84,9 @@ impl TalosService {
             .node_id
             .take()
             .unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned());
-        let environment = self.worker_environment(actor, Some(&node)).await?;
+        let environment = self.local_environment(actor, Some(&node)).await?;
         environment
-            .list_plugins(crate::access::worker_environment_context(actor), request)
+            .list_plugins(crate::access::environment_context(actor), request)
             .await
     }
     pub async fn read_plugin(
@@ -98,9 +98,9 @@ impl TalosService {
             .node_id
             .take()
             .unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned());
-        let environment = self.worker_environment(actor, Some(&node)).await?;
+        let environment = self.local_environment(actor, Some(&node)).await?;
         environment
-            .read_plugin(crate::access::worker_environment_context(actor), request)
+            .read_plugin(crate::access::environment_context(actor), request)
             .await
     }
     pub async fn install_plugin(
@@ -112,19 +112,19 @@ impl TalosService {
             .node_id
             .take()
             .unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned());
-        let environment = self.worker_environment(actor, Some(&node)).await?;
+        let environment = self.local_environment(actor, Some(&node)).await?;
         let prepared = environment
             .prepare_plugin_change(
-                crate::access::worker_environment_context(actor),
+                crate::access::environment_context(actor),
                 PluginChange::Install(request.clone()),
             )
             .await?;
         let result = async {
             let node = self.resolve_computer_node(actor, &node).await?;
-            let environment = self.worker_environment(actor, Some(&node)).await?;
+            let environment = self.local_environment(actor, Some(&node)).await?;
             environment
                 .install_plugin(
-                    crate::access::worker_environment_context(actor),
+                    crate::access::environment_context(actor),
                     PluginInstall {
                         request,
                         preparation_id: prepared.preparation_id.clone(),
@@ -135,7 +135,7 @@ impl TalosService {
         .await;
         if result.is_err() {
             if let Err(error) = environment
-                .cancel_plugin_change(crate::access::worker_environment_context(actor), prepared)
+                .cancel_plugin_change(crate::access::environment_context(actor), prepared)
                 .await
             {
                 talos_logging::report_error(&error);
@@ -152,19 +152,19 @@ impl TalosService {
             .node_id
             .take()
             .unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned());
-        let environment = self.worker_environment(actor, Some(&node)).await?;
+        let environment = self.local_environment(actor, Some(&node)).await?;
         let prepared = environment
             .prepare_plugin_change(
-                crate::access::worker_environment_context(actor),
+                crate::access::environment_context(actor),
                 PluginChange::Update(request.clone()),
             )
             .await?;
         let result = async {
             let node = self.resolve_computer_node(actor, &node).await?;
-            let environment = self.worker_environment(actor, Some(&node)).await?;
+            let environment = self.local_environment(actor, Some(&node)).await?;
             environment
                 .update_plugin(
-                    crate::access::worker_environment_context(actor),
+                    crate::access::environment_context(actor),
                     PluginUpdate {
                         request,
                         preparation_id: prepared.preparation_id.clone(),
@@ -175,7 +175,7 @@ impl TalosService {
         .await;
         if result.is_err() {
             if let Err(error) = environment
-                .cancel_plugin_change(crate::access::worker_environment_context(actor), prepared)
+                .cancel_plugin_change(crate::access::environment_context(actor), prepared)
                 .await
             {
                 talos_logging::report_error(&error);
@@ -192,9 +192,9 @@ impl TalosService {
             .node_id
             .take()
             .unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned());
-        let environment = self.worker_environment(actor, Some(&node)).await?;
+        let environment = self.local_environment(actor, Some(&node)).await?;
         environment
-            .uninstall_plugin(crate::access::worker_environment_context(actor), request)
+            .uninstall_plugin(crate::access::environment_context(actor), request)
             .await
     }
     pub async fn enable_plugin(
@@ -206,9 +206,9 @@ impl TalosService {
             .node_id
             .take()
             .unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned());
-        let environment = self.worker_environment(actor, Some(&node)).await?;
+        let environment = self.local_environment(actor, Some(&node)).await?;
         environment
-            .enable_plugin(crate::access::worker_environment_context(actor), request)
+            .enable_plugin(crate::access::environment_context(actor), request)
             .await
     }
     pub async fn disable_plugin(
@@ -220,9 +220,9 @@ impl TalosService {
             .node_id
             .take()
             .unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned());
-        let environment = self.worker_environment(actor, Some(&node)).await?;
+        let environment = self.local_environment(actor, Some(&node)).await?;
         environment
-            .disable_plugin(crate::access::worker_environment_context(actor), request)
+            .disable_plugin(crate::access::environment_context(actor), request)
             .await
     }
     pub async fn browser(
@@ -245,14 +245,14 @@ impl TalosService {
             )
         })?;
         let node = self.connect_selected_computer(actor, &node).await?;
-        let environment = self.access.worker_environment(actor, &node).await?;
+        let environment = self.access.local_environment(actor, &node).await?;
         if matches!(
             request.operation,
             BrowserOperation::TakeControl { .. } | BrowserOperation::ReleaseControl { .. }
         ) {
             let snapshot = environment
                 .browser(
-                    crate::access::worker_environment_context(actor),
+                    crate::access::environment_context(actor),
                     BrowserRequest {
                         node_id: None,
                         operation: BrowserOperation::Read,
@@ -276,7 +276,7 @@ impl TalosService {
             }
         }
         environment
-            .browser(crate::access::worker_environment_context(actor), request)
+            .browser(crate::access::environment_context(actor), request)
             .await
     }
 
@@ -289,9 +289,9 @@ impl TalosService {
             .node_id
             .take()
             .unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned());
-        let environment = self.worker_environment(actor, Some(&node)).await?;
+        let environment = self.local_environment(actor, Some(&node)).await?;
         environment
-            .list_mcp_servers(crate::access::worker_environment_context(actor), request)
+            .list_mcp_servers(crate::access::environment_context(actor), request)
             .await
     }
     pub async fn read_mcp_authentication(
@@ -303,9 +303,9 @@ impl TalosService {
             .node_id
             .take()
             .unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned());
-        let environment = self.worker_environment(actor, Some(&node)).await?;
+        let environment = self.local_environment(actor, Some(&node)).await?;
         environment
-            .read_mcp_authentication(crate::access::worker_environment_context(actor), request)
+            .read_mcp_authentication(crate::access::environment_context(actor), request)
             .await
     }
     pub async fn update_mcp_credentials(
@@ -317,9 +317,9 @@ impl TalosService {
             .node_id
             .take()
             .unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned());
-        let environment = self.worker_environment(actor, Some(&node)).await?;
+        let environment = self.local_environment(actor, Some(&node)).await?;
         environment
-            .update_mcp_credentials(crate::access::worker_environment_context(actor), request)
+            .update_mcp_credentials(crate::access::environment_context(actor), request)
             .await
     }
     pub async fn import_mcp_server(
@@ -331,9 +331,9 @@ impl TalosService {
             .node_id
             .take()
             .unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned());
-        let environment = self.worker_environment(actor, Some(&node)).await?;
+        let environment = self.local_environment(actor, Some(&node)).await?;
         environment
-            .import_mcp_server(crate::access::worker_environment_context(actor), request)
+            .import_mcp_server(crate::access::environment_context(actor), request)
             .await
     }
 }

@@ -1,8 +1,8 @@
-//! Product consumption of the target Worker's retained title proposal and actual usage.
+//! Product consumption of the execution runtime's retained title proposal and actual usage.
 use super::*;
 
 impl TurnService {
-    pub(super) async fn consume_worker_title(
+    pub(super) async fn consume_execution_title(
         &self,
         session: &SessionRecord,
         fact: &crate::timeline::delivery::PendingEffect,
@@ -18,7 +18,7 @@ impl TurnService {
         let harness = self.execution.coordinator.session_harness(&context).await?;
         let result = harness
             .generate_session_title(agent_protocol::AgentSessionTitleParams {
-                // Worker deduplicates live completion and recovery after an interrupted call.
+                // Execution store deduplicates live completion and recovery after an interrupted call.
                 mode: agent_protocol::AgentSessionTitleMode::Generate,
                 session: context,
                 identity: fact.identity.clone(),

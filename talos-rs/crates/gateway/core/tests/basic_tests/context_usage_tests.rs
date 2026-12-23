@@ -39,8 +39,8 @@ impl AttachmentReader for EmptyAttachmentReader {
 }
 
 /// This fixture intentionally executes exactly one fresh Turn; it is not a history implementation.
-struct FreshWorkerHistory(Arc<talos_store::SqliteExecutionStore>);
-impl talos_agent::SessionHistoryReader for FreshWorkerHistory {
+struct FreshExecutionHistory(Arc<talos_store::SqliteExecutionStore>);
+impl talos_agent::SessionHistoryReader for FreshExecutionHistory {
     fn append_supplement(
         &self,
         supplement: talos_agent_api::trajectory::SessionHistorySupplement,
@@ -64,7 +64,7 @@ impl talos_agent::SessionHistoryReader for FreshWorkerHistory {
     }
 }
 #[async_trait]
-impl KernelMemoryProgressStore for FreshWorkerHistory {
+impl KernelMemoryProgressStore for FreshExecutionHistory {
     async fn processed_until_event_seq(&self, session_id: &str) -> TalosResult<u64> {
         self.0.memory_progress(session_id).await
     }
@@ -257,7 +257,7 @@ fn build_agent(
     });
     let user_workspace_memory =
         Arc::new(talos_service::workspace::UserWorkspaceMemoryService::new());
-    let history = Arc::new(FreshWorkerHistory(journal.clone()));
+    let history = Arc::new(FreshExecutionHistory(journal.clone()));
     let definition = talos_agent::AgentDefinitionLoader::load(&config.agent)
         .unwrap()
         .pop()
@@ -316,7 +316,7 @@ async fn multi_round_usage_persists_the_last_request_context_through_session_get
     config.agent.kernel.prompt.window.reserved_output_tokens =
         talos_config::ReservedOutputPolicy::Fixed { tokens: 32 };
     let journal = Arc::new(
-        talos_store::SqliteExecutionStore::open(&workspace_root.path().join("worker.sqlite"))
+        talos_store::SqliteExecutionStore::open(&workspace_root.path().join("execution.sqlite"))
             .await
             .unwrap(),
     );
@@ -326,7 +326,8 @@ async fn multi_round_usage_persists_the_last_request_context_through_session_get
     let store = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
     let agent = build_agent(&config, journal.clone());
     let coordinator =
-        test_worker_coordinator(&config, &storage, store.clone(), AGENT_ID, agent, journal).await;
+        test_execution_coordinator(&config, &storage, store.clone(), AGENT_ID, agent, journal)
+            .await;
     let gateway = test_gateway_with_coordinator(
         config,
         storage,

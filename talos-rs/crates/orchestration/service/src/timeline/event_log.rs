@@ -11,7 +11,7 @@ use super::{mapping::map_timeline_record, TimelineEventId};
 const MAX_TIMELINE_READ_LIMIT: usize = 10_000;
 
 /// Service-owned read and publication boundary for committed Agent facts.
-/// The owning Worker supplies both history and active state.
+/// The execution environment supplies both history and active state.
 #[derive(Clone)]
 pub struct TimelineEventService {
     pub(crate) sessions: Option<Arc<crate::session::SessionService>>,
@@ -30,14 +30,14 @@ pub struct TimelineEventService {
 impl TimelineEventService {
     pub(crate) async fn history_generation(&self, session_id: &str) -> TalosResult<Option<u64>> {
         if self.sessions.is_some() {
-            let (worker, _, scope) = self.worker_timeline_target(session_id).await?;
-            return Ok(worker
+            let (environment, _, scope) = self.local_timeline_target(session_id).await?;
+            return Ok(environment
                 .read_session_execution_state(scope)
                 .await?
                 .map(|state| state.history_cursor.history_generation));
         }
-        let (worker, scope) = self.history_source(session_id).await?;
-        Ok(worker
+        let (environment, scope) = self.history_source(session_id).await?;
+        Ok(environment
             .read_session_execution_state(scope)
             .await?
             .map(|state| state.history_cursor.history_generation))
@@ -127,7 +127,7 @@ impl TimelineEventService {
             return Ok((
                 Arc::new(crate::test_support::JournalCoordinator {
                     delegate: crate::test_support::NoopAgentCoordinator,
-                    worker: journal.worker.clone(),
+                    execution: journal.execution.clone(),
                     probe: self.probe.clone(),
                 }),
                 agent_protocol::AgentSessionContext {
@@ -364,7 +364,7 @@ impl TimelineEventService {
     }
 
     /// Publish only the notice newly committed with this settlement receipt.
-    pub(crate) async fn complete_worker_settlement_with_notice(
+    pub(crate) async fn complete_settlement_with_notice(
         &self,
         cursor: &agent_protocol::AgentSessionEventCursor,
         notice: talos_agent_api::TimelineSystemNotice,
@@ -377,7 +377,7 @@ impl TimelineEventService {
         let (event, inserted) = self
             .append_notice(notice, Some(format!("settled:{}", cursor.offset)))
             .await?;
-        self.complete_worker_settlement(cursor).await?;
+        self.complete_settlement(cursor).await?;
         if inserted {
             let _ = self.live_tx.send(event);
         }

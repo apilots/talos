@@ -56,7 +56,7 @@ impl TalosService {
         let _child = self.turns.pin_session(&id)?;
         let (child, cutoff) = self
             .sessions
-            .publish_fork_worker_copy(
+            .publish_fork_execution_copy(
                 &binding,
                 &request.session_id,
                 child_exists,

@@ -274,7 +274,7 @@ impl FileStore for SqliteFileStore {
                 .push_bind(encode_json(ids, "Session file references")?)
                 .push("))");
         } else if query.session_id.is_some() {
-            // A Session filter requires references supplied by the owning Worker.
+            // A Session filter requires references supplied by the owning execution runtime.
             return Ok(Vec::new());
         }
         match query.scope {

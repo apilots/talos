@@ -619,7 +619,7 @@ async fn test_registry_binds_full_access_permit_for_bash() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn worker_path_dispatches_grep_through_the_bound_permit() {
+async fn tool_path_dispatches_grep_through_the_bound_permit() {
     use std::os::unix::fs::PermissionsExt;
 
     let workspace = tempfile::tempdir().expect("temp dir should create");
@@ -630,36 +630,36 @@ async fn worker_path_dispatches_grep_through_the_bound_permit() {
         &rg,
         r#"#!/bin/sh
 [ "$PATH/rg" = "$0" ] || exit 2
-printf '%s\n' '{"type":"match","data":{"path":{"text":"sample.txt"},"lines":{"text":"worker rg fixture"},"line_number":1,"submatches":[{"start":0}]}}'
+printf '%s\n' '{"type":"match","data":{"path":{"text":"sample.txt"},"lines":{"text":"tool rg fixture"},"line_number":1,"submatches":[{"start":0}]}}'
 "#,
     )
     .expect("rg fixture should write");
     std::fs::set_permissions(&rg, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let environment = WorkerToolEnvironment::assemble(&[bin_path], None, None);
+    let environment = ToolEnvironment::assemble(&[bin_path], None, None);
     let registry = ToolRegistry::new_with_policy(ToolPolicy::allow_list(vec!["Grep"]))
-        .with_worker_environment(environment);
+        .with_tool_environment(environment);
     register_core_local_tools(&registry);
     let context = local_tool_context(
-        "session-grep-worker-path",
-        "user-grep-worker-path",
+        "session-grep-tool-path",
+        "user-grep-tool-path",
         full_access_kernel_config(),
         workspace.path(),
     );
     let outcome = invoke(
         &registry,
         context,
-        "call-grep-worker-path",
+        "call-grep-tool-path",
         "Grep",
-        json!({"pattern": "worker rg fixture", "path": ".", "output_mode": "content"}),
+        json!({"pattern": "tool rg fixture", "path": ".", "output_mode": "content"}),
     )
     .await
     .expect("Grep should execute through the bound permit");
-    assert!(outcome.content().contains("worker rg fixture"));
+    assert!(outcome.content().contains("tool rg fixture"));
 }
 
 #[tokio::test]
-async fn missing_worker_rg_reports_an_actionable_dependency_error() {
-    let native = WorkerToolEnvironment::assemble(&[], None, None);
+async fn missing_tool_rg_reports_an_actionable_dependency_error() {
+    let native = ToolEnvironment::assemble(&[], None, None);
     for (environment, expected, unexpected) in [
         (
             native.clone(),
@@ -673,7 +673,7 @@ async fn missing_worker_rg_reports_an_actionable_dependency_error() {
         ),
     ] {
         let workspace = tempfile::tempdir().unwrap();
-        let registry = ToolRegistry::new().with_worker_environment(environment);
+        let registry = ToolRegistry::new().with_tool_environment(environment);
         registry.register(Arc::new(crate::GrepTool));
         let context = local_tool_context(
             "missing-rg",
@@ -689,7 +689,7 @@ async fn missing_worker_rg_reports_an_actionable_dependency_error() {
             json!({"pattern": "unused", "path": "."}),
         )
         .await
-        .expect_err("Grep should require rg from the Worker PATH");
+        .expect_err("Grep should require rg from the ToolEnvironment PATH");
         assert_eq!(
             failure.error().error_code(),
             talos_error::ErrorCode::ResourceNotFound

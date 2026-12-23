@@ -14,7 +14,7 @@ async fn production_harness_replays_only_committed_commands_without_starting_wor
         ));
     crate::runtime::test_support::configure_model(&mut config);
     let resources = Arc::new(crate::runtime::host::tests::UnusedFiles);
-    let worker = ExecutionRuntime::build(
+    let execution = ExecutionRuntime::build(
         config.clone(),
         SessionResources {
             attachment_reader: resources.clone(),
@@ -24,7 +24,7 @@ async fn production_harness_replays_only_committed_commands_without_starting_wor
     )
     .await
     .unwrap();
-    let (agent_id, harness) = &worker.harnesses()[0];
+    let (agent_id, harness) = &execution.harnesses()[0];
     let scope = AgentSessionContext {
         definition: None,
         agent_id: agent_id.clone(),
@@ -37,7 +37,7 @@ async fn production_harness_replays_only_committed_commands_without_starting_wor
         .model_selection
         .resolve_reasoning(params.context.configured_model().unwrap())
         .unwrap();
-    let store = worker.execution_store();
+    let store = execution.execution_store();
     store
         .admit(
             &scope,
@@ -79,5 +79,5 @@ async fn production_harness_replays_only_committed_commands_without_starting_wor
             .len(),
         1
     );
-    worker.shutdown().await.unwrap();
+    execution.shutdown().await.unwrap();
 }

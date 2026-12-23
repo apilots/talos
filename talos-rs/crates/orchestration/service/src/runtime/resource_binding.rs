@@ -1,4 +1,4 @@
-//! Immutable product capability handles for each accepted Worker invocation.
+//! Immutable product capability handles for each accepted execution invocation.
 use crate::runtime::{resource_tools::ResourceTools, ExecutionRuntime, SessionResources};
 use agent_protocol::AgentSessionContext;
 use std::{
@@ -68,7 +68,7 @@ impl ResourceBindings {
     fn bound(&self, context: &AgentSessionContext) -> TalosResult<BoundResources> {
         self.active
             .read()
-            .expect("Worker resource lock poisoned")
+            .expect("Execution resource lock poisoned")
             .get(&(context.agent_id.clone(), context.session_id.clone()))
             .cloned()
             .ok_or_else(|| {
@@ -123,7 +123,7 @@ impl ResourceBindings {
         let local = self
             .local
             .read()
-            .expect("Worker resource lock poisoned")
+            .expect("Execution resource lock poisoned")
             .clone()
             .ok_or_else(TalosError::authorization_denied)?;
         let resources = local(context.clone()).await?;
@@ -165,7 +165,10 @@ impl ResourceBindings {
     ) -> TalosResult<Box<dyn Send>> {
         let key = (context.agent_id.clone(), context.session_id.clone());
         let id = uuid::Uuid::new_v4().to_string();
-        let mut active = self.active.write().expect("Worker resource lock poisoned");
+        let mut active = self
+            .active
+            .write()
+            .expect("Execution resource lock poisoned");
         if active.contains_key(&key) {
             return Err(TalosError::new(
                 ErrorCode::Conflict,
@@ -242,7 +245,10 @@ struct ResourceGuard {
 }
 impl Drop for ResourceGuard {
     fn drop(&mut self) {
-        let mut active = self.active.write().expect("Worker resource lock poisoned");
+        let mut active = self
+            .active
+            .write()
+            .expect("Execution resource lock poisoned");
         if active
             .get(&self.key)
             .is_some_and(|resources| resources.invocation_id == self.id)
@@ -285,7 +291,7 @@ impl ExecutionRuntime {
             .resource_bindings
             .local
             .write()
-            .expect("Worker resource lock poisoned") = Some(Arc::new(resolver));
+            .expect("Execution resource lock poisoned") = Some(Arc::new(resolver));
     }
 }
 
@@ -300,7 +306,7 @@ mod tests {
     async fn registered_children_inherit_only_the_active_accounts_file_binding() {
         let directory = tempfile::tempdir().unwrap();
         let store = Arc::new(
-            talos_store::SqliteExecutionStore::open(&directory.path().join("worker.sqlite"))
+            talos_store::SqliteExecutionStore::open(&directory.path().join("execution.sqlite"))
                 .await
                 .unwrap(),
         );
@@ -344,10 +350,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn bound_sources_resolve_their_identity_and_share_evolving_worker_history() {
+    async fn bound_sources_resolve_their_identity_and_share_evolving_execution_history() {
         let directory = tempfile::tempdir().unwrap();
         let store = Arc::new(
-            talos_store::SqliteExecutionStore::open(&directory.path().join("worker.sqlite"))
+            talos_store::SqliteExecutionStore::open(&directory.path().join("execution.sqlite"))
                 .await
                 .unwrap(),
         );
@@ -422,14 +428,14 @@ mod tests {
             matches!(resolve(&context), Err(error) if error.is_code(ErrorCode::PermissionDenied))
         );
 
-        let registered_guard = bindings.bind("registered-worker", &context).await.unwrap();
+        let registered_guard = bindings.bind("registered-host", &context).await.unwrap();
         let registered = resolve(&context).unwrap();
         assert_eq!(
             registered
                 .session_history_reader
                 .source_node_id()
                 .as_deref(),
-            Some("registered-worker")
+            Some("registered-host")
         );
         assert_eq!(
             registered
@@ -495,7 +501,7 @@ mod tests {
         };
         let home = tempfile::tempdir().unwrap();
         let store = Arc::new(
-            talos_store::SqliteExecutionStore::open(&home.path().join("worker.sqlite"))
+            talos_store::SqliteExecutionStore::open(&home.path().join("execution.sqlite"))
                 .await
                 .unwrap(),
         );

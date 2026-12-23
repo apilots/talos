@@ -62,7 +62,7 @@ impl MemoryService {
         })
     }
 
-    /// Use the Worker's existing configuration owner for tool and Dream operations.
+    /// Use the existing configuration owner for tool and Dream operations.
     /// Each operation captures one snapshot; clones retain the same index Store.
     #[must_use]
     pub fn with_live_config(mut self, config: Arc<RwLock<TalosConfig>>) -> Self {
@@ -72,19 +72,22 @@ impl MemoryService {
 
     fn snapshot(&self) -> TalosResult<Self> {
         match &self.live_config {
-            Some(config) => {
-                self.with_config(config.read().expect("Worker config lock poisoned").clone())
-            }
+            Some(config) => self.with_config(
+                config
+                    .read()
+                    .expect("Execution config lock poisoned")
+                    .clone(),
+            ),
             None => Ok(self.clone()),
         }
     }
 
-    /// Validate Memory configuration before the Worker publishes a reload.
+    /// Validate Memory configuration before the runtime publishes a reload.
     pub fn validate_config(config: &TalosConfig) -> TalosResult<()> {
         resolve_workspace_memory_indexes(config).map(|_| ())
     }
 
-    /// Resolve live Worker defaults while retaining the single node-local index owner.
+    /// Resolve live configuration defaults while retaining the single node-local index owner.
     pub fn with_config(&self, config: TalosConfig) -> TalosResult<Self> {
         Self::new(config, self.store.clone())
     }

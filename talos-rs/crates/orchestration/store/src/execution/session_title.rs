@@ -47,7 +47,7 @@ impl SqliteExecutionStore {
                 .await?;
             let AgentEventPayload::MessageCompleted(message) = record.payload else {
                 return Err(TalosError::internal(
-                    "Worker title index references another record kind.",
+                    "Title index references another record kind.",
                 ));
             };
             for block in message.blocks {

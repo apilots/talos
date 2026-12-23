@@ -185,7 +185,7 @@ pub(crate) fn scope() -> AgentSessionContext {
         workspace: talos_config::EffectiveWorkspace {
             workspace_id: "default".into(),
             user_id: "alice".into(),
-            root: "/tmp/worker-history".into(),
+            root: "/tmp/execution-history".into(),
         },
     }
 }
@@ -194,7 +194,7 @@ pub(crate) fn scope() -> AgentSessionContext {
 async fn history_larger_than_rpc_limit_loads_locally_with_configured_window_order() {
     let directory = tempfile::tempdir().unwrap();
     let store = Arc::new(
-        SqliteExecutionStore::open(&directory.path().join("worker.sqlite"))
+        SqliteExecutionStore::open(&directory.path().join("execution.sqlite"))
             .await
             .unwrap(),
     );
@@ -301,9 +301,9 @@ async fn history_larger_than_rpc_limit_loads_locally_with_configured_window_orde
 }
 
 #[tokio::test]
-async fn worker_restart_settles_only_its_own_unfinished_execution() {
+async fn restart_settles_only_its_own_unfinished_execution() {
     let directory = tempfile::tempdir().unwrap();
-    let store = SqliteExecutionStore::open(&directory.path().join("worker.sqlite"))
+    let store = SqliteExecutionStore::open(&directory.path().join("execution.sqlite"))
         .await
         .unwrap();
     admit_turn(&store, &scope(), 0, 10, false).await;
@@ -325,7 +325,7 @@ async fn worker_restart_settles_only_its_own_unfinished_execution() {
 async fn oversized_persisted_turn_remains_readable_in_local_windows() {
     let directory = tempfile::tempdir().unwrap();
     let store = Arc::new(
-        SqliteExecutionStore::open(&directory.path().join("worker.sqlite"))
+        SqliteExecutionStore::open(&directory.path().join("execution.sqlite"))
             .await
             .unwrap(),
     );

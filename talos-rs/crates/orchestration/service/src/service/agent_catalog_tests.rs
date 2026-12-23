@@ -3,7 +3,7 @@ use super::*;
 use talos_store::agent::SqliteAgentStore;
 use talos_types::{
     AgentAvatar, AgentAvatarColor, AgentAvatarShape, AgentListRequest, AgentProviderKind, AgentRef,
-    GetNodeRequest, NodeType,
+    GetNodeRequest, RuntimePolicy,
 };
 
 #[test]
@@ -44,7 +44,7 @@ fn cursor_compares_the_local_alias_with_remote_computers() {
 
 #[tokio::test]
 async fn list_agents_rejects_foreign_node_and_preserves_cursor_pagination() {
-    let (_home, worker, _, mut service, storage) = catalog_worker().await;
+    let (_home, runtime, _, mut service, storage) = catalog_runtime().await;
     let catalog = Arc::new(SqliteAgentStore::new(storage.clone()));
     let nodes = crate::NodeAccess::local(
         Arc::new(talos_store::node::SqliteNodeStore::new(&storage)),
@@ -182,12 +182,12 @@ async fn list_agents_rejects_foreign_node_and_preserves_cursor_pagination() {
         .unwrap();
     assert_eq!(second_page.data, vec![beta.summary]);
     assert!(second_page.next_cursor.is_none());
-    worker.shutdown().await.unwrap();
+    runtime.shutdown().await.unwrap();
 }
 
 #[tokio::test]
 async fn selected_computer_scopes_list_agents_and_read_agent() {
-    let (_home, worker, _, mut service, storage) = catalog_worker().await;
+    let (_home, runtime, _, mut service, storage) = catalog_runtime().await;
     let catalog = Arc::new(SqliteAgentStore::new(storage.clone()));
     let nodes = crate::NodeAccess::local(
         Arc::new(talos_store::node::SqliteNodeStore::new(&storage)),
@@ -280,13 +280,13 @@ async fn selected_computer_scopes_list_agents_and_read_agent() {
         .unwrap_err();
     assert!(read_denied.is_code(talos_error::ErrorCode::ResourceNotFound));
 
-    worker.shutdown().await.unwrap();
+    runtime.shutdown().await.unwrap();
 }
 
 #[tokio::test]
-async fn agent_avatar_create_and_update_use_the_definition_worker() {
+async fn agent_avatar_create_and_update_use_the_definition_runtime() {
     use talos_types::{AgentCreateRequest, AgentUpdateRequest, FileScope, FileUploadRequest};
-    let (_home, worker, files, service, storage) = catalog_worker().await;
+    let (_home, runtime, files, service, storage) = catalog_runtime().await;
     let service = service.with_agent_management(Arc::new(SqliteAgentStore::new(storage)));
     let actor = Actor::regular("member-user");
     let image = || FileUploadRequest {
@@ -306,7 +306,7 @@ async fn agent_avatar_create_and_update_use_the_definition_worker() {
         .await
         .unwrap()
         .file;
-    let _worker_file = files.upload(&actor, image(), body()).await.unwrap().file;
+    let _uploaded_file = files.upload(&actor, image(), body()).await.unwrap().file;
     let id = "reviewer";
     {
         let node_id = talos_types::LOCAL_COMPUTER_ID.to_string();
@@ -356,20 +356,20 @@ async fn agent_avatar_create_and_update_use_the_definition_worker() {
         let updated = service.update_agent(&actor, update).await.unwrap();
         assert_eq!(updated.summary.metadata.unwrap().avatar, local_avatar);
     }
-    worker.shutdown().await.unwrap();
+    runtime.shutdown().await.unwrap();
 }
 
-async fn catalog_worker() -> (
+async fn catalog_runtime() -> (
     tempfile::TempDir,
     crate::runtime::ExecutionRuntime,
     Arc<crate::manager::files::FileService>,
     TalosService,
     Arc<SqliteStorage>,
 ) {
-    catalog_worker_with(false).await
+    catalog_runtime_with(false).await
 }
 
-async fn catalog_worker_with(
+async fn catalog_runtime_with(
     separate_embedded_files: bool,
 ) -> (
     tempfile::TempDir,
@@ -394,11 +394,11 @@ async fn catalog_worker_with(
         .remove("connection_string");
     std::fs::write(config.source_path(), serde_json::to_vec(&value).unwrap()).unwrap();
     let files = FileService::connect(&config).await.unwrap();
-    let worker = ExecutionRuntime::build(
+    let runtime = ExecutionRuntime::build(
         config.clone(),
         SessionResources {
             attachment_reader: files.clone(),
-            tool_image_store: InvocationFiles::for_worker(files.clone()),
+            tool_image_store: InvocationFiles::for_execution(files.clone()),
             session_owner: None,
         },
     )
@@ -409,16 +409,16 @@ async fn catalog_worker_with(
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     let (coordinator, environment) = if separate_embedded_files {
         (
-            crate::test_support::with_worker_environment(
+            crate::test_support::with_local_environment(
                 Arc::new(TestAgentCoordinator {}),
-                worker.environment(),
+                runtime.environment(),
             ),
             None,
         )
     } else {
         (
             Arc::new(TestAgentCoordinator {}) as Arc<dyn AgentCoordinator>,
-            Some(worker.environment()),
+            Some(runtime.environment()),
         )
     };
     let (service, _) = test_application_with_storage(
@@ -436,7 +436,7 @@ async fn catalog_worker_with(
             .await
             .unwrap();
     }
-    (home, worker, files, service, storage)
+    (home, runtime, files, service, storage)
 }
 
 #[tokio::test]
@@ -446,7 +446,7 @@ async fn regular_user_can_manage_agents_on_managed_local_server() {
         AgentCreateRequest, AgentDeleteRequest, AgentReadRequest, AgentUpdateRequest, NodeStatus,
     };
 
-    let (_home, worker, _, mut service, storage) = catalog_worker_with(false).await;
+    let (_home, runtime, _, mut service, storage) = catalog_runtime_with(false).await;
     let node_store = Arc::new(talos_store::node::SqliteNodeStore::new(&storage));
     node_store
         .upsert_local(NodeStatus::Enabled, 1)
@@ -454,7 +454,7 @@ async fn regular_user_can_manage_agents_on_managed_local_server() {
         .unwrap();
     service.nodes = crate::NodeAccess::local(node_store, Default::default());
     service = service
-        .with_node_type(NodeType::Managed)
+        .with_runtime_policy(RuntimePolicy::SharedServer)
         .with_agent_management(Arc::new(SqliteAgentStore::new(storage.clone())));
 
     let user = Actor::regular("user-1").with_access_token("user-1");
@@ -560,5 +560,5 @@ async fn regular_user_can_manage_agents_on_managed_local_server() {
         .await
         .unwrap();
 
-    worker.shutdown().await.unwrap();
+    runtime.shutdown().await.unwrap();
 }

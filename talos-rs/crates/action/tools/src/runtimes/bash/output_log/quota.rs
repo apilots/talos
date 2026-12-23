@@ -15,13 +15,13 @@ pub(super) fn admission_lock(root: &Path, fresh: bool) -> TalosResult<FileLock> 
         if fresh || root.join("quota.json").try_exists().map_err(io_error)? {
             return Ok(lock);
         }
-        // A concurrent creator or the Worker's initial pass may be preparing
+        // A concurrent creator or the runtime's initial pass may be preparing
         // accounting. Never hold its lock while waiting, and never scan here.
         drop(lock);
         if std::time::Instant::now() >= deadline {
             return Err(TalosError::new(
                 ErrorCode::ServiceUnavailable,
-                "Bash output accounting awaits Worker maintenance.",
+                "Bash output accounting awaits execution maintenance.",
             ));
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
@@ -38,7 +38,7 @@ pub(super) fn snapshot(root: &Path) -> TalosResult<Snapshot> {
         if error.kind() == std::io::ErrorKind::NotFound {
             TalosError::new(
                 ErrorCode::ServiceUnavailable,
-                "Bash output accounting awaits Worker maintenance.",
+                "Bash output accounting awaits execution maintenance.",
             )
         } else {
             io_error(error)
@@ -63,7 +63,7 @@ pub(super) fn snapshot(root: &Path) -> TalosResult<Snapshot> {
     if value.version != 2 {
         return Err(TalosError::new(
             ErrorCode::ServiceUnavailable,
-            "Bash output accounting requires Worker recovery.",
+            "Bash output accounting requires execution recovery.",
         ));
     }
     Ok(value)
@@ -106,7 +106,7 @@ pub(super) fn reserve(root: &Path, fresh: bool, bytes: u64, limit: u64) -> Talos
         .ok_or_else(|| {
             TalosError::new(
                 ErrorCode::UsageLimitExceeded,
-                "Bash output Workspace quota is full; Worker maintenance reclaims terminal logs.",
+                "Bash output Workspace quota is full; execution maintenance reclaims terminal logs.",
             )
         })?;
     // Persist before creating a log. A crash may overcount, never undercount.
@@ -118,6 +118,8 @@ pub(super) fn release(root: &Path, reserved: u64, actual: u64) -> TalosResult<()
     let used = used
         .checked_sub(reserved)
         .and_then(|value| value.checked_add(actual))
-        .ok_or_else(|| TalosError::internal("Bash output accounting requires Worker recovery."))?;
+        .ok_or_else(|| {
+            TalosError::internal("Bash output accounting requires execution recovery.")
+        })?;
     save(root, used)
 }

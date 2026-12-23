@@ -18,14 +18,14 @@ pub struct TalosServerRuntime {
     lifecycle: Arc<ServerLifecycle>,
     automation: Automation,
     _native_job_host: Arc<dyn talos_service::NativeJobHost>,
-    worker_rpc: Option<Arc<talos_service::runtime::ExecutionHost>>,
+    execution_host: Option<Arc<talos_service::runtime::ExecutionHost>>,
     resource_stop: tokio_util::sync::CancellationToken,
     _resource_stop_guard: Arc<tokio_util::sync::DropGuard>,
-    worker_registration:
+    connections_session:
         Arc<tokio::sync::Mutex<Option<crate::connections_session::ConnectionsSession>>>,
 }
 
-// Allow cooperative Worker source/Browser preparation to finish before the
+// Allow cooperative execution source/Browser preparation to finish before the
 // execution/product drains, MCP cleanup, and gateway shutdown complete.
 const SERVER_SHUTDOWN_WAIT_TIMEOUT: Duration = Duration::from_secs(900);
 
@@ -114,10 +114,10 @@ impl TalosServerRuntime {
             shutdown_token,
             lifecycle,
             automation,
-            worker_rpc,
+            execution_host,
             resource_stop,
             _resource_stop_guard,
-            worker_registration,
+            connections_session,
             _native_job_host,
             ..
         } = self;
@@ -143,7 +143,7 @@ impl TalosServerRuntime {
         if let Some(channel_server) = channel_server {
             tasks.spawn(async move { channel_server.run().await });
         }
-        if let Some(transport) = worker_rpc.clone() {
+        if let Some(transport) = execution_host.clone() {
             tasks.spawn(async move {
                 transport.stopped().await;
                 transport.shutdown().await
@@ -165,33 +165,33 @@ impl TalosServerRuntime {
         signal_task.abort();
         quiesce_task.abort();
 
-        let background_result = match &host.worker {
-            Some(worker) => worker.shutdown_background_tasks().await,
+        let background_result = match &host.execution {
+            Some(execution) => execution.shutdown_background_tasks().await,
             None => Ok(()),
         };
         let shutdown_result = application_automation::shutdown_server(
-            host.worker.as_ref(),
+            host.execution.as_ref(),
             &automation,
             &service,
             &lifecycle,
         )
         .await;
-        let registration = match worker_registration.lock().await.take() {
+        let registration = match connections_session.lock().await.take() {
             Some(registration) => registration.shutdown().await,
             None => Ok(()),
         };
         let result = application_automation::combine(result, registration);
         let result = application_automation::combine(result, background_result);
-        let result = match &host.worker {
-            Some(worker) => {
-                application_automation::combine(result, worker.browser().shutdown().await)
+        let result = match &host.execution {
+            Some(execution) => {
+                application_automation::combine(result, execution.browser().shutdown().await)
             }
             None => result,
         };
         let result = application_automation::combine(result, host.shutdown().await);
         let result = application_automation::combine(result, shutdown_result);
-        let result = match &worker_rpc {
-            Some(rpc) => application_automation::combine(result, rpc.shutdown().await),
+        let result = match &execution_host {
+            Some(host) => application_automation::combine(result, host.shutdown().await),
             None => result,
         };
         auth_service.shutdown().await;
@@ -225,7 +225,9 @@ pub(super) async fn start_server_after_startup(
         config.gateway.host.clone(),
         config.gateway.port,
     )
-    .with_routes(product_capability_routes(talos_types::NodeType::Managed));
+    .with_routes(product_capability_routes(
+        talos_types::RuntimePolicy::SharedServer,
+    ));
 
     let auth_disabled = options
         .as_ref()
@@ -269,10 +271,10 @@ pub(super) async fn start_server_after_startup(
         lifecycle: http_server.lifecycle(),
         automation: runtime.automation,
         _native_job_host: runtime._native_job_host,
-        worker_rpc: runtime.worker_rpc,
+        execution_host: runtime.execution_host,
         resource_stop: runtime.resource_stop,
         _resource_stop_guard: runtime._resource_stop_guard,
-        worker_registration: runtime.worker_registration,
+        connections_session: runtime.connections_session,
         http_server,
         channel_server,
     })

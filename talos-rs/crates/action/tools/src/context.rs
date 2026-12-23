@@ -16,7 +16,7 @@ use crate::state::{
     ToolResultBudgetState,
 };
 use crate::CommandRiskAssessor;
-use crate::{AgentControl, AutomationControl, WorkerToolEnvironment};
+use crate::{AgentControl, AutomationControl, ToolEnvironment};
 
 /// Classifies best-effort progress emitted while a tool is still running.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,7 +117,7 @@ pub struct ToolContext {
     sandbox_user_permission_mode: UserPermissionMode,
     sandbox_environment: Option<ToolSandboxEnvironment>,
     sandbox_permit: Option<ToolSandboxPermit>,
-    worker_environment: Option<Arc<WorkerToolEnvironment>>,
+    tool_environment: Option<Arc<ToolEnvironment>>,
     command_risk_assessor: Option<Arc<dyn CommandRiskAssessor>>,
     cancellation: Option<InvocationCancellation>,
     parallel_execution: bool,
@@ -221,15 +221,15 @@ impl ToolContext {
             sandbox_user_permission_mode,
             sandbox_environment: None,
             sandbox_permit: None,
-            worker_environment: None,
+            tool_environment: None,
             command_risk_assessor: None,
             cancellation: None,
             parallel_execution: false,
         }
     }
 
-    pub(crate) fn bind_worker_environment(&mut self, environment: Arc<WorkerToolEnvironment>) {
-        self.worker_environment = Some(environment);
+    pub(crate) fn bind_tool_environment(&mut self, environment: Arc<ToolEnvironment>) {
+        self.tool_environment = Some(environment);
     }
 
     pub(crate) fn tool_search_path(&self) -> crate::environment::ToolSearchPath {
@@ -248,9 +248,9 @@ impl ToolContext {
                     .map(|config| Path::new(&config.workspace_dir)),
             )
             .collect();
-        match self.worker_environment.as_deref() {
-            Some(worker) => worker.search_path(&roots),
-            None => WorkerToolEnvironment::inherited().search_path(&roots),
+        match self.tool_environment.as_deref() {
+            Some(environment) => environment.search_path(&roots),
+            None => ToolEnvironment::inherited().search_path(&roots),
         }
     }
 
@@ -261,10 +261,10 @@ impl ToolContext {
     }
 
     pub(crate) fn missing_ripgrep(&self) -> talos_error::TalosError {
-        WorkerToolEnvironment::missing_ripgrep(
-            self.worker_environment
+        ToolEnvironment::missing_ripgrep(
+            self.tool_environment
                 .as_deref()
-                .is_some_and(WorkerToolEnvironment::packaged_ripgrep),
+                .is_some_and(ToolEnvironment::packaged_ripgrep),
         )
     }
 

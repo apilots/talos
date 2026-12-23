@@ -8,7 +8,7 @@ async fn fixture() -> (
     AgentTurnRef,
     Arc<talos_store::SqliteExecutionStore>,
 ) {
-    let (service, store, journal) = test_application_with_worker(
+    let (service, store, journal) = test_application_with_execution(
         TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
         Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
@@ -27,7 +27,7 @@ async fn fixture() -> (
         1,
     )
     .unwrap();
-    crate::test_runtime::seed_running_worker(
+    crate::test_runtime::seed_running_turn(
         service.sessions.as_ref(),
         store.as_ref(),
         journal.as_ref(),

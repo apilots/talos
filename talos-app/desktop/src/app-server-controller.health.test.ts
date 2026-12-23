@@ -5,7 +5,7 @@ import { FakeBridge } from "./app-server-controller.test-support";
 import { DesktopAppServerController } from "./app-server-controller";
 
 describe("DesktopAppServerController runtime health", () => {
-  it("forwards real-time active and queue notices without treating Worker registration as runtime health", async () => {
+  it("forwards real-time active and queue notices without treating Computer registration as runtime health", async () => {
     const bridge = new FakeBridge();
     const onActiveTurnChanged = vi.fn();
     const onMessageQueueChanged = vi.fn();
@@ -47,7 +47,7 @@ describe("DesktopAppServerController runtime health", () => {
     }
   });
 
-  it("does not let Worker recovery conceal a real local transport failure", async () => {
+  it("does not let Computer recovery conceal a real local transport failure", async () => {
     const bridge = new FakeBridge();
     const states = vi.fn<(state: import("@talos/sdk-app-server/desktop").TalosRuntimeState) => void>();
     const report = vi.spyOn(console, "error").mockImplementation(() => undefined);

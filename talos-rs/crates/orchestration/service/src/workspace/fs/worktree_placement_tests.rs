@@ -28,7 +28,7 @@ pub(in crate::workspace::fs) async fn repository(path: &Path) {
 }
 
 #[tokio::test]
-async fn new_worktree_has_a_named_branch_under_worker_home_and_reuses_operation() {
+async fn new_worktree_has_a_named_branch_under_home_and_reuses_operation() {
     let temp = tempfile::tempdir().unwrap();
     let parent = temp.path().canonicalize().unwrap();
     let repo = parent.join("repo");
@@ -91,7 +91,7 @@ async fn explicit_slug_limit_excludes_allocator_suffix_on_replay() {
     let home = temp.path().canonicalize().unwrap();
     let repo = home.join("repo");
     repository(&repo).await;
-    let store = talos_store::SqliteExecutionStore::open(&home.join("worker.sqlite"))
+    let store = talos_store::SqliteExecutionStore::open(&home.join("execution.sqlite"))
         .await
         .unwrap();
     let slug = "a".repeat(48);

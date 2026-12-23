@@ -19,7 +19,7 @@ pub(super) struct DreamMemoryMaintenance {
     service: Arc<TalosService>,
     coordinator: Arc<dyn talos_service::coordinator::AgentCoordinator>,
     config: DreamMemoryMaintenanceConfig,
-    // Resume bounded scans across scheduler invocations. Dream progress lives on the Worker.
+    // Resume bounded scans across scheduler invocations. Dream progress lives in the execution store.
     after: Arc<Mutex<Option<SessionPageCursor>>>,
 }
 
@@ -93,7 +93,7 @@ impl DreamMemoryMaintenance {
         let session_id = record.id;
         let result = self
             .service
-            .run_idle_worker_maintenance(&session_id, |context| async move {
+            .run_idle_execution_maintenance(&session_id, |context| async move {
                 let record = self
                     .session_store
                     .get_session_record(&context.session_id)
@@ -105,7 +105,7 @@ impl DreamMemoryMaintenance {
                         )
                     })?;
                 self.session_store
-                    .ensure_worker_execution_session(&record.id)
+                    .ensure_execution_session(&record.id)
                     .await?;
                 let harness = self.coordinator.session_harness(&context).await?;
                 let result = harness

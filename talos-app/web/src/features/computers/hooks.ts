@@ -206,7 +206,7 @@ export function useCanManageComputer() {
   if (!data) return false;
   if (data.ownerUserId) return data.ownerUserId === connection.userId;
   // Only the backend's current-host identity grants access to an unregistered
-  // local Worker. Deployment mode is not an ownership or authorization proof.
+  // local Computer. Deployment mode is not an ownership or authorization proof.
   if (data.nodeId !== "local") return false;
   return connection.authStatus === "open" || connection.authRole === "admin" || webHostId === "local";
 }

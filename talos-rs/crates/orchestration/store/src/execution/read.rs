@@ -100,7 +100,7 @@ impl SqliteExecutionStore {
                 if after.generation != generation {
                     return Err(TalosError::new(
                         ErrorCode::EventCursorExpired,
-                        "Worker execution cursor belongs to a cleared Session generation.",
+                        "Execution cursor belongs to a cleared Session generation.",
                     ));
                 }
                 if after.offset > 0 {
@@ -149,7 +149,7 @@ impl SqliteExecutionStore {
             let execution_purpose = admitted_command
                 .as_ref()
                 .map(super::command_purpose)
-                .ok_or_else(|| TalosError::internal("Worker event admission is missing."))?;
+                .ok_or_else(|| TalosError::internal("Execution event admission is missing."))?;
             let (command, automation_input, execution_model) = admitted_command
                 .as_ref()
                 .map(|command| super::command_metadata(command, &event))
@@ -197,7 +197,7 @@ impl SqliteExecutionStore {
             return Ok(None);
         };
         if decode::<agent_protocol::AgentExecutionCommand>(&original)? != *request {
-            return Err(TalosError::new(ErrorCode::IdempotencyConflict, "Worker command identity was already admitted with different input or configuration."));
+            return Err(TalosError::new(ErrorCode::IdempotencyConflict, "Execution command identity was already admitted with different input or configuration."));
         }
         let mut tx = self.pool.begin().await.map_err(database_error)?;
         let (generation, _) = Self::binding(&mut tx, session).await?;
@@ -252,7 +252,7 @@ impl SqliteExecutionStore {
             Some((_, _, bytes)) if bytes as usize > agent_protocol::MAX_EXECUTION_EVENT_BYTES => {
                 Err(TalosError::new(
                     ErrorCode::ContextWindowExceeded,
-                    "Worker history automation metadata exceeds its bounded read limit.",
+                    "Execution history automation metadata exceeds its bounded read limit.",
                 ))
             }
             Some((Some(origin), Some(message_id), _)) => {
@@ -262,7 +262,7 @@ impl SqliteExecutionStore {
                 }))
             }
             Some((Some(_), None, _)) => Err(TalosError::internal(
-                "Worker history automation message identity is missing.",
+                "Execution history automation message identity is missing.",
             )),
             _ => Ok(None),
         }
@@ -275,7 +275,7 @@ impl SqliteExecutionStore {
         if params.identity.session_id != params.session.session_id || params.payload_id.is_empty() {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
-                "Worker payload identity does not match Session.",
+                "Execution payload identity does not match Session.",
             ));
         }
         let mut tx = self.pool.begin().await.map_err(database_error)?;
@@ -284,7 +284,7 @@ impl SqliteExecutionStore {
         let body = body.ok_or_else(|| {
             TalosError::new(
                 ErrorCode::ResourceNotFound,
-                "Worker execution payload is unavailable.",
+                "Execution payload is unavailable.",
             )
         })?;
         let _: talos_agent_api::trajectory::TrajectoryPayload = decode(&body)?;
@@ -328,7 +328,7 @@ impl SqliteExecutionStore {
         let (reference, last_sequence, offset, bytes, settlement) = value.ok_or_else(|| {
             TalosError::new(
                 ErrorCode::Conflict,
-                "Worker private continuation does not match its committed waiting state.",
+                "Private continuation does not match its committed waiting state.",
             )
         })?;
         tx.commit().await.map_err(database_error)?;
@@ -426,7 +426,7 @@ impl SqliteExecutionStore {
         {
             return Err(TalosError::new(
                 ErrorCode::ContextWindowExceeded,
-                "Worker Turn history exceeds the bounded context read limit.",
+                "Turn history exceeds the bounded context read limit.",
             ));
         }
         self.read_turn_events(
@@ -466,7 +466,7 @@ impl SqliteExecutionStore {
             if bytes > agent_protocol::MAX_EXECUTION_EVENT_BYTES as i64 {
                 return Err(TalosError::new(
                     ErrorCode::ContextWindowExceeded,
-                    "Worker terminal history exceeds its bounded item limit.",
+                    "Terminal history exceeds its bounded item limit.",
                 ));
             }
             total += bytes;
@@ -497,7 +497,7 @@ impl SqliteExecutionStore {
             .ok_or_else(|| {
                 TalosError::new(
                     ErrorCode::SessionNotFound,
-                    "Worker Memory progress Session does not exist.",
+                    "Memory progress Session does not exist.",
                 )
             })
     }
@@ -515,6 +515,6 @@ impl SqliteExecutionStore {
 fn invalid_cursor() -> TalosError {
     TalosError::new(
         ErrorCode::InvalidCursor,
-        "Worker execution cursor is invalid for this Session.",
+        "Execution cursor is invalid for this Session.",
     )
 }

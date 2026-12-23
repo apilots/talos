@@ -25,7 +25,7 @@ mod explicit_dispatch;
 mod settlement;
 pub(crate) use explicit_dispatch::automation_object;
 
-/// Resolve the protected Skill in this Worker workspace.
+/// Resolve the protected Skill in this workspace.
 pub trait AutomationSkillResolver: Send + Sync {
     fn resolve<'a>(
         &'a self,
@@ -237,7 +237,7 @@ impl SessionAutomationService {
     }
     pub(crate) async fn enqueue_loop(
         &self,
-        worker: &ExecutionEngine,
+        execution: &ExecutionEngine,
         session: &AgentContext,
         task: &SessionLoop,
     ) -> TalosResult<()> {
@@ -261,19 +261,19 @@ impl SessionAutomationService {
                 Err(error) => return Err(error),
             }
         }
-        self.enqueue_prepared_loop(worker, session, &claimed, input)
+        self.enqueue_prepared_loop(execution, session, &claimed, input)
             .await?;
         self.emit(&session.session.session_id);
         Ok(())
     }
     async fn enqueue_prepared_loop(
         &self,
-        worker: &ExecutionEngine,
+        execution: &ExecutionEngine,
         session: &AgentContext,
         task: &SessionLoop,
         input: AgentUserInput,
     ) -> TalosResult<()> {
-        match worker.with_queue_write(|| {
+        match execution.with_queue_write(|| {
             self.queue.add_loop(
                 &session.session.session_id,
                 input,
@@ -386,7 +386,7 @@ impl ExecutionEngine {
         let store = self.execution_store.as_ref().ok_or_else(|| {
             TalosError::new(
                 ErrorCode::ServiceUnavailable,
-                "Worker automation journal unavailable.",
+                "Execution automation journal unavailable.",
             )
         })?;
         Ok(self.automation.get_or_init(|| {

@@ -188,7 +188,7 @@ pub(crate) fn upgrade_default_config_from_template(
     {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            "Configuration upgrade cannot preserve the Worker identity. Repair agent_node settings before upgrading.",
+            "Configuration upgrade cannot preserve the Computer identity. Repair agent_node settings before upgrading.",
         ));
     }
 

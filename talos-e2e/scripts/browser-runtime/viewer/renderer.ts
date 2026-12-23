@@ -34,8 +34,8 @@ window.addEventListener('unhandledrejection',event=>diagnostics.errors.push(Stri
   const rfb=new RFB(document.querySelector('#desktop') as HTMLElement,socket,{shared:true});remote=rfb;
   rfb.viewOnly=true;rfb.scaleViewport=true;
   await new Promise<void>((resolve,reject)=>{
-   rfb.addEventListener('connect',()=>{rfb.viewOnly=!control;status.textContent=control?'Docker Worker in control':'Docker Worker connected';resolve();});
-   rfb.addEventListener('disconnect',event=>{if(remote===rfb){diagnostics.disconnect=(event as CustomEvent).detail;status.textContent='Docker Worker disconnected';}reject(new Error('Desktop IPC viewer disconnected'));});
+   rfb.addEventListener('connect',()=>{rfb.viewOnly=!control;status.textContent=control?'Docker Computer in control':'Docker Computer connected';resolve();});
+   rfb.addEventListener('disconnect',event=>{if(remote===rfb){diagnostics.disconnect=(event as CustomEvent).detail;status.textContent='Docker Computer disconnected';}reject(new Error('Desktop IPC viewer disconnected'));});
   });
  }
  Object.assign(window,{nativeMedia:{read,

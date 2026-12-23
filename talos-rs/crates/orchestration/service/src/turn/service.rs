@@ -87,7 +87,7 @@ impl TurnService {
         self.execution.deliver_through(&context, Some(cutoff)).await
     }
 
-    /// The journal reader may discover Worker-started children. Keep the link
+    /// The journal reader may discover subagent children. Keep the link
     /// weak so background delivery cannot retain a stopped product runtime.
     pub(crate) fn shared(self) -> Arc<Self> {
         let service = Arc::new(self);
@@ -188,7 +188,7 @@ impl TurnService {
             .await?;
         let session_id = session.id.clone();
         let outcome = self.execution.compact(context).await?;
-        let settlement = self.recover_worker_settlements(&session_id).await;
+        let settlement = self.recover_pending_settlements(&session_id).await;
         if let Err(error) = outcome {
             if let Err(settlement_error) = settlement {
                 talos_logging::report_error(&settlement_error);
@@ -253,11 +253,11 @@ impl TurnService {
     ) -> TalosResult<Option<agent_protocol::CommandReplay>> {
         let sessions = &self.execution.sessions;
         sessions.ensure_execution_supported(&session.id).await?;
-        let worker = sessions
-            .worker_environment(talos_types::LOCAL_COMPUTER_ID, &session.user_id)
+        let environment = sessions
+            .local_environment(talos_types::LOCAL_COMPUTER_ID, &session.user_id)
             .await?;
         let namespace = sessions.workspace_user_id(session).await?;
-        let reply = worker
+        let reply = environment
             .command_replay(
                 crate::session::SessionService::environment_context(
                     &namespace,
@@ -294,14 +294,14 @@ impl TurnService {
         let Some(reply) = self.command_replay(session, command).await? else {
             return Ok(None);
         };
-        if let Err(error) = self.reconcile_worker_events(&session.id).await {
-            // The Worker already committed this command. A failed presentation
+        if let Err(error) = self.reconcile_execution_events(&session.id).await {
+            // The execution runtime already committed this command. A failed presentation
             // acknowledgement cannot turn its accepted replay into a rejection.
             talos_logging::report_error(&error);
             let service = self.clone();
             let id = session.id.clone();
             self.execution.spawn_delivery(async move {
-                service.retry_worker_delivery(&id, true).await;
+                service.retry_execution_delivery(&id, true).await;
             });
         }
         Ok(Some(StartTurnResponse {
@@ -366,7 +366,7 @@ impl TurnService {
             message_id,
             command,
         } = prepared;
-        // Placement runs before admission. Reuse the Worker operation and its
+        // Placement runs before admission. Reuse the placement operation and its
         // timeline notices if the client retries before a Turn exists.
         let turn_id = match (&submission.git_placement, &command) {
             (Some(_), Some(key)) => {

@@ -1,4 +1,4 @@
-//! Worker-local resource details, execution history, timeline and recovery.
+//! Local execution resource details, history, timeline and recovery.
 
 use std::path::Path;
 
@@ -47,7 +47,7 @@ enum OpenMode {
     SharedJoin,
 }
 
-/// One Worker's durable facts, shared by all of that Worker's ingress adapters.
+/// Durable execution facts shared by all local ingress adapters.
 /// The control plane and execution journal share a file, never tables.
 #[derive(Clone)]
 pub struct SqliteExecutionStore {
@@ -75,12 +75,12 @@ impl SqliteExecutionStore {
 
     pub fn set_profile_timezone(&self, timezone: &str) -> TalosResult<()> {
         timezone.parse::<chrono_tz::Tz>().map_err(|error| {
-            TalosError::internal_with_source("Invalid Worker usage timezone.", error)
+            TalosError::internal_with_source("Invalid execution usage timezone.", error)
         })?;
         *self
             .profile_timezone
             .write()
-            .expect("Worker usage timezone") = timezone.into();
+            .expect("Execution usage timezone") = timezone.into();
         Ok(())
     }
 
@@ -133,13 +133,13 @@ impl SqliteExecutionStore {
         let (binding, generation, active) = row.ok_or_else(|| {
             TalosError::new(
                 ErrorCode::SessionNotFound,
-                "Worker execution Session does not exist.",
+                "Execution Session does not exist.",
             )
         })?;
         if decode::<AgentSessionContext>(&binding)? != *session {
             return Err(TalosError::new(
                 ErrorCode::PermissionDenied,
-                "Worker Session binding does not match the authorized scope.",
+                "Execution Session binding does not match the authorized scope.",
             ));
         }
         Ok((generation as u64, active))
@@ -159,10 +159,10 @@ impl SqliteExecutionStore {
 }
 
 fn encode<T: Serialize>(value: &T) -> TalosResult<String> {
-    crate::sqlite_helpers::encode_json(value, "Worker execution state")
+    crate::sqlite_helpers::encode_json(value, "Execution state")
 }
 fn decode<T: DeserializeOwned>(value: &str) -> TalosResult<T> {
-    crate::sqlite_helpers::decode_json(value, "Worker execution state")
+    crate::sqlite_helpers::decode_json(value, "Execution state")
 }
 
 fn connection_options(path: &Path) -> SqliteConnectOptions {
@@ -181,7 +181,7 @@ async fn connect(options: SqliteConnectOptions) -> TalosResult<SqlitePool> {
 }
 
 fn database_error(error: sqlx::Error) -> TalosError {
-    TalosError::internal_with_source("Access Worker execution storage.", error)
+    TalosError::internal_with_source("Access execution storage.", error)
 }
 fn cursor(session: &AgentSessionContext, generation: u64, offset: i64) -> AgentSessionEventCursor {
     AgentSessionEventCursor {
@@ -193,7 +193,7 @@ fn cursor(session: &AgentSessionContext, generation: u64, offset: i64) -> AgentS
 fn conflict() -> TalosError {
     TalosError::new(
         ErrorCode::Conflict,
-        "Worker execution state changed before this operation.",
+        "Execution state changed before this operation.",
     )
 }
 
@@ -355,7 +355,7 @@ mod compaction_tests {
     }
 
     #[tokio::test]
-    async fn compaction_usage_is_owned_by_the_worker_and_requires_an_execution_model() {
+    async fn compaction_usage_is_owned_by_execution_and_requires_an_execution_model() {
         use crate::profile::ProfileStore;
         use talos_agent_api::{
             AgentEventPayload, AgentStopReason, AgentTurnCompleted, AgentTurnStarted,
@@ -363,7 +363,7 @@ mod compaction_tests {
         use test_fixtures::{checkpoint, event, session};
         for model_id in ["", "sonnet"] {
             let directory = tempfile::tempdir().unwrap();
-            let journal = SqliteExecutionStore::open(&directory.path().join("worker.sqlite"))
+            let journal = SqliteExecutionStore::open(&directory.path().join("execution.sqlite"))
                 .await
                 .unwrap();
             journal

@@ -284,7 +284,10 @@ async fn compaction_reuses_run_execution_and_returns_usage_in_metrics() {
         .consume()
         .await
         .expect("start compaction");
-    drop(gate.try_write().expect("release Worker gate at admission"));
+    drop(
+        gate.try_write()
+            .expect("release execution gate at admission"),
+    );
 
     assert!(matches!(
         execution

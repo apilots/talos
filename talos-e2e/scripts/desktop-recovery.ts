@@ -203,10 +203,10 @@ try {
     return (await response.json()).data?.available === true;
   });
   const registered = await fetch(`${connectionsOrigin}/v1/computers/${computerId}`, { headers });
-  const registeredWorker = (await registered.json()).data as AppProtocol.NodeInfo;
-  assert.equal(registeredWorker.systemInfo?.architecture, identity.systemInfo.architecture);
-  assert.equal(registeredWorker.systemInfo?.runtimeVersion, identity.systemInfo.runtimeVersion);
-  assert.equal(typeof registeredWorker.lastHeartbeatAt, "number");
+  const registeredComputer = (await registered.json()).data as AppProtocol.NodeInfo;
+  assert.equal(registeredComputer.systemInfo?.architecture, identity.systemInfo.architecture);
+  assert.equal(registeredComputer.systemInfo?.runtimeVersion, identity.systemInfo.runtimeVersion);
+  assert.equal(typeof registeredComputer.lastHeartbeatAt, "number");
   await controller.invoke("turn/start", { ...turn, input: { content: [{ type: "text", text: "after restart" }] }, clientRequestId: randomUUID() }, options);
   await waitFor(async () => events.filter((event) => event.event.type === "agent" && event.event.data.payload.type === "turnCompleted").length === 2);
   assert.equal(completions, 2);
@@ -267,7 +267,7 @@ try {
   }
   await controller.invoke("session/delete", { sessionId: params.sessionId }, options);
   assert.deepEqual(await controller.invoke("desktop/computerIdentity", null), identity);
-  console.log("CASE desktop_worker_hardware_survives_restart_and_cloud_outage PASS");
+  console.log("CASE desktop_computer_hardware_survives_restart_and_cloud_outage PASS");
   assert.deepEqual({ introspections, accountReads }, beforeOffline, "local reads/Live/deletion must not call Cloud");
   cloudAvailable = true;
   console.log(`CASE desktop_cloud_offline_local_reads_and_idle_delete PASS ${(performance.now() - started).toFixed(1)}ms`);

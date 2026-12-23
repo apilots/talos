@@ -332,7 +332,7 @@ pub struct SkillWarning {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS, Default)]
 pub struct SkillsListRequest {
-    /// Omitted or null selects the embedded Worker.
+    /// Omitted or null selects the local Computer.
     #[serde(default, rename = "nodeId")]
     #[ts(rename = "nodeId", optional)]
     pub node_id: Option<String>,
@@ -343,7 +343,7 @@ pub struct SkillsListRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS, Default)]
 pub struct SkillsRefreshRequest {
-    /// Omitted or null selects the embedded Worker.
+    /// Omitted or null selects the local Computer.
     #[serde(default, rename = "nodeId")]
     #[ts(rename = "nodeId", optional)]
     pub node_id: Option<String>,
@@ -351,7 +351,7 @@ pub struct SkillsRefreshRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS, Default)]
 pub struct SkillsSuggestRequest {
-    /// Omitted or null selects the embedded Worker.
+    /// Omitted or null selects the local Computer.
     #[serde(default, rename = "nodeId")]
     #[ts(rename = "nodeId", optional)]
     pub node_id: Option<String>,
@@ -364,7 +364,7 @@ pub struct SkillsSuggestRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct SkillsReadRequest {
-    /// Omitted or null selects the embedded Worker.
+    /// Omitted or null selects the local Computer.
     #[serde(default, rename = "nodeId")]
     #[ts(rename = "nodeId", optional)]
     pub node_id: Option<String>,
@@ -374,7 +374,7 @@ pub struct SkillsReadRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS, Default)]
 pub struct SkillsResolveRequest {
-    /// Omitted or null selects the embedded Worker.
+    /// Omitted or null selects the local Computer.
     #[serde(default, rename = "nodeId")]
     #[ts(rename = "nodeId", optional)]
     pub node_id: Option<String>,

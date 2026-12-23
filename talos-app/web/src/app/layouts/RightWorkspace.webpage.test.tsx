@@ -10,8 +10,8 @@ import { WorkspaceControls } from "./AppTopBar";
 import { RightWorkspace } from "./RightWorkspace";
 vi.mock("@/features/computers", () => ({
   useProductScope: () => "webpage-test",
-  useComputer: () => ({ data: { displayName: "Worker" } }),
-  ComputerDesktop: () => <section aria-label="Worker media" />,
+  useComputer: () => ({ data: { displayName: "Computer" } }),
+  ComputerDesktop: () => <section aria-label="Computer media" />,
 }));
 vi.mock("@/features/files", () => ({ useFileMetadata: () => ({ data: undefined }), FilePreview: () => null }));
 function Harness() {
@@ -36,7 +36,7 @@ it("preserves the actual webpage iframe and address draft across resource switch
  const frame=screen.getByTitle("Web preview: http://localhost:3010/");
  const panel=frame.closest('[role="tabpanel"]')!;
  fireEvent.change(address,{target:{value:"unsubmitted address draft"}});
- act(()=>useAppStore.getState().openWorkspaceWindow({kind:"computer",nodeId:"worker"}));
+ act(()=>useAppStore.getState().openWorkspaceWindow({kind:"computer",nodeId:"computer"}));
  expect(frame.isConnected).toBe(true);expect(panel).toHaveAttribute("hidden");expect(panel).toHaveAttribute("inert");
  act(()=>useAppStore.getState().selectWorkspaceWindow(first));
  expect(screen.getByTitle("Web preview: http://localhost:3010/")).toBe(frame);

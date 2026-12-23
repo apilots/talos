@@ -57,7 +57,7 @@ async function run(){await app.whenReady();
   const view=product.view.webContents;
   const pixels=async()=>await view.executeJavaScript(`(()=>{const c=document.querySelector('canvas');if(!c||!c.width||!c.height)return 0;const x=c.getContext('2d'),samples=new Set();for(let i=0;i<64;i++){const color=x.getImageData(Math.floor(c.width*(i%8)/8),Math.floor(c.height*Math.floor(i/8)/8),1,1).data;samples.add(Array.from(color).join(','));}return samples.size;})()`)>3;
   await waitFor(pixels,'Actual RFB pixels did not render');
-  assert.equal(await view.executeJavaScript("document.querySelector('#status').textContent"),'Docker Worker connected');
+  assert.equal(await view.executeJavaScript("document.querySelector('#status').textContent"),'Docker Computer connected');
   assert.equal(view.debugger.isAttached(),false);
   const screenshot=await view.capturePage();writeFileSync(path.join(output,'native-docker-viewer.png'),screenshot.toPNG());
   writeFileSync(path.join(output,'native-docker-viewer.json'),JSON.stringify(result,null,2));
@@ -65,7 +65,7 @@ async function run(){await app.whenReady();
   // Keep the host responsive to media ACKs while Docker reads X11 key state.
   const runFile=promisify(execFile);
   const shift=async()=>{
-   const {stdout}=await runFile('python3',['-c','import sys; sys.path.insert(0,sys.argv[1]); from media import shift_pressed; print(shift_pressed(sys.argv[2]))',path.join(root,'talos-e2e/scripts/browser-runtime'),process.env.TALOS_E2E_WORKER_CONTAINER!],{encoding:'utf8',timeout:10000});
+   const {stdout}=await runFile('python3',['-c','import sys; sys.path.insert(0,sys.argv[1]); from media import shift_pressed; print(shift_pressed(sys.argv[2]))',path.join(root,'talos-e2e/scripts/browser-runtime'),process.env.TALOS_E2E_COMPUTER_CONTAINER!],{encoding:'utf8',timeout:10000});
    return stdout.trim()==='True';
   };
   await view.executeJavaScript('window.nativeMedia.takeControl()');

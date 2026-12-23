@@ -1,4 +1,4 @@
-//! Worker-local Session operations consumed by the Kernel `session` Tool.
+//! Execution-local Session operations consumed by the Kernel `session` Tool.
 use crate::{
     AgentCaller, AgentTurnRef, SandboxApprovalDecision, SessionSendInput, SessionSendResponse,
 };
@@ -51,7 +51,7 @@ pub enum SessionToolAction {
     },
 }
 
-/// Trusted Worker-local list request constructed from live invocation context.
+/// Trusted execution-local list request constructed from live invocation context.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionToolListRequest {
     pub caller: AgentCaller,
@@ -82,7 +82,7 @@ pub struct SessionToolListResult {
     pub next_cursor: Option<String>,
 }
 
-/// Trusted Worker-local read request constructed from live invocation context.
+/// Trusted execution-local read request constructed from live invocation context.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionToolReadRequest {
     pub caller: AgentCaller,
@@ -136,7 +136,7 @@ pub struct SessionToolSendApproval {
     pub decision: SandboxApprovalDecision,
 }
 
-/// Trusted invocation context for a Worker-local send.
+/// Trusted invocation context for an execution-local send.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionToolSendRequest {
     pub caller: AgentCaller,
@@ -148,7 +148,7 @@ pub struct SessionToolSendRequest {
     pub approval: Option<SessionToolSendApproval>,
 }
 
-/// The Worker confirms admission or requests approval for this invocation.
+/// The execution runtime confirms admission or requests approval for this invocation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionToolSendResult {
     Sent(SessionSendResponse),

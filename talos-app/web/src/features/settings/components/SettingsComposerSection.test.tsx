@@ -33,8 +33,8 @@ function renderComposer(get: ReturnType<typeof vi.fn>, update = vi.fn()) {
     userId: "alice",
   };
   const scope = connectionScope(connection);
-  useAppStore.setState({ connection, selectedComputers: { [scope]: "worker" } });
-  const computer = { nodeId: "worker", ownerUserId: "alice", mode: "remote" };
+  useAppStore.setState({ connection, selectedComputers: { [scope]: "computer" } });
+  const computer = { nodeId: "computer", ownerUserId: "alice", mode: "remote" };
   const computers = {
     read: vi.fn().mockResolvedValue(computer),
     list: vi.fn().mockResolvedValue({ data: [computer], total: 1, nextCursor: null }),
@@ -50,17 +50,17 @@ it("lets a non-admin Computer owner switch follow-up behavior only for the selec
   const get = vi.fn().mockResolvedValue({ type: "sessionMessageSendPolicy", policy: "queue" });
   const update = vi.fn().mockResolvedValue({ type: "sessionMessageSendPolicy", policy: "steer" });
   const { client, scope } = renderComposer(get, update);
-  const selected = sessionMessageSendPolicyOptions(scope, "worker").queryKey;
+  const selected = sessionMessageSendPolicyOptions(scope, "computer").queryKey;
   const other = sessionMessageSendPolicyOptions(scope, "other").queryKey;
   client.setQueryData(other, "queue");
   const queue = await screen.findByRole("button", { pressed: true });
-  expect(get).toHaveBeenCalledWith("sessionMessageSendPolicy", { nodeId: "worker" });
+  expect(get).toHaveBeenCalledWith("sessionMessageSendPolicy", { nodeId: "computer" });
   const steer = screen.getByRole("button", { pressed: false });
   await waitFor(() => expect(steer.hasAttribute("disabled")).toBe(false));
   fireEvent.click(steer);
   await waitFor(() => expect(steer.getAttribute("aria-pressed")).toBe("true"));
   expect(queue.getAttribute("aria-pressed")).toBe("false");
-  expect(update).toHaveBeenCalledWith({ type: "sessionMessageSendPolicy", value: "steer" }, { nodeId: "worker" });
+  expect(update).toHaveBeenCalledWith({ type: "sessionMessageSendPolicy", value: "steer" }, { nodeId: "computer" });
   expect(client.getQueryData(selected)).toBe("steer");
   expect(client.getQueryData(other)).toBe("queue");
   expect(screen.queryByRole("alert")).toBeNull();
@@ -82,7 +82,7 @@ it("shows a readable policy and reports denied updates", async () => {
   await waitFor(() => expect(steer.hasAttribute("disabled")).toBe(false));
   fireEvent.click(steer);
   expect((await screen.findByRole("alert")).textContent).toBeTruthy();
-  expect(update).toHaveBeenCalledWith({ type: "sessionMessageSendPolicy", value: "steer" }, { nodeId: "worker" });
+  expect(update).toHaveBeenCalledWith({ type: "sessionMessageSendPolicy", value: "steer" }, { nodeId: "computer" });
 });
 
 it("does not call config/get when canManageConfig is false, and calls it when true", async () => {
@@ -94,7 +94,7 @@ it("does not call config/get when canManageConfig is false, and calls it when tr
     userId: "bob",
   };
   const scope = connectionScope(connection);
-  useAppStore.setState({ connection, selectedComputers: { [scope]: "worker" } });
+  useAppStore.setState({ connection, selectedComputers: { [scope]: "computer" } });
   setTalosClientFactory(() => ({ config: { get, update: vi.fn() } }) as unknown as TalosWebClient);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
@@ -108,5 +108,5 @@ it("does not call config/get when canManageConfig is false, and calls it when tr
   expect(screen.queryByRole("alert")).toBeNull();
 
   view.rerender(<SettingsComposerSection canManageConfig />);
-  await waitFor(() => expect(get).toHaveBeenCalledWith("sessionMessageSendPolicy", { nodeId: "worker" }));
+  await waitFor(() => expect(get).toHaveBeenCalledWith("sessionMessageSendPolicy", { nodeId: "computer" }));
 });

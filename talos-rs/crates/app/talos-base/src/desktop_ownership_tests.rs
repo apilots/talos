@@ -9,7 +9,12 @@ async fn offline_desktop_reads_its_own_session_without_falling_back_for_remote_p
 
     let fixture = DesktopFixture::new().await;
     let mut record = session_record();
-    record.agent_id = fixture.runtime.worker.as_ref().unwrap().agent_inventory()[0]
+    record.agent_id = fixture
+        .runtime
+        .execution
+        .as_ref()
+        .unwrap()
+        .agent_inventory()[0]
         .agent_id
         .clone();
     let model_selection =

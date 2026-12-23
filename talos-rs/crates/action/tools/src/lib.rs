@@ -27,7 +27,7 @@ pub mod state;
 pub mod subagent;
 pub mod r#trait;
 pub mod trait_impl;
-pub use environment::WorkerToolEnvironment;
+pub use environment::ToolEnvironment;
 
 #[cfg(test)]
 mod test_support;

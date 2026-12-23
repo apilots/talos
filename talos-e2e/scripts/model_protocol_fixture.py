@@ -258,7 +258,7 @@ def serve(directory):
                 if (directory / "gateway-url").exists():
                     base = (directory / "gateway-url").read_text()
                     session_id = (directory / "current-session").read_text()
-                    # Worker execution can precede its product projection. Keep the
+                    # Execution admission can precede its product projection. Keep the
                     # upstream response pending until visibility, within its 1s deadline.
                     visible_until = time.monotonic() + 0.5
                     while True:

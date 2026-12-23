@@ -88,7 +88,7 @@ pub struct TalosService {
         Arc<std::sync::Mutex<std::collections::HashMap<[u8; 32], desktop::ViewerRoute>>>,
     management_host: Arc<std::sync::RwLock<Option<std::sync::Weak<dyn ManagementHost>>>>,
     oauth_relay_origin: String,
-    node_type: talos_types::NodeType,
+    runtime_policy: talos_types::RuntimePolicy,
     oauth_routes:
         Arc<std::sync::Mutex<std::collections::HashMap<[u8; 32], Arc<mcp_oauth::McpRelayRoute>>>>,
     oauth_capacity: Arc<tokio::sync::Semaphore>,
@@ -101,7 +101,7 @@ pub struct TalosService {
     #[cfg(test)]
     message_queue: crate::SessionMessageQueueService,
     #[cfg(test)]
-    test_worker: crate::test_runtime::TestRuntimeSlot,
+    test_runtime: crate::test_runtime::TestRuntimeSlot,
     pub files: Arc<FileGateway>,
     execution_gate: Arc<agent_protocol::KeyedLocks>,
     native_jobs: Arc<std::sync::OnceLock<Arc<crate::automation::native_jobs::NativeJobService>>>,
@@ -109,7 +109,7 @@ pub struct TalosService {
 
 impl TalosService {
     /// Stop product admission and detach independent remote observations without
-    /// cancelling their Worker execution. Local delivery remains joined by drain.
+    /// cancelling their execution. Local delivery remains joined by drain.
     pub fn begin_execution_drain(&self) {
         self.turns.begin_execution_drain();
     }
@@ -124,7 +124,7 @@ impl TalosService {
         self.sessions.set_coordinator_id(peer_id);
     }
 
-    /// Share the local runtime fence with the cohosted Worker through composition.
+    /// Share the local runtime fence with the cohosted execution runtime through composition.
     pub fn set_session_owner(&self, owner: talos_run_control::SessionOwner) {
         self.turns.set_session_owner(owner);
     }
@@ -208,7 +208,7 @@ impl TalosService {
             management_host: Default::default(),
             native_jobs: Default::default(),
             oauth_relay_origin: base_config.cloud.agent_base_url.clone(),
-            node_type: talos_types::NodeType::Managed,
+            runtime_policy: talos_types::RuntimePolicy::SharedServer,
             oauth_routes: Arc::default(),
             oauth_capacity: Arc::new(tokio::sync::Semaphore::new(32)),
             desktop_ingress: Default::default(),
@@ -226,19 +226,21 @@ impl TalosService {
             #[cfg(test)]
             message_queue: crate::SessionMessageQueueService::new(10).unwrap(),
             #[cfg(test)]
-            test_worker: Default::default(),
+            test_runtime: Default::default(),
             files,
             execution_gate,
         }
     }
 
     /// Product assembly fixes execution ownership and browser callback policy.
-    pub fn with_node_type(mut self, owner: talos_types::NodeType) -> Self {
-        self.node_type = owner;
+    pub fn with_runtime_policy(mut self, policy: talos_types::RuntimePolicy) -> Self {
+        self.runtime_policy = policy;
         self.events
-            .set_shared_home(owner == talos_types::NodeType::Personal);
-        self.access.set_node_type(owner);
-        Arc::make_mut(&mut self.files).access.set_node_type(owner);
+            .set_shared_home(policy == talos_types::RuntimePolicy::PersonalDesktop);
+        self.access.set_runtime_policy(policy);
+        Arc::make_mut(&mut self.files)
+            .access
+            .set_runtime_policy(policy);
         self
     }
 
@@ -309,7 +311,7 @@ impl TalosService {
                     .unwrap_or(talos_types::LOCAL_COMPUTER_ID),
             )
             .await?;
-        let environment = self.access.worker_environment(actor, &node).await?;
+        let environment = self.access.local_environment(actor, &node).await?;
         environment
             .read_profile(
                 agent_protocol::EnvironmentContext {
@@ -347,7 +349,7 @@ impl TalosService {
         self.session_for_client(actor, info).await
     }
 
-    async fn ensure_session_worker_ready(&self, session: &SessionRecord) -> ServiceResult<()> {
+    async fn ensure_session_execution_ready(&self, session: &SessionRecord) -> ServiceResult<()> {
         self.sessions.ensure_execution_supported(&session.id).await
     }
 
@@ -360,10 +362,10 @@ impl TalosService {
             .access
             .load_session_binding(actor, &params.session_id)
             .await?;
-        self.ensure_session_worker_ready(&session).await?;
+        self.ensure_session_execution_ready(&session).await?;
         let environment = self
             .access
-            .worker_environment(actor, talos_types::LOCAL_COMPUTER_ID)
+            .local_environment(actor, talos_types::LOCAL_COMPUTER_ID)
             .await?;
         environment
             .session_activity(
@@ -537,7 +539,7 @@ impl TalosService {
         {
             return Err(talos_error::TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
-                "Session Worker binding is immutable",
+                "Session execution host binding is immutable",
             ));
         }
         if request
@@ -558,7 +560,7 @@ impl TalosService {
         binding: SessionRecord,
         request: &StartTurnRequest,
     ) -> ServiceResult<SessionRecord> {
-        // Only a new submission needs settings from the now-awake Worker.
+        // Only a new submission needs settings from the local execution runtime.
         let session = self.sessions.resolve_settings(binding).await?;
         if request.user_permission_mode.is_some()
             && request.user_permission_mode != session.conf.user_permission_mode
@@ -669,9 +671,9 @@ impl TalosService {
         actor: &Actor,
         session_id: &str,
     ) -> ServiceResult<SessionInfo> {
-        // A previous Clear may have committed on Worker before the mapping advanced.
+        // A previous Clear may have committed on the execution runtime before the mapping advanced.
         let session = self.access.load_session_binding(actor, session_id).await?;
-        self.ensure_session_worker_ready(&session).await?;
+        self.ensure_session_execution_ready(&session).await?;
         let _ownership = self.turns.pin_session(session_id)?;
         let _execution_guard = self
             .execution_gate

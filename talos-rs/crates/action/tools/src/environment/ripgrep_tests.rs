@@ -8,7 +8,7 @@ use talos_tools_sandbox::{SandboxCapability, SandboxRuntimePaths, ToolSandboxPer
 use talos_types::UserActionResponse;
 
 use super::*;
-use crate::{ToolDispatchResult, ToolPending, ToolRegistry, WorkerToolEnvironment};
+use crate::{ToolDispatchResult, ToolEnvironment, ToolPending, ToolRegistry};
 
 const FIXTURE_RG: &str = r#"#!/bin/sh
 printf '%s\n' '{"type":"match","data":{"path":{"text":"sample.txt"},"lines":{"text":"recovered search"},"line_number":1,"submatches":[{"start":0}]}}'
@@ -71,7 +71,7 @@ impl Scenario {
         let recovery = Arc::new(RipgrepRecovery {
             root,
             directory_identity,
-            worker_name: "fixture-worker".into(),
+            host_name: "fixture-host".into(),
             instance: uuid::Uuid::new_v4(),
             release: Release {
                 target: "fixture",
@@ -83,9 +83,9 @@ impl Scenario {
                 outcome,
             }),
         });
-        let mut worker = WorkerToolEnvironment::assemble(&[], None, None);
-        worker.ripgrep_recovery = Some(recovery);
-        let registry = ToolRegistry::new().with_worker_environment(worker);
+        let mut env = ToolEnvironment::assemble(&[], None, None);
+        env.ripgrep_recovery = Some(recovery);
+        let registry = ToolRegistry::new().with_tool_environment(env);
         registry.register(Arc::new(crate::GrepTool));
         let mut config = AgentKernelConfig::default();
         config.tools.sandbox_policy.user_permission_mode = ToolUserPermissionModeConfig::FullAccess;
@@ -143,7 +143,7 @@ impl Scenario {
         assert_eq!(params.tool_name, INSTALL_TOOL);
         assert!(matches!(
             &params.presentation,
-            SandboxApprovalPresentation::Network { scope } if scope.contains("fixture-worker")
+            SandboxApprovalPresentation::Network { scope } if scope.contains("fixture-host")
         ));
         context.set_sandbox_approval_fingerprint(call_id, request_fingerprint);
         context.set_user_action_response(call_id, UserActionResponse::SandboxApproval(decision));
@@ -165,9 +165,9 @@ async fn ripgrep_existing_managed_candidate_runs_without_an_installer() {
         .providers
         .iter()
         .all(|provider| provider.status != ToolSandboxProviderStatus::Available));
-    let worker = WorkerToolEnvironment::assemble(&[], None, None)
-        .with_native_ripgrep(fixture._home.path(), None);
-    let registry = ToolRegistry::new_with_sandbox(sandbox).with_worker_environment(worker);
+    let env =
+        ToolEnvironment::assemble(&[], None, None).with_native_ripgrep(fixture._home.path(), None);
+    let registry = ToolRegistry::new_with_sandbox(sandbox).with_tool_environment(env);
     registry.register(Arc::new(crate::GrepTool));
     let fixture = Scenario {
         registry,
@@ -243,7 +243,7 @@ async fn ripgrep_installation_denial_does_not_call_installer() {
 }
 
 #[tokio::test]
-async fn ripgrep_approval_is_bound_to_the_executing_worker() {
+async fn ripgrep_approval_is_bound_to_the_executing_host() {
     let first = Scenario::new(Outcome::Install);
     let second = Scenario::new(Outcome::Install);
     let pending = first

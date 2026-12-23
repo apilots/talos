@@ -10,8 +10,8 @@ mock, _, mock_port = start_http_server(fixture.Fixture)
 class Page(JsonFixtureHandler):
  def do_GET(self):
   if self.path=='/report.csv':
-   self.send_bytes(200,b'name,value\nworker,1\n','text/csv',headers={'Content-Disposition':'attachment; filename="report.csv"'});return
-  html=b'''<title>Native Worker fixture</title><input name="name"><button onclick="document.querySelector('p').textContent='Hello '+document.querySelector('input').value">Submit</button><p>Ready</p><input id="upload" type="file" onchange="document.querySelector('#uploaded').textContent=this.files[0].name"><p id="uploaded"></p><a href="/report.csv">Download</a><script>window.fixtureInputs=[];for(const type of ['input','click','keydown'])document.addEventListener(type,event=>window.fixtureInputs.push({type,target:event.target.tagName,x:event.clientX,y:event.clientY}));</script>'''
+   self.send_bytes(200,b'name,value\ncomputer,1\n','text/csv',headers={'Content-Disposition':'attachment; filename="report.csv"'});return
+  html=b'''<title>Native Computer fixture</title><input name="name"><button onclick="document.querySelector('p').textContent='Hello '+document.querySelector('input').value">Submit</button><p>Ready</p><input id="upload" type="file" onchange="document.querySelector('#uploaded').textContent=this.files[0].name"><p id="uploaded"></p><a href="/report.csv">Download</a><script>window.fixtureInputs=[];for(const type of ['input','click','keydown'])document.addEventListener(type,event=>window.fixtureInputs.push({type,target:event.target.tagName,x:event.clientX,y:event.clientY}));</script>'''
   self.send_bytes(200,html,'text/html')
 page, _, page_port = start_http_server(Page)
 fixture.Fixture.browser_page_url=f'http://127.0.0.1:{page_port}/'

@@ -110,7 +110,7 @@ fn logs_only_npm_error_codes() {
 }
 
 #[test]
-fn missing_or_empty_worker_path_never_searches_the_current_directory() {
+fn missing_or_empty_path_never_searches_the_current_directory() {
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
     let mut env = BTreeMap::new();

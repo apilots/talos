@@ -48,7 +48,7 @@ Docker CLI shim, or scenario registry is introduced.
 | 14,15 | sandbox/TUI helpers; owned Docker containers and once-per-run built images |
 | 19 except04 | SyncCluster/NAT Docker containers/networks; run-owned candidate images; immutable Sync image remains external |
 | 20/03–04 | prepared Chrome/Electron private process groups, registered at creation; temporary profiles are case-owned |
-| 23/01 | Browser container/volume and media/native processes registered; supplied Worker image remains external |
+| 23/01 | Browser container/volume and media/native processes registered; supplied Server image remains external |
 
 Binary preparation uses explicit executable overrides first, then the existing
 Cargo build functions, once per selected invocation. The sandbox launcher follows

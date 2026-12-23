@@ -58,7 +58,7 @@ impl TurnService {
         if steer || observe {
             let delivery = self.execution.deliver_events(&scope).await;
             if observe {
-                self.observe_worker(session, reply.revision);
+                self.observe_execution(session, reply.revision);
             }
             // A delivery outage cannot undo acceptance or authorize a second enqueue.
             if steer {
@@ -85,8 +85,8 @@ impl TurnService {
     }
 
     // An admission arriving during the last delivery must rearm the reader
-    // before it releases the Session. The Worker alone chooses and starts work.
-    pub(crate) fn observe_worker(&self, session: &SessionRecord, version: u64) {
+    // before it releases the Session. The execution runtime alone chooses and starts work.
+    pub(crate) fn observe_execution(&self, session: &SessionRecord, version: u64) {
         let id = session.id.clone();
         {
             let mut watching = self.message_queue.watching.lock().expect("queue watches");
@@ -106,7 +106,7 @@ impl TurnService {
                     if error.is_code(talos_error::ErrorCode::ServiceUnavailable)
                         || error.is_code(talos_error::ErrorCode::Timeout)
                     {
-                        service.retry_worker_delivery(&id, true).await;
+                        service.retry_execution_delivery(&id, true).await;
                     }
                 }
                 let mut watching = service
@@ -135,7 +135,7 @@ impl TurnService {
             return;
         }
         if let Ok(Some(session)) = self.execution.sessions.load_record(id).await {
-            self.observe_worker(&session, u64::MAX);
+            self.observe_execution(&session, u64::MAX);
         }
     }
 
@@ -158,11 +158,11 @@ impl TurnService {
             let delivered = self.execution.deliver_events(&scope).await;
             if let Err(error) = delivered {
                 talos_logging::report_error(&error);
-                self.retry_worker_delivery(id, true).await;
+                self.retry_execution_delivery(id, true).await;
                 return Ok(());
             }
             if !self.execution.has_live_execution(id) {
-                self.recover_worker_settlements(id).await?;
+                self.recover_pending_settlements(id).await?;
             }
             if !reply.active && !reply.queue.messages.is_empty() && !idle_with_pending {
                 idle_with_pending = true;
@@ -175,11 +175,11 @@ impl TurnService {
                 if !self
                     .execution
                     .event_service
-                    .pending_worker_settlements(id)
+                    .pending_settlements(id)
                     .await?
                     .is_empty()
                 {
-                    self.retry_worker_delivery(id, false).await;
+                    self.retry_execution_delivery(id, false).await;
                 }
                 return Ok(());
             }
@@ -207,7 +207,7 @@ impl TurnService {
     }
 }
 
-// Revisions belong to the current Worker process and may reset on restart.
+// Revisions belong to the current runtime process and may reset on restart.
 fn changed_revision(revisions: &mut HashMap<String, u64>, id: &str, revision: u64) -> bool {
     let previous = if revision == 0 {
         revisions.remove(id)

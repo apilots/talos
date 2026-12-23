@@ -147,7 +147,7 @@ impl PluginManagerService {
         self.activate_prepared_browser(Some(prepared)).await
     }
 
-    /// The node-local gate shared by execution and Worker YAML reload.
+    /// The node-local gate shared by execution and YAML config reload.
     pub fn execution_gate(&self) -> Arc<RwLock<()>> {
         self.execution_gate.clone()
     }
@@ -367,7 +367,7 @@ impl PluginManagerService {
         Ok(response)
     }
 
-    /// Serializes a Worker environment change or reads a snapshot between changes.
+    /// Serializes a local environment change or reads a snapshot between changes.
     /// Hold the guard until the change is published or the snapshot is captured.
     pub async fn begin_publication(&self) -> OwnedMutexGuard<()> {
         self.publication.clone().lock_owned().await
@@ -378,7 +378,7 @@ impl PluginManagerService {
         self.publication.clone().try_lock_owned().map_err(|_| {
             talos_error::TalosError::new(
                 talos_error::ErrorCode::Conflict,
-                "Another Worker environment change is already being published",
+                "Another environment change is already being published",
             )
         })
     }

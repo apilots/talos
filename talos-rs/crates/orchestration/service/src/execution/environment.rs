@@ -11,7 +11,7 @@ impl ExecutionEngine {
         self.environment.as_ref().ok_or_else(|| {
             TalosError::new(
                 ErrorCode::ServiceUnavailable,
-                "Worker environment is unavailable",
+                "Execution environment is unavailable",
             )
         })
     }
@@ -63,7 +63,7 @@ impl ExecutionEngine {
             if !store.active_session_ids().await?.is_empty() {
                 return Err(TalosError::new(
                     ErrorCode::ActiveTurnRunning,
-                    "Worker journal contains unfinished Turns",
+                    "Execution journal contains unfinished Turns",
                 ));
             }
         }
@@ -101,7 +101,7 @@ macro_rules! local_environment {
         }
     };
 }
-macro_rules! expand_local_submit_environment {
+macro_rules! expand_local_environment_method {
     ($(($method:ident, ($($params:ty)?), $result:ty, ($reserve:expr)))*) => {
         $(local_environment!($method, ($(params: $params)?), $result, $reserve);)*
     };
@@ -159,7 +159,7 @@ impl NodeEnvironment for LocalEnvironment {
         })
     }
 
-    agent_protocol::for_each_submit_rpc!(expand_local_submit_environment);
+    agent_protocol::for_each_environment_method!(expand_local_environment_method);
     fn upload_file_stream(
         &self,
         context: EnvironmentContext,

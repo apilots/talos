@@ -82,8 +82,17 @@ pub trait AppServerApplication: Send + Sync + 'static {
     /// Cancel resources owned by this connection before its requests drain.
     fn close_connection(&self) {}
 
-    /// Desktop-only terminal registration feedback; never a product event or durable state.
-    fn subscribe_worker_failures(&self) -> Option<tokio::sync::watch::Receiver<Option<ApiError>>> {
+    /// Desktop-only computer registration feedback; never a product event or durable state.
+    fn subscribe_registration_failures(
+        &self,
+    ) -> Option<tokio::sync::watch::Receiver<Option<ApiError>>> {
+        None
+    }
+
+    /// Desktop-only execution startup feedback; never a product event or durable state.
+    fn subscribe_execution_startup_failures(
+        &self,
+    ) -> Option<tokio::sync::watch::Receiver<Option<ApiError>>> {
         None
     }
 

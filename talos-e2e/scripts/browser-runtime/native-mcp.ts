@@ -41,10 +41,10 @@ async function run(){console.log("NATIVE_MCP_START");await app.whenReady();conso
     await controller.invoke('turn/start',{nodeId:'local',sessionId,input:{content:[{type:'text',text:'Run the deterministic browser acceptance in '+mode+'. BROWSER_UPLOAD_FILE_ID='+upload.file.fileId},{type:'file',fileId:upload.file.fileId}]},modelSelection:{modelRef:{provider:'browser-fixture',id:'browser-fixture'},reasoningEffort:null},projectId:null,currentDirectory:null,userPermissionMode:'fullAccess',clientRequestId:randomUUID()});
     await controller.invoke('event/subscribe',{sessionId,turnId:null,sinceEventId:null,replayLimit:50,closeWhenIdle:false,closeOnTerminal:false});
     const deadline=Date.now()+90000;let history:P.SessionHistoryResponse|undefined;
-    while(Date.now()<deadline){history=await controller.invoke<P.SessionHistoryResponse>('session/history',{sessionId,limit:100,cursor:null});if(JSON.stringify(history).includes('BROWSER_WORKER_ACCEPTANCE_OK'))break;await new Promise(resolve=>setTimeout(resolve,200));}
+    while(Date.now()<deadline){history=await controller.invoke<P.SessionHistoryResponse>('session/history',{sessionId,limit:100,cursor:null});if(JSON.stringify(history).includes('BROWSER_COMPUTER_ACCEPTANCE_OK'))break;await new Promise(resolve=>setTimeout(resolve,200));}
     writeFileSync(path.join(output,historyFile),JSON.stringify(history,null,2));
-    assert(history);assert.match(JSON.stringify(history),/BROWSER_WORKER_ACCEPTANCE_OK/);
-    assert.match(JSON.stringify(history),/Hello Worker/);
+    assert(history);assert.match(JSON.stringify(history),/BROWSER_COMPUTER_ACCEPTANCE_OK/);
+    assert.match(JSON.stringify(history),/Hello Computer/);
     const tools=history.data.flatMap(turn=>turn.result.result.messages).flatMap(message=>message.blocks).flatMap(block=>block.content.type==='toolResult'?[block.content.data]:[]);
     for(const tool of ['browser_navigate','browser_state','browser_fill','browser_click','browser_screenshot','browser_download'])assert(tools.some(result=>result.toolName.endsWith(tool)&&!result.isError),mode+' missing successful '+tool);
     const uploads=tools.filter(result=>result.toolName.endsWith('browser_upload'));
@@ -62,7 +62,7 @@ async function run(){console.log("NATIVE_MCP_START");await app.whenReady();conso
       assert(targets.some(target=>target.id===targetId),'MCP must observe the owned prepared Chrome target');
     }
     const downloaded=findDownloadedFile(tools);assert(downloaded,'MCP download attempts must include a persisted report.csv receipt');
-    const content=await controller.invoke<P.FileContentResponse>('file/content',{fileId:downloaded});assert.equal(Buffer.from(content.dataBase64,'base64').toString(),'name,value\nworker,1\n');
+    const content=await controller.invoke<P.FileContentResponse>('file/content',{fileId:downloaded});assert.equal(Buffer.from(content.dataBase64,'base64').toString(),'name,value\ncomputer,1\n');
     const after=await idleSnapshot();assert.equal(after.selectedTargetId,mode);
     writeFileSync(path.join(output,'native-mcp-'+mode+'-state.json'),JSON.stringify({before,after,targetId},null,2));
     console.log('NATIVE_MCP_MODE_PASS '+mode);

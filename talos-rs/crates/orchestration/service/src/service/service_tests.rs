@@ -43,10 +43,10 @@ pub(super) enum TestAgentExecutionMode {
         usage: TokenUsage,
         error: Option<TalosError>,
     },
-    WorkerStateBlocked,
-    WorkerStateUnavailable,
-    WorkerStateActive,
-    WorkerClearBlocked,
+    ExecutionStateBlocked,
+    ExecutionStateUnavailable,
+    ExecutionStateActive,
+    ExecutionClearBlocked,
     ClearFailsOnSecondCall(Arc<std::sync::atomic::AtomicUsize>),
 }
 
@@ -219,7 +219,7 @@ impl talos_agent::AgentSession for TestAgentSession {
 
     async fn clear(&self, _control: talos_agent::AgentOperationControl) -> TalosResult<()> {
         match &self.execution.mode {
-            TestAgentExecutionMode::WorkerClearBlocked => std::future::pending().await,
+            TestAgentExecutionMode::ExecutionClearBlocked => std::future::pending().await,
             TestAgentExecutionMode::ClearFailsOnSecondCall(calls)
                 if calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 1 =>
             {
@@ -237,7 +237,7 @@ impl talos_agent::AgentSession for TestAgentSession {
     }
 }
 
-struct WorkerStateFaultCoordinator {
+struct ExecutionStateFaultCoordinator {
     execution: Arc<TestAgentExecution>,
     delegate: Arc<dyn AgentCoordinator>,
 }
@@ -314,18 +314,18 @@ crate::test_support::impl_noop_agent_coordinator!(TestAgentCoordinator {
     }
 });
 
-crate::test_support::impl_delegate_agent_coordinator!(WorkerStateFaultCoordinator {
+crate::test_support::impl_delegate_agent_coordinator!(ExecutionStateFaultCoordinator {
     async fn read_session_execution_state(
         &self,
         session: AgentSessionContext,
     ) -> TalosResult<Option<agent_protocol::SessionExecutionState>> {
         match self.execution.mode {
-            TestAgentExecutionMode::WorkerStateBlocked => std::future::pending().await,
-            TestAgentExecutionMode::WorkerStateUnavailable => Err(TalosError::new(
+            TestAgentExecutionMode::ExecutionStateBlocked => std::future::pending().await,
+            TestAgentExecutionMode::ExecutionStateUnavailable => Err(TalosError::new(
                 talos_error::ErrorCode::ServiceUnavailable,
-                "injected Worker transport failure",
+                "injected execution transport failure",
             )),
-            TestAgentExecutionMode::WorkerStateActive => {
+            TestAgentExecutionMode::ExecutionStateActive => {
                 Ok(Some(agent_protocol::SessionExecutionState {
                     history_cursor: Default::default(),
                     active_turn: Some(AgentTurnRef::new(session.session_id, "remote-running")),
@@ -351,12 +351,12 @@ crate::test_support::impl_delegate_agent_coordinator!(WorkerStateFaultCoordinato
         self.delegate.read_session_events(params).await
     }
 
-    async fn node_environment(
+    async fn local_environment(
         &self,
         node_id: &str,
         user_id: &str,
     ) -> TalosResult<Arc<dyn agent_protocol::NodeEnvironment>> {
-        self.delegate.node_environment(node_id, user_id).await
+        self.delegate.local_environment(node_id, user_id).await
     }
 
 
@@ -454,7 +454,7 @@ async fn test_application_with_storage(
     environment: Option<Arc<dyn agent_protocol::NodeEnvironment>>,
     storage: Arc<SqliteStorage>,
 ) -> (TalosService, Arc<SqliteSessionStore>) {
-    let (service, store, _) = test_application_with_worker_storage(
+    let (service, store, _) = test_application_with_execution_storage(
         agent_execution,
         coordinator,
         config,
@@ -466,7 +466,7 @@ async fn test_application_with_storage(
     (service, store)
 }
 
-async fn test_application_with_worker(
+async fn test_application_with_execution(
     agent_execution: Arc<TestAgentExecution>,
     coordinator: Arc<dyn AgentCoordinator>,
     config: TalosConfig,
@@ -480,11 +480,18 @@ async fn test_application_with_worker(
             .await
             .unwrap(),
     );
-    test_application_with_worker_storage(agent_execution, coordinator, config, None, storage, None)
-        .await
+    test_application_with_execution_storage(
+        agent_execution,
+        coordinator,
+        config,
+        None,
+        storage,
+        None,
+    )
+    .await
 }
 
-async fn test_application_with_worker_storage(
+async fn test_application_with_execution_storage(
     agent_execution: Arc<TestAgentExecution>,
     coordinator: Arc<dyn AgentCoordinator>,
     config: TalosConfig,
@@ -511,22 +518,22 @@ async fn test_application_with_worker_storage(
         agent_execution.mode,
         TestAgentExecutionMode::LostAcceptedConfirmation
     );
-    let fault_injected_worker = matches!(
+    let fault_injected_execution = matches!(
         agent_execution.mode,
-        TestAgentExecutionMode::WorkerStateBlocked
-            | TestAgentExecutionMode::WorkerStateUnavailable
-            | TestAgentExecutionMode::WorkerStateActive
-            | TestAgentExecutionMode::WorkerClearBlocked
+        TestAgentExecutionMode::ExecutionStateBlocked
+            | TestAgentExecutionMode::ExecutionStateUnavailable
+            | TestAgentExecutionMode::ExecutionStateActive
+            | TestAgentExecutionMode::ExecutionClearBlocked
     );
     let default_environment = environment.is_none();
     let coordinator = match environment {
-        Some(environment) => crate::test_support::with_worker_environment(coordinator, environment),
+        Some(environment) => crate::test_support::with_local_environment(coordinator, environment),
         None => coordinator,
     };
     let queue =
         crate::SessionMessageQueueService::new(config.agent.message_queue.max_messages_per_session)
             .unwrap();
-    let test_worker: crate::test_runtime::TestRuntimeSlot = Default::default();
+    let test_runtime: crate::test_runtime::TestRuntimeSlot = Default::default();
     let (durable, journal) = crate::test_runtime::durable_with_provider_and_fault_and_queue(
         storage.pool().clone(),
         coordinator.clone(),
@@ -540,12 +547,12 @@ async fn test_application_with_worker_storage(
         }),
         queue.clone(),
         config.clone(),
-        test_worker.clone(),
+        test_runtime.clone(),
     )
     .await;
-    let worker_owner = durable.clone();
-    let coordinator: Arc<dyn AgentCoordinator> = if fault_injected_worker {
-        Arc::new(WorkerStateFaultCoordinator {
+    let runtime_owner = durable.clone();
+    let coordinator: Arc<dyn AgentCoordinator> = if fault_injected_execution {
+        Arc::new(ExecutionStateFaultCoordinator {
             execution: agent_execution,
             delegate: durable,
         })
@@ -566,7 +573,7 @@ async fn test_application_with_worker_storage(
     );
     files.set_history(journal.clone());
     let coordinator = if default_environment {
-        crate::test_support::with_retained_worker_environment(
+        crate::test_support::with_retained_local_environment(
             coordinator,
             Arc::new(
                 crate::manager::Manager::new(
@@ -580,7 +587,7 @@ async fn test_application_with_worker_storage(
                     config.talos_paths().talos_home.clone(),
                 ))),
             ),
-            worker_owner,
+            runtime_owner,
         )
     } else {
         coordinator
@@ -597,7 +604,7 @@ async fn test_application_with_worker_storage(
     );
     let mut service = service;
     service.message_queue = queue;
-    service.test_worker = test_worker;
+    service.test_runtime = test_runtime;
     (service, store, journal)
 }
 
@@ -919,15 +926,15 @@ mod automation_runtime_tests;
 #[path = "mcp_callback_tests.rs"]
 mod mcp_callback_tests;
 
-async fn seed_worker_fixture(
+async fn seed_execution_fixture(
     service: &TalosService,
     product: &SqliteSessionStore,
     journal: &talos_store::SqliteExecutionStore,
     events: Vec<talos_agent_api::AgentEvent>,
     continuation: Option<talos_agent_api::AgentContinuationRef>,
 ) {
-    crate::test_runtime::seed_worker_events(
-        (service.access.coordinator(), &service.test_worker),
+    crate::test_runtime::seed_execution_events(
+        (service.access.coordinator(), &service.test_runtime),
         service.sessions.as_ref(),
         product,
         journal,

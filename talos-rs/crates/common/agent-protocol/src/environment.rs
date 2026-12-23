@@ -1,7 +1,7 @@
 use crate::{AgentFuture, AgentResult};
 
 #[macro_export]
-macro_rules! for_each_submit_rpc {
+macro_rules! for_each_environment_method {
     ($cb:ident) => {
         $cb! {
             // Skills
@@ -43,7 +43,7 @@ macro_rules! for_each_submit_rpc {
             (list_workspace_docs, (talos_types::WorkspaceDocListRequest), talos_types::WorkspaceDocListResponse, (|_: &talos_types::WorkspaceDocListRequest| false))
             (read_workspace_doc, (talos_types::WorkspaceDocReadRequest), talos_types::WorkspaceDocReadResponse, (|_: &talos_types::WorkspaceDocReadRequest| false))
             (write_workspace_doc, (talos_types::WorkspaceDocWriteRequest), talos_types::WorkspaceDocWriteResponse, (|_: &talos_types::WorkspaceDocWriteRequest| false))
-            (preview_resource, (talos_types::WorkerPreviewRequest), talos_types::WorkerPreviewResponse, (|_: &talos_types::WorkerPreviewRequest| false))
+            (preview_resource, (talos_types::PreviewResourceRequest), talos_types::PreviewResourceResponse, (|_: &talos_types::PreviewResourceRequest| false))
             (git_checkout, (std::path::PathBuf), talos_types::GitCheckoutResponse, (|_: &std::path::PathBuf| false))
             (list_agent_definitions, (), $crate::AgentDefinitionListResult, (|_: &()| false))
             (read_agent_definition, ($crate::AgentDefinitionReadParams), talos_types::AgentDefinitionInfo, (|_: &$crate::AgentDefinitionReadParams| false))
@@ -62,7 +62,7 @@ macro_rules! for_each_submit_rpc {
             (delete_config, (talos_types::ConfigDeleteRequest), talos_types::ConfigDeleteResponse, (|_: &talos_types::ConfigDeleteRequest| true))
             (reload_config, (talos_types::ConfigReloadRequest), talos_types::ConfigReloadResponse, (|_: &talos_types::ConfigReloadRequest| true))
             // Desktop
-            (desktop_open, (talos_types::WorkerDesktopOpen), (), (|_: &talos_types::WorkerDesktopOpen| false))
+            (desktop_open, (talos_types::DesktopSessionOpen), (), (|_: &talos_types::DesktopSessionOpen| false))
             // Memory
             (list_memory_files, (talos_types::MemoryFileListRequest), talos_types::MemoryFileListResponse, (|_: &talos_types::MemoryFileListRequest| false))
             (read_memory_file, (talos_types::MemoryFileReadRequest), talos_types::MemoryFileReadResponse, (|_: &talos_types::MemoryFileReadRequest| false))
@@ -79,7 +79,7 @@ macro_rules! for_each_submit_rpc {
     };
 }
 
-macro_rules! submit_signatures {
+macro_rules! environment_method_signatures {
     ($(($method:ident, ($($params:ty)?), $result:ty, ($reserve:expr)))*) => {
         $(
             fn $method(
@@ -95,7 +95,7 @@ pub type WorktreeUpdateStream =
     futures_util::stream::BoxStream<'static, AgentResult<talos_types::WorktreeUpdate>>;
 
 /// Project only plain user text for pre-admission placement. Bound the whole
-/// payload independently of how the Worker uses individual blocks.
+/// payload independently of how the execution runtime uses individual blocks.
 pub fn placement_text_blocks(message: &talos_agent_api::AgentMessage) -> Vec<String> {
     use talos_agent_api::{AgentMessageBlockContent, AgentUserContent};
 
@@ -145,7 +145,7 @@ pub trait NodeEnvironment: Send + Sync {
         Box::pin(async { Err(talos_error::TalosError::authorization_denied()) })
     }
 
-    /// Read canonical Worker facts using an authorized saved Session identity.
+    /// Read canonical execution facts using an authorized saved Session identity.
     /// These reads remain available after the executable Agent definition is removed.
     fn read_session_events(
         &self,
@@ -154,7 +154,7 @@ pub trait NodeEnvironment: Send + Sync {
         Box::pin(async {
             Err(talos_error::TalosError::new(
                 talos_error::ErrorCode::ServiceUnavailable,
-                "Worker execution history is unavailable.",
+                "Execution history is unavailable.",
             ))
         })
     }
@@ -165,7 +165,7 @@ pub trait NodeEnvironment: Send + Sync {
         Box::pin(async {
             Err(talos_error::TalosError::new(
                 talos_error::ErrorCode::ServiceUnavailable,
-                "Worker execution payloads are unavailable.",
+                "Execution payloads are unavailable.",
             ))
         })
     }
@@ -176,14 +176,14 @@ pub trait NodeEnvironment: Send + Sync {
         Box::pin(async {
             Err(talos_error::TalosError::new(
                 talos_error::ErrorCode::ServiceUnavailable,
-                "Worker execution state is unavailable.",
+                "Execution state is unavailable.",
             ))
         })
     }
 
     // Inventory reads observe earlier definition writes on the same Connect stream,
     // including writes whose replies were lost.
-    for_each_submit_rpc!(submit_signatures);
+    for_each_environment_method!(environment_method_signatures);
 
     /// Direct Managers consume the caller's stream.
     fn upload_file_stream(
@@ -196,7 +196,7 @@ pub trait NodeEnvironment: Send + Sync {
         Box::pin(async {
             Err(talos_error::TalosError::new(
                 talos_error::ErrorCode::ServiceUnavailable,
-                "Worker file upload is unavailable.",
+                "Environment file upload is unavailable.",
             ))
         })
     }
@@ -211,7 +211,7 @@ pub trait NodeEnvironment: Send + Sync {
         Box::pin(async {
             Err(talos_error::TalosError::new(
                 talos_error::ErrorCode::ServiceUnavailable,
-                "Worker file reads are unavailable.",
+                "Environment file reads are unavailable.",
             ))
         })
     }
@@ -225,7 +225,7 @@ pub trait NodeEnvironment: Send + Sync {
         Box::pin(async {
             Err(talos_error::TalosError::new(
                 talos_error::ErrorCode::ServiceUnavailable,
-                "Worker worktree operations are unavailable.",
+                "Environment worktree operations are unavailable.",
             ))
         })
     }

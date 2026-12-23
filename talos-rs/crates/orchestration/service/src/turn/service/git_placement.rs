@@ -1,4 +1,4 @@
-//! Project Worker-owned placement updates into the existing Session Timeline.
+//! Project execution-owned placement updates into the existing Session Timeline.
 use super::TurnService;
 use agent_protocol::AgentContext;
 use futures_util::StreamExt;
@@ -60,7 +60,7 @@ impl TurnService {
             }
             Err(TalosError::new(
                 ErrorCode::ServiceUnavailable,
-                "Worker placement ended without its result.",
+                "Git placement ended without its result.",
             ))
         }
         .await;
@@ -74,7 +74,7 @@ impl TurnService {
     }
 }
 
-/// A received Worker fact prevents rollback of its original product command.
+/// A received execution fact prevents rollback of its original product command.
 #[derive(Debug)]
 pub(crate) struct PlacementAccepted(TalosError);
 
@@ -97,7 +97,7 @@ impl PlacementAccepted {
 }
 impl std::fmt::Display for PlacementAccepted {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Worker placement was persisted before product admission.")
+        f.write_str("Git placement was persisted before product admission.")
     }
 }
 impl std::error::Error for PlacementAccepted {

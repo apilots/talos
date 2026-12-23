@@ -245,7 +245,7 @@ def exercise_computer_directory(page, token, node_id, disconnect_directory):
         const response = await fetch('talos-cloud://server/v1/computers', {
             method: 'POST',
             headers: {'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'},
-            body: JSON.stringify({displayName: 'Remote Build Worker', credentialExpiresAt: 2000000000}),
+            body: JSON.stringify({displayName: 'Remote Build Computer', credentialExpiresAt: 2000000000}),
         });
         return response.json();
     }''', {'token': token}))['node']
@@ -261,7 +261,7 @@ def exercise_computer_directory(page, token, node_id, disconnect_directory):
         page.goto(base_url + '#/computers')
         page.get_by_role('button', name='List', exact=True).click()
         table = page.locator('.cmp-table')
-        remote_row = table.get_by_role('button', name='Remote Build Worker', exact=True)
+        remote_row = table.get_by_role('button', name='Remote Build Computer', exact=True)
         expect(remote_row).to_be_visible(timeout=20_000)
         inspector = page.locator('.cmp-inspector')
         rail = page.get_by_role('complementary', name='Computers', exact=True)
@@ -271,7 +271,7 @@ def exercise_computer_directory(page, token, node_id, disconnect_directory):
         page.screenshot(path=str(REPORT / 'desktop-computers-local-inspector.png'), full_page=True)
         remote_row.click()
         expect(remote_row).to_have_attribute('aria-pressed', 'true')
-        expect(inspector.get_by_role('heading', name='Remote Build Worker', exact=True)).to_be_visible(timeout=20_000)
+        expect(inspector.get_by_role('heading', name='Remote Build Computer', exact=True)).to_be_visible(timeout=20_000)
         expect(inspector).to_contain_text(remote_id)
         expect(inspector).to_contain_text('Offline')
         expect(inspector).to_contain_text('N/A')
@@ -290,7 +290,7 @@ def exercise_computer_directory(page, token, node_id, disconnect_directory):
         for alert in (directory_alert, rail_alert):
             expect(alert).to_have_text(re.compile(re.escape(network_tip)), timeout=30_000)
             expect(alert).to_have_class(re.compile(r'\btext-danger\b'))
-        expect(inspector.get_by_role('heading', name='Remote Build Worker', exact=True)).to_have_count(0)
+        expect(inspector.get_by_role('heading', name='Remote Build Computer', exact=True)).to_have_count(0)
         verify_local_observations()
         expect(table.locator('tbody tr')).to_have_count(1)
         expect(table.get_by_role('button', name='This computer', exact=True)).to_be_visible()
@@ -310,7 +310,7 @@ def exercise_computer_directory(page, token, node_id, disconnect_directory):
         expect(table.get_by_role('button', name='This computer', exact=True)).to_be_visible()
         expect(rail.locator('[data-computer-id]')).to_have_count(1)
         expect(selected_local).to_be_visible()
-        expect(inspector.get_by_role('heading', name='Remote Build Worker', exact=True)).to_have_count(0)
+        expect(inspector.get_by_role('heading', name='Remote Build Computer', exact=True)).to_have_count(0)
         verify_local_observations()
         page.screenshot(path=str(REPORT / 'desktop-computers-directory-offline-reload.png'), full_page=True)
     finally:

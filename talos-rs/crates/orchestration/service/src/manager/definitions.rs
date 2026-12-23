@@ -1,4 +1,4 @@
-//! Durable Agent definitions and publication through existing Worker owners.
+//! Durable Agent definitions and publication through existing execution owners.
 use crate::config::ConfigReloadPlan;
 use agent_protocol::*;
 use std::collections::HashMap;
@@ -62,7 +62,11 @@ impl AgentDefinitions {
         factory: crate::runtime::definition_factory::DefinitionFactory,
         router: talos_agent::AgentRouter,
     ) -> TalosResult<Self> {
-        let config = factory.config.read().expect("Worker config lock").clone();
+        let config = factory
+            .config
+            .read()
+            .expect("Execution config lock")
+            .clone();
         let definitions = runtime_definitions(&config)?
             .into_iter()
             .map(|definition| factory.prepare(definition, &config))
@@ -84,7 +88,7 @@ impl AgentDefinitions {
     }
 
     pub(crate) fn harnesses(&self) -> Vec<(String, Arc<dyn AgentHarness>)> {
-        routes(&self.definitions.read().expect("Worker definitions lock"))
+        routes(&self.definitions.read().expect("Execution definitions lock"))
             .into_iter()
             .filter_map(|(id, harness)| harness.map(|harness| (id, harness)))
             .collect()
@@ -93,10 +97,13 @@ impl AgentDefinitions {
     pub(crate) fn definition_observations(&self) -> Vec<AgentDefinitionObservation> {
         self.definitions
             .read()
-            .expect("Worker definitions lock")
+            .expect("Execution definitions lock")
             .iter()
             .map(|runtime| {
-                let definition = runtime.definition.read().expect("Worker definition lock");
+                let definition = runtime
+                    .definition
+                    .read()
+                    .expect("Execution definition lock");
                 AgentDefinitionObservation {
                     system: is_system_agent(&definition.id),
                     agent_id: definition.id.clone(),
@@ -112,14 +119,14 @@ impl AgentDefinitions {
     }
 
     fn definition_store(&self) -> YamlConfigStore {
-        let config = self.factory.config.read().expect("Worker config lock");
+        let config = self.factory.config.read().expect("Execution config lock");
         YamlConfigStore::with_env_path(config.source_path(), config.talos_paths().env_file)
     }
 
     fn runtime(&self, id: &str) -> Option<AgentRuntime> {
         self.definitions
             .read()
-            .expect("Worker definitions lock")
+            .expect("Execution definitions lock")
             .iter()
             .find(|runtime| runtime.agent_id == id)
             .cloned()
@@ -138,9 +145,9 @@ impl AgentDefinitions {
         let scope = runtime
             .definition
             .read()
-            .expect("Worker definition lock")
+            .expect("Execution definition lock")
             .workspace_scope;
-        let config = self.factory.config.read().expect("Worker config lock");
+        let config = self.factory.config.read().expect("Execution config lock");
         config.resolve_scoped_agent_workspace(
             context
                 .workspace_id
@@ -164,7 +171,7 @@ impl AgentDefinitions {
             .factory
             .config
             .read()
-            .expect("Worker config lock")
+            .expect("Execution config lock")
             .clone();
         let workspace = config.resolve_workspace(
             context
@@ -195,7 +202,10 @@ impl AgentDefinitions {
 
     pub(crate) fn catalog_harness(&self, id: &str) -> TalosResult<Arc<dyn AgentHarness>> {
         let runtime = self.runtime(id).ok_or_else(not_found)?;
-        let definition = runtime.definition.read().expect("Worker definition lock");
+        let definition = runtime
+            .definition
+            .read()
+            .expect("Execution definition lock");
         runtime
             .available_harness(self, &definition)
             .cloned()
@@ -204,7 +214,10 @@ impl AgentDefinitions {
 
     fn read_definition(&self, id: &str) -> TalosResult<AgentDefinitionInfo> {
         let runtime = self.runtime(id).ok_or_else(not_found)?;
-        let definition = runtime.definition.read().expect("Worker definition lock");
+        let definition = runtime
+            .definition
+            .read()
+            .expect("Execution definition lock");
         Ok(definition.info(runtime.available_harness(self, &definition).is_some()))
     }
 
@@ -235,7 +248,7 @@ impl AgentDefinitions {
             .factory
             .config
             .read()
-            .expect("Worker config lock")
+            .expect("Execution config lock")
             .clone();
         candidate.agent.agents = candidate.resolve_agent_definitions(next)?;
         self.prepare_config(candidate)
@@ -248,7 +261,7 @@ impl AgentDefinitions {
         self.factory
             .config
             .read()
-            .expect("Worker config lock")
+            .expect("Execution config lock")
             .resolve_agent_definitions(definitions)
     }
 
@@ -261,7 +274,7 @@ impl AgentDefinitions {
         let mut current = self
             .definitions
             .read()
-            .expect("Worker definitions lock")
+            .expect("Execution definitions lock")
             .iter()
             .map(|runtime| (runtime.agent_id.clone(), runtime.clone()))
             .collect::<HashMap<_, _>>();
@@ -279,21 +292,24 @@ impl AgentDefinitions {
             };
             prepared.push(runtime);
         }
-        let worker = self.clone();
+        let manager = self.clone();
         Ok(ConfigReloadPlan::new(move || {
             let harnesses = {
-                let mut config = config.write().expect("Worker config lock");
-                let mut runtimes = worker.definitions.write().expect("Worker definitions lock");
+                let mut config = config.write().expect("Execution config lock");
+                let mut runtimes = manager
+                    .definitions
+                    .write()
+                    .expect("Execution definitions lock");
                 for (binding, update, definition) in provider_updates {
                     update.publish();
-                    *binding.write().expect("Worker definition lock") = definition;
+                    *binding.write().expect("Execution definition lock") = definition;
                 }
                 *config = candidate;
                 *runtimes = prepared;
                 routes(&runtimes)
             };
-            worker.router.replace(harnesses);
-            worker.inventory_changes.send_replace(());
+            manager.router.replace(harnesses);
+            manager.inventory_changes.send_replace(());
         }))
     }
 }
@@ -459,7 +475,7 @@ impl AgentDefinitions {
             let published_revision = removed
                 .definition
                 .read()
-                .expect("Worker definition lock")
+                .expect("Execution definition lock")
                 .revision;
             if params.expected_definition_revision != published_revision {
                 return Err(disk_conflict());
@@ -523,7 +539,7 @@ fn routes(runtimes: &[AgentRuntime]) -> Vec<(String, Option<Arc<dyn AgentHarness
             let disabled = !runtime
                 .definition
                 .read()
-                .expect("Worker definition lock")
+                .expect("Execution definition lock")
                 .enabled;
             (
                 disabled,
@@ -613,7 +629,7 @@ impl AgentDefinitions {
 fn provider_unavailable() -> TalosError {
     TalosError::new(
         ErrorCode::ProviderUnavailable,
-        "Agent Provider is unavailable on this Worker.",
+        "Agent Provider is unavailable on this Computer.",
     )
 }
 

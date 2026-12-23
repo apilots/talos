@@ -1,4 +1,4 @@
-//! Bounded desktop media channels shared by clients and Worker integrations.
+//! Bounded desktop media channels shared by clients and execution host integrations.
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::{BrowserInputMode, DesktopStreamBinding};
 use tokio::sync::mpsc;
@@ -20,7 +20,7 @@ pub fn validate_binding(value: &DesktopStreamBinding) -> TalosResult<()> {
     let invalid = || {
         TalosError::new(
             ErrorCode::InvalidRequest,
-            "Worker environment RPC payload is invalid",
+            "Desktop environment payload is invalid",
         )
     };
     for id in [&value.stream_id, &value.viewer_id, &value.generation] {

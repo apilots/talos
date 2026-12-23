@@ -14,7 +14,7 @@ use crate::spec::{
 };
 use crate::state::get_session_tool_state;
 use crate::ToolContext;
-use crate::{AgentControl, AutomationControl, WorkerToolEnvironment};
+use crate::{AgentControl, AutomationControl, ToolEnvironment};
 use async_trait::async_trait;
 use dashmap::DashMap;
 use serde_json::Value;
@@ -139,7 +139,7 @@ pub struct ToolRegistry {
     memory_reader: CapabilitySlot<Arc<dyn MemoryReader>>,
     user_workspace_memory_writer: CapabilitySlot<Arc<dyn UserWorkspaceMemoryWriter>>,
     sandbox: ToolSandbox,
-    worker_environment: Arc<WorkerToolEnvironment>,
+    tool_environment: Arc<ToolEnvironment>,
 }
 
 impl ToolRegistry {
@@ -423,11 +423,11 @@ impl ToolRegistry {
             image_store: CapabilitySlot::default(),
             user_workspace_memory_writer: CapabilitySlot::default(),
             sandbox,
-            worker_environment: Arc::new(WorkerToolEnvironment::inherited()),
+            tool_environment: Arc::new(ToolEnvironment::inherited()),
         }
     }
 
-    /// Read the current Worker catalog when constructing model-facing tools.
+    /// Read the current catalog when constructing model-facing tools.
     pub fn with_subagent_models(
         mut self,
         models: impl Fn() -> Vec<talos_types::ModelInfo> + Send + Sync + 'static,
@@ -436,10 +436,10 @@ impl ToolRegistry {
         self
     }
 
-    /// Installs the executing Worker's environment before the registry is shared.
+    /// Installs the execution runtime's environment before the registry is shared.
     /// This supplies subprocess PATH, not sandbox permissions or client settings.
-    pub fn with_worker_environment(mut self, environment: WorkerToolEnvironment) -> Self {
-        self.worker_environment = Arc::new(environment);
+    pub fn with_tool_environment(mut self, environment: ToolEnvironment) -> Self {
+        self.tool_environment = Arc::new(environment);
         self
     }
 
@@ -573,7 +573,7 @@ impl ToolRegistry {
             .normalize(invocation, &ToolCatalog::new(vec![spec.clone()]))?;
         let tool_context = context.tool_context_mut();
         tool_context.bind_current_call_id(invocation.call_id.clone());
-        tool_context.bind_worker_environment(Arc::clone(&self.worker_environment));
+        tool_context.bind_tool_environment(Arc::clone(&self.tool_environment));
         let spec = Some(spec);
         if !handler.matches(&invocation) {
             return Err(TalosError::new(
@@ -701,13 +701,13 @@ impl ToolRegistry {
         ctx
     }
 
-    /// Configures the Worker-local Session discovery owner.
+    /// Configures the local Session discovery owner.
     pub fn set_session_control(&self, control: Arc<dyn crate::SessionControl>) {
         self.session_control.set(control);
         self.register(Arc::new(crate::tools::session::SessionTool));
     }
 
-    /// Configures the Worker-local worktree owner.
+    /// Configures the local worktree owner.
     pub fn set_worktree_control(&self, control: Arc<dyn crate::WorktreeControl>) {
         self.worktree_control.set(control);
     }
@@ -717,7 +717,7 @@ impl ToolRegistry {
     }
 
     /// Configures the application-owned Goal/Loop operation port.
-    /// Worker invocation composition may override it in ToolContext.
+    /// Runtime invocation composition may override it in ToolContext.
     pub fn set_automation_control(&self, control: Arc<dyn AutomationControl>) {
         self.automation_control.set(control);
     }

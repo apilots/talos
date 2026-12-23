@@ -1,4 +1,4 @@
-//! Worker-local workspace, memory, skill and filesystem management.
+//! Local workspace, memory, skill and filesystem management.
 use super::fs::FsService;
 use agent_protocol::{AgentFuture, EnvironmentContext};
 use std::{
@@ -38,7 +38,7 @@ impl Workspace {
             .ok_or_else(|| {
                 TalosError::new(
                     ErrorCode::ServiceUnavailable,
-                    "Worker Memory service is unavailable",
+                    "Memory service is unavailable",
                 )
             })?
             .with_config(self.workspace_config(context)?)
@@ -76,7 +76,7 @@ impl Workspace {
     fn snapshot(&self) -> Config {
         self.config
             .read()
-            .expect("Worker config lock poisoned")
+            .expect("Execution config lock poisoned")
             .clone()
     }
     fn fs(&self) -> FsService {
@@ -170,8 +170,8 @@ impl Workspace {
     pub fn preview_resource(
         &self,
         context: EnvironmentContext,
-        params: WorkerPreviewRequest,
-    ) -> AgentFuture<'_, TalosResult<WorkerPreviewResponse>> {
+        params: PreviewResourceRequest,
+    ) -> AgentFuture<'_, TalosResult<PreviewResourceResponse>> {
         Box::pin(async move {
             crate::manager::actor(&context)?;
             self.preview_roots.operate(context.user_id, params).await
@@ -223,7 +223,7 @@ impl Workspace {
             let service = self.worktrees.as_ref().ok_or_else(|| {
                 talos_error::TalosError::new(
                     talos_error::ErrorCode::ServiceUnavailable,
-                    "Worker worktree operations are unavailable.",
+                    "Worktree operations are unavailable.",
                 )
             })?;
             Ok(service.execute(context.user_id, request))

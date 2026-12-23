@@ -10,7 +10,7 @@ async fn model_request(
     action: AutomationAction,
 ) -> TalosResult<AutomationControlResult> {
     service
-        .automation_worker()
+        .automation_harness()
         .model(AutomationModelRequest {
             caller: caller(store, turn).await,
             call_id: uuid::Uuid::new_v4().to_string(),
@@ -26,7 +26,7 @@ async fn goal_pause_resume_and_edit_keep_natural_start_without_completing() {
     let original = goal("g", "alice", GoalStatus::Active);
     db.create_goal(&original, None).await.unwrap();
     let session = store.get_session_record("alice").await.unwrap().unwrap();
-    let automation = service.automation_worker();
+    let automation = service.automation_harness();
     for action in [
         GoalAction::Pause {
             goal_id: "g".into(),
@@ -74,7 +74,7 @@ async fn goal_completion_end_is_stable_across_turns_usage_duplicates_and_clear()
     let original = goal("g", "alice", GoalStatus::Active);
     db.create_goal(&original, None).await.unwrap();
     let session = store.get_session_record("alice").await.unwrap().unwrap();
-    let automation = service.automation_worker();
+    let automation = service.automation_harness();
     let origin = Some(AutomationTurnOrigin::Goal {
         goal_id: "g".into(),
         objective_revision: 1,
@@ -182,7 +182,7 @@ async fn fixed_loop_keeps_scheduling_after_old_age_and_rejects_automatic_stop() 
     assert!(error.is_code(talos_error::ErrorCode::PermissionDenied));
     let event = normal_end(&store, turn, commit).await;
     service
-        .automation_worker()
+        .automation_harness()
         .settle(&event, Some(&AgentRunMetrics::default()))
         .await
         .unwrap();
@@ -245,7 +245,7 @@ async fn model_decided_stop_is_applied_only_after_normal_completion() {
     );
     let event = normal_end(&store, turn, commit).await;
     service
-        .automation_worker()
+        .automation_harness()
         .settle(&event, Some(&AgentRunMetrics::default()))
         .await
         .unwrap();
@@ -275,7 +275,7 @@ async fn goal_runtime_budget_pauses_continuation_without_resetting_its_start() {
     .await;
     let event = normal_end(&store, turn, commit).await;
     let session = store.get_session_record("alice").await.unwrap().unwrap();
-    let automation = service.automation_worker();
+    let automation = service.automation_harness();
     automation.settle(&event, None).await.unwrap();
     let paused = db.goal(&original.id).await.unwrap();
     assert_eq!(paused.status, GoalStatus::Paused);
@@ -292,7 +292,7 @@ async fn goal_runtime_budget_pauses_continuation_without_resetting_its_start() {
         .await
         .unwrap();
     service
-        .automation_worker()
+        .automation_harness()
         .continue_goal(&session.id, true)
         .await
         .unwrap();
@@ -336,7 +336,7 @@ async fn unrelated_user_failure_preserves_the_active_goal() {
         .map(last_projected_event)
         .unwrap();
     service
-        .automation_worker()
+        .automation_harness()
         .settle(&event, None)
         .await
         .unwrap();
@@ -388,7 +388,7 @@ async fn restarted_scanner_reconciles_durable_loop_decisions_without_replaying_a
         assert!(db.pending_loop_terminal("dynamic").await.unwrap().is_some());
 
         let session = store.get_session_record("alice").await.unwrap().unwrap();
-        let scanner = service.automation_worker().sibling(
+        let scanner = service.automation_harness().sibling(
             crate::SessionMessageQueueService::new(10).unwrap(),
             Arc::new(TestSkills),
         );

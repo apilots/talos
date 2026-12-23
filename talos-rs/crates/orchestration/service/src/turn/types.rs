@@ -1,7 +1,7 @@
 use agent_protocol::AgentCommandIdentity;
 use talos_agent_api::AgentUserInput;
 
-/// Transport identities proposed to the owning Worker.
+/// Transport identities proposed to the execution runtime.
 pub(crate) struct PreparedTurnSubmission {
     pub request_id: String,
     pub turn_id: String,

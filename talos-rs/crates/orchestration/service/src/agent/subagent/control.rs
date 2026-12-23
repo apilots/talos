@@ -16,7 +16,7 @@ impl SubagentService {
             .as_ref()
             .ok_or_else(TalosError::authorization_denied)?;
         let host = host.upgrade().filter(|h| !h.is_finished()).ok_or_else(|| {
-            TalosError::new(ErrorCode::ServiceUnavailable, "Worker execution stopped")
+            TalosError::new(ErrorCode::ServiceUnavailable, "Execution runtime stopped")
         })?;
         let peer = host.execution.active_caller_peer(&self.session, caller)?;
         Ok((host, peer))

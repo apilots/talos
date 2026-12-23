@@ -8,7 +8,7 @@ use talos_types::{
     SessionConf, SessionKind, SessionUsage,
 };
 
-/// The complete Session data available to routing and authorization without Worker I/O.
+/// The complete Session data available to routing and authorization without runtime I/O.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SessionBinding {
     pub id: String,
@@ -76,7 +76,7 @@ pub struct SessionQuery {
     pub after: Option<SessionPageCursor>,
 }
 
-/// Creation time for binding scans, Worker activity time for display pages.
+/// Creation time for binding scans, execution activity time for display pages.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SessionPageCursor {
     pub timestamp: u64,

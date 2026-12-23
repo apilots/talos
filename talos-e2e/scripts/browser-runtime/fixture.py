@@ -1,4 +1,4 @@
-"""Secretless real Server -> outbound Docker Worker -> built-in MCP acceptance."""
+"""Secretless real Server -> outbound Docker Computer -> built-in MCP acceptance."""
 import copy
 from contextlib import ExitStack
 import re
@@ -51,7 +51,7 @@ MODEL = {'id': 'browser-fixture', 'name': 'Browser fixture', 'context_window': 1
          'cost': {'input': 0.0, 'output': 0.0, 'cache_read': 0.0, 'cache_write': 0.0}}
 calls = []
 device_logins = {}
-SESSION_TITLE = 'Browser Worker acceptance'
+SESSION_TITLE = 'Browser Computer acceptance'
 
 def auxiliary_response(request):
     """Handle only the two product auxiliary workloads used by this scenario."""
@@ -270,7 +270,7 @@ class Fixture(JsonFixtureHandler):
                     require(chosen, 'State did not expose fixture ' + tag)
                     args = {'element': chosen['element']}
                     if suffix == 'browser_fill':
-                        args['text'] = 'Worker'
+                        args['text'] = 'Computer'
                     elif suffix == 'browser_upload':
                         args['fileId']='not-attached-to-this-turn' if step==sequence.index('browser_upload') else file_match.group(1)
         if step < len(sequence):
@@ -280,7 +280,7 @@ class Fixture(JsonFixtureHandler):
             delta = tool_call('call_' + uuid.uuid4().hex, name, args)
             finish = 'tool_calls'
         else:
-            require(any('Hello Worker' in str(m['content']) for m in tools), 'Fixture mutation was not observed by actual MCP state')
+            require(any('Hello Computer' in str(m['content']) for m in tools), 'Fixture mutation was not observed by actual MCP state')
             if 'BROWSER_VERIFY_COOKIE' in json.dumps(request['messages']):
                 require(any('acceptance=retained' in str(m['content']) for m in tools),'Profile cookie was not retained after replacement')
             if file_match:
@@ -288,7 +288,7 @@ class Fixture(JsonFixtureHandler):
                 (REPORT/'file-tool-model-replies.json').write_text(json.dumps(tools[sequence.index('browser_upload')-1:],indent=2))
                 require(any('permission_rejection' in str(m['content']) for m in tools),'Unauthorized attachment was not rejected')
                 require(any('browser-upload.png' in str(m['content']) for m in tools),'Authorized attachment did not reach the browser')
-            delta, finish = {'role': 'assistant', 'content': 'BROWSER_WORKER_ACCEPTANCE_OK'}, 'stop'
+            delta, finish = {'role': 'assistant', 'content': 'BROWSER_COMPUTER_ACCEPTANCE_OK'}, 'stop'
         if request.get('stream'):
             return self.stream_completion('chat_fixture', [delta], finish)
         self.reply_completion('chat_fixture', delta, finish)
@@ -320,13 +320,13 @@ def configure(document, home, http_port, mock_port):
 def browser_task(url,node,attachment,label,verify_cookie=False):
     calls.clear()
     session = 'sess_browser_' + uuid.uuid4().hex
-    text = 'BROWSER_WORKER_ACCEPTANCE BROWSER_KEEP_HOME ' + ('BROWSER_VERIFY_COOKIE ' if verify_cookie else '')
+    text = 'BROWSER_COMPUTER_ACCEPTANCE BROWSER_KEEP_HOME ' + ('BROWSER_VERIFY_COOKIE ' if verify_cookie else '')
     content = [{'type': 'text', 'text': text + 'BROWSER_UPLOAD_FILE_ID=' + attachment}, {'type': 'file', 'fileId': attachment}]
     ack = data(http(url + '/v1/turns/start', tool_turn(session, node, content), computer_id=node))
     events = turn_events(url, session, ack['turnId'], timeout=150, strict=False, computer_id=node)
     (REPORT / (label+'-events.json')).write_text(json.dumps(events))
     require(events and events[-1]['payload']['type'] == 'turnCompleted', 'Turn did not complete: ' + str(events[-1]['payload'] if events else 'no events'))
-    # Worker termination and derived product metadata have separate owners.
+    # Execution termination and derived product metadata have separate owners.
     def generated_title():
         current = data(http(url + '/v1/sessions/' + session, computer_id=node))['session']
         return current if current['title'] == SESSION_TITLE else None
@@ -335,7 +335,7 @@ def browser_task(url,node,attachment,label,verify_cookie=False):
     require(completed['title'] == SESSION_TITLE, 'Completed Session detail has an invalid generated title')
     require(any(item['id'] == session and item['title'] == SESSION_TITLE for item in listed),
             'Completed Session list does not expose its generated title')
-    require('BROWSER_WORKER_ACCEPTANCE_OK' in json.dumps(events), 'Fixture did not finish the browser task')
+    require('BROWSER_COMPUTER_ACCEPTANCE_OK' in json.dumps(events), 'Fixture did not finish the browser task')
     require(len(calls) >= 7, 'Browser task skipped actions')
     results = tool_results(events)
     require(len(results)>=14 and all(result['toolName'].endswith('browser_download') for result in results[14:]),
@@ -369,7 +369,7 @@ def remote_cli_environment(document, node, container):
     (home/'auth/cloud-session.json').chmod(0o600)
     env={key:os.environ[key] for key in ('PATH','TMPDIR','DISPLAY','XAUTHORITY','XDG_RUNTIME_DIR') if key in os.environ}
     env.update(HOME=str(home),TALOS_HOME=str(home),TALOS_CONFIG=str(conf),TALOS_RESOURCE_DIR=str(ROOT),TALOS_APP_SERVER_BIN=os.environ.get('TALOS_E2E_APP_SERVER_BIN',str(ROOT/'talos-rs/target/debug/app-server')),TALOS_E2E_REMOTE_NODE=node,TALOS_SCENARIO_REPORT_DIR=str(REPORT),TALOS_E2E_CLI_BIN=os.environ['TALOS_E2E_CLI_BIN'])
-    env['TALOS_E2E_WORKER_CONTAINER']=container
+    env['TALOS_E2E_COMPUTER_CONTAINER']=container
     return env
 
 def native_media(document,node,container):
@@ -399,7 +399,7 @@ print(json.dumps({'commit':source['commit'],'lockSha256':metadata['lockSha256'],
 """
     result=json.loads(subprocess.check_output(['docker','exec',container,'/opt/talos/browser/venv/bin/python','-c',script],text=True))
     expected=json.loads((ROOT/'build/plugins/official-mcp.json').read_text())
-    require(result['commit']==expected['commit'],'Worker did not use the pinned official source')
+    require(result['commit']==expected['commit'],'Container did not use the pinned official source')
     return result
 
 def run(plugin_packages_only=False, desktop_failure=False):
@@ -438,15 +438,15 @@ def run(plugin_packages_only=False, desktop_failure=False):
             require(restored['user']['user_id'] == user['user_id'], 'Account restoration identity mismatch')
         created = data(http(url + '/v1/computers', {'displayName': 'Browser acceptance', 'credentialExpiresAt': int(time.time()) + 3600}))
         node = created['node']['nodeId']
-        worker = config(RUN / 'worker-fixture', http_port, mock.server_port)
-        worker['cloud'].update(api_base_url=f'http://host.docker.internal:{mock.server_port}',
+        node_cfg = config(RUN / 'computer-fixture', http_port, mock.server_port)
+        node_cfg['cloud'].update(api_base_url=f'http://host.docker.internal:{mock.server_port}',
             agent_base_url=f'https://host.docker.internal:{tls_proxy.port}', agent_trusted_ca_file='/home/talos/.talos/conf/tls.crt')
-        worker['llm']['custom_providers'][MODEL_PROVIDER]['base_url'] = f'http://host.docker.internal:{mock.server_port}/v1'
-        worker['agent_node'] = {'runner': {'transport': 'outbound', 'node_id': node,
+        node_cfg['llm']['custom_providers'][MODEL_PROVIDER]['base_url'] = f'http://host.docker.internal:{mock.server_port}/v1'
+        node_cfg['agent_node'] = {'runner': {'transport': 'outbound', 'node_id': node,
             'control_plane_endpoint': f'https://host.docker.internal:{tls_proxy.port}',
             'credential_file': '/home/talos/.talos/conf/node.credential', 'trusted_ca_file': '/home/talos/.talos/conf/tls.crt'}}
-        fixture = RUN / 'worker-fixture'
-        (fixture / 'talos.yaml').write_text(yaml.safe_dump(worker, sort_keys=False))
+        fixture = RUN / 'computer-fixture'
+        (fixture / 'talos.yaml').write_text(yaml.safe_dump(node_cfg, sort_keys=False))
         (fixture / 'node.credential').write_text(created['credential']['token'])
         (fixture / 'node.credential').chmod(0o600)
         (fixture / 'tls.crt').write_bytes(cert.read_bytes())
@@ -454,8 +454,8 @@ def run(plugin_packages_only=False, desktop_failure=False):
 class H(BaseHTTPRequestHandler):
  def do_GET(self):
   if self.path=='/report.csv':
-   self.send_response(200);self.send_header('Content-Type','text/csv');self.send_header('Content-Disposition','attachment; filename=\"report.csv\"');self.end_headers();self.wfile.write(b'name,value\\nworker,1\\n');return
-  b=b"""<title>Worker fixture</title><input name="name"><button onclick="document.querySelector('p').textContent='Hello '+document.querySelector('input').value;document.cookie='acceptance=retained;max-age=3600'">Submit</button><p>Ready</p><output id="cookie"></output><script>document.querySelector('#cookie').textContent=document.cookie</script><input id="upload" type="file" onchange="document.querySelector('#uploaded').textContent=this.files[0].name"><p id="uploaded"></p><a href="/report.csv">Download</a>"""
+   self.send_response(200);self.send_header('Content-Type','text/csv');self.send_header('Content-Disposition','attachment; filename=\"report.csv\"');self.end_headers();self.wfile.write(b'name,value\\ncomputer,1\\n');return
+  b=b"""<title>Computer fixture</title><input name="name"><button onclick="document.querySelector('p').textContent='Hello '+document.querySelector('input').value;document.cookie='acceptance=retained;max-age=3600'">Submit</button><p>Ready</p><output id="cookie"></output><script>document.querySelector('#cookie').textContent=document.cookie</script><input id="upload" type="file" onchange="document.querySelector('#uploaded').textContent=this.files[0].name"><p id="uploaded"></p><a href="/report.csv">Download</a>"""
   self.send_response(200);self.send_header('Content-Length',str(len(b)));self.end_headers();self.wfile.write(b)
  def log_message(self,*a): pass
 HTTPServer(('127.0.0.1',18080),H).serve_forever()
@@ -463,12 +463,12 @@ HTTPServer(('127.0.0.1',18080),H).serve_forever()
         docker_create('volume', volume, [])
         subprocess.run(['docker', 'run', *container_args(name+'-init'), '--rm', '--user', '0', '-v', volume + ':/home/talos/.talos', '-v', str(fixture) + ':/fixture:ro',
             IMAGE, '/bin/bash', '-ec', 'mkdir -p /home/talos/.talos/conf; cp /fixture/* /home/talos/.talos/conf/; chown -R 10001:10001 /home/talos/.talos; chmod 700 /home/talos/.talos; chmod 600 /home/talos/.talos/conf/node.credential'], check=True, capture_output=True)
-        worker_command=['docker', 'run', '-d', *container_args(name), '--add-host','host.docker.internal:host-gateway', '--shm-size=1g', '--security-opt', 'no-new-privileges:true', '--security-opt',
+        node_command=['docker', 'run', '-d', *container_args(name), '--add-host','host.docker.internal:host-gateway', '--shm-size=1g', '--security-opt', 'no-new-privileges:true', '--security-opt',
             'seccomp=' + str(ROOT / 'deploy/docker/talos-server/chromium-seccomp.json'), '-v', volume + ':/home/talos/.talos',
             '-e', 'TALOS_CONFIG=/home/talos/.talos/conf/talos.yaml', IMAGE, '/bin/bash', '-ec',
             'python3 /home/talos/.talos/conf/website.py & exec /opt/talos/bin/talos-server']
-        subprocess.run(worker_command,check=True,capture_output=True)
-        wait(lambda: data(http(url + '/v1/computers/' + node)).get('available'), 'Outbound Worker registration')
+        subprocess.run(node_command,check=True,capture_output=True)
+        wait(lambda: data(http(url + '/v1/computers/' + node)).get('available'), 'Outbound Computer registration')
         if desktop_failure:
             from desktop_without_chromium import desktop_without_chromium
             desktop_without_chromium(url, node, name, http, data, wait, REPORT)
@@ -490,12 +490,12 @@ HTTPServer(('127.0.0.1',18080),H).serve_forever()
         with urllib.request.urlopen(upload_request,timeout=10) as response:attachment=data(json.load(response))['file']['fileId']
         session,events,results=browser_task(url,node,attachment,'task')
         inspected = json.loads(subprocess.check_output(['docker', 'inspect', name]))[0]
-        require(not inspected['HostConfig']['PortBindings'], 'Worker unexpectedly published a port')
+        require(not inspected['HostConfig']['PortBindings'], 'Container unexpectedly published a port')
         listeners = subprocess.check_output(['docker', 'exec', name, 'cat', '/proc/net/tcp', '/proc/net/tcp6']).decode()
         (REPORT / 'task-private-listeners.txt').write_text(listeners)
         entries = [line.split()[1] for line in listeners.splitlines() if len(line.split()) > 3 and line.split()[3] == '0A']
-        require(all(entry.split(':')[0] in ('0100007F', '00000000000000000000000001000000') for entry in entries), 'Worker opened a non-loopback TCP listener')
-        print('PASS real outbound Docker Worker / trusted ToolContext / built-in MCP / browser actions / screenshot / authorized files', flush=True)
+        require(all(entry.split(':')[0] in ('0100007F', '00000000000000000000000001000000') for entry in entries), 'Container opened a non-loopback TCP listener')
+        print('PASS real outbound Docker Computer / trusted ToolContext / built-in MCP / browser actions / screenshot / authorized files', flush=True)
         from media import media,pressure_and_expiry
         media(url,node,name,http,data,wait,REPORT)
         if os.environ.get('TALOS_E2E_NATIVE_MEDIA')=='1':
@@ -508,9 +508,9 @@ HTTPServer(('127.0.0.1',18080),H).serve_forever()
         data(http(url+'/v1/browser',{'nodeId':node,'operation':{'kind':'pause','expectedRevision':before['control']['revision']}},computer_id=node))
         subprocess.run(['docker','stop','--time','15',name],check=True,capture_output=True)
         stopped=json.loads(subprocess.check_output(['docker','inspect',name]))[0]
-        require(stopped['State']['ExitCode']==0,'Worker did not stop cleanly on SIGTERM')
+        require(stopped['State']['ExitCode']==0,'Container did not stop cleanly on SIGTERM')
         subprocess.run(['docker','rm',name],check=True,capture_output=True)
-        subprocess.run(worker_command,check=True,capture_output=True)
+        subprocess.run(node_command,check=True,capture_output=True)
         def browser_generation(previous_generation):
             response = http(url + '/v1/browser', {'nodeId': node, 'operation': {'kind': 'read'}}, computer_id=node)
             if response.get('error', {}).get('code') == 'serviceUnavailable':
@@ -526,7 +526,7 @@ HTTPServer(('127.0.0.1',18080),H).serve_forever()
             value = browser_generation(previous_generation)
             return value if value and value['targets'][0]['readiness']['status'] in ('stopped', 'ready') else None
 
-        after = wait(lambda: browser_generation(before['control']['generation']), 'Replacement Worker registration')
+        after = wait(lambda: browser_generation(before['control']['generation']), 'Replacement Computer registration')
         require(after['control']['owner']['kind'] == 'suspended', 'Replacement lost persisted manual pause')
         resume_if_suspended(after)
         browser_task(url,node,attachment,'replacement-task',verify_cookie=True)
@@ -538,8 +538,8 @@ HTTPServer(('127.0.0.1',18080),H).serve_forever()
         data(http(url+'/v1/plugin/disable',{'nodeId':node,'install_id':delivery['installId']},computer_id=node))
         disabled_generation=data(http(url+'/v1/browser',{'nodeId':node,'operation':{'kind':'read'}},computer_id=node))['control']['generation']
         subprocess.run(['docker','restart','--time','15',name],check=True,capture_output=True)
-        disabled = wait(lambda: browser_generation(disabled_generation), 'Disabled Worker restart')
-        require(not disabled['enabled'],'Worker restart enabled a disabled Plugin')
+        disabled = wait(lambda: browser_generation(disabled_generation), 'Disabled Computer restart')
+        require(not disabled['enabled'],'Container restart enabled a disabled Plugin')
         require(official_delivery(name)==delivery,'Disabled restart changed its official installation')
         data(http(url+'/v1/plugin/enable',{'nodeId':node,'install_id':delivery['installId']},computer_id=node))
         (REPORT/'official-plugin-delivery.json').write_text(json.dumps({**delivery,'unchangedUpdateReused':True,'disabledRestartPreserved':True},indent=2))
@@ -547,7 +547,7 @@ HTTPServer(('127.0.0.1',18080),H).serve_forever()
         repair_generation=data(http(url+'/v1/browser',{'nodeId':node,'operation':{'kind':'read'}},computer_id=node))['control']['generation']
         subprocess.run(['docker','exec','--user','0',name,'rm','/opt/talos/browser/environment.json'],check=True,capture_output=True)
         subprocess.run(['docker','restart','--time','15',name],check=True,capture_output=True)
-        wait(lambda: browser_generation(repair_generation), 'Worker available during dependency repair', seconds=45)
+        wait(lambda: browser_generation(repair_generation), 'Computer available during dependency repair', seconds=45)
         repaired_snapshot = wait(lambda: ready_browser(repair_generation), 'Online exact-lock Browser environment repair', seconds=360)
         # Registration loss preserves manual hold; resuming remains an explicit user action.
         resume_if_suspended(repaired_snapshot)
@@ -563,7 +563,7 @@ lock=Path(install['installed_path'])/'requirements.lock'
 assert hashlib.sha256(lock.read_bytes()).hexdigest()==metadata['lockSha256']
 version=subprocess.check_output([metadata['python'],'-I','-c',"import importlib.metadata;print(importlib.metadata.version('browser-use'))"],text=True).strip()
 assert version==metadata['browserUseVersion']
-print(json.dumps({'lockSha256':metadata['lockSha256'],'browserUseVersion':version,'python':metadata['python'],'runtimeEnvironmentPrepared':True,'workerAvailableDuringRepair':True}))
+print(json.dumps({'lockSha256':metadata['lockSha256'],'browserUseVersion':version,'python':metadata['python'],'runtimeEnvironmentPrepared':True,'computerAvailableDuringRepair':True}))
 """
         repair=json.loads(subprocess.check_output(['docker','exec',name,'python3','-c',probe],text=True))
         require(repair['lockSha256']==delivery['lockSha256'],'Online repair used a different dependency lock')
@@ -574,7 +574,7 @@ print(json.dumps({'lockSha256':metadata['lockSha256'],'browserUseVersion':versio
         cached_generation=data(http(url+'/v1/browser',{'nodeId':node,'operation':{'kind':'read'}},computer_id=node))['control']['generation']
         subprocess.run(['docker','stop','--time','15',name],check=True,capture_output=True)
         subprocess.run(['docker','rm',name],check=True,capture_output=True)
-        offline_command=worker_command.copy()
+        offline_command=node_command.copy()
         offline_command.insert(offline_command.index(IMAGE),'--dns=127.0.0.1')
         offline_command[-1]='while test -f /opt/talos/browser/environment.json; do sleep 0.1; done; '+offline_command[-1]
         subprocess.run(offline_command,check=True,capture_output=True)
@@ -597,8 +597,8 @@ print(json.dumps({'lockSha256':metadata['lockSha256'],'browserUseVersion':versio
             time.sleep(review_seconds)
     finally:
         ingress_stack.close()
-        with (REPORT / 'task-worker.log').open('wb') as worker_log:
-            subprocess.run(['docker', 'logs', name], stdout=worker_log, stderr=worker_log)
+        with (REPORT / 'task-computer.log').open('wb') as container_log:
+            subprocess.run(['docker', 'logs', name], stdout=container_log, stderr=container_log)
         subprocess.run(['docker', 'rm', '-f', name], capture_output=True)
         subprocess.run(['docker', 'volume', 'rm', volume], capture_output=True)
         stop_processes([server], grace=15, sig=signal.SIGINT, kill_timeout=5)

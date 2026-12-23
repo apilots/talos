@@ -689,7 +689,7 @@ export class TalosClient {
           }
         },
         controller.signal,
-        // Worker admission can precede the first projected event. These
+        // Execution admission can precede the first projected event. These
         // ACK-bound streams still close on their exact Turn's terminal event.
         { turnId, persistent: justAdmitted },
       );

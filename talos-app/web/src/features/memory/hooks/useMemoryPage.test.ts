@@ -175,7 +175,7 @@ describe("useMemoryPage helpers", () => {
       wrapper: createQueryWrapper(),
     });
     await waitFor(() => expect(result.current.selectedDetail.version_token).toBe("token-1"));
-    const draft = "# Neon memory test\n\nWorker verification note";
+    const draft = "# Neon memory test\n\nComputer verification note";
     act(() => result.current.setEditorContent(draft));
 
     await act(async () => {

@@ -36,7 +36,7 @@ fn starting_cannot_bypass_the_user_action_intent() {
 }
 
 #[test]
-fn worker_intents_reject_provider_restore_inputs_and_survive_json() {
+fn execution_intents_reject_provider_restore_inputs_and_survive_json() {
     let config = talos_config::Config::default().with_workspace_definition(
         talos_config::WorkspaceDefinition::new("workspace-1", "/tmp/workspace-1"),
     );

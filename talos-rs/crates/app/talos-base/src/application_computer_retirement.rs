@@ -63,7 +63,7 @@ impl ApplicationHost {
             // Registration removal only marks the connection lifecycle and stops outbound WSS;
             // local business rows (sessions, projects, agents) remain untouched.
             store.mark_registration_removed(computer, &actor.user_id)?;
-            if let Ok(mut guard) = self.worker_registration.try_lock() {
+            if let Ok(mut guard) = self.connections_session.try_lock() {
                 if let Some(session) = guard.take() {
                     session.cancel();
                 }

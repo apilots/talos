@@ -1,4 +1,4 @@
-//! Stable management host identity for Relay and Worker coordination.
+//! Stable management host identity for Relay and execution coordination.
 use talos_error::{TalosError, TalosResult};
 use talos_storage::Storage;
 

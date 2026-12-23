@@ -8,7 +8,7 @@ pub struct ChildSession {
     pub created_at: u64,
 }
 
-/// Worker metadata for the returned public page, in the same order.
+/// Execution metadata for the returned public page, in the same order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChildPage {
     pub page: talos_types::SessionSubagentsResponse,

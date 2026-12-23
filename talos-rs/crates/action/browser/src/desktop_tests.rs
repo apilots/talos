@@ -3,8 +3,8 @@ use crate::tests::Backend;
 use std::sync::atomic::Ordering;
 use tokio::sync::mpsc;
 
-fn request(runtime: &BrowserRuntime, viewer_id: &str) -> WorkerDesktopOpen {
-    WorkerDesktopOpen {
+fn request(runtime: &BrowserRuntime, viewer_id: &str) -> DesktopSessionOpen {
+    DesktopSessionOpen {
         binding: DesktopStreamBinding {
             stream_id: Uuid::new_v4().to_string(),
             viewer_id: viewer_id.into(),

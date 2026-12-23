@@ -66,7 +66,7 @@ stale overrides and missing declarations fail explicitly. Supported fields are
 `commands`, `python_modules`, `checks`, `platforms`, `env`, and `binaries`.
 `checks` covers concrete existing prerequisites: Docker daemon, Cloud fixture,
 real model key via `has_real_llm_key`, installed Chrome, Linux Desktop display,
-Caddy, current Worker image availability and native sandbox dependencies.
+Caddy, current Server image availability and native sandbox dependencies.
 `binaries` declares the shared `server`, `connections`, `cli`, `app_server` and
 `test_client`/`sandbox` prebuild; scenario-owned specialized
 builds stay with their existing wrappers. The Linux launcher is prepared only for selected native binary/sandbox cases;
@@ -110,7 +110,7 @@ Python3.9+ is required for discovery. `--help` requires only Bash.
 | `20` | Native Desktop browser engine and Browser MCP |
 | `21` | Registered/session file previews and real document-format rendering |
 | `22` | Lightweight Web/Desktop workspace tabs, local HTTP and Markdown |
-| `23` | Docker Worker/Server browser, media/control and profile recovery |
+| `23` | Docker Server browser, media/control and profile recovery |
 
 Inspect `scenarios/` for the current case list; it is the source of truth.
 Groups `04` and `10` are not assigned; use the scenario directory rather than assuming
@@ -123,7 +123,7 @@ share one change detector and current-run binary build. WebUI and Desktop wrappe
 share `ci-category.yml`, with module-specific quality and E2E plans.
 Server/shared-runtime acceptance retains `01_models`, public `09_app_server`
 smoke/recovery, Computer deletion, `12_files`, `14_sandbox`, `06_tools/output_logs`
-and relevant native Browser/Worker cases. Owning Rust package tests include the
+and relevant native Browser/Container cases. Owning Rust package tests include the
 controlled DeepSeek transport regressions without provider credentials. Leaf
 modules select relevant packages and representative scenarios rather than every
 Server suite. See [CI ownership and reuse](../docs/development/DEVELOPMENT.md#validation-by-delivery-stage).
@@ -158,13 +158,13 @@ commands, legacy Browser migration at startup, installations by name, and offlin
 backend and shared catalog fixture changes select both cases.
 
 `15_tui_install` runs in release and manual `release-preflight.yml` only. Native
-Linux AMD64/ARM64 and macOS ARM64 acceptance installs the TUI and standalone
-Worker side by side. A fixture supplies an existing test identity and records service
+Linux AMD64/ARM64 and macOS ARM64 acceptance installs the TUI and Connections
+side by side. A fixture supplies an existing test identity and records service
 manager calls so CI cannot register a real machine or alter host services.
-The test checks both launchers, verifies that a fresh Worker lacks an identity,
+The test checks both launchers, verifies that a fresh config lacks an identity,
 and exercises TUI startup. For prebuilt products, point
-`TUI_INSTALL_PRODUCT_DIR` at the directory containing both `tui/` and `worker/`
-from `PROFILE=release ./build.sh tui` and `PROFILE=release ./build.sh worker`. Linux Docker acceptance requires this
+`TUI_INSTALL_PRODUCT_DIR` at the directory containing both `tui/` and `connections/`
+from `PROFILE=release ./build.sh tui` and `PROFILE=release ./build.sh connections`. Linux Docker acceptance requires this
 directory and never compiles a replacement. Release and
 preflight run both architectures against independent Debian 12 and Ubuntu 24.04
 runtime containers. `TUI_INSTALL_DOCKERFILE` selects the fixed runtime Dockerfile;
@@ -172,7 +172,7 @@ the default remains Ubuntu 24.04. Each environment installs the same checksummed
 architecture packages. See the [Linux release baseline](../docs/development/RELEASE.md)
 for libc, OpenSSL and CPU requirements. Container failure
 blocks image publication and the GitHub Release. PR/main select only lightweight
-installation contracts, while related Docker Worker and platform business E2E
+installation contracts, while related Docker Server and platform business E2E
 remain module gates. PR jobs receive no repository secrets and check out no private
 repositories. Successful exact-input task/build reuse is distinct from Cargo's
 dependency cache, with provenance reported in each reused job summary.
@@ -229,7 +229,7 @@ workspace opening width, retained drag width and transparent expanded/narrow
 backdrops. Web-only changes select this case, Computer deletion, and the shared
 renderer's Desktop resource integration (`22/02`). Desktop-only source/resource
 changes select `22/02` and native Browser/MCP group 20. Media, preload, IPC, controller and
-packaging inputs also select Docker Worker case `23/01` with the current-run Worker image.
+packaging inputs also select Docker Server case `23/01` with the current-run Server image.
 Shared SDK/runtime/build inputs expand to affected consumers; mixed changes take
 the union and execute each selected case once. WebUI and Desktop use separate
 named wrappers over the common module workflow. See the numbered
@@ -251,8 +251,8 @@ OS or in a task-private LibreOffice bundle's `Contents/Resources/fonts/truetype`
 Check the exported PDF's actual glyphs as well as extracted text: `/ActualText`
 can hide missing glyphs in some extractors. Keep the exact Chinese assertions.
 
-Computer live media teardown is covered separately by the Browser Worker
-acceptance and the owning ComputerDesktop component tests; this lightweight case
+Computer live media teardown is covered separately by the Browser acceptance
+and the owning ComputerDesktop component tests; this lightweight case
 does not claim a live remote desktop connection.
 
 ### Session automation group
@@ -261,10 +261,10 @@ does not claim a live remote desktop connection.
 runner discovers its three cases from the filesystem and their declared prerequisites:
 
 - `01_session_automation`: shared lifecycle, cadence, mutual exclusion, Queue/Steer,
-  restart and CLI/SDK/Worker contracts described below.
+  restart and CLI/SDK/outbound contracts described below.
 - `02_web_entry`: actual Add and slash selections, original typed input, first-work
   countdown/cancel, automatic Timeline output and terminal row removal. It also
-  verifies the Composer policy's Worker YAML persistence, reload and same-Turn
+  verifies the Composer policy's YAML persistence, reload and same-Turn
   model context using an isolated Server, production Web assets and Chrome.
 - `03_tui_entry`: actual `/goal <prompt>` and `/loop <prompt>` through the original
   terminal/SkillSelection path, automatic stream display and terminal task cleanup.
@@ -289,8 +289,8 @@ then lists an empty state, corrects Create in the same Turn and finishes with
 a normal model Stop. Fixed and dynamic fixture inputs state their requested
 cadence explicitly; controlled responses do not prove general language inference. It also hard-restarts only its
 own app-server to distinguish durable definitions from the original memory queue.
-The script explicitly runs the ignored `automation_worker_business` tests with
-`just test -p talos-base --run-ignored only -E 'test(automation_worker_business)'`
+The script explicitly runs the ignored `automation_execution_business` tests with
+`just test -p talos-base --run-ignored only -E 'test(automation_execution_business)'`
 for real `outbound` WSS registered `talos-server` nodes, including in-flight WSS
 interruption with the original typed cancellation settlement. Default ignored status is not
 acceptance evidence. No provider credentials, private source or business API mocks
@@ -311,7 +311,7 @@ Computer identity after enrollment and restart.
 The hosted `09_app_server/computer_deletion` browser case checks the curved
 Computer topology against a real Talos Server and the authorized directory.
 It verifies node drag, edge movement, zoom, and the wide and narrow layouts.
-Frontend component tests cover managed cloud Worker inspection, navigation to
+Frontend component tests cover managed cloud Computer inspection, navigation to
 Talo and stable inspection across search. The native directory suite covers
 owner isolation and mutation reconciliation.
 

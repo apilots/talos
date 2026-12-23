@@ -200,7 +200,7 @@ async fn file_list_reads_only_the_requested_latest_files() {
 }
 
 #[tokio::test]
-async fn retained_tool_and_dream_readers_follow_worker_configuration_reload() {
+async fn retained_tool_and_dream_readers_follow_configuration_reload() {
     use talos_config::{TalosPaths, WorkspaceConfig, WorkspaceDefinition};
     use talos_memory::MemoryReader;
     let home = tempfile::tempdir().unwrap();

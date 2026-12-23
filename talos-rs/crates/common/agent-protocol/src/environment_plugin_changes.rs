@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use talos_types::{PluginInstallRequest, PluginUpdateRequest};
 
-/// Private Worker transport input. Preparation never grants permission to commit.
+/// Private execution input. Preparation never grants permission to commit.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum PluginChange {
     Install(PluginInstallRequest),

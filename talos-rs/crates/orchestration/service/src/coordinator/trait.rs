@@ -27,18 +27,18 @@ pub trait AgentCoordinator: Send + Sync {
         target_node_id: Option<&str>,
     ) -> TalosResult<()>;
 
-    /// Check that a node's environment is available without cloning the environment handle.
-    async fn ensure_node_environment_available(
+    /// Check that the local execution environment is available without cloning its handle.
+    async fn ensure_local_environment_available(
         &self,
         node_id: &str,
         user_id: &str,
     ) -> TalosResult<()> {
-        self.node_environment(node_id, user_id).await.map(|_| ())
+        self.local_environment(node_id, user_id).await.map(|_| ())
     }
 
-    /// Resolve a node's environment after checking trusted actor ownership and availability.
-    /// No Session is required. Omitted product targets are resolved by Service before calling.
-    async fn node_environment(
+    /// Resolve the local execution environment after checking trusted actor ownership
+    /// and availability. Rejects non-local Computer targets.
+    async fn local_environment(
         &self,
         node_id: &str,
         user_id: &str,
@@ -46,21 +46,19 @@ pub trait AgentCoordinator: Send + Sync {
         let _ = (node_id, user_id);
         Err(talos_error::TalosError::new(
             talos_error::ErrorCode::ServiceUnavailable,
-            "Computer node environment is unavailable",
+            "Local execution environment is unavailable",
         ))
     }
 
-    /// Refresh routing hints and return the current observations from an already
-    /// authorized Computer registration. The inventory owner holds the lifecycle
-    /// guard. Initial publication can precede the Computer's first heartbeat.
-    async fn refresh_node_inventory(
+    /// Refresh routing hints and return the current observations from the local
+    /// execution runtime. The inventory owner holds the lifecycle guard.
+    async fn refresh_agent_inventory(
         &self,
-        _node_id: &str,
         _context: agent_protocol::EnvironmentContext,
     ) -> TalosResult<Vec<agent_protocol::AgentDefinitionObservation>> {
         Err(talos_error::TalosError::new(
             talos_error::ErrorCode::ServiceUnavailable,
-            "Computer node inventory is unavailable.",
+            "Local Agent inventory is unavailable.",
         ))
     }
 
@@ -92,7 +90,7 @@ pub trait AgentCoordinator: Send + Sync {
     ) -> TalosResult<agent_protocol::AgentSessionEventsResult> {
         Err(talos_error::TalosError::new(
             talos_error::ErrorCode::ServiceUnavailable,
-            "Worker execution replay is unavailable.",
+            "Execution replay is unavailable.",
         ))
     }
     async fn read_session_execution_state(

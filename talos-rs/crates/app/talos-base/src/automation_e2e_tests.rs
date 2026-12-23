@@ -1,4 +1,4 @@
-//! Registered Worker automation with a local model tool; requires the controlled upstream.
+//! Registered Computer automation with a local model tool; requires the controlled upstream.
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -69,19 +69,19 @@ fn persist(config: &Config) {
 
 #[tokio::test]
 #[ignore = "requires controlled automation model; run 24_automation/01_session_automation"]
-async fn automation_worker_business_outbound() {
+async fn automation_execution_business_outbound() {
     run(Finish::Complete).await;
 }
 
 #[tokio::test]
 #[ignore = "requires controlled automation model; run 24_automation/01_session_automation"]
-async fn automation_worker_business_websocket_interrupt() {
+async fn automation_execution_business_websocket_interrupt() {
     run(Finish::Interrupt).await;
 }
 
 #[tokio::test]
 #[ignore = "requires controlled automation model; run 24_automation/01_session_automation"]
-async fn automation_worker_business_outbound_survives_owner_shutdown() {
+async fn automation_execution_business_outbound_survives_owner_shutdown() {
     run(Finish::OwnerShutdown).await;
 }
 
@@ -132,29 +132,29 @@ async fn run(finish: Finish) {
         .unwrap();
     let node_id = created.node.node_id;
 
-    let mut worker_config = config(&home.path().join("worker"));
-    let credential = worker_config
+    let mut exec_config = config(&home.path().join("execution"));
+    let credential = exec_config
         .talos_paths()
         .conf_dir
-        .join("worker.credential");
+        .join("computer.credential");
     talos_fs::write_bytes_with(
         &credential,
         created.credential.token.as_bytes(),
         talos_fs::WriteOptions::default().with_permissions(talos_fs::FilePermissions::unix(0o600)),
     )
     .unwrap();
-    worker_config.cloud.agent_base_url = endpoint.clone();
-    worker_config.agent_node.runner = Some(AgentNodeRunnerConfig {
+    exec_config.cloud.agent_base_url = endpoint.clone();
+    exec_config.agent_node.runner = Some(AgentNodeRunnerConfig {
         transport: Some(AgentNodeTransport::Outbound),
         node_id: node_id.clone(),
         control_plane_endpoint: endpoint.clone(),
         credential_file: credential,
         trusted_ca_file: None,
     });
-    persist(&worker_config);
+    persist(&exec_config);
 
-    let worker_runtime = crate::build_application_runtime_with_migration_dir(
-        worker_config,
+    let exec_runtime = crate::build_application_runtime_with_migration_dir(
+        exec_config,
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite"),
     )
     .await
@@ -190,7 +190,7 @@ async fn run(finish: Finish) {
         }
     })
     .await
-    .expect("real Worker environment was not published");
+    .expect("real execution environment was not published");
 
     let case = format!("goal_{}", uuid::Uuid::new_v4().simple());
     let session = uuid::Uuid::new_v4().to_string();
@@ -227,7 +227,7 @@ async fn run(finish: Finish) {
         }
     })
     .await
-    .expect("registered Worker did not execute the automatic Goal Turn");
+    .expect("registered Computer did not execute the automatic Goal Turn");
 
     let active = client
         .get_active_turn(SessionActiveTurnRequest {
@@ -254,7 +254,7 @@ async fn run(finish: Finish) {
         .unwrap();
         let completed = tokio::time::timeout(Duration::from_secs(30), async {
             loop {
-                let state = worker_runtime
+                let state = exec_runtime
                     .gateway
                     .session_automation(
                         &actor,
@@ -269,7 +269,7 @@ async fn run(finish: Finish) {
                     .as_ref()
                     .is_some_and(|goal| goal.status == GoalStatus::Complete)
                 {
-                    let history = worker_runtime
+                    let history = exec_runtime
                         .gateway
                         .get_session_history(
                             &actor,
@@ -295,7 +295,7 @@ async fn run(finish: Finish) {
             }
         })
         .await
-        .expect("independent Worker must finish its admitted Turn after server shutdown");
+        .expect("independent execution must finish its admitted Turn after server shutdown");
         assert!(matches!(
             completed.result,
             talos_agent_api::AgentRunResult::Completed(_)
@@ -306,8 +306,8 @@ async fn run(finish: Finish) {
         )
         .unwrap();
         let _ = client.shutdown().await;
-        worker_runtime.shutdown().await.unwrap();
-        worker_runtime.shutdown_host().await.unwrap();
+        exec_runtime.shutdown().await.unwrap();
+        exec_runtime.shutdown_host().await.unwrap();
         return;
     }
 
@@ -368,7 +368,7 @@ async fn run(finish: Finish) {
         (Finish::Interrupt, talos_agent_api::AgentRunResult::Failed(result)) => {
             assert_eq!(result.failure.error.code, ErrorCode::Cancelled);
         }
-        _ => panic!("unexpected Worker settlement: {:?}", completed.result),
+        _ => panic!("unexpected execution settlement: {:?}", completed.result),
     }
     std::fs::write(
         fixture_directory().join(format!("remote-Outbound-{finish:?}-business.json")),
@@ -376,8 +376,8 @@ async fn run(finish: Finish) {
     )
     .unwrap();
     let _ = client.shutdown().await;
-    worker_runtime.shutdown_host().await.unwrap();
-    worker_runtime.shutdown().await.unwrap();
+    exec_runtime.shutdown_host().await.unwrap();
+    exec_runtime.shutdown().await.unwrap();
     stop.cancel();
     serving.await.unwrap();
 }

@@ -1,4 +1,4 @@
-//! Worker-owned Git operations. All entrypoints share this exact state and lock.
+//! Execution-owned Git operations. All entrypoints share this exact state and lock.
 use super::worktree::{git, git_identity, linked_checkout, placement};
 use agent_protocol::WorktreeUpdateStream;
 use futures_util::stream::BoxStream;
@@ -41,7 +41,7 @@ impl WorktreeService {
         }
     }
 
-    /// Admission holds this guard only until its Worker facts commit.
+    /// Admission holds this guard only until its execution facts commit.
     pub async fn execution_guard(&self) -> TalosResult<talos_fs::FileLock> {
         // Queue local contenders before entering the blocking pool.
         let slot = self.mutation.clone().lock_owned().await;
@@ -51,7 +51,7 @@ impl WorktreeService {
             store.lock_worktree_mutations()
         })
         .await
-        .map_err(|error| TalosError::internal_with_source("Acquire Worker worktree lock.", error))?
+        .map_err(|error| TalosError::internal_with_source("Acquire worktree lock.", error))?
     }
 
     /// Called under the admission guard, before the invocation can start tools.
@@ -528,7 +528,7 @@ impl WorktreeService {
     async fn ensure_available(&self, checkout: &Path, session_id: Option<&str>) -> TalosResult<()> {
         self.ensure_not_owned(checkout, session_id).await?;
         // Nested projects do not have a binding. Protect their active Turns under
-        // the same Worker lock as admission, placement and removal.
+        // the same worktree lock as admission, placement and removal.
         if tokio::fs::metadata(checkout.join(".git"))
             .await
             .is_ok_and(|entry| entry.is_file())

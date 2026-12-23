@@ -46,9 +46,9 @@ async fn oauth_browser_grant_refresh_disconnect_and_reauthorize_use_the_installe
         build_application_runtime_with_migration_dir(config.clone(), &test_migrations_dir())
             .await
             .unwrap();
-    let worker = runtime.worker.as_ref().unwrap();
-    let plugins = worker.plugin_manager();
-    let registry = worker.tool_registry();
+    let execution = runtime.execution.as_ref().unwrap();
+    let plugins = execution.plugin_manager();
+    let registry = execution.tool_registry();
     let imported = plugins
         .import_mcp_server(McpServerImportRequest {
             node_id: None,

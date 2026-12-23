@@ -1,4 +1,4 @@
-//! Shared personal Workers serialize startup before admitting any journal writers.
+//! Shared personal runtimes serialize startup before admitting any journal writers.
 use std::{path::PathBuf, sync::Arc};
 
 use talos_config::Config;
@@ -6,7 +6,7 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_fs::{std_fs, FileLock, FileSystem};
 use talos_store::SqliteExecutionStore;
 
-/// Coordinates migration and recovery of the Worker execution store.
+/// Coordinates migration and recovery of the execution store.
 pub(crate) struct ExecutionStartup {
     database: PathBuf,
     timezone: String,
@@ -27,7 +27,7 @@ impl RuntimeLease {
 }
 
 impl ExecutionStartup {
-    /// Elect a maintenance owner, or join an already running personal Worker.
+    /// Elect a maintenance owner, or join an already running personal runtime.
     pub async fn personal(config: &Config) -> TalosResult<Self> {
         let directory = config.talos_paths().data_dir.clone();
         let database = config.talos_paths().sqlite_db.clone();
@@ -49,7 +49,9 @@ impl ExecutionStartup {
             })
         })
         .await
-        .map_err(|error| TalosError::internal_with_source("Elect Worker startup owner.", error))?
+        .map_err(|error| {
+            TalosError::internal_with_source("Elect execution startup owner.", error)
+        })?
     }
 
     pub fn exclusive(config: &Config) -> TalosResult<Self> {
@@ -100,14 +102,14 @@ impl ExecutionStartup {
             Ok((self.namespace, Arc::new(store)))
         })
         .await
-        .map_err(|error| TalosError::internal_with_source("Initialize Worker history.", error))?
+        .map_err(|error| TalosError::internal_with_source("Initialize execution history.", error))?
     }
 }
 
 fn held() -> TalosError {
     TalosError::new(
         ErrorCode::SessionHeld,
-        "Worker execution namespace is already in use.",
+        "Execution namespace is already in use.",
     )
 }
 
@@ -115,7 +117,7 @@ fn held() -> TalosError {
 #[path = "startup_tests.rs"]
 mod tests;
 
-/// Local management joins the current Worker journal without recovery, Providers or timers.
+/// Local management joins the current execution journal without recovery, Providers or timers.
 pub struct ExecutionManagement {
     pub environment: Arc<crate::manager::Manager>,
     execution: crate::execution::ExecutionEngine,
@@ -127,7 +129,7 @@ impl ExecutionManagement {
         let path = config.talos_paths().sqlite_db.clone();
         if !tokio::fs::try_exists(&path)
             .await
-            .map_err(|e| TalosError::internal_with_source("Inspect Worker journal.", e))?
+            .map_err(|e| TalosError::internal_with_source("Inspect execution journal.", e))?
         {
             return Ok(None);
         }

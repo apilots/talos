@@ -144,7 +144,7 @@ impl SqliteExecutionStore {
         let configured_timezone = self
             .profile_timezone
             .read()
-            .expect("Worker usage timezone")
+            .expect("Execution usage timezone")
             .clone();
         let timezone: Option<String> = sqlx::query_scalar("SELECT timezone FROM turn_usage WHERE usage_kind='turn' AND session_id=? AND turn_id=?")
             .bind(&session.session_id).bind(&event.identity.turn_id).fetch_optional(&mut **tx).await.map_err(database_error)?;
@@ -255,10 +255,10 @@ impl SqliteExecutionStore {
 
 fn date(seconds: i64, timezone: &str) -> TalosResult<(i64, String)> {
     let timezone = timezone.parse::<chrono_tz::Tz>().map_err(|error| {
-        TalosError::internal_with_source("Invalid Worker usage timezone.", error)
+        TalosError::internal_with_source("Invalid execution usage timezone.", error)
     })?;
     let instant = chrono::DateTime::from_timestamp(seconds, 0)
-        .ok_or_else(|| TalosError::internal("Invalid Worker usage timestamp."))?;
+        .ok_or_else(|| TalosError::internal("Invalid execution usage timestamp."))?;
     Ok((
         instant.timestamp_millis(),
         instant
@@ -277,7 +277,7 @@ mod tests {
     #[tokio::test]
     async fn failed_usage_does_not_block_terminal_and_recovers_once_before_clear() {
         let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("worker.sqlite");
+        let path = directory.path().join("execution.sqlite");
         let store = SqliteExecutionStore::open(&path).await.unwrap();
         store.set_profile_timezone("Asia/Shanghai").unwrap();
         let binding = start(&store, "session", None, 1).await;

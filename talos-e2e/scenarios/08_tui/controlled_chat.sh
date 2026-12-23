@@ -43,16 +43,16 @@ tui_wait_for_text "${TUI_SESSION_NAME}" 'PROTOCOL_OK:call_chat-protocol-default_
 PYTHONPATH="${TALOS_E2E_DIR}/scripts" python3 - "${case_dir}" "${TALOS_HOME}" <<'PY'
 import json,sqlite3,sys
 from pathlib import Path
-from automation_observation import events as worker_events, worker_database
+from automation_observation import events as execution_events, node_database
 root=Path(sys.argv[1])
 assert not (root/'errors.jsonl').exists(), 'Upstream contract failed'
 requests=[json.loads(line) for line in (root/'requests.jsonl').read_text().splitlines()]
 assert len(requests)==2 and [r['followup'] for r in requests]==[False,True], requests
-database = worker_database(sys.argv[2])
+database = node_database(sys.argv[2])
 with sqlite3.connect(f"file:{database}?mode=ro", uri=True) as db:
     sessions = db.execute("SELECT DISTINCT session_id FROM execution_events").fetchall()
     captures = [json.loads(row[0]) for row in db.execute("SELECT capture_json FROM execution_events WHERE capture_json IS NOT NULL")]
-payloads = [event["payload"] for session, in sessions for event in worker_events(database, session)]
+payloads = [event["payload"] for session, in sessions for event in execution_events(database, session)]
 events = json.dumps(payloads)
 results=[block['content']['data'] for event in payloads if event['type']=='messageCompleted'
          for block in event['data']['blocks'] if block['content']['type']=='toolResult']

@@ -20,7 +20,7 @@ pub(crate) struct ResourceAccessService {
     sessions: Arc<SessionService>,
     projects: Arc<ProjectService>,
     nodes: Option<crate::NodeAccess>,
-    node_type: talos_types::NodeType,
+    runtime_policy: talos_types::RuntimePolicy,
 }
 
 /// Media-only access preserves NodeMedia grants without exposing product operations.
@@ -44,7 +44,7 @@ impl DesktopMediaEnvironment {
     pub(crate) async fn open(
         &self,
         context: agent_protocol::EnvironmentContext,
-        request: talos_types::WorkerDesktopOpen,
+        request: talos_types::DesktopSessionOpen,
     ) -> TalosResult<()> {
         self.0.desktop_open(context, request).await
     }
@@ -78,28 +78,32 @@ impl ResourceAccessService {
             sessions,
             projects,
             nodes,
-            node_type: talos_types::NodeType::Managed,
+            runtime_policy: talos_types::RuntimePolicy::SharedServer,
         }
     }
 
-    pub(crate) fn set_node_type(&mut self, owner: talos_types::NodeType) {
-        self.node_type = owner;
+    pub(crate) fn set_runtime_policy(&mut self, policy: talos_types::RuntimePolicy) {
+        self.runtime_policy = policy;
     }
 
-    async fn ensure_product_node_access(&self, actor: &Actor, node_id: &str) -> TalosResult<()> {
+    pub(crate) async fn ensure_local_access(
+        &self,
+        actor: &Actor,
+        node_id: &str,
+    ) -> TalosResult<()> {
         if node_id == talos_types::LOCAL_COMPUTER_ID {
             return Ok(());
         }
-        if self.node_type == talos_types::NodeType::Personal {
+        if self.runtime_policy == talos_types::RuntimePolicy::PersonalDesktop {
             return Err(TalosError::new(
                 talos_error::ErrorCode::PermissionDenied,
-                "Personal products operate only their local Worker.",
+                "Personal products operate only their local Computer.",
             ));
         }
         let Some(nodes) = &self.nodes else {
             return Err(TalosError::new(
                 talos_error::ErrorCode::PermissionDenied,
-                "This product has no registered Worker authority.",
+                "This product has no registered Computer authority.",
             ));
         };
         nodes
@@ -114,14 +118,6 @@ impl ResourceAccessService {
             talos_error::ErrorCode::PermissionDenied,
             "Remote Computer operations require its product API through Relay.",
         ))
-    }
-
-    pub(crate) async fn ensure_worker_access(
-        &self,
-        actor: &Actor,
-        node_id: &str,
-    ) -> TalosResult<()> {
-        self.ensure_product_node_access(actor, node_id).await
     }
 
     pub(crate) async fn create_session(
@@ -150,17 +146,17 @@ impl ResourceAccessService {
         };
         if self.nodes.is_some() {
             let node = preferred.unwrap_or(talos_types::LOCAL_COMPUTER_ID);
-            self.ensure_worker_access(actor, node).await?;
+            self.ensure_local_access(actor, node).await?;
         }
         self.coordinator
             .ensure_new_session_eligible(&target_agent, &actor.user_id, preferred)
             .await?;
         if explicit_agent {
             let definition = self
-                .worker_environment(actor, talos_types::LOCAL_COMPUTER_ID)
+                .local_environment(actor, talos_types::LOCAL_COMPUTER_ID)
                 .await?
                 .read_agent_definition(
-                    crate::access::worker_environment_context(actor),
+                    crate::access::environment_context(actor),
                     agent_protocol::AgentDefinitionReadParams {
                         agent_id: target_agent.clone(),
                     },
@@ -185,9 +181,9 @@ impl ResourceAccessService {
             }
         }
         let workspace = self
-            .worker_environment(actor, talos_types::LOCAL_COMPUTER_ID)
+            .local_environment(actor, talos_types::LOCAL_COMPUTER_ID)
             .await?
-            .workspace_info(crate::access::worker_environment_context(actor))
+            .workspace_info(crate::access::environment_context(actor))
             .await?;
         self.sessions
             .create_session(CreateSessionParams {
@@ -266,7 +262,7 @@ impl ResourceAccessService {
         session_id: &str,
     ) -> TalosResult<SessionRecord> {
         let record = self.load_session_binding(actor, session_id).await?;
-        if !self.sessions.supports_worker_execution(session_id).await? {
+        if !self.sessions.supports_execution(session_id).await? {
             return self.sessions.resolve_read_only_settings(record).await;
         }
         self.sessions.resolve_settings(record).await
@@ -363,7 +359,8 @@ impl ResourceAccessService {
         self.sessions
             .ensure_execution_supported(&session.id)
             .await?;
-        let (context, expected_history_cursor) = self.sessions.ensure_worker_idle(&session).await?;
+        let (context, expected_history_cursor) =
+            self.sessions.ensure_session_idle(&session).await?;
         self.coordinator
             .close_session(context, expected_history_cursor)
             .await?;
@@ -392,7 +389,7 @@ impl ResourceAccessService {
         let target_node = selected.or(actor.selected_computer.as_deref());
         if let Some(node) = target_node {
             if node != talos_types::LOCAL_COMPUTER_ID {
-                self.ensure_worker_access(actor, node).await?;
+                self.ensure_local_access(actor, node).await?;
             }
         }
         self.ensure_local_environment_access(actor).await?;
@@ -416,9 +413,11 @@ impl ResourceAccessService {
         node_id: &str,
     ) -> TalosResult<DesktopMediaEnvironment> {
         if node_id == talos_types::LOCAL_COMPUTER_ID {
-            self.ensure_worker_access(actor, node_id).await?;
+            self.ensure_local_access(actor, node_id).await?;
         } else {
-            if self.node_type != talos_types::NodeType::Managed || actor.auth_disabled {
+            if self.runtime_policy != talos_types::RuntimePolicy::SharedServer
+                || actor.auth_disabled
+            {
                 return Err(TalosError::new(
                     talos_error::ErrorCode::PermissionDenied,
                     "Remote desktop admission requires the central Server.",
@@ -441,27 +440,27 @@ impl ResourceAccessService {
         }
         Ok(DesktopMediaEnvironment(
             self.coordinator
-                .node_environment(node_id, &actor.user_id)
+                .local_environment(node_id, &actor.user_id)
                 .await?,
         ))
     }
 
-    pub(crate) async fn worker_environment(
+    pub(crate) async fn local_environment(
         &self,
         actor: &Actor,
         node_id: &str,
     ) -> TalosResult<Arc<dyn agent_protocol::NodeEnvironment>> {
-        self.ensure_worker_access(actor, node_id).await?;
+        self.ensure_local_access(actor, node_id).await?;
         self.coordinator
-            .node_environment(node_id, &actor.user_id)
+            .local_environment(node_id, &actor.user_id)
             .await
     }
 
     async fn ensure_local_environment_access(&self, actor: &Actor) -> TalosResult<()> {
-        self.ensure_worker_access(actor, talos_types::LOCAL_COMPUTER_ID)
+        self.ensure_local_access(actor, talos_types::LOCAL_COMPUTER_ID)
             .await?;
         self.coordinator
-            .ensure_node_environment_available(talos_types::LOCAL_COMPUTER_ID, &actor.user_id)
+            .ensure_local_environment_available(talos_types::LOCAL_COMPUTER_ID, &actor.user_id)
             .await
     }
 
@@ -473,9 +472,9 @@ impl ResourceAccessService {
         let node_id = request
             .node_id
             .unwrap_or_else(|| talos_types::LOCAL_COMPUTER_ID.to_owned());
-        let worker = self.worker_environment(actor, &node_id).await?;
-        let context = crate::access::worker_environment_context(actor);
-        let directory = worker
+        let environment = self.local_environment(actor, &node_id).await?;
+        let context = crate::access::environment_context(actor);
+        let directory = environment
             .validate_project_directory(context.clone(), request.directory)
             .await?;
         self.projects
@@ -492,7 +491,7 @@ impl ResourceAccessService {
         self.ensure_project_visibility(actor, &p)?;
         self.ensure_local_environment_access(actor).await?;
         self.projects
-            .details(crate::access::worker_environment_context(actor), p, rename)
+            .details(crate::access::environment_context(actor), p, rename)
             .await
     }
 
@@ -514,7 +513,7 @@ impl ResourceAccessService {
         let project = self.get_project_record(id).await?;
         self.ensure_project_visibility(actor, &project)?;
         self.ensure_local_environment_access(actor).await?;
-        let context = crate::access::worker_environment_context(actor);
+        let context = crate::access::environment_context(actor);
         self.projects.delete_project(context, project).await
     }
 
@@ -549,8 +548,7 @@ impl ResourceAccessService {
     ) -> TalosResult<ProjectRecord> {
         let project = self.get_project_record(project_id).await?;
         self.ensure_project_visibility(actor, &project)?;
-        self.ensure_product_node_access(actor, talos_types::LOCAL_COMPUTER_ID)
-            .await?;
+        self.ensure_local_environment_access(actor).await?;
         Ok(project)
     }
 

@@ -74,7 +74,7 @@ impl SqliteAgentStore {
         Ok(claim)
     }
 
-    /// Release a new claim after its Worker has confirmed rejection.
+    /// Release a new claim after its runtime has confirmed rejection.
     /// Callers retain the same Computer inventory guard as for reservation.
     pub(super) async fn release_name_claim(
         &self,

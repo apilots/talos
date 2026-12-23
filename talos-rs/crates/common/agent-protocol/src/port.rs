@@ -54,7 +54,7 @@ pub trait AgentHarness: Send + Sync {
         Box::pin(async {
             Err(talos_error::TalosError::new(
                 talos_error::ErrorCode::ServiceUnavailable,
-                "Worker child Sessions are unavailable.",
+                "Execution child Sessions are unavailable.",
             ))
         })
     }
@@ -66,7 +66,7 @@ pub trait AgentHarness: Send + Sync {
         Box::pin(async {
             Err(talos_error::TalosError::new(
                 talos_error::ErrorCode::ServiceUnavailable,
-                "Worker child Sessions are unavailable.",
+                "Execution child Sessions are unavailable.",
             ))
         })
     }
@@ -79,7 +79,7 @@ pub trait AgentHarness: Send + Sync {
         Box::pin(async {
             Err(talos_error::TalosError::new(
                 talos_error::ErrorCode::ServiceUnavailable,
-                "Worker Session send is unavailable.",
+                "Execution Session send is unavailable.",
             ))
         })
     }
@@ -92,7 +92,7 @@ pub trait AgentHarness: Send + Sync {
         Box::pin(async {
             Err(talos_error::TalosError::new(
                 talos_error::ErrorCode::ServiceUnavailable,
-                "Worker Session automation is unavailable.",
+                "Execution Session automation is unavailable.",
             ))
         })
     }
@@ -105,12 +105,12 @@ pub trait AgentHarness: Send + Sync {
         Box::pin(async {
             Err(talos_error::TalosError::new(
                 talos_error::ErrorCode::ServiceUnavailable,
-                "Worker Session queue is unavailable.",
+                "Execution Session queue is unavailable.",
             ))
         })
     }
 
-    /// Copy a Session's completed prefix into a separately owned Worker Session.
+    /// Copy a Session's completed prefix into a separately owned Session.
     fn fork_session_history(
         &self,
         _params: crate::AgentSessionForkParams,
@@ -118,7 +118,7 @@ pub trait AgentHarness: Send + Sync {
         Box::pin(async {
             Err(talos_error::TalosError::new(
                 talos_error::ErrorCode::ServiceUnavailable,
-                "Worker Session Fork is unavailable.",
+                "Execution Session Fork is unavailable.",
             ))
         })
     }
@@ -145,12 +145,12 @@ pub trait AgentHarness: Send + Sync {
         Box::pin(async {
             Err(talos_error::TalosError::new(
                 talos_error::ErrorCode::ServiceUnavailable,
-                "Worker execution payload reads are unavailable.",
+                "Execution payload reads are unavailable.",
             ))
         })
     }
 
-    /// Read the Worker's causal boundary; no history or execution claim is returned.
+    /// Read the execution causal boundary; no history or execution claim is returned.
     fn read_session_execution_state(
         &self,
         _session: AgentSessionContext,
@@ -168,7 +168,7 @@ pub trait AgentHarness: Send + Sync {
         Box::pin(async {
             Err(talos_error::TalosError::new(
                 talos_error::ErrorCode::ServiceUnavailable,
-                "Worker admission replay is unavailable.",
+                "Execution admission replay is unavailable.",
             ))
         })
     }
@@ -203,7 +203,7 @@ pub trait AgentHarness: Send + Sync {
 
     /// Release Provider-owned live resources for one idle Session.
     /// Permanently retire a deleted Session after confirmed idle Provider cleanup.
-    /// The Worker retains a local tombstone and rejects future admission for this identity.
+    /// The execution runtime retains a local tombstone and rejects future admission for this identity.
     fn retire_session(
         &self,
         _session: AgentSessionContext,
@@ -212,7 +212,7 @@ pub trait AgentHarness: Send + Sync {
         Box::pin(async {
             Err(talos_error::TalosError::new(
                 talos_error::ErrorCode::ServiceUnavailable,
-                "Worker Session retirement is unavailable.",
+                "Execution Session retirement is unavailable.",
             ))
         })
     }
@@ -254,7 +254,7 @@ pub trait AgentHarness: Send + Sync {
                 outcome: crate::AgentSessionTitleOutcome::Failed {
                     error: talos_error::TalosError::new(
                         talos_error::ErrorCode::ServiceUnavailable,
-                        "Session title generation is unavailable on this Worker.",
+                        "Session title generation is unavailable on this execution runtime.",
                     )
                     .to_api_error(),
                 },
@@ -265,7 +265,7 @@ pub trait AgentHarness: Send + Sync {
 
     /// Form one idle Session's memory using execution-node policy, date and files.
     /// The caller excludes Turn admission and idempotently settles returned usage before
-    /// advancing its own consumption cursor. The Worker retains execution facts.
+    /// advancing its own consumption cursor. The execution runtime retains execution facts.
     fn form_dream_memory(
         &self,
         _params: crate::DreamMemoryParams,
@@ -273,14 +273,14 @@ pub trait AgentHarness: Send + Sync {
         memory_unavailable()
     }
 
-    /// Local Worker-host phase: stop admission and settle active execution while
+    /// Local execution-host phase: stop admission and settle active execution while
     /// retaining Provider resources and authorized committed-fact reads.
     /// Remote clients do not own this phase and expose no transport operation for it.
     fn stop_execution(&self, _timeout: Duration) -> AgentFuture<'_, AgentResult<()>> {
         Box::pin(async {
             Err(talos_error::TalosError::new(
                 talos_error::ErrorCode::ServiceUnavailable,
-                "Local Worker execution stopping is unavailable.",
+                "Local execution stopping is unavailable.",
             ))
         })
     }

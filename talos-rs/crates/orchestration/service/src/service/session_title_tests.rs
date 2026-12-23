@@ -1,27 +1,27 @@
-//! Product title delivery consumes retained Worker facts, including optional failures.
+//! Product title delivery consumes retained execution facts, including optional failures.
 use super::*;
 use talos_storage::Storage;
 
 #[tokio::test]
-async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblocking() {
+async fn execution_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblocking() {
     for (outcome, paid, existing_title) in [
         (
             agent_protocol::AgentSessionTitleOutcome::Generated {
-                title: "Worker title".into(),
+                title: "Execution title".into(),
             },
             false,
             false,
         ),
         (
             agent_protocol::AgentSessionTitleOutcome::Generated {
-                title: "Worker title".into(),
+                title: "Execution title".into(),
             },
             true,
             false,
         ),
         (
             agent_protocol::AgentSessionTitleOutcome::Generated {
-                title: "Worker title".into(),
+                title: "Execution title".into(),
             },
             true,
             true,
@@ -50,7 +50,7 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
                 .await
                 .unwrap(),
         );
-        let (service, store, journal) = test_application_with_worker_storage(
+        let (service, store, journal) = test_application_with_execution_storage(
             TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
             Arc::new(TestAgentCoordinator {}),
             configured_test_config(),
@@ -89,7 +89,7 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
                 stop_reason: talos_agent_api::AgentStopReason::EndTurn,
             }),
         });
-        seed_worker_fixture(&service, &store, &journal, events, None).await;
+        seed_execution_fixture(&service, &store, &journal, events, None).await;
         let scope = journal.session_scope(session_id).await.unwrap().unwrap();
         let usage = TokenUsage {
             input_tokens: 2,
@@ -107,10 +107,10 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
                 &agent_protocol::AgentSessionTitleResult {
                     outcome: outcome.clone(),
                     model_usage: paid.then(|| agent_protocol::AgentMemoryModelUsage {
-                        request_id: "paid-worker-title".into(),
+                        request_id: "paid-execution-title".into(),
                         model_ref: talos_types::ModelRef {
-                            provider: "target-worker".into(),
-                            id: "worker-inner".into(),
+                            provider: "target-execution".into(),
+                            id: "execution-inner".into(),
                         },
                         usage: usage.clone(),
                         completed_at: 42,
@@ -131,14 +131,14 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
         }
         service
             .turns
-            .recover_worker_settlements(session_id)
+            .recover_pending_settlements(session_id)
             .await
             .unwrap();
         assert_eq!(
             service
                 .events
                 .event_service()
-                .pending_worker_settlements(session_id)
+                .pending_settlements(session_id)
                 .await
                 .unwrap()
                 .len(),
@@ -148,8 +148,8 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
             outcome,
             agent_protocol::AgentSessionTitleOutcome::Failed { .. }
         ) {
-            let worker_storage = storage.clone();
-            worker_storage
+            let execution_storage = storage.clone();
+            execution_storage
                 .execute(
                     "CREATE TRIGGER reject_warning BEFORE INSERT ON timeline
                  WHEN json_extract(NEW.notice_json, '$.notice.content.type') = 'error'
@@ -160,27 +160,27 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
                 .unwrap();
             service
                 .turns
-                .recover_worker_settlements(session_id)
+                .recover_pending_settlements(session_id)
                 .await
                 .unwrap_err();
             assert_eq!(
                 service
                     .events
                     .event_service()
-                    .pending_worker_settlements(session_id)
+                    .pending_settlements(session_id)
                     .await
                     .unwrap()
                     .len(),
                 1
             );
-            worker_storage
+            execution_storage
                 .execute("DROP TRIGGER reject_warning", &[])
                 .await
                 .unwrap();
         }
         service
             .turns
-            .recover_worker_settlements(session_id)
+            .recover_pending_settlements(session_id)
             .await
             .unwrap();
         if let agent_protocol::AgentSessionTitleOutcome::Failed { error } = &outcome {
@@ -211,7 +211,7 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
             outcome,
             agent_protocol::AgentSessionTitleOutcome::Generated { .. }
         ) {
-            "Worker title"
+            "Execution title"
         } else {
             talos_types::DEFAULT_SESSION_TITLE
         };
@@ -227,7 +227,7 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
         assert!(service
             .events
             .event_service()
-            .pending_worker_settlements(session_id)
+            .pending_settlements(session_id)
             .await
             .unwrap()
             .is_empty());

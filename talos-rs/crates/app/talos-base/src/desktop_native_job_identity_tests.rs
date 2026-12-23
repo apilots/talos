@@ -12,7 +12,7 @@ async fn enrolled_desktop_owner_controls_jobs_through_public_and_embedded_target
     fixture.login("user-1");
     let host = fixture.host("Job owner");
     let computer = host
-        .enroll_worker(None, None)
+        .enroll_computer(None, None)
         .await
         .unwrap()
         .node_id

@@ -21,12 +21,15 @@ pub(crate) struct DesktopApplication {
     pub(crate) store: YamlConfigStore,
     pub(crate) account: AccountService,
     pub(crate) auth: Arc<dyn AuthService>,
-    pub(crate) worker: Arc<Mutex<Option<crate::connections_session::ConnectionsSession>>>,
+    pub(crate) connections_session:
+        Arc<Mutex<Option<crate::connections_session::ConnectionsSession>>>,
     pub(crate) execution: talos_service::runtime::ExecutionRuntime,
     #[cfg(all(test, feature = "relay-client"))]
-    pub(crate) rpc: Arc<talos_service::runtime::ExecutionHost>,
+    pub(crate) execution_host: Arc<talos_service::runtime::ExecutionHost>,
     pub(crate) device_name: String,
-    pub(crate) worker_failures: tokio::sync::watch::Sender<Option<talos_error::ApiError>>,
+    pub(crate) registration_failures: tokio::sync::watch::Sender<Option<talos_error::ApiError>>,
+    pub(crate) execution_startup_failures:
+        tokio::sync::watch::Sender<Option<talos_error::ApiError>>,
     local: Arc<dyn AppServerApplication>,
     cloud: tokio::sync::OnceCell<DesktopCloud>,
     pub(crate) host: Arc<crate::application_host::ApplicationHost>,
@@ -48,18 +51,19 @@ impl DesktopApplication {
             config: runtime.config.clone(),
             account: runtime.service.account.clone(),
             auth: runtime.auth_service.clone(),
-            worker: runtime.worker_registration.clone(),
+            connections_session: runtime.connections_session.clone(),
             execution: runtime
-                .worker
+                .execution
                 .clone()
-                .expect("Desktop composition owns its embedded Worker"),
+                .expect("Desktop composition owns its embedded execution runtime"),
             #[cfg(all(test, feature = "relay-client"))]
-            rpc: runtime
-                .worker_rpc
+            execution_host: runtime
+                .execution_host
                 .clone()
-                .expect("Desktop composition owns its embedded Worker"),
+                .expect("Desktop composition owns its embedded execution runtime"),
             device_name,
-            worker_failures: runtime.worker_failures.clone(),
+            registration_failures: runtime.registration_failures.clone(),
+            execution_startup_failures: runtime.execution_startup_failures.clone(),
             local,
             cloud: Default::default(),
         }
@@ -90,8 +94,8 @@ impl DesktopApplication {
     pub(crate) async fn stop_registration(&self) -> TalosResult<()> {
         #[cfg(feature = "relay-client")]
         self.host.stop_product_relay().await;
-        if let Some(worker) = self.worker.lock().await.take() {
-            worker.shutdown().await?;
+        if let Some(session) = self.connections_session.lock().await.take() {
+            session.shutdown().await?;
         }
         Ok(())
     }
@@ -120,7 +124,7 @@ impl DesktopApplication {
             }
             ClientRequestParams::DesktopComputerEnroll(params) => {
                 let _account_change = self.account_change.lock().await;
-                value(self.enroll_worker(params.node_id, Some(actor)).await?)
+                value(self.enroll_computer(params.node_id, Some(actor)).await?)
             }
             _ => Err(TalosError::new(
                 ErrorCode::InvalidRequest,
@@ -178,10 +182,16 @@ impl AppServerApplication for DesktopApplication {
         self.media.close_all();
     }
 
-    fn subscribe_worker_failures(
+    fn subscribe_registration_failures(
         &self,
     ) -> Option<tokio::sync::watch::Receiver<Option<talos_error::ApiError>>> {
-        Some(self.worker_failures.subscribe())
+        Some(self.registration_failures.subscribe())
+    }
+
+    fn subscribe_execution_startup_failures(
+        &self,
+    ) -> Option<tokio::sync::watch::Receiver<Option<talos_error::ApiError>>> {
+        Some(self.execution_startup_failures.subscribe())
     }
 
     async fn dispatch(
@@ -229,7 +239,7 @@ impl AppServerApplication for DesktopApplication {
                         },
                     )));
                 }
-                // Verify the same local Worker through the regular actor-scoped Service read.
+                // Verify the same local execution runtime through the regular actor-scoped Service read.
                 self.local
                     .dispatch(
                         actor,
@@ -280,7 +290,7 @@ impl AppServerApplication for DesktopApplication {
                 ClientRequestParams::AuthLogout(_) | ClientRequestParams::AuthSessionClear(_)
             ) {
                 let _media_suspension = self.media.suspend();
-                // Enrollment may hold the Worker lock while G is unavailable.
+                // Enrollment may hold the connections lock while the server is unavailable.
                 // Cancel its account owner before taking that lock for logout.
                 let account = if matches!(request.params, ClientRequestParams::AuthSessionClear(_))
                 {
@@ -299,7 +309,7 @@ impl AppServerApplication for DesktopApplication {
                         .map_err(project_error)?;
                 }
                 // Keep explicit enrollment out until the account is cleared.
-                // Shared Sync can acquire the Worker lock under its own lifecycle.
+                // Shared Sync can acquire the connections lock under its own lifecycle.
                 let _account_change = self.account_change.lock().await;
                 let browser = self.execution.browser().reset_account(&actor.user_id).await;
                 let cleanup = self.stop_registration().await;

@@ -1,4 +1,4 @@
-//! Actor-authorized routing to the selected Worker's environment owner.
+//! Actor-authorized routing to the local environment owner.
 use super::TalosService;
 use crate::Actor;
 use talos_error::TalosResult;
@@ -10,9 +10,9 @@ impl TalosService {
         mut params: MemoryFileListRequest,
     ) -> TalosResult<MemoryFileListResponse> {
         let node_id = params.node_id.take();
-        self.worker_environment(actor, node_id.as_deref())
+        self.local_environment(actor, node_id.as_deref())
             .await?
-            .list_memory_files(crate::access::worker_environment_context(actor), params)
+            .list_memory_files(crate::access::environment_context(actor), params)
             .await
     }
     pub async fn read_memory_file(
@@ -21,9 +21,9 @@ impl TalosService {
         mut params: MemoryFileReadRequest,
     ) -> TalosResult<MemoryFileReadResponse> {
         let node_id = params.node_id.take();
-        self.worker_environment(actor, node_id.as_deref())
+        self.local_environment(actor, node_id.as_deref())
             .await?
-            .read_memory_file(crate::access::worker_environment_context(actor), params)
+            .read_memory_file(crate::access::environment_context(actor), params)
             .await
     }
     pub async fn write_memory_file(
@@ -32,9 +32,9 @@ impl TalosService {
         mut params: MemoryFileWriteRequest,
     ) -> TalosResult<MemoryFileWriteResponse> {
         let node_id = params.node_id.take();
-        let environment = self.worker_environment(actor, node_id.as_deref()).await?;
+        let environment = self.local_environment(actor, node_id.as_deref()).await?;
         environment
-            .write_memory_file(crate::access::worker_environment_context(actor), params)
+            .write_memory_file(crate::access::environment_context(actor), params)
             .await
     }
     pub async fn search_memory(
@@ -43,9 +43,9 @@ impl TalosService {
         mut params: MemorySearchRequest,
     ) -> TalosResult<MemorySearchResponse> {
         let node_id = params.node_id.take();
-        self.worker_environment(actor, node_id.as_deref())
+        self.local_environment(actor, node_id.as_deref())
             .await?
-            .search_memory(crate::access::worker_environment_context(actor), params)
+            .search_memory(crate::access::environment_context(actor), params)
             .await
     }
     pub async fn get_memory(
@@ -54,9 +54,9 @@ impl TalosService {
         mut params: MemoryGetRequest,
     ) -> TalosResult<MemoryGetResponse> {
         let node_id = params.node_id.take();
-        self.worker_environment(actor, node_id.as_deref())
+        self.local_environment(actor, node_id.as_deref())
             .await?
-            .get_memory(crate::access::worker_environment_context(actor), params)
+            .get_memory(crate::access::environment_context(actor), params)
             .await
     }
     pub async fn list_skills(
@@ -65,9 +65,9 @@ impl TalosService {
         mut params: SkillsListRequest,
     ) -> TalosResult<SkillsListResponse> {
         let node_id = params.node_id.take();
-        self.worker_environment(actor, node_id.as_deref())
+        self.local_environment(actor, node_id.as_deref())
             .await?
-            .list_skills(crate::access::worker_environment_context(actor), params)
+            .list_skills(crate::access::environment_context(actor), params)
             .await
     }
     pub async fn refresh_skills(
@@ -76,9 +76,9 @@ impl TalosService {
         mut params: SkillsRefreshRequest,
     ) -> TalosResult<SkillsListResponse> {
         let node_id = params.node_id.take();
-        let environment = self.worker_environment(actor, node_id.as_deref()).await?;
+        let environment = self.local_environment(actor, node_id.as_deref()).await?;
         environment
-            .refresh_skills(crate::access::worker_environment_context(actor), params)
+            .refresh_skills(crate::access::environment_context(actor), params)
             .await
     }
     pub async fn suggest_skills(
@@ -87,9 +87,9 @@ impl TalosService {
         mut params: SkillsSuggestRequest,
     ) -> TalosResult<SkillsSuggestResponse> {
         let node_id = params.node_id.take();
-        self.worker_environment(actor, node_id.as_deref())
+        self.local_environment(actor, node_id.as_deref())
             .await?
-            .suggest_skills(crate::access::worker_environment_context(actor), params)
+            .suggest_skills(crate::access::environment_context(actor), params)
             .await
     }
     pub async fn read_skill(
@@ -98,9 +98,9 @@ impl TalosService {
         mut params: SkillsReadRequest,
     ) -> TalosResult<SkillsReadResponse> {
         let node_id = params.node_id.take();
-        self.worker_environment(actor, node_id.as_deref())
+        self.local_environment(actor, node_id.as_deref())
             .await?
-            .read_skill(crate::access::worker_environment_context(actor), params)
+            .read_skill(crate::access::environment_context(actor), params)
             .await
     }
     pub async fn resolve_skills(
@@ -109,9 +109,9 @@ impl TalosService {
         mut params: SkillsResolveRequest,
     ) -> TalosResult<SkillsResolveResponse> {
         let node_id = params.node_id.take();
-        self.worker_environment(actor, node_id.as_deref())
+        self.local_environment(actor, node_id.as_deref())
             .await?
-            .resolve_skills(crate::access::worker_environment_context(actor), params)
+            .resolve_skills(crate::access::environment_context(actor), params)
             .await
     }
 
@@ -121,9 +121,9 @@ impl TalosService {
         mut params: WorkspaceDocListRequest,
     ) -> TalosResult<WorkspaceDocListResponse> {
         let node_id = params.node_id.take();
-        self.worker_environment(actor, node_id.as_deref())
+        self.local_environment(actor, node_id.as_deref())
             .await?
-            .list_workspace_docs(crate::access::worker_environment_context(actor), params)
+            .list_workspace_docs(crate::access::environment_context(actor), params)
             .await
     }
     pub async fn read_workspace_doc(
@@ -132,9 +132,9 @@ impl TalosService {
         mut params: WorkspaceDocReadRequest,
     ) -> TalosResult<WorkspaceDocReadResponse> {
         let node_id = params.node_id.take();
-        self.worker_environment(actor, node_id.as_deref())
+        self.local_environment(actor, node_id.as_deref())
             .await?
-            .read_workspace_doc(crate::access::worker_environment_context(actor), params)
+            .read_workspace_doc(crate::access::environment_context(actor), params)
             .await
     }
     pub async fn write_workspace_doc(
@@ -143,9 +143,9 @@ impl TalosService {
         mut params: WorkspaceDocWriteRequest,
     ) -> TalosResult<WorkspaceDocWriteResponse> {
         let node_id = params.node_id.take();
-        let environment = self.worker_environment(actor, node_id.as_deref()).await?;
+        let environment = self.local_environment(actor, node_id.as_deref()).await?;
         environment
-            .write_workspace_doc(crate::access::worker_environment_context(actor), params)
+            .write_workspace_doc(crate::access::environment_context(actor), params)
             .await
     }
 }

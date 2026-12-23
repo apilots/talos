@@ -66,7 +66,7 @@ impl SqliteProfileStore {
         sqlx::raw_sql(crate::EXECUTION_SCHEMA)
             .execute(storage.pool())
             .await
-            .map_err(talos_storage::storage_error("initialize Worker profile"))?;
+            .map_err(talos_storage::storage_error("initialize runtime profile"))?;
         Ok(Self::new(&storage))
     }
 }

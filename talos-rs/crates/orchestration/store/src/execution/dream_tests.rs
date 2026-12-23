@@ -4,7 +4,7 @@ use super::*;
 async fn dream_usage_replays_after_restart_and_is_isolated_by_session_generation() {
     use agent_protocol::{DreamMemoryFormation, DreamMemoryParams};
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("worker.sqlite");
+    let path = directory.path().join("execution.sqlite");
     let store = SqliteExecutionStore::open(&path).await.unwrap();
     assert!(store
         .read_dream_formation(&DreamMemoryParams {
@@ -31,7 +31,7 @@ async fn dream_usage_replays_after_restart_and_is_isolated_by_session_generation
     finish_turn(&store, &session(), "turn", 2).await;
     let formation = DreamMemoryFormation {
         covers_until_seq: None,
-        model_usage: test_model_usage("stable-worker-call", "worker", "inner", 100),
+        model_usage: test_model_usage("stable-dream-call", "execution", "inner", 100),
         failure: Some(
             TalosError::new(
                 ErrorCode::ServiceUnavailable,
@@ -116,7 +116,7 @@ async fn dream_usage_replays_after_restart_and_is_isolated_by_session_generation
 async fn managed_dream_consumption_survives_restart_and_rejects_skips() {
     use agent_protocol::DreamMemoryFormation;
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("worker.sqlite");
+    let path = directory.path().join("execution.sqlite");
     let store = SqliteExecutionStore::open(&path).await.unwrap();
     admit(&store).await;
     finish_turn(&store, &session(), "turn", 2).await;
@@ -130,7 +130,7 @@ async fn managed_dream_consumption_survives_restart_and_rejects_skips() {
     assert_eq!(store.pending_dream_root("other").await.unwrap(), None);
     let formation = DreamMemoryFormation {
         covers_until_seq: Some(2),
-        model_usage: test_model_usage("managed-call", "worker", "inner", 100),
+        model_usage: test_model_usage("managed-call", "execution", "inner", 100),
         failure: None,
     };
     let first = store
@@ -168,7 +168,7 @@ async fn managed_dream_consumption_survives_restart_and_rejects_skips() {
 #[tokio::test]
 async fn direct_acp_turn_without_display_does_not_wake_for_dream() {
     let directory = tempfile::tempdir().unwrap();
-    let store = SqliteExecutionStore::open(&directory.path().join("worker.sqlite"))
+    let store = SqliteExecutionStore::open(&directory.path().join("execution.sqlite"))
         .await
         .unwrap();
     let mut scope = session();

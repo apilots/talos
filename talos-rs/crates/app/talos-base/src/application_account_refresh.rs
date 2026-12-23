@@ -57,7 +57,7 @@ enum RefreshWake {
     Started,
     AccountOrComputerChanged,
     TemporaryFailureRetry,
-    WorkerStateChanged,
+    RegistrationStateChanged,
 }
 
 impl Drop for RefreshLifetime {
@@ -124,7 +124,7 @@ impl ApplicationHost {
         let host = self.self_weak.clone();
         let account_id = actor.user_id.clone();
         let (actor, updates) = tokio::sync::watch::channel(actor.clone());
-        let failures = self.worker_failures.subscribe();
+        let failures = self.registration_failures.subscribe();
         tracing::info!(%account_id, "Account host maintenance started");
         let lifetime = RefreshLifetime(account_id.clone());
         let task = tokio::spawn(maintain_account(host, updates, failures, lifetime));
@@ -228,7 +228,7 @@ async fn maintain_account(
             let _guard = owner.lifecycle.lock().await;
             async {
                 owner.refresh_account(&actor, &mut phase).await?;
-                phase = RefreshPhase::ObserveWorker;
+                phase = RefreshPhase::ObserveRegistration;
                 Ok::<_, talos_error::TalosError>(())
             }
             .await
@@ -255,7 +255,7 @@ async fn maintain_account(
                     RefreshWake::AccountOrComputerChanged
                 },
                 // Ignore our own failure publication. Only successful explicit
-                // Worker recovery clears it and can unblock terminal enrollment.
+                // registration recovery clears it and can unblock enrollment.
                 recovered = async {
                     loop {
                         failures.changed().await?;
@@ -265,7 +265,7 @@ async fn maintain_account(
                     }
                 } => {
                     if recovered.is_err() { break }
-                    RefreshWake::WorkerStateChanged
+                    RefreshWake::RegistrationStateChanged
                 },
             };
             continue;
@@ -279,7 +279,7 @@ async fn maintain_account(
             // it wakes reconciliation just like a terminal failure.
             changed = failures.changed() => {
                 if changed.is_err() { break }
-                RefreshWake::WorkerStateChanged
+                RefreshWake::RegistrationStateChanged
             },
 
         };

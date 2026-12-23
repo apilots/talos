@@ -5,7 +5,7 @@ use std::sync::Weak;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::LocalComputerResponse;
 
-/// Installed by the management host. Pure Worker processes do not implement this port.
+/// Installed by the management host. Pure server processes do not implement this port.
 /// Credentials are verified by the original AuthService, using the current account.
 pub trait ManagementHost: Send + Sync {
     /// Resume the account's owned lifecycle after startup/login authentication.
@@ -168,11 +168,11 @@ impl super::TalosService {
             Some(host) => host.resolve_node(actor, computer_id).await?,
             None => computer_id.into(),
         };
-        self.access.ensure_worker_access(actor, &node_id).await?;
+        self.access.ensure_local_access(actor, &node_id).await?;
         Ok(node_id)
     }
     /// Resolve only the host-local alias for retained metadata. Ownership is
-    /// checked by the resource Store; offline/removed Workers need no connection.
+    /// checked by the resource Store; offline/removed computers need no connection.
     pub(crate) async fn resolve_computer_metadata_node(
         &self,
         actor: &Actor,
@@ -270,7 +270,7 @@ impl super::TalosService {
             Some(host) => host.connect_computer(actor, computer_id).await?,
             None => computer_id.into(),
         };
-        self.access.ensure_worker_access(actor, &node_id).await?;
+        self.access.ensure_local_access(actor, &node_id).await?;
         Ok(node_id)
     }
 }

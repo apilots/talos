@@ -4,7 +4,7 @@ use talos_agent_api::{RecoverTimelineResponse, TimelineCursorStatus, TimelineRep
 use talos_error::TalosResult;
 
 impl super::TimelineEventService {
-    /// Keep public event IDs and notices. Replay canonical bodies from the bound Worker.
+    /// Keep public event IDs and notices. Replay canonical bodies from the local execution runtime.
     pub(super) async fn read_replay_bodies(
         &self,
         source: (

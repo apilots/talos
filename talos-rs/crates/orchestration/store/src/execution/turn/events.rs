@@ -131,7 +131,7 @@ impl SqliteExecutionStore {
             Ok(())
         })
         .await
-        .map_err(|error| TalosError::internal_with_source("Publish Worker Turn index.", error))?
+        .map_err(|error| TalosError::internal_with_source("Publish execution Turn index.", error))?
     }
 
     /// Reconcile file tails. The caller must still hold the exclusive namespace lease,
@@ -140,7 +140,7 @@ impl SqliteExecutionStore {
         if self.open_mode == crate::execution::OpenMode::SharedJoin {
             return Err(TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
-                "A shared Worker cannot recover namespace-wide Turn logs.",
+                "A shared runtime cannot recover namespace-wide Turn logs.",
             ));
         }
         self.reclaim_retired_logs().await?;
@@ -151,7 +151,9 @@ impl SqliteExecutionStore {
                 .map_err(database_error)?;
         self.spawn_log_task(move |log| log.recover(sessions))
             .await
-            .map_err(|error| TalosError::internal_with_source("Recover Worker Turn logs.", error))?
+            .map_err(|error| {
+                TalosError::internal_with_source("Recover execution Turn logs.", error)
+            })?
     }
 
     /// Finish a database-committed clear or retirement without advancing its generation.
@@ -202,7 +204,9 @@ impl SqliteExecutionStore {
             log.remove(&id, generation as u64)
         })
         .await
-        .map_err(|error| TalosError::internal_with_source("Reclaim Worker Turn log.", error))??;
+        .map_err(|error| {
+            TalosError::internal_with_source("Reclaim execution Turn log.", error)
+        })??;
         sqlx::query(
             "UPDATE sessions SET retired_log_generation=NULL WHERE session_key=? AND retired_log_generation=?",
         )
@@ -234,7 +238,7 @@ impl SqliteExecutionStore {
         self.read_turn_events(session, generation, vec![range])
             .await?
             .pop()
-            .ok_or_else(|| TalosError::internal("Worker Turn log record is missing."))
+            .ok_or_else(|| TalosError::internal("Execution Turn log record is missing."))
     }
 
     pub(in crate::execution) fn session_gate(
@@ -244,7 +248,7 @@ impl SqliteExecutionStore {
         let mut gates = self
             .session_gates
             .lock()
-            .map_err(|_| TalosError::internal("Worker Session lock is poisoned."))?;
+            .map_err(|_| TalosError::internal("Execution Session lock is poisoned."))?;
         if let Some(gate) = gates.get(session).and_then(Weak::upgrade) {
             return Ok(gate);
         }
@@ -276,13 +280,13 @@ impl SqliteExecutionStore {
             if decode::<AgentSessionContext>(&row.binding_json)? != *session {
                 return Err(TalosError::new(
                     talos_error::ErrorCode::PermissionDenied,
-                    "Worker Session binding does not match the authorized scope.",
+                    "Execution Session binding does not match the authorized scope.",
                 ));
             }
             if row.retired {
                 return Err(TalosError::new(
                     talos_error::ErrorCode::SessionNotFound,
-                    "Worker Session was permanently deleted.",
+                    "Execution Session was permanently deleted.",
                 ));
             }
             (row.generation as u64, row.log_end, row.active_turn_id)
@@ -299,7 +303,7 @@ impl SqliteExecutionStore {
             .map(serde_json::to_vec)
             .collect::<Result<_, _>>()
             .map_err(|error| {
-                TalosError::internal_with_source("Encode Worker Turn record.", error)
+                TalosError::internal_with_source("Encode execution Turn record.", error)
             })?;
         if records
             .iter()
@@ -318,7 +322,7 @@ impl SqliteExecutionStore {
             })
             .await
             .map_err(|error| {
-                TalosError::internal_with_source("Stage Worker Turn records.", error)
+                TalosError::internal_with_source("Stage execution Turn records.", error)
             })??;
         Ok((generation, ranges))
     }
@@ -334,12 +338,14 @@ impl SqliteExecutionStore {
             .any(|range| range.bytes > agent_protocol::MAX_EXECUTION_EVENT_BYTES as i64)
         {
             return Err(TalosError::internal(
-                "Worker Turn event exceeds its record limit.",
+                "Execution Turn event exceeds its record limit.",
             ));
         }
         let session = session.to_owned();
         self.spawn_log_task(move |log| log.read(&session, generation, &ranges))
             .await
-            .map_err(|error| TalosError::internal_with_source("Read Worker Turn records.", error))?
+            .map_err(|error| {
+                TalosError::internal_with_source("Read execution Turn records.", error)
+            })?
     }
 }

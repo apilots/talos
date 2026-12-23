@@ -8,11 +8,11 @@ use talos_service::{NodeAccess, TalosService, TimelineEventService};
 use talos_store::node::SqliteNodeStore;
 use talos_store::project::{ProjectStore, SqliteProjectStore};
 use talos_store::session::{SessionStore, SqliteSessionStore};
-use talos_types::NodeType;
+use talos_types::RuntimePolicy;
 use tokio_util::sync::CancellationToken;
 
 async fn test_host(
-    node_type: NodeType,
+    runtime_policy: RuntimePolicy,
     local_owner: Option<&str>,
 ) -> (Arc<ApplicationHost>, CancellationToken) {
     let storage = talos_store::in_memory_storage().await.unwrap();
@@ -41,7 +41,7 @@ async fn test_host(
             auth_service.clone(),
             Arc::new(OpenModeUserService),
         )
-        .with_node_type(node_type),
+        .with_runtime_policy(runtime_policy),
     );
     let stop = CancellationToken::new();
     let task_stop = stop.clone();
@@ -57,7 +57,7 @@ async fn test_host(
         product_router: axum::Router::new(),
         product_relay: tokio::sync::Mutex::new(Some(relay_task)),
         config,
-        node_type,
+        runtime_policy,
         stores: Arc::new(ApplicationStores {
             storage,
             sessions: sessions_impl,
@@ -65,9 +65,9 @@ async fn test_host(
         }),
         auth_service,
         service,
-        worker: None,
-        worker_registration: Default::default(),
-        worker_failures: tokio::sync::watch::channel(None).0,
+        execution: None,
+        connections_session: Default::default(),
+        registration_failures: tokio::sync::watch::channel(None).0,
         local_owner: std::sync::RwLock::new(local_owner.map(str::to_owned)),
         tokens: Default::default(),
         lifecycle: Default::default(),
@@ -79,7 +79,7 @@ async fn test_host(
 
 #[tokio::test]
 async fn non_owner_stop_account_preserves_managed_server_product_relay() {
-    let (host, stop) = test_host(NodeType::Managed, Some("alice")).await;
+    let (host, stop) = test_host(RuntimePolicy::SharedServer, Some("alice")).await;
 
     host.stop_account("bob").await.unwrap();
     assert!(
@@ -98,7 +98,7 @@ async fn non_owner_stop_account_preserves_managed_server_product_relay() {
 
 #[tokio::test]
 async fn personal_node_stop_account_stops_product_relay_for_any_account() {
-    let (host, stop) = test_host(NodeType::Personal, Some("alice")).await;
+    let (host, stop) = test_host(RuntimePolicy::PersonalDesktop, Some("alice")).await;
 
     host.stop_account("bob").await.unwrap();
     assert!(

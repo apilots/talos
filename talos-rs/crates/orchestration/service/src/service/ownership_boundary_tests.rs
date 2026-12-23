@@ -47,8 +47,8 @@ async fn send_policy_never_falls_back_to_server_config_for_an_inaccessible_compu
 }
 
 #[tokio::test]
-async fn newly_created_session_keeps_accepted_worker_after_lost_confirmation() {
-    let (service, product, journal) = test_application_with_worker(
+async fn newly_created_session_keeps_accepted_execution_after_lost_confirmation() {
+    let (service, product, journal) = test_application_with_execution(
         TestAgentExecution::fixture(TestAgentExecutionMode::LostAcceptedConfirmation),
         Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
@@ -85,7 +85,7 @@ async fn newly_created_session_keeps_accepted_worker_after_lost_confirmation() {
         .unwrap();
     service
         .turns
-        .reconcile_worker_events(&request.session_id)
+        .reconcile_execution_events(&request.session_id)
         .await
         .unwrap();
     let replay = service

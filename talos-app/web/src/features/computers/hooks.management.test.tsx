@@ -25,7 +25,7 @@ const computers = { list: vi.fn(), read: vi.fn(), local: vi.fn() };
 beforeEach(() => {
   vi.resetAllMocks();
   desktop.active = false;
-  desktop.identity.mockResolvedValue({ nodeId: "desktop-worker", controlPlaneEndpoint: null });
+  desktop.identity.mockResolvedValue({ nodeId: "desktop-node", controlPlaneEndpoint: null });
   useAppStore.setState({
     selectedComputers: {},
     connection: {
@@ -68,10 +68,10 @@ it("allows the owner of a local Computer to configure it regardless of host depl
   await waitFor(() => expect(result.current).toBe(true));
 });
 it.each([
-  ["desktop-worker", "desktop-worker", true],
+  ["desktop-node", "desktop-node", true],
   [null, "local", true],
-  ["desktop-worker", "remote-worker", false],
-  ["desktop-worker", "local", false],
+  ["desktop-node", "remote-node", false],
+  ["desktop-node", "local", false],
 ] as const)("offline directory: Desktop identity %s grants configuration of %s = %s", async (identityNodeId, selectedId, allowed) => {
   desktop.active = true;
   desktop.identity.mockResolvedValue({ nodeId: identityNodeId, controlPlaneEndpoint: null });
@@ -88,8 +88,8 @@ it.each([
 });
 
 it.each([
-  ["desktop-worker", true],
-  ["remote-worker", false],
+  ["desktop-node", true],
+  ["remote-node", false],
 ] as const)("keeps configuration of %s pending after an immediate directory miss until Desktop identity resolves", async (selectedId, allowed) => {
   desktop.active = true;
   let resolveIdentity!: (identity: { nodeId: string; controlPlaneEndpoint: null }) => void;
@@ -104,24 +104,24 @@ it.each([
   await waitFor(() => expect(query.getQueryState(["talos", scope, "computer", selectedId])?.status).toBe("error"));
   expect(query.getQueryState(["talos", scope, "local-computer"])?.status).toBe("pending");
   expect(result.current).toBeUndefined();
-  await act(() => { resolveIdentity({ nodeId: "desktop-worker", controlPlaneEndpoint: null });  return Promise.resolve(); });
+  await act(() => { resolveIdentity({ nodeId: "desktop-node", controlPlaneEndpoint: null });  return Promise.resolve(); });
   await waitFor(() => expect(result.current).toBe(allowed));
 });
 
 it("does not grant remote configuration from cached ownership when the directory fails", async () => {
   desktop.active = true;
   const scope = connectionScope(useAppStore.getState().connection);
-  useAppStore.getState().selectComputer(scope, "remote-worker");
-  computers.read.mockResolvedValue({ nodeId: "remote-worker", ownerUserId: "alice" });
+  useAppStore.getState().selectComputer(scope, "remote-node");
+  computers.read.mockResolvedValue({ nodeId: "remote-node", ownerUserId: "alice" });
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const { result } = renderHook(useCanManageComputer, {
     wrapper: createQueryWrapper(query),
   });
   await waitFor(() => expect(result.current).toBe(true));
   computers.read.mockRejectedValue(new TypeError("Directory unavailable"));
-  await act(async () => { await query.refetchQueries({ queryKey: ["talos", scope, "computer", "remote-worker"] }); });
+  await act(async () => { await query.refetchQueries({ queryKey: ["talos", scope, "computer", "remote-node"] }); });
   await waitFor(() => expect(result.current).toMatchObject({ error: new TypeError("Directory unavailable"), pending: false }));
-  computers.read.mockResolvedValue({ nodeId: "remote-worker", ownerUserId: "alice" });
+  computers.read.mockResolvedValue({ nodeId: "remote-node", ownerUserId: "alice" });
   act(() => {
     if (typeof result.current === "object") result.current.onRetry();
   });
@@ -171,7 +171,7 @@ it("does not grant access to the center private Computer", async () => {
 it("retains local identity and configuration across a failed identity poll, then accepts recovery", async () => {
   desktop.active = true;
   const systemInfo = { hostname: "local-host" };
-  desktop.identity.mockResolvedValue({ nodeId: "desktop-worker", systemInfo });
+  desktop.identity.mockResolvedValue({ nodeId: "desktop-node", systemInfo });
   computers.read.mockRejectedValue(new TalosApiError({ code: "resourceNotFound", message: "Not enrolled", localization: null }));
   const scope = connectionScope(useAppStore.getState().connection);
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -182,11 +182,11 @@ it("retains local identity and configuration across a failed identity poll, then
   desktop.identity.mockRejectedValue(new TypeError("IPC interrupted"));
   await act(async () => { await query.refetchQueries({ queryKey: ["talos", scope, "local-computer"] }); });
   await waitFor(() => expect(result.current.computers.identity.isError).toBe(true));
-  expect(result.current.computers.localId).toBe("desktop-worker");
-  expect(result.current.computers.selectedId).toBe("desktop-worker");
+  expect(result.current.computers.localId).toBe("desktop-node");
+  expect(result.current.computers.selectedId).toBe("desktop-node");
   expect(result.current.computers.localNode?.systemInfo).toEqual(systemInfo);
   expect(result.current.canManage).toBe(true);
-  desktop.identity.mockResolvedValue({ nodeId: "desktop-worker", systemInfo: { hostname: "recovered-host" } });
+  desktop.identity.mockResolvedValue({ nodeId: "desktop-node", systemInfo: { hostname: "recovered-host" } });
   await act(async () => { await query.refetchQueries({ queryKey: ["talos", scope, "local-computer"] }); });
   await waitFor(() => expect(result.current.computers.localNode?.systemInfo?.hostname).toBe("recovered-host"));
   query.clear();

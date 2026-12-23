@@ -1,8 +1,8 @@
 """Hosted product workspace acceptance; real Server/File APIs and isolated system Chrome.
 
 Auth is an explicit contract fixture. Web previews use a deterministic local
-page and an online managed Worker. No external models or frontend mocks are used.
-Computer media lifecycle remains in Browser Worker acceptance and component tests.
+page and an online managed Computer. No external models or frontend mocks are used.
+Computer media lifecycle remains in Browser acceptance and component tests.
 """
 import json
 import sys
@@ -156,9 +156,9 @@ def verify_workspace_exit(page, panel, prefix):
 
 def run(cluster):
     cluster.start_control_plane()
-    # Start a real managed Worker for the Computer selected by the Web UI.
+    # Start a real managed Computer for the Computer selected by the Web UI.
     node_id, token, _ = cluster.enroll_node('alice', 'Workspace test Computer')
-    cluster.start_node('workspace-worker', owner='alice', node_id=node_id, credential_token=token)
+    cluster.start_node('workspace-computer', owner='alice', node_id=node_id, credential_token=token)
     computer = {'node': {'nodeId': node_id}}
     port = free_port()
     cluster.start_process('web', ['pnpm', '--dir', str(ROOT / 'talos-app'), '--filter', 'talos-web', 'dev', '--host', '127.0.0.1', '--port', str(port), '--strictPort'], dict(os.environ, VITE_API_PROXY_TARGET=cluster.url))

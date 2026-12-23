@@ -37,9 +37,9 @@ latest_action_json() {
   PYTHONPATH="${TALOS_E2E_DIR}/scripts" python3 - "${TALOS_HOME}" "${session_id:-}" <<'PY'
 import json
 import sys
-from automation_observation import events, worker_database
+from automation_observation import events, node_database
 
-database = worker_database(sys.argv[1])
+database = node_database(sys.argv[1])
 session_id = sys.argv[2]
 if not database.exists():
     print("{}")
@@ -86,9 +86,9 @@ wait_for_session_completed() {
     state="$(PYTHONPATH="${TALOS_E2E_DIR}/scripts" python3 - "${TALOS_HOME}" "${session_id}" <<'PY'
 import sqlite3
 import sys
-from automation_observation import events, worker_database
+from automation_observation import events, node_database
 
-database = worker_database(sys.argv[1])
+database = node_database(sys.argv[1])
 with sqlite3.connect(f"file:{database}?mode=ro", uri=True) as db:
     active = db.execute("SELECT active_turn_id FROM sessions WHERE session_key=?", (sys.argv[2],)).fetchone()
 if active and active[0]:
@@ -173,7 +173,7 @@ if ! tui_wait_for_text "${TUI_SESSION_NAME}" "Choose what Talos is allowed to do
   echo "CASE tui_permissions_picker FAIL"
   exit 1
 fi
-# A fresh session starts on Worker default, one row above Ask for approval.
+# A fresh session starts on the runtime default, one row above Ask for approval.
 tmux send-keys -t "${TUI_SESSION_NAME}" Down Enter >/dev/null
 for _ in $(seq 1 80); do
   display="$(python3 "${TALOS_E2E_DIR}/scripts/automation_observation.py" "${TALOS_HOME}" "${session_id}")"

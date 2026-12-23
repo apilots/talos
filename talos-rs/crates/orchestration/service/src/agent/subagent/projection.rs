@@ -1,4 +1,4 @@
-//! Worker-owned projection from canonical Agent Turn facts.
+//! Execution-owned projection from canonical Agent Turn facts.
 //!
 //! This module formats bounded Subagent snapshots for Tool results. It owns no
 //! lifecycle state and reuses the Agent reducer instead of maintaining an item
@@ -56,7 +56,7 @@ impl SubagentService {
     ) -> TalosResult<SubagentSnapshot> {
         let id = &child.subagent.session_id;
         let identity = talos_agent_api::AgentTurnRef::new(id, &turn_id);
-        // The Worker checkpoint already folds bounded pages and upgraded anchors.
+        // The checkpoint already folds bounded pages and upgraded anchors.
         // Read settlement first so a terminal result includes its final messages.
         let terminal = self
             .store

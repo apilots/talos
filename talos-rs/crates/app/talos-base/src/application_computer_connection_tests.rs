@@ -431,7 +431,7 @@ impl Fixture {
     async fn shutdown_runtime(&self) {
         self.runtime.shutdown_host().await.unwrap();
         self.runtime
-            .worker_rpc
+            .execution_host
             .as_ref()
             .unwrap()
             .shutdown()
@@ -440,7 +440,7 @@ impl Fixture {
         self.runtime.resource_stop.cancel();
         self.runtime.automation.shutdown().await.unwrap();
         self.runtime
-            .worker
+            .execution
             .as_ref()
             .unwrap()
             .shutdown()
@@ -489,13 +489,13 @@ async fn connection_admission_uses_server_authority_and_rejects_foreign_computer
         .unwrap();
     assert!(
         nodes.get("deleted").await.unwrap().is_none(),
-        "Remote selection must not persist a Worker registration locally"
+        "Remote selection must not persist a computer registration locally"
     );
     assert!(fixture.entered.try_recv().is_err());
     assert!(fixture
         .runtime
         .coordinator
-        .node_environment("deleted", "account")
+        .local_environment("deleted", "account")
         .await
         .is_err());
     fixture.finish().await;
@@ -518,7 +518,7 @@ async fn slow_directory_check_does_not_block_another_computer_or_logout() {
     assert!(fixture
         .runtime
         .coordinator
-        .node_environment("fast", "account")
+        .local_environment("fast", "account")
         .await
         .is_err());
     let actor = actor();
@@ -538,7 +538,7 @@ async fn slow_directory_check_does_not_block_another_computer_or_logout() {
     assert!(fixture
         .runtime
         .coordinator
-        .node_environment("status-slow", "account")
+        .local_environment("status-slow", "account")
         .await
         .is_err());
     fixture.finish().await;
@@ -564,7 +564,7 @@ async fn shutdown_rejects_a_late_directory_check_without_local_publication() {
     assert!(fixture
         .runtime
         .coordinator
-        .node_environment("status-slow", "account")
+        .local_environment("status-slow", "account")
         .await
         .is_err());
     fixture.finish().await;
@@ -595,7 +595,7 @@ fn directory_node(id: &str) -> talos_types::NodeInfo {
 mod confirmation;
 
 #[tokio::test]
-async fn local_terminal_uses_local_worker_without_gateway_or_host_privileges() {
+async fn local_terminal_uses_local_execution_without_gateway_or_host_privileges() {
     let fixture = Fixture::with_policy(crate::ComputerRegistration::LocalOnly).await;
     let host = &fixture.runtime.host;
     *host.local_owner.write().unwrap() = Some("desktop-owner".into());

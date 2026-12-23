@@ -102,7 +102,7 @@ pub(super) async fn finish_turn(
 #[tokio::test]
 async fn read_pages_newest_first_with_a_frozen_history_and_rechecks_each_lookup() {
     let dir = tempfile::tempdir().unwrap();
-    let (store, registry) = setup(&dir.path().join("worker.sqlite")).await;
+    let (store, registry) = setup(&dir.path().join("execution.sqlite")).await;
     let source = session_ctx("source", "alice", "ws-1");
     let target = session_ctx("target", "alice", "ws-2");
     seed_run(
@@ -276,7 +276,7 @@ async fn read_pages_newest_first_with_a_frozen_history_and_rechecks_each_lookup(
 #[tokio::test]
 async fn read_resumes_at_the_first_older_turn_outside_the_window() {
     let dir = tempfile::tempdir().unwrap();
-    let (store, registry) = setup(&dir.path().join("worker.sqlite")).await;
+    let (store, registry) = setup(&dir.path().join("execution.sqlite")).await;
     let source = session_ctx("source", "alice", "ws-1");
     let target = session_ctx("target", "alice", "ws-2");
     seed_run(

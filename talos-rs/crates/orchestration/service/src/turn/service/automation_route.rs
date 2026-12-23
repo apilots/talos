@@ -159,7 +159,7 @@ impl AutomationRoute {
                     .is_none_or(|(_, snapshot)| snapshot != &reply.snapshot)
                 {
                     if !turns.has_local_delivery(&session.id) {
-                        turns.observe_worker(&session, u64::MAX);
+                        turns.observe_execution(&session, u64::MAX);
                     }
                     let _ = tx.send(AutomationChangedNotification {
                         session_id: session.id.clone(),

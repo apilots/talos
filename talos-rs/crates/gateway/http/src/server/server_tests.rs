@@ -144,13 +144,13 @@ fn isolated_test_config() -> (talos_types::TalosConfig, std::path::PathBuf) {
 struct TestStateConfig {
     timeline_events: Vec<CanonicalAgentEvent>,
     project_store: Option<Arc<dyn talos_store::project::ProjectStore>>,
-    worker_projects: Vec<talos_store::project::ProjectRecord>,
+    execution_projects: Vec<talos_store::project::ProjectRecord>,
     base_config: talos_types::TalosConfig,
     auth_disabled: bool,
     lifecycle: Arc<ServerLifecycle>,
     config_store: Option<Arc<dyn ConfigStore>>,
     plugins: Option<talos_service::manager::plugins::PluginManagerService>,
-    worker_fixture: Option<ExecutionEventFixture>,
+    execution_fixture: Option<ExecutionEventFixture>,
     held_turn: Option<Arc<tokio::sync::Notify>>,
     nodes: Option<talos_service::NodeAccess>,
 }
@@ -160,13 +160,13 @@ impl Default for TestStateConfig {
         Self {
             timeline_events: Vec::new(),
             project_store: None,
-            worker_projects: Vec::new(),
+            execution_projects: Vec::new(),
             base_config: test_config(),
             auth_disabled: false,
             lifecycle: Arc::new(ServerLifecycle::new()),
             config_store: None,
             plugins: None,
-            worker_fixture: None,
+            execution_fixture: None,
             held_turn: None,
             nodes: None,
         }
@@ -192,14 +192,14 @@ async fn state_with_journal(
     let _ = test_session_store;
     let (auth_service, user_service) = test_auth_services();
     let execution_directory = tempfile::tempdir().unwrap();
-    let worker_db = execution_directory.path().join("worker.db");
-    let worker_store = Arc::new(
-        talos_store::SqliteExecutionStore::open(&worker_db)
+    let execution_db = execution_directory.path().join("execution.db");
+    let execution_store = Arc::new(
+        talos_store::SqliteExecutionStore::open(&execution_db)
             .await
             .unwrap(),
     );
     let storage = Arc::new(talos_storage::SqliteStorage::from_pool(
-        talos_store::test_fixtures::pool(&worker_store).clone(),
+        talos_store::test_fixtures::pool(&execution_store).clone(),
     ));
     let node_store = Arc::new(talos_store::node::SqliteNodeStore::new(&storage));
     talos_store::node::NodeStore::upsert_local(
@@ -238,11 +238,11 @@ async fn state_with_journal(
         plugins.execution_gate(),
         reload_hook,
     );
-    let files = test_file_service(&worker_db, config.base_config.storage.files.clone()).await;
-    let worker_project_store = SqliteProjectStore::new(storage).await.unwrap();
-    for project in config.worker_projects {
+    let files = test_file_service(&execution_db, config.base_config.storage.files.clone()).await;
+    let execution_project_store = SqliteProjectStore::new(storage).await.unwrap();
+    for project in config.execution_projects {
         talos_store::project::ProjectStore::create_project(
-            &worker_project_store,
+            &execution_project_store,
             &project.project_id,
             &project.user_id,
             &project.name,
@@ -252,7 +252,7 @@ async fn state_with_journal(
         .await
         .unwrap();
     }
-    let has_initial_usage = config.worker_fixture.is_none() && config.timeline_events.is_empty();
+    let has_initial_usage = config.execution_fixture.is_none() && config.timeline_events.is_empty();
     talos_store::session::SessionStore::insert_session_record(
         store.as_ref(),
         &talos_store::session::SessionRecord {
@@ -300,13 +300,18 @@ async fn state_with_journal(
     .await
     .unwrap();
     if !config.timeline_events.is_empty() {
-        seed_timeline_fixture(&worker_store, &config.base_config, config.timeline_events).await;
+        seed_timeline_fixture(
+            &execution_store,
+            &config.base_config,
+            config.timeline_events,
+        )
+        .await;
     }
-    if let Some(fixture) = config.worker_fixture.take() {
-        seed_worker_fixture(&worker_store, &config.base_config, fixture).await;
+    if let Some(fixture) = config.execution_fixture.take() {
+        seed_execution_fixture(&execution_store, &config.base_config, fixture).await;
     }
-    let harness = http_fixture_harness(worker_store.clone(), config.held_turn);
-    let worker_config =
+    let harness = http_fixture_harness(execution_store.clone(), config.held_turn);
+    let execution_config =
         config
             .base_config
             .clone()
@@ -314,27 +319,30 @@ async fn state_with_journal(
                 execution_directory.path().to_owned(),
             ));
     let queue = talos_service::agent::message_queue::SessionMessageQueueService::new(
-        worker_config.agent.message_queue.max_messages_per_session,
+        execution_config
+            .agent
+            .message_queue
+            .max_messages_per_session,
     )
     .unwrap();
     let queue_harness = talos_service::execution::ExecutionEngine::new(
         talos_types::LOCAL_COMPUTER_ID.into(),
-        Arc::new(std::sync::RwLock::new(worker_config)),
+        Arc::new(std::sync::RwLock::new(execution_config)),
         vec![("default".into(), harness.clone())],
     )
     .test_harness(
         "default".into(),
         queue,
-        worker_store.clone(),
+        execution_store.clone(),
         Arc::new(|_| Ok(())),
     )
     .unwrap();
     let coordinator = Arc::new(TestAgentCoordinator {
         files,
-        worker_store: worker_store.clone(),
+        execution_store: execution_store.clone(),
         queue_harness,
         worktrees: Arc::new(talos_service::workspace::WorktreeService::new(
-            worker_store.clone(),
+            execution_store.clone(),
             execution_directory.path().to_owned(),
         )),
         config: config.base_config.clone(),
@@ -364,7 +372,7 @@ async fn state_with_journal(
             config.lifecycle,
         )),
         store,
-        worker_store,
+        execution_store,
     )
 }
 
@@ -397,7 +405,7 @@ async fn test_state_with_config(
 }
 
 struct TestAgentCoordinator {
-    worker_store: Arc<talos_store::SqliteExecutionStore>,
+    execution_store: Arc<talos_store::SqliteExecutionStore>,
     files: Arc<talos_service::manager::files::FileService>,
     queue_harness: Arc<dyn talos_agent::AgentHarness>,
     worktrees: Arc<talos_service::workspace::WorktreeService>,
@@ -418,7 +426,7 @@ impl AgentCoordinator for TestAgentCoordinator {
         Ok(self.queue_harness.clone())
     }
 
-    async fn node_environment(
+    async fn local_environment(
         &self,
         _node_id: &str,
         _user_id: &str,
@@ -428,7 +436,7 @@ impl AgentCoordinator for TestAgentCoordinator {
                 Arc::new(std::sync::RwLock::new(self.config.clone())),
                 Some(std::env::temp_dir()),
             )
-            .with_execution_history(self.worker_store.clone())
+            .with_execution_history(self.execution_store.clone())
             .with_files(Some(self.files.clone()))
             .with_worktrees(self.worktrees.clone())
             .with_config_service(self.configuration.clone())
@@ -467,7 +475,7 @@ impl AgentCoordinator for TestAgentCoordinator {
 
     async fn start(&self, params: AgentRunParams) -> TalosResult<AgentRunExecution> {
         // Pre-seeded UserAction continuations have a Harness checkpoint but
-        // no live Worker reservation. New Turns enter through the Worker.
+        // no live execution reservation. New Turns enter through the execution engine.
         let harness = match params.intent {
             agent_protocol::AgentRunIntent::RespondUserAction => &self.harness,
             _ => &self.queue_harness,
@@ -744,7 +752,7 @@ fn fixture_command(
 }
 
 async fn seed_timeline_fixture(
-    worker: &talos_store::SqliteExecutionStore,
+    execution_store: &talos_store::SqliteExecutionStore,
     config: &talos_types::TalosConfig,
     events: Vec<CanonicalAgentEvent>,
 ) {
@@ -777,7 +785,7 @@ async fn seed_timeline_fixture(
             messages: vec![],
             metrics: Default::default(),
         };
-        worker
+        execution_store
             .admit(
                 &session,
                 &command,
@@ -790,7 +798,7 @@ async fn seed_timeline_fixture(
             let last = &events[index - 1];
             let settlement =
                 if matches!(last.payload, CanonicalAgentEventPayload::WaitingForInput(_)) {
-                    worker
+                    execution_store
                         .record_waiting_continuation(
                             &session,
                             &identity,
@@ -813,7 +821,7 @@ async fn seed_timeline_fixture(
                 } else {
                     None
                 };
-            worker
+            execution_store
                 .append(
                     &session,
                     events[start + 1..index].to_vec(),
@@ -824,7 +832,7 @@ async fn seed_timeline_fixture(
                 .unwrap();
         }
     }
-    let page = worker
+    let page = execution_store
         .read_events(agent_protocol::AgentSessionEventsParams {
             session: session.clone(),
             after_cursor: None,
@@ -832,13 +840,13 @@ async fn seed_timeline_fixture(
         })
         .await
         .unwrap();
-    talos_store::test_fixtures::acknowledge(worker, &page)
+    talos_store::test_fixtures::acknowledge(execution_store, &page)
         .await
         .unwrap();
 }
 
-async fn seed_worker_fixture(
-    worker: &talos_store::SqliteExecutionStore,
+async fn seed_execution_fixture(
+    execution_store: &talos_store::SqliteExecutionStore,
     config: &talos_types::TalosConfig,
     fixture: ExecutionEventFixture,
 ) {
@@ -870,7 +878,7 @@ async fn seed_worker_fixture(
     for event in &events[..=admission_end] {
         reducer.apply(event.clone()).unwrap();
     }
-    worker
+    execution_store
         .admit(
             &session,
             &command,
@@ -884,13 +892,13 @@ async fn seed_worker_fixture(
             reducer.apply(event.clone()).unwrap();
         }
         let settlement = if let Some(continuation) = fixture.continuation {
-            worker
+            execution_store
                 .record_waiting_continuation(
                     &session,
                     &identity,
                     events
                         .last()
-                        .expect("Worker fixture waiting event")
+                        .expect("Execution fixture waiting event")
                         .sequence,
                     &continuation,
                 )
@@ -911,7 +919,7 @@ async fn seed_worker_fixture(
         } else {
             None
         };
-        worker
+        execution_store
             .append(
                 &session,
                 events[admission_end + 1..].to_vec(),
@@ -921,7 +929,7 @@ async fn seed_worker_fixture(
             .await
             .unwrap();
     }
-    let page = worker
+    let page = execution_store
         .read_events(agent_protocol::AgentSessionEventsParams {
             session,
             after_cursor: None,
@@ -929,7 +937,7 @@ async fn seed_worker_fixture(
         })
         .await
         .unwrap();
-    talos_store::test_fixtures::acknowledge(worker, &page)
+    talos_store::test_fixtures::acknowledge(execution_store, &page)
         .await
         .unwrap();
 }

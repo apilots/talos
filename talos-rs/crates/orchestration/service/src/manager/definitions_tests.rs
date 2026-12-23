@@ -15,11 +15,11 @@ fn context() -> EnvironmentContext {
         workspace_id: None,
     }
 }
-async fn build_worker(home: &std::path::Path) -> crate::runtime::ExecutionRuntime {
-    build_worker_with_path(home, Vec::new()).await
+async fn build_execution_runtime(home: &std::path::Path) -> crate::runtime::ExecutionRuntime {
+    build_execution_runtime_with_path(home, Vec::new()).await
 }
 
-async fn build_worker_with_path(
+async fn build_execution_runtime_with_path(
     home: &std::path::Path,
     path: Vec<std::path::PathBuf>,
 ) -> crate::runtime::ExecutionRuntime {
@@ -71,10 +71,10 @@ async fn kernel_catalog_uses_published_defaults_before_and_after_agent_creation(
     use talos_types::{ModelSelection, UserPermissionMode};
 
     let home = tempfile::tempdir().unwrap();
-    let worker = build_worker(home.path()).await;
-    let definitions = worker.agent_definitions();
-    let environment = worker.environment();
-    let mut candidate = worker.config().read().unwrap().clone();
+    let execution = build_execution_runtime(home.path()).await;
+    let definitions = execution.agent_definitions();
+    let environment = execution.environment();
+    let mut candidate = execution.config().read().unwrap().clone();
     let model = ModelRef {
         provider: candidate.llm.provider.clone(),
         id: "alternate".into(),
@@ -120,7 +120,7 @@ async fn kernel_catalog_uses_published_defaults_before_and_after_agent_creation(
         list(Some(created.agent_id.clone()), None).await.unwrap(),
         preview
     );
-    let mut candidate = worker.config().read().unwrap().clone();
+    let mut candidate = execution.config().read().unwrap().clone();
     let mut kernel = candidate.agent.kernel.clone();
     kernel.tools.sandbox_policy.user_permission_mode = ToolUserPermissionModeConfig::ApproveForMe;
     candidate.agent.agents[0].provider = Some(AgentProviderConfig::Kernel {
@@ -146,7 +146,7 @@ async fn kernel_catalog_uses_published_defaults_before_and_after_agent_creation(
         Some(UserPermissionMode::ApproveForMe)
     );
     assert_eq!(definitions.read_definition(&bound.agent_id).unwrap(), bound);
-    worker.shutdown().await.unwrap();
+    execution.shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -155,8 +155,8 @@ async fn definition_reads_wait_for_an_admitted_publication() {
     use std::task::Poll;
 
     let home = tempfile::tempdir().unwrap();
-    let worker = build_worker(home.path()).await;
-    let definitions = worker.agent_definitions();
+    let execution = build_execution_runtime(home.path()).await;
+    let definitions = execution.agent_definitions();
     let params = create();
     let publication = definitions.factory.plugin_manager.begin_publication().await;
     let mut create = definitions.create(context(), params.clone());
@@ -185,14 +185,14 @@ async fn definition_reads_wait_for_an_admitted_publication() {
         .unwrap();
     assert_eq!(observed.definition_revision, created.definition_revision);
     assert_eq!(read.await.unwrap(), created);
-    worker.shutdown().await.unwrap();
+    execution.shutdown().await.unwrap();
 }
 
 #[tokio::test]
 async fn definition_edits_are_retryable_and_reject_external_revision_changes() {
     let home = tempfile::tempdir().unwrap();
-    let worker = build_worker(home.path()).await;
-    let definitions = worker.agent_definitions();
+    let execution = build_execution_runtime(home.path()).await;
+    let definitions = execution.agent_definitions();
     let mut params = create();
     params.description.clear();
     let first = definitions.create(context(), params.clone()).await.unwrap();
@@ -253,8 +253,8 @@ async fn definition_edits_are_retryable_and_reject_external_revision_changes() {
         .unwrap_err()
         .is_code(ErrorCode::Conflict));
 
-    let updates = worker.agent_inventory_updates();
-    worker
+    let updates = execution.agent_inventory_updates();
+    execution
         .manager()
         .config()
         .unwrap()
@@ -265,7 +265,10 @@ async fn definition_edits_are_retryable_and_reject_external_revision_changes() {
     let reloaded = definitions.read_definition(&first.agent_id).unwrap();
     assert_eq!(reloaded.name, "Edited on disk");
     assert_eq!(reloaded.definition_revision, updated_revision);
-    assert!(worker.harnesses().iter().any(|(id, _)| id == "yaml-agent"));
+    assert!(execution
+        .harnesses()
+        .iter()
+        .any(|(id, _)| id == "yaml-agent"));
     let manual = definitions.read_definition("yaml-agent").unwrap();
     assert!(manual.description.is_empty());
     let renamed = definitions
@@ -285,18 +288,18 @@ async fn definition_edits_are_retryable_and_reject_external_revision_changes() {
     assert!(store.load_agent_definitions_raw().unwrap()[1]
         .description
         .is_none());
-    worker.shutdown().await.unwrap();
+    execution.shutdown().await.unwrap();
 }
 
 fn run(
-    worker: &crate::runtime::ExecutionRuntime,
+    execution: &crate::runtime::ExecutionRuntime,
     agent_id: &str,
     session_id: &str,
 ) -> AgentRunParams {
     use talos_agent_api::*;
-    let config = worker.config();
+    let config = execution.config();
     let config = config.read().unwrap();
-    let definition = worker
+    let definition = execution
         .agent_definitions()
         .read_definition(agent_id)
         .unwrap();
@@ -337,22 +340,22 @@ async fn admit(harness: &dyn AgentHarness, params: AgentRunParams) {
 #[tokio::test]
 async fn bound_definition_and_canonical_history_survive_edit_restart_and_removal() {
     let home = tempfile::tempdir().unwrap();
-    let worker = build_worker(home.path()).await;
+    let execution = build_execution_runtime(home.path()).await;
     std::fs::write(home.path().join(".env"), "AGENT_TEST_VALUE=expanded\n").unwrap();
-    let first = worker
+    let first = execution
         .agent_definitions()
         .create(context(), create())
         .await
         .unwrap();
-    let (_, harness) = worker
+    let (_, harness) = execution
         .harnesses()
         .into_iter()
         .find(|(id, _)| id == &first.agent_id)
         .unwrap();
     let session_id = first.conversation_session_id.clone().unwrap();
-    let params = run(&worker, &first.agent_id, &session_id);
+    let params = run(&execution, &first.agent_id, &session_id);
     admit(harness.as_ref(), params.clone()).await;
-    let saved = worker
+    let saved = execution
         .execution_store()
         .session_scope(&session_id)
         .await
@@ -363,7 +366,7 @@ async fn bound_definition_and_canonical_history_survive_edit_restart_and_removal
         .workspace
         .root
         .ends_with("workspace-talos/owner/agents/agent-id"));
-    let changed = worker
+    let changed = execution
         .agent_definitions()
         .update(
             context(),
@@ -383,17 +386,17 @@ async fn bound_definition_and_canonical_history_survive_edit_restart_and_removal
         .unwrap()
         .is_some());
     drop(harness);
-    worker.shutdown().await.unwrap();
-    drop(worker);
-    let worker = build_worker(home.path()).await;
+    execution.shutdown().await.unwrap();
+    drop(execution);
+    let execution = build_execution_runtime(home.path()).await;
     assert_eq!(
-        worker
+        execution
             .agent_definitions()
             .read_definition(&first.agent_id)
             .unwrap(),
         changed
     );
-    let (_, harness) = worker
+    let (_, harness) = execution
         .harnesses()
         .into_iter()
         .find(|(id, _)| id == &first.agent_id)
@@ -404,7 +407,7 @@ async fn bound_definition_and_canonical_history_survive_edit_restart_and_removal
         .unwrap()
         .is_some());
     assert_eq!(
-        worker
+        execution
             .execution_store()
             .session_scope(&session_id)
             .await
@@ -412,7 +415,7 @@ async fn bound_definition_and_canonical_history_survive_edit_restart_and_removal
         Some(saved)
     );
     drop(harness);
-    worker
+    execution
         .agent_definitions()
         .delete(
             context(),
@@ -423,10 +426,10 @@ async fn bound_definition_and_canonical_history_survive_edit_restart_and_removal
         )
         .await
         .unwrap();
-    worker.shutdown().await.unwrap();
-    drop(worker);
-    let worker = build_worker(home.path()).await;
-    let environment = worker.environment();
+    execution.shutdown().await.unwrap();
+    drop(execution);
+    let execution = build_execution_runtime(home.path()).await;
+    let environment = execution.environment();
     let page = environment
         .read_session_events(AgentSessionEventsParams {
             session: params.context.session.clone(),
@@ -436,7 +439,7 @@ async fn bound_definition_and_canonical_history_survive_edit_restart_and_removal
         .await
         .unwrap();
     assert!(!page.events.is_empty());
-    assert!(!worker
+    assert!(!execution
         .harnesses()
         .iter()
         .any(|(id, _)| id == &first.agent_id));
@@ -451,22 +454,22 @@ async fn bound_definition_and_canonical_history_survive_edit_restart_and_removal
         .await
         .unwrap_err()
         .is_code(ErrorCode::PermissionDenied));
-    worker.shutdown().await.unwrap();
+    execution.shutdown().await.unwrap();
 }
 
 #[tokio::test]
-async fn session_maintenance_uses_the_worker_binding_and_preserves_identity_checks() {
+async fn session_maintenance_uses_the_execution_binding_and_preserves_identity_checks() {
     let home = tempfile::tempdir().unwrap();
     std::fs::create_dir(home.path().join("project")).unwrap();
-    let worker = build_worker(home.path()).await;
+    let execution = build_execution_runtime(home.path()).await;
     // A managed Agent is present while an ordinary TUI Session uses the default route.
-    worker
+    execution
         .agent_definitions()
         .create(context(), create())
         .await
         .unwrap();
-    let harness = worker.router.harness("default").unwrap();
-    let params = run(&worker, "default", "maintenance");
+    let harness = execution.router.harness("default").unwrap();
+    let params = run(&execution, "default", "maintenance");
     let session = params.context.session.clone();
     let mut unstarted = session.clone();
     unstarted.session_id = "unstarted".into();
@@ -474,7 +477,7 @@ async fn session_maintenance_uses_the_worker_binding_and_preserves_identity_chec
         .close_session(unstarted.clone(), Default::default())
         .await
         .unwrap();
-    assert!(worker
+    assert!(execution
         .execution_store()
         .session_scope(&unstarted.session_id)
         .await
@@ -531,26 +534,26 @@ async fn session_maintenance_uses_the_worker_binding_and_preserves_identity_chec
         .retire_session(session.clone(), cleared.history_cursor)
         .await
         .unwrap();
-    assert!(worker
+    assert!(execution
         .execution_store()
         .is_retired(&session.session_id)
         .await
         .unwrap());
-    worker.shutdown().await.unwrap();
+    execution.shutdown().await.unwrap();
 }
 
 #[tokio::test]
 async fn disabled_definition_cannot_admit_a_new_session() {
     let home = tempfile::tempdir().unwrap();
-    let worker = build_worker(home.path()).await;
+    let execution = build_execution_runtime(home.path()).await;
     let mut definition = create();
     definition.enabled = false;
-    worker
+    execution
         .agent_definitions()
         .create(context(), definition)
         .await
         .unwrap();
-    let inventory = worker.agent_definitions().list(context()).await.unwrap();
+    let inventory = execution.agent_definitions().list(context()).await.unwrap();
     let observed = inventory
         .data
         .iter()
@@ -558,30 +561,32 @@ async fn disabled_definition_cannot_admit_a_new_session() {
         .unwrap();
     assert!(!observed.enabled);
     assert!(observed.provider_available);
-    let (_, harness) = worker
+    let (_, harness) = execution
         .harnesses()
         .into_iter()
         .find(|(id, _)| id == "agent-id")
         .unwrap();
     let result = harness
-        .start(run(&worker, "agent-id", "new-disabled-session"))
+        .start(run(&execution, "agent-id", "new-disabled-session"))
         .await;
     assert!(matches!(result,Err(error) if error.is_code(ErrorCode::Conflict)));
-    worker.shutdown().await.unwrap();
+    execution.shutdown().await.unwrap();
 }
 
 #[tokio::test]
 async fn definition_publication_updates_an_existing_execution_entry() {
     let home = tempfile::tempdir().unwrap();
-    let worker = build_worker(home.path()).await;
-    let host = worker
+    let execution = build_execution_runtime(home.path()).await;
+    let host = execution
         .start(talos_error::SessionOwnerKind::Server)
         .await
         .unwrap();
     let coordinator = uuid::Uuid::new_v4().to_string();
-    let mut session = run(&worker, "default", "publication-check").context.session;
+    let mut session = run(&execution, "default", "publication-check")
+        .context
+        .session;
     session.agent_id = "agent-id".into();
-    let before = worker
+    let before = execution
         .local_harness(&host, "agent-id", &coordinator)
         .unwrap();
     assert!(before
@@ -590,9 +595,9 @@ async fn definition_publication_updates_an_existing_execution_entry() {
         .err()
         .unwrap()
         .is_code(ErrorCode::ResourceNotFound));
-    let definitions = worker.agent_definitions();
+    let definitions = execution.agent_definitions();
     let created = definitions.create(context(), create()).await.unwrap();
-    let active = worker
+    let active = execution
         .local_harness(&host, &created.agent_id, &coordinator)
         .unwrap();
     active
@@ -609,7 +614,7 @@ async fn definition_publication_updates_an_existing_execution_entry() {
         )
         .await
         .unwrap();
-    let after = worker
+    let after = execution
         .local_harness(&host, &created.agent_id, &coordinator)
         .unwrap();
     assert!(after
@@ -618,20 +623,20 @@ async fn definition_publication_updates_an_existing_execution_entry() {
         .err()
         .unwrap()
         .is_code(ErrorCode::ResourceNotFound));
-    worker.shutdown().await.unwrap();
+    execution.shutdown().await.unwrap();
 }
 
 #[tokio::test]
 async fn old_harness_cleanup_preserves_a_published_replacement() {
     let home = tempfile::tempdir().unwrap();
-    let worker = build_worker(home.path()).await;
-    worker
+    let execution = build_execution_runtime(home.path()).await;
+    execution
         .agent_definitions()
         .create(context(), create())
         .await
         .unwrap();
-    let original = worker.router.harness("default").unwrap();
-    let replacement = worker.router.harness("agent-id").unwrap();
+    let original = execution.router.harness("default").unwrap();
+    let replacement = execution.router.harness("agent-id").unwrap();
     let routes = crate::agent::AgentRouter::new(vec![("route".into(), original.clone())]);
     routes.replace(vec![("route".into(), Some(replacement.clone()))]);
     routes.remove_if_same("route", &original);
@@ -642,19 +647,19 @@ async fn old_harness_cleanup_preserves_a_published_replacement() {
         .err()
         .unwrap()
         .is_code(ErrorCode::ResourceNotFound));
-    worker.shutdown().await.unwrap();
+    execution.shutdown().await.unwrap();
 }
 
 #[tokio::test]
 async fn workspace_documents_share_io_with_isolated_agent_roots() {
     let home = tempfile::tempdir().unwrap();
-    let worker = build_worker(home.path()).await;
-    let agent = worker
+    let execution = build_execution_runtime(home.path()).await;
+    let agent = execution
         .agent_definitions()
         .create(context(), create())
         .await
         .unwrap();
-    let manager = worker.manager();
+    let manager = execution.manager();
     let mut agent_version = None;
     for target in [None, Some(agent.agent_id.clone())] {
         let content = if target.is_some() {
@@ -750,5 +755,5 @@ async fn workspace_documents_share_io_with_isolated_agent_roots() {
         .unwrap();
     assert_eq!(loaded.doc.content, memory);
     assert!(!root.join("MEMORY.md").exists());
-    worker.shutdown().await.unwrap();
+    execution.shutdown().await.unwrap();
 }

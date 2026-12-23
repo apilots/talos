@@ -336,7 +336,7 @@ impl SessionMessageQueueService {
         })
     }
 
-    /// Retire a queued row once the Worker source proves that exact message admitted.
+    /// Retire a queued row once the execution source proves that exact message admitted.
     pub(crate) fn acknowledge_admission(&self, session: &str, message_id: &str) -> TalosResult<()> {
         self.with_queue(session, QueueAccess::Existing, |queue| {
             if let Some(index) = queue

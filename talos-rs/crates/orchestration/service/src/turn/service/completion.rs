@@ -58,7 +58,7 @@ impl TurnService {
                             .execution
                             .report_warning(
                                 &identity,
-                                error.context("apply committed Worker settlement effects"),
+                                error.context("apply committed execution settlement effects"),
                             )
                             .await
                     }
@@ -67,12 +67,16 @@ impl TurnService {
             drop(ownership);
 
             turn_service
-                .retry_worker_delivery(&identity.session_id, needs_delivery)
+                .retry_execution_delivery(&identity.session_id, needs_delivery)
                 .await;
         });
     }
 
-    pub(super) async fn retry_worker_delivery(&self, session_id: &str, mut needs_delivery: bool) {
+    pub(super) async fn retry_execution_delivery(
+        &self,
+        session_id: &str,
+        mut needs_delivery: bool,
+    ) {
         let retry_stop = self.execution.delivery_stop();
         // Only failed deliveries reach this loop. Release admission during backoff.
         let mut delay = std::time::Duration::from_secs(1);
@@ -103,7 +107,7 @@ impl TurnService {
             }
             if needs_delivery {
                 match self.execution.sessions.load_binding(session_id).await {
-                    Ok(Some(session)) => match self.refresh_worker_state(&session).await {
+                    Ok(Some(session)) => match self.refresh_execution_state(&session).await {
                         Ok(_) => needs_delivery = false,
                         Err(error) => {
                             talos_logging::report_error(&error);
@@ -126,27 +130,27 @@ impl TurnService {
     }
 
     async fn finish_pending_delivery(&self, session_id: &str) -> TalosResult<bool> {
-        self.recover_worker_settlements(session_id).await?;
+        self.recover_pending_settlements(session_id).await?;
         Ok(self
             .execution
             .event_service
-            .pending_worker_settlements(session_id)
+            .pending_settlements(session_id)
             .await?
             .is_empty())
     }
 
-    pub(crate) async fn reconcile_worker_events(&self, session_id: &str) -> TalosResult<()> {
+    pub(crate) async fn reconcile_execution_events(&self, session_id: &str) -> TalosResult<()> {
         let _ownership = self.pin_session(session_id)?;
         let Some(record) = self.execution.sessions.load_binding(session_id).await? else {
             return Ok(());
         };
-        self.refresh_worker_state(&record).await?;
+        self.refresh_execution_state(&record).await?;
         self.settle_pending_if_idle(session_id).await
     }
 
-    /// Reading durable state can make the Worker commit an orphan terminal. Project
+    /// Reading durable state can make the execution runtime commit an orphan terminal. Project
     /// *after* that read so this request sees the new fact, without dispatching effects.
-    pub(crate) async fn refresh_worker_state(
+    pub(crate) async fn refresh_execution_state(
         &self,
         record: &SessionRecord,
     ) -> TalosResult<(
@@ -173,17 +177,17 @@ impl TurnService {
 
     pub(crate) async fn settle_pending_if_idle(&self, session_id: &str) -> TalosResult<()> {
         if !self.execution.has_live_execution(session_id) {
-            self.recover_worker_settlements(session_id).await?;
+            self.recover_pending_settlements(session_id).await?;
         }
         Ok(())
     }
 
-    /// Acknowledge presentation only after applying the owning Worker’s outstanding effects.
-    pub(crate) async fn recover_worker_settlements(&self, session_id: &str) -> TalosResult<()> {
+    /// Acknowledge presentation only after applying the execution runtime’s outstanding effects.
+    pub(crate) async fn recover_pending_settlements(&self, session_id: &str) -> TalosResult<()> {
         let pending = self
             .execution
             .event_service
-            .pending_worker_settlements(session_id)
+            .pending_settlements(session_id)
             .await?;
         if pending.is_empty() {
             return Ok(());
@@ -200,7 +204,7 @@ impl TurnService {
                 )
             })?;
         for fact in pending {
-            if let Err(error) = self.consume_worker_title(&session, &fact).await {
+            if let Err(error) = self.consume_execution_title(&session, &fact).await {
                 self.execution
                     .report_settlement_warning(&fact, error)
                     .await?;
@@ -210,7 +214,7 @@ impl TurnService {
             if let Some(error) = completion_notice {
                 let created = self
                     .execution
-                    .complete_worker_settlement_with_notice(
+                    .complete_settlement_with_notice(
                         &fact.cursor,
                         talos_agent_api::TimelineSystemNotice {
                             identity: fact.identity.clone(),
@@ -231,7 +235,7 @@ impl TurnService {
                 if let Err(error) = self
                     .execution
                     .event_service
-                    .complete_worker_settlement(&fact.cursor)
+                    .complete_settlement(&fact.cursor)
                     .await
                 {
                     self.execution

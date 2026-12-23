@@ -432,7 +432,7 @@ fn build_command(
     let program = search_path.resolve(&shell).ok_or_else(|| {
         TalosError::new(
             talos_error::ErrorCode::ResourceNotFound,
-            "The selected shell is not executable on the Worker. Check the Worker's shell and tool PATH configuration.",
+            "The selected shell is not executable in the local environment. Check the shell and tool PATH configuration.",
         )
     })?;
 

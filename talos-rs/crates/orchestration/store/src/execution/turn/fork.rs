@@ -10,7 +10,7 @@ use super::RecordRange;
 type ForkCheckpoint = (String, i64, String, Option<i64>, Option<i64>);
 
 impl SqliteExecutionStore {
-    /// Copy the committed prefix into a fresh, independently owned Worker Session.
+    /// Copy the committed prefix into a fresh, independently owned Session.
     pub async fn fork_session_history(
         &self,
         source: &AgentSessionContext,
@@ -145,7 +145,7 @@ impl SqliteExecutionStore {
             })
             .await
             .map_err(|error| {
-                TalosError::internal_with_source("Copy Worker Turn history.", error)
+                TalosError::internal_with_source("Copy execution Turn history.", error)
             })??;
 
         let mut tx = self.pool.begin().await.map_err(database_error)?;

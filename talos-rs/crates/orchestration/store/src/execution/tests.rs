@@ -24,7 +24,7 @@ async fn admit(store: &SqliteExecutionStore) {
 
 pub(super) async fn admitted_store() -> (tempfile::TempDir, SqliteExecutionStore) {
     let directory = tempfile::tempdir().unwrap();
-    let store = SqliteExecutionStore::open(&directory.path().join("worker.sqlite"))
+    let store = SqliteExecutionStore::open(&directory.path().join("execution.sqlite"))
         .await
         .unwrap();
     admit(&store).await;
@@ -64,7 +64,7 @@ async fn seal_and_read_capture(
 }
 
 #[tokio::test]
-async fn interrupted_turn_uses_the_worker_binding_for_a_remote_history_request() {
+async fn interrupted_turn_uses_the_execution_binding_for_a_remote_history_request() {
     let (_directory, store) = admitted_store().await;
     let mut request = session();
     request.workspace.root.clear();
@@ -153,7 +153,7 @@ async fn retiring_an_already_cleared_source_preserves_its_generation_and_fence()
 #[tokio::test]
 async fn clearing_cannot_reopen_a_retired_source() {
     let directory = tempfile::tempdir().unwrap();
-    let store = SqliteExecutionStore::open(&directory.path().join("worker.sqlite"))
+    let store = SqliteExecutionStore::open(&directory.path().join("execution.sqlite"))
         .await
         .unwrap();
     store.retire(&session()).await.unwrap();
@@ -546,7 +546,7 @@ async fn verify_waiting_restart(cancel: bool) {
         }),
     );
     let reference = talos_agent_api::AgentContinuationRef {
-        opaque_id: "private-worker-reference".into(),
+        opaque_id: "private-execution-reference".into(),
     };
     let settlement = AgentExecutionSettlement::WaitingForInput {
         metrics: AgentRunMetrics::default(),
@@ -609,7 +609,7 @@ async fn verify_waiting_restart(cancel: bool) {
         .is_code(ErrorCode::Conflict));
     let page = read_page(&store, &session(), None, 10).await;
     let public_json = serde_json::to_string(&page).unwrap();
-    assert!(!public_json.contains("private-worker-reference"));
+    assert!(!public_json.contains("private-execution-reference"));
     assert!(!public_json.contains("continuation"));
     // Ordinary waiting survives restart. Only a cancellation for this exact Turn
     // makes the checkpoint recoverable after a crash before cleanup.

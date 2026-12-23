@@ -280,8 +280,8 @@ fn outside_process_root() -> tempfile::TempDir {
 #[cfg(unix)]
 #[tokio::test]
 #[ignore = "run through the output_logs E2E case"]
-async fn worker_tool_path() {
-    use crate::WorkerToolEnvironment;
+async fn tool_environment_path() {
+    use crate::ToolEnvironment;
     use std::os::unix::fs::{symlink, PermissionsExt};
 
     let workspace = tempfile::tempdir().unwrap();
@@ -313,10 +313,10 @@ fi
     let alias = aliases.path().join("workspace-alias");
     symlink(&implicit, &alias).unwrap();
     let installed = tempfile::tempdir().unwrap();
-    let installed_command = installed.path().join("worker-installed-marker");
+    let installed_command = installed.path().join("tool-installed-marker");
     std::fs::write(
         &installed_command,
-        "#!/bin/sh\nprintf '%s\\n' 'installed Worker command'\n",
+        "#!/bin/sh\nprintf '%s\\n' 'installed tool command'\n",
     )
     .unwrap();
     std::fs::set_permissions(&installed_command, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -338,9 +338,9 @@ fi
         (0..=talos_tools_sandbox::MAX_ENVIRONMENT_ENTRIES)
             .map(|i| (format!("ZZ_EXPORT_{i:03}"), "value".into())),
     );
-    let worker = WorkerToolEnvironment::from_discovery(&[bin], exports, Some(&inherited));
+    let env = ToolEnvironment::from_discovery(&[bin], exports, Some(&inherited));
     let (sandbox, audit) = sandbox();
-    let tools = registry(sandbox).with_worker_environment(worker);
+    let tools = registry(sandbox).with_tool_environment(env);
     let make_ctx = || {
         context(
             workspace.path(),
@@ -357,7 +357,7 @@ fi
         (
             "bash",
             "Bash",
-            json!({"command": "if command -v workspace-only-marker; then exit 12; fi; rg --version && worker-installed-marker --version"}),
+            json!({"command": "if command -v workspace-only-marker; then exit 12; fi; rg --version && tool-installed-marker --version"}),
         ),
         (
             "grep",
@@ -371,7 +371,7 @@ fi
         let payload = result.payload().unwrap();
         assert!(payload.content().contains("configured rg fixture"));
         if tool == "Bash" {
-            assert!(payload.content().contains("installed Worker command"));
+            assert!(payload.content().contains("installed tool command"));
         }
         assert!(has_audit_event(&audit, |event| {
             event.invocation.call_id == call

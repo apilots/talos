@@ -3,7 +3,7 @@ use super::{SessionRecord, TalosError, TalosResult, TurnService};
 use talos_error::ErrorCode;
 
 impl TurnService {
-    /// The caller holds the product's admission guard and verifies Worker idleness.
+    /// The caller holds the product's admission guard and verifies execution idleness.
     /// Preparation applies existing receipts without dispatching follow-up work.
     pub(crate) async fn prepare_session_destruction(
         &self,
@@ -13,7 +13,7 @@ impl TurnService {
             .sessions
             .ensure_execution_supported(&session.id)
             .await?;
-        let (context, source) = self.execution.sessions.ensure_worker_idle(session).await?;
+        let (context, source) = self.execution.sessions.ensure_session_idle(session).await?;
         self.execution.deliver_events(&context).await?;
         self.settle_product_before_destruction(&session.id).await?;
         Ok(source)
@@ -28,16 +28,16 @@ impl TurnService {
             let before = self
                 .execution
                 .event_service
-                .pending_worker_settlements(session_id)
+                .pending_settlements(session_id)
                 .await?;
             if before.is_empty() {
                 return Ok(());
             }
-            self.recover_worker_settlements(session_id).await?;
+            self.recover_pending_settlements(session_id).await?;
             let after = self
                 .execution
                 .event_service
-                .pending_worker_settlements(session_id)
+                .pending_settlements(session_id)
                 .await?;
             if after
                 .iter()

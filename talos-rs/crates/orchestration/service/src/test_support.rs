@@ -353,7 +353,7 @@ pub(crate) async fn with_environment(
 ) -> std::sync::Arc<dyn AgentCoordinator> {
     let directory = tempfile::tempdir().unwrap();
     let store = std::sync::Arc::new(
-        talos_store::SqliteExecutionStore::open(&directory.path().join("worker.sqlite"))
+        talos_store::SqliteExecutionStore::open(&directory.path().join("execution.sqlite"))
             .await
             .unwrap(),
     );
@@ -401,13 +401,13 @@ impl_delegate_agent_coordinator!(EnvironmentCoordinator {
         self.delegate.read_session_execution_state(context).await
     }
 
-    async fn node_environment(
+    async fn local_environment(
         &self,
         node_id: &str,
         user_id: &str,
     ) -> TalosResult<std::sync::Arc<dyn agent_protocol::NodeEnvironment>> {
         if self.embedded_owner.is_some() && node_id != talos_types::LOCAL_COMPUTER_ID {
-            return self.delegate.node_environment(node_id, user_id).await;
+            return self.delegate.local_environment(node_id, user_id).await;
         }
         Ok(self.environment.clone())
     }
@@ -438,7 +438,7 @@ impl_delegate_agent_coordinator!(EnvironmentCoordinator {
     }
 });
 
-pub(crate) fn with_worker_environment(
+pub(crate) fn with_local_environment(
     delegate: std::sync::Arc<dyn AgentCoordinator>,
     environment: std::sync::Arc<dyn agent_protocol::NodeEnvironment>,
 ) -> std::sync::Arc<dyn AgentCoordinator> {
@@ -450,7 +450,7 @@ pub(crate) fn with_worker_environment(
     })
 }
 
-pub(crate) fn with_retained_worker_environment(
+pub(crate) fn with_retained_local_environment(
     delegate: std::sync::Arc<dyn AgentCoordinator>,
     environment: std::sync::Arc<dyn agent_protocol::NodeEnvironment>,
     owner: std::sync::Arc<dyn AgentCoordinator>,
@@ -465,7 +465,7 @@ pub(crate) fn with_retained_worker_environment(
 
 pub(crate) struct JournalCoordinator {
     pub delegate: NoopAgentCoordinator,
-    pub worker: std::sync::Arc<talos_store::SqliteExecutionStore>,
+    pub execution: std::sync::Arc<talos_store::SqliteExecutionStore>,
     pub probe: std::sync::Arc<counting_storage::JournalProbe>,
 }
 
@@ -474,14 +474,14 @@ impl_delegate_agent_coordinator!(JournalCoordinator {
         &self,
         context: AgentSessionContext,
     ) -> TalosResult<Option<agent_protocol::SessionExecutionState>> {
-        self.worker.execution_state(&context).await
+        self.execution.execution_state(&context).await
     }
 
     async fn read_session_events(
         &self,
         params: agent_protocol::AgentSessionEventsParams,
     ) -> TalosResult<agent_protocol::AgentSessionEventsResult> {
-        let page=self.worker.read_events(params).await?;
+        let page = self.execution.read_events(params).await?;
         self.probe.read_events(page.events.len());
         Ok(page)
     }

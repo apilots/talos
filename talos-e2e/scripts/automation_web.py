@@ -20,7 +20,7 @@ from automation_model_fixture import assert_selection, prepare
 from e2e_net import allocate_ephemeral_port as free_port, api_data, http_json_response, start_http_server, wait_for as _wait_for
 from lifecycle import stop_processes
 from session_pinning import verify_session_pinning
-from automation_observation import definition as worker_definition, events as worker_events, worker_database
+from automation_observation import definition as node_definition, events as execution_events, node_database
 
 ROOT = Path(__file__).resolve().parents[2]
 REPORT = Path(os.environ['TALOS_SCENARIO_REPORT_DIR'])
@@ -53,11 +53,11 @@ def wait_for(probe, description, seconds=40):
 
 
 def definition(database, mode, marker):
-    return worker_definition(worker_database(Path(database).parent.parent), mode, marker)
+    return node_definition(node_database(Path(database).parent.parent), mode, marker)
 
 
 def user_inputs(database, session):
-    return [row['payload']['data'] for row in worker_events(worker_database(Path(database).parent.parent), session)
+    return [row['payload']['data'] for row in execution_events(node_database(Path(database).parent.parent), session)
             if row['payload']['type'] == 'messageCompleted' and row['payload']['data']['role'] == 'user']
 
 
@@ -322,7 +322,7 @@ def complete(page, database, fixture, mode, entry):
     wait_for(lambda: (fixture / f'{marker}.work-1').exists(), mode + ' automatic work')
     running = definition(database, mode, marker)
     assert running['latest_turn_id']
-    started = next(row['occurred_at'] for row in worker_events(worker_database(Path(database).parent.parent), running['session_id'])
+    started = next(row['occurred_at'] for row in execution_events(node_database(Path(database).parent.parent), running['session_id'])
                    if row['turn_id'] == running['latest_turn_id'] and row['payload']['type'] == 'turnStarted')
     assert started >= task['created_at'] + 10, (task, started)
     expect(row).to_be_visible()
@@ -439,14 +439,14 @@ def run(home):
         assert user['user_id'] == 'user-1' and user['role'] == 'admin', user
         computer_id = wait_for_enrolled_computer(
             lambda: data(http(origin + '/v1/computers/local', token=AUTH_TOKEN))['nodeId'],
-            'Administrator-owned local Worker enrollment',
+            'Administrator-owned local Computer enrollment',
         )
         wait_for(lambda: data(http(origin + '/v1/computers/' + computer_id, token=AUTH_TOKEN))['available'],
-                 'Local Worker available')
+                 'Local Computer available')
         def projects():
             status, body = http_json_response(origin + '/v1/projects?nodeId=' + computer_id,
                                               token=AUTH_TOKEN, computer_id=computer_id)
-            assert status == 200, f"Available Worker project read failed with HTTP {status}"
+            assert status == 200, f"Available Computer project read failed with HTTP {status}"
             return data(body)['projects']
 
         projects()

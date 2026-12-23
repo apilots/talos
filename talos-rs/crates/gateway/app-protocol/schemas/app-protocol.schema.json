@@ -73,7 +73,7 @@
               "$ref": "#/definitions/ActiveTurnState"
             }
           ],
-          "description": "Observed execution state, derived only from committed Worker facts."
+          "description": "Observed execution state, derived only from committed execution runtime facts."
         },
         "updatedAt": {
           "format": "int64",
@@ -1562,7 +1562,7 @@
     },
     "AgentProviderAvailability": {
       "additionalProperties": false,
-      "description": "Provider execution support on the selected Worker, independent of account state.",
+      "description": "Provider execution support on the selected Computer, independent of account state.",
       "properties": {
         "available": {
           "type": "boolean"
@@ -1649,7 +1649,7 @@
       "type": "object"
     },
     "AgentProviderUnavailableReason": {
-      "description": "Default launch prerequisites on the selected Worker. Never expose host paths.",
+      "description": "Default launch prerequisites on the selected Computer. Never expose host paths.",
       "enum": [
         "notBundled",
         "missingCli",
@@ -7992,7 +7992,7 @@
               "$ref": "#/definitions/NodeSystemInfo"
             }
           ],
-          "description": "Static metadata collected by the local Worker at startup, independent of Server connectivity."
+          "description": "Static metadata collected by the local Computer at startup, independent of Server connectivity."
         }
       },
       "required": [
@@ -9027,7 +9027,7 @@
               "type": "string"
             },
             "node_id": {
-              "description": "Conversion Worker. Omission selects only the embedded Computer.",
+              "description": "Conversion Computer. Omission selects only the local Computer.",
               "type": [
                 "string",
                 "null"
@@ -10001,7 +10001,7 @@
       ]
     },
     "GitPlacement": {
-      "description": "Selects Git placement on the Session's execution Worker before a Turn.",
+      "description": "Selects Git placement on the Session's execution Computer before a Turn.",
       "oneOf": [
         {
           "additionalProperties": false,
@@ -10109,7 +10109,7 @@
     },
     "GitPlacementNotice": {
       "additionalProperties": false,
-      "description": "Worker facts are projected into the existing product Timeline.",
+      "description": "Execution facts are projected into the existing product Timeline.",
       "properties": {
         "action": {
           "$ref": "#/definitions/GitPlacementAction"
@@ -12234,7 +12234,7 @@
         },
         "nodeId": {
           "default": null,
-          "description": "Omitted or null selects the embedded Worker.",
+          "description": "Omitted or null selects the local Computer.",
           "type": [
             "string",
             "null"
@@ -12264,7 +12264,7 @@
         },
         "nodeId": {
           "default": null,
-          "description": "Omitted or null selects the embedded Worker.",
+          "description": "Omitted or null selects the local Computer.",
           "type": [
             "string",
             "null"
@@ -12332,7 +12332,7 @@
         },
         "nodeId": {
           "default": null,
-          "description": "Omitted or null selects the embedded Worker.",
+          "description": "Omitted or null selects the local Computer.",
           "type": [
             "string",
             "null"
@@ -12363,7 +12363,7 @@
         },
         "nodeId": {
           "default": null,
-          "description": "Omitted or null selects the embedded Worker.",
+          "description": "Omitted or null selects the local Computer.",
           "type": [
             "string",
             "null"
@@ -12505,7 +12505,7 @@
         },
         "nodeId": {
           "default": null,
-          "description": "Omitted or null selects the embedded Worker.",
+          "description": "Omitted or null selects the local Computer.",
           "type": [
             "string",
             "null"
@@ -13394,7 +13394,7 @@
       "type": "object"
     },
     "NodeOperatingSystem": {
-      "description": "Supported Worker operating systems. Hardware is self-reported presentation metadata.",
+      "description": "Supported Computer operating systems. Hardware is self-reported presentation metadata.",
       "enum": [
         "linux",
         "macOs"
@@ -13410,7 +13410,7 @@
     },
     "NodeSystemInfo": {
       "additionalProperties": false,
-      "description": "Static environment visible to the Worker; unavailable optional information stays null. No credentials, IP addresses, device serial numbers or execution state belong here.",
+      "description": "Static environment visible to the execution runtime; unavailable optional information stays null. No credentials, IP addresses, device serial numbers or execution state belong here.",
       "properties": {
         "architecture": {
           "type": "string"
@@ -16737,7 +16737,7 @@
     },
     "SessionActivityParams": {
       "additionalProperties": false,
-      "description": "Public Session operations never accept a Worker, owner or Agent selector.",
+      "description": "Public Session operations never accept a Computer, owner or Agent selector.",
       "properties": {
         "action": {
           "$ref": "#/definitions/SessionActivityAction"
@@ -17027,7 +17027,7 @@
           "type": "boolean"
         },
         "passive": {
-          "description": "Background refreshes may only read an already running Worker.",
+          "description": "Background refreshes may only read an already running execution runtime.",
           "type": "boolean"
         },
         "sessionId": {
@@ -17174,7 +17174,7 @@
           ]
         },
         "passive": {
-          "description": "Background refreshes may only read an already running Worker.",
+          "description": "Background refreshes may only read an already running execution runtime.",
           "type": "boolean"
         },
         "sessionId": {
@@ -18316,7 +18316,7 @@
         },
         "nodeId": {
           "default": null,
-          "description": "Omitted or null selects the embedded Worker.",
+          "description": "Omitted or null selects the local Computer.",
           "type": [
             "string",
             "null"
@@ -18350,7 +18350,7 @@
       "properties": {
         "nodeId": {
           "default": null,
-          "description": "Omitted or null selects the embedded Worker.",
+          "description": "Omitted or null selects the local Computer.",
           "type": [
             "string",
             "null"
@@ -18380,7 +18380,7 @@
       "properties": {
         "nodeId": {
           "default": null,
-          "description": "Omitted or null selects the embedded Worker.",
+          "description": "Omitted or null selects the local Computer.",
           "type": [
             "string",
             "null"
@@ -18393,7 +18393,7 @@
       "properties": {
         "nodeId": {
           "default": null,
-          "description": "Omitted or null selects the embedded Worker.",
+          "description": "Omitted or null selects the local Computer.",
           "type": [
             "string",
             "null"
@@ -18447,7 +18447,7 @@
         },
         "nodeId": {
           "default": null,
-          "description": "Omitted or null selects the embedded Worker.",
+          "description": "Omitted or null selects the local Computer.",
           "type": [
             "string",
             "null"
@@ -18871,7 +18871,7 @@
       "description": "Request payload used by clients to start a turn in a session.",
       "properties": {
         "agentId": {
-          "description": "Explicit Agent on the selected Worker when creating a Session; immutable thereafter.",
+          "description": "Explicit Agent on the selected Computer when creating a Session; immutable thereafter.",
           "type": [
             "string",
             "null"
@@ -20197,7 +20197,7 @@
               "$ref": "#/definitions/ActiveTurnState"
             }
           ],
-          "description": "Observed execution state, derived only from committed Worker facts."
+          "description": "Observed execution state, derived only from committed execution runtime facts."
         },
         "updatedAt": {
           "format": "int64",
@@ -21782,7 +21782,7 @@
         },
         "nodeId": {
           "default": null,
-          "description": "Omitted or null selects the embedded Worker.",
+          "description": "Omitted or null selects the local Computer.",
           "type": [
             "string",
             "null"
@@ -21818,7 +21818,7 @@
         },
         "nodeId": {
           "default": null,
-          "description": "Omitted or null selects the embedded Worker.",
+          "description": "Omitted or null selects the local Computer.",
           "type": [
             "string",
             "null"
@@ -21896,7 +21896,7 @@
         },
         "nodeId": {
           "default": null,
-          "description": "Omitted or null selects the embedded Worker.",
+          "description": "Omitted or null selects the local Computer.",
           "type": [
             "string",
             "null"
@@ -21936,7 +21936,7 @@
       "type": "object"
     },
     "WorkspaceInfoResponse": {
-      "description": "Read-only target Worker locations resolved by its configuration. Available to the same authenticated actor as workspace documents; no filesystem write is implied.",
+      "description": "Read-only target Computer locations resolved by its configuration. Available to the same authenticated actor as workspace documents; no filesystem write is implied.",
       "properties": {
         "rootPrefix": {
           "type": "string"

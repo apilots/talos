@@ -35,7 +35,7 @@ describe("ChatHomePage", () => {
     expect(screen.getByTestId("composer-reasoning").textContent).toBe("high");
   });
 
-  it("shows Worker defaults without pinning a model or permissions for a new chat", async () => {
+  it("shows Computer defaults without pinning a model or permissions for a new chat", async () => {
     composer.real = true;
     render(<MemoryRouter initialEntries={[{ pathname: "/", state: { initialDraft: "Hello" } }]}>
       <ChatHomePage />
@@ -91,7 +91,7 @@ describe("ChatHomePage", () => {
   it.each(["goal", "loop"] as const)("admits the selected %s and exact prompt through the existing Turn API", async (mode) => {
     const list = vi.fn().mockResolvedValue({ data: [
       { name: mode, scope: "project", path: "/project/SKILL.md", enabled: true, read_only: false },
-      { name: mode, scope: "system", path: `/worker/${mode}/SKILL.md`, enabled: true, read_only: true },
+      { name: mode, scope: "system", path: `/computer/${mode}/SKILL.md`, enabled: true, read_only: true },
     ] });
     setTalosClientFactory(() => ({ skills: { list }, turns: { start: startTurn }, automation: { commandCatalog: vi.fn().mockResolvedValue({ data: [] }) } }) as unknown as TalosWebClient);
     render(<MemoryRouter initialEntries={[{ pathname: "/", state: { initialDraft: "Check original task" } }]}><Routes>
@@ -99,7 +99,7 @@ describe("ChatHomePage", () => {
     </Routes></MemoryRouter>);
     fireEvent.click(screen.getByRole("button", { name: mode === "goal" ? "Send Goal" : "Send Loop" }));
     await waitFor(() => expect(startTurn).toHaveBeenCalledWith(expect.objectContaining({
-      nodeId: "local", input: { content: [{ type: "skillSelection", name: mode, path: `/worker/${mode}/SKILL.md` }, { type: "text", text: "Check original task" }] },
+      nodeId: "local", input: { content: [{ type: "skillSelection", name: mode, path: `/computer/${mode}/SKILL.md` }, { type: "text", text: "Check original task" }] },
     })));
     expect(list).toHaveBeenCalledWith({ nodeId: "local", include_disabled: false });
   });
@@ -114,7 +114,7 @@ describe("ChatHomePage", () => {
     setTalosClientFactory(() => ({
       turns: { start: startTurn },
       files: { upload: vi.fn().mockResolvedValue({ file }) },
-      skills: { list: vi.fn().mockResolvedValue({ data: [{ name: "loop", scope: "system", path: "/worker/loop/SKILL.md", enabled: true, read_only: true }] }) },
+      skills: { list: vi.fn().mockResolvedValue({ data: [{ name: "loop", scope: "system", path: "/computer/loop/SKILL.md", enabled: true, read_only: true }] }) },
       automation: { commandCatalog: vi.fn().mockResolvedValue({ data: [{ mode: "loop", command: "/loop", description: "Loop" }] }) },
     }) as unknown as TalosWebClient);
     const view = render(<MemoryRouter initialEntries={[{ pathname: "/", state: { initialDraft: "5m Check the original task" } }]}>
@@ -140,7 +140,7 @@ describe("ChatHomePage", () => {
     expect(startTurn.mock.calls[1][0]).toEqual(startTurn.mock.calls[0][0]);
     expect(startTurn.mock.calls[1][0]).toMatchObject({ sessionId: "session-1",
       nodeId: "local", input: { content: [
-        { type: "skillSelection", name: "loop", path: "/worker/loop/SKILL.md" },
+        { type: "skillSelection", name: "loop", path: "/computer/loop/SKILL.md" },
         { type: "text", text: "5m Check the original task" }, { type: "file", fileId: "image-1" },
       ] } });
     await act(() => { accept({ turnId: "turn-1", messageId: "message-1" });  return Promise.resolve(); });
@@ -202,7 +202,7 @@ describe("ChatHomePage", () => {
     });
     setTalosClientFactory(() => ({ ...createBrowserTalosClient({ baseUrl: "https://server.example", fetch: request }),
       files: { upload: vi.fn().mockResolvedValue({ file }), read: vi.fn().mockResolvedValue({ file }) },
-      skills: { list: vi.fn().mockResolvedValue({ data: [{ name: mode, scope: "system", path: `/worker/${mode}/SKILL.md`, enabled: true, read_only: true }] }) },
+      skills: { list: vi.fn().mockResolvedValue({ data: [{ name: mode, scope: "system", path: `/computer/${mode}/SKILL.md`, enabled: true, read_only: true }] }) },
       automation: { commandCatalog: vi.fn().mockResolvedValue({ data: [{ mode, command: `/${mode}`, description: title }] }) },
     }) as unknown as TalosWebClient);
     useAppStore.getState().setActiveProjectId("project-1");

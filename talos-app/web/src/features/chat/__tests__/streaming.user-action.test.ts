@@ -69,7 +69,7 @@ describe("timeline user action events", () => {
     });
   });
 
-  it("shows a cancellation request without treating Worker execution as terminal", () => {
+  it("shows a cancellation request without treating execution as terminal", () => {
     applyActiveTurnSnapshot("sess-1", activeTurn({ state: "running", cancellationRequested: true }));
 
     expect(useAppStore.getState().streams["sess-1"]).toMatchObject({

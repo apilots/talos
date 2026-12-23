@@ -9,7 +9,7 @@ import { AgentChatHome } from "./AgentChatHome";
 
 it("starts a fixed Agent conversation with Talos model and permission controls", async () => {
   composer.real = true;
-  const agentRef = { nodeId: "build-worker", agentId: "reviewer" };
+  const agentRef = { nodeId: "build-computer", agentId: "reviewer" };
   const selection = { modelRef: { provider: "fixture", id: "a" }, reasoningEffort: null, agentOptions: {} };
   composer.catalog.mockReturnValue({
     models: ["Alpha", "Beta"].map((name): import("@talos/sdk-browser").ModelInfo => ({
@@ -26,7 +26,7 @@ it("starts a fixed Agent conversation with Talos model and permission controls",
     <AgentChatHome executionAvailable agent={{ agentRef, activity: null, name: "Reviewer", conversationSessionId: "bot-session",
       enabled: true, available: true, system: false, providerKind: "codex", definitionRevision: 1, metadata: null }} onStarted={vi.fn()} />
   </MemoryRouter>);
-  expect(composer.catalog).toHaveBeenCalledWith("build-worker", "reviewer");
+  expect(composer.catalog).toHaveBeenCalledWith("build-computer", "reviewer");
   const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
   click(/Alpha/);
   click(/^Select model:/);
@@ -45,11 +45,11 @@ it("starts a fixed Agent conversation with Talos model and permission controls",
 
 it("uses a bot's persisted model and fixed conversation without a project or computer switch", async () => {
   const onStarted = vi.fn();
-  render(<MemoryRouter initialEntries={[{ pathname: "/agents/build-worker/reviewer", state: { initialDraft: "Review this change" } }]}><AgentChatHome executionAvailable agent={{ activity: null, agentRef: { nodeId: "build-worker", agentId: "reviewer" }, conversationSessionId: "bot-session", name: "Reviewer", enabled: true, available: true, system: false, providerKind: "kernel", definitionRevision: 1, metadata: { agentRef: { nodeId: "build-worker", agentId: "reviewer" }, avatar: { type: "preset", shape: "orbit", color: "ink" }, modelSelection: { modelRef: { provider: "ollama", id: "llama-3.3" }, reasoningEffort: "high" }, metadataRevision: 1, createdAt: 1, updatedAt: 1 } }} onStarted={onStarted} /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={[{ pathname: "/agents/build-computer/reviewer", state: { initialDraft: "Review this change" } }]}><AgentChatHome executionAvailable agent={{ activity: null, agentRef: { nodeId: "build-computer", agentId: "reviewer" }, conversationSessionId: "bot-session", name: "Reviewer", enabled: true, available: true, system: false, providerKind: "kernel", definitionRevision: 1, metadata: { agentRef: { nodeId: "build-computer", agentId: "reviewer" }, avatar: { type: "preset", shape: "orbit", color: "ink" }, modelSelection: { modelRef: { provider: "ollama", id: "llama-3.3" }, reasoningEffort: "high" }, metadataRevision: 1, createdAt: 1, updatedAt: 1 } }} onStarted={onStarted} /></MemoryRouter>);
   expect(screen.queryByRole("heading")).not.toBeInTheDocument();
   expect(screen.getByTestId("composer-model")).toHaveTextContent("ollama:llama-3.3");
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
-  await waitFor(() => expect(startTurn).toHaveBeenCalledWith(expect.objectContaining({ nodeId: "build-worker", agentId: "reviewer", sessionId: "bot-session", modelSelection: { modelRef: { provider: "ollama", id: "llama-3.3" }, reasoningEffort: "high" } })));
+  await waitFor(() => expect(startTurn).toHaveBeenCalledWith(expect.objectContaining({ nodeId: "build-computer", agentId: "reviewer", sessionId: "bot-session", modelSelection: { modelRef: { provider: "ollama", id: "llama-3.3" }, reasoningEffort: "high" } })));
   expect(startTurn.mock.calls[0]?.[0]).not.toHaveProperty("projectId");
   expect(startTurn.mock.calls[0]?.[0]).not.toHaveProperty("currentDirectory");
   expect(onStarted).toHaveBeenCalledWith("bot-session");
@@ -62,7 +62,7 @@ it("shows fixed Agent access without offering a permission picker", () => {
     defaultModelSelection: { modelRef: { provider: "pi", id: "" }, reasoningEffort: null, agentOptions: {} },
   });
   const { container } = render(<MemoryRouter><AgentChatHome executionAvailable agent={{
-    agentRef: { nodeId: "build-worker", agentId: "pi" }, activity: null, name: "Pi", conversationSessionId: "bot-session",
+    agentRef: { nodeId: "build-computer", agentId: "pi" }, activity: null, name: "Pi", conversationSessionId: "bot-session",
     enabled: true, available: true, system: false, providerKind: "pi", definitionRevision: 1, metadata: null,
   }} onStarted={vi.fn()} /></MemoryRouter>);
   expect(screen.getByText("Full access")).toBeVisible();

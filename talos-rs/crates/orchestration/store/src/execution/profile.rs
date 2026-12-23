@@ -20,7 +20,7 @@ impl SqliteExecutionStore {
         let timezone_name = self
             .profile_timezone
             .read()
-            .expect("Worker Profile timezone lock")
+            .expect("Execution Profile timezone lock")
             .clone();
         let timezone = timezone_name.parse::<chrono_tz::Tz>().map_err(|error| {
             TalosError::internal_with_source("Invalid Profile timezone.", error)
@@ -122,13 +122,13 @@ impl SqliteExecutionStore {
         call: &agent_protocol::AgentMemoryModelUsage,
     ) -> TalosResult<()> {
         let completed_at_ms = call.completed_at.checked_mul(1_000).ok_or_else(|| {
-            TalosError::internal("Worker model usage timestamp exceeds supported range.")
+            TalosError::internal("Model usage timestamp exceeds supported range.")
         })?;
         let timezone = call.timezone.parse::<chrono_tz::Tz>().map_err(|error| {
-            TalosError::internal_with_source("Invalid Worker model usage timezone.", error)
+            TalosError::internal_with_source("Invalid model usage timezone.", error)
         })?;
         let date = chrono::DateTime::from_timestamp_millis(completed_at_ms)
-            .ok_or_else(|| TalosError::internal("Worker model usage timestamp is invalid."))?
+            .ok_or_else(|| TalosError::internal("Model usage timestamp is invalid."))?
             .with_timezone(&timezone)
             .date_naive()
             .format("%Y-%m-%d")
@@ -200,7 +200,7 @@ mod tests {
     #[tokio::test]
     async fn profile_api_preserves_timezone_counts_and_account_isolation() {
         let directory = tempfile::tempdir().unwrap();
-        let store = SqliteExecutionStore::open(&directory.path().join("worker.sqlite"))
+        let store = SqliteExecutionStore::open(&directory.path().join("execution.sqlite"))
             .await
             .unwrap();
         for (user, id) in [("alice", "local"), ("other", "private")] {

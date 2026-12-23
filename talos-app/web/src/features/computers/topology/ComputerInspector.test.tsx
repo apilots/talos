@@ -53,9 +53,9 @@ it("opens only the successfully loaded Computer and allows renaming", async () =
   expect(onOpen).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Open computer" }));
   expect(onOpen).toHaveBeenCalledExactlyOnceWith(node.nodeId);
-  fireEvent.change(screen.getByRole("textbox", { name: "Rename" }), { target: { value: "Renamed worker" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Rename" }), { target: { value: "Renamed computer" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  await vi.waitFor(() => expect(mocks.rename).toHaveBeenCalledExactlyOnceWith({ nodeId: node.nodeId, displayName: "Renamed worker" }));
+  await vi.waitFor(() => expect(mocks.rename).toHaveBeenCalledExactlyOnceWith({ nodeId: node.nodeId, displayName: "Renamed computer" }));
 });
 
 it("renders listed metadata while detail is pending without granting management actions", async () => {

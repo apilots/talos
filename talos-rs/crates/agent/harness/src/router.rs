@@ -1,4 +1,4 @@
-//! Callable Agent routes shared by Worker composition and transport projections.
+//! Callable Agent routes shared by execution composition and transport projections.
 use agent_protocol::AgentHarness;
 use std::{
     collections::HashMap,

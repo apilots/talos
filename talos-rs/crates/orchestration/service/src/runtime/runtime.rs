@@ -11,8 +11,8 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_llm_provider::{LlmProviderRouter, ModelRef, ReloadableLlmProviderRouter};
 use talos_store::memory::MemoryStore;
 use talos_tools::{
-    register_core_local_tools, register_network_tools, register_subagent_tools, ToolImageStore,
-    ToolRegistry, WorkerToolEnvironment,
+    register_core_local_tools, register_network_tools, register_subagent_tools, ToolEnvironment,
+    ToolImageStore, ToolRegistry,
 };
 use talos_tools_sandbox::{SandboxRuntimePaths, ToolSandbox};
 
@@ -77,9 +77,9 @@ impl ExecutionRuntime {
         host: talos_types::BrowserHostKind,
     ) -> TalosResult<Self> {
         let startup = crate::runtime::ExecutionStartup::exclusive(&config)?;
-        let worker = Self::build_with_startup(config, resources, host, startup).await?;
-        worker.start_acp_provisioning();
-        Ok(worker)
+        let execution = Self::build_with_startup(config, resources, host, startup).await?;
+        execution.start_acp_provisioning();
+        Ok(execution)
     }
 
     pub async fn build_personal(
@@ -88,9 +88,9 @@ impl ExecutionRuntime {
         host: talos_types::BrowserHostKind,
     ) -> TalosResult<Self> {
         let startup = crate::runtime::ExecutionStartup::personal(&config).await?;
-        let worker = Self::build_with_startup(config, resources, host, startup).await?;
-        worker.start_acp_provisioning();
-        Ok(worker)
+        let execution = Self::build_with_startup(config, resources, host, startup).await?;
+        execution.start_acp_provisioning();
+        Ok(execution)
     }
 
     pub(crate) fn start_acp_provisioning(&self) {
@@ -123,7 +123,7 @@ impl ExecutionRuntime {
 
         let system_info = talos_system_info::collect().await?;
         let sandbox = ToolSandbox::with_runtime_paths(sandbox_runtime_paths(&config));
-        let tool_environment = WorkerToolEnvironment::discover(
+        let tool_environment = ToolEnvironment::discover(
             &config.agent.kernel.tools.environment.path_prepend,
             Path::new(&config.agent.kernel.workspace_dir),
         )
@@ -144,7 +144,7 @@ impl ExecutionRuntime {
         let model_config = active_config.clone();
         let tool_registry = Arc::new(
             ToolRegistry::new_with_sandbox(sandbox)
-                .with_worker_environment(tool_environment)
+                .with_tool_environment(tool_environment)
                 .with_subagent_models(move || {
                     let config = model_config
                         .read()
@@ -219,7 +219,7 @@ impl ExecutionRuntime {
                 Arc::new(move |plugins| {
                     let current = config_for_changes
                         .read()
-                        .expect("worker config lock poisoned");
+                        .expect("execution config lock poisoned");
                     let prepared = prepare_mcp(
                         &mcp_for_changes,
                         &current.agent.kernel,
@@ -232,7 +232,7 @@ impl ExecutionRuntime {
             );
         if host == talos_types::BrowserHostKind::Docker {
             if let Err(error) = plugin_manager.initialize_browser_environment().await {
-                // Optional Browser failure leaves the Worker available for repair.
+                // Optional Browser failure leaves the execution runtime available for repair.
                 talos_logging::report_error(&error);
             }
         }
@@ -382,7 +382,7 @@ impl ExecutionRuntime {
         self.resource_bindings
             .files
             .set(files)
-            .map_err(|_| TalosError::internal("Worker files already installed"))?;
+            .map_err(|_| TalosError::internal("Execution files already installed"))?;
         Ok(self)
     }
 
@@ -424,7 +424,7 @@ impl ExecutionRuntime {
         Ok(())
     }
 
-    /// Stop only this physical Worker's executions, preserving resources and source reads.
+    /// Stop only this runtime's executions, preserving resources and source reads.
     /// The owning coordinator performs final Harness teardown after product delivery drains.
     pub async fn stop_execution(&self, timeout: std::time::Duration) -> TalosResult<()> {
         let deadline = tokio::time::Instant::now() + timeout;
@@ -435,7 +435,7 @@ impl ExecutionRuntime {
         }
         if self.has_unfinished_executions().await? {
             return Err(TalosError::internal(
-                "Worker execution facts remain unfinished after stopping.",
+                "Execution facts remain unfinished after stopping.",
             ));
         }
         Ok(())
@@ -477,14 +477,14 @@ impl ExecutionRuntime {
             .and(self.plugin_manager.shutdown_mcp().await)
     }
 
-    /// Shut down the current Worker harness set within one shared deadline.
+    /// Shut down the current execution harness set within one shared deadline.
     pub async fn shutdown_harnesses(&self, timeout: std::time::Duration) -> TalosResult<()> {
         let deadline = tokio::time::Instant::now() + timeout;
         for (_, harness) in self.harnesses() {
             let remaining = deadline
                 .checked_duration_since(tokio::time::Instant::now())
                 .ok_or_else(|| {
-                    TalosError::new(ErrorCode::Timeout, "Worker Agent shutdown timed out.")
+                    TalosError::new(ErrorCode::Timeout, "Execution Agent shutdown timed out.")
                 })?;
             harness
                 .shutdown(remaining)

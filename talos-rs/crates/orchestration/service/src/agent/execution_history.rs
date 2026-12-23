@@ -13,7 +13,7 @@ use talos_store::SqliteExecutionStore;
 // applies its configured per-message/tool prompt limits after this bounded read.
 pub(crate) const MAX_LOCAL_HISTORY_BYTES: usize = 16 * 1024 * 1024;
 
-/// The same local reader is injected into every Provider on this Worker.
+/// The same local reader is injected into every Provider on this execution host.
 #[derive(Clone)]
 pub(crate) struct ExecutionHistory(pub Arc<SqliteExecutionStore>);
 
@@ -54,7 +54,10 @@ impl SessionHistoryReader for ExecutionHistory {
                 let automation_input = self.0.turn_automation_origin(&event.identity).await?;
                 let metadata_budget = serde_json::to_vec(&(&event, &metrics, &automation_input))
                     .map_err(|error| {
-                        TalosError::internal_with_source("Measure Worker history metadata.", error)
+                        TalosError::internal_with_source(
+                            "Measure execution history metadata.",
+                            error,
+                        )
                     })?
                     .len()
                     + 1024;

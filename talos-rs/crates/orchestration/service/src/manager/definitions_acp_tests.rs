@@ -3,8 +3,8 @@ use super::*;
 #[tokio::test]
 async fn default_launch_definitions_follow_provider_availability_without_rewriting_yaml() {
     let home = tempfile::tempdir().unwrap();
-    let worker = build_worker(home.path()).await;
-    let definitions = worker.agent_definitions();
+    let execution = build_execution_runtime(home.path()).await;
+    let definitions = execution.agent_definitions();
     let store = definitions.definition_store();
     let definition = AgentDefinitionConfig {
         id: "external".into(),
@@ -19,27 +19,27 @@ async fn default_launch_definitions_follow_provider_availability_without_rewriti
     store
         .save_agent_definition(&[], 0, Some(&definition))
         .unwrap();
-    let config_path = worker.config().read().unwrap().source_path().to_owned();
+    let config_path = execution.config().read().unwrap().source_path().to_owned();
     let original = std::fs::read(&config_path).unwrap();
-    worker.shutdown().await.unwrap();
+    execution.shutdown().await.unwrap();
     drop(definitions);
-    drop(worker);
+    drop(execution);
 
-    let worker = build_worker(home.path()).await;
-    let definition = worker
+    let execution = build_execution_runtime(home.path()).await;
+    let definition = execution
         .agent_definitions()
         .read_definition("external")
         .unwrap();
     assert_eq!(definition.provider_kind, AgentProviderKind::Codex);
     assert_eq!(std::fs::read(&config_path).unwrap(), original);
     #[cfg(not(feature = "acp-codex"))]
-    assert!(worker
+    assert!(execution
         .router
         .harness("external")
         .err()
         .unwrap()
         .is_code(ErrorCode::ProviderUnavailable));
-    let environment = worker.environment();
+    let environment = execution.environment();
     let inventory = environment.list_agent_definitions(context()).await.unwrap();
     let observed = inventory
         .data
@@ -60,7 +60,7 @@ async fn default_launch_definitions_follow_provider_availability_without_rewriti
     assert_eq!(
         available,
         talos_agent_provider_acp::provisioning::CODEX
-            .discover(home.path(), &worker.agents.factory.provider_env)
+            .discover(home.path(), &execution.agents.factory.provider_env)
             .is_none()
     );
     assert_eq!(definition.provider_available, available);
@@ -101,7 +101,7 @@ async fn default_launch_definitions_follow_provider_availability_without_rewriti
         )
         .await
         .unwrap();
-    worker.shutdown().await.unwrap();
+    execution.shutdown().await.unwrap();
 }
 
 #[cfg(any(
@@ -111,7 +111,7 @@ async fn default_launch_definitions_follow_provider_availability_without_rewriti
     feature = "acp-claude"
 ))]
 #[tokio::test]
-async fn external_definitions_share_worker_admission_and_keep_their_native_session() {
+async fn external_definitions_share_execution_admission_and_keep_their_native_session() {
     use talos_agent_api::{AgentEventPayload, AgentMessageBlockContent, AgentUserContent};
 
     struct InvocationFile(&'static str);
@@ -137,8 +137,8 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
     }
 
     let home = tempfile::tempdir().unwrap();
-    let worker = build_worker(home.path()).await;
-    let mut config = worker.config().read().unwrap().clone();
+    let execution = build_execution_runtime(home.path()).await;
+    let mut config = execution.config().read().unwrap().clone();
     let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../agent/provider-acp/tests/fixtures/agent.py");
     let providers = [
@@ -182,7 +182,7 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
         }
         config.agent.agents.push(definition);
     }
-    worker.shutdown().await.unwrap();
+    execution.shutdown().await.unwrap();
     config.agent.providers.insert(
         AgentProviderKind::Codex,
         talos_config::AgentProviderDefaults {
@@ -201,10 +201,10 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
         .unwrap()
         .remove("connection_string");
     std::fs::write(config.source_path(), serde_json::to_vec(&stored).unwrap()).unwrap();
-    drop(worker);
+    drop(execution);
 
-    let worker = build_worker(home.path()).await;
-    let host = worker
+    let execution = build_execution_runtime(home.path()).await;
+    let host = execution
         .start(talos_error::SessionOwnerKind::Server)
         .await
         .unwrap();
@@ -214,15 +214,15 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
             continue;
         }
         assert!(
-            worker
+            execution
                 .agent_definitions()
                 .read_definition(id)
                 .unwrap()
                 .provider_available
         );
-        let harness = worker.local_harness(&host, id, &coordinator).unwrap();
+        let harness = execution.local_harness(&host, id, &coordinator).unwrap();
         use talos_types::AgentConfigValue;
-        let environment = worker.local_environment(&host).unwrap();
+        let environment = execution.local_environment(&host).unwrap();
         let catalog = environment
             .list_models(
                 context(),
@@ -254,7 +254,7 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
             AgentProviderKind::Kernel => unreachable!(),
         };
         assert_eq!(catalog.permission_modes, modes);
-        let mut params = run(&worker, id, "ignored-personal-session");
+        let mut params = run(&execution, id, "ignored-personal-session");
         params.context.model = None;
         let mut selection = catalog.default_model_selection;
         if kind == AgentProviderKind::Codex {
@@ -275,12 +275,12 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
         params.context.model_selection = selection.clone();
         for index in 1..=2 {
             // The same native Session must use each invocation's current file authority.
-            assert!(worker
+            assert!(execution
                 .resource_bindings
                 .file_resources(&params.context.session)
                 .is_err_and(|error| error.is_code(ErrorCode::PermissionDenied)));
             let note = if index == 1 { "initial" } else { "additional" };
-            worker.use_local_resources(move |_| {
+            execution.use_local_resources(move |_| {
                 Box::pin(async move {
                     Ok(crate::runtime::SessionResources {
                         attachment_reader: Arc::new(InvocationFile(note)),
@@ -303,7 +303,7 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
                 file_id: "note".into(),
             });
             let mut initial = params.clone();
-            // Override on the first Turn, then inherit the Worker or native default.
+            // Override on the first Turn, then inherit the execution or native default.
             initial.context.permission_mode = if index == 1 {
                 modes.last().copied()
             } else {
@@ -489,7 +489,7 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
         assert_eq!(prompts.len(), 3);
         assert_eq!(prompts[0][1]["resource"]["text"], "initial");
         assert_eq!(prompts[2][0]["resource"]["text"], "additional");
-        let session = worker
+        let session = execution
             .execution_store()
             .session_scope(&params.context.session.session_id)
             .await
@@ -504,7 +504,7 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
         .unwrap()
         .next()
         .is_some());
-    let mut candidate = worker.config().read().unwrap().clone();
+    let mut candidate = execution.config().read().unwrap().clone();
     match candidate.agent.agents[0].provider.as_mut().unwrap() {
         AgentProviderConfig::Codex { launch }
         | AgentProviderConfig::Antigravity { launch }
@@ -512,21 +512,21 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
         | AgentProviderConfig::Pi { launch } => launch.args.push("changed".into()),
         AgentProviderConfig::Kernel { .. } => panic!("expected external Provider"),
     }
-    assert!(worker
+    assert!(execution
         .agent_definitions()
         .prepare_config(candidate)
         .err()
         .unwrap()
         .is_code(ErrorCode::Conflict));
-    worker.shutdown().await.unwrap();
+    execution.shutdown().await.unwrap();
 }
 
 #[cfg(feature = "acp-antigravity")]
 #[tokio::test]
 async fn agy_discovers_models_and_closes_the_probe_without_a_prompt() {
     let home = tempfile::tempdir().unwrap();
-    let worker = build_worker(home.path()).await;
-    let mut config = worker.config().read().unwrap().clone();
+    let execution = build_execution_runtime(home.path()).await;
+    let mut config = execution.config().read().unwrap().clone();
     let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../agent/provider-acp/tests/fixtures/agy.py");
     let log = home.path().join("agy.jsonl");
@@ -546,13 +546,13 @@ async fn agy_discovers_models_and_closes_the_probe_without_a_prompt() {
         }),
         ..Default::default()
     });
-    worker
+    execution
         .agent_definitions()
         .prepare_config(config)
         .unwrap()
         .publish();
     let discover = async || {
-        worker
+        execution
             .environment()
             .list_models(
                 context(),
@@ -586,7 +586,7 @@ async fn agy_discovers_models_and_closes_the_probe_without_a_prompt() {
         .filter(|method| method != "initialize" && method != "auth/status")
         .collect();
     assert_eq!(methods, ["session/new", "session/close"]);
-    worker.shutdown().await.unwrap();
+    execution.shutdown().await.unwrap();
 }
 
 #[cfg(feature = "acp-codex")]
@@ -608,7 +608,7 @@ fn ordinary_session_provider_route_does_not_create_a_personal_conversation() {
 
 #[cfg(all(unix, feature = "acp"))]
 #[tokio::test]
-async fn worker_path_drives_provider_listing_creation_and_launch() {
+async fn tool_path_drives_provider_listing_creation_and_launch() {
     use std::os::unix::fs::PermissionsExt;
 
     let home = tempfile::tempdir().unwrap();
@@ -630,8 +630,9 @@ async fn worker_path_drives_provider_listing_creation_and_launch() {
         .unwrap();
         std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    let worker = build_worker_with_path(home.path(), vec![bin.path().to_owned()]).await;
-    let environment = worker.environment();
+    let execution =
+        build_execution_runtime_with_path(home.path(), vec![bin.path().to_owned()]).await;
+    let environment = execution.environment();
     let providers = environment.list_agent_providers(context()).await.unwrap();
     assert_eq!(providers.data.len(), 5);
     for provider in providers.data {
@@ -647,7 +648,7 @@ async fn worker_path_drives_provider_listing_creation_and_launch() {
             .provider_available
     );
     // The fake adapter records its child PATH and exits before the ACP handshake.
-    assert!(worker
+    assert!(execution
         .agents
         .provider_models(&context(), AgentProviderKind::Codex, false)
         .await
@@ -657,27 +658,29 @@ async fn worker_path_drives_provider_listing_creation_and_launch() {
         std::env::split_paths(&path).next().as_deref(),
         Some(bin.path())
     );
-    worker.shutdown().await.unwrap();
+    execution.shutdown().await.unwrap();
 }
 
 #[cfg(feature = "acp-codex")]
 #[tokio::test]
-async fn explicit_launch_path_overrides_worker_discovery() {
+async fn explicit_launch_path_overrides_tool_discovery() {
     let home = tempfile::tempdir().unwrap();
-    let worker = build_worker(home.path()).await;
+    let execution = build_execution_runtime(home.path()).await;
     let key = if cfg!(windows) { "Path" } else { "PATH" };
     let launch = talos_config::ExternalAgentLaunchConfig {
         env: std::collections::BTreeMap::from([(key.into(), home.path().display().to_string())]),
         ..Default::default()
     };
-    let env = worker.agents.factory.launch_environment(&launch);
+    let env = execution.agents.factory.launch_environment(&launch);
     assert_eq!(env.len(), 1);
     assert_eq!(env["PATH"], home.path().display().to_string());
     assert_eq!(
-        worker.agents.check_provider(AgentProviderKind::Codex, &env),
+        execution
+            .agents
+            .check_provider(AgentProviderKind::Codex, &env),
         Some(Reason::MissingCli)
     );
-    worker.shutdown().await.unwrap();
+    execution.shutdown().await.unwrap();
 }
 
 #[cfg(all(unix, feature = "acp-claude", feature = "acp-codex"))]
@@ -733,7 +736,8 @@ for line in sys.stdin:
         std::fs::write(&path, script).unwrap();
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    let worker = build_worker_with_path(home.path(), vec![bin.path().to_owned()]).await;
+    let execution =
+        build_execution_runtime_with_path(home.path(), vec![bin.path().to_owned()]).await;
     let selected = bin.path().join("codex-acp.selected");
     for (provider, gateway, expected) in [
         (AgentProviderKind::Claude, false, AgentBillingMode::ApiKey),
@@ -754,7 +758,7 @@ for line in sys.stdin:
         } else if selected.exists() {
             std::fs::remove_file(&selected).unwrap();
         }
-        let catalog = worker
+        let catalog = execution
             .agents
             .provider_models(&context(), provider, true)
             .await
@@ -768,13 +772,13 @@ for line in sys.stdin:
     }
     // A failed CLI must not fall back to the adapter's stale Max login.
     std::fs::write(bin.path().join("claude.fail"), "").unwrap();
-    let error = worker
+    let error = execution
         .agents
         .provider_models(&context(), AgentProviderKind::Claude, true)
         .await
         .unwrap_err();
     assert_eq!(error.error_code(), ErrorCode::ProviderUnavailable);
-    worker.shutdown().await.unwrap();
+    execution.shutdown().await.unwrap();
 }
 
 #[cfg(all(unix, feature = "acp-pi"))]
@@ -831,8 +835,9 @@ for line in sys.stdin:
         std::fs::write(&path, script).unwrap();
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    let worker = build_worker_with_path(home.path(), vec![bin.path().to_owned()]).await;
-    let mut config = worker.config().read().unwrap().clone();
+    let execution =
+        build_execution_runtime_with_path(home.path(), vec![bin.path().to_owned()]).await;
+    let mut config = execution.config().read().unwrap().clone();
     config.agent.agents.push(AgentDefinitionConfig {
         id: "pi-test".into(),
         name: "Pi Test".into(),
@@ -849,13 +854,13 @@ for line in sys.stdin:
         }),
         ..Default::default()
     });
-    worker
+    execution
         .agent_definitions()
         .prepare_config(config)
         .unwrap()
         .publish();
     for refresh in [true, false] {
-        let catalog = worker
+        let catalog = execution
             .environment()
             .list_models(
                 context(),
@@ -890,5 +895,5 @@ for line in sys.stdin:
     let mut calls = log.lines().collect::<Vec<_>>();
     calls.sort_unstable();
     assert_eq!(calls, ["deepseek", "google-ai-ultra", "radius"]);
-    worker.shutdown().await.unwrap();
+    execution.shutdown().await.unwrap();
 }

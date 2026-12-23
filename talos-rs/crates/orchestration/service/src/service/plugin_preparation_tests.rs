@@ -53,7 +53,7 @@ async fn publication_conflicts_release_preparations_and_running_turns_allow_retr
         let publication = plugins.try_begin_publication().unwrap();
         let config = configured_test_config();
         let environment_journal = Arc::new(
-            talos_store::SqliteExecutionStore::open(&root.path().join("worker.sqlite"))
+            talos_store::SqliteExecutionStore::open(&root.path().join("execution.sqlite"))
                 .await
                 .unwrap(),
         );
@@ -69,7 +69,7 @@ async fn publication_conflicts_release_preparations_and_running_turns_allow_retr
             )))
             .with_plugin_manager(plugins),
         );
-        let (service, store, journal) = test_application_with_worker_storage(
+        let (service, store, journal) = test_application_with_execution_storage(
             TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
             Arc::new(crate::test_support::NoopAgentCoordinator),
             config,
@@ -96,7 +96,7 @@ async fn publication_conflicts_release_preparations_and_running_turns_allow_retr
         )
         .unwrap();
         let events = crate::test_support::canonical_user_admission(identity, message, 1, true);
-        seed_worker_fixture(&service, &store, &journal, events.clone(), None).await;
+        seed_execution_fixture(&service, &store, &journal, events.clone(), None).await;
         let record = service
             .sessions
             .load_record("blocked")

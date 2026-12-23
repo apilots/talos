@@ -240,7 +240,7 @@ async fn deleted_agent_keeps_history_until_owner_deletes_the_session() {
         )
         .await
         .unwrap();
-    let journal = runtime.worker.as_ref().unwrap().execution_store();
+    let journal = runtime.execution.as_ref().unwrap().execution_store();
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             let terminal = journal.terminal_events(session_id, None, 1).await.unwrap();
@@ -258,7 +258,7 @@ async fn deleted_agent_keeps_history_until_owner_deletes_the_session() {
         }
     })
     .await
-    .expect("Worker did not finish the Agent turn");
+    .expect("Execution runtime did not finish the Agent turn");
     tokio::time::timeout(
         Duration::from_secs(10),
         runtime.service.drain_execution_delivery(),

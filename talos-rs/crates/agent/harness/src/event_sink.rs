@@ -257,7 +257,7 @@ impl AgentEventPipeline {
         crate::event_admission::apply_user_message(&mut state.reducer, message)
     }
 
-    /// Reserve one User message while the Worker persists its admission facts.
+    /// Reserve one User message while the runtime persists its admission facts.
     ///
     /// Provider progress waits behind this reservation. Committing preserves
     /// the staged reducer state; dropping or aborting restores it.

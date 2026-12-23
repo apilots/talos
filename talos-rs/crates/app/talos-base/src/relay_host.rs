@@ -168,7 +168,7 @@ struct HostDispatch {
     media: Option<RelayMediaHandler>,
 }
 
-/// Reconnect delivery independently of the local Worker and its admitted turns.
+/// Reconnect delivery independently of the local execution runtime and its admitted turns.
 /// Lease changes invalidate only this transport and its open HTTP streams.
 #[cfg(test)]
 pub(crate) fn spawn(
@@ -181,7 +181,7 @@ pub(crate) fn spawn(
     spawn_with_media(endpoint, trust, leases, router, None, stop)
 }
 
-/// Reconnect delivery independently of the local Worker and its admitted turns.
+/// Reconnect delivery independently of the local execution runtime and its admitted turns.
 /// Lease changes invalidate only this transport and its open HTTP and media streams.
 pub fn spawn_with_media(
     endpoint: String,

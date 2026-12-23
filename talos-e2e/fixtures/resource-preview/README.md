@@ -23,7 +23,7 @@ detected MIME and actual rendering/decoding.
 - PNG/JPEG/WebP/GIF/BMP: assert decoded dimensions, not just an iframe element.
 - SVG: existing Files detection yields `text/plain`, so the Files matrix asserts
   source text. It does not claim Files SVG visual rendering. Session resource
-  SVG loading is separately covered by the Worker HTML assets scenario.
+  SVG loading is separately covered by the Computer HTML assets scenario.
 - Markdown/CSV/plain text/JSON/TypeScript/XML/HTML: assert visible content and
   format-specific table/form behavior where applicable.
 - ZIP/TAR/TGZ: show package metadata only and assert byte-exact original downloads; no directory/member preview.

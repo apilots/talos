@@ -68,7 +68,7 @@ async fn local_requests_and_desktop_input_remain_authenticated_and_responsive_du
         let response =
             tokio::time::timeout(std::time::Duration::from_secs(1), connection.response())
                 .await
-                .expect("local Desktop bootstrap must not wait for the Worker");
+                .expect("local Desktop bootstrap must not wait for the execution runtime");
         assert_eq!(response["id"], id);
         assert_eq!(result_data(&response), &json!({"ok":true}));
     }

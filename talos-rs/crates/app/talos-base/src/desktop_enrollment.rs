@@ -1,4 +1,4 @@
-//! Personal Worker identity provisioning and registration for management hosts.
+//! Personal Computer identity provisioning and registration for management hosts.
 use crate::application_computer_identity::{
     connections_client, read_runner_credential, runner_connections_client,
 };
@@ -16,17 +16,17 @@ use talos_types::{
 // Registration credentials have an explicit lifetime; expired credentials require owner recovery.
 const CREDENTIAL_LIFETIME_SECONDS: i64 = 365 * 24 * 60 * 60;
 
-/// Borrow the existing host resources; enrollment never creates another Worker.
+/// Borrow the existing host resources; enrollment never creates another execution runtime.
 pub(crate) struct ComputerEnrollment<'a> {
     pub host: &'a crate::application_host::ApplicationHost,
     pub config: &'a talos_config::Config,
     pub store: &'a talos_config::YamlConfigStore,
     pub account: &'a talos_service::AccountService,
     pub auth: &'a std::sync::Arc<dyn talos_auth::AuthService>,
-    pub worker: &'a std::sync::Arc<tokio::sync::Mutex<Option<ConnectionsSession>>>,
+    pub connections_session: &'a std::sync::Arc<tokio::sync::Mutex<Option<ConnectionsSession>>>,
     pub execution: &'a talos_service::runtime::ExecutionRuntime,
     pub device_name: &'a str,
-    pub worker_failures: &'a tokio::sync::watch::Sender<Option<talos_error::ApiError>>,
+    pub registration_failures: &'a tokio::sync::watch::Sender<Option<talos_error::ApiError>>,
 }
 
 pub(super) fn control_plane_trusted_ca_pem(
@@ -41,7 +41,7 @@ pub(super) fn control_plane_trusted_ca_pem(
 }
 
 impl DesktopApplication {
-    pub(crate) async fn enroll_worker(
+    pub(crate) async fn enroll_computer(
         &self,
         recover_node_id: Option<String>,
         request_actor: Option<&talos_service::Actor>,
@@ -52,10 +52,10 @@ impl DesktopApplication {
             store: &self.store,
             account: &self.account,
             auth: &self.auth,
-            worker: &self.worker,
+            connections_session: &self.connections_session,
             execution: &self.execution,
             device_name: &self.device_name,
-            worker_failures: &self.worker_failures,
+            registration_failures: &self.registration_failures,
         }
         .enroll(recover_node_id, None, request_actor)
         .await?;
@@ -66,7 +66,7 @@ impl DesktopApplication {
 }
 
 impl ComputerEnrollment<'_> {
-    pub(crate) async fn enroll_worker(
+    pub(crate) async fn enroll_computer(
         &self,
         recover_node_id: Option<String>,
         signed_in: Option<&talos_auth::RequestIdentity>,
@@ -81,7 +81,7 @@ impl ComputerEnrollment<'_> {
         request_actor: Option<&talos_service::Actor>,
     ) -> TalosResult<DesktopComputerIdentityResponse> {
         // Serialize host enrollment and shutdown; ConfigStore's barrier also prevents a second process creating a duplicate.
-        let mut active = self.worker.lock().await;
+        let mut active = self.connections_session.lock().await;
         let expected_token = match request_actor {
             Some(actor) if actor.access_token.is_some() => {
                 if self
@@ -98,18 +98,18 @@ impl ComputerEnrollment<'_> {
         };
         let previous_runner = self.store.load_agent_node()?.runner;
         if recover_node_id.is_some() {
-            if let Some(worker) = active.take() {
-                worker.shutdown().await?;
+            if let Some(session) = active.take() {
+                session.shutdown().await?;
             }
         }
         let intentional = recover_node_id.is_none() && signed_in.is_none();
         if intentional && self.store.removed_registration_owner()?.is_some() {
-            if let Some(worker) = active.take() {
-                worker.shutdown().await?;
+            if let Some(session) = active.take() {
+                session.shutdown().await?;
             }
         }
         let mut result = self
-            .prepare_worker_identity(recover_node_id, signed_in, expected_token)
+            .prepare_computer_identity(recover_node_id, signed_in, expected_token)
             .await;
         if intentional
             && result.as_ref().is_err_and(|error| {
@@ -120,20 +120,20 @@ impl ComputerEnrollment<'_> {
             })
             && self.store.removed_registration_owner()?.is_some()
         {
-            if let Some(worker) = active.take() {
-                worker.shutdown().await?;
+            if let Some(session) = active.take() {
+                session.shutdown().await?;
             }
             result = self
-                .prepare_worker_identity(None, None, expected_token)
+                .prepare_computer_identity(None, None, expected_token)
                 .await;
         }
         let (config, issued_new_credential) = match result {
             Ok(prepared) => prepared,
             Err(error) => {
-                // A rejected competing central claim cannot stop its current owner's Worker.
-                if self.host.node_type == talos_types::NodeType::Personal {
-                    if let Some(worker) = active.take() {
-                        if let Err(cleanup) = worker.shutdown().await {
+                // A rejected competing central claim cannot stop its current owner's session.
+                if self.host.runtime_policy == talos_types::RuntimePolicy::PersonalDesktop {
+                    if let Some(session) = active.take() {
+                        if let Err(cleanup) = session.shutdown().await {
                             talos_logging::report_error(&cleanup);
                         }
                     }
@@ -148,8 +148,8 @@ impl ComputerEnrollment<'_> {
                 .as_ref()
                 .map(|runner| &runner.node_id)
         {
-            if let Some(worker) = active.take() {
-                worker.shutdown().await?;
+            if let Some(session) = active.take() {
+                session.shutdown().await?;
             }
         }
         if active.is_none() {
@@ -169,12 +169,12 @@ impl ComputerEnrollment<'_> {
                 )
                 .await
                 {
-                    self.worker_failures
+                    self.registration_failures
                         .send_replace(Some(error.to_api_error()));
                     return Err(error);
                 }
             }
-            self.worker_failures.send_replace(None);
+            self.registration_failures.send_replace(None);
             *active = Some(ConnectionsSession::start(client, credential, system_info));
         }
         let runner = config.agent_node.runner.expect("prepared identity");
@@ -186,7 +186,7 @@ impl ComputerEnrollment<'_> {
         })
     }
 
-    async fn prepare_worker_identity(
+    async fn prepare_computer_identity(
         &self,
         recover_node_id: Option<String>,
         signed_in: Option<&talos_auth::RequestIdentity>,
@@ -374,7 +374,7 @@ impl ComputerEnrollment<'_> {
                 || created.node.mode != NodeMode::Remote
             {
                 return Err(TalosError::internal(
-                    "Control plane returned an invalid Worker ownership or transport",
+                    "Control plane returned an invalid Computer ownership or transport",
                 ));
             }
             (created.node, Some(created.credential))
@@ -428,13 +428,13 @@ pub(crate) fn validate_saved_node(actor: &RequestIdentity, node: &NodeInfo) -> T
     if node.status == NodeStatus::Disabled {
         return Err(TalosError::new(
             ErrorCode::PermissionDenied,
-            "Enable this computer before registering its Worker",
+            "Enable this computer before registering it",
         ));
     }
     if node.mode != NodeMode::Remote || node.owner_user_id.as_deref() != Some(&actor.user_id) {
         return Err(TalosError::new(
             ErrorCode::PermissionDenied,
-            "Saved computer ownership does not match this Worker",
+            "Saved computer ownership does not match this registration",
         ));
     }
     Ok(())
@@ -447,7 +447,7 @@ fn validate_registration_expiry(node: &NodeInfo) -> TalosResult<()> {
     {
         return Err(TalosError::new(
             ErrorCode::ResourceExpired,
-            "Worker registration credential expired. Recover this computer credential.",
+            "Computer registration credential expired. Recover this computer credential.",
         ));
     }
     Ok(())

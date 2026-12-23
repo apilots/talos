@@ -105,7 +105,7 @@ async fn test_start_turn_handler_accepts_shared_request() {
             }
             tokio::task::yield_now().await;
         }
-    }).await.expect("accepted Turn should reach the Worker journal");
+    }).await.expect("accepted Turn should reach the execution journal");
     assert!(matches!(
         recorded[0].payload,
         CanonicalAgentEventPayload::TurnStarted(_)
@@ -174,9 +174,9 @@ async fn test_start_turn_handler_rejects_idempotency_hash_conflict() {
 
 #[tokio::test]
 async fn test_retry_turn_rejects_running_active_turn() {
-    let worker_fixture = running_agent_events("mock-session", "turn-running").await;
+    let execution_fixture = running_agent_events("mock-session", "turn-running").await;
     let state = build_test_state(TestStateConfig {
-        worker_fixture: Some(worker_fixture),
+        execution_fixture: Some(execution_fixture),
         ..Default::default()
     })
     .await;
@@ -205,9 +205,9 @@ async fn test_retry_turn_rejects_running_active_turn() {
 #[tokio::test]
 async fn submit_turn_input_handler_resumes_a_waiting_user_action() {
     let action = pending_dynamic_action("action-dynamic", "call-1", "Tool");
-    let worker_fixture = waiting_agent_events("mock-session", "turn-dynamic", action).await;
+    let execution_fixture = waiting_agent_events("mock-session", "turn-dynamic", action).await;
     let state = build_test_state(TestStateConfig {
-        worker_fixture: Some(worker_fixture),
+        execution_fixture: Some(execution_fixture),
         ..Default::default()
     })
     .await;

@@ -1,4 +1,4 @@
-//! Worker-owned model selection shared by built-in auxiliary workloads.
+//! Execution-owned model selection shared by built-in auxiliary workloads.
 
 use std::sync::{Arc, RwLock};
 
@@ -11,7 +11,7 @@ pub(crate) async fn chat(
     messages: Vec<ChatMessage>,
 ) -> TalosResult<(ChatResponse, agent_protocol::AgentMemoryModelUsage)> {
     let (model, timezone) = {
-        let config = config.read().expect("Worker config lock poisoned");
+        let config = config.read().expect("Execution config lock poisoned");
         let default = talos_types::resolve_default_model_selection(&config.llm)?;
         (
             talos_types::resolve_inner_model_ref(

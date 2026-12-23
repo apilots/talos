@@ -259,10 +259,7 @@ async fn test_list_projects_returns_session_count() {
 #[tokio::test]
 async fn read_only_history_cannot_execute_or_enter_remote_list() {
     let store = store().await;
-    let missing = store
-        .ensure_worker_execution_session("missing")
-        .await
-        .unwrap_err();
+    let missing = store.ensure_execution_session("missing").await.unwrap_err();
     assert!(missing.is_code(talos_error::ErrorCode::ResourceNotFound));
     let old = record("legacy", "alice", None, None);
     store.insert_session_record(&old).await.unwrap();
@@ -274,10 +271,7 @@ async fn read_only_history_cannot_execute_or_enter_remote_list() {
         )
         .await
         .unwrap();
-    let error = store
-        .ensure_worker_execution_session("legacy")
-        .await
-        .unwrap_err();
+    let error = store.ensure_execution_session("legacy").await.unwrap_err();
     assert!(error.is_code(talos_error::ErrorCode::InvalidRequest));
     assert_eq!(
         store
@@ -292,7 +286,7 @@ async fn read_only_history_cannot_execute_or_enter_remote_list() {
         .insert_session_record(&record("new", "alice", None, None))
         .await
         .unwrap();
-    store.ensure_worker_execution_session("new").await.unwrap();
+    store.ensure_execution_session("new").await.unwrap();
     let remote = store
         .list_session_records(&SessionQuery {
             exclude_read_only: true,

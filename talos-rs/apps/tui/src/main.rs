@@ -73,7 +73,7 @@ async fn run(
         cli::TerminalMode::Tui => run_embedded_tui(log_guard, ownership).await,
         cli::TerminalMode::Command(command) => {
             let mut client = if cli::product_only(&command) {
-                create_product_client(log_guard, cli::needs_worker_management(&command)).await?
+                create_product_client(log_guard, cli::needs_execution_management(&command)).await?
             } else {
                 create_embedded_client(log_guard, ownership).await?
             };
@@ -110,13 +110,13 @@ async fn create_embedded_client(
 
 async fn create_product_client(
     log_guard: &mut Option<talos_logging::LogGuard>,
-    manage_worker: bool,
+    manage_execution: bool,
 ) -> Result<EmbeddedServerClient, Box<dyn std::error::Error>> {
     let options = talos_base::TalosServerOptions {
         logging_stdout: Some(false),
         ..Default::default()
     };
-    let server = talos_base::run_embedded_product_server(Some(&options), manage_worker).await?;
+    let server = talos_base::run_embedded_product_server(Some(&options), manage_execution).await?;
     *log_guard = Some(server.log_guard);
     Ok(EmbeddedServerClient::from_product_runtime(server.runtime).await?)
 }

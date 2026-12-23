@@ -3,7 +3,7 @@ use super::*;
 #[tokio::test]
 async fn fork_reads_its_own_committed_prefix_after_the_parent_is_retired() {
     let directory = tempfile::tempdir().unwrap();
-    let store = SqliteExecutionStore::open(&directory.path().join("worker.sqlite"))
+    let store = SqliteExecutionStore::open(&directory.path().join("execution.sqlite"))
         .await
         .unwrap();
     let source = session();
@@ -71,7 +71,7 @@ async fn fork_at_failed_turn() -> (
     i64,
 ) {
     let directory = tempfile::tempdir().unwrap();
-    let store = SqliteExecutionStore::open(&directory.path().join("worker.sqlite"))
+    let store = SqliteExecutionStore::open(&directory.path().join("execution.sqlite"))
         .await
         .unwrap();
     crate::execution::test_fixtures::start(&store, "session", None, 1).await;

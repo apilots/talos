@@ -1,4 +1,4 @@
-//! The owner consumes committed Worker facts even when no client is attached.
+//! The owner consumes committed execution facts even when no client is attached.
 use super::*;
 use crate::agent::session::BoundSession;
 use crate::execution::QueueResourceBinder;
@@ -38,8 +38,8 @@ impl ExecutionEngine {
         binder: &crate::execution::LocalResourceBinder,
         now: i64,
     ) -> TalosResult<()> {
-        let worker = self;
-        let service = worker.automation_service()?;
+        let execution = self;
+        let service = execution.automation_service()?;
         let (scope, selected) = service.scope.lock().expect("automation scan scope").clone();
         if scope == SessionScanScope::Disabled {
             return Ok(());
@@ -64,7 +64,7 @@ impl ExecutionEngine {
                 continue;
             }
             let result: TalosResult<()> = async {
-                let _mutation = worker.automation_mutations.read().await;
+                let _mutation = execution.automation_mutations.read().await;
                 let Some((_owner, context, _remote, peer)) = service.store.binding(&id).await?
                 else {
                     return Ok(());
@@ -72,11 +72,11 @@ impl ExecutionEngine {
                 if service.execution.is_retired(&id).await? {
                     return Ok(());
                 }
-                worker.authorize_queue(&context.session)?;
-                let binding = worker.automation_binding(context, &peer)?;
+                execution.authorize_queue(&context.session)?;
+                let binding = execution.automation_binding(context, &peer)?;
                 let binder = binder.clone();
                 let bind: QueueResourceBinder = Arc::new(move |session, _turn_id| binder(session));
-                worker.run_automation(&binding, &bind, now).await
+                execution.run_automation(&binding, &bind, now).await
             }
             .await;
             if let Err(error) = result {

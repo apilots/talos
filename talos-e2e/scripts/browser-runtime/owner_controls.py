@@ -274,7 +274,7 @@ def main():
             listing = data(http(web + '/v1/computers'))['data']
             return next((row for row in listing if row['nodeId'] != 'local' and row['available']), None)
 
-        owner_node = wait(owned_computer, 'Registered embedded Worker')
+        owner_node = wait(owned_computer, 'Registered embedded Computer')
         computer = owner_node['nodeId']
         assert owner_node['ownerUserId'] == data(http(web + '/v1/user'))['user']['user_id']
         assert not data(http(web + '/v1/computers', token=QA_TOKEN))['data']
@@ -343,12 +343,12 @@ def main():
             return node if node not in (None, 'local') and any(
                 row['nodeId'] == node and row['available'] for row in owned) else None
 
-        qa_computer = wait(standard_computer, 'Standard user registered their own Worker')
+        qa_computer = wait(standard_computer, 'Standard user registered their own Computer')
         qa_binding = controls(qa_computer,
             lambda: qa.call('builtinJob/list', {'computerId': qa_computer}),
             lambda request: qa.call('builtinJob/control', request))
         denied(admin.exchange('builtinJob/control', dict(qa_binding, action='pause')), {'permissionDenied'})
-        print('CASE authenticated_owner_isolation_and_regular_worker_parity PASS', flush=True)
+        print('CASE authenticated_owner_isolation_and_regular_user_parity PASS', flush=True)
 
 
 if __name__ == '__main__':

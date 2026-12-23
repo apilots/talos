@@ -22,7 +22,7 @@ fn session_ctx(session_id: &str, user_id: &str, workspace_id: &str) -> AgentSess
         workspace: EffectiveWorkspace {
             workspace_id: workspace_id.into(),
             user_id: user_id.into(),
-            root: "/tmp/worker".into(),
+            root: "/tmp/execution".into(),
         },
     }
 }
@@ -131,7 +131,7 @@ async fn invoke_session<T: serde::de::DeserializeOwned>(
 #[tokio::test]
 async fn list_and_read_enforce_local_primary_scope_and_live_caller() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("worker.sqlite");
+    let path = dir.path().join("execution.sqlite");
     let (store, registry) = setup(&path).await;
     let source = session_ctx("source", "alice", "ws");
     seed_run(
@@ -307,7 +307,7 @@ async fn list_and_read_enforce_local_primary_scope_and_live_caller() {
 #[tokio::test]
 async fn list_budget_preserves_every_id_across_pages() {
     let dir = tempfile::tempdir().unwrap();
-    let (store, registry) = setup(&dir.path().join("worker.sqlite")).await;
+    let (store, registry) = setup(&dir.path().join("execution.sqlite")).await;
     let ids: Vec<_> = (0..24)
         .map(|i| format!("{i:02}-{}", "x".repeat(180)))
         .collect();
@@ -353,11 +353,11 @@ async fn list_budget_preserves_every_id_across_pages() {
 }
 
 #[tokio::test]
-async fn isolated_talos_worker_wires_session_tool_without_callbacks() {
+async fn isolated_execution_runtime_wires_session_tool_without_callbacks() {
     let dir = tempfile::tempdir().unwrap();
     let config = Config::default().with_runtime_paths(TalosPaths::from_home(dir.path().to_owned()));
 
-    let worker = ExecutionRuntime::build(
+    let runtime = ExecutionRuntime::build(
         config,
         SessionResources {
             attachment_reader: Arc::new(UnusedFiles),
@@ -368,9 +368,9 @@ async fn isolated_talos_worker_wires_session_tool_without_callbacks() {
     .await
     .unwrap();
 
-    let s1 = session_ctx("worker-s1", "alice", "default");
+    let s1 = session_ctx("exec-s1", "alice", "default");
     seed_run(
-        &worker.execution_store(),
+        &runtime.execution_store(),
         &s1,
         "turn-1",
         Some("proj-w"),
@@ -379,19 +379,19 @@ async fn isolated_talos_worker_wires_session_tool_without_callbacks() {
     )
     .await;
 
-    let registry = worker.tool_registry();
-    let ctx = caller_context(&registry, "worker-s1", "alice", "turn-1");
+    let registry = runtime.tool_registry();
+    let ctx = caller_context(&registry, "exec-s1", "alice", "turn-1");
     let page = invoke_list(&registry, ctx, serde_json::json!({"action": "list"}))
         .await
         .unwrap();
     assert_eq!(
         page.data,
         vec![talos_types::SessionToolListItem {
-            session_id: "worker-s1".into(),
+            session_id: "exec-s1".into(),
             title: talos_types::DEFAULT_SESSION_TITLE.into(),
             has_active_turn: true,
         }]
     );
     assert_eq!(page.next_cursor, None);
-    worker.shutdown().await.unwrap();
+    runtime.shutdown().await.unwrap();
 }

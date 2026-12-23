@@ -1,4 +1,4 @@
-//! Schedule only the npm adapters compiled into this personal Worker.
+//! Schedule only the npm adapters compiled into this personal runtime.
 use std::path::PathBuf;
 use std::time::Duration;
 

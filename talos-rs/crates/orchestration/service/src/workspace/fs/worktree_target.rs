@@ -1,4 +1,4 @@
-//! Allocate under the Worker mutation lock, before persisting the Started receipt.
+//! Allocate under the worktree mutation lock, before persisting the Started receipt.
 use super::{git, path_error};
 use std::{
     collections::HashSet,

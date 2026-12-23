@@ -78,7 +78,7 @@ async fn upsert(tx: &mut sqlx::SqliteConnection, node: &NodeInfo) -> TalosResult
     let report = node
         .system_info
         .as_ref()
-        .map(|info| encode_json(info, "Worker system report"))
+        .map(|info| encode_json(info, "Computer system report"))
         .transpose()?;
     sqlx::query(
         "INSERT INTO agent_nodes(node_id,owner_user_id,display_name,status,created_at,updated_at,system_info)

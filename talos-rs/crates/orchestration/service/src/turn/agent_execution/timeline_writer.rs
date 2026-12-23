@@ -38,7 +38,7 @@ impl AgentExecutionDriver {
         Ok(settlement)
     }
 
-    /// A product/transport failure does not interrupt an admitted Worker or
+    /// A product/transport failure does not interrupt an admitted Turn or
     /// manufacture its terminal outcome. Recovery observes its durable facts.
     pub(super) async fn recover_failed_execution(
         &self,
@@ -100,6 +100,6 @@ impl AgentExecutionDriver {
         }
         Err(error
             .clone()
-            .context("Worker execution has not yet published a settlement"))
+            .context("Execution has not yet published a settlement"))
     }
 }

@@ -45,7 +45,7 @@ await app.whenReady();
 console.log('NATIVE_READY');
 const uuidFilename='12345678-1234-1234-1234-123456789abc';
 let finishPendingReport:(()=>void)|undefined;
-const fixture=createServer((req,res)=>{const pathname=new URL(req.url??'/', 'http://127.0.0.1').pathname;trace({phase:'httpRequest',pathname});res.once('finish',()=>trace({phase:'httpResponseFinished',pathname,status:res.statusCode}));if(req.url==='/uuid'){res.writeHead(200,{'content-type':'application/pdf','content-disposition':`attachment; filename="${uuidFilename}"`});res.end('%PDF-1.7 UUID download');return;}if(req.url==='/report.csv'||req.url==='/report.csv?part=2'){res.writeHead(200,{'content-type':'text/csv','content-disposition':'attachment; filename="report.csv"'});if(req.url.endsWith('?part=2')){res.write('name,value\nworker,');finishPendingReport=()=>{res.end('2\n');finishPendingReport=undefined;};}else res.end('name,value\nworker,1\n');return;}res.writeHead(200,{'content-type':'text/html'});res.end(`<!doctype html><title>Talos browser acceptance</title><input id="name" placeholder="Name" value="Existing draft"><textarea id="notes">Existing notes</textarea><div id="editable" contenteditable="true">Existing rich text</div><button id="hello" onclick="document.querySelector('h1').textContent='Hello '+document.querySelector('#name').value">Hello</button><h1>Ready</h1><input id="upload" type="file" onchange="document.querySelector('h2').textContent=this.files[0].name"><h2></h2><a id="download" href="/report.csv">Download</a><a id="second-download" href="/report.csv?part=2">Second report</a><a id="uuid-download" href="/uuid">UUID download</a><script>window.events=[];document.addEventListener("keydown",event=>{if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==="a")event.preventDefault();});for(const type of ["mousedown","mouseup","click","pointerdown","keydown","wheel","input"])document.addEventListener(type,event=>window.events.push({type,x:event.clientX,y:event.clientY,target:event.target.id,key:event.key,trusted:event.isTrusted}));</script>`);});
+const fixture=createServer((req,res)=>{const pathname=new URL(req.url??'/', 'http://127.0.0.1').pathname;trace({phase:'httpRequest',pathname});res.once('finish',()=>trace({phase:'httpResponseFinished',pathname,status:res.statusCode}));if(req.url==='/uuid'){res.writeHead(200,{'content-type':'application/pdf','content-disposition':`attachment; filename="${uuidFilename}"`});res.end('%PDF-1.7 UUID download');return;}if(req.url==='/report.csv'||req.url==='/report.csv?part=2'){res.writeHead(200,{'content-type':'text/csv','content-disposition':'attachment; filename="report.csv"'});if(req.url.endsWith('?part=2')){res.write('name,value\ncomputer,');finishPendingReport=()=>{res.end('2\n');finishPendingReport=undefined;};}else res.end('name,value\ncomputer,1\n');return;}res.writeHead(200,{'content-type':'text/html'});res.end(`<!doctype html><title>Talos browser acceptance</title><input id="name" placeholder="Name" value="Existing draft"><textarea id="notes">Existing notes</textarea><div id="editable" contenteditable="true">Existing rich text</div><button id="hello" onclick="document.querySelector('h1').textContent='Hello '+document.querySelector('#name').value">Hello</button><h1>Ready</h1><input id="upload" type="file" onchange="document.querySelector('h2').textContent=this.files[0].name"><h2></h2><a id="download" href="/report.csv">Download</a><a id="second-download" href="/report.csv?part=2">Second report</a><a id="uuid-download" href="/uuid">UUID download</a><script>window.events=[];document.addEventListener("keydown",event=>{if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==="a")event.preventDefault();});for(const type of ["mousedown","mouseup","click","pointerdown","keydown","wheel","input"])document.addEventListener(type,event=>window.events.push({type,x:event.clientX,y:event.clientY,target:event.target.id,key:event.key,trusted:event.isTrusted}));</script>`);});
 await new Promise<void>(resolve=>fixture.listen(0,'127.0.0.1',resolve));
 const address=fixture.address();assert(address&&typeof address!=='string');
 const host=new DesktopBrowserHost(),generation=randomUUID();
@@ -69,7 +69,7 @@ async function action(action:AppProtocol.BrowserAction,element:AppProtocol.Brows
  assert.equal(response.kind,'observation');if(response.kind!=='observation')throw Error('observation');targetId=response.page.targetId;return response;
 }
 async function downloadLifecycle(){
- const expected=new Map([['report.csv','name,value\nworker,1\n'],['report (1).csv','name,value\nworker,2\n'],[uuidFilename,'%PDF-1.7 UUID download']]);
+ const expected=new Map([['report.csv','name,value\ncomputer,1\n'],['report (1).csv','name,value\ncomputer,2\n'],[uuidFilename,'%PDF-1.7 UUID download']]);
  const links=['download','second-download','uuid-download'];
  let files:AppProtocol.BrowserHostFile[]=[];
  for(const [index,id] of links.entries()) {
@@ -131,7 +131,7 @@ try {
  console.log('NATIVE_NAVIGATED');
  let state=await action({kind:'state'});const input=state.elements.find(e=>e.attributes.id==='name');assert(input);
  await action({kind:'fill',element:'scoped-reference',text:'temporary value'},input);
- await action({kind:'fill',element:'scoped-reference',text:'Worker'},input);
+ await action({kind:'fill',element:'scoped-reference',text:'Computer'},input);
  const filledWebsite=webContents.fromId(Number(targetId));assert(filledWebsite);
  for(const [id,text] of [['notes','Replaced notes'],['editable','Replaced rich text']]) {
   const editor=state.elements.find(element=>element.attributes.id===id);assert(editor);
@@ -143,7 +143,7 @@ try {
  for(const id of ['name','notes','editable'])assert(inputEvents.some((event:{target:string;trusted:boolean})=>event.target===id&&event.trusted),`Missing trusted input event for ${id}`);
  state=await action({kind:'state'});const button=state.elements.find(e=>e.attributes.id==='hello');assert(button);
  await action({kind:'click',element:'scoped-reference'},button);
- state=await action({kind:'state'});assert.match(state.page.text??'',/Hello Worker/);
+ state=await action({kind:'state'});assert.match(state.page.text??'',/Hello Computer/);
  const screenshot=await action({kind:'screenshot'});assert(screenshot.screenshot);mkdirSync(output,{recursive:true});writeFileSync(path.join(output,'native-browser.png'),Buffer.from(screenshot.screenshot,'base64'));
  const upload=state.elements.find(e=>e.attributes.id==='upload');assert(upload);
  await action({kind:'upload',element:'scoped-reference',fileId:'turn-owned'},upload,{filename:'upload.csv',dataBase64:Buffer.from('a,1\n').toString('base64')});

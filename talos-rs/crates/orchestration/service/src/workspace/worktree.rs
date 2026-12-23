@@ -1,4 +1,4 @@
-//! Bind the deferred tool directly to its Worker-local operation owner.
+//! Bind the deferred tool directly to its local operation owner.
 use crate::workspace::WorktreeService;
 use std::sync::Arc;
 use talos_tools::{CheckoutFuture, WorktreeControl, WorktreeUpdateStream};

@@ -6,7 +6,7 @@ export type FilePreviewDocumentUnavailable = "converterUnavailable" | "conversio
 
 export type FilePreviewSource = { "kind": "file", fileId: string,
 /**
- * Conversion Worker. Omission selects only the embedded Computer.
+ * Conversion Computer. Omission selects only the local Computer.
  */
 nodeId?: string, } | { "kind": "sessionPath", sessionId: string, path: string, };
 

@@ -12,7 +12,7 @@ pub(super) struct PreviewGrant {
     actor: Actor,
     descriptor: FilePreviewDescriptor,
     source: PreviewBinding,
-    worker: Option<PreviewWorker>,
+    host: Option<PreviewHost>,
 }
 
 enum PreviewBinding {
@@ -30,7 +30,7 @@ enum SessionPreviewScope {
     Relative(Option<SessionWorktreeBinding>),
 }
 
-struct PreviewWorker {
+struct PreviewHost {
     environment: Arc<dyn NodeEnvironment>,
     context: EnvironmentContext,
     handle: String,
@@ -48,7 +48,7 @@ impl TalosService {
         request: FilePreviewPrepareRequest,
     ) -> TalosResult<FilePreviewDescriptor> {
         let mut target = actor.clone();
-        let (source, entry_path, metadata, worker) = match request.source {
+        let (source, entry_path, metadata, host) = match request.source {
             FilePreviewSource::File { file_id, node_id } => {
                 let node =
                     node_id.unwrap_or_else(|| super::FileGateway::selected(actor).to_owned());
@@ -69,13 +69,13 @@ impl TalosService {
                     && metadata.size_bytes <= self.files.limits().max_upload_bytes
                 {
                     let environment = self
-                        .worker_environment(actor, actor.selected_computer.as_deref())
+                        .local_environment(actor, actor.selected_computer.as_deref())
                         .await?;
-                    let context = crate::access::worker_environment_context(actor);
+                    let context = crate::access::environment_context(actor);
                     let result = environment
                         .preview_resource(
                             context.clone(),
-                            WorkerPreviewRequest::OpenFile {
+                            PreviewResourceRequest::OpenFile {
                                 metadata: metadata.clone(),
                                 expires_at: chrono::Utc::now().timestamp()
                                     + PREVIEW_LIFETIME_SECONDS,
@@ -83,24 +83,24 @@ impl TalosService {
                             },
                         )
                         .await?;
-                    let WorkerPreviewResponse::Opened { handle, .. } = result else {
+                    let PreviewResourceResponse::Opened { handle, .. } = result else {
                         return Err(unexpected_result());
                     };
-                    let worker = PreviewWorker {
+                    let host = PreviewHost {
                         environment,
                         context,
                         handle,
                     };
                     if let Err(error) = self
-                        .write_preview_file(actor, &file_id, &metadata, &worker)
+                        .write_preview_file(actor, &file_id, &metadata, &host)
                         .await
                     {
-                        if let Err(cleanup) = close_worker_preview(&worker).await {
+                        if let Err(cleanup) = close_preview_host(&host).await {
                             talos_logging::report_error(&cleanup);
                         }
                         return Err(error);
                     }
-                    Some(worker)
+                    Some(host)
                 } else {
                     None
                 };
@@ -116,7 +116,7 @@ impl TalosService {
                 target.selected_computer = Some(LOCAL_COMPUTER_ID.to_owned());
                 let environment = self
                     .access
-                    .worker_environment(actor, LOCAL_COMPUTER_ID)
+                    .local_environment(actor, LOCAL_COMPUTER_ID)
                     .await?;
                 let saved = self.sessions.build_agent_session_context(&session).await?;
                 // Validate the saved Workspace even when a checkout overrides its root.
@@ -129,9 +129,9 @@ impl TalosService {
                 context.username = actor.username.clone();
                 let path = std::path::PathBuf::from(path);
                 let binding = if path.is_absolute() {
-                    self.sessions.worker_worktree_snapshot(&session).await?
+                    self.sessions.execution_worktree_snapshot(&session).await?
                 } else {
-                    self.sessions.worker_worktree_binding(&session).await?
+                    self.sessions.execution_worktree_binding(&session).await?
                 };
                 let directory = match &binding {
                     Some(binding) => Some(binding.checkout_root.clone()),
@@ -146,14 +146,14 @@ impl TalosService {
                 let resource = environment
                     .preview_resource(
                         context.clone(),
-                        WorkerPreviewRequest::Open {
+                        PreviewResourceRequest::Open {
                             root,
                             path,
                             expires_at: chrono::Utc::now().timestamp() + PREVIEW_LIFETIME_SECONDS,
                         },
                     )
                     .await?;
-                let WorkerPreviewResponse::Opened {
+                let PreviewResourceResponse::Opened {
                     handle,
                     resource_path,
                     metadata,
@@ -165,7 +165,7 @@ impl TalosService {
                     PreviewBinding::Session { session_id, scope },
                     resource_path,
                     metadata,
-                    Some(PreviewWorker {
+                    Some(PreviewHost {
                         environment,
                         context,
                         handle,
@@ -210,7 +210,7 @@ impl TalosService {
             actor: target,
             descriptor: descriptor.clone(),
             source,
-            worker,
+            host,
         };
         if talos_file_preview::needs_document(&descriptor.metadata) {
             let limit = self.files.limits().max_upload_bytes;
@@ -219,21 +219,21 @@ impl TalosService {
                     reason: FilePreviewDocumentUnavailable::TooLarge,
                 }
             } else {
-                let worker = grant.worker.as_ref().ok_or_else(unexpected_result)?;
-                match worker
+                let host = grant.host.as_ref().ok_or_else(unexpected_result)?;
+                match host
                     .environment
                     .preview_resource(
-                        worker.context.clone(),
-                        WorkerPreviewRequest::PrepareDocument {
-                            handle: worker.handle.clone(),
+                        host.context.clone(),
+                        PreviewResourceRequest::PrepareDocument {
+                            handle: host.handle.clone(),
                             max_bytes: limit,
                         },
                     )
                     .await
                 {
-                    Ok(WorkerPreviewResponse::Document(document)) => document,
+                    Ok(PreviewResourceResponse::Document(document)) => document,
                     result => {
-                        if let Err(cleanup) = close_worker_preview(worker).await {
+                        if let Err(cleanup) = close_preview_host(host).await {
                             talos_logging::report_error(&cleanup);
                         }
                         return Err(result.err().unwrap_or_else(unexpected_result));
@@ -318,8 +318,8 @@ impl TalosService {
                         self.check_session_preview(actor, session_id, scope).await?;
                     }
                 }
-                let worker = grant.worker.as_ref().ok_or_else(unexpected_result)?;
-                return read_worker_preview(worker, request).await;
+                let host = grant.host.as_ref().ok_or_else(unexpected_result)?;
+                return read_preview_host(host, request).await;
             }
         }
         self.read_preview_source(grant, actor, request).await
@@ -330,7 +330,7 @@ impl TalosService {
         actor: &Actor,
         file_id: &str,
         metadata: &FilePreviewMetadata,
-        worker: &PreviewWorker,
+        host: &PreviewHost,
     ) -> TalosResult<()> {
         let mut offset = 0;
         while offset < metadata.size_bytes {
@@ -349,18 +349,18 @@ impl TalosService {
                     "The file changed while preparing its preview.",
                 ));
             }
-            let result = worker
+            let result = host
                 .environment
                 .preview_resource(
-                    worker.context.clone(),
-                    WorkerPreviewRequest::Write {
-                        handle: worker.handle.clone(),
+                    host.context.clone(),
+                    PreviewResourceRequest::Write {
+                        handle: host.handle.clone(),
                         offset,
                         data: part.bytes,
                     },
                 )
                 .await?;
-            if !matches!(result, WorkerPreviewResponse::Written) {
+            if !matches!(result, PreviewResourceResponse::Written) {
                 return Err(unexpected_result());
             }
             offset = end;
@@ -376,7 +376,7 @@ impl TalosService {
     ) -> TalosResult<()> {
         let session = self.access.load_session(actor, session_id).await?;
         if let SessionPreviewScope::Relative(authorized) = scope {
-            let current = self.sessions.worker_worktree_snapshot(&session).await?;
+            let current = self.sessions.execution_worktree_snapshot(&session).await?;
             if *authorized != current {
                 return Err(TalosError::new(
                     ErrorCode::PermissionDenied,
@@ -412,8 +412,8 @@ impl TalosService {
             }
             PreviewBinding::Session { session_id, scope } => {
                 self.check_session_preview(actor, session_id, scope).await?;
-                let worker = grant.worker.as_ref().ok_or_else(unexpected_result)?;
-                read_worker_preview(worker, request).await
+                let host = grant.host.as_ref().ok_or_else(unexpected_result)?;
+                read_preview_host(host, request).await
             }
         }
     }
@@ -436,8 +436,8 @@ impl TalosService {
             }
             previews.remove(&request.preview_id)
         };
-        if let Some(worker) = removed.as_ref().and_then(|grant| grant.worker.as_ref()) {
-            close_worker_preview(worker).await?;
+        if let Some(host) = removed.as_ref().and_then(|grant| grant.host.as_ref()) {
+            close_preview_host(host).await?;
         }
         Ok(FilePreviewCloseResponse {
             closed: removed.is_some(),
@@ -471,33 +471,33 @@ fn preview_state_error() -> TalosError {
 }
 
 fn unexpected_result() -> TalosError {
-    TalosError::internal("Worker returned an unexpected preview result.")
+    TalosError::internal("Execution host returned an unexpected preview result.")
 }
-async fn close_worker_preview(worker: &PreviewWorker) -> TalosResult<()> {
-    match worker
+async fn close_preview_host(host: &PreviewHost) -> TalosResult<()> {
+    match host
         .environment
         .preview_resource(
-            worker.context.clone(),
-            WorkerPreviewRequest::Close {
-                handle: worker.handle.clone(),
+            host.context.clone(),
+            PreviewResourceRequest::Close {
+                handle: host.handle.clone(),
             },
         )
         .await?
     {
-        WorkerPreviewResponse::Closed => Ok(()),
+        PreviewResourceResponse::Closed => Ok(()),
         _ => Err(unexpected_result()),
     }
 }
-async fn read_worker_preview(
-    worker: &PreviewWorker,
+async fn read_preview_host(
+    host: &PreviewHost,
     request: FilePreviewReadRequest,
 ) -> TalosResult<FilePreviewBytes> {
-    match worker
+    match host
         .environment
         .preview_resource(
-            worker.context.clone(),
-            WorkerPreviewRequest::Read {
-                handle: worker.handle.clone(),
+            host.context.clone(),
+            PreviewResourceRequest::Read {
+                handle: host.handle.clone(),
                 path: request.resource_path.into(),
                 offset: request.offset,
                 limit: request.limit,
@@ -505,7 +505,7 @@ async fn read_worker_preview(
         )
         .await?
     {
-        WorkerPreviewResponse::Content(content) => Ok(content),
+        PreviewResourceResponse::Content(content) => Ok(content),
         _ => Err(unexpected_result()),
     }
 }

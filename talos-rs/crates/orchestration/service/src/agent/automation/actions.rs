@@ -4,7 +4,7 @@ mod authorization;
 impl SessionAutomationService {
     pub(crate) async fn execute(
         &self,
-        worker: &ExecutionEngine,
+        execution: &ExecutionEngine,
         session: &AgentContext,
         action: AutomationAction,
         source: AutomationCaller<'_>,
@@ -375,7 +375,7 @@ impl SessionAutomationService {
                         && !queued
                         && !running
                     {
-                        self.enqueue_loop(worker, session, &next).await?;
+                        self.enqueue_loop(execution, session, &next).await?;
                     }
                 }
                 LoopAction::Stop { loop_id } => {

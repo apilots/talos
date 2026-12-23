@@ -1,4 +1,4 @@
-//! Forward Session checkout requests to the owning Worker.
+//! Forward Session checkout requests to the local execution runtime.
 use super::SessionService;
 use futures_util::StreamExt;
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -16,7 +16,7 @@ impl SessionService {
         input: Option<&talos_agent_api::AgentMessage>,
     ) -> TalosResult<agent_protocol::WorktreeUpdateStream> {
         let directory = self.resolve_unbound_directory(record).await?;
-        self.worker_environment(talos_types::LOCAL_COMPUTER_ID, &record.user_id)
+        self.local_environment(talos_types::LOCAL_COMPUTER_ID, &record.user_id)
             .await?
             .worktree(
                 Self::environment_context(&record.user_id, Some(record.workspace_id.clone())),
@@ -34,7 +34,7 @@ impl SessionService {
             .await
     }
 
-    pub(crate) async fn worker_worktree_binding(
+    pub(crate) async fn execution_worktree_binding(
         &self,
         record: &SessionRecord,
     ) -> TalosResult<Option<SessionWorktreeBinding>> {
@@ -44,7 +44,7 @@ impl SessionService {
             .binding)
     }
 
-    pub(crate) async fn worker_worktree_snapshot(
+    pub(crate) async fn execution_worktree_snapshot(
         &self,
         record: &SessionRecord,
     ) -> TalosResult<Option<SessionWorktreeBinding>> {
@@ -70,7 +70,7 @@ impl SessionService {
         }
         Err(TalosError::new(
             ErrorCode::ServiceUnavailable,
-            "Worker worktree operation ended without a result.",
+            "Worktree operation ended without a result.",
         ))
     }
 }

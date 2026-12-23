@@ -1,4 +1,4 @@
-//! Delivery acknowledgements consume the owning Worker's durable journal and ledger.
+//! Delivery acknowledgements consume the owning runtime's durable journal and ledger.
 use super::*;
 use crate::execution::test_fixtures::{checkpoint, command, event, session, start};
 use crate::session::{SessionStore, SqliteSessionStore};
@@ -16,7 +16,7 @@ fn request() -> SessionTimelineRequest {
 
 async fn fixture(compaction: bool) -> (tempfile::TempDir, SqliteExecutionStore) {
     let dir = tempfile::tempdir().unwrap();
-    let store = SqliteExecutionStore::open(&dir.path().join("worker.sqlite"))
+    let store = SqliteExecutionStore::open(&dir.path().join("execution.sqlite"))
         .await
         .unwrap();
     if compaction {
@@ -225,7 +225,7 @@ async fn terminal_effects_survive_restart_until_acknowledged_and_settled() {
         .is_err());
     acknowledge(&store, offset).await;
     store.pool.close().await;
-    let reopened = SqliteExecutionStore::open(&dir.path().join("worker.sqlite"))
+    let reopened = SqliteExecutionStore::open(&dir.path().join("execution.sqlite"))
         .await
         .unwrap();
     let page = reopened

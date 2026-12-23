@@ -35,7 +35,7 @@ async fn session_change<T: serde::de::DeserializeOwned>(
             ),
         });
         build_test_state(TestStateConfig {
-            worker_fixture: Some(fixture),
+            execution_fixture: Some(fixture),
             ..Default::default()
         })
         .await
@@ -198,7 +198,7 @@ async fn test_get_and_put_web_search_config_handlers() {
 }
 
 #[tokio::test]
-async fn test_config_handler_allows_authorized_regular_worker_user() {
+async fn test_config_handler_allows_authorized_regular_user() {
     let config = test_config();
     let state = test_state_with_config(config, false).await;
     let response = put_config_handler(
@@ -208,7 +208,7 @@ async fn test_config_handler_allows_authorized_regular_worker_user() {
         Json(talos_types::ConfigValue::WebSearch(Box::default())),
     )
     .await
-    .expect("authorized Worker users can configure their environment");
+    .expect("authorized users can configure their environment");
     assert_eq!(
         expect_success(response.0),
         talos_types::ConfigResponse::WebSearch {
@@ -370,16 +370,16 @@ async fn test_compact_session_handler_returns_session_payload() {
     .await
     {
         assert_eq!(data.session.id, "mock-session");
-        // The existing Worker turn remains visible after compaction.
+        // The existing execution turn remains visible after compaction.
         assert_eq!(data.session.message_count, 2);
     }
 }
 
 #[tokio::test]
 async fn test_compact_session_handler_maps_active_turn_to_conflict() {
-    let worker_fixture = running_agent_events("mock-session", "turn-running").await;
+    let execution_fixture = running_agent_events("mock-session", "turn-running").await;
     let state = build_test_state(TestStateConfig {
-        worker_fixture: Some(worker_fixture),
+        execution_fixture: Some(execution_fixture),
         ..Default::default()
     })
     .await;
@@ -837,10 +837,10 @@ async fn project_list_http_and_rpc_filter_retained_projects_by_actor_and_compute
         .create_project_for_owner("other-project", &directory, &other.user_id)
         .await
         .unwrap();
-    let worker_projects = vec![local.clone(), other_proj.clone()];
+    let execution_projects = vec![local.clone(), other_proj.clone()];
     let state = build_test_state(TestStateConfig {
         project_store: Some(Arc::new(projects)),
-        worker_projects,
+        execution_projects,
         ..Default::default()
     })
     .await;
@@ -951,11 +951,11 @@ async fn project_list_http_and_rpc_filter_retained_projects_by_actor_and_compute
         let rpc: ProjectListResponse = serde_json::from_value(rpc.body).unwrap();
         assert_eq!(rpc, http, "RPC list for {}, {node_id:?}", actor.user_id);
     }
-    // Project details require the owning Worker even when the binding is retained.
+    // Project details require the owning Computer even when the binding is retained.
     let response = app
         .oneshot(
             Request::builder()
-                .uri("/v1/projects?nodeId=offline-worker")
+                .uri("/v1/projects?nodeId=offline-computer")
                 .extension(owner.clone())
                 .body(Body::empty())
                 .unwrap(),
@@ -968,7 +968,7 @@ async fn project_list_http_and_rpc_filter_retained_projects_by_actor_and_compute
             &talos_service::Actor::regular(owner.user_id),
             ClientRequest::decode(
                 "project/list",
-                Some(serde_json::json!({ "nodeId": "offline-worker" })),
+                Some(serde_json::json!({ "nodeId": "offline-computer" })),
             )
             .unwrap(),
         )

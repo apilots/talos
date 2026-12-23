@@ -63,16 +63,16 @@ progress and cancellation.
 | `@talos/sdk-app-server` | JSON-RPC transport plus Electron main-process and typed preload IPC adapters |
 
 Web uses `TalosClient` over HTTP/SSE to its selected management service. For
-its local Worker, Desktop uses `AppServerClient` through typed preload IPC and
+its local Computer, Desktop uses `AppServerClient` through typed preload IPC and
 JSON-RPC stdio. Its bundled
 app-server retains Service, Store, and Coordinator. Verified
-login enrolls or restores this same Worker's personal UUID through the central
+login enrolls or restores this same Computer's personal UUID through the central
 Server. Registration does not replace the management runtime or its data.
-After persisting the Worker credential, Desktop publishes the Server-confirmed
+After persisting the Computer credential, Desktop publishes the Server-confirmed
 registration through the existing Computer directory before exposing its UUID.
 Desktop restores registration after verified login or cached-session restoration.
 TUI and CLI use the in-process Gateway in local-only mode. They authenticate
-the account and execute on the embedded Worker without publishing a Computer,
+the account and execute on the embedded runtime without publishing a Computer,
 claiming a saved Desktop lease, or connecting to Talos Relay Server. A shared Talos home
 does not transfer registration ownership to the terminal.
 Credentials never reach the renderer. The production UI requires sign-in.
@@ -95,7 +95,7 @@ current navigation. Unsubmitted attachment and mode selections belong to the cur
 Composer. Session pages read persisted details, history and execution state from their
 owning service.
 
-For an ordinary Worker, Desktop can remember the Server-confirmed Computer ID
+For an ordinary Computer, Desktop can remember the Server-confirmed Computer ID
 for the signed-in account and configured Server. This lets saved chats and Files
 use their authenticated local File Service during a Server outage. A first
 lookup for an unknown Computer still requires the Server.
@@ -157,9 +157,9 @@ ACK; stopping execution uses the actual interrupt API.
 
 Session and Project metadata and Session History are read from the current
 management host's account-scoped database. Project read/list returns retained
-metadata without probing the Worker's filesystem; path validation belongs to
+metadata without probing the Computer's filesystem; path validation belongs to
 operations that use the directory. Removing a Project record does not require
-its directory to exist or its Worker to be online; ownership and retained-file
+its directory to exist or its Computer to be online; ownership and retained-file
 constraints still apply.
 
 After initialization, one App Server scheduler authenticates and dispatches
@@ -167,7 +167,7 @@ JSON-RPC requests concurrently and correlates replies by request ID. Frame limit
 and request class quotas bound in-flight work. Control requests, local reads and
 subscription requests, remote inventory reads, and metadata deletions have
 capacity independent of general requests.
-Session and Worker owners enforce admission for conflicting operations. Desktop
+Session and Computer owners enforce admission for conflicting operations. Desktop
 media reserves a viewer before remote admission and preserves input order per
 stream. Closing, signing out or disconnecting withdraws pending viewers.
 
@@ -177,24 +177,24 @@ shutdown. On stdin EOF the server cancels pending remote inventory reads and
 metadata deletions, withdraws connection-owned media, and cancels owned Turns.
 Accepted local queries can still return their replies. An in-flight admission
 that returns after EOF also cancels its Turn before application drain.
-Session deletion rejects locally observed active parent/child Turns and bounds Worker
+Session deletion rejects locally observed active parent/child Turns and bounds remote
 connection setup, verification/cleanup and admission-lock acquisition to two seconds.
 Cold remote deletion establishes authenticated execution access inside that preflight;
 metadata and History reads never establish it. Desktop restores login and reads its
-local Worker identity/cache independently of registration. The native host resumes
+local Computer identity/cache independently of registration. The native host resumes
 one owned account supervisor from the saved login at startup, successful login,
 or authenticated account restoration. That supervisor verifies credentials,
-and registers or reconnects the Worker. Healthy accounts reuse verified context
-and wait for credential or Worker lifecycle changes. The registered Worker owns
+and registers or reconnects the Computer. Healthy accounts reuse verified context
+and wait for credential or Computer lifecycle changes. The registered Computer owns
 lease renewal and transport recovery.
 
 `computer/local` and `GET /v1/computers/local` return the current host's
-embedded Worker identity when it is visible to the authenticated caller. The
+embedded Computer identity when it is visible to the authenticated caller. The
 request is read-only and works independently of account maintenance and
 registration retirement. Logout and shutdown cancel account maintenance before
 closing credentials, connections and directory state.
 
-An unavailable Worker is not evidence of idleness: failed verification preserves
+An unavailable Computer is not evidence of idleness: failed verification preserves
 the records and explains that idle execution could not be confirmed.
 The durable Store deletion occurs only after successful preflight,
 outside that timeout. UI completion updates retained list caches immediately and
@@ -250,7 +250,7 @@ registered Computers connect outbound over WSS (`/talos/product/connect`) to
 serves direct HTTP/SSE and Web UI. See
 [deployment and authorization](../../deploy/README.md#computer-identity-transport-and-configuration-access).
 
-The embedded and registered Docker Workers use the same owner-authorized desktop
+The embedded and registered Docker Computers use the same owner-authorized desktop
 viewing and control. Browser capabilities determine whether desktop media is
 available. Built-in job requests target the selected Computer and its execution
 instance. The verified execution-host owner controls its existing application
@@ -472,11 +472,11 @@ only together with an authorized product workspace management path.
 ## Computer selection and execution ownership
 
 `features/computers` owns the independent rail, full paginated search, selection
-and management view. Desktop reads its Worker identity through the native
-`desktop/workerIdentity` bridge. Web uses the authorized Server
-`GET /v1/computers/local` response to identify the Server's embedded Worker.
+and management view. Desktop reads its Computer identity through the native
+`desktop/computerIdentity` bridge. Web uses the authorized Server
+`GET /v1/computers/local` response to identify the Server's embedded Computer.
 Ordinary accounts on a shared center do not see the center's private embedded
-Worker. An authorized local Worker is selected by default; otherwise the saved
+Computer. An authorized local Computer is selected by default; otherwise the saved
 selection or an explicit Computer selection applies.
 The existing account menu remains the account owner. Cloud/local is an explicit
 host setting and an offline Computer never redirects execution elsewhere.
@@ -498,20 +498,20 @@ app-protocol projections reuse the canonical business types.
 
 Settings > General > Composer updates the selected Computer's typed
 `sessionMessageSendPolicy` config through `config/get` and `config/update`.
-The Worker persists it at `agent.message_queue.default_send_policy` in its
+The runtime persists it at `agent.message_queue.default_send_policy` in its
 `talos.yaml` with the same access checks as model settings. Saving the
-preference can happen during a Turn without reloading the Worker runtime.
+preference can happen during a Turn without reloading the runtime.
 Settings and the composer share a policy cache keyed by account and Computer.
 For text and file follow-ups submitted while a Turn is running, the composer
 uses the Session's bound Computer policy and queues if no policy is available.
 `steer` targets that Turn through `turn/input` with a direct message.
 
 `ComputerDetails` presents the canonical `NodeInfo.systemInfo` report together
-with existing owner, identity, heartbeat and registration metadata. The Worker
+with existing owner, identity, heartbeat and registration metadata. The runtime
 collects it once through `talos-system-info::collect()`, and the original Node
 registration and Store paths carry that typed object. Missing optional hardware
 stays unavailable. The last reported hardware and heartbeat remain visible
-when a registered Worker goes offline. Lease state and current health determine
+when a registered Computer goes offline. Lease state and current health determine
 availability independently of these historical observations.
 Computer management controls stay on the dedicated right-hand
 page; the business sidebar only shows the selected Computer and its resources.
@@ -519,7 +519,7 @@ page; the business sidebar only shows the selected Computer and its resources.
 The topology and Control Plane inspector share a read-only probe of the
 configured Server's public `GET /health`. Desktop sends it through its native
 Server transport and uses the configured trust settings. The inspector keeps
-the last successful observation when the endpoint becomes unavailable. Worker
+the last successful observation when the endpoint becomes unavailable. Computer
 availability continues to use directory observations and local runtime state.
 
 
@@ -540,7 +540,7 @@ not emit input after control cancellation.
 Web and Desktop expose the same three resource-tab kinds. Computer content branches
 on the execution Computer's canonical BrowserSnapshot.host/display capability,
 not the viewing client's isDesktop flag. A native local Computer has no remote
-desktop; Desktop can still view and, when authorized, control a dockerDesktop Worker.
+desktop; Desktop can still view and, when authorized, control a dockerDesktop Computer.
 
 AppLayout composes three full-height sibling regions: the global Computer rail,
 the middle business region (Session/Project sidebar and main page), and the right
@@ -570,7 +570,7 @@ SidebarComputerEntry fills the existing SidebarContainer/SidebarPrimaryNav slot
 below New chat. Your computer appears only for the target snapshot's host=docker
 and display.kind=dockerDesktop, opening the existing computer/nodeId tab. A Session
 route uses its bound nodeId and never substitutes rail selection while loading;
-other pages use the selected Computer. Desktop viewing a Docker Worker is allowed;
+other pages use the selected Computer. Desktop viewing a Docker Computer is allowed;
 a native local Computer has no remote entry. The ComputerInspector browser entry
 retains native bundled/My Chrome configuration and local actions.
 
@@ -648,8 +648,8 @@ header bypasses file admission; a configuration excluding Markdown still rejects
 independent iframe, separate from the Agent's browser profile, tabs and control.
 It does not attach a Browser MCP target or invoke the Desktop browser host. Honor
 the destination's embedding restrictions, including CSP and X-Frame-Options. Do
-not bypass them or proxy a remote Worker's localhost. Preview reachability is the
-viewing client's network reachability; its localhost is not the selected Worker.
+not bypass them or proxy a remote Computer's localhost. Preview reachability is the
+viewing client's network reachability; its localhost is not the selected Computer.
 Each resource component owns loading/rendering/cleanup; existing capability owners
 continue to authorize file reads, browser operations and media.
 Files details opens Markdown by fileId; the tab strip's plus button, or the app
@@ -679,7 +679,7 @@ runs the existing noVNC/SDK cleanup and invalidates pending admissions. Retained
 independent webpage DOM does not retain or acquire Computer media authority. Showing content
 again reads the authoritative snapshot and requests fresh media authorization.
 Descriptors never hold tickets, controller epochs or sockets. A read-only viewer
-ending does not pause an Agent. A Human control stream ending retains the Worker's
+ending does not pause an Agent. A Human control stream ending retains the Computer's
 pause intent; shell actions never call resume implicitly. Browser configuration,
 pause/takeover/release and other Computer business actions stay in the Computer
 content. MCP settings retain only the built-in plugin enable/disable control.

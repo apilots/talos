@@ -153,7 +153,7 @@ async fn test_service_with_storage(
     let config = test_config();
     let message_queue =
         SessionMessageQueueService::new(10).expect("queue service should initialize");
-    let worker = crate::test_runtime::TestRuntimeSlot::default();
+    let runtime = crate::test_runtime::TestRuntimeSlot::default();
     let (coordinator, journal) = crate::test_runtime::durable_with_provider_and_fault_and_queue(
         storage.pool().clone(),
         coordinator,
@@ -161,10 +161,10 @@ async fn test_service_with_storage(
         agent_execution.admission_fault.clone(),
         message_queue.clone(),
         config.clone(),
-        worker.clone(),
+        runtime.clone(),
     )
     .await;
-    let coordinator = crate::test_support::with_worker_environment(
+    let coordinator = crate::test_support::with_local_environment(
         coordinator,
         Arc::new(
             crate::manager::Manager::new(
@@ -190,14 +190,14 @@ async fn test_service_with_storage(
     coordinator.session_harness(&scope).await.unwrap();
     let mut events = TimelineEventService::new(store.clone());
     events.sessions = Some(sessions.clone());
-    sessions.set_coordinator_id(worker.get().unwrap().coordinator_id().to_owned());
+    sessions.set_coordinator_id(runtime.get().unwrap().coordinator_id().to_owned());
     let event_service = Arc::new(events);
-    worker
+    runtime
         .get()
         .unwrap()
         .install(Arc::new(queue_dispatch_tests::TestAutomationSkills));
-    *agent_execution.worker_store.lock().unwrap() = Some(journal);
-    *agent_execution.worker.lock().unwrap() = Arc::downgrade(&worker);
+    *agent_execution.execution_store.lock().unwrap() = Some(journal);
+    *agent_execution.runtime.lock().unwrap() = Arc::downgrade(&runtime);
     let service = TurnService::new(
         AgentExecutionDriver::new(coordinator, event_service.clone(), sessions),
         Arc::new(agent_protocol::KeyedLocks::default()),
@@ -365,12 +365,14 @@ async fn create_test_session_record(_service: &TurnService, store: Arc<SqliteSes
         .expect("session record should be created");
 }
 
-fn worker_journal(execution: &RecordingAgentExecution) -> Arc<talos_store::SqliteExecutionStore> {
-    execution.worker_store.lock().unwrap().clone().unwrap()
+fn execution_journal(
+    execution: &RecordingAgentExecution,
+) -> Arc<talos_store::SqliteExecutionStore> {
+    execution.execution_store.lock().unwrap().clone().unwrap()
 }
 
 async fn wait_for_canonical_terminal(execution: &RecordingAgentExecution) {
-    let journal = worker_journal(execution);
+    let journal = execution_journal(execution);
     tokio::time::timeout(Duration::from_secs(1), async {
         loop {
             if journal.active_turn_state("s1").await.unwrap().is_none() {
@@ -383,16 +385,16 @@ async fn wait_for_canonical_terminal(execution: &RecordingAgentExecution) {
     .expect("canonical Turn should settle");
 }
 
-async fn seed_worker_fixture(
+async fn seed_execution_fixture(
     service: &TurnService,
     product: &SqliteSessionStore,
     execution: &RecordingAgentExecution,
     events: Vec<CanonicalAgentEvent>,
 ) {
-    let journal = execution.worker_store.lock().unwrap().clone().unwrap();
-    let worker = execution.worker.lock().unwrap().upgrade().unwrap();
-    crate::test_runtime::seed_worker_events(
-        (service.execution.coordinator.as_ref(), &worker),
+    let journal = execution.execution_store.lock().unwrap().clone().unwrap();
+    let runtime = execution.runtime.lock().unwrap().upgrade().unwrap();
+    crate::test_runtime::seed_execution_events(
+        (service.execution.coordinator.as_ref(), &runtime),
         service.execution.sessions.as_ref(),
         product,
         journal.as_ref(),
@@ -404,8 +406,8 @@ async fn seed_worker_fixture(
     .await;
 }
 
-async fn fail_worker_fixture(execution: &RecordingAgentExecution, code: talos_error::ErrorCode) {
-    let journal = execution.worker_store.lock().unwrap().clone().unwrap();
+async fn fail_execution_fixture(execution: &RecordingAgentExecution, code: talos_error::ErrorCode) {
+    let journal = execution.execution_store.lock().unwrap().clone().unwrap();
     let scope = journal.session_scope("s1").await.unwrap().unwrap();
     let identity = journal
         .execution_state(&scope)
@@ -429,7 +431,7 @@ async fn fail_worker_fixture(execution: &RecordingAgentExecution, code: talos_er
         sequence: reducer.next_sequence(),
         occurred_at: 2,
         payload: CanonicalAgentEventPayload::TurnFailed(AgentTurnFailed {
-            error: TalosError::new(code, "Worker execution failed.").to_api_error(),
+            error: TalosError::new(code, "Execution failed.").to_api_error(),
             retryable: false,
         }),
     };
@@ -479,7 +481,7 @@ async fn provider_default_without_model_id_settles_the_turn() {
         .await
         .unwrap();
     let identity = talos_agent_api::AgentTurnRef::new("s1", &accepted.turn_id);
-    let events = worker_journal(&execution)
+    let events = execution_journal(&execution)
         .turn_events(&identity)
         .await
         .unwrap();
@@ -489,7 +491,7 @@ async fn provider_default_without_model_id_settles_the_turn() {
     assert!(service
         .execution
         .event_service
-        .pending_worker_settlements("s1")
+        .pending_settlements("s1")
         .await
         .unwrap()
         .is_empty());
@@ -528,7 +530,7 @@ async fn delivery_drain_joins_inflight_provider_through_business_completion() {
     tokio::time::timeout(Duration::from_secs(5), drain)
         .await
         .unwrap();
-    assert!(worker_journal(&execution)
+    assert!(execution_journal(&execution)
         .active_turn_state("s1")
         .await
         .unwrap()
@@ -536,11 +538,11 @@ async fn delivery_drain_joins_inflight_provider_through_business_completion() {
     assert!(service
         .execution
         .event_service
-        .pending_worker_settlements("s1")
+        .pending_settlements("s1")
         .await
         .unwrap()
         .is_empty());
-    let history = worker_journal(&execution)
+    let history = execution_journal(&execution)
         .turn_events(&talos_agent_api::AgentTurnRef::new("s1", &accepted.turn_id))
         .await
         .unwrap();

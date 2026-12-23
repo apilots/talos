@@ -416,11 +416,11 @@ async fn stdout_delivers_immediate_close_only_to_owned_subscription() {
                     subscription_id: "sub-1".into(),
                     session_id: "session-1".into(),
                     reason: SubscriptionTerminatedReason::Interrupted,
-                    message: "Worker cleanup remains unconfirmed.".into(),
+                    message: "Execution cleanup remains unconfirmed.".into(),
                     error: Some(
                         TalosError::new(
                             talos_error::ErrorCode::RunCleanupUnconfirmed,
-                            "Worker cleanup remains unconfirmed.",
+                            "Execution cleanup remains unconfirmed.",
                         )
                         .to_api_error(),
                     ),

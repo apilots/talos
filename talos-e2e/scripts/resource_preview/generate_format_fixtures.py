@@ -70,7 +70,7 @@ def generate(ffmpeg):
         add(name, mime, 'image', ext in ('png', 'jpg', 'webp'), width=160, height=96)
     svg = 'matrix-image.svg'
     (DEST / svg).write_text('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="96"><rect width="160" height="96" fill="#126543"/><text x="12" y="55" fill="white">Talos SVG</text></svg>')
-    add(svg, 'text/plain', 'text', text=(DEST / svg).read_text(), note='Files detects SVG as plain text; Worker file metadata can supply image/svg+xml.')
+    add(svg, 'text/plain', 'text', text=(DEST / svg).read_text(), note='Files detects SVG as plain text; Session source metadata can supply image/svg+xml.')
 
     doc = Document()
     doc.add_heading('Word preview first page', 0)

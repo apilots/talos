@@ -247,14 +247,14 @@ async fn create_session_permission_override_wins_over_configured_default() {
 #[tokio::test]
 async fn runtime_config_reload_changes_new_session_default_model() {
     let base_config = config_with_model("anthropic", "old-model");
-    let worker_config = Arc::new(std::sync::RwLock::new(base_config.clone()));
-    let coordinator = crate::test_support::with_worker_environment(
+    let runtime_config = Arc::new(std::sync::RwLock::new(base_config.clone()));
+    let coordinator = crate::test_support::with_local_environment(
         Arc::new(crate::test_support::NoopAgentCoordinator),
         Arc::new(
-            crate::manager::Manager::new(worker_config.clone(), Some(std::env::temp_dir()))
+            crate::manager::Manager::new(runtime_config.clone(), Some(std::env::temp_dir()))
                 .with_execution_history(Arc::new(
                     talos_store::SqliteExecutionStore::open(
-                        &tempfile::tempdir().unwrap().path().join("worker.sqlite"),
+                        &tempfile::tempdir().unwrap().path().join("execution.sqlite"),
                     )
                     .await
                     .unwrap(),
@@ -278,7 +278,7 @@ async fn runtime_config_reload_changes_new_session_default_model() {
 
     let mut reloaded_config = config_with_model("openai", "new-model");
     reloaded_config.llm = llm;
-    *worker_config.write().unwrap() = reloaded_config.clone();
+    *runtime_config.write().unwrap() = reloaded_config.clone();
     let session = service
         .create_session(create_session_params(source(), "default", None))
         .await
@@ -299,14 +299,14 @@ async fn requested_session_model_wins_when_provider_is_unchanged() {
     base_config.llm.provider = "anthropic".to_string();
     base_config.llm.model = "old-default".to_string();
     base_config.llm.anthropic.models = vec![provider_model("old-default")];
-    let worker_config = Arc::new(std::sync::RwLock::new(base_config.clone()));
-    let coordinator = crate::test_support::with_worker_environment(
+    let runtime_config = Arc::new(std::sync::RwLock::new(base_config.clone()));
+    let coordinator = crate::test_support::with_local_environment(
         Arc::new(crate::test_support::NoopAgentCoordinator),
         Arc::new(
-            crate::manager::Manager::new(worker_config.clone(), Some(std::env::temp_dir()))
+            crate::manager::Manager::new(runtime_config.clone(), Some(std::env::temp_dir()))
                 .with_execution_history(Arc::new(
                     talos_store::SqliteExecutionStore::open(
-                        &tempfile::tempdir().unwrap().path().join("worker.sqlite"),
+                        &tempfile::tempdir().unwrap().path().join("execution.sqlite"),
                     )
                     .await
                     .unwrap(),
@@ -330,7 +330,7 @@ async fn requested_session_model_wins_when_provider_is_unchanged() {
 
     let mut reloaded_config = talos_types::TalosConfig::default();
     reloaded_config.llm = llm;
-    *worker_config.write().unwrap() = reloaded_config.clone();
+    *runtime_config.write().unwrap() = reloaded_config.clone();
     let session = service
         .create_session(create_session_params(
             source(),
@@ -404,17 +404,17 @@ async fn existing_session_keeps_persisted_selection_when_default_changes() {
         "old-default",
     )));
     let home = tempfile::tempdir().unwrap();
-    let worker = crate::manager::Manager::new(config.clone(), Some(home.path().to_owned()))
+    let manager = crate::manager::Manager::new(config.clone(), Some(home.path().to_owned()))
         .with_execution_history(Arc::new(
-            talos_store::SqliteExecutionStore::open(&home.path().join("worker.sqlite"))
+            talos_store::SqliteExecutionStore::open(&home.path().join("execution.sqlite"))
                 .await
                 .unwrap(),
         ));
     let initial = config.read().unwrap().clone();
     let mut service = isolated_session_service(initial).await;
-    service.coordinator = crate::test_support::with_worker_environment(
+    service.coordinator = crate::test_support::with_local_environment(
         Arc::new(crate::test_support::NoopAgentCoordinator),
-        Arc::new(worker),
+        Arc::new(manager),
     );
     let original = service
         .create_session(create_session_params(source(), "default", None))
@@ -513,7 +513,7 @@ async fn create_session_uses_a_non_default_configured_workspace_definition() {
     let session = service
         .create_session(CreateSessionParams {
             workspace_id: service
-                .worker_environment(talos_types::LOCAL_COMPUTER_ID, "user-1")
+                .local_environment(talos_types::LOCAL_COMPUTER_ID, "user-1")
                 .await
                 .unwrap()
                 .workspace_info(super::SessionService::environment_context("user-1", None))
@@ -658,7 +658,7 @@ async fn model_selection_change_preserves_usage() {
         config.talos_paths().talos_home.clone(),
     )));
     service.coordinator =
-        crate::test_support::with_worker_environment(coordinator, Arc::new(environment));
+        crate::test_support::with_local_environment(coordinator, Arc::new(environment));
     service
         .patch_session(
             session.clone(),
@@ -752,7 +752,7 @@ async fn existing_control_plane_workspace_is_not_an_implicit_working_directory()
 }
 
 #[tokio::test]
-async fn list_sessions_and_load_record_hydrate_unified_columns_without_worker_rpc() {
+async fn list_sessions_and_load_record_hydrate_unified_columns_without_execution_host() {
     use talos_storage::Storage;
     use talos_store::session::SessionPageCursor;
 

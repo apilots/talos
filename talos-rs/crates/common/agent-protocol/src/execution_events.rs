@@ -3,7 +3,7 @@ use talos_agent_api::{AgentEvent, AgentRunMetrics, AgentTurnRef};
 
 use crate::AgentSessionContext;
 
-/// Exclusive position in one Worker's durable Session generation.
+/// Exclusive position in one execution runtime's durable Session generation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AgentSessionEventCursor {
@@ -29,7 +29,7 @@ pub enum AgentExecutionSettlement {
     },
 }
 
-/// Durable operation kind selected by the original Worker admission.
+/// Durable operation kind selected by the original execution admission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentExecutionPurpose {
@@ -83,7 +83,9 @@ impl AgentSessionEventsResult {
             || last.offset < 0
             || self.events.len() > MAX_EXECUTION_PAGE_EVENTS
         {
-            return Err(conflict("Worker event page has an invalid source position"));
+            return Err(conflict(
+                "Execution event page has an invalid source position",
+            ));
         }
         let mut offset = if let Some(after) = after_cursor {
             if after.session_id != session_id
@@ -91,7 +93,7 @@ impl AgentSessionEventsResult {
                 || after.offset < 0
             {
                 return Err(conflict(
-                    "Worker event page has a mismatched starting cursor",
+                    "Execution event page has a mismatched starting cursor",
                 ));
             }
             after.offset
@@ -113,7 +115,7 @@ impl AgentSessionEventsResult {
                 || fact.event.sequence == 0
             {
                 return Err(conflict(
-                    "Worker event page is oversized or not in source order",
+                    "Execution event page is oversized or not in source order",
                 ));
             }
             if let Some(supplement) = &fact.history_supplement {
@@ -122,7 +124,7 @@ impl AgentSessionEventsResult {
                     || !supplement.payloads.is_empty()
                 {
                     return Err(conflict(
-                        "Worker trajectory metadata must belong to its completed Turn",
+                        "Execution trajectory metadata must belong to its completed Turn",
                     ));
                 }
             }
@@ -142,16 +144,18 @@ impl AgentSessionEventsResult {
                     _,
                 ) => {
                     return Err(conflict(
-                        "Worker settlement metadata is missing or inconsistent",
+                        "Execution settlement metadata is missing or inconsistent",
                     ))
                 }
-                (_, Some(_)) => return Err(conflict("Worker progress cannot carry a settlement")),
+                (_, Some(_)) => {
+                    return Err(conflict("Execution progress cannot carry a settlement"))
+                }
                 (_, None) => {}
             }
             offset = fact.cursor.offset;
         }
         if offset != last.offset || (self.events.is_empty() && self.has_more) {
-            return Err(conflict("Worker page cursor skips facts"));
+            return Err(conflict("Execution page cursor skips facts"));
         }
         Ok(())
     }
@@ -179,7 +183,7 @@ pub enum AgentExecutionCommand {
     },
 }
 
-/// Worker-local auxiliary model usage, retained with its owning execution result.
+/// Local auxiliary model usage, retained with its owning execution result.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AgentMemoryModelUsage {
@@ -190,7 +194,7 @@ pub struct AgentMemoryModelUsage {
     pub timezone: String,
 }
 
-/// Read one sealed Worker-owned trajectory body in bounded UTF-8 chunks.
+/// Read one sealed execution trajectory body in bounded UTF-8 chunks.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgentExecutionPayloadParams {
     pub session: AgentSessionContext,

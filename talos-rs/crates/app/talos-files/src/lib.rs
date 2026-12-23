@@ -1,4 +1,4 @@
-//! Durable file resources owned by Worker Manager.
+//! Durable file resources owned by the local execution Manager.
 mod catalog;
 mod cursor;
 

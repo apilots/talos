@@ -25,7 +25,7 @@ vi.mock("@talos/sdk-app-server/desktop", async (importOriginal) => ({
   createElectronAppServerClient: () => ({ desktop: { computerIdentity: desktop.identity } }),
 }));
 const computers = { list: vi.fn(), read: vi.fn(), local: vi.fn() };
-const nodes = ["server-worker", "desktop-worker"].map((nodeId) => ({ nodeId }));
+const nodes = ["server-node", "desktop-node"].map((nodeId) => ({ nodeId }));
 function show() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -37,7 +37,7 @@ function show() {
 beforeEach(() => {
   vi.resetAllMocks();
   desktop.active = false;
-  desktop.identity.mockResolvedValue({ nodeId: "desktop-worker", controlPlaneEndpoint: null });
+  desktop.identity.mockResolvedValue({ nodeId: "desktop-node", controlPlaneEndpoint: null });
   useAppStore.setState({
     selectedComputers: {},
     connection: {
@@ -59,25 +59,25 @@ afterEach(() => {
   cleanup();
   resetTalosClientFactory();
 });
-it("selects the connected Server's own Worker as local in Web and keeps another Computer remote", async () => {
-  computers.local.mockResolvedValue({ nodeId: "server-worker" });
+it("selects the connected Server's own Computer as local in Web and keeps another Computer remote", async () => {
+  computers.local.mockResolvedValue({ nodeId: "server-node" });
   const { result } = show();
-  await waitFor(() => expect(result.current.selectedId).toBe("server-worker"));
-  expect(result.current.localId).toBe("server-worker");
-  result.current.select("desktop-worker");
-  await waitFor(() => expect(result.current.selectedId).toBe("desktop-worker"));
-  expect(result.current.localId).toBe("server-worker");
+  await waitFor(() => expect(result.current.selectedId).toBe("server-node"));
+  expect(result.current.localId).toBe("server-node");
+  result.current.select("desktop-node");
+  await waitFor(() => expect(result.current.selectedId).toBe("desktop-node"));
+  expect(result.current.localId).toBe("server-node");
 });
 it("waits for the initial directory before reading host identity once", async () => {
   let release!: (page: { data: typeof nodes; total: number; nextCursor: null }) => void;
   computers.list.mockReturnValue(new Promise((resolve) => { release = resolve; }));
-  computers.local.mockResolvedValue({ nodeId: "server-worker" });
+  computers.local.mockResolvedValue({ nodeId: "server-node" });
   const { result } = show();
   await waitFor(() => expect(computers.list).toHaveBeenCalledOnce());
   expect(computers.local).not.toHaveBeenCalled();
 
   act(() => { release({ data: nodes, total: 2, nextCursor: null }); });
-  await waitFor(() => expect(result.current.localId).toBe("server-worker"));
+  await waitFor(() => expect(result.current.localId).toBe("server-node"));
   expect(computers.local).toHaveBeenCalledOnce();
 });
 
@@ -88,20 +88,20 @@ it("reads host identity when the loaded directory is empty", async () => {
 });
 
 it("refreshes host identity on directory membership changes rather than heartbeat refreshes", async () => {
-  computers.local.mockResolvedValue({ nodeId: "server-worker" });
+  computers.local.mockResolvedValue({ nodeId: "server-node" });
   const { result } = show();
-  await waitFor(() => expect(result.current.localId).toBe("server-worker"));
+  await waitFor(() => expect(result.current.localId).toBe("server-node"));
   const identityReads = computers.local.mock.calls.length;
   await act(async () => { await result.current.list.refetch(); });
   expect(computers.local).toHaveBeenCalledTimes(identityReads);
 
-  computers.local.mockResolvedValue({ nodeId: "new-server-worker" });
-  computers.list.mockResolvedValue({ data: [...nodes, { nodeId: "new-server-worker" }], total: 3, nextCursor: null });
+  computers.local.mockResolvedValue({ nodeId: "new-server-node" });
+  computers.list.mockResolvedValue({ data: [...nodes, { nodeId: "new-server-node" }], total: 3, nextCursor: null });
   await act(async () => { await result.current.list.refetch(); });
-  await waitFor(() => expect(result.current.localId).toBe("new-server-worker"));
+  await waitFor(() => expect(result.current.localId).toBe("new-server-node"));
 });
 
-it("does not inject a shared Server's private Worker into another account's Computer list", async () => {
+it("does not inject a shared Server's private Computer into another account's Computer list", async () => {
   computers.local.mockResolvedValue({ nodeId: null });
   const { result } = show();
   await waitFor(() => expect(result.current.nodes).toHaveLength(2));
@@ -110,15 +110,15 @@ it("does not inject a shared Server's private Worker into another account's Comp
   expect(computers.read).not.toHaveBeenCalled();
 });
 
-it("uses Desktop process identity rather than the Server Worker as this computer", async () => {
+it("uses Desktop process identity rather than the Server Computer as this computer", async () => {
   desktop.active = true;
-  computers.local.mockResolvedValue({ nodeId: "server-worker" });
+  computers.local.mockResolvedValue({ nodeId: "server-node" });
   const { result } = show();
-  await waitFor(() => expect(result.current.localId).toBe("desktop-worker"));
-  await waitFor(() => expect(result.current.selectedId).toBe("desktop-worker"));
+  await waitFor(() => expect(result.current.localId).toBe("desktop-node"));
+  await waitFor(() => expect(result.current.selectedId).toBe("desktop-node"));
   expect(desktop.identity).toHaveBeenCalled();
   expect(computers.local).not.toHaveBeenCalled();
-  expect(result.current.nodes.map((node) => node.nodeId)).toEqual(["desktop-worker", "server-worker"]);
+  expect(result.current.nodes.map((node) => node.nodeId)).toEqual(["desktop-node", "server-node"]);
 });
 
 it("shows only the unregistered local Desktop on an initial cloud failure", async () => {
@@ -139,10 +139,10 @@ it("reads details from the Server without filling them from a cached directory r
     pages: [{ data: nodes, total: 2, nextCursor: null }], pageParams: [null],
   });
   computers.read.mockImplementation(() => new Promise(() => {}));
-  const { result } = renderHook(() => useComputer("server-worker"), {
+  const { result } = renderHook(() => useComputer("server-node"), {
     wrapper: createQueryWrapper(query),
   });
-  await waitFor(() => expect(computers.read).toHaveBeenCalledWith({ nodeId: "server-worker" }, expect.any(AbortSignal)));
+  await waitFor(() => expect(computers.read).toHaveBeenCalledWith({ nodeId: "server-node" }, expect.any(AbortSignal)));
   expect(result.current.data).toBeUndefined();
   expect(result.current.isPlaceholderData).toBe(false);
   query.clear();
@@ -151,32 +151,32 @@ it("reads details from the Server without filling them from a cached directory r
 it("preserves selection but withdraws remote detail after a cloud timeout", async () => {
   computers.local.mockResolvedValue({ nodeId: null });
   const scope = connectionScope(useAppStore.getState().connection);
-  useAppStore.getState().selectComputer(scope, "server-worker");
+  useAppStore.getState().selectComputer(scope, "server-node");
   computers.read.mockRejectedValue(new TalosApiError({ code: "timeout", message: "Timeout", localization: null }));
   const { result } = show();
   await waitFor(() => expect(result.current.error).toBeTruthy());
   expect(result.current.selected).toBeUndefined();
-  expect(result.current.selectedId).toBe("server-worker");
+  expect(result.current.selectedId).toBe("server-node");
 });
 
 it("hides stale Computer detail after a failed refetch and restores it after recovery", async () => {
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const { result } = renderHook(() => useComputer("server-worker"), {
+  const { result } = renderHook(() => useComputer("server-node"), {
     wrapper: createQueryWrapper(query),
   });
-  await waitFor(() => expect(result.current.data?.nodeId).toBe("server-worker"));
+  await waitFor(() => expect(result.current.data?.nodeId).toBe("server-node"));
   computers.read.mockRejectedValue(new TypeError("Offline"));
   await act(async () => { await result.current.refetch(); });
   await waitFor(() => expect(result.current.error).toBeTruthy());
   expect(result.current.data).toBeUndefined();
-  computers.read.mockResolvedValue({ nodeId: "server-worker", displayName: "Updated" });
+  computers.read.mockResolvedValue({ nodeId: "server-node", displayName: "Updated" });
   await act(async () => { await result.current.refetch(); });
   await waitFor(() => expect(result.current.data?.displayName).toBe("Updated"));
 });
 
 it("clears a remote selection only on an authoritative Server directory miss", async () => {
   const scope = connectionScope(useAppStore.getState().connection);
-  useAppStore.getState().selectComputer(scope, "server-worker");
+  useAppStore.getState().selectComputer(scope, "server-node");
   computers.read.mockRejectedValue(new TalosApiError({ code: "resourceNotFound", message: "Not found", localization: null }));
   const { result } = show();
   await waitFor(() => expect(result.current.selectedId).toBe(""));
@@ -187,20 +187,20 @@ it("preserves a local UUID selection while Desktop identity is pending", async (
   let finish!: (value: { nodeId: string }) => void;
   desktop.identity.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
   const scope = connectionScope(useAppStore.getState().connection);
-  useAppStore.setState({ selectedComputers: { [scope]: "desktop-worker" } });
+  useAppStore.setState({ selectedComputers: { [scope]: "desktop-node" } });
   computers.read.mockRejectedValue(new TalosApiError({ code: AppProtocol.ErrorCode.ResourceNotFound, message: "missing", localization: null }));
   const { result } = show();
   await waitFor(() => expect(result.current.error).toBeTruthy());
-  expect(result.current.selectedId).toBe("desktop-worker");
-  await act(() => Promise.resolve(finish({ nodeId: "desktop-worker" })));
-  await waitFor(() => expect(result.current.localId).toBe("desktop-worker"));
-  expect(result.current.selectedId).toBe("desktop-worker");
+  expect(result.current.selectedId).toBe("desktop-node");
+  await act(() => Promise.resolve(finish({ nodeId: "desktop-node" })));
+  await waitFor(() => expect(result.current.localId).toBe("desktop-node"));
+  expect(result.current.selectedId).toBe("desktop-node");
 });
 
 it("preserves live local registration fields outside the loaded directory page", async () => {
   desktop.active = true;
-  computers.list.mockResolvedValue({ data: [{ nodeId: "server-worker" }], total: 25, nextCursor: "next" });
-  computers.read.mockResolvedValue({ nodeId: "desktop-worker", displayName: "Registered local", ownerUserId: "alice", mode: "remote", status: "disabled", available: false });
+  computers.list.mockResolvedValue({ data: [{ nodeId: "server-node" }], total: 25, nextCursor: "next" });
+  computers.read.mockResolvedValue({ nodeId: "desktop-node", displayName: "Registered local", ownerUserId: "alice", mode: "remote", status: "disabled", available: false });
   const { result } = show();
   await waitFor(() => expect(result.current.selected?.displayName).toBe("Registered local"));
   expect(result.current.selected).toMatchObject({ ownerUserId: "alice", mode: "remote", status: "disabled" });

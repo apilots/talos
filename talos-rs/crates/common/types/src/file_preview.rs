@@ -19,7 +19,7 @@ pub enum FilePreviewSource {
     File {
         #[ts(rename = "fileId")]
         file_id: String,
-        /// Conversion Worker. Omission selects only the embedded Computer.
+        /// Conversion Computer. Omission selects only the local Computer.
         #[ts(rename = "nodeId", optional)]
         node_id: Option<String>,
     },
@@ -114,7 +114,7 @@ pub struct FilePreviewCloseResponse {
     pub closed: bool,
 }
 
-/// Internal resource data shared by service, filesystem and Worker owners.
+/// Internal resource data shared by service, filesystem and execution owners.
 /// JSON transports encode only at their boundary, like FileContentResponse.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FilePreviewBytes {
@@ -123,11 +123,11 @@ pub struct FilePreviewBytes {
     pub data: bytes::Bytes,
 }
 
-/// Preview operations on the selected Worker. The service derives Session roots
+/// Preview operations on the execution environment. The service derives Session roots
 /// and authorizes staged product File inputs. Handles own source and converted
 /// data until close or expiry; Session reads never reopen the root path.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum WorkerPreviewRequest {
+pub enum PreviewResourceRequest {
     Open {
         root: PathBuf,
         path: PathBuf,
@@ -162,7 +162,7 @@ pub enum WorkerPreviewRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum WorkerPreviewResponse {
+pub enum PreviewResourceResponse {
     Opened {
         handle: String,
         resource_path: String,

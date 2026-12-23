@@ -92,7 +92,7 @@ impl talos_agent::AgentSession for RecordingProvider {
     }
 }
 
-async fn test_worker_coordinator(
+async fn test_execution_coordinator(
     config: &TalosConfig,
     storage: &SqliteStorage,
     store: Arc<SqliteSessionStore>,
@@ -147,7 +147,7 @@ async fn test_worker_coordinator(
         } else {
             Err(TalosError::new(
                 ErrorCode::ResourceNotFound,
-                "Agent is not registered on this Worker",
+                "Agent is not registered on this execution runtime",
             ))
         }
     });
@@ -210,7 +210,7 @@ async fn test_gateway() -> ServiceGateway {
     let (storage, store) = test_session_storage().await;
     let directory = tempfile::tempdir().unwrap();
     let journal = Arc::new(
-        talos_store::SqliteExecutionStore::open(&directory.path().join("worker.sqlite"))
+        talos_store::SqliteExecutionStore::open(&directory.path().join("execution.sqlite"))
             .await
             .unwrap(),
     );
@@ -223,7 +223,7 @@ async fn test_gateway() -> ServiceGateway {
         journal.clone(),
         talos_agent::AgentHarnessServices::default(),
     );
-    let coordinator = test_worker_coordinator(
+    let coordinator = test_execution_coordinator(
         &config,
         &storage,
         store.clone(),
@@ -353,10 +353,10 @@ async fn gateway_start_turn_rejects_invalid_request() {
 }
 
 #[tokio::test]
-async fn gateway_config_allows_authorized_worker_owner() {
+async fn gateway_config_allows_authorized_owner() {
     let gateway = test_gateway().await;
 
-    // RecordingHandler grants access to the target Worker environment.
+    // RecordingHandler grants access to the target environment.
     // Configuration access follows the target Computer authorization.
     let config = gateway
         .get_config(
@@ -367,7 +367,7 @@ async fn gateway_config_allows_authorized_worker_owner() {
             },
         )
         .await
-        .expect("authorized owner should read Worker config");
+        .expect("authorized owner should read config");
     assert!(matches!(config, ConfigResponse::WebSearch { .. }));
 
     let expected = Box::<talos_types::WebSearchToolConfig>::default();
@@ -380,7 +380,7 @@ async fn gateway_config_allows_authorized_worker_owner() {
             },
         )
         .await
-        .expect("authorized owner should update Worker config");
+        .expect("authorized owner should update config");
     assert_eq!(updated, ConfigResponse::WebSearch { config: expected });
 }
 

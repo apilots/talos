@@ -7,7 +7,7 @@ async fn waiting_input_replays_the_committed_response_without_claiming_twice() {
     let (service, _event_service, store, _message_queue) =
         test_service(agent_execution.clone()).await;
     create_test_session_record(&service, store.clone()).await;
-    seed_worker_fixture(
+    seed_execution_fixture(
         &service,
         store.as_ref(),
         agent_execution.as_ref(),
@@ -41,7 +41,7 @@ async fn dynamic_tool_response_resumes_without_product_continuation_state() {
     )
     .await;
     create_test_session_record(&service, store.clone()).await;
-    seed_worker_fixture(
+    seed_execution_fixture(
         &service,
         store.as_ref(),
         agent_execution.as_ref(),
@@ -107,7 +107,7 @@ async fn dynamic_tool_response_resumes_without_product_continuation_state() {
         )
     );
     let journal = agent_execution
-        .worker_store
+        .execution_store
         .lock()
         .unwrap()
         .clone()
@@ -192,7 +192,7 @@ async fn cancel_pending_action(
     *execution.turn_errors_remaining.lock().unwrap() = 1;
     let (service, _, store, _) = test_service(execution.clone()).await;
     create_test_session_record(&service, store.clone()).await;
-    seed_worker_fixture(&service, &store, &execution, events).await;
+    seed_execution_fixture(&service, &store, &execution, events).await;
     let accepted = service
         .submit_user_action(
             test_session(),
@@ -204,7 +204,7 @@ async fn cancel_pending_action(
         .await
         .expect("cancel response should be accepted once");
     assert_eq!(accepted, UserActionState::Resuming);
-    let journal = execution.worker_store.lock().unwrap().clone().unwrap();
+    let journal = execution.execution_store.lock().unwrap().clone().unwrap();
     let identity = AgentTurnRef::new("s1", "turn-original");
     tokio::time::timeout(Duration::from_secs(3), async {
         loop {
@@ -221,7 +221,7 @@ async fn cancel_pending_action(
         }
     })
     .await
-    .expect("Worker must commit the terminal response");
+    .expect("Execution runtime must commit the terminal response");
 
     let replay = service
         .submit_user_action(test_session(), "turn-original", "action-1", response, None)
@@ -238,7 +238,7 @@ async fn stale_user_action_response_cannot_reopen_a_terminal_turn() {
     let (service, _event_service, store, _message_queue) =
         test_service(agent_execution.clone()).await;
     create_test_session_record(&service, store.clone()).await;
-    seed_worker_fixture(
+    seed_execution_fixture(
         &service,
         &store,
         &agent_execution,
@@ -254,7 +254,7 @@ async fn stale_user_action_response_cannot_reopen_a_terminal_turn() {
         })
         .await
         .unwrap();
-    assert!(worker_journal(&agent_execution)
+    assert!(execution_journal(&agent_execution)
         .active_turn_state("s1")
         .await
         .unwrap()

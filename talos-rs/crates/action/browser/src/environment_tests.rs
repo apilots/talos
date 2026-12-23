@@ -2,7 +2,7 @@ use super::*;
 use crate::tests::Backend;
 use std::sync::atomic::Ordering;
 #[tokio::test]
-async fn dependency_change_fences_the_bound_backend_until_worker_restart() {
+async fn dependency_change_fences_the_bound_backend_until_runtime_restart() {
     let home = tempfile::tempdir().unwrap();
     let runtime = BrowserRuntime::new(
         home.path().into(),

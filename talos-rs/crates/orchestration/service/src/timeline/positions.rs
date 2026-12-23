@@ -7,7 +7,7 @@ use talos_error::{TalosError, TalosResult};
 use talos_store::session::{agent_execution::TimelinePosition, TimelineEventRecord};
 
 impl TimelineEventService {
-    pub(super) async fn worker_timeline_target(
+    pub(super) async fn local_timeline_target(
         &self,
         id: &str,
     ) -> TalosResult<(
@@ -28,11 +28,11 @@ impl TimelineEventService {
         {
             return Err(TalosError::authorization_denied());
         }
-        let worker = sessions
+        let environment = sessions
             .coordinator
-            .node_environment(talos_types::LOCAL_COMPUTER_ID, &binding.user_id)
+            .local_environment(talos_types::LOCAL_COMPUTER_ID, &binding.user_id)
             .await?;
-        Ok((worker, binding, scope))
+        Ok((environment, binding, scope))
     }
 
     pub(crate) async fn timeline(
@@ -44,16 +44,17 @@ impl TimelineEventService {
         if self.sessions.is_none() {
             let journal = self.execution_store.test_journal().await;
             let generation = self.history_generation(id).await?.unwrap_or_default();
-            talos_store::test_fixtures::seed_events(&journal.worker, id, generation, &[]).await?;
+            talos_store::test_fixtures::seed_events(&journal.execution, id, generation, &[])
+                .await?;
             let result = journal.timeline(id, generation, request.clone()).await?;
             self.probe.after_query(&request).await;
             return Ok(result);
         }
-        let (worker, binding, scope) = self.worker_timeline_target(id).await?;
+        let (environment, binding, scope) = self.local_timeline_target(id).await?;
         request.session_id = binding.id;
         request.agent_id = binding.agent_id;
         if request.acknowledge_offset.is_none() && request.settled_offset.is_none() {
-            request.generation = worker
+            request.generation = environment
                 .read_session_execution_state(scope.clone())
                 .await?
                 .map_or(0, |state| state.history_cursor.history_generation);
@@ -63,7 +64,7 @@ impl TimelineEventService {
             workspace_id: Some(binding.workspace_id),
             username: None,
         };
-        worker.session_timeline(context, request).await
+        environment.session_timeline(context, request).await
     }
 
     pub(super) async fn positions(

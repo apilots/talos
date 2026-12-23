@@ -86,7 +86,7 @@ impl AgentStore for SqliteAgentStore {
     ) -> TalosResult<()> {
         if definition.agent_id != target.agent_id {
             return Err(TalosError::internal(
-                "Worker returned an unexpected Agent identity.",
+                "Execution runtime returned an unexpected Agent identity.",
             ));
         }
         let now = chrono::Utc::now().timestamp().to_string();
@@ -109,7 +109,7 @@ impl AgentStore for SqliteAgentStore {
     ) -> TalosResult<AgentPresentation> {
         if definition.agent_id != target.agent_id {
             return Err(TalosError::internal(
-                "Worker returned an unexpected Agent identity.",
+                "Execution runtime returned an unexpected Agent identity.",
             ));
         }
         if target.agent_id.is_empty() || user_id.is_empty() {
@@ -188,7 +188,7 @@ impl AgentStore for SqliteAgentStore {
         Ok(saved)
     }
 
-    /// Retire one confirmed Worker deletion, clearing user presentation while
+    /// Retire one confirmed Agent deletion, clearing user presentation while
     /// retaining the durable Agent identity binding for historical sessions.
     async fn retire_definition(&self, target: &AgentRef) -> TalosResult<()> {
         let mut transaction = self.storage.begin_transaction().await?;
@@ -218,7 +218,7 @@ impl AgentStore for SqliteAgentStore {
     }
 
     /// Replace one authorized snapshot. Callers must acquire the inventory guard
-    /// before reading the Worker and retain it through this commit.
+    /// before reading the Agent definitions and retain it through this commit.
     async fn observe(&self, definitions: &[AgentDefinitionObservation]) -> TalosResult<()> {
         let now = chrono::Utc::now().timestamp().to_string();
         let active_ids: Vec<&str> = definitions.iter().map(|d| d.agent_id.as_str()).collect();

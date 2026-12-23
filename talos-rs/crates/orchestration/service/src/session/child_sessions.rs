@@ -24,8 +24,8 @@ impl SessionService {
         }
     }
 
-    /// Resolve the Worker-owned identity without reconstructing parent or path.
-    pub(crate) async fn worker_tree_identity(
+    /// Resolve the execution-owned identity without reconstructing parent or path.
+    pub(crate) async fn execution_tree_identity(
         &self,
         row: &SessionRecord,
     ) -> TalosResult<SessionTreeIdentity> {
@@ -111,7 +111,7 @@ impl SessionService {
             .eq(children.iter().map(|child| &child.subagent))
         {
             return Err(TalosError::internal(
-                "Worker child page identities do not match.",
+                "Child session page identities do not match.",
             ));
         }
         let children = children

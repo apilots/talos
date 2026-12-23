@@ -9,7 +9,7 @@ pub(super) struct SessionExecutionOwnership {
 }
 
 impl SessionService {
-    pub(crate) async fn supports_worker_execution(&self, session_id: &str) -> TalosResult<bool> {
+    pub(crate) async fn supports_execution(&self, session_id: &str) -> TalosResult<bool> {
         match self.ensure_execution_supported(session_id).await {
             Ok(()) => Ok(true),
             Err(error) if error.is_code(ErrorCode::InvalidRequest) => Ok(false),
@@ -22,7 +22,7 @@ impl SessionService {
         actor: &crate::Actor,
         session_id: &str,
     ) -> TalosResult<()> {
-        if actor.request_origin.is_remote() && !self.supports_worker_execution(session_id).await? {
+        if actor.request_origin.is_remote() && !self.supports_execution(session_id).await? {
             return Err(TalosError::new(
                 ErrorCode::ResourceNotFound,
                 "Session was not found.",
@@ -45,12 +45,12 @@ impl SessionService {
 
     pub(crate) async fn ensure_execution_supported(&self, session_id: &str) -> TalosResult<()> {
         self.session_store
-            .ensure_worker_execution_session(session_id)
+            .ensure_execution_session(session_id)
             .await?;
         Ok(())
     }
 
-    pub(crate) async fn ensure_worker_idle(
+    pub(crate) async fn ensure_session_idle(
         &self,
         record: &SessionRecord,
     ) -> TalosResult<(
@@ -76,7 +76,7 @@ impl SessionService {
     }
 
     /// Product projections and replication acknowledgements cannot grant admission.
-    /// A different manager may continue only after the authoritative Worker is idle.
+    /// A different manager may continue only after the authoritative runtime is idle.
     pub(crate) async fn prepare_execution(
         &self,
         record: &SessionRecord,
@@ -97,7 +97,7 @@ impl SessionService {
             if state.coordinator_id != manager && state.active_turn.is_some() {
                 return Err(TalosError::new(
                     ErrorCode::ActiveTurnRunning,
-                    "Session has a nonterminal Turn on its Worker.",
+                    "Session has a nonterminal Turn on its execution runtime.",
                 ));
             }
         }

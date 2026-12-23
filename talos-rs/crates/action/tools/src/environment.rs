@@ -1,4 +1,4 @@
-//! Worker-owned account environment and executable paths for local Bash and Grep.
+//! Local account environment and executable paths for local Bash and Grep.
 
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsStr;
@@ -16,10 +16,10 @@ use talos_tools_sandbox::{
 mod ripgrep;
 pub(crate) use ripgrep::RipgrepRecovery;
 
-/// Immutable account environment for one executing Worker. Construct at Worker
+/// Immutable account environment for the local execution runtime. Construct at
 /// startup from trusted operator configuration, not from an invocation or client.
 #[derive(Clone)]
-pub struct WorkerToolEnvironment {
+pub struct ToolEnvironment {
     configured: Vec<PathBuf>,
     implicit: Vec<PathBuf>,
     variables: Arc<BTreeMap<String, String>>,
@@ -27,8 +27,8 @@ pub struct WorkerToolEnvironment {
     ripgrep_recovery: Option<Arc<RipgrepRecovery>>,
 }
 
-impl WorkerToolEnvironment {
-    /// Capture the Worker account exports once and merge its PATH with trusted entries.
+impl ToolEnvironment {
+    /// Capture the account exports once and merge its PATH with trusted entries.
     /// Probe failures use only the configured and inherited entries; no global state is changed.
     pub async fn discover(configured: &[PathBuf], workspace_root: &Path) -> Self {
         let inherited = env::var_os("PATH");
@@ -37,12 +37,12 @@ impl WorkerToolEnvironment {
             Ok(variables) => tracing::info!(
                 os = env::consts::OS,
                 variable_count = variables.len(),
-                "Worker tool environment discovered"
+                "Tool environment discovered"
             ),
             Err(reason) => tracing::warn!(
                 os = env::consts::OS,
                 ?reason,
-                "Worker tool environment discovery unavailable; using configured and inherited entries"
+                "Tool environment discovery unavailable; using configured and inherited entries"
             ),
         }
         Self::from_discovery(configured, result.unwrap_or_default(), inherited.as_deref())
@@ -94,13 +94,13 @@ impl WorkerToolEnvironment {
     }
 
     /// Marks a product image that supplies ripgrep at build time. Set by the
-    /// trusted Worker composition root, never by a tool invocation.
+    /// trusted composition root, never by a tool invocation.
     pub fn with_packaged_ripgrep(mut self) -> Self {
         self.packaged_ripgrep = true;
         self
     }
 
-    /// Enables the native, user-approved route under the Worker's private home.
+    /// Enables the native, user-approved route under the runtime's private home.
     /// The managed directory is searched after configured, discovered and
     /// inherited paths, so an installed system executable keeps precedence.
     pub fn with_native_ripgrep(mut self, home: &Path, hostname: Option<&str>) -> Self {
@@ -118,9 +118,9 @@ impl WorkerToolEnvironment {
 
     pub(crate) fn missing_ripgrep(packaged: bool) -> talos_error::TalosError {
         let message = if packaged {
-            "The executing Worker image should already contain ripgrep (rg). Check its PATH (including agent.kernel.tools.environment.path_prepend), or rebuild or replace the image."
+            "The packaged image should already contain ripgrep (rg). Check its PATH (including agent.kernel.tools.environment.path_prepend), or rebuild or replace the image."
         } else {
-            "Grep requires ripgrep (rg) on the executing Worker. Install ripgrep there, or add its executable directory to agent.kernel.tools.environment.path_prepend, then restart the Worker."
+            "Grep requires ripgrep (rg) in the execution environment. Install ripgrep there, or add its executable directory to agent.kernel.tools.environment.path_prepend, then restart Talos."
         };
         talos_error::TalosError::new(talos_error::ErrorCode::ResourceNotFound, message)
     }
@@ -232,8 +232,8 @@ fn limit_environment(environment: &mut BTreeMap<String, String>) -> TalosResult<
         TalosError::new(
             talos_error::ErrorCode::ToolExecutionFailed,
             concat!(
-                "The executing Worker's required tool environment exceeds sandbox limits. ",
-                "Correct its environment and restart the Worker."
+                "The required tool environment exceeds sandbox limits. ",
+                "Correct its environment and restart Talos."
             ),
         )
     };
@@ -292,7 +292,7 @@ fn limit_environment(environment: &mut BTreeMap<String, String>) -> TalosResult<
             tracing::debug!(
                 name,
                 reason,
-                "Worker tool export omitted because it exceeds sandbox environment limits"
+                "Tool export omitted because it exceeds sandbox environment limits"
             );
             false
         } else {
@@ -304,7 +304,7 @@ fn limit_environment(environment: &mut BTreeMap<String, String>) -> TalosResult<
     if omitted_count > 0 {
         tracing::warn!(
             omitted_count,
-            "Worker tool exports omitted because they exceed sandbox environment limits"
+            "Tool exports omitted because they exceed sandbox environment limits"
         );
     }
     Ok(())
@@ -323,7 +323,7 @@ fn is_executable(path: &Path) -> bool {
             return false;
         };
         // SAFETY: path is a live NUL-terminated string. Test execute access using
-        // the Worker's effective UID/GID, including ACLs, not just file mode bits.
+        // the process effective UID/GID, including ACLs, not just file mode bits.
         metadata.is_file()
             && unsafe {
                 libc::faccessat(libc::AT_FDCWD, path.as_ptr(), libc::X_OK, libc::AT_EACCESS)

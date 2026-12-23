@@ -1,4 +1,4 @@
-"""Deterministic ACP V2 process for real SDK and Worker execution tests."""
+"""Deterministic ACP V2 process for real SDK and execution runtime tests."""
 
 import json
 import os

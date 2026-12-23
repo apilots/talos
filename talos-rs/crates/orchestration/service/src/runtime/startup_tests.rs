@@ -33,7 +33,7 @@ async fn live_turn_is_not_interrupted_until_last_runtime_lease_exits() {
             .is_some());
     }
     drop(lease);
-    // The execution store can outlive the Worker that opened it.
+    // The execution store can outlive the process that opened it.
     assert!(
         !ExecutionStartup::personal(&config)
             .await
@@ -56,7 +56,7 @@ async fn live_turn_is_not_interrupted_until_last_runtime_lease_exits() {
 }
 
 #[tokio::test]
-async fn second_personal_worker_waits_for_initialization() {
+async fn second_personal_runtime_waits_for_initialization() {
     let home = tempfile::tempdir().unwrap();
     let config = config(&home);
     let starter = ExecutionStartup::personal(&config).await.unwrap();
@@ -73,7 +73,7 @@ async fn second_personal_worker_waits_for_initialization() {
 }
 
 #[tokio::test]
-async fn exclusive_worker_excludes_personal_startup() {
+async fn exclusive_runtime_excludes_personal_startup() {
     let home = tempfile::tempdir().unwrap();
     let config = config(&home);
     let exclusive = ExecutionStartup::exclusive(&config).unwrap();

@@ -195,7 +195,7 @@ async fn open_test_application(database: &std::path::Path) -> TalosService {
             .await
             .unwrap(),
     );
-    let worker = Arc::new(talos_store::test_fixtures::store_from_pool(
+    let execution_history = Arc::new(talos_store::test_fixtures::store_from_pool(
         database,
         storage.pool().clone(),
     ));
@@ -205,9 +205,9 @@ async fn open_test_application(database: &std::path::Path) -> TalosService {
             Arc::new(std::sync::RwLock::new(config.clone())),
             Some(std::env::temp_dir()),
         )
-        .with_execution_history(worker.clone())
+        .with_execution_history(execution_history.clone())
         .with_worktrees(Arc::new(crate::workspace::WorktreeService::new(
-            worker,
+            execution_history,
             config.talos_paths().talos_home.clone(),
         ))),
     );
@@ -223,7 +223,7 @@ async fn open_test_application(database: &std::path::Path) -> TalosService {
 }
 
 #[tokio::test]
-async fn worker_worktree_binding_survives_reopen_and_scopes_preview() {
+async fn execution_worktree_binding_survives_reopen_and_scopes_preview() {
     let temp = tempfile::tempdir().unwrap();
     let base = temp.path().canonicalize().unwrap();
     let repository = base.join("repository");

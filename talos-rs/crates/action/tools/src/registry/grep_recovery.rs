@@ -25,7 +25,7 @@ impl ToolRegistry {
         if spec.source != ToolSource::Local || spec.internal_name != "grep" {
             return None;
         }
-        let recovery = self.worker_environment.ripgrep_recovery()?;
+        let recovery = self.tool_environment.ripgrep_recovery()?;
         let call_id = &invocation.call_id;
         let response = context.get_user_action_response(call_id);
         if response.is_none()

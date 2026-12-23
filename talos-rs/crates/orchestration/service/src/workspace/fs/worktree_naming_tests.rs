@@ -40,7 +40,7 @@ async fn naming_runs_outside_lock_and_replay_uses_receipt_not_model_input() {
     let root = temp.path().canonicalize().unwrap();
     let repo = root.join("repo");
     repository(&repo).await;
-    let store = SqliteExecutionStore::open(&root.join("worker.sqlite"))
+    let store = SqliteExecutionStore::open(&root.join("execution.sqlite"))
         .await
         .unwrap();
     let home = root.join(".talos");

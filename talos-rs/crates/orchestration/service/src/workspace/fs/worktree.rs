@@ -102,12 +102,12 @@ pub(super) async fn git(directory: &Path, arguments: &[&str]) -> TalosResult<Str
         .await
         .map_err(|_| TalosError::new(ErrorCode::Timeout, "The Git worktree operation timed out."))?
         .map_err(|error| {
-            TalosError::internal_with_source("Run Git on the execution Worker.", error)
+            TalosError::internal_with_source("Run Git in the execution environment.", error)
         })?;
     if !output.status.success() {
         let message = match arguments.first() {
             Some(&"-c") => "Could not create the Git worktree.",
-            _ => "Could not resolve a Git checkout on the execution Worker.",
+            _ => "Could not resolve a Git checkout in the execution environment.",
         };
         return Err(TalosError::new(ErrorCode::InvalidRequest, message)
             .context(format!("{message} Git exited with {}", output.status)));

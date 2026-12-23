@@ -109,12 +109,12 @@ it("requests Session Agent identity only when explicitly enabled", async () => {
   await client.sessions.get({ sessionId: "session", includeAgentIdentity: true });
   await client.sessions.list();
   await client.sessions.list({ projectId: null, limit: null, offset: null, includeAgentIdentity: false });
-  await client.sessions.list({ projectId: null, limit: null, offset: null, includeAgentIdentity: true, nodeId: "worker" });
+  await client.sessions.list({ projectId: null, limit: null, offset: null, includeAgentIdentity: true, nodeId: "computer" });
   expect(request.mock.calls.map(([url]) => url)).toEqual([
     "https://talos.test/v1/sessions/session", "https://talos.test/v1/sessions/session",
     "https://talos.test/v1/sessions/session?includeAgentIdentity=true",
     "https://talos.test/v1/capabilities",
     "https://talos.test/v1/sessions", "https://talos.test/v1/sessions",
-    "https://talos.test/v1/sessions?includeAgentIdentity=true&nodeId=worker",
+    "https://talos.test/v1/sessions?includeAgentIdentity=true&nodeId=computer",
   ]);
 });

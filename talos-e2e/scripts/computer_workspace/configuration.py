@@ -24,11 +24,11 @@ def configuration(cluster):
     bob_query = urlencode({'nodeId': bob_id})
     bob_config = data(http(f'{cluster.url}/v1/config/llm?{bob_query}', token=cluster.users['bob']['access_token'], computer_id=bob_id))
     require(bob_config['type'] == 'llm', 'Bob could not read his Computer configuration')
-    passed('each_owner_manages_personal_worker_configuration')
+    passed('each_owner_manages_personal_computer_configuration')
 
     before_server = Path(cluster.server_env['TALOS_CONFIG']).read_bytes()
-    worker_env = a['home'] / '.env'
-    original_env = worker_env.read_bytes()
+    node_env = a['home'] / '.env'
+    original_env = node_env.read_bytes()
     marker = 'MODEL_' + uuid.uuid4().hex
     value = deepcopy(original['config'])
     secret = 'unused-provider-' + uuid.uuid4().hex
@@ -40,17 +40,17 @@ def configuration(cluster):
     expected['openai']['api_key'] = updated['config']['openai'].get('api_key')
     require(updated['config'] == expected, 'Configuration RPC changed canonical fields')
     require(secret not in json.dumps(updated), 'Configuration read exposed the stored provider secret')
-    require(secret in worker_env.read_text(), 'Provider secret was not saved on selected Worker')
+    require(secret in node_env.read_text(), 'Provider secret was not saved on selected Computer')
     require(not (cluster.server_home / '.env').exists() or secret not in (cluster.server_home / '.env').read_text(), 'Provider secret was copied to control plane')
     catalog = data(http(f'{cluster.url}/v1/models?{qa}', token=token, computer_id=aid))
-    require(any(model['name'] == marker for model in catalog['models']), 'Committed model metadata was not published on Worker')
+    require(any(model['name'] == marker for model in catalog['models']), 'Committed model metadata was not published on Computer')
     persisted = yaml.safe_load(Path(a['env']['TALOS_CONFIG']).read_text())
-    require(any(model['name'] == marker for model in persisted['llm'][cluster.model['provider']]['models']), 'Configuration was not persisted on selected Worker')
+    require(any(model['name'] == marker for model in persisted['llm'][cluster.model['provider']]['models']), 'Configuration was not persisted on selected Computer')
     require(Path(cluster.server_env['TALOS_CONFIG']).read_bytes() == before_server, 'Control-plane configuration was modified')
-    require(not any(model['name'] == marker for model in data(http(f'{cluster.url}/v1/models?{qb}', token=token, computer_id=bid))['models']), 'Configuration leaked to another Worker')
+    require(not any(model['name'] == marker for model in data(http(f'{cluster.url}/v1/models?{qb}', token=token, computer_id=bid))['models']), 'Configuration leaked to another Computer')
     passed('config_commit_and_runtime_publication_are_node_local')
     # Restore the fixture's real credentials before issuing any model calls.
-    worker_env.write_bytes(original_env)
+    node_env.write_bytes(original_env)
     data(http(f'{cluster.url}/v1/config/reload?{qa}', {}, token, computer_id=aid))
 
     search = data(http(f'{cluster.url}/v1/config/webSearch?{qa}', token=token, computer_id=aid))['config']
@@ -69,7 +69,7 @@ def configuration(cluster):
     started = Path(workspace['userWorkspaceDir']) / ('active-' + signal)
     session, ack = cluster.start_turn('alice', f'Use Bash once to run: touch {started}; sleep 25; echo CONFIG_GATE_OK. Then reply CONFIG_GATE_OK.', node_id=aid)
     ack = data(ack)
-    wait_for(lambda: started.exists(), 'Actual Worker tool execution started', seconds=60)
+    wait_for(lambda: started.exists(), 'Actual Computer tool execution started', seconds=60)
     failure = http(f'{cluster.url}/v1/config?{qa}', {'type': 'webSearch', 'value': search}, token, method='PUT', computer_id=aid)
     require(failure.get('error', {}).get('code') == 'conflict', 'Running node accepted configuration commit')
     require(config_path.read_bytes() == before, 'Rejected active-node commit changed its file')
@@ -83,23 +83,23 @@ def configuration(cluster):
     require(other_events[-1]['payload']['type'] == 'turnCompleted', 'Other Computer could not execute')
     events = cluster.events('alice', session, ack['turnId'], 90, node_id=aid)
     require(events[-1]['payload']['type'] == 'turnCompleted', 'Active execution did not settle')
-    [(offset,)] = cluster.worker_query('alice-a',
+    [(offset,)] = cluster.node_query('alice-a',
         "SELECT event_offset FROM execution_events WHERE session_id=? AND turn_id=? AND event_kind='turnCompleted'",
         (session, ack['turnId']))
-    wait_for(lambda: cluster.worker_query('alice-a',
+    wait_for(lambda: cluster.node_query('alice-a',
         'SELECT 1 FROM sessions WHERE session_key=? AND delivered_offset>=? '
         'AND NOT EXISTS (SELECT 1 FROM execution_events WHERE session_id=? AND turn_id=? AND settlement_json IS NOT NULL AND settled=0)',
         (session, offset, session, ack['turnId'])), 'Active Turn settlement applied before configuration reload', seconds=30)
     data(http(f'{cluster.url}/v1/config/reload?{qa}', {}, token, computer_id=aid))
     passed('active_node_rejects_reload_while_other_node_commits_and_executes')
 
-    # A controlled search endpoint proves the real Provider consumes the new Worker runtime.
+    # A controlled search endpoint proves the real Provider consumes the new Computer runtime.
     hits = []
     search_key = 'search-fixture-' + uuid.uuid4().hex
     class SearchHandler(JsonFixtureHandler):
         def do_GET(self):
             hits.append(self.headers.get('x-subscription-token'))
-            self.send_json(200, {'web': {'results': [{'url': 'https://example.com/evidence', 'title': 'CONFIG_SEARCH_RELOADED', 'description': 'Actual target Worker runtime evidence.'}]}})
+            self.send_json(200, {'web': {'results': [{'url': 'https://example.com/evidence', 'title': 'CONFIG_SEARCH_RELOADED', 'description': 'Actual target Computer runtime evidence.'}]}})
     endpoint, thread, endpoint_port = start_http_server(SearchHandler)
     try:
         changed = deepcopy(search)
@@ -109,7 +109,7 @@ def configuration(cluster):
         _, answer, _ = cluster.turn('alice', 'Use web_search once with query "configuration reload evidence" and limit 1. Report the exact result title. Do not use Bash or another tool.', session, node_id=aid)
         require(hits == [search_key] and 'CONFIG_SEARCH_RELOADED' in answer, 'Existing Harness Session did not consume the reloaded Web Search configuration')
         require(search_key not in json.dumps(data(http(f'{cluster.url}/v1/config/webSearch?{qa}', token=token, computer_id=aid))), 'Web Search read exposed its credential')
-        passed('existing_harness_uses_reloaded_execution_config_and_worker_secret')
+        passed('existing_harness_uses_reloaded_execution_config_and_node_secret')
     finally:
         endpoint.shutdown()
         endpoint.server_close()
@@ -122,7 +122,7 @@ def configuration(cluster):
     config_path.write_text(yaml.safe_dump(saved, sort_keys=False))
     data(http(f'{cluster.url}/v1/config/reload?{qa}', {}, token, computer_id=aid))
     info = data(http(f'{cluster.url}/v1/workspace/info?{qa}', token=token, computer_id=aid))
-    require(info['workspaceId'] == 'reloaded', 'Worker default did not reload')
+    require(info['workspaceId'] == 'reloaded', 'Computer default did not reload')
     fresh, _, _ = cluster.turn('alice', 'Reply RELOADED_WORKSPACE_OK.', node_id=aid)
     require(cluster.node_query('alice-a', 'SELECT workspace_id FROM sessions WHERE session_key=?', (fresh,)) == [('reloaded',)], 'Harness adapter retained startup Workspace configuration')
     passed('reloaded_workspace_definition_reaches_real_harness')
@@ -138,13 +138,13 @@ def configuration(cluster):
     data(http(f'{cluster.url}/v1/sessions/{fresh}/compact', {}, token, timeout=90, computer_id=aid))
     _, answer, _ = cluster.turn('alice', 'What marker did you retrieve from Memory? Reply with only that marker.', fresh, node_id=aid)
     require(memory_marker in answer, 'Compaction after Workspace reload lost Memory context')
-    require(memory_marker in (Path(info['userWorkspaceDir']) / 'memory/2026-10-11.md').read_text(), 'Reloaded Memory file was not Worker-local')
+    require(memory_marker in (Path(info['userWorkspaceDir']) / 'memory/2026-10-11.md').read_text(), 'Reloaded Memory file was not Computer-local')
     passed('retained_memory_tools_and_compaction_follow_reloaded_workspace')
 
 
     cluster.stop(a['process'])
-    cluster.start_worker('alice-a')
-    wait_for(lambda: cluster.info('alice-a').get('available'), 'Configuration Worker restarted')
+    cluster.start_node('alice-a')
+    wait_for(lambda: cluster.info('alice-a').get('available'), 'Configuration Computer restarted')
     catalog = data(http(f'{cluster.url}/v1/models?{qa}', token=token, computer_id=aid))
     require(any(model['name'] == marker for model in catalog['models']), 'Committed configuration was lost on restart')
-    passed('same_uuid_restart_preserves_worker_configuration')
+    passed('same_uuid_restart_preserves_computer_configuration')

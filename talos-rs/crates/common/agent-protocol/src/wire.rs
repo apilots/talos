@@ -1,4 +1,4 @@
-//! Native Worker protocol data structures shared across service, store, and worker boundaries.
+//! Native execution protocol data structures shared across service, store, and runtime boundaries.
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

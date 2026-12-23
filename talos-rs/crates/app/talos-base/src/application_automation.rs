@@ -49,24 +49,28 @@ impl TalosApplicationRuntime {
     pub async fn shutdown(&self) -> TalosResult<()> {
         let automation_result = self.automation.shutdown().await;
         self.service.begin_execution_drain();
-        let execution_result = match &self.worker {
-            Some(worker) => worker.stop_execution(BACKGROUND_TASK_DRAIN_TIMEOUT).await,
+        let execution_result = match &self.execution {
+            Some(execution) => {
+                execution
+                    .stop_execution(BACKGROUND_TASK_DRAIN_TIMEOUT)
+                    .await
+            }
             None => Ok(()),
         };
         // Cursor recovery still needs the registered Harness until delivery finishes.
         let delivery_result =
             drain_product_delivery(&self.service, BACKGROUND_TASK_DRAIN_TIMEOUT).await;
-        let registration_result = match self.worker_registration.lock().await.take() {
+        let registration_result = match self.connections_session.lock().await.take() {
             Some(registration) => registration.shutdown().await,
             None => Ok(()),
         };
-        let background_result = match &self.worker {
-            Some(worker) => worker.shutdown_background_tasks().await,
+        let background_result = match &self.execution {
+            Some(execution) => execution.shutdown_background_tasks().await,
             None => Ok(()),
         };
-        let drain_result = match &self.worker {
-            Some(worker) => {
-                worker
+        let drain_result = match &self.execution {
+            Some(execution) => {
+                execution
                     .shutdown_harnesses(BACKGROUND_TASK_DRAIN_TIMEOUT)
                     .await
             }
@@ -84,14 +88,14 @@ impl TalosApplicationRuntime {
         let result = combine(result, delivery_result);
         let result = combine(result, background_result);
         let result = combine(result, registration_result);
-        let result = if let Some(worker) = &self.worker {
-            let result = combine(result, worker.browser().shutdown().await);
-            combine(result, worker.plugin_manager().shutdown_mcp().await)
+        let result = if let Some(execution) = &self.execution {
+            let result = combine(result, execution.browser().shutdown().await);
+            combine(result, execution.plugin_manager().shutdown_mcp().await)
         } else {
             result
         };
-        let result = match &self.worker_rpc {
-            Some(rpc) => combine(result, rpc.shutdown().await),
+        let result = match &self.execution_host {
+            Some(host) => combine(result, host.shutdown().await),
             None => result,
         };
         {
@@ -217,7 +221,7 @@ pub(super) fn combine(
 
 #[cfg(feature = "server")]
 pub(super) async fn shutdown_server(
-    worker: Option<&talos_service::runtime::ExecutionRuntime>,
+    execution: Option<&talos_service::runtime::ExecutionRuntime>,
     automation: &Automation,
     service: &talos_service::TalosService,
     lifecycle: &Arc<ServerLifecycle>,
@@ -236,10 +240,12 @@ pub(super) async fn shutdown_server(
     );
     let result = automation.shutdown().await;
     service.begin_execution_drain();
-    let result = match worker {
-        Some(worker) => combine(
+    let result = match execution {
+        Some(execution) => combine(
             result,
-            worker.stop_execution(BACKGROUND_TASK_DRAIN_TIMEOUT).await,
+            execution
+                .stop_execution(BACKGROUND_TASK_DRAIN_TIMEOUT)
+                .await,
         ),
         None => result,
     };
@@ -247,16 +253,16 @@ pub(super) async fn shutdown_server(
         result,
         drain_product_delivery(service, BACKGROUND_TASK_DRAIN_TIMEOUT).await,
     );
-    if let Some(worker) = worker {
-        if let Err(err) = worker
+    if let Some(execution) = execution {
+        if let Err(err) = execution
             .shutdown_harnesses(BACKGROUND_TASK_DRAIN_TIMEOUT)
             .await
         {
             warn!(error = %err, "background task drain failed on shutdown");
         }
     }
-    let result = match worker {
-        Some(worker) => combine(result, worker.plugin_manager().shutdown_mcp().await),
+    let result = match execution {
+        Some(execution) => combine(result, execution.plugin_manager().shutdown_mcp().await),
         None => result,
     };
     lifecycle.store(ServerLifecycleState::Stopped);
@@ -265,7 +271,7 @@ pub(super) async fn shutdown_server(
 
 #[cfg(all(test, feature = "relay-client"))]
 #[path = "automation_e2e_tests.rs"]
-mod worker_tests;
+mod automation_e2e_tests;
 
 #[cfg(test)]
 #[path = "application_automation_tests.rs"]

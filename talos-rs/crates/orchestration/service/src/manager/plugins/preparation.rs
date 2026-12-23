@@ -22,7 +22,7 @@ pub(super) struct PreparedServiceChange {
 }
 
 impl PluginManagerService {
-    /// Authenticated private Worker preparation. No execution/configuration reservation is held.
+    /// Authenticated private plugin preparation. No execution/configuration reservation is held.
     pub async fn prepare_plugin_change(
         &self,
         actor: EnvironmentContext,
@@ -195,7 +195,7 @@ fn fingerprint(change: &PluginChange) -> TalosResult<[u8; 32]> {
 fn expired() -> TalosError {
     TalosError::new(
         ErrorCode::Conflict,
-        "The plugin preparation expired or its Worker restarted. Prepare it again.",
+        "The plugin preparation expired or the runtime restarted. Prepare it again.",
     )
 }
 

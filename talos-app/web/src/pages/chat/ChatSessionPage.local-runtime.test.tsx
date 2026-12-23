@@ -34,7 +34,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   resetChatSessionPageMocks();
   Element.prototype.scrollIntoView = vi.fn();
-  api.identity.mockResolvedValue({ nodeId: "desktop-worker", controlPlaneEndpoint: null });
+  api.identity.mockResolvedValue({ nodeId: "desktop-node", controlPlaneEndpoint: null });
   api.read.mockRejectedValue(new TypeError("Directory unavailable"));
   useAppStore.setState({
     selectedComputers: {},
@@ -49,10 +49,10 @@ beforeEach(() => {
 afterEach(cleanup);
 
 it.each([
-  ["desktop-worker", "ready", false, "desktop-worker"],
+  ["desktop-node", "ready", false, "desktop-node"],
   ["local", "ready", false, null],
-  ["remote-worker", "ready", true, "desktop-worker"],
-  ["desktop-worker", "restarting", true, "desktop-worker"],
+  ["remote-node", "ready", true, "desktop-node"],
+  ["desktop-node", "restarting", true, "desktop-node"],
 ] as const)("offline directory: %s with local runtime %s has composer disabled=%s", async (nodeId, kind, disabled, identityNodeId) => {
   api.identity.mockResolvedValue({ nodeId: identityNodeId, controlPlaneEndpoint: null });
   const mocks = getChatSessionPageMocks();

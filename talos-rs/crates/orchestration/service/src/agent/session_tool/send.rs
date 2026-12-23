@@ -327,7 +327,7 @@ impl ExecutionEngine {
             }
             // Shield one admission through permit consumption. The retry timer
             // stays in the request, so cancellation cannot schedule another send.
-            let worker = self.clone();
+            let execution = self.clone();
             let bind = bind.clone();
             let origin = send.origin.clone();
             let input = send.input.clone();
@@ -343,7 +343,7 @@ impl ExecutionEngine {
                         input,
                         chrono::Utc::now().timestamp(),
                     )?;
-                    worker
+                    execution
                         .admit_input(
                             AgentInputParams {
                                 session_input: Some(origin),
@@ -371,7 +371,7 @@ impl ExecutionEngine {
                         .await?;
                     Ok(identity)
                 } else {
-                    let started = worker
+                    let started = execution
                         .submit_local_input(
                             &binding,
                             &bind,

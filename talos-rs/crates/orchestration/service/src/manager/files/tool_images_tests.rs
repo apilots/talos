@@ -14,7 +14,7 @@ async fn screenshots_use_owned_files_and_preserve_completed_uploads_on_later_fai
         .await
         .unwrap();
     let service = FileService::connect(&config).await.unwrap();
-    let images: Arc<dyn ToolImageStore> = InvocationFiles::for_worker(service.clone());
+    let images: Arc<dyn ToolImageStore> = InvocationFiles::for_execution(service.clone());
     let png = Attachment::new(
         AttachmentKind::Image,
         "screenshot.png",
@@ -65,7 +65,7 @@ async fn screenshots_use_owned_files_and_preserve_completed_uploads_on_later_fai
 }
 
 #[tokio::test]
-async fn registered_worker_keeps_tool_outputs_local_and_rejects_foreign_ids() {
+async fn registered_runtime_keeps_tool_outputs_local_and_rejects_foreign_ids() {
     let home = tempfile::tempdir().unwrap();
     let config = file_config(home.path());
     talos_store::SqliteExecutionStore::open(&config.talos_paths().sqlite_db)
@@ -117,7 +117,7 @@ async fn registered_worker_keeps_tool_outputs_local_and_rejects_foreign_ids() {
 }
 
 #[tokio::test]
-async fn library_filters_by_worker_session_before_pagination() {
+async fn library_filters_by_execution_session_before_pagination() {
     use crate::agent::execution_history::tests::{admit_turn_with_input, scope};
     use talos_types::FileListRequest;
     let home = tempfile::tempdir().unwrap();
@@ -126,7 +126,7 @@ async fn library_filters_by_worker_session_before_pagination() {
         .await
         .unwrap();
     let files = FileService::connect(&config).await.unwrap();
-    let images = InvocationFiles::for_worker(files.clone());
+    let images = InvocationFiles::for_execution(files.clone());
     let actor = Actor::regular("user-1");
     let png = Attachment::new(
         AttachmentKind::Image,

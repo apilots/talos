@@ -42,7 +42,7 @@ def require(condition, message):
     net_require(condition, message)
 
 
-def require_loopback_listeners(pid, message="Registered Worker opened a non-loopback TCP listener"):
+def require_loopback_listeners(pid, message="Registered Computer opened a non-loopback TCP listener"):
     listeners = subprocess.run(
         ["lsof", "-nP", "-a", "-p", str(pid), "-iTCP", "-sTCP:LISTEN", "-Fn"],
         capture_output=True,
@@ -154,12 +154,12 @@ class Cluster:
     def __init__(
         self,
         dream_maintenance=False,
-        worker_transport="outbound",
+        node_transport="outbound",
         certificate_san="IP:127.0.0.1",
         node_names=("talos-a", "talos-b"),
     ):
-        require(worker_transport == "outbound", "Only outbound WSS Relay transport is supported")
-        self.worker_transport = worker_transport
+        require(node_transport == "outbound", "Only outbound WSS Relay transport is supported")
+        self.node_transport = node_transport
         self.dream_maintenance = dream_maintenance
         self.certificate_san = certificate_san
         self.node_names = tuple(node_names)
@@ -258,7 +258,7 @@ class Cluster:
             if not is_control_plane:
                 document["workspaces"] = {
                     "default_workspace_id": "remote-team",
-                    "definitions": [{"workspace_id": "remote-team", "root_prefix": "worker-workspaces"}],
+                    "definitions": [{"workspace_id": "remote-team", "root_prefix": "computer-workspaces"}],
                 }
         path = conf / "talos.yaml"
         path.write_text(yaml.safe_dump(document, sort_keys=False))
@@ -457,10 +457,6 @@ class Cluster:
             )
             data(http(node_url + "/v1/user", token=self.users[owner]["access_token"]))
         return record
-
-    def start_worker(self, name):
-        """Compatibility helper to start or restart a registered talos-server node."""
-        return self.start_node(name)
 
     def start(self, require_model=True):
         self.start_control_plane()
@@ -738,9 +734,6 @@ class Cluster:
         with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as conn:
             return conn.execute(sql, params).fetchall()
 
-    def worker_query(self, name, sql, params=()):
-        return self.node_query(name, sql, params)
-
     def connections_query(self, sql, params=()):
         db_path = self.connections_home / "data/connections.db"
         with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as conn:
@@ -773,9 +766,6 @@ class Cluster:
             source.seek(offset)
             return json.loads(source.read(size))
 
-    def last_worker_event(self, name, session):
-        return self.last_node_event(name, session)
-
     def wait_node_settlement(self, name, session_id):
         marker_name = hashlib.sha256(session_id.encode()).hexdigest() + ".json"
         marker_path = self.nodes[name]["home"] / "data/execution-admission" / marker_name
@@ -785,9 +775,6 @@ class Cluster:
             return marker["active"] is None and marker["cleanup_confirmed"]
 
         wait_for(settled, "Node terminal cursor committed before restart", 40)
-
-    def wait_worker_settlement(self, name, session_id):
-        return self.wait_node_settlement(name, session_id)
 
     def verify_file(self, name, filename, marker):
         matches = list(self.nodes[name]["home"].rglob(filename))

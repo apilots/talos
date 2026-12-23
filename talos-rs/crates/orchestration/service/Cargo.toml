@@ -6,7 +6,7 @@ authors.workspace = true
 license.workspace = true
 
 [features]
-# Optional third-party execution for personal-computer Workers.
+# Optional third-party execution for local computer runtimes.
 acp = ["acp-codex", "acp-antigravity", "acp-pi", "acp-claude"]
 acp-provisioning = ["dep:talos-agent-provider-acp"]
 acp-codex = ["acp-provisioning", "dep:talos-agent-provider-codex"]

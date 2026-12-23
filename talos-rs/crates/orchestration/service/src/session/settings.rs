@@ -100,11 +100,11 @@ impl SessionService {
         &self,
         record: &SessionRecord,
     ) -> talos_types::ModelSelection {
-        if let Ok(worker) = self
-            .worker_environment(talos_types::LOCAL_COMPUTER_ID, &record.user_id)
+        if let Ok(environment) = self
+            .local_environment(talos_types::LOCAL_COMPUTER_ID, &record.user_id)
             .await
         {
-            if let Ok(catalog) = worker
+            if let Ok(catalog) = environment
                 .list_models(
                     Self::environment_context(&record.user_id, Some(record.workspace_id.clone())),
                     agent_protocol::ModelListParams {

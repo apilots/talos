@@ -87,15 +87,15 @@ describe("SidebarContainer", () => {
     vi.useRealTimers();
   });
 
-  it("pauses both lists offline and recovers from a delayed Worker registration", async () => {
+  it("pauses both lists offline and recovers from a delayed Computer registration", async () => {
     vi.useFakeTimers();
     const state = useAppStore.getState();
-    state.selectComputer(connectionScope(state.connection), "worker");
+    state.selectComputer(connectionScope(state.connection), "computer");
     mocks.listSessions.mockResolvedValue([]);
     mocks.listProjects.mockRejectedValueOnce(new TypeError("Unavailable")).mockResolvedValue([]);
     const sidebar = (available: boolean) => (
       <MemoryRouter>
-        <SidebarContainer computer={{ nodeId: "worker", available } as import("@talos/sdk-core").AppProtocol.NodeInfo} />
+        <SidebarContainer computer={{ nodeId: "computer", available } as import("@talos/sdk-core").AppProtocol.NodeInfo} />
       </MemoryRouter>
     );
     const { rerender } = render(sidebar(false), { wrapper: createQueryWrapper() });
@@ -106,8 +106,8 @@ describe("SidebarContainer", () => {
 
     rerender(sidebar(true));
     await act(async () => { await vi.advanceTimersByTimeAsync(100); });
-    expect(mocks.listProjects).toHaveBeenCalledExactlyOnceWith("worker");
-    expect(mocks.listSessions).toHaveBeenCalledExactlyOnceWith("worker");
+    expect(mocks.listProjects).toHaveBeenCalledExactlyOnceWith("computer");
+    expect(mocks.listSessions).toHaveBeenCalledExactlyOnceWith("computer");
     expect(screen.getByRole("button", { name: "Retry now" })).toBeTruthy();
     await act(async () => { await vi.advanceTimersByTimeAsync(5_100); });
     expect(screen.queryByRole("alert")).toBeNull();

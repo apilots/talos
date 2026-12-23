@@ -54,7 +54,7 @@ impl ConfigService {
             Some(self.execution_gate.clone().try_write_owned().map_err(|_| {
                 TalosError::new(
                     talos_error::ErrorCode::Conflict,
-                    "Worker configuration cannot change while execution is active",
+                    "Execution configuration cannot change while execution is active",
                 )
             })?)
         } else {
@@ -122,7 +122,7 @@ impl ConfigService {
         let _execution_guard = self.execution_gate.clone().try_write_owned().map_err(|_| {
             TalosError::new(
                 talos_error::ErrorCode::Conflict,
-                "Worker configuration cannot change while execution is active",
+                "Execution configuration cannot change while execution is active",
             )
         })?;
         self.prepare_reload(ConfigReloadTrigger::Explicit)?

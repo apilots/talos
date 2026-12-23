@@ -90,24 +90,24 @@ class PreviewCluster(ContractAuthCluster):
         path.write_text(yaml.safe_dump(config, sort_keys=False))
         return env
 
-    def session(self, text, file_ids=(), worker="preview"):
+    def session(self, text, file_ids=(), node="preview"):
         ModelReply.text = text
-        node = self.nodes[worker]['node_id']
-        session, response = self.start_turn('alice', text.splitlines()[0], file_ids=file_ids, node_id=node)
+        node_id = self.nodes[node]['node_id']
+        session, response = self.start_turn('alice', text.splitlines()[0], file_ids=file_ids, node_id=node_id)
         ack = data(response)
-        events = self.events('alice', session, ack['turnId'], timeout=60, node_id=node)
+        events = self.events('alice', session, ack['turnId'], timeout=60, node_id=node_id)
         require(events[-1]['payload']['type'] == 'turnCompleted', 'Controlled resource Turn failed: ' + repr(events[-1]['payload']))
         wait_for(lambda: data(http(self.url + '/v1/sessions/' + session,
-            token=self.users['alice']['access_token'], computer_id=node))['session']['title'] == text.splitlines()[0],
+            token=self.users['alice']['access_token'], computer_id=node_id))['session']['title'] == text.splitlines()[0],
             'Generated preview Session title')
         return session
 
-    def start_preview_worker(self, name="preview", transport="outbound"):
+    def start_preview_node(self, name="preview", transport="outbound"):
         require(transport == "outbound", "Only outbound WSS Relay transport is supported")
         display_name = 'Preview Computer' if name == 'preview' else f'Preview Computer {name}'
         node_id, token, _ = self.enroll_node('alice', display_name)
         self.start_node(name, owner='alice', node_id=node_id, credential_token=token)
-        require(self.info(name)['available'], 'Preview execution Worker did not register')
+        require(self.info(name)['available'], 'Preview execution Computer did not register')
 
     def close(self):
         try:

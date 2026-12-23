@@ -19,7 +19,7 @@ async fn session_maintenance_excludes_turn_admission_until_it_finishes() {
         let release = release.clone();
         tokio::spawn(async move {
             service
-                .run_idle_worker_maintenance(session_id, move |_context| async move {
+                .run_idle_execution_maintenance(session_id, move |_context| async move {
                     entered.notify_one();
                     release.notified().await;
                     Ok(())
@@ -63,16 +63,16 @@ async fn session_maintenance_excludes_turn_admission_until_it_finishes() {
 }
 
 #[tokio::test]
-async fn idle_maintenance_skips_worker_activity_missing_from_the_server() {
-    let (service, _) = test_application_mode(TestAgentExecutionMode::WorkerStateActive).await;
-    let id = "maintenance-worker-running";
+async fn idle_maintenance_skips_execution_activity_missing_from_the_server() {
+    let (service, _) = test_application_mode(TestAgentExecutionMode::ExecutionStateActive).await;
+    let id = "maintenance-execution-running";
     service
         .create_http_session(&Actor::regular("member-user"), id)
         .await
         .unwrap();
     assert_eq!(
         service
-            .run_idle_worker_maintenance(id, |_| async { Ok(()) })
+            .run_idle_execution_maintenance(id, |_| async { Ok(()) })
             .await
             .unwrap(),
         None
@@ -97,7 +97,7 @@ fn profile_retention_request() -> agent_protocol::ProfileRetentionRequest {
 }
 
 #[tokio::test]
-async fn profile_retention_runs_only_when_embedded_worker_is_enabled() {
+async fn profile_retention_runs_only_when_local_computer_is_enabled() {
     let config = configured_test_config();
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     let (service, _) = test_application_with_storage(
@@ -118,7 +118,7 @@ async fn profile_retention_runs_only_when_embedded_worker_is_enabled() {
         .unwrap();
     assert_eq!(
         service
-            .retain_worker_profile(
+            .retain_local_profile(
                 &retention_target(&storage, talos_types::LOCAL_COMPUTER_ID).await,
                 profile_retention_request()
             )
@@ -135,7 +135,7 @@ async fn profile_retention_runs_only_when_embedded_worker_is_enabled() {
         .unwrap();
     assert_eq!(
         service
-            .retain_worker_profile(
+            .retain_local_profile(
                 &retention_target(&storage, talos_types::LOCAL_COMPUTER_ID).await,
                 profile_retention_request()
             )

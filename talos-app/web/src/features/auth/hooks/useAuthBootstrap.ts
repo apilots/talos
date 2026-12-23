@@ -40,8 +40,8 @@ export function useAuthBootstrap() {
           return;
         }
         setConnection({
-          ...(health.desktopWorker ? {
-            controlPlaneEndpoint: health.desktopWorker.controlPlaneEndpoint ?? undefined,
+          ...(health.desktopComputer ? {
+            controlPlaneEndpoint: health.desktopComputer.controlPlaneEndpoint ?? undefined,
           } : {}),
         });
         if (!health.auth_enabled) {

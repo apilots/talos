@@ -43,7 +43,7 @@ async fn timeline_recovery_does_not_settle_this_process_admission() {
         .await
         .unwrap()
         .active_turn
-        .expect("the Worker admission remains active while delivery is blocked");
+        .expect("the execution admission remains active while delivery is blocked");
     assert_eq!(recovered.active_turn, Some(active_before.active_turn));
     assert!(recovered.replay.events.iter().all(|event| !matches!(
         event.event.agent_event().unwrap().payload,
@@ -55,16 +55,16 @@ async fn timeline_recovery_does_not_settle_this_process_admission() {
 }
 
 #[tokio::test]
-async fn unavailable_worker_cannot_serve_projected_timeline_or_active_turn() {
+async fn unavailable_execution_cannot_serve_projected_timeline_or_active_turn() {
     // Make the actual timeline API unavailable as well as the execution state RPC.
     let config = configured_test_config();
-    let worker =
+    let manager =
         crate::manager::Manager::new(Arc::new(std::sync::RwLock::new(config.clone())), None);
     let (service, store) = test_application_with_environment(
-        TestAgentExecution::fixture(TestAgentExecutionMode::WorkerStateUnavailable),
+        TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionStateUnavailable),
         Arc::new(TestAgentCoordinator {}),
         config,
-        Some(Arc::new(worker)),
+        Some(Arc::new(manager)),
     )
     .await;
     let id = "offline-history";
@@ -89,7 +89,7 @@ async fn unavailable_worker_cannot_serve_projected_timeline_or_active_turn() {
 
 #[tokio::test]
 async fn concurrent_snapshots_do_not_wait_for_execution_reconciliation() {
-    let (service, _) = test_application_mode(TestAgentExecutionMode::WorkerStateBlocked).await;
+    let (service, _) = test_application_mode(TestAgentExecutionMode::ExecutionStateBlocked).await;
     let actor = Actor::regular("member-user");
     let id = "concurrent-snapshots";
     service.create_http_session(&actor, id).await.unwrap();

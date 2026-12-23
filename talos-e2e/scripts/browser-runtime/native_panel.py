@@ -68,12 +68,12 @@ def drive_turn(page, mode, navigate, filled, click):
         toggle.click()
         expect(panel).to_have_attribute('data-presentation', 'modal')
     if mode != 'background':
-        expect(panel.get_by_role('tab', selected=True)).to_have_text('Native Worker fixture')
+        expect(panel.get_by_role('tab', selected=True)).to_have_text('Native Computer fixture')
         page.screenshot(path=fixture.REPORT / f'agent-{mode}.png')
         toggle.click()
     expect(panel).to_have_count(0)
     click.set()
-    page.get_by_text('BROWSER_WORKER_ACCEPTANCE_OK').last.wait_for(timeout=45_000)
+    page.get_by_text('BROWSER_COMPUTER_ACCEPTANCE_OK').last.wait_for(timeout=45_000)
     expect(panel).to_have_count(0)
 
 

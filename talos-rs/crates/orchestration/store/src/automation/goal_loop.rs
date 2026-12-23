@@ -1,4 +1,4 @@
-//! Product-side bindings for Worker-owned automation.
+//! Product-side bindings for execution-owned automation.
 use crate::sqlite_helpers::{encode_json, StorageQueryExt};
 use std::sync::Arc;
 use talos_error::{TalosError, TalosResult};

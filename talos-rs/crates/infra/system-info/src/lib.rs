@@ -1,5 +1,5 @@
 //! Static metadata collection for registration and local Computer presentation.
-//! Call once when a Worker starts; this library owns platform differences and
+//! Call once at runtime startup; this library owns platform differences and
 //! collects only information visible to that process. Missing optional hardware
 //! is normal in containers. It never supplies identity, authorization or health.
 
@@ -8,12 +8,12 @@ use talos_types::{NodeNetworkInterface, NodeOperatingSystem, NodeSystemInfo};
 
 /// Collect a bounded static report, automatically selecting Linux or macOS.
 /// CPU/RAM/network collection runs off the async executor. GPU inspection is
-/// optional and bounded; it cannot prevent a Worker from starting.
+/// optional and bounded; it cannot prevent the runtime from starting.
 pub async fn collect() -> TalosResult<NodeSystemInfo> {
     let mut info = tokio::task::spawn_blocking(collect_system)
         .await
         .map_err(|error| {
-            TalosError::internal_with_source("Collect Worker system information.", error)
+            TalosError::internal_with_source("Collect host system information.", error)
         })??;
     let backends = match info.os {
         NodeOperatingSystem::Linux => wgpu::Backends::VULKAN,
@@ -48,7 +48,7 @@ fn collect_system() -> TalosResult<NodeSystemInfo> {
         _ => {
             return Err(TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
-                "Worker system metadata supports Linux and macOS.",
+                "Host system metadata supports Linux and macOS.",
             ))
         }
     };
@@ -78,7 +78,7 @@ fn collect_system() -> TalosResult<NodeSystemInfo> {
             .cpus()
             .len()
             .try_into()
-            .map_err(|error| TalosError::internal_with_source("Count Worker CPUs.", error))?,
+            .map_err(|error| TalosError::internal_with_source("Count host CPUs.", error))?,
         // A container's effective memory ceiling is more useful than its host's total.
         memory_bytes: system
             .cgroup_limits()

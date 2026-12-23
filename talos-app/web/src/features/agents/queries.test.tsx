@@ -15,26 +15,26 @@ it("queries Provider availability once per addressed Computer and waits while of
   vi.useFakeTimers();
   mocks.providers.mockImplementation(({ nodeId }: AppProtocol.GetNodeRequest) => Promise.resolve({ data: [
     { providerKind: "kernel", available: true },
-    { providerKind: "codex", available: nodeId === "worker-a" },
+    { providerKind: "codex", available: nodeId === "computer-a" },
   ] }));
   const cache = new QueryClient();
   const wrapper = ({ children }: PropsWithChildren) => <QueryClientProvider client={cache}>{children}</QueryClientProvider>;
   const { result, rerender, unmount } = renderHook(({ nodeId, online }) => useAgentProviders(nodeId, online), {
-    wrapper, initialProps: { nodeId: "worker-a", online: false },
+    wrapper, initialProps: { nodeId: "computer-a", online: false },
   });
   try {
     await act(() => vi.advanceTimersByTimeAsync(10_000));
     expect(mocks.providers).not.toHaveBeenCalled();
-    rerender({ nodeId: "worker-a", online: true });
+    rerender({ nodeId: "computer-a", online: true });
     await act(() => vi.advanceTimersByTimeAsync(1));
     expect(result.current.data?.data[1]?.available).toBe(true);
     await act(() => vi.advanceTimersByTimeAsync(10_000));
-    expect(mocks.providers).toHaveBeenCalledExactlyOnceWith({ nodeId: "worker-a" });
-    rerender({ nodeId: "worker-b", online: true });
+    expect(mocks.providers).toHaveBeenCalledExactlyOnceWith({ nodeId: "computer-a" });
+    rerender({ nodeId: "computer-b", online: true });
     await act(() => vi.advanceTimersByTimeAsync(1));
     expect(result.current.data?.data[1]?.available).toBe(false);
-    expect(mocks.providers.mock.calls).toEqual([[{ nodeId: "worker-a" }], [{ nodeId: "worker-b" }]]);
-    expect(mocks.client.mock.calls).toEqual([[{ nodeId: "worker-a" }], [{ nodeId: "worker-b" }]]);
+    expect(mocks.providers.mock.calls).toEqual([[{ nodeId: "computer-a" }], [{ nodeId: "computer-b" }]]);
+    expect(mocks.client.mock.calls).toEqual([[{ nodeId: "computer-a" }], [{ nodeId: "computer-b" }]]);
   } finally {
     unmount();
     cache.clear();
@@ -61,14 +61,14 @@ it("returns an empty page without querying /v1/agents when All Computers has 0 c
   }
 });
 
-it("recovers the selected definition after its Worker reconnects without remounting", async () => {
+it("recovers the selected definition after its Computer reconnects without remounting", async () => {
   vi.useFakeTimers();
-  const ref = { nodeId: "worker-b", agentId: "reviewer" };
+  const ref = { nodeId: "computer-b", agentId: "reviewer" };
   const agent: AppProtocol.AgentInfo = {
     summary: { agentRef: ref, activity: null, conversationSessionId: "fixed-session", name: "Reviewer", enabled: true, providerKind: "kernel", definitionRevision: 1, system: false, metadata: null, available: true },
     definition: { agentId: ref.agentId, conversationSessionId: "fixed-session", name: "Reviewer", enabled: true, description: "", providerKind: "kernel", definitionRevision: 1, system: false },
   };
-  mocks.read.mockRejectedValueOnce(new TalosApiError({ code: AppProtocol.ErrorCode.ServiceUnavailable, message: "Worker is reconnecting", localization: null })).mockResolvedValue(agent);
+  mocks.read.mockRejectedValueOnce(new TalosApiError({ code: AppProtocol.ErrorCode.ServiceUnavailable, message: "Computer is reconnecting", localization: null })).mockResolvedValue(agent);
   const cache = new QueryClient();
   const wrapper = ({ children }: PropsWithChildren) => <QueryClientProvider client={cache}>{children}</QueryClientProvider>;
   const { result } = renderHook(() => useAgent(ref), { wrapper });
@@ -83,7 +83,7 @@ it("refreshes a filtered Agent list on window focus and scoped catalog invalidat
   const cache = new QueryClient({ defaultOptions: { queries: { refetchOnWindowFocus: false } } });
   const wrapper = ({ children }: PropsWithChildren) => <QueryClientProvider client={cache}>{children}</QueryClientProvider>;
   const entry: AppProtocol.AgentSummary = {
-    agentRef: { nodeId: "worker-b", agentId: "reviewer" }, activity: null, conversationSessionId: "fixed-session",
+    agentRef: { nodeId: "computer-b", agentId: "reviewer" }, activity: null, conversationSessionId: "fixed-session",
     name: "Reviewer", enabled: true, providerKind: "kernel", definitionRevision: 1, system: false, metadata: null, available: false,
   };
   mocks.list
@@ -91,7 +91,7 @@ it("refreshes a filtered Agent list on window focus and scoped catalog invalidat
     .mockResolvedValueOnce({ data: [{ ...entry, available: true }], nextCursor: null })
     .mockResolvedValueOnce({ data: [{ ...entry, available: true, name: "Code reviewer" }], nextCursor: null });
   focusManager.setFocused(false);
-  const { result, unmount } = renderHook(() => useAgents("worker-b", "reviewer"), { wrapper });
+  const { result, unmount } = renderHook(() => useAgents("computer-b", "reviewer"), { wrapper });
   try {
     await waitFor(() => expect(result.current.data?.pages[0]?.data[0]).toEqual(entry));
     act(() => focusManager.setFocused(true));
@@ -99,9 +99,9 @@ it("refreshes a filtered Agent list on window focus and scoped catalog invalidat
     await act(() => cache.invalidateQueries({ queryKey: ["talos", "review", "agents"] }));
     await waitFor(() => expect(result.current.data?.pages[0]?.data[0]?.name).toBe("Code reviewer"));
     expect(mocks.list.mock.calls).toEqual(Array.from({ length: 3 }, () => [
-      { nodeId: "worker-b", query: "reviewer", cursor: undefined, limit: 50 },
+      { nodeId: "computer-b", query: "reviewer", cursor: undefined, limit: 50 },
     ]));
-    expect(mocks.client).toHaveBeenCalledWith({ nodeId: "worker-b" });
+    expect(mocks.client).toHaveBeenCalledWith({ nodeId: "computer-b" });
   } finally {
     unmount();
     cache.clear();
@@ -214,9 +214,9 @@ it("returns an empty page without querying /v1/agents when All Computers has 0 c
   }
 });
 
-it("recovers provider choices during Worker registration and bounds retries", async () => {
+it("recovers provider choices during Computer registration and bounds retries", async () => {
   vi.useFakeTimers();
-  const unavailable = new TalosApiError({ code: AppProtocol.ErrorCode.ServiceUnavailable, message: "Worker is reconnecting", localization: null });
+  const unavailable = new TalosApiError({ code: AppProtocol.ErrorCode.ServiceUnavailable, message: "Computer is reconnecting", localization: null });
   const ready = { data: [{ providerKind: "pi", available: true }] };
   mocks.providers.mockRejectedValueOnce(unavailable).mockResolvedValueOnce(ready).mockRejectedValue(unavailable);
   const cache = new QueryClient();

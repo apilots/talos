@@ -73,7 +73,7 @@ impl DesktopFixture {
         cloud_api: Option<String>,
         llm: Option<talos_config::LlmConfig>,
     ) -> Self {
-        // The actual Worker directory picker is confined to the process HOME.
+        // The actual execution directory picker is confined to the process HOME.
         // Keep all product state in an owned temporary child of that boundary.
         let home = tempfile::Builder::new()
             .prefix(".talos-desktop-test-")
@@ -228,18 +228,18 @@ mod job_identity;
 mod continuity;
 
 #[tokio::test]
-async fn desktop_worker_identity_returns_local_system_info_without_server_or_enrollment() {
+async fn desktop_computer_identity_returns_local_system_info_without_server_or_enrollment() {
     use talos_app_server::AppServerApplication;
 
     let fixture = DesktopFixture::new().await;
     let host = fixture.host("Offline laptop");
     fixture.stop.cancel();
     fixture.server.await.unwrap().unwrap();
-    assert!(host.worker.lock().await.is_none());
+    assert!(host.connections_session.lock().await.is_none());
     let expected = talos_types::DesktopComputerIdentityResponse {
         system_info: fixture
             .runtime
-            .worker
+            .execution
             .as_ref()
             .unwrap()
             .system_info()
@@ -293,15 +293,15 @@ async fn desktop_enrollment_registers_reuses_renamed_uuid_and_recovers_credentia
     }
     let host = Arc::new(fixture.host("Original laptop"));
     assert!(host
-        .enroll_worker(None, None)
+        .enroll_computer(None, None)
         .await
         .unwrap_err()
         .is_code(ErrorCode::Unauthenticated));
     fixture.login("user-1");
-    let identity = host.enroll_worker(None, None).await.unwrap();
+    let identity = host.enroll_computer(None, None).await.unwrap();
     assert_eq!(
         &identity.system_info,
-        fixture.runtime.worker.as_ref().unwrap().system_info()
+        fixture.runtime.execution.as_ref().unwrap().system_info()
     );
     let trust = fixture
         .config
@@ -354,16 +354,16 @@ async fn desktop_enrollment_registers_reuses_renamed_uuid_and_recovers_credentia
     let local = fixture
         .runtime
         .coordinator
-        .node_environment(talos_types::LOCAL_COMPUTER_ID, "user-1")
+        .local_environment(talos_types::LOCAL_COMPUTER_ID, "user-1")
         .await
         .unwrap();
-    // Server-owned registration relays HTTP requests to the same protected Worker instance.
+    // Server-owned registration relays HTTP requests to the same local instance.
     let relay_http = reqwest::Client::new();
     let create_req = talos_app_protocol::requests::ClientRequestParams::FsDirectoryCreate(
         talos_types::FsDirectoryCreateRequest {
             node_id: None,
             parent: fixture.home.path().into(),
-            name: "same-worker".into(),
+            name: "same-computer".into(),
         },
     );
     let relay_status = tokio::time::timeout(std::time::Duration::from_secs(10), async {
@@ -390,7 +390,7 @@ async fn desktop_enrollment_registers_reuses_renamed_uuid_and_recovers_credentia
     assert_eq!(relay_status, reqwest::StatusCode::OK);
     let directory = talos_types::FsDirectoryReadRequest {
         node_id: None,
-        path: Some(fixture.home.path().join("same-worker")),
+        path: Some(fixture.home.path().join("same-computer")),
     };
     assert!(local
         .read_directory(context.clone(), directory.clone())
@@ -420,7 +420,7 @@ async fn desktop_enrollment_registers_reuses_renamed_uuid_and_recovers_credentia
         .await
         .unwrap();
     host.stop_registration().await.unwrap();
-    assert!(!host.rpc.is_finished());
+    assert!(!host.execution_host.is_finished());
     assert!(local
         .read_directory(context.clone(), directory.clone())
         .await
@@ -441,17 +441,20 @@ async fn desktop_enrollment_registers_reuses_renamed_uuid_and_recovers_credentia
         reqwest::StatusCode::SERVICE_UNAVAILABLE
     );
     let restarted = fixture.host("Changed hostname");
-    assert_eq!(restarted.enroll_worker(None, None).await.unwrap(), identity);
+    assert_eq!(
+        restarted.enroll_computer(None, None).await.unwrap(),
+        identity
+    );
     assert_eq!(
         fixture.registered(&node_id).await.display_name,
         "User renamed laptop"
     );
     restarted.stop_registration().await.unwrap();
     std::fs::remove_file(&saved.credential_file).unwrap();
-    assert!(restarted.enroll_worker(None, None).await.is_err());
+    assert!(restarted.enroll_computer(None, None).await.is_err());
     assert_eq!(
         restarted
-            .enroll_worker(Some(node_id.clone()), None)
+            .enroll_computer(Some(node_id.clone()), None)
             .await
             .unwrap(),
         identity
@@ -479,7 +482,7 @@ async fn desktop_enrollment_registers_reuses_renamed_uuid_and_recovers_credentia
         .lease_expires_at
         .is_none());
     fixture.login("user-2");
-    assert!(restarted.enroll_worker(None, None).await.is_err());
+    assert!(restarted.enroll_computer(None, None).await.is_err());
     let nodes = fixture
         .connections
         .directory()
@@ -549,7 +552,7 @@ async fn desktop_observes_revoked_saved_registration_and_recovers_same_uuid() {
     let fixture = DesktopFixture::new().await;
     fixture.login("user-1");
     let first = fixture.host("Laptop");
-    let identity = first.enroll_worker(None, None).await.unwrap();
+    let identity = first.enroll_computer(None, None).await.unwrap();
     let node_id = identity.node_id.clone().unwrap();
     fixture.registered(&node_id).await;
     first.stop_registration().await.unwrap();
@@ -591,8 +594,8 @@ async fn desktop_observes_revoked_saved_registration_and_recovers_same_uuid() {
         .await
         .unwrap();
     replies.next_line().await.unwrap().unwrap();
-    let mut failures = restored.subscribe_worker_failures().unwrap();
-    assert!(restored.enroll_worker(None, None).await.is_err());
+    let mut failures = restored.subscribe_registration_failures().unwrap();
+    assert!(restored.enroll_computer(None, None).await.is_err());
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         while failures.borrow().is_none() {
             failures.changed().await.unwrap();
@@ -625,11 +628,53 @@ async fn desktop_observes_revoked_saved_registration_and_recovers_same_uuid() {
         .unwrap()
         .is_some());
     assert_eq!(
-        restored.enroll_worker(Some(node_id), None).await.unwrap(),
+        restored.enroll_computer(Some(node_id), None).await.unwrap(),
         identity
     );
     restored.stop_registration().await.unwrap();
     assert!(failures.borrow().is_none());
+    let mut startup_failures = restored.subscribe_execution_startup_failures().unwrap();
+    restored.execution_startup_failures.send_replace(Some(
+        TalosError::new(
+            ErrorCode::ServiceUnavailable,
+            "Execution runtime startup failed",
+        )
+        .to_api_error(),
+    ));
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while startup_failures.borrow().is_none() {
+            startup_failures.changed().await.unwrap();
+        }
+    })
+    .await
+    .unwrap();
+    let startup_notice = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let line = replies.next_line().await.unwrap().unwrap();
+            let notification: serde_json::Value = serde_json::from_str(&line).unwrap();
+            if notification["method"].as_str() == Some("desktop/computer/failed") {
+                break notification;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let startup_error: talos_error::ApiError =
+        serde_json::from_value(startup_notice["params"].clone()).unwrap();
+    assert_eq!(startup_error.message, "Execution runtime startup failed");
+    restored.execution_startup_failures.send_replace(None);
+    let ready_notice = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let line = replies.next_line().await.unwrap().unwrap();
+            let notification: serde_json::Value = serde_json::from_str(&line).unwrap();
+            if notification["method"].as_str() == Some("desktop/computer/ready") {
+                break notification;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(ready_notice["method"], "desktop/computer/ready");
     requests.shutdown().await.unwrap();
     host_task.await.unwrap().unwrap();
     fixture.runtime.shutdown().await.unwrap();
@@ -662,13 +707,13 @@ async fn desktop_pending_first_enrollment_requires_explicit_owned_uuid() {
     let store = YamlConfigStore::new(fixture.config.source_path());
     let host = fixture.host("Renamed host");
     assert!(host
-        .enroll_worker(None, None)
+        .enroll_computer(None, None)
         .await
         .unwrap_err()
         .is_code(ErrorCode::Conflict));
     assert!(store.load_agent_node().unwrap().runner.is_none());
     let identity = host
-        .enroll_worker(Some(created.node.node_id.clone()), None)
+        .enroll_computer(Some(created.node.node_id.clone()), None)
         .await
         .unwrap();
     assert_eq!(
@@ -707,7 +752,7 @@ async fn desktop_pending_first_enrollment_requires_explicit_owned_uuid() {
 #[tokio::test]
 async fn embedded_shutdown_retires_browser_ipc_before_returning() {
     let fixture = DesktopFixture::new().await;
-    let browser = fixture.runtime.worker.as_ref().unwrap().browser();
+    let browser = fixture.runtime.execution.as_ref().unwrap().browser();
     let socket = browser.start_ipc(fixture.home.path()).await.unwrap();
     assert!(tokio::net::UnixStream::connect(&socket).await.is_ok());
     fixture.runtime.shutdown().await.unwrap();
@@ -721,14 +766,14 @@ async fn embedded_shutdown_retires_browser_ipc_before_returning() {
 }
 
 #[tokio::test]
-async fn desktop_sign_out_releases_worker_lock_before_shared_sync_cleanup() {
+async fn desktop_sign_out_releases_connections_lock_before_shared_sync_cleanup() {
     use talos_app_protocol::requests::ClientRequest;
     use talos_app_server::AppServerApplication;
 
     let fixture = DesktopFixture::new().await;
     fixture.login("user-1");
     let host = fixture.host("Desktop");
-    let registration = host.worker.lock().await;
+    let registration = host.connections_session.lock().await;
     let anonymous = Actor::regular("anonymous");
     let clear = host.dispatch(
         &anonymous,
@@ -738,12 +783,12 @@ async fn desktop_sign_out_releases_worker_lock_before_shared_sync_cleanup() {
     assert!(futures_util::poll!(&mut clear).is_pending());
     assert!(!host.host.account_connections_allowed("user-1"));
 
-    // Model Sync enable holding its lifecycle lock while it needs the Worker.
+    // Model Sync enable holding its lifecycle lock while it needs the connections session.
     // The first suspend has finished and sign-out is waiting for registration.
     let lifecycle = host.host.lifecycle.try_lock().unwrap();
     drop(registration);
     assert!(futures_util::poll!(&mut clear).is_pending());
-    assert!(host.worker.try_lock().is_ok());
+    assert!(host.connections_session.try_lock().is_ok());
 
     let actor = Actor::regular("user-1").with_access_token("user-1");
     let enroll = host.dispatch(

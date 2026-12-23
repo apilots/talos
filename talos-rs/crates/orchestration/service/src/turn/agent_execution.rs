@@ -70,7 +70,7 @@ impl Drop for SessionMaintenanceGuard {
     }
 }
 
-/// Worker event delivery driver. The Worker commits execution facts
+/// Execution event delivery driver. Execution commits facts
 /// before admission returns. This driver publishes them and settles usage.
 #[derive(Clone)]
 pub(crate) struct AgentExecutionDriver {
@@ -265,7 +265,7 @@ impl AgentExecutionDriver {
         }
     }
 
-    /// The Worker checks the exact running Turn for both autonomous and client starts.
+    /// Execution checks the exact running Turn for both autonomous and client starts.
     pub(crate) async fn admit_running_input(
         &self,
         session: &talos_store::session::SessionRecord,

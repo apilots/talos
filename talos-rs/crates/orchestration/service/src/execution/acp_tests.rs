@@ -1,4 +1,4 @@
-//! Production Worker Harness and journal exercised with a real SDK process.
+//! Production execution Harness and journal exercised with a real SDK process.
 use super::ExecutionEngine;
 use crate::turn_test_support::{input_params, run_params, session_params, TEST_AGENT_ID};
 use agent_protocol::{
@@ -78,7 +78,7 @@ impl Fixture {
         let log = home.path().join("native.jsonl");
         let provider = setup(home.path(), &log);
         let journal = Arc::new(
-            talos_store::SqliteExecutionStore::open(&home.path().join("worker.sqlite"))
+            talos_store::SqliteExecutionStore::open(&home.path().join("execution.sqlite"))
                 .await
                 .unwrap(),
         );
@@ -336,7 +336,7 @@ async fn invoke(
         (events, settlement)
     })
     .await
-    .expect("SDK-backed Worker Turn must terminate")
+    .expect("SDK-backed Turn must terminate")
 }
 
 fn text(message: &AgentMessage) -> String {
@@ -358,7 +358,7 @@ fn finished(settlement: AgentRunSettlement) {
 }
 
 #[tokio::test]
-async fn acp_snapshot_is_canonical_through_worker_replay_and_history() {
+async fn acp_snapshot_is_canonical_through_execution_replay_and_history() {
     let fixture = Fixture::new().await;
     let home = tempfile::tempdir().unwrap();
     let config = Arc::new(RwLock::new(
@@ -708,7 +708,7 @@ async fn acp_shared_connection_survives_session_close_and_native_restart_resume(
         .iter()
         .any(|method| method == "session/resume"));
 
-    // Another Worker can clear the same home while this handle is idle.
+    // Another process can clear the same home while this handle is idle.
     let peer = fixture.reopen();
     let cursor = peer
         .read_session_execution_state(fixture.session.clone())
@@ -855,7 +855,7 @@ async fn worktree_binding_blocks_new_native_forks_but_preserves_retries() {
     let cutoff = harness.fork_session_history(fork.clone()).await.unwrap();
     let before = fixture.methods();
 
-    // The source acquired a Worker-owned checkout after the first Fork committed.
+    // The source acquired an execution-owned checkout after the first Fork committed.
     let binding = talos_types::SessionWorktreeBinding {
         checkout_root: checkout,
         git_directory: fixture._home.path().join(".git/worktrees/checkout"),

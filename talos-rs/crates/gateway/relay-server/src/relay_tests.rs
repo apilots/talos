@@ -11,7 +11,7 @@ use talos_app_protocol::relay::{
 };
 use talos_auth::Actor;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_types::{ConnectionAuth, NodeType};
+use talos_types::{ConnectionAuth, RuntimePolicy};
 use tokio::sync::{Mutex, RwLock};
 use tokio_tungstenite::{tungstenite::Message, MaybeTlsStream, WebSocketStream};
 
@@ -19,7 +19,7 @@ type HostSocket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 
 struct TestNode {
     owner_user_id: String,
-    node_type: NodeType,
+    runtime_policy: RuntimePolicy,
     lease_token: Option<String>,
     cancellation: CancellationToken,
     heartbeats: u64,
@@ -32,14 +32,14 @@ struct TestRelayAuthority {
 }
 
 impl TestRelayAuthority {
-    async fn register(&self, owner_user_id: &str, node_type: NodeType) -> ConnectionAuth {
+    async fn register(&self, owner_user_id: &str, runtime_policy: RuntimePolicy) -> ConnectionAuth {
         let node_id = uuid::Uuid::new_v4().to_string();
         let token = format!("lease-{}", uuid::Uuid::new_v4());
         self.nodes.write().await.insert(
             node_id.clone(),
             TestNode {
                 owner_user_id: owner_user_id.to_owned(),
-                node_type,
+                runtime_policy,
                 lease_token: Some(token.clone()),
                 cancellation: CancellationToken::new(),
                 heartbeats: 0,
@@ -120,7 +120,7 @@ impl RelayAuthority for TestRelayAuthority {
                 "Computer not found.",
             ));
         }
-        if node.node_type != NodeType::Personal {
+        if node.runtime_policy != RuntimePolicy::PersonalDesktop {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
                 "Cloud products use their Server product API directly.",
@@ -144,7 +144,7 @@ impl Drop for Fixture {
     }
 }
 impl Fixture {
-    async fn new(role: NodeType) -> Self {
+    async fn new(role: RuntimePolicy) -> Self {
         let authority = Arc::new(TestRelayAuthority::default());
         let owner = Actor::regular("alice");
         let auth = authority.register(&owner.user_id, role).await;
@@ -282,7 +282,7 @@ async fn reply(socket: &mut HostSocket, id: u64, body: &[u8]) {
 
 #[tokio::test]
 async fn forwards_existing_http_headers_and_bounded_body_without_business_storage() {
-    let fixture = Fixture::new(NodeType::Personal).await;
+    let fixture = Fixture::new(RuntimePolicy::PersonalDesktop).await;
     let mut host = fixture.host().await;
     let response = fixture.request("/v1/session", Body::from("typed-product-body"));
     let id = next_request(&mut host).await;
@@ -325,7 +325,7 @@ async fn forwards_existing_http_headers_and_bounded_body_without_business_storag
 
 #[tokio::test]
 async fn slow_file_response_does_not_block_an_independent_interactive_request() {
-    let fixture = Fixture::new(NodeType::Personal).await;
+    let fixture = Fixture::new(RuntimePolicy::PersonalDesktop).await;
     let mut host = fixture.host().await;
     let first = fixture.request("/v1/files/download", Body::empty());
     let first_id = next_request(&mut host).await;
@@ -373,7 +373,7 @@ async fn slow_file_response_does_not_block_an_independent_interactive_request() 
 
 #[tokio::test]
 async fn ownership_and_cloud_role_are_checked_before_opening_a_relay_stream() {
-    let personal = Fixture::new(NodeType::Personal).await;
+    let personal = Fixture::new(RuntimePolicy::PersonalDesktop).await;
     let denied = personal
         .relay
         .forward(
@@ -396,7 +396,7 @@ async fn ownership_and_cloud_role_are_checked_before_opening_a_relay_stream() {
         )
         .await
         .is_err());
-    let cloud = Fixture::new(NodeType::Managed).await;
+    let cloud = Fixture::new(RuntimePolicy::SharedServer).await;
     let denied = cloud
         .relay
         .forward(
@@ -409,8 +409,8 @@ async fn ownership_and_cloud_role_are_checked_before_opening_a_relay_stream() {
 }
 
 #[tokio::test]
-async fn lease_revocation_fails_pending_delivery_without_replacing_worker_publication() {
-    let fixture = Fixture::new(NodeType::Personal).await;
+async fn lease_revocation_fails_pending_delivery_without_replacing_execution_publication() {
+    let fixture = Fixture::new(RuntimePolicy::PersonalDesktop).await;
     let mut host = fixture.host().await;
     let pending = fixture.request("/v1/session", Body::empty());
     next_request(&mut host).await;
@@ -425,7 +425,7 @@ async fn lease_revocation_fails_pending_delivery_without_replacing_worker_public
 
 #[tokio::test]
 async fn silent_product_socket_expires_while_node_lease_heartbeats_remain_valid() {
-    let fixture = Fixture::new(NodeType::Personal).await;
+    let fixture = Fixture::new(RuntimePolicy::PersonalDesktop).await;
     let mut host = fixture.host().await;
     let pending = fixture.request("/v1/waiting", Body::empty());
     next_request(&mut host).await;
@@ -453,7 +453,7 @@ async fn silent_product_socket_expires_while_node_lease_heartbeats_remain_valid(
 
 #[tokio::test]
 async fn generic_file_hint_uses_file_lane_without_forwarding_account_credentials() {
-    let fixture = Fixture::new(NodeType::Personal).await;
+    let fixture = Fixture::new(RuntimePolicy::PersonalDesktop).await;
     let mut host = fixture.host().await;
     for (hint, expected) in [
         ("true", talos_app_protocol::relay::RelayLane::File),
@@ -503,7 +503,7 @@ async fn generic_file_hint_uses_file_lane_without_forwarding_account_credentials
 
 #[tokio::test]
 async fn bidirectional_media_stream_delivers_frames_with_backpressure_in_both_directions() {
-    let fixture = Fixture::new(NodeType::Personal).await;
+    let fixture = Fixture::new(RuntimePolicy::PersonalDesktop).await;
     let mut host = fixture.host().await;
 
     let mut owner_with_token = fixture.owner.clone();
@@ -661,7 +661,7 @@ async fn bidirectional_media_stream_delivers_frames_with_backpressure_in_both_di
 
 #[tokio::test]
 async fn dropping_media_stream_sends_cancel_to_host() {
-    let fixture = Fixture::new(NodeType::Personal).await;
+    let fixture = Fixture::new(RuntimePolicy::PersonalDesktop).await;
     let mut host = fixture.host().await;
 
     let relay = fixture.relay.clone();
@@ -700,7 +700,7 @@ async fn dropping_media_stream_sends_cancel_to_host() {
 
 #[tokio::test]
 async fn host_failure_propagates_to_media_rx_and_cancels_stream() {
-    let fixture = Fixture::new(NodeType::Personal).await;
+    let fixture = Fixture::new(RuntimePolicy::PersonalDesktop).await;
     let mut host = fixture.host().await;
 
     let relay = fixture.relay.clone();
@@ -751,7 +751,7 @@ async fn host_failure_propagates_to_media_rx_and_cancels_stream() {
 
 #[tokio::test]
 async fn lease_revocation_tears_down_active_media_stream() {
-    let fixture = Fixture::new(NodeType::Personal).await;
+    let fixture = Fixture::new(RuntimePolicy::PersonalDesktop).await;
     let mut host = fixture.host().await;
 
     let relay = fixture.relay.clone();
@@ -794,7 +794,7 @@ async fn lease_revocation_tears_down_active_media_stream() {
 
 #[tokio::test]
 async fn unauthorized_actor_is_rejected_by_open_media() {
-    let personal = Fixture::new(NodeType::Personal).await;
+    let personal = Fixture::new(RuntimePolicy::PersonalDesktop).await;
     let _host = personal.host().await;
 
     let non_owner = personal
@@ -824,7 +824,7 @@ async fn unauthorized_actor_is_rejected_by_open_media() {
         .await;
     assert!(admin_non_owner.is_err());
 
-    let cloud = Fixture::new(NodeType::Managed).await;
+    let cloud = Fixture::new(RuntimePolicy::SharedServer).await;
     let cloud_err = cloud
         .relay
         .open_media(
@@ -843,7 +843,7 @@ async fn unauthorized_actor_is_rejected_by_open_media() {
 
 #[tokio::test]
 async fn media_protocol_rejects_data_before_ready_and_mismatched_stream_kinds() {
-    let fixture = Fixture::new(NodeType::Personal).await;
+    let fixture = Fixture::new(RuntimePolicy::PersonalDesktop).await;
     let mut host = fixture.host().await;
 
     // 1. Data before MediaReady fails the media stream.

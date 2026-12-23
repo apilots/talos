@@ -1,4 +1,4 @@
-//! Product orchestration; executable definitions remain in Worker YAML.
+//! Product orchestration; executable definitions remain in local agent YAML.
 use super::TalosService;
 use crate::Actor;
 use agent_protocol::{
@@ -29,9 +29,9 @@ impl TalosService {
                 "Computer was not found.",
             ));
         }
-        let environment = self.access.worker_environment(actor, &node_id).await?;
+        let environment = self.access.local_environment(actor, &node_id).await?;
         environment
-            .list_agent_providers(crate::access::worker_environment_context(actor))
+            .list_agent_providers(crate::access::environment_context(actor))
             .await
     }
 
@@ -43,7 +43,7 @@ impl TalosService {
         let node_id = self.agent_management_node(actor, node).await?;
         self.access
             .coordinator()
-            .node_environment(&node_id, &actor.user_id)
+            .local_environment(&node_id, &actor.user_id)
             .await
     }
 
@@ -134,7 +134,7 @@ impl TalosService {
         if let AgentAvatar::Image { file_id } = avatar {
             let file = environment
                 .read_file(
-                    crate::access::worker_environment_context(actor),
+                    crate::access::environment_context(actor),
                     FileReadRequest {
                         file_id: file_id.clone(),
                     },
@@ -161,11 +161,11 @@ impl TalosService {
         let environment = self
             .access
             .coordinator()
-            .node_environment(&local.node_id, &actor.user_id)
+            .local_environment(&local.node_id, &actor.user_id)
             .await?;
         let definition = environment
             .read_agent_definition(
-                crate::access::worker_environment_context(actor),
+                crate::access::environment_context(actor),
                 AgentDefinitionReadParams {
                     agent_id: local.agent_id.clone(),
                 },
@@ -179,7 +179,7 @@ impl TalosService {
         let public_ref = self.public_agent_ref(actor, &local).await?;
         Ok(agent_info(public_ref, definition, metadata))
     }
-    /// Returns the confirmed Worker definition and user presentation.
+    /// Returns the confirmed definition and user presentation.
     /// Retry uncertain creates with the same immutable Agent ID.
     pub async fn create_agent(
         &self,
@@ -200,7 +200,7 @@ impl TalosService {
             let record = Self::decode_presentation(&local, value)?;
             let definition = environment
                 .read_agent_definition(
-                    crate::access::worker_environment_context(actor),
+                    crate::access::environment_context(actor),
                     AgentDefinitionReadParams {
                         agent_id: local.agent_id.clone(),
                     },
@@ -224,7 +224,7 @@ impl TalosService {
         let claim = catalog.reserve_name(&local, &request.name).await?;
         let result = environment
             .create_agent_definition(
-                crate::access::worker_environment_context(actor),
+                crate::access::environment_context(actor),
                 AgentDefinitionCreateParams {
                     agent_id: local.agent_id.clone(),
                     name: request.name.clone(),
@@ -251,7 +251,7 @@ impl TalosService {
         let public_ref = self.public_agent_ref(actor, &local).await?;
         Ok(agent_info(public_ref, definition, metadata))
     }
-    /// Returns the confirmed Worker definition and user presentation.
+    /// Returns the confirmed definition and user presentation.
     pub async fn update_agent(
         &self,
         actor: &Actor,
@@ -281,7 +281,7 @@ impl TalosService {
             }) {
                 let definition = environment
                     .read_agent_definition(
-                        crate::access::worker_environment_context(actor),
+                        crate::access::environment_context(actor),
                         AgentDefinitionReadParams {
                             agent_id: local.agent_id.clone(),
                         },
@@ -303,7 +303,7 @@ impl TalosService {
         let claim = catalog.reserve_name(&local, &request.name).await?;
         let result = environment
             .update_agent_definition(
-                crate::access::worker_environment_context(actor),
+                crate::access::environment_context(actor),
                 AgentDefinitionUpdateParams {
                     agent_id: local.agent_id.clone(),
                     expected_definition_revision: request.expected_definition_revision,
@@ -370,7 +370,7 @@ impl TalosService {
             self.active_agent_environment(actor, &local.node_id).await?;
         environment
             .delete_agent_definition(
-                crate::access::worker_environment_context(actor),
+                crate::access::environment_context(actor),
                 AgentDefinitionDeleteParams {
                     agent_id: local.agent_id.clone(),
                     expected_definition_revision: request.expected_definition_revision,
@@ -385,14 +385,11 @@ impl TalosService {
         })
     }
 
-    async fn sync_coordinator_inventory(&self, node_id: &str) -> TalosResult<()> {
+    async fn sync_coordinator_inventory(&self, _node_id: &str) -> TalosResult<()> {
         match self
             .access
             .coordinator()
-            .refresh_node_inventory(
-                node_id,
-                crate::access::worker_environment_context(&Actor::auth_disabled()),
-            )
+            .refresh_agent_inventory(crate::access::environment_context(&Actor::auth_disabled()))
             .await
         {
             Ok(_) => Ok(()),
@@ -400,7 +397,7 @@ impl TalosService {
             Err(error) => Err(error),
         }
     }
-    /// Keep an uncertain write reserved until the target Worker confirms it.
+    /// Keep an uncertain write reserved until the execution runtime confirms it.
     async fn settle_agent_name_claim(
         &self,
         catalog: &dyn AgentStore,
@@ -413,7 +410,7 @@ impl TalosService {
             return result;
         };
         let release = match error.error_code() {
-            // The Worker rejects these requests before writing the definition.
+            // The environment rejects these requests before writing the definition.
             ErrorCode::Conflict | ErrorCode::PermissionDenied | ErrorCode::ProviderUnavailable => {
                 true
             }

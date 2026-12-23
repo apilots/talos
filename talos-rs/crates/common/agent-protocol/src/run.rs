@@ -13,7 +13,7 @@ use crate::{AgentContext, AgentResult};
 
 type AgentPermitFuture = Pin<Box<dyn Future<Output = AgentResult<()>> + Send + 'static>>;
 
-/// Worker-owned execution intent. Provider recovery state never crosses this boundary.
+/// Execution-owned execution intent. Provider recovery state never crosses this boundary.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentRunIntent {
@@ -36,7 +36,7 @@ pub struct SessionInputOrigin {
 }
 
 /// Domain input for one logical Agent Turn.
-/// The Worker resolves waiting state, checkpoints and Provider continuation locally.
+/// The execution runtime resolves waiting state, checkpoints and Provider continuation locally.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentRunParams {
@@ -107,7 +107,7 @@ impl AgentRunParams {
                 }) {
                     return Err(TalosError::new(
                         talos_error::ErrorCode::InvalidRequest,
-                        "A UserAction response requires its Worker execution intent",
+                        "A UserAction response requires its execution intent",
                     ));
                 }
             }
@@ -145,7 +145,7 @@ pub struct AgentInterruptParams {
     pub identity: AgentTurnRef,
 }
 
-/// Harness admission facts the Worker commits before releasing their effects.
+/// Harness admission facts the execution runtime commits before releasing their effects.
 pub struct AgentAdmission {
     pub events: Vec<AgentEvent>,
     pub permit: AgentAdmissionPermit,
@@ -197,7 +197,7 @@ impl AgentProgressEventReceiver {
         self.receiver.recv_many(events, limit).await
     }
 
-    /// Wrap the Harness-owned progress channel for the Worker commit path.
+    /// Wrap the Harness-owned progress channel for the execution commit path.
     pub fn new(receiver: mpsc::Receiver<AgentEvent>) -> Self {
         Self { receiver }
     }
@@ -215,7 +215,7 @@ impl std::fmt::Debug for AgentProgressEventReceiver {
 }
 
 /// Unique waiting or terminal delivery of canonical Agent facts and invocation outcome.
-/// The Worker publishes live and replayed committed results. Product consumers
+/// The execution runtime publishes live and replayed committed results. Product consumers
 /// project these facts without owning checkpoints or invoking a Provider.
 /// Metrics are cumulative for the logical Turn, including earlier invocations.
 #[derive(Debug, Clone)]
@@ -238,7 +238,7 @@ pub struct AgentRunSettlementReceiver {
 }
 
 impl AgentRunSettlementReceiver {
-    /// Wrap the Harness-owned settlement channel for the Worker commit path.
+    /// Wrap the Harness-owned settlement channel for the execution commit path.
     pub fn new(receiver: oneshot::Receiver<AgentResult<AgentRunSettlement>>) -> Self {
         Self { receiver }
     }
@@ -275,7 +275,7 @@ pub struct AgentCommandIdentity {
 }
 
 /// Local typed transport evidence: a Commit was sent but its admission result was lost.
-/// Callers retain the original command identity and reconcile Worker facts before retry.
+/// Callers retain the original command identity and reconcile execution facts before retry.
 #[derive(Debug)]
 pub struct AgentAdmissionUnconfirmed(TalosError);
 impl AgentAdmissionUnconfirmed {
@@ -296,7 +296,7 @@ impl AgentAdmissionUnconfirmed {
 }
 impl std::fmt::Display for AgentAdmissionUnconfirmed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Worker admission confirmation was lost after Commit.")
+        f.write_str("Execution admission confirmation was lost after Commit.")
     }
 }
 impl std::error::Error for AgentAdmissionUnconfirmed {
@@ -305,7 +305,7 @@ impl std::error::Error for AgentAdmissionUnconfirmed {
     }
 }
 
-/// Typed Worker Fork request shared by both Harness transports.
+/// Typed Session Fork request shared by both Harness transports.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AgentSessionForkParams {
     pub source: crate::AgentSessionContext,

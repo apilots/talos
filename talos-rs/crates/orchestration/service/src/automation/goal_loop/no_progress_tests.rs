@@ -67,7 +67,7 @@ async fn settle_with_tools(
 ) {
     let event = normal_end(store, identity, commit).await;
     service
-        .automation_worker()
+        .automation_harness()
         .settle(
             &event,
             Some(&AgentRunMetrics {
@@ -104,7 +104,7 @@ async fn control_only_goal_read_is_no_progress() {
     let (identity, commit) = active_goal_turn(&service, &store).await;
     let commit = append_tool_call(&store, &identity, commit, "automation").await;
     service
-        .automation_worker()
+        .automation_harness()
         .model(AutomationModelRequest {
             caller: caller(&store, &identity).await,
             call_id: "call".into(),
@@ -137,7 +137,7 @@ async fn completion_declaration_wins_over_control_only_no_progress() {
     let (identity, commit) = active_goal_turn(&service, &store).await;
     let commit = append_tool_call(&store, &identity, commit, "automation").await;
     service
-        .automation_worker()
+        .automation_harness()
         .model(AutomationModelRequest {
             caller: caller(&store, &identity).await,
             call_id: "call".into(),

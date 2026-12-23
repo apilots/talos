@@ -85,11 +85,11 @@ async fn send_policy_is_local_and_does_not_reload_or_interrupt_a_turn() {
     let service = ConfigService::new(
         store.clone(),
         gate,
-        Arc::new(|_| panic!("send policy must not reload the Worker")),
+        Arc::new(|_| panic!("send policy must not reload the execution runtime")),
     );
     let other = test_service();
-    let read = |worker: &ConfigService| {
-        worker
+    let read = |config_service: &ConfigService| {
+        config_service
             .get_config(ConfigGetRequest {
                 node_id: None,
                 path: ConfigPath::SessionMessageSendPolicy,
@@ -156,7 +156,7 @@ async fn update_config_saves_web_search_and_invokes_reload_hook() {
 }
 
 #[tokio::test]
-async fn update_config_rejects_active_worker_before_persistence_or_reload() {
+async fn update_config_rejects_active_execution_before_persistence_or_reload() {
     let gate = Arc::new(tokio::sync::RwLock::new(()));
     let _execution = gate.clone().read_owned().await;
     let config_store = Arc::new(InMemoryLlmConfigStore::new(

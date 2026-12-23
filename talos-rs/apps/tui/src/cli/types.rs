@@ -28,7 +28,7 @@ pub(crate) enum Commands {
     /// Available models.
     Models(ModelsCmd),
 
-    /// Manage Skills and MCP installations through the selected Worker's Plugin service.
+    /// Manage Skills and MCP installations through the selected computer's Plugin service.
     Plugin(PluginCmd),
 
     /// Continue one existing Session toward an objective.
@@ -117,7 +117,7 @@ pub(crate) struct ModelsCmd {
 
 #[derive(Args)]
 pub(crate) struct PluginCmd {
-    /// Target Computer ID. Defaults to the embedded Worker.
+    /// Target Computer ID. Defaults to the local computer.
     #[arg(long, global = true)]
     pub(crate) node: Option<String>,
     #[command(subcommand)]
@@ -191,7 +191,7 @@ pub(crate) enum TypedPluginCommand {
         /// Plugin name, optionally qualified as name@marketplace.
         #[arg(required_unless_present = "file", conflicts_with = "file")]
         name: Option<String>,
-        /// Package on the selected Worker. Skills use ZIP. MCP uses ZIP or standalone mcp.json.
+        /// Package on the selected computer. Skills use ZIP. MCP uses ZIP or standalone mcp.json.
         #[arg(long)]
         file: Option<std::path::PathBuf>,
         /// Replace an installation with the same name. Local packages retain its enabled state.
@@ -214,9 +214,9 @@ pub(crate) enum TypedPluginCommand {
 
 #[derive(Subcommand)]
 pub(crate) enum MarketplaceCommand {
-    /// Add a Git repository or a directory on the selected Worker.
+    /// Add a Git repository or a directory on the selected computer.
     Add {
-        /// An https://, git@, or file:// Git URL, or a directory on the selected Worker.
+        /// An https://, git@, or file:// Git URL, or a directory on the selected computer.
         location: String,
         /// Git branch, tag, or commit. Defaults to main.
         #[arg(long)]

@@ -40,21 +40,21 @@ async fn reset_fixture() -> (
     )
 }
 
-async fn clear_worker_history(store: &SqliteSessionStore) {
+async fn clear_execution_history(store: &SqliteSessionStore) {
     let journal = store.test_journal().await;
     let context = agent_protocol::AgentSessionContext {
         session_id: "session-1".into(),
         ..talos_store::test_fixtures::session()
     };
     let generation = journal
-        .worker
+        .execution
         .execution_state(&context)
         .await
         .unwrap()
         .unwrap()
         .history_cursor
         .history_generation;
-    journal.worker.clear(&context, generation).await.unwrap();
+    journal.execution.clear(&context, generation).await.unwrap();
 }
 
 async fn barrier(pause: &test_support::TerminalReadPause) {
@@ -69,7 +69,7 @@ async fn concurrent_reset_restarts_a_cursorless_history_page() {
     let pause = storage.pause_terminal_reads(1);
     let reader = tokio::spawn(async move { history.read("session-1", None, Some(10)).await });
     barrier(&pause).await;
-    clear_worker_history(&store).await;
+    clear_execution_history(&store).await;
     pause.proceed.notify_one();
     let page = reader.await.unwrap().unwrap();
     assert_eq!(
@@ -96,7 +96,7 @@ async fn concurrent_reset_invalidates_an_existing_history_cursor() {
     let reader =
         tokio::spawn(async move { history.read("session-1", Some(&cursor), Some(10)).await });
     barrier(&pause).await;
-    clear_worker_history(&store).await;
+    clear_execution_history(&store).await;
     pause.proceed.notify_one();
     assert_eq!(
         reader.await.unwrap().unwrap_err().error_code(),
@@ -110,8 +110,11 @@ async fn missing_checkpoint_tail_in_the_same_generation_still_fails() {
     let pause = storage.pause_terminal_reads(1);
     let reader = tokio::spawn(async move { history.read("session-1", None, Some(10)).await });
     barrier(&pause).await;
-    talos_store::test_fixtures::truncate_event_log(&store.test_journal().await.worker, "session-1")
-        .await;
+    talos_store::test_fixtures::truncate_event_log(
+        &store.test_journal().await.execution,
+        "session-1",
+    )
+    .await;
     pause.proceed.notify_one();
     assert_eq!(
         reader.await.unwrap().unwrap_err().error_code(),
@@ -126,7 +129,7 @@ async fn repeated_resets_exhaust_the_bounded_history_read_attempts() {
     let reader = tokio::spawn(async move { history.read("session-1", None, Some(10)).await });
     for generation in 1..=3 {
         barrier(&pause).await;
-        clear_worker_history(&store).await;
+        clear_execution_history(&store).await;
         commit_completed_turn(
             store.as_ref(),
             AgentTurnRef::new("session-1", format!("turn-{}", generation + 1)),
@@ -152,7 +155,7 @@ async fn reset_invalidates_a_descending_history_cursor() {
         .unwrap()
         .next_cursor
         .unwrap();
-    clear_worker_history(&store).await;
+    clear_execution_history(&store).await;
     assert_eq!(
         history
             .read_sorted("session-1", Some(&cursor), Some(1), Desc)

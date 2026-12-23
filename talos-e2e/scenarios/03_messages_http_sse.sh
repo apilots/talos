@@ -99,7 +99,7 @@ fi
 echo "CASE messages_session_usage_after_non_stream PASS total_tokens=${session_usage_total} context_used_tokens=${context_used_tokens} context_window_tokens=${context_window_tokens}"
 
 generated_title="$(json_get "${session_after_msg_data_json}" "session.title")"
-# Worker title generation can complete after the message response.
+# Background title generation can complete after the message response.
 for _ in $(seq 1 30); do
   if [[ -n "${generated_title}" && "${generated_title}" != "Untitled Session" ]]; then
     break

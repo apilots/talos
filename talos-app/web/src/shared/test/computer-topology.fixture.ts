@@ -2,7 +2,7 @@ import type { AppProtocol } from "@talos/sdk-core";
 
 export const topologyNodes: AppProtocol.NodeInfo[] = [
   ["manager-a", "Studio", true],
-  ["worker-b", "Build Worker", false],
+  ["computer-b", "Build Computer", false],
 ].map(([id, name, available]) => ({
   nodeId: String(id),
   displayName: String(name),

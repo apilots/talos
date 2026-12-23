@@ -55,7 +55,7 @@ fn listing_cleans_abandoned_transactions_but_keeps_live_candidates() {
     let temporary = tempfile::tempdir().unwrap();
     let fixture = LocalSkillSourceFixture::new(&temporary);
     let request = request(&fixture);
-    let abandoned = fixture.state.preparation_root().join("dead-worker");
+    let abandoned = fixture.state.preparation_root().join("dead-process");
     std::fs::create_dir_all(&abandoned).unwrap();
     std::fs::write(abandoned.join("candidate"), "abandoned content").unwrap();
     let transaction = fixture

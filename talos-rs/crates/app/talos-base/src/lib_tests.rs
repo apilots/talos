@@ -364,7 +364,7 @@ async fn standalone_server_without_connections_enforces_runtime_eligibility_and_
     )
     .await
     .unwrap();
-    assert!(runtime.worker_registration.lock().await.is_none());
+    assert!(runtime.connections_session.lock().await.is_none());
 
     let alice = talos_service::Actor::auth_disabled();
     let bob = talos_service::Actor::regular("bob");
@@ -678,7 +678,7 @@ mod mcp_oauth_tests;
 mod product_relay_tests;
 
 #[tokio::test]
-async fn product_management_assembly_does_not_open_the_live_worker_namespace() {
+async fn product_management_assembly_does_not_open_the_live_execution_namespace() {
     use talos_fs::FileSystem;
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "product-only-management");
@@ -769,7 +769,7 @@ async fn personal_product_assembly_has_no_registration_authority() {
     .await
     .unwrap();
     assert!(!runtime.service.nodes.is_local());
-    assert!(runtime.worker.is_some());
+    assert!(runtime.execution.is_some());
     let denied = runtime
         .service
         .nodes

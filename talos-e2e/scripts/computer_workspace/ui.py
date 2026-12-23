@@ -125,33 +125,33 @@ def run(cluster):
         require(not driver.call('a', 'evaluate', expression='Array.from(document.querySelectorAll("[data-computer-id]")).some(n=>n.getAttribute("aria-label").includes("This computer"))'), 'Web guessed a local Computer')
 
         workspace = data(public(cluster, f'/v1/workspace/info?nodeId={local_id}', computer_id=local_id))
-        local_file = Path(workspace['userWorkspaceDir']) / 'web-worker-proof.txt'
-        driver.call('a', 'draft', text='Use Bash to write WEB_WORKER_OK to web-worker-proof.txt. Then reply WEB_WORKER_OK.')
+        local_file = Path(workspace['userWorkspaceDir']) / 'web-computer-proof.txt'
+        driver.call('a', 'draft', text='Use Bash to write WEB_COMPUTER_OK to web-computer-proof.txt. Then reply WEB_COMPUTER_OK.')
         local_session = driver.call('a', 'send')
-        wait_for(lambda: local_file.exists() and 'WEB_WORKER_OK' in local_file.read_text(), 'Actual selected Worker side effect', seconds=90)
-        finish_ui_turn(cluster, local_session, 'WEB_WORKER_OK', node_id=local_id)
-        driver.wait_final('a', 'WEB_WORKER_OK')
+        wait_for(lambda: local_file.exists() and 'WEB_COMPUTER_OK' in local_file.read_text(), 'Actual selected Computer side effect', seconds=90)
+        finish_ui_turn(cluster, local_session, 'WEB_COMPUTER_OK', node_id=local_id)
+        driver.wait_final('a', 'WEB_COMPUTER_OK')
         require(data(public(cluster, f'/v1/sessions/{local_session}', computer_id=local_id))['session']['nodeId'] == local_id, 'Session lost Computer affinity')
-        passed('web_composer_executes_selected_worker_and_streams_real_result')
+        passed('web_composer_executes_selected_computer_and_streams_real_result')
 
         navigate('web', f'/sessions/{local_session}')
-        driver.wait_final('web', 'WEB_WORKER_OK')
-        driver.call('web', 'draft', text='Use Bash to read web-worker-proof.txt, then append WEB_CONTINUED_OK. Reply WEB_CONTINUED_OK.')
+        driver.wait_final('web', 'WEB_COMPUTER_OK')
+        driver.call('web', 'draft', text='Use Bash to read web-computer-proof.txt, then append WEB_CONTINUED_OK. Reply WEB_CONTINUED_OK.')
         require(driver.call('web', 'send') == local_session, 'Continuation created another Session')
         finish_ui_turn(cluster, local_session, 'WEB_CONTINUED_OK', expected_turns=2, node_id=local_id)
         driver.wait_final('web', 'WEB_CONTINUED_OK')
-        require('WEB_CONTINUED_OK' in local_file.read_text(), 'Continuation ran on another Worker')
+        require('WEB_CONTINUED_OK' in local_file.read_text(), 'Continuation ran on another Computer')
         passed('two_clients_continue_same_computer_session_through_one_control_plane')
 
         driver.call('a', 'select', nodeId=remote_id)
         remote_workspace = data(public(cluster, f'/v1/workspace/info?nodeId={remote_id}', computer_id=remote_id))
-        remote_file = Path(remote_workspace['userWorkspaceDir']) / 'second-worker-proof.txt'
-        driver.call('a', 'draft', text='Use Bash to write SECOND_WORKER_OK to second-worker-proof.txt. Reply SECOND_WORKER_OK.')
+        remote_file = Path(remote_workspace['userWorkspaceDir']) / 'second-computer-proof.txt'
+        driver.call('a', 'draft', text='Use Bash to write SECOND_COMPUTER_OK to second-computer-proof.txt. Reply SECOND_COMPUTER_OK.')
         remote_session = driver.call('a', 'send')
-        finish_ui_turn(cluster, remote_session, 'SECOND_WORKER_OK', node_id=remote_id)
-        driver.wait_final('a', 'SECOND_WORKER_OK')
-        require(remote_file.read_text().strip() == 'SECOND_WORKER_OK', 'Computer switch used another filesystem')
-        passed('computer_switch_preserves_worker_filesystem_and_session_affinity')
+        finish_ui_turn(cluster, remote_session, 'SECOND_COMPUTER_OK', node_id=remote_id)
+        driver.wait_final('a', 'SECOND_COMPUTER_OK')
+        require(remote_file.read_text().strip() == 'SECOND_COMPUTER_OK', 'Computer switch used another filesystem')
+        passed('computer_switch_preserves_node_filesystem_and_session_affinity')
 
         driver.call('a', 'select', nodeId=local_id)
         running_file = local_file.parent / 'running-switch.txt'
@@ -164,7 +164,7 @@ def run(cluster):
         navigate('web', f'/sessions/{running_session}')
         driver.wait_final('web', 'SWITCH_TASK_FINISHED')
         require(data(public(cluster, f'/v1/sessions/{running_session}', computer_id=local_id))['session']['nodeId'] == local_id, 'Running Session migrated')
-        passed('switching_computer_keeps_running_task_and_realtime_result_on_original_worker')
+        passed('switching_computer_keeps_running_task_and_realtime_result_on_original_node')
 
 
         driver.call('a', 'select', nodeId=local_id)
@@ -182,8 +182,8 @@ def run(cluster):
         cluster.stop(primary['process'])
         driver.click('a', 'Enable')
         wait_for(lambda: data(public(cluster, f'/v1/computers/{local_id}'))['status'] == 'enabled', 'Owner enable')
-        cluster.start_worker('alice-a')
-        wait_for(lambda: data(public(cluster, f'/v1/computers/{local_id}'))['available'], 'Owned Worker rejoins')
+        cluster.start_node('alice-a')
+        wait_for(lambda: data(public(cluster, f'/v1/computers/{local_id}'))['available'], 'Owned Computer rejoins')
         passed('owner_rename_disable_enable_preserve_computer_uuid')
 
         project_directory = data(public(cluster, '/v1/fs/directory', method='POST', body={
@@ -253,10 +253,10 @@ def run(cluster):
         session_api = f'/v1/sessions/{remote_session}'
         history = data(public(cluster, session_api + '/history', computer_id=remote_id))['data']
         cluster.stop(remote['process'])
-        wait_for(lambda: not data(public(cluster, f'/v1/computers/{remote_id}'))['available'], 'Worker disconnected')
+        wait_for(lambda: not data(public(cluster, f'/v1/computers/{remote_id}'))['available'], 'Computer disconnected')
         for path in (session_api, session_api + '/history'):
             require(public(cluster, path, computer_id=remote_id).get('error', {}).get('code') == 'serviceUnavailable',
-                    f'Offline read did not report the unavailable Worker: {path}')
+                    f'Offline read did not report the unavailable Computer: {path}')
         driver.call('a', 'wait', expression='document.querySelector("aside [role=alert]")?.textContent.includes("Projects and chats are unavailable")')
         require(driver.call('a', 'evaluate', expression='!document.querySelector("aside [data-sidebar-section]")'),
                 'Offline sidebar showed stale project or chat lists')
@@ -269,11 +269,11 @@ def run(cluster):
                 'Offline Session accepted input')
         driver.call('a', 'screenshot', path=str(REPORT / 'session-unavailable.png'))
 
-        cluster.start_worker('alice-b')
-        wait_for(lambda: data(public(cluster, f'/v1/computers/{remote_id}'))['available'], 'Remote Worker rejoins')
+        cluster.start_node('alice-b')
+        wait_for(lambda: data(public(cluster, f'/v1/computers/{remote_id}'))['available'], 'Remote Computer rejoins')
         driver.call('a', 'wait', expression='!document.querySelector("aside [role=alert]") && Boolean(document.querySelector(`aside button[data-selected="true"]`))')
         driver.click('a', 'Retry now', root='main')
-        driver.wait_final('a', 'SECOND_WORKER_OK')
+        driver.wait_final('a', 'SECOND_COMPUTER_OK')
         driver.call('a', 'wait', expression='Boolean(document.querySelector("main textarea:enabled"))')
         require(driver.call('a', 'evaluate', expression='location.pathname + location.search') == route,
                 'Recovered Session redirected to another Computer')
@@ -306,18 +306,18 @@ def run(cluster):
         driver.call('a', 'login', ingress=cluster.ingress, cloud=cluster.cloud_url, token=cluster.users['bob']['access_token'])
         bob = cluster.nodes['bob-a']
         driver.call('a', 'select', nodeId=bob['node_id'])
-        driver.call('a', 'draft', text="Use Bash once: printf 'BOB_WORKER_OK' > bob-ui-proof.txt. Then reply BOB_WORKER_OK.")
+        driver.call('a', 'draft', text="Use Bash once: printf 'BOB_COMPUTER_OK' > bob-ui-proof.txt. Then reply BOB_COMPUTER_OK.")
         bob_session = driver.call('a', 'send')
-        finish_ui_turn(cluster, bob_session, 'BOB_WORKER_OK', user='bob', node_id=bob['node_id'])
-        cluster.verify_file('bob-a', 'bob-ui-proof.txt', 'BOB_WORKER_OK')
-        driver.wait_final('a', 'BOB_WORKER_OK')
+        finish_ui_turn(cluster, bob_session, 'BOB_COMPUTER_OK', user='bob', node_id=bob['node_id'])
+        cluster.verify_file('bob-a', 'bob-ui-proof.txt', 'BOB_COMPUTER_OK')
+        driver.wait_final('a', 'BOB_COMPUTER_OK')
         passed('logout_and_second_account_execute_only_its_owned_computer')
     finally:
         driver.close()
 
 
 if __name__ == '__main__':
-    cluster = EnvironmentCluster(worker_transport='outbound')
+    cluster = EnvironmentCluster(node_transport='outbound')
     try:
         run(cluster)
     finally:

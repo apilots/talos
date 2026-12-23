@@ -38,7 +38,7 @@ impl SqliteExecutionStore {
                 })
                 .await
                 .map_err(|error| {
-                    TalosError::internal_with_source("Read Worker checkpoint baseline.", error)
+                    TalosError::internal_with_source("Read execution checkpoint baseline.", error)
                 })??;
             AgentEventReducer::from_checkpoint(
                 identity.clone(),
@@ -88,5 +88,5 @@ impl SqliteExecutionStore {
 }
 
 fn missing_record() -> TalosError {
-    TalosError::internal("Worker checkpoint has a missing Turn record.")
+    TalosError::internal("Execution checkpoint has a missing Turn record.")
 }

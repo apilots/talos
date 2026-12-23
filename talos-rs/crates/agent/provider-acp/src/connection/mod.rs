@@ -293,7 +293,7 @@ pub(crate) async fn await_ready<T>(ready: oneshot::Receiver<Result<T, Error>>) -
 }
 
 // The SDK passes the command directly to std::process::Command. Resolve Windows
-// shims at launch time so adapters can be installed after Worker startup.
+// shims at launch time so adapters can be installed after runtime startup.
 fn resolve_launch(launch: AcpAgentConfig) -> AcpAgentConfig {
     let env = launch.environment();
     if !cfg!(windows) {

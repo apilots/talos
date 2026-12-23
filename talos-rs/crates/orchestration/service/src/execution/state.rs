@@ -116,7 +116,9 @@ impl ExecutionEngine {
                 .await
         })
         .await
-        .map_err(|err| TalosError::internal_with_source("Recover interrupted Worker Turn.", err))?
+        .map_err(|err| {
+            TalosError::internal_with_source("Recover interrupted execution Turn.", err)
+        })?
     }
 
     pub(crate) async fn reserve_binding_update(
@@ -168,7 +170,7 @@ impl ExecutionEngine {
                 harness.retire_session(session.clone(), expected).await
             }
             // Definition deletion shuts down the provider. Its journal, child
-            // tree and worktree bindings still belong to this Worker.
+            // tree and worktree bindings still belong to this execution runtime.
             (SessionMaintenance::Retire, Err(error))
                 if error.is_code(ErrorCode::ResourceNotFound) =>
             {
@@ -230,7 +232,7 @@ impl ExecutionEngine {
     }
 }
 
-// Library projection of the same Worker boundary, not a second Harness owner.
+// Library projection of the same execution boundary, not a second Harness owner.
 pub(super) struct LocalAgentHarness {
     pub(super) host: ExecutionEngine,
     pub(super) bind: LocalResourceBinder,
@@ -272,7 +274,7 @@ impl LocalAgentHarness {
         if session.agent_id != self.agent_id || session.session_id.is_empty() {
             return Err(invalid_request());
         }
-        // Resolve paths at the owning Worker, exactly as the external adapter does.
+        // Resolve paths at the owning execution runtime, exactly as external adapters do.
         session.workspace = self.host.resolve_session_workspace(&session)?;
         Ok(session)
     }

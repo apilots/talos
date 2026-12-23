@@ -267,7 +267,7 @@ async fn completion_between_subscription_reads_delivers_terminal_before_idle_clo
     let (store, events, subscriptions) = fixture().await;
     let identity = AgentTurnRef::new("session-1", "turn-1");
     let admission = admit_empty_user_turn(&store, &identity, "message-1").await;
-    // Pause after the actual Worker active snapshot, before the high-water read.
+    // Pause after the actual active snapshot, before the high-water read.
     let pause = events.probe.pause_terminal_reads(1);
     let mut subscribing = std::pin::pin!(subscriptions.subscribe(TimelineSubscribeCommand {
         session_id: identity.session_id.clone(),
@@ -429,7 +429,7 @@ async fn publish_cleanup_blocker(
                 content: talos_agent_api::SystemNoticeContent::Error(
                     talos_error::TalosError::new(
                         talos_error::ErrorCode::RunCleanupUnconfirmed,
-                        "Worker cleanup remains unconfirmed.",
+                        "Execution cleanup remains unconfirmed.",
                     )
                     .to_api_error(),
                 ),

@@ -15,7 +15,7 @@ it.each(["en", "zh-CN"])("retains metadata and field layout when unavailable or 
   const i18n = createInstance();
   await i18n.init({ lng: locale, resources: { [locale]: { computers: computerResources[locale as keyof typeof computerResources] } } });
   const systemInfo: AppProtocol.NodeSystemInfo = {
-    os: "linux", osVersion: "Ubuntu 24.04", architecture: "x86_64", hostname: "retained-build-worker.example",
+    os: "linux", osVersion: "Ubuntu 24.04", architecture: "x86_64", hostname: "retained-build-computer.example",
     cpuModel: "Fixture CPU", logicalCpuCount: 2, memoryBytes: 4 * 1024 ** 3, boardModel: null,
     graphics: [], networkInterfaces: [{ name: "eth0", macAddress: "00:11:22:33:44:55" }], runtimeVersion: "0.1.18",
   };

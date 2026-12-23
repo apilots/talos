@@ -35,7 +35,7 @@ pub trait SessionStore: Send + Sync {
 
     /// Rejects legacy or imported history before any execution, wakeup, or memory work.
     /// New products create a fresh Session rather than adopting old execution state.
-    async fn ensure_worker_execution_session(&self, session_id: &str) -> TalosResult<()>;
+    async fn ensure_execution_session(&self, session_id: &str) -> TalosResult<()>;
 
     async fn get_session_record(&self, session_id: &str) -> TalosResult<Option<SessionBinding>>;
 
@@ -172,7 +172,7 @@ impl SessionStore for SqliteSessionStore {
             .and_then(|r| r.get_string("namespace")))
     }
 
-    async fn ensure_worker_execution_session(&self, session_id: &str) -> TalosResult<()> {
+    async fn ensure_execution_session(&self, session_id: &str) -> TalosResult<()> {
         let rows = self
             .storage
             .query(
@@ -598,7 +598,7 @@ fn update_cleared_context_binding(
     settings: &agent_protocol::SessionSettings,
 ) -> TalosResult<Option<String>> {
     let mut value: serde_json::Value =
-        crate::sqlite_helpers::decode_json(raw, "Worker execution session binding")?;
+        crate::sqlite_helpers::decode_json(raw, "Execution session binding")?;
     let Some(cleared) = value
         .get_mut("_cleared_context")
         .and_then(serde_json::Value::as_object_mut)
@@ -625,9 +625,9 @@ fn update_cleared_context_binding(
         serde_json::to_value(&settings.environment)
             .map_err(|e| TalosError::internal_with_source("Encode Session environment.", e))?,
     );
-    serde_json::to_string(&value).map(Some).map_err(|e| {
-        TalosError::internal_with_source("Encode Worker execution session binding.", e)
-    })
+    serde_json::to_string(&value)
+        .map(Some)
+        .map_err(|e| TalosError::internal_with_source("Encode execution session binding.", e))
 }
 
 fn append_session_filters(query: &SessionQuery, sql: &mut String, params: &mut Vec<String>) {

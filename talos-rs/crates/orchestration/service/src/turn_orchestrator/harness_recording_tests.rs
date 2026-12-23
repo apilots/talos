@@ -19,11 +19,11 @@ async fn fixture(
     FakeProvider,
 ) {
     let directory = tempfile::tempdir().unwrap();
-    let (store, harness, provider) = open_worker(&directory, mode).await;
+    let (store, harness, provider) = open_runtime(&directory, mode).await;
     (directory, store, harness, provider)
 }
 
-async fn open_worker(
+async fn open_runtime(
     directory: &tempfile::TempDir,
     mode: FakeMode,
 ) -> (
@@ -191,7 +191,7 @@ async fn cleared_generation_rejects_old_command_and_retired_session_never_reopen
 }
 
 #[tokio::test]
-async fn waiting_interrupt_and_local_memory_usage_settle_at_the_worker() {
+async fn waiting_interrupt_and_local_memory_usage_settle_at_the_runtime() {
     let (_directory, store, harness, _provider) = fixture(FakeMode::Waiting).await;
     let params = run_params(
         AgentTurnRef::new("session-1", "turn-waiting"),
@@ -222,7 +222,7 @@ async fn waiting_interrupt_and_local_memory_usage_settle_at_the_worker() {
 }
 
 #[tokio::test]
-async fn worker_schedules_title_after_commit_without_a_server_request() {
+async fn runtime_schedules_title_after_commit_without_a_server_request() {
     let (_directory, store, harness, provider) = fixture(FakeMode::Release).await;
     let ready = Arc::new(tokio::sync::Notify::new());
     let signal = ready.clone();
@@ -256,7 +256,7 @@ async fn worker_schedules_title_after_commit_without_a_server_request() {
     provider.release.notify_one();
     tokio::time::timeout(std::time::Duration::from_secs(5), ready.notified())
         .await
-        .expect("Worker must schedule the title locally");
+        .expect("Execution runtime must schedule the title locally");
     tokio::time::timeout(std::time::Duration::from_secs(2), async {
         while execution.events.recv().await.is_some() {}
         execution.settlement.recv().await.unwrap();
@@ -314,7 +314,7 @@ async fn local_memory_observer_usage_is_committed_with_the_original_terminal_fac
 }
 
 #[tokio::test]
-async fn restarted_worker_restores_waiting_input_from_its_own_journal() {
+async fn restarted_runtime_restores_waiting_input_from_its_own_journal() {
     let (directory, store, harness, _) = fixture(FakeMode::Waiting).await;
     let identity = AgentTurnRef::new("session-1", "turn-waiting");
     let params = run_params(identity.clone(), "message-waiting");
@@ -328,7 +328,7 @@ async fn restarted_worker_restores_waiting_input_from_its_own_journal() {
     drop(harness);
     drop(store);
 
-    let (store, harness, provider) = open_worker(&directory, FakeMode::Waiting).await;
+    let (store, harness, provider) = open_runtime(&directory, FakeMode::Waiting).await;
     let response = super::test_support::response_params(identity.clone(), "answer-1", "action-1");
     let execution = harness.start(response.clone()).await.unwrap();
     assert_eq!(execution.admission.events[0].sequence, last_sequence + 1);
@@ -383,7 +383,7 @@ async fn restarted_worker_restores_waiting_input_from_its_own_journal() {
 }
 
 #[tokio::test]
-async fn waiting_worker_rejects_wrong_action_and_typed_response_before_provider_execution() {
+async fn waiting_runtime_rejects_wrong_action_and_typed_response_before_provider_execution() {
     let (_directory, store, harness, provider) = fixture(FakeMode::Waiting).await;
     let identity = AgentTurnRef::new("session-1", "turn-waiting");
     let execution = harness
@@ -421,7 +421,8 @@ async fn waiting_worker_rejects_wrong_action_and_typed_response_before_provider_
 async fn failed_waiting_checkpoint_revokes_the_live_action() {
     let (directory, _store, harness, provider) = fixture(FakeMode::LiveWaiting).await;
     let pool = sqlx::SqlitePool::connect_with(
-        sqlx::sqlite::SqliteConnectOptions::new().filename(directory.path().join("worker.sqlite")),
+        sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(directory.path().join("execution.sqlite")),
     )
     .await
     .unwrap();
@@ -480,7 +481,7 @@ async fn only_a_committed_reply_owns_the_live_action_on_cancellation() {
 }
 
 #[tokio::test]
-async fn waiting_worker_requires_its_local_checkpoint_before_provider_execution() {
+async fn waiting_runtime_requires_its_local_checkpoint_before_provider_execution() {
     let (directory, _store, harness, provider) = fixture(FakeMode::Waiting).await;
     let identity = AgentTurnRef::new("session-1", "turn-waiting");
     let execution = harness
@@ -489,7 +490,8 @@ async fn waiting_worker_requires_its_local_checkpoint_before_provider_execution(
         .unwrap();
     settle_without_progress(execution).await;
     let pool = sqlx::SqlitePool::connect_with(
-        sqlx::sqlite::SqliteConnectOptions::new().filename(directory.path().join("worker.sqlite")),
+        sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(directory.path().join("execution.sqlite")),
     )
     .await
     .unwrap();
@@ -510,7 +512,7 @@ async fn waiting_worker_requires_its_local_checkpoint_before_provider_execution(
 }
 
 #[tokio::test]
-async fn recreated_worker_resolves_private_waiting_state_without_exporting_it() {
+async fn recreated_runtime_resolves_private_waiting_state_without_exporting_it() {
     let (directory, store, harness, _) = fixture(FakeMode::Waiting).await;
     let identity = AgentTurnRef::new("session-1", "restart-waiting");
     let params = run_params(identity.clone(), "question");
@@ -527,7 +529,7 @@ async fn recreated_worker_resolves_private_waiting_state_without_exporting_it() 
     drop(harness);
     drop(store);
 
-    let (store, harness, provider) = open_worker(&directory, FakeMode::Waiting).await;
+    let (store, harness, provider) = open_runtime(&directory, FakeMode::Waiting).await;
     let page = store
         .read_events(AgentSessionEventsParams {
             session: scope.clone(),
@@ -563,7 +565,7 @@ async fn recreated_worker_resolves_private_waiting_state_without_exporting_it() 
 }
 
 #[tokio::test]
-async fn stopped_worker_rejects_a_paused_permit_without_admitting_or_starting_provider() {
+async fn stopped_runtime_rejects_a_paused_permit_without_admitting_or_starting_provider() {
     let (_directory, store, harness, provider) = fixture(FakeMode::Release).await;
     let params = run_params(AgentTurnRef::new("session-1", "paused-stop"), "message-1");
     let scope = params.context.session.clone();

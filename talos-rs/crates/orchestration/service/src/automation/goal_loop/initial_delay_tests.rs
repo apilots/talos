@@ -10,7 +10,7 @@ async fn initial_loop_due_scan_admits_once_then_uses_original_minute_cadence() {
     task.next_due_at = Some(deadline);
     store.automation_store().create_loop(&task).await.unwrap();
     service
-        .automation_worker()
+        .automation_harness()
         .scan_all(deadline - 1)
         .await
         .unwrap();
@@ -22,7 +22,7 @@ async fn initial_loop_due_scan_admits_once_then_uses_original_minute_cadence() {
         .messages
         .is_empty());
     service
-        .automation_worker()
+        .automation_harness()
         .scan_all(deadline)
         .await
         .unwrap();
@@ -43,7 +43,7 @@ async fn initial_loop_due_scan_admits_once_then_uses_original_minute_cadence() {
         .messages
         .is_empty());
     service
-        .automation_worker()
+        .automation_harness()
         .scan_all(deadline + 1)
         .await
         .unwrap();
@@ -65,7 +65,7 @@ async fn initial_loop_due_scan_admits_once_then_uses_original_minute_cadence() {
         }),
     );
     service
-        .automation_worker()
+        .automation_harness()
         .settle(&terminal, Some(&Default::default()))
         .await
         .unwrap();

@@ -45,7 +45,7 @@ impl SqliteExecutionStore {
         if retired != 0 {
             return Err(TalosError::new(
                 ErrorCode::SessionNotFound,
-                "Worker Session was permanently deleted.",
+                "Execution Session was permanently deleted.",
             ));
         }
         if generation != staged_generation
@@ -75,7 +75,7 @@ impl SqliteExecutionStore {
                 let error = if decode::<AgentExecutionCommand>(&original)? == *command {
                     conflict()
                 } else {
-                    TalosError::new(ErrorCode::IdempotencyConflict, "Worker command identity was already admitted with different input or configuration.")
+                    TalosError::new(ErrorCode::IdempotencyConflict, "Execution command identity was already admitted with different input or configuration.")
                 };
                 return Err(error.with_source(super::command_replay::DuplicateAdmission));
             }
@@ -234,7 +234,7 @@ impl SqliteExecutionStore {
             let (_, value) = stored.ok_or_else(|| {
                 TalosError::new(
                     ErrorCode::Conflict,
-                    "Waiting Worker fact has no matching private continuation.",
+                    "Waiting execution fact has no matching private continuation.",
                 )
             })?;
             let reference: talos_agent_api::AgentContinuationRef = decode(&value)?;
@@ -380,7 +380,7 @@ impl SqliteExecutionStore {
             } else {
                 Err(TalosError::new(
                     ErrorCode::SessionNotFound,
-                    "Worker Session was permanently deleted.",
+                    "Execution Session was permanently deleted.",
                 ))
             };
         }
@@ -390,14 +390,14 @@ impl SqliteExecutionStore {
             } else {
                 Err(TalosError::new(
                     ErrorCode::EventCursorExpired,
-                    "Worker clear targets another Session generation.",
+                    "Execution clear targets another Session generation.",
                 ))
             };
         }
         if active.is_some() {
             return Err(TalosError::new(
                 ErrorCode::ActiveTurnRunning,
-                "Worker Session must be idle before clearing execution history.",
+                "Execution Session must be idle before clearing execution history.",
             ));
         }
         super::usage::ensure_settled(&mut tx, &session.session_id, generation).await?;
@@ -570,7 +570,7 @@ async fn append(
             ).bind(settlement.is_some())
             .bind(&first.identity.session_id).bind(generation as i64).bind(&first.identity.turn_id)
             .fetch_optional(&mut **tx).await.map_err(database_error)?
-            .ok_or_else(||TalosError::internal("Worker event admission is missing."))?;
+            .ok_or_else(||TalosError::internal("Execution event admission is missing."))?;
             let command = decode::<AgentExecutionCommand>(&request)?;
             let purpose = super::command_purpose(&command);
             let bound = activated

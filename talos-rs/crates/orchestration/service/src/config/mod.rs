@@ -17,7 +17,10 @@ pub(crate) fn service(
     agents: crate::manager::definitions::AgentDefinitions,
     output_logs_changed: talos_guard_task::GuardTaskHandle,
 ) -> ConfigService {
-    let initial = active.read().expect("Worker config lock poisoned").clone();
+    let initial = active
+        .read()
+        .expect("Execution config lock poisoned")
+        .clone();
     let store: Arc<dyn ConfigStore> = Arc::new(YamlConfigStore::with_env_path(
         initial.source_path(),
         initial.talos_paths().env_file,
@@ -25,7 +28,10 @@ pub(crate) fn service(
     let gate = plugins.execution_gate();
     let hook: ConfigReloadHook = Arc::new(move |trigger| {
         let publication = plugins.try_begin_publication()?;
-        let current = active.read().expect("Worker config lock poisoned").clone();
+        let current = active
+            .read()
+            .expect("Execution config lock poisoned")
+            .clone();
         let mut candidate = current.reload()?;
         match trigger {
             ConfigReloadTrigger::Llm(value) => {

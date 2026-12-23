@@ -154,7 +154,7 @@ async fn reflection_skips_successful_memory_tools_outside_its_recent_window() {
 async fn disabled_reflection_does_not_call_the_model() {
     let directory = tempfile::tempdir().unwrap();
     let history = Arc::new(
-        talos_store::SqliteExecutionStore::open(&directory.path().join("worker.sqlite"))
+        talos_store::SqliteExecutionStore::open(&directory.path().join("execution.sqlite"))
             .await
             .unwrap(),
     );
@@ -216,7 +216,7 @@ async fn disabled_reflection_does_not_call_the_model() {
 async fn reflect_large_local_turn(successful_memory_tool: bool) {
     let directory = tempfile::tempdir().unwrap();
     let history = Arc::new(
-        talos_store::SqliteExecutionStore::open(&directory.path().join("worker.sqlite"))
+        talos_store::SqliteExecutionStore::open(&directory.path().join("execution.sqlite"))
             .await
             .unwrap(),
     );
@@ -233,7 +233,7 @@ async fn reflect_large_local_turn(successful_memory_tool: bool) {
     let identity = AgentTurnRef::new(&scope.session_id, "turn-1");
     let mut input = message(AgentMessageBlockContent::UserContent(
         AgentUserContent::Text {
-            text: "LOCAL_WORKER_HISTORY_ONLY".into(),
+            text: "LOCAL_EXECUTION_HISTORY_ONLY".into(),
         },
     ));
     input.role = AgentMessageRole::User;
@@ -263,7 +263,7 @@ async fn reflect_large_local_turn(successful_memory_tool: bool) {
     let mut final_answer = message(AgentMessageBlockContent::AssistantText(
         talos_agent_api::AgentAssistantText {
             phase: AgentAssistantTextPhase::FinalAnswer,
-            text: "LOCAL_WORKER_FINAL_RESPONSE".into(),
+            text: "LOCAL_EXECUTION_FINAL_RESPONSE".into(),
         },
     ));
     final_answer.message_id = "final-answer".into();
@@ -345,12 +345,12 @@ async fn reflect_large_local_turn(successful_memory_tool: bool) {
     let mut config = talos_config::Config::default();
     config.agent.inner_model = Some(talos_types::ModelRef {
         provider: "test".into(),
-        id: "worker-inner-model".into(),
+        id: "execution-inner-model".into(),
     });
     config.llm = serde_json::from_value(serde_json::json!({
-        "provider":"test", "model":"worker-inner-model", "custom_providers":{
+        "provider":"test", "model":"execution-inner-model", "custom_providers":{
             "test":{"name":"Test", "protocol":"chat", "base_url":"http://127.0.0.1:9",
-            "models":[{"id":"worker-inner-model"}]}
+            "models":[{"id":"execution-inner-model"}]}
         }
     }))
     .unwrap();
@@ -376,13 +376,13 @@ async fn reflect_large_local_turn(successful_memory_tool: bool) {
         return;
     }
     assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0].model, "worker-inner-model");
+    assert_eq!(requests[0].model, "execution-inner-model");
     assert!(requests[0].messages[1]
         .content
-        .contains("LOCAL_WORKER_HISTORY_ONLY"));
+        .contains("LOCAL_EXECUTION_HISTORY_ONLY"));
     assert!(requests[0].messages[1]
         .content
-        .contains("LOCAL_WORKER_FINAL_RESPONSE"));
+        .contains("LOCAL_EXECUTION_FINAL_RESPONSE"));
     assert_eq!(usage.len(), 1);
     assert_eq!(usage[0].usage.total_tokens, 3);
 }

@@ -28,14 +28,14 @@ pub(crate) struct ApplicationHost {
     #[cfg(feature = "relay-client")]
     pub product_relay: tokio::sync::Mutex<Option<ProductRelayTask>>,
     pub config: talos_config::Config,
-    pub node_type: talos_types::NodeType,
+    pub runtime_policy: talos_types::RuntimePolicy,
     pub stores: Arc<ApplicationStores>,
     pub auth_service: Arc<dyn talos_auth::AuthService>,
     pub service: Arc<talos_service::TalosService>,
-    pub worker: Option<talos_service::runtime::ExecutionRuntime>,
-    pub worker_registration:
+    pub execution: Option<talos_service::runtime::ExecutionRuntime>,
+    pub connections_session:
         Arc<tokio::sync::Mutex<Option<crate::connections_session::ConnectionsSession>>>,
-    pub worker_failures: tokio::sync::watch::Sender<Option<talos_error::ApiError>>,
+    pub registration_failures: tokio::sync::watch::Sender<Option<talos_error::ApiError>>,
     pub local_owner: std::sync::RwLock<Option<String>>,
     pub tokens: std::sync::RwLock<
         HashMap<String, Arc<std::sync::RwLock<super::management_host::AccountCredential>>>,
@@ -98,7 +98,7 @@ impl ApplicationHost {
             return Ok(());
         }
         let Some(leases) = self
-            .worker_registration
+            .connections_session
             .lock()
             .await
             .as_ref()

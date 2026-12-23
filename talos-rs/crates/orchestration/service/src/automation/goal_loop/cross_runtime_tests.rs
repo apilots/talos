@@ -24,7 +24,7 @@ async fn independent_runtime_queues_share_one_durable_deadline_claim() {
     let task = due_loop("shared-deadline", Some(now - 1), now);
     db.create_loop(&task).await.unwrap();
     let skills = Arc::new(ConcurrentSkills(tokio::sync::Barrier::new(2)));
-    let owner = |queue| service.automation_worker().sibling(queue, skills.clone());
+    let owner = |queue| service.automation_harness().sibling(queue, skills.clone());
     let first_queue = crate::SessionMessageQueueService::new(10).unwrap();
     let second_queue = crate::SessionMessageQueueService::new(10).unwrap();
     let first = owner(first_queue.clone());
@@ -63,20 +63,20 @@ async fn scan_scope_limits_due_loop_dispatch_to_the_selected_session() {
     let locks = tempfile::tempdir().unwrap();
     let owner =
         talos_run_control::SessionOwner::new(locks.path(), talos_error::SessionOwnerKind::Cli);
-    let worker = service.automation_worker().with_session_owner(owner);
+    let harness = service.automation_harness().with_session_owner(owner);
     for scope in [
         agent_protocol::SessionScanScope::Disabled,
         agent_protocol::SessionScanScope::Selected,
     ] {
-        service.automation_worker().scope(scope);
-        worker.scan_all(now).await.unwrap();
+        service.automation_harness().scope(scope);
+        harness.scan_all(now).await.unwrap();
         assert_eq!(db.loop_task("owned").await.unwrap().next_due_at, Some(due));
     }
-    service.automation_worker().select("bob");
-    worker.scan_all(now).await.unwrap();
+    service.automation_harness().select("bob");
+    harness.scan_all(now).await.unwrap();
     assert_eq!(db.loop_task("owned").await.unwrap().next_due_at, Some(due));
-    service.automation_worker().select("alice");
-    worker.scan_all(now).await.unwrap();
+    service.automation_harness().select("alice");
+    harness.scan_all(now).await.unwrap();
     assert_eq!(db.loop_task("owned").await.unwrap().next_due_at, None);
 }
 
@@ -93,14 +93,14 @@ async fn a_turn_scan_skips_a_due_loop_held_by_another_process() {
     let holder =
         talos_run_control::SessionOwner::new(locks.path(), talos_error::SessionOwnerKind::Exec);
     let _turn = holder.pin("alice").unwrap();
-    let worker =
+    let harness =
         service
-            .automation_worker()
+            .automation_harness()
             .with_session_owner(talos_run_control::SessionOwner::new(
                 locks.path(),
                 talos_error::SessionOwnerKind::Server,
             ));
-    worker.scan_all(now).await.unwrap();
+    harness.scan_all(now).await.unwrap();
     assert_eq!(db.loop_task("held").await.unwrap().next_due_at, Some(due));
 }
 
@@ -114,11 +114,11 @@ async fn a_held_stuck_loop_is_rescheduled_without_replaying() {
     let owner =
         talos_run_control::SessionOwner::new(locks.path(), talos_error::SessionOwnerKind::Server);
     let admission = owner.pin("alice").unwrap();
-    let worker = service.automation_worker().with_session_owner(owner);
-    worker.scan_all(now).await.unwrap();
+    let harness = service.automation_harness().with_session_owner(owner);
+    harness.scan_all(now).await.unwrap();
     assert_eq!(db.loop_task("stuck").await.unwrap().next_due_at, None);
     drop(admission);
-    worker.scan_all(now).await.unwrap();
+    harness.scan_all(now).await.unwrap();
     assert_eq!(
         db.loop_task("stuck").await.unwrap().next_due_at,
         Some(now + 120)
@@ -128,7 +128,7 @@ async fn a_held_stuck_loop_is_rescheduled_without_replaying() {
 #[tokio::test]
 async fn session_gates_release_idle_mutexes_after_last_guard() {
     let (service, _) = fixture().await;
-    let automation = service.automation_worker();
+    let automation = service.automation_harness();
     let first = automation.lock("alice").await;
     let weak = Arc::downgrade(tokio::sync::OwnedMutexGuard::mutex(&first));
     drop(first);

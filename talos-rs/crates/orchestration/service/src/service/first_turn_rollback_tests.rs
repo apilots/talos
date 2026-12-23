@@ -2,7 +2,7 @@ use super::*;
 
 #[tokio::test]
 async fn first_turn_idempotency_conflict_does_not_leave_session_record() {
-    let (service, store, journal) = test_application_with_worker(
+    let (service, store, journal) = test_application_with_execution(
         TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
         Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
@@ -29,7 +29,7 @@ async fn first_turn_idempotency_conflict_does_not_leave_session_record() {
     .unwrap();
     service
         .turns
-        .reconcile_worker_events(session)
+        .reconcile_execution_events(session)
         .await
         .unwrap();
     service

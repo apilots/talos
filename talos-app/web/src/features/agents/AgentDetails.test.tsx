@@ -43,7 +43,7 @@ it("stops the displayed turn even when its successor is already running", async 
 it("previews the selected Agent memory without editing controls", async () => {
   api.sessions.activeTurn.mockResolvedValue({ activeTurn: null });
   const cache = new QueryClient();
-  const agentRef = { nodeId: "worker-b", agentId: "reviewer" };
+  const agentRef = { nodeId: "computer-b", agentId: "reviewer" };
   const view = render(<QueryClientProvider client={cache}>
     <AgentDetails active computer={{ displayName: "Local", available: true }} agent={{
       agentRef, conversationSessionId: "s1", name: "Reviewer", providerKind: "kernel",
@@ -149,7 +149,7 @@ it("pauses failed task reads and never refreshes a hidden or previous Session", 
   api.sessions.activeTurn.mockResolvedValue({ activeTurn: null, lastCompletedEventSeq: 1 });
   api.sessions.activity.mockReset()
     .mockResolvedValueOnce({ type: "backgroundWork", items: [task] })
-    .mockRejectedValueOnce(new Error("Worker offline"))
+    .mockRejectedValueOnce(new Error("Computer offline"))
     .mockResolvedValueOnce({ type: "backgroundWork", items: [{ ...task, title: "Next job" }] });
   const view = render(nativeDetails(cache));
   const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));

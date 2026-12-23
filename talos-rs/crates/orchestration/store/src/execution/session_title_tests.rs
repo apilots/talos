@@ -2,7 +2,7 @@ use super::*;
 #[tokio::test]
 async fn title_result_replays_after_restart_and_rejects_other_scope_or_generation() {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("worker.sqlite");
+    let path = directory.path().join("execution.sqlite");
     let store = SqliteExecutionStore::open(&path).await.unwrap();
     admit(&store).await;
     let params = agent_protocol::AgentSessionTitleParams {
@@ -67,9 +67,14 @@ async fn title_result_replays_after_restart_and_rejects_other_scope_or_generatio
     );
     let result = agent_protocol::AgentSessionTitleResult {
         outcome: agent_protocol::AgentSessionTitleOutcome::Generated {
-            title: "Local Worker title".into(),
+            title: "Local execution title".into(),
         },
-        model_usage: Some(test_model_usage("worker-title-call", "target", "inner", 42)),
+        model_usage: Some(test_model_usage(
+            "execution-title-call",
+            "target",
+            "inner",
+            42,
+        )),
     };
     {
         let mut writer = store.pool.begin().await.unwrap();

@@ -1,4 +1,4 @@
-"""Real same-origin WebSocket/RFB acceptance, without any Worker published port."""
+"""Real same-origin WebSocket/RFB acceptance, without any published container port."""
 import json
 import struct
 import subprocess
@@ -128,7 +128,7 @@ def media(url,node,container,http,data,wait,report,execute=None):
         for _ in range(3):
             rejected=http(url+'/v1/desktop/open',{'nodeId':node,'targetId':'managed','viewerId':viewer_id,
                 'generation':before['generation'],'inputMode':'control','controllerId':str(uuid.uuid4()),'inputEpoch':before['epoch']-1},computer_id=node)
-            assert rejected.get('error',{}).get('code')=='permissionDenied', 'Failed Worker admission leaked an ingress reservation: '+json.dumps(rejected)
+            assert rejected.get('error',{}).get('code')=='permissionDenied', 'Failed control admission leaked an ingress reservation: '+json.dumps(rejected)
             assert state()['control']==before,'Rejected replacement changed the current controller'
         control.frame()  # The same original RFB socket must remain usable.
         control.key(0xffe1,True)
@@ -149,7 +149,7 @@ def media(url,node,container,http,data,wait,report,execute=None):
         b.frame()
         operate('resume')
         assert state()['control']['owner']['kind']=='idle'
-        # Read-only protocol validation happens at the Worker, even if the UI is bypassed.
+        # Read-only protocol validation happens at the Computer, even if the UI is bypassed.
         b.key(0xff0d,True)
         try:
             while True:b.socket.recv(timeout=5)

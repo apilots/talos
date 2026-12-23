@@ -26,7 +26,7 @@ async fn directory_reads_remain_local_while_control_plane_observations_are_block
         fixture.runtime.service.local_computer(&actor),
     )
     .await
-    .expect("local Worker identity waited for the Server directory")
+    .expect("local Computer identity waited for the Server directory")
     .unwrap();
     fixture.release.add_permits(1);
     refresh.await.unwrap().unwrap();
@@ -711,7 +711,7 @@ async fn directory_refresh_retires_own_deleted_registration_without_ui_polling()
                     .join("node.credential"),
                 trusted_ca_file: fixture.runtime.config.cloud.agent_trusted_ca_file.clone(),
             },
-            "controlled-worker-credential",
+            "controlled-computer-credential",
         )
         .unwrap();
     *fixture.runtime.host.local_owner.write().unwrap() = Some(actor.user_id.clone());

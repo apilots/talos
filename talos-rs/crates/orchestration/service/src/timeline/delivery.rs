@@ -34,10 +34,7 @@ impl TimelineEventService {
         )
     }
 
-    pub(crate) async fn pending_worker_settlements(
-        &self,
-        id: &str,
-    ) -> TalosResult<Vec<PendingEffect>> {
+    pub(crate) async fn pending_settlements(&self, id: &str) -> TalosResult<Vec<PendingEffect>> {
         let reply = self
             .timeline(
                 id,
@@ -67,7 +64,7 @@ impl TimelineEventService {
                         Some("loop") => Some(talos_types::AutomationMode::Loop),
                         _ => {
                             return Err(TalosError::internal(
-                                "Worker returned an invalid automation mode.",
+                                "Execution store returned an invalid automation mode.",
                             ))
                         }
                     },
@@ -76,7 +73,7 @@ impl TimelineEventService {
             .collect()
     }
 
-    pub(crate) async fn complete_worker_settlement(
+    pub(crate) async fn complete_settlement(
         &self,
         cursor: &AgentSessionEventCursor,
     ) -> TalosResult<()> {

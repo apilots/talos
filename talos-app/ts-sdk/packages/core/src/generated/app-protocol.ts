@@ -89,7 +89,7 @@ export type SessionListResponse = { sessions: Array<SessionListEntry>, };
 
 export type SessionGetRequest = {
 /**
- * Background refreshes may only read an already running Worker.
+ * Background refreshes may only read an already running execution runtime.
  */
 passive?: boolean, sessionId: string, includeAgentIdentity?: boolean, };
 
@@ -268,7 +268,7 @@ export type SessionHistorySort = "asc" | "desc";
 
 export type SessionHistoryRequest = {
 /**
- * Background refreshes may only read an already running Worker.
+ * Background refreshes may only read an already running execution runtime.
  */
 passive?: boolean,
 /**
@@ -321,7 +321,7 @@ export type TimelineActiveTurn = {
  */
 automationInput: AutomationInputOrigin | null, identity: AgentTurnRef, initialMessageId: string | null,
 /**
- * Observed execution state, derived only from committed Worker facts.
+ * Observed execution state, derived only from committed execution runtime facts.
  */
 state: ActiveTurnState,
 /**
@@ -335,7 +335,7 @@ export type ActiveTurnSnapshot = { lastSequence: number, lastEventSeq: number, m
  */
 automationInput: AutomationInputOrigin | null, identity: AgentTurnRef, initialMessageId: string | null,
 /**
- * Observed execution state, derived only from committed Worker facts.
+ * Observed execution state, derived only from committed execution runtime facts.
  */
 state: ActiveTurnState,
 /**
@@ -473,7 +473,7 @@ export type GitPlacement = { "kind": "checkoutBranch", name: string, } | { "kind
 
 export type StartTurnRequest = {
 /**
- * Explicit Agent on the selected Worker when creating a Session; immutable thereafter.
+ * Explicit Agent on the selected Computer when creating a Session; immutable thereafter.
  */
 agentId?: string | null,
 /**
@@ -802,7 +802,7 @@ export type DocUpdateRequest = { content: string, base_version: ExpectedFileVers
 
 export type MemoryFileListRequest = {
 /**
- * Omitted or null selects the embedded Worker.
+ * Omitted or null selects the local Computer.
  */
 nodeId?: string, limit?: number, before_date?: string, date_from?: string, date_to?: string, };
 
@@ -810,7 +810,7 @@ export type MemoryFileListResponse = { data: Array<MemoryFileSummary>, };
 
 export type MemoryFileReadRequest = {
 /**
- * Omitted or null selects the embedded Worker.
+ * Omitted or null selects the local Computer.
  */
 nodeId?: string, date: string, };
 
@@ -818,7 +818,7 @@ export type MemoryFileReadResponse = { file: MemoryFileDetail, };
 
 export type MemoryFileWriteRequest = {
 /**
- * Omitted or null selects the embedded Worker.
+ * Omitted or null selects the local Computer.
  */
 nodeId?: string, date: string, content: string, expected_version?: string, };
 
@@ -852,7 +852,7 @@ export type WorkspaceInfoResponse = { workspaceId: string, rootPrefix: string, u
 
 export type WorkspaceDocListRequest = {
 /**
- * Omitted or null selects the embedded Worker.
+ * Omitted or null selects the local Computer.
  */
 nodeId?: string, agentId?: string, };
 
@@ -860,7 +860,7 @@ export type WorkspaceDocListResponse = { data: Array<WorkspaceDocSummary>, };
 
 export type WorkspaceDocReadRequest = {
 /**
- * Omitted or null selects the embedded Worker.
+ * Omitted or null selects the local Computer.
  */
 nodeId?: string, agentId?: string, kind: WorkspaceDocKind, };
 
@@ -868,7 +868,7 @@ export type WorkspaceDocReadResponse = { doc: WorkspaceDocInfo, };
 
 export type WorkspaceDocWriteRequest = {
 /**
- * Omitted or null selects the embedded Worker.
+ * Omitted or null selects the local Computer.
  */
 nodeId?: string, agentId?: string, kind: WorkspaceDocKind, content: string, expected_version?: string, };
 
@@ -882,31 +882,31 @@ export type WorkspaceDocInfo = { kind: WorkspaceDocKind, path: string, exists: b
 
 export type SkillsListRequest = {
 /**
- * Omitted or null selects the embedded Worker.
+ * Omitted or null selects the local Computer.
  */
 nodeId?: string, include_disabled: boolean, };
 
 export type SkillsRefreshRequest = {
 /**
- * Omitted or null selects the embedded Worker.
+ * Omitted or null selects the local Computer.
  */
 nodeId?: string, };
 
 export type SkillsSuggestRequest = {
 /**
- * Omitted or null selects the embedded Worker.
+ * Omitted or null selects the local Computer.
  */
 nodeId?: string, query: string, limit: number | null, };
 
 export type SkillsReadRequest = {
 /**
- * Omitted or null selects the embedded Worker.
+ * Omitted or null selects the local Computer.
  */
 nodeId?: string, selector: SkillSelector, };
 
 export type SkillsResolveRequest = {
 /**
- * Omitted or null selects the embedded Worker.
+ * Omitted or null selects the local Computer.
  */
 nodeId?: string, text: string, selected: Array<SkillSelector>, };
 
@@ -1200,13 +1200,13 @@ export type UserCurrentResponse = { user: UserDto, };
 
 export type MemorySearchRequest = {
 /**
- * Omitted or null selects the embedded Worker.
+ * Omitted or null selects the local Computer.
  */
 nodeId?: string, query: string, limit?: number, kinds?: Array<MemoryKind>, sinceAt?: number | null, untilAt?: number | null, };
 
 export type MemoryGetRequest = {
 /**
- * Omitted or null selects the embedded Worker.
+ * Omitted or null selects the local Computer.
  */
 nodeId?: string, memoryId: string, };
 

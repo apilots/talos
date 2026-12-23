@@ -9,7 +9,7 @@ async fn concurrent_idempotent_submission_does_not_start_a_second_execution() {
         test_service(agent_execution.clone()).await;
     create_test_session_record(&service, store.clone()).await;
     let request = start_turn_request("s1", "hello");
-    // Race after both callers have missed the initial Worker lookup.
+    // Race after both callers have missed the initial execution lookup.
     let submit = || {
         let prepared = service
             .prepare_start_turn(&request, Some("in-progress"))

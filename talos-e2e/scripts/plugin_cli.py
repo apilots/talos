@@ -14,9 +14,9 @@ def git(repo, *args):
 
 
 def run():
-    WORKER_HOME = Path(os.environ['TALOS_HOME'])
+    NODE_HOME = Path(os.environ['TALOS_HOME'])
     REPORT = Path(os.environ['TALOS_SCENARIO_REPORT_DIR'])
-    REPO = prepare_catalog(WORKER_HOME)
+    REPO = prepare_catalog(NODE_HOME)
     git(REPO, 'init', '-b', 'main')
     git(REPO, 'config', 'user.name', 'Talos E2E')
     git(REPO, 'config', 'user.email', 'e2e@example.test')
@@ -26,7 +26,7 @@ def run():
     def cli(*args, failure=None):
         return invoke_cli(args, evidence, failure=failure)
 
-    exercise_legacy_browser_upgrade(cli, WORKER_HOME)
+    exercise_legacy_browser_upgrade(cli, NODE_HOME)
     initial_commit = git(REPO, 'rev-parse', 'HEAD')
     catalog = cli('marketplace', 'add', REPO.as_uri(), '--reference', 'main')
     source_id = catalog['source']['id']
@@ -36,7 +36,7 @@ def run():
     for plugin in catalog['plugins']:
         result = cli('install', plugin['id'], '--commit', initial_commit, '--disabled', '--node', 'local')
         install = result['install']
-        assert not install['enabled'] and Path(install['installed_path']).is_relative_to(WORKER_HOME)
+        assert not install['enabled'] and Path(install['installed_path']).is_relative_to(NODE_HOME)
         assert install['source']['commit'] == initial_commit
         installed.append(install)
         assert cli('enable', install['id'])['plugin']['status']['enabled']
@@ -195,7 +195,7 @@ from zipfile import ZipFile
 root = Path(sys.argv[1])
 root.mkdir()
 with ZipFile(root / 'skill.zip', 'w') as package:
-    package.writestr('skill/SKILL.md', '---\\nname: remote-offline-demo\\ndescription: Worker package fixture.\\n---\\n')
+    package.writestr('skill/SKILL.md', '---\\nname: remote-offline-demo\\ndescription: Remote package fixture.\\n---\\n')
 manifest = {'name': 'remote-offline-demo', 'transport': {
     'type': 'streamable_http', 'url': 'http://127.0.0.1:1'}}
 (root / 'mcp.json').write_text(json.dumps(manifest))
@@ -241,7 +241,7 @@ manifest = {'name': 'remote-offline-demo', 'transport': {
         'wrongKindLeavesNoSource': True, 'replacementRemainsDisabled': True,
         'clientHasNoRemoteInstall': True,
     }, indent=2))
-    print('PASS remote Worker package kind validation and disabled replacement', flush=True)
+    print('PASS remote Computer package kind validation and disabled replacement', flush=True)
 
 
 def remote_cli(url, node, container, environment, http, data, report):
@@ -287,7 +287,7 @@ def remote_cli(url, node, container, environment, http, data, report):
     (report / 'remote-cli-acceptance.json').write_text(json.dumps({
         'status': 'passed', 'nodeId': node, 'kinds': ['skill', 'mcp_server'],
         'clientHasNoRemoteInstall': True, 'commands': evidence}, indent=2))
-    print('PASS real CLI -> Service -> outbound Docker Worker Plugin lifecycle; no remote installation on client', flush=True)
+    print('PASS real CLI -> Service -> outbound Docker Computer Plugin lifecycle; no remote installation on client', flush=True)
     remote_packages(node, container, environment, report)
 
 

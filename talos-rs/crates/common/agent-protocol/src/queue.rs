@@ -1,4 +1,4 @@
-//! Commands executed by the Session's Worker.
+//! Commands executed by the Session's execution runtime.
 use talos_types::{AgentUserInput, MessageQueue, StartTurnResponse};
 
 #[derive(Debug, Clone, PartialEq)]

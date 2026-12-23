@@ -89,7 +89,7 @@ async fn retry_rejects_a_completed_canonical_turn() {
 }
 
 #[tokio::test]
-async fn retry_uses_worker_terminal_while_product_still_shows_running() {
+async fn retry_uses_execution_terminal_while_product_still_shows_running() {
     let execution = Arc::new(RecordingAgentExecution::default());
     let (service, _, store, _) = test_service(execution.clone()).await;
     let locks = tempfile::tempdir().unwrap();
@@ -101,7 +101,7 @@ async fn retry_uses_worker_terminal_while_product_still_shows_running() {
     let identity = talos_agent_api::AgentTurnRef::new("s1", "original");
     let message =
         completed_agent_user_input("original", "initial", test_user_input("work"), 1).unwrap();
-    seed_worker_fixture(
+    seed_execution_fixture(
         &service,
         &store,
         &execution,
@@ -127,8 +127,8 @@ async fn retry_uses_worker_terminal_while_product_still_shows_running() {
         .await
         .unwrap()
         .unwrap();
-    fail_worker_fixture(&execution, talos_error::ErrorCode::InternalError).await;
-    assert!(worker_journal(&execution)
+    fail_execution_fixture(&execution, talos_error::ErrorCode::InternalError).await;
+    assert!(execution_journal(&execution)
         .active_turn_state("s1")
         .await
         .unwrap()
@@ -173,5 +173,5 @@ async fn commit_terminal_source(
         occurred_at: 2,
         payload,
     });
-    seed_worker_fixture(service, store, execution, events).await;
+    seed_execution_fixture(service, store, execution, events).await;
 }

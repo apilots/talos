@@ -193,10 +193,9 @@ async fn synthetic_probe_term_does_not_replace_the_tool_terminal() {
     let mut command = shell(CAPTURE);
     command.env("PATH", "/usr/bin:/bin").env("TERM", "dumb");
     let variables = capture(command, TIMEOUT).await.unwrap();
-    let worker = WorkerToolEnvironment::from_discovery(&[], variables, None);
+    let env = ToolEnvironment::from_discovery(&[], variables, None);
     let mut environment = BTreeMap::from([("TERM".into(), "xterm-256color".into())]);
-    worker
-        .search_path(&[])
+    env.search_path(&[])
         .apply_environment(&mut environment)
         .unwrap();
     assert_eq!(

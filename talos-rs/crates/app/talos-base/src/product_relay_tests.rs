@@ -205,7 +205,7 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
     .await
     .unwrap();
     // Product selectors name the registered computer outside, and its protected
-    // embedded Worker inside. REST and generic dispatch share this translation.
+    // embedded execution runtime inside. REST and generic dispatch share this translation.
     for query in [String::new(), format!("?nodeId={}", credential.node_id)] {
         let response = server_router
             .clone()
@@ -222,7 +222,7 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
         let bytes = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
         let info: ApiResponse<WorkspaceInfoResponse> = serde_json::from_slice(&bytes).unwrap();
         let ApiResponse::Success { data } = info else {
-            panic!("Personal workspace was not routed to its embedded Worker")
+            panic!("Personal workspace was not routed to its embedded execution runtime")
         };
         assert_eq!(
             data.user_workspace_dir,
@@ -616,7 +616,7 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
             fs::read_to_string(oauth_home.path().join("port")).unwrap()
         );
         let imported = host
-            .worker
+            .execution
             .as_ref()
             .unwrap()
             .plugin_manager()
