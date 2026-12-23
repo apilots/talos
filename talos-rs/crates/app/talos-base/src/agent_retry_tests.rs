@@ -259,6 +259,12 @@ async fn deleted_agent_keeps_history_until_owner_deletes_the_session() {
     })
     .await
     .expect("Worker did not finish the Agent turn");
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        runtime.service.drain_execution_delivery(),
+    )
+    .await
+    .expect("Post-turn execution delivery did not settle");
     let scope = journal.session_scope(session_id).await.unwrap().unwrap();
     assert_eq!(scope.agent_id, target.agent_id);
     let history = || {

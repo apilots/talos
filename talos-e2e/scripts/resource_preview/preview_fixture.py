@@ -95,7 +95,7 @@ class PreviewCluster(ContractAuthCluster):
         node = self.nodes[worker]['node_id']
         session, response = self.start_turn('alice', text.splitlines()[0], file_ids=file_ids, node_id=node)
         ack = data(response)
-        events = self.events('alice', session, ack['turnId'], timeout=60)
+        events = self.events('alice', session, ack['turnId'], timeout=60, node_id=node)
         require(events[-1]['payload']['type'] == 'turnCompleted', 'Controlled resource Turn failed: ' + repr(events[-1]['payload']))
         wait_for(lambda: data(http(self.url + '/v1/sessions/' + session,
             token=self.users['alice']['access_token'], computer_id=node))['session']['title'] == text.splitlines()[0],

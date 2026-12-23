@@ -23,6 +23,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "talos-e2e/scripts"))
 from e2e_net import (
+    TlsTcpProxy,
     allocate_ephemeral_port,
     api_data,
     caddy_env,
@@ -30,6 +31,7 @@ from e2e_net import (
     http_json_response,
     require as net_require,
     wait_for as net_wait_for,
+    write_ingress_caddyfile,
 )
 from lifecycle import stop_processes
 
@@ -128,6 +130,24 @@ def _select_model(models):
     return models[0]
 
 
+class _TlsIngressProxy:
+    """Adapter presenting TlsTcpProxy with the Popen lifecycle interface used by Cluster."""
+
+    args = ()
+
+    def __init__(self, cert, key, target_port, *, host="127.0.0.1", port=0):
+        self._proxy = TlsTcpProxy(cert, key, target_port, host=host, port=port)
+        self._stopped = False
+
+    def poll(self):
+        return 0 if self._stopped else None
+
+    def close(self):
+        if not self._stopped:
+            self._stopped = True
+            self._proxy.close()
+
+
 class Cluster:
     """Manage Cloud Auth, standalone talos-connections, and full talos-server nodes."""
 
@@ -200,8 +220,12 @@ class Cluster:
 
     @staticmethod
     def stop(process):
-        if process is not None:
-            stop_processes([process], sig=signal.SIGINT, grace=12, kill_timeout=5)
+        if process is None:
+            return
+        if isinstance(process, (_TlsIngressProxy, TlsTcpProxy)):
+            process.close()
+            return
+        stop_processes([process], sig=signal.SIGINT, grace=12, kill_timeout=5)
 
     def config(self, home, overrides=None, *, port=None, copy_env=True):
         conf = home / "conf"
@@ -310,26 +334,29 @@ class Cluster:
             f"talos-connections advertised unexpected cloud_auth_url: {health}",
         )
         if self._ingress_process is None or self._ingress_process.poll() is not None:
-            caddyfile = self.root / "Caddyfile"
-            caddyfile.write_text(
-                f"""{{
-    admin off
-    auto_https off
-}}
-https://127.0.0.1:{self.tls_port} {{
-    tls {self.cert} {self.key}
-    reverse_proxy http://127.0.0.1:{self.connections_port} {{
-        flush_interval -1
-    }}
-}}
-"""
-            )
-            caddy_bin = os.environ.get("TALOS_E2E_CADDY_BIN", "caddy")
-            self._ingress_process = self.start_process(
-                "ingress",
-                [caddy_bin, "run", "--config", str(caddyfile)],
-                caddy_env(self.root),
-            )
+            caddy_bin = shutil.which(os.environ.get("TALOS_E2E_CADDY_BIN", "caddy"))
+            if caddy_bin is not None:
+                caddyfile = write_ingress_caddyfile(
+                    self.root,
+                    f"https://127.0.0.1:{self.tls_port}",
+                    f"http://127.0.0.1:{self.connections_port}",
+                    cert=self.cert,
+                    key=self.key,
+                )
+                self._ingress_process = self.start_process(
+                    "ingress",
+                    [caddy_bin, "run", "--config", str(caddyfile)],
+                    caddy_env(self.root),
+                )
+            else:
+                self._ingress_process = _TlsIngressProxy(
+                    self.cert,
+                    self.key,
+                    self.connections_port,
+                    host="127.0.0.1",
+                    port=self.tls_port,
+                )
+                self.processes.append(self._ingress_process)
         wait_for(
             lambda: http_json_response(
                 self.connections_url + "/health",
