@@ -15,10 +15,10 @@ impl ApplicationHost {
         &self,
         actor: &Actor,
     ) -> TalosResult<Option<String>> {
-        Ok(self
-            .local_computer(actor)
-            .await?
-            .or_else(|| (actor.auth_disabled && self.worker.is_some()).then(|| "embedded".into())))
+        Ok(self.local_computer(actor).await?.or_else(|| {
+            (actor.auth_disabled && self.worker.is_some())
+                .then(|| talos_types::LOCAL_COMPUTER_ID.into())
+        }))
     }
     pub(crate) fn connections_client(&self) -> TalosResult<ConnectionsClient> {
         connections_client(&self.config)
@@ -45,7 +45,10 @@ impl ApplicationHost {
         let local = talos_config::YamlConfigStore::new(self.config.source_path())
             .load_agent_node()?
             .runner
-            .map_or_else(|| "embedded".into(), |runner| runner.node_id);
+            .map_or_else(
+                || talos_types::LOCAL_COMPUTER_ID.into(),
+                |runner| runner.node_id,
+            );
         let lease_matches = self
             .worker_registration
             .lock()
@@ -123,7 +126,7 @@ impl ApplicationHost {
         Ok(self.can_use_local_worker(actor).await?.then_some(local))
     }
     pub(crate) async fn local_node(&self, actor: &Actor, computer_id: &str) -> TalosResult<String> {
-        if computer_id == "embedded" {
+        if computer_id == talos_types::LOCAL_COMPUTER_ID {
             if self.local_computer_for_client(actor).await?.is_none() {
                 return Err(local_computer_denied(computer_id));
             }
@@ -134,7 +137,7 @@ impl ApplicationHost {
         }
         if self.worker.is_some() && self.local_computer_id().await? == computer_id {
             if self.owns_local_computer(actor).await? {
-                return Ok("embedded".into());
+                return Ok(talos_types::LOCAL_COMPUTER_ID.into());
             }
             return Err(local_computer_denied(computer_id));
         }
@@ -150,18 +153,20 @@ impl ApplicationHost {
             return self.local_node(actor, computer_id).await;
         }
         let local = self.local_computer_id().await?;
-        if self.worker.is_some() && (computer_id == "embedded" || computer_id == local) {
+        if self.worker.is_some()
+            && (computer_id == talos_types::LOCAL_COMPUTER_ID || computer_id == local)
+        {
             if self.owns_local_computer(actor).await? {
-                return Ok("embedded".into());
+                return Ok(talos_types::LOCAL_COMPUTER_ID.into());
             }
-            if local != "embedded" {
+            if local != talos_types::LOCAL_COMPUTER_ID {
                 return self
                     .authorize_saved_computer(actor, computer_id, &local)
                     .await;
             }
-            if computer_id == "embedded" {
+            if computer_id == talos_types::LOCAL_COMPUTER_ID {
                 if self.can_use_local_worker(actor).await? {
-                    return Ok("embedded".into());
+                    return Ok(talos_types::LOCAL_COMPUTER_ID.into());
                 }
                 return Err(local_computer_denied(computer_id));
             }
@@ -194,7 +199,10 @@ impl ApplicationHost {
         // The request owns this read-only check and its original typed error.
         // The background task can maintain the same registration independently.
         match verify_saved_computer(&config, &verified, runner, system_info).await {
-            Err(error) if selector == "embedded" && error.is_code(ErrorCode::ResourceNotFound) => {
+            Err(error)
+                if selector == talos_types::LOCAL_COMPUTER_ID
+                    && error.is_code(ErrorCode::ResourceNotFound) =>
+            {
                 return Err(local_computer_denied(selector));
             }
             result => result?,
@@ -204,7 +212,7 @@ impl ApplicationHost {
         {
             return Err(local_computer_denied(selector));
         }
-        Ok("embedded".into())
+        Ok(talos_types::LOCAL_COMPUTER_ID.into())
     }
     pub(crate) async fn computer_view(
         &self,
@@ -213,7 +221,7 @@ impl ApplicationHost {
     ) -> TalosResult<NodeInfo> {
         let local = self.local_computer_id().await?;
         let own = self.owns_local_computer(actor).await?;
-        if own && info.node_id == "embedded" {
+        if own && info.node_id == talos_types::LOCAL_COMPUTER_ID {
             // The private Worker alias must expose the same durable metadata as
             // remote replicas, rather than its generic embedded placeholder name.
             match self
@@ -245,12 +253,12 @@ impl ApplicationHost {
                 Err(error) => return Err(error),
             }
         }
-        if info.node_id == "embedded" {
+        if info.node_id == talos_types::LOCAL_COMPUTER_ID {
             if let Some(worker) = &self.worker {
                 info.system_info = Some(worker.system_info().clone());
             }
         }
-        if info.node_id == "embedded" || actor.auth_disabled {
+        if info.node_id == talos_types::LOCAL_COMPUTER_ID || actor.auth_disabled {
             return Ok(info);
         }
         self.computer_directory.apply(&actor.user_id, &mut info)?;
@@ -282,7 +290,7 @@ async fn verify_saved_computer(
 
 fn local_computer_denied(computer_id: &str) -> TalosError {
     // Match the owner-scoped Gateway response for explicit IDs.
-    if computer_id != "embedded" {
+    if computer_id != talos_types::LOCAL_COMPUTER_ID {
         return TalosError::new(ErrorCode::ResourceNotFound, "Agent node not found");
     }
     TalosError::new(

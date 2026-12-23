@@ -13,7 +13,7 @@ fn seed_ticket(service: &TalosService, actor: Actor) -> String {
         Sha256::digest(ticket.as_bytes()).into(),
         ViewerRoute {
             actor,
-            node_id: "embedded".into(),
+            node_id: talos_types::LOCAL_COMPUTER_ID.into(),
             binding: DesktopStreamBinding {
                 stream_id: uuid::Uuid::new_v4().to_string(),
                 target_id: "managed".into(),
@@ -31,10 +31,13 @@ fn seed_ticket(service: &TalosService, actor: Actor) -> String {
 }
 
 #[tokio::test]
-async fn anonymous_desktop_admission_only_routes_to_the_embedded_worker() {
+async fn anonymous_desktop_admission_only_routes_to_the_local_worker() {
     let service = service().await;
     for (node_id, expected) in [
-        ("embedded".to_string(), ErrorCode::ServiceUnavailable),
+        (
+            talos_types::LOCAL_COMPUTER_ID.to_string(),
+            ErrorCode::ServiceUnavailable,
+        ),
         (
             uuid::Uuid::new_v4().to_string(),
             ErrorCode::PermissionDenied,

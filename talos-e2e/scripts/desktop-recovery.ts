@@ -309,7 +309,7 @@ async function waitForOwnedComputer(
   await waitFor(async () => {
     const status = await controller.invoke<AppProtocol.LocalComputerResponse>("computer/local", null, options);
     computerId = status.nodeId;
-    return computerId !== null && computerId !== "embedded";
+    return computerId !== null && computerId !== "local";
   });
   assert(computerId);
   return computerId;

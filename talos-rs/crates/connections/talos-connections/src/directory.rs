@@ -11,8 +11,9 @@ use talos_relay_server::{RelayAuthority, RelayLeasePrincipal, RelayServer};
 use talos_types::{
     ComputerListRequest, ComputerListResponse, ConnectionAuth, ConnectionHeartbeatResponse,
     ConnectionLeaseResponse, ConnectionRegisterRequest, ConnectionUnregisterResponse,
-    CreateNodeRequest, CreatedNode, DeleteComputerResponse, NodeCredential, NodeHealth, NodeInfo,
-    NodeMode, NodeStatus, RenameComputerRequest, SetComputerStatusRequest,
+    ConnectionVerifyResponse, CreateNodeRequest, CreatedNode, DeleteComputerResponse,
+    NodeCredential, NodeHealth, NodeInfo, NodeMode, NodeStatus, RenameComputerRequest,
+    SetComputerStatusRequest,
 };
 use tokio::sync::{Mutex, OwnedMutexGuard};
 use tokio_util::sync::CancellationToken;
@@ -99,6 +100,12 @@ impl ConnectionsDirectory {
             return Err(TalosError::new(
                 ErrorCode::PermissionDenied,
                 "Computers may only be created for the authenticated owner.",
+            ));
+        }
+        if request.endpoint.is_some() {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Computer endpoint is not supported.",
             ));
         }
         let display_name = normalize_display_name(&request.display_name)?;
@@ -266,6 +273,19 @@ impl ConnectionsDirectory {
         Err(not_found())
     }
 
+    /// Strictly read-only credential check with zero side effects on SQLite, leases, or Relay sockets.
+    pub async fn verify_credential(
+        &self,
+        credential: &ConnectionAuth,
+    ) -> TalosResult<ConnectionVerifyResponse> {
+        let (node, _now, _cred_exp) = self.authenticate_credential(credential).await?;
+        Ok(ConnectionVerifyResponse {
+            valid: true,
+            node_id: node.node_id,
+            owner_user_id: node.owner_user_id,
+        })
+    }
+
     pub async fn register(
         &self,
         credential: &ConnectionAuth,
@@ -275,6 +295,40 @@ impl ConnectionsDirectory {
             return Err(unauthenticated());
         }
         let _guard = self.acquire_lifecycle_lock(&credential.node_id).await;
+        let (node, now, cred_exp) = self.authenticate_credential(credential).await?;
+
+        let lease_expires_at = (now + LEASE_SECONDS).min(cred_exp);
+        let lease_token = generate_token();
+        let lease_token_hash = sha256_bytes(lease_token.as_bytes());
+        let saved = self
+            .store
+            .save_lease(
+                &node.node_id,
+                &lease_token_hash,
+                lease_expires_at,
+                request.system_info.as_ref(),
+                true,
+                now,
+            )
+            .await?;
+
+        self.install_live_lease(&saved.node_id, lease_token_hash, false)
+            .await?;
+        Ok(lease_response(
+            saved.node_id,
+            saved.owner_user_id,
+            lease_token,
+            lease_expires_at,
+        ))
+    }
+
+    async fn authenticate_credential(
+        &self,
+        credential: &ConnectionAuth,
+    ) -> TalosResult<(StoredNode, i64, i64)> {
+        if credential.node_id.trim().is_empty() || credential.token.is_empty() {
+            return Err(unauthenticated());
+        }
         let node = self
             .store
             .get_node(&credential.node_id)
@@ -307,30 +361,7 @@ impl ConnectionsDirectory {
                 "Computer is disabled.",
             ));
         }
-
-        let lease_expires_at = (now + LEASE_SECONDS).min(cred_exp);
-        let lease_token = generate_token();
-        let lease_token_hash = sha256_bytes(lease_token.as_bytes());
-        let saved = self
-            .store
-            .save_lease(
-                &node.node_id,
-                &lease_token_hash,
-                lease_expires_at,
-                request.system_info.as_ref(),
-                true,
-                now,
-            )
-            .await?;
-
-        self.install_live_lease(&saved.node_id, lease_token_hash, false)
-            .await?;
-        Ok(lease_response(
-            saved.node_id,
-            saved.owner_user_id,
-            lease_token,
-            lease_expires_at,
-        ))
+        Ok((node, now, cred_exp))
     }
 
     pub async fn renew_lease(

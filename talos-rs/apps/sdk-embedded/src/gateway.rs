@@ -189,7 +189,7 @@ macro_rules! impl_embedded_gateway_client {
             async fn $fn(&mut self, mut request: $req) -> TalosResult<$resp> {
                 self.select_computer(&request.computer_id)?;
                 if self.remote.is_none() {
-                    request.computer_id = "embedded".into();
+                    request.computer_id = talos_types::LOCAL_COMPUTER_ID.into();
                 }
                 if let Some(remote) = &self.remote {
                     return remote.lock().await.$fn(request).await;
@@ -204,7 +204,7 @@ macro_rules! impl_embedded_gateway_client {
             async fn $fn(&mut self, mut request: $req) -> TalosResult<$resp> {
                 self.select_computer(&request.node_id)?;
                 if self.remote.is_none() {
-                    request.node_id = "embedded".into();
+                    request.node_id = talos_types::LOCAL_COMPUTER_ID.into();
                 }
                 if let Some(remote) = &self.remote {
                     return remote.lock().await.$fn(request).await;
@@ -219,7 +219,7 @@ macro_rules! impl_embedded_gateway_client {
             async fn $fn(&mut self, mut request: $req) -> TalosResult<$resp> {
                 self.select_computer(&request.agent_ref.node_id)?;
                 if self.remote.is_none() {
-                    request.agent_ref.node_id = "embedded".into();
+                    request.agent_ref.node_id = talos_types::LOCAL_COMPUTER_ID.into();
                 }
                 if let Some(remote) = &self.remote {
                     return remote.lock().await.$fn(request).await;

@@ -144,13 +144,13 @@ async fn standalone_authenticated_server_exposes_embedded_computer_without_conne
         panic!("expected computer list success");
     };
     assert_eq!(page.data.len(), 1);
-    assert_eq!(page.data[0].node_id, "embedded");
+    assert_eq!(page.data[0].node_id, talos_types::LOCAL_COMPUTER_ID);
 
     let read_resp = router
         .clone()
         .oneshot(
             Request::builder()
-                .uri("/v1/computers/embedded")
+                .uri("/v1/computers/local")
                 .header("authorization", "Bearer alice-token")
                 .body(Body::empty())
                 .unwrap(),
@@ -173,14 +173,14 @@ async fn standalone_authenticated_server_exposes_embedded_computer_without_conne
     assert_eq!(local_resp.status(), StatusCode::OK);
     let local_body = to_bytes(local_resp.into_body(), 64 * 1024).await.unwrap();
     let local_json: Value = serde_json::from_slice(&local_body).unwrap();
-    assert_eq!(local_json["data"]["nodeId"], "embedded");
+    assert_eq!(local_json["data"]["nodeId"], talos_types::LOCAL_COMPUTER_ID);
 
     let direct_resp = router
         .oneshot(
             Request::builder()
                 .uri("/v1/workspace/info")
                 .header("authorization", "Bearer alice-token")
-                .header("x-talos-computer", "embedded")
+                .header("x-talos-computer", talos_types::LOCAL_COMPUTER_ID)
                 .body(Body::empty())
                 .unwrap(),
         )

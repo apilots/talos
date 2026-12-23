@@ -127,24 +127,28 @@ pub(crate) async fn build_application_runtime_with_policy(
             });
         coordinator
             .register_node(
-                "embedded".into(),
+                talos_types::LOCAL_COMPUTER_ID.into(),
                 harness_factory,
                 environment,
                 worker.deployments(),
             )
             .await?;
-        let embedded = node_store
-            .upsert_embedded(
+        let local_node = node_store
+            .upsert_local(
                 talos_types::NodeStatus::Enabled,
                 chrono::Utc::now().timestamp(),
             )
             .await?;
-        (Some(rpc), Some(embedded))
+        (Some(rpc), Some(local_node))
     } else {
         // Preserve an existing record while retiring its execution availability.
-        if node_store.get("embedded").await?.is_some() {
+        if node_store
+            .get(talos_types::LOCAL_COMPUTER_ID)
+            .await?
+            .is_some()
+        {
             node_store
-                .upsert_embedded(
+                .upsert_local(
                     talos_types::NodeStatus::Disabled,
                     chrono::Utc::now().timestamp(),
                 )
@@ -192,7 +196,7 @@ pub(crate) async fn build_application_runtime_with_policy(
     );
     let embedded_inventory_updates = worker.as_ref().map(|worker| worker.deployment_updates());
     if embedded_inventory_updates.is_some() {
-        service.refresh_embedded_agent_inventory().await?;
+        service.refresh_local_agent_inventory().await?;
     }
     service
         .account
@@ -346,7 +350,7 @@ pub(crate) async fn build_application_runtime_with_policy(
                     _ = stop.cancelled() => break,
                     changed = updates.changed() => if changed.is_err() { break; },
                 }
-                if let Err(error) = service.refresh_embedded_agent_inventory().await {
+                if let Err(error) = service.refresh_local_agent_inventory().await {
                     talos_logging::report_error(&error);
                 }
             }
@@ -472,15 +476,15 @@ pub(crate) async fn build_product_runtime(
 ) -> TalosResult<super::TalosProductRuntime> {
     let stores = build_product_stores(&config, migration_dir, crate::LocalProduct::Tui).await?;
     use talos_store::node::NodeStore;
-    let embedded = stores
+    let local_node = stores
         .node_store
-        .upsert_embedded(
+        .upsert_local(
             talos_types::NodeStatus::Enabled,
             chrono::Utc::now().timestamp(),
         )
         .await?;
     let product_nodes = talos_service::NodeAccess::computer(
-        embedded.into_info(),
+        local_node.into_info(),
         Arc::new(agent_protocol::KeyedLocks::default()),
     );
     let coordinator = Arc::new(Coordinator::new(
@@ -515,7 +519,12 @@ pub(crate) async fn build_product_runtime(
             .harness(agent)
     });
     coordinator
-        .register_node("embedded".into(), factory, environment, vec![])
+        .register_node(
+            talos_types::LOCAL_COMPUTER_ID.into(),
+            factory,
+            environment,
+            vec![],
+        )
         .await?;
     let cloud = Arc::new(CloudAuthService::new(config.cloud.api_base_url.clone()));
     let auth_service: Arc<dyn AuthService> = cloud.clone();

@@ -14,7 +14,6 @@ impl SessionService {
                     .ok_or_else(TalosError::authorization_denied)?;
                 if root.tree_root_session_id.is_some()
                     || row.user_id != root.user_id
-                    || row.execution_node_id != root.execution_node_id
                     || row.workspace_id != root.workspace_id
                     || row.project_id != root.project_id
                 {
@@ -150,7 +149,6 @@ impl SessionService {
                 if existing.agent_id != child.agent_id
                     || existing.tree_root_session_id != child.tree_root_session_id
                     || existing.user_id != child.user_id
-                    || existing.execution_node_id != child.execution_node_id
                     || existing.workspace_id != child.workspace_id
                     || existing.project_id != child.project_id
                 {

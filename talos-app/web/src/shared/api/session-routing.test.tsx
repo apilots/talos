@@ -33,7 +33,7 @@ function account(desktop: boolean) {
   const http = vi.fn<typeof fetch>().mockImplementation((_url, init) => {
     const computer = new Headers(init?.headers).get("x-talos-computer");
     return Promise.resolve(Response.json({ status: "success", data: {
-      session: { id: "session", nodeId: "embedded", title: `Session on ${computer}` },
+      session: { id: "session", nodeId: "local", title: `Session on ${computer}` },
     } }));
   });
   vi.stubGlobal("fetch", http);
@@ -158,9 +158,9 @@ it("uses an explicit URL over cached or caller targets without probing another o
 
 it("keeps retained local history on its original Host and preserves its read-only rejection", async () => {
   const { invoke, http } = account(true);
-  window.history.replaceState(null, "", sessionPath("legacy", "embedded"));
+  window.history.replaceState(null, "", sessionPath("legacy", "local"));
   invoke.mockImplementation((method: string) => Promise.resolve(method === "session/get"
-    ? { status: "success", data: { session: { id: "legacy", nodeId: "embedded", title: "Retained history" } } }
+    ? { status: "success", data: { session: { id: "legacy", nodeId: "local", title: "Retained history" } } }
     : { status: "error", error: { code: "invalidRequest", message: "This Session is read-only.", localization: null } }));
   expect((await getSession("legacy")).session.title).toBe("Retained history");
   await expect(updateSessionPermissionMode("legacy", "approveForMe")).rejects.toMatchObject({ code: "invalidRequest" });
@@ -174,8 +174,8 @@ it("does not use a route's Computer for a different Session", () => {
 it.each([false, true])("keeps personal Session and Project display bindings outside the Host alias (Desktop=%s)", async desktop => {
   const { http } = account(desktop);
   http.mockImplementation(url => Promise.resolve(Response.json({ status: "success", data: requestUrl(url).includes("/projects")
-    ? { projects: [{ project_id: "project", nodeId: "embedded", name: "Project", directory: "/project" }] }
-    : { sessions: [{ id: "session", nodeId: "embedded" }] } })));
+    ? { projects: [{ project_id: "project", nodeId: "local", name: "Project", directory: "/project" }] }
+    : { sessions: [{ id: "session", nodeId: "local" }] } })));
   expect((await listSessions("computer-a"))[0].nodeId).toBe("computer-a");
   expect((await listProjects("computer-a"))[0].nodeId).toBe("computer-a");
 });
@@ -184,7 +184,7 @@ it("keeps the current Host's registered UUID on local detail and mutation respon
   const { invoke, http } = account(true);
   invoke.mockImplementation((method: string) => Promise.resolve({ status: "success", data: method === "desktop/workerIdentity"
     ? { nodeId: "own-registered-uuid" }
-    : { session: { id: "session", nodeId: "embedded" } } }));
+    : { session: { id: "session", nodeId: "local" } } }));
   window.history.replaceState(null, "", sessionPath("session", "own-registered-uuid"));
   expect((await getSession("session")).session.nodeId).toBe("own-registered-uuid");
   expect((await updateSessionPermissionMode("session", "approveForMe")).nodeId).toBe("own-registered-uuid");

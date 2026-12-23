@@ -8,7 +8,7 @@ impl TalosService {
     ) -> ServiceResult<ModelListResponse> {
         let node = request.node_id.as_deref();
         let environment = if request.provider_kind.is_some() {
-            self.agent_management_environment(actor, node.unwrap_or("embedded"))
+            self.agent_management_environment(actor, node.unwrap_or(talos_types::LOCAL_COMPUTER_ID))
                 .await?
         } else {
             self.worker_environment(actor, node).await?

@@ -23,9 +23,9 @@ try:
         return process
     server = start()
     status = data(http(cluster.url + '/v1/computers/local'))
-    require(status['nodeId'] == 'embedded', 'Local Server identity')
+    require(status['nodeId'] == 'local', 'Local Server identity')
     computers = data(http(cluster.url + '/v1/computers'))['data']
-    require(len(computers) == 1 and computers[0]['nodeId'] == 'embedded' and computers[0]['available'], 'Unregistered embedded Worker unavailable')
+    require(len(computers) == 1 and computers[0]['nodeId'] == 'local' and computers[0]['available'], 'Unregistered embedded Worker unavailable')
     models = data(http(cluster.url + '/v1/models'))['models']
     wanted = os.environ.get('TALOS_E2E_PREFERRED_MODELS', 'deepseek-flash').split(',')
     model = next((m for identifier in wanted for m in models if m['id'] == identifier), models[0])
@@ -35,7 +35,7 @@ try:
     def history():
         return data(http(cluster.url + '/v1/sessions/' + session + '/history'))['data']
     def run(prompt):
-        ack = data(http(cluster.url + '/v1/turns/start', {'nodeId': 'embedded', 'sessionId': session,
+        ack = data(http(cluster.url + '/v1/turns/start', {'nodeId': 'local', 'sessionId': session,
             'input': {'content': [{'type': 'text', 'text': prompt}]},
             'modelSelection': {'modelRef': {'provider': model['provider'], 'id': model['id']}, 'reasoningEffort': None},
             'userPermissionMode': 'fullAccess'}))
@@ -57,7 +57,7 @@ try:
     require(len(complete) == 2 and marker in json.dumps(complete[-1]['result']), 'Local continuation lost Worker state')
     started = 'local-running-' + uuid.uuid4().hex
     forbidden = 'local-cancelled-' + uuid.uuid4().hex
-    running = data(http(cluster.url + '/v1/turns/start', {'nodeId': 'embedded', 'sessionId': session,
+    running = data(http(cluster.url + '/v1/turns/start', {'nodeId': 'local', 'sessionId': session,
         'input': {'content': [{'type': 'text', 'text': f'Use Bash once: touch {started}; sleep 30; touch {forbidden}. Do not call another tool.'}]},
         'modelSelection': {'modelRef': {'provider': model['provider'], 'id': model['id']}, 'reasoningEffort': None},
         'userPermissionMode': 'fullAccess'}))

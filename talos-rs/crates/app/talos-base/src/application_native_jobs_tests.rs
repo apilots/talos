@@ -44,7 +44,6 @@ async fn insert_session(storage: Arc<SqliteStorage>, owner: &str) {
             session_kind: talos_types::SessionKind::Standard,
             id: format!("session-{owner}"),
             agent_id: "talos".into(),
-            execution_node_id: "embedded".into(),
             tree_root_session_id: None,
             workspace_id: "default".into(),
             title: "Native maintenance scope".into(),
@@ -108,7 +107,7 @@ async fn only_open_mode_accepts_local_anonymous_aliases() {
     let execution = talos_store::SqliteExecutionStore::open(&home.path().join("worker.sqlite"))
         .await
         .unwrap();
-    insert_usage(&execution, "embedded", "turn", "1").await;
+    insert_usage(&execution, talos_types::LOCAL_COMPUTER_ID, "turn", "1").await;
     let actor = Actor::auth_disabled();
     let sessions = SqliteSessionStore::new(storage.clone()).await.unwrap();
     assert!(!sessions
@@ -219,10 +218,10 @@ async fn real_host_requires_local_owner_and_exact_computer_without_admin_overrid
     insert_session(fixture.storage.clone(), OWNER).await;
     let scope = fixture
         .host
-        .resolve_owned(&Actor::regular(OWNER), "embedded")
+        .resolve_owned(&Actor::regular(OWNER), talos_types::LOCAL_COMPUTER_ID)
         .await
         .unwrap();
-    assert_eq!(scope.computer_id, "embedded");
+    assert_eq!(scope.computer_id, talos_types::LOCAL_COMPUTER_ID);
     assert_eq!(scope.execution_instance_id, fixture.runtime.host_id());
     for actor in [
         Actor::regular(FOREIGN),
@@ -231,7 +230,10 @@ async fn real_host_requires_local_owner_and_exact_computer_without_admin_overrid
         Actor::auth_disabled(),
     ] {
         assert_code(
-            fixture.host.resolve_owned(&actor, "embedded").await,
+            fixture
+                .host
+                .resolve_owned(&actor, talos_types::LOCAL_COMPUTER_ID)
+                .await,
             ErrorCode::PermissionDenied,
         );
     }
@@ -249,7 +251,7 @@ async fn real_host_requires_local_owner_and_exact_computer_without_admin_overrid
     };
     assert_code(
         unavailable
-            .resolve_owned(&Actor::regular(OWNER), "embedded")
+            .resolve_owned(&Actor::regular(OWNER), talos_types::LOCAL_COMPUTER_ID)
             .await,
         ErrorCode::ServiceUnavailable,
     );
@@ -280,7 +282,7 @@ async fn execution_host_owner_can_manage_existing_jobs_with_historical_data() {
     let service = NativeJobService::new(controls, Arc::downgrade(&host));
     let owner = Actor::regular(OWNER);
     let request = BuiltinJobListRequest {
-        computer_id: "embedded".into(),
+        computer_id: talos_types::LOCAL_COMPUTER_ID.into(),
     };
     let rows = service.list(&owner, request.clone()).await.unwrap().data;
     let job = rows

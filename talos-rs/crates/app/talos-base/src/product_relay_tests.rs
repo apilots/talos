@@ -2,7 +2,6 @@
 use super::*;
 use crate::connections_session::{ConnectionLeaseUpdate, RelayTlsTrust};
 use crate::TalosApplicationRuntime;
-use agent_protocol::CreateNodeRequest;
 use axum::{
     body::{to_bytes, Body},
     http::Request,
@@ -527,7 +526,7 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
             StartTurnRequest {
                 agent_id: None,
                 git_placement: None,
-                node_id: Some("embedded".into()),
+                node_id: Some(talos_types::LOCAL_COMPUTER_ID.into()),
                 session_id: "personal-html-preview".into(),
                 input: AgentUserInput {
                     content: vec![AgentUserContent::Text {
@@ -799,7 +798,7 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
         product
             .route(
                 actor.clone(),
-                "embedded".into(),
+                talos_types::LOCAL_COMPUTER_ID.into(),
                 Request::builder()
                     .uri("/v1/files")
                     .body(Body::empty())

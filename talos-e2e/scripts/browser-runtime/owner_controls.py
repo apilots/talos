@@ -272,7 +272,7 @@ def main():
 
         def owned_computer():
             listing = data(http(web + '/v1/computers'))['data']
-            return next((row for row in listing if row['nodeId'] != 'embedded' and row['available']), None)
+            return next((row for row in listing if row['nodeId'] != 'local' and row['available']), None)
 
         owner_node = wait(owned_computer, 'Registered embedded Worker')
         computer = owner_node['nodeId']
@@ -340,7 +340,7 @@ def main():
             status = qa.call('computer/local')
             node = status['nodeId']
             owned = data(http(web + '/v1/computers', token=QA_TOKEN))['data']
-            return node if node not in (None, 'embedded') and any(
+            return node if node not in (None, 'local') and any(
                 row['nodeId'] == node and row['available'] for row in owned) else None
 
         qa_computer = wait(standard_computer, 'Standard user registered their own Worker')

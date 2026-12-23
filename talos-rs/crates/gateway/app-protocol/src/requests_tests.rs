@@ -384,9 +384,16 @@ fn agent_management_binds_computer_target_from_alias() {
         );
         assert!(request.bind_computer_target("other").is_err(), "{method}");
         request
-            .bind_computer_target_from_alias("embedded", Some("personal-computer"))
+            .bind_computer_target_from_alias(
+                talos_types::LOCAL_COMPUTER_ID,
+                Some("personal-computer"),
+            )
             .unwrap();
-        assert_eq!(request.computer_target(), Some("embedded"), "{method}");
+        assert_eq!(
+            request.computer_target(),
+            Some(talos_types::LOCAL_COMPUTER_ID),
+            "{method}"
+        );
     }
 }
 
@@ -401,7 +408,10 @@ fn preview_source_binds_only_an_authenticated_computer_alias() {
     assert_eq!(request.computer_target(), Some("personal-computer"));
     assert!(request.bind_computer_target("other").is_err());
     request
-        .bind_computer_target_from_alias("embedded", Some("personal-computer"))
+        .bind_computer_target_from_alias(talos_types::LOCAL_COMPUTER_ID, Some("personal-computer"))
         .unwrap();
-    assert_eq!(request.computer_target(), Some("embedded"));
+    assert_eq!(
+        request.computer_target(),
+        Some(talos_types::LOCAL_COMPUTER_ID)
+    );
 }

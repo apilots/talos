@@ -127,14 +127,7 @@ impl TestFiles {
 
     async fn project(&self, owner: &Actor) -> ProjectRecord {
         self.project_store
-            .create_project(
-                "project",
-                &owner.user_id,
-                "embedded",
-                "Project",
-                self.root.path(),
-                1,
-            )
+            .create_project("project", &owner.user_id, "Project", self.root.path(), 1)
             .await
             .unwrap()
     }

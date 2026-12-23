@@ -36,7 +36,6 @@ pub(crate) struct SessionService {
     project_store: Arc<dyn ProjectStore>,
     pub(crate) coordinator: Arc<dyn crate::coordinator::AgentCoordinator>,
     ownership: Arc<RwLock<execution_boundary::SessionExecutionOwnership>>,
-    pub(crate) managed_nodes: Option<crate::NodeAccess>,
 }
 
 impl SessionService {
@@ -44,38 +43,11 @@ impl SessionService {
         self.session_store
             .count_session_records(&SessionQuery {
                 user_id: Some(owner.into()),
-                execution_node_id: Some("embedded".into()),
                 tree_scope: SessionTreeScope::Primary,
                 exclude_read_only: true,
                 ..SessionQuery::default()
             })
             .await
-    }
-
-    pub(crate) async fn reject_active_local_turns(&self, owner: &str) -> TalosResult<()> {
-        let worker = self.coordinator.node_environment("embedded", owner).await?;
-        // A claimed Session retains its original workspace namespace. Resolve
-        // ownership on the Server and reconcile only potentially active markers.
-        for id in worker.local_active_session_ids().await? {
-            let Some(record) = self.load_binding(&id).await? else {
-                continue;
-            };
-            if record.user_id != owner || record.execution_node_id != "embedded" {
-                continue;
-            }
-            let scope = self.build_agent_session_context(&record).await?;
-            if worker
-                .read_session_execution_state(scope)
-                .await?
-                .is_some_and(|state| state.active_turn.is_some())
-            {
-                return Err(TalosError::new(
-                    talos_error::ErrorCode::Conflict,
-                    "Local registration cannot retire while an Agent Turn is non-terminal",
-                ));
-            }
-        }
-        Ok(())
     }
 
     pub fn new(
@@ -88,13 +60,7 @@ impl SessionService {
             project_store,
             coordinator,
             ownership: Default::default(),
-            managed_nodes: None,
         }
-    }
-
-    pub(crate) fn with_managed_nodes(mut self, nodes: crate::NodeAccess) -> Self {
-        self.managed_nodes = Some(nodes);
-        self
     }
 
     fn persisted_model_selection(
@@ -114,7 +80,7 @@ impl SessionService {
             agent_id: talos_types::AgentProviderKind::is_session_agent_id(&record.agent_id)
                 .then(|| record.agent_id.clone()),
             session_kind: record.session_kind,
-            node_id: record.execution_node_id.clone(),
+            node_id: talos_types::LOCAL_COMPUTER_ID.to_owned(),
             id: record.id.clone(),
             title: record.title.clone(),
             user_id: record.user_id.clone(),
@@ -153,23 +119,16 @@ impl SessionService {
                 .project_store
                 .get_project(id)
                 .await?
-                .filter(|p| {
-                    p.user_id == record.user_id && p.execution_node_id == record.execution_node_id
-                })
+                .filter(|p| p.user_id == record.user_id)
                 .ok_or_else(|| {
                     TalosError::new(
                         talos_error::ErrorCode::ResourceNotFound,
                         "Project not found.",
                     )
                 })?;
-            let worker = self
-                .coordinator
-                .node_environment(&record.execution_node_id, &record.user_id)
-                .await?;
             return Ok(Some(
                 crate::project::ProjectService::resolve(
                     self.project_store.as_ref(),
-                    worker.as_ref(),
                     Self::environment_context(&record.user_id, None),
                     p,
                     None,
@@ -185,12 +144,7 @@ impl SessionService {
         Ok(None)
     }
 
-    async fn validate_project_binding(
-        &self,
-        project_id: &str,
-        user_id: &str,
-        node_id: &str,
-    ) -> TalosResult<()> {
+    async fn validate_project_binding(&self, project_id: &str, user_id: &str) -> TalosResult<()> {
         let project = self
             .project_store
             .get_project(project_id)
@@ -202,12 +156,6 @@ impl SessionService {
                     format!("Project {project_id} was not found."),
                 )
             })?;
-        if project.execution_node_id != node_id {
-            return Err(TalosError::new(
-                talos_error::ErrorCode::InvalidRequest,
-                "Session and Project Worker bindings differ",
-            ));
-        }
         if project.project_id.trim().is_empty() {
             return Err(TalosError::internal(
                 "project store returned an empty project_id",
@@ -249,12 +197,12 @@ impl SessionService {
         tree_identity: SessionTreeIdentity,
     ) -> TalosResult<SessionRecord> {
         if let Some(project_id) = params.project_id.as_deref() {
-            self.validate_project_binding(project_id, &params.user_id, &params.execution_node_id)
+            self.validate_project_binding(project_id, &params.user_id)
                 .await?;
         }
         params.current_directory = self
             .normalize_current_directory(
-                &params.execution_node_id,
+                talos_types::LOCAL_COMPUTER_ID,
                 &params.user_id,
                 params.current_directory,
             )
@@ -470,7 +418,7 @@ impl SessionService {
             }
             patch.current_directory = self
                 .normalize_current_directory(
-                    &record.execution_node_id,
+                    talos_types::LOCAL_COMPUTER_ID,
                     &record.user_id,
                     Some(path.clone()),
                 )
@@ -502,7 +450,7 @@ impl SessionService {
     ) -> TalosResult<SessionRecord> {
         let worker = self
             .coordinator
-            .node_environment(&params.execution_node_id, &params.user_id)
+            .node_environment(talos_types::LOCAL_COMPUTER_ID, &params.user_id)
             .await?;
         worker
             .workspace_info(Self::environment_context(
@@ -547,7 +495,6 @@ impl SessionService {
             session_kind: talos_types::SessionKind::Standard,
             id: session_id,
             agent_id: params.target_agent,
-            execution_node_id: params.execution_node_id,
             tree_root_session_id: match tree_identity {
                 SessionTreeIdentity::Primary => None,
                 SessionTreeIdentity::Subagent {
@@ -603,7 +550,7 @@ impl SessionService {
                     .is_some();
             if conf.model_selection.is_some() || native_override {
                 let catalog = self
-                    .worker_environment(&record.execution_node_id, &record.user_id)
+                    .worker_environment(talos_types::LOCAL_COMPUTER_ID, &record.user_id)
                     .await?
                     .list_models(
                         Self::environment_context(

@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 
 fn legacy_session() -> Value {
     json!({
-        "nodeId": "embedded", "id": "session-1", "sessionKind": "standard",
+        "nodeId": "local", "id": "session-1", "sessionKind": "standard",
         "title": "Legacy conversation", "userId": "user-1",
         "sourceType": "http", "sourceProvider": "sdk",
         "modelSelection": {"modelRef": {"provider": "mock", "id": "test"}, "reasoningEffort": null},

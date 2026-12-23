@@ -29,7 +29,7 @@ async fn enrolled_native_jobs_share_public_identity_across_local_entries() {
         Arc::downgrade(&host),
     );
     let owner = Actor::regular(OWNER);
-    for selected in [&computer, "embedded"] {
+    for selected in [&computer, &talos_types::LOCAL_COMPUTER_ID.to_string()] {
         let rows = service
             .list(
                 &owner,

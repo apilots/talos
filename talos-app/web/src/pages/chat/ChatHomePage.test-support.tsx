@@ -112,7 +112,7 @@ vi.mock("@/features/computers", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/features/computers")>();
   return {
     ...actual,
-    useComputers: () => ({ selectedId: "embedded", selected: { available: true } }),
+    useComputers: () => ({ selectedId: "local", selected: { available: true } }),
     useProductScope: () => "test-scope",
     ComputerContext: () => null,
   };

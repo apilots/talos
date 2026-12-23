@@ -53,7 +53,7 @@ impl TalosService {
         self.sessions
             .ensure_execution_product_binding(&binding)
             .await?;
-        self.connect_selected_computer(actor, &binding.execution_node_id)
+        self.connect_selected_computer(actor, talos_types::LOCAL_COMPUTER_ID)
             .await?;
         let binding = self.sessions.resolve_settings(binding).await?;
         let _child = self.turns.pin_session(&id)?;

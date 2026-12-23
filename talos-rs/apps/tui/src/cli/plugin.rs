@@ -357,7 +357,7 @@ fn worker_path(path: PathBuf, node: Option<&str>) -> Result<PathBuf, Box<dyn std
     if path.is_absolute() {
         return Ok(path);
     }
-    if node.is_some_and(|node| node != "embedded") {
+    if node.is_some_and(|node| node != talos_types::LOCAL_COMPUTER_ID) {
         return Err(TalosError::new(
             ErrorCode::InvalidRequest,
             "Use an absolute path on the selected Worker.",

@@ -19,7 +19,7 @@ pub(super) async fn active(
                    AND a.turn_id=s.active_turn_id ORDER BY a.first_offset LIMIT 1)
          FROM sessions s JOIN execution_events e ON e.session_id=s.session_key
            AND e.generation=s.generation AND e.turn_id=s.active_turn_id
-         JOIN timeline t ON t.worker_offset=e.event_offset
+         JOIN timeline t ON t.execution_event_offset=e.event_offset
          LEFT JOIN turn_checkpoints c ON c.session_id=s.session_key
            AND c.generation=s.generation AND c.turn_id=s.active_turn_id
          WHERE s.session_key=? AND s.generation=? AND s.binding_json IS NOT NULL AND s.retired=0

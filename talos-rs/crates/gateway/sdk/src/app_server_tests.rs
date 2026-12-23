@@ -771,7 +771,7 @@ async fn desktop_grant_uses_central_media_api_with_the_selected_computer() {
         .request_value(
             "desktop/open",
             talos_types::DesktopOpenRequest {
-                node_id: "embedded".into(),
+                node_id: talos_types::LOCAL_COMPUTER_ID.into(),
                 target_id: "managed".into(),
                 viewer_id: "viewer".into(),
                 generation: "generation".into(),

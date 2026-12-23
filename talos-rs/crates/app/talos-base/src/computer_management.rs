@@ -137,13 +137,21 @@ impl talos_service::ComputerManagement for GatewayComputerManagement {
     fn create<'a>(
         &'a self,
         actor: &'a talos_service::Actor,
-        request: talos_types::CreateNodeRequest,
+        mut request: talos_types::CreateNodeRequest,
     ) -> AgentFuture<'a, TalosResult<talos_types::CreatedNode>> {
         Box::pin(async move {
             let owner = request.owner_user_id.as_deref().unwrap_or(&actor.user_id);
             if owner != actor.user_id {
                 return Err(TalosError::authorization_denied());
             }
+            if request.endpoint.is_some() {
+                return Err(TalosError::new(
+                    ErrorCode::InvalidRequest,
+                    "Computer endpoint is not supported.",
+                ));
+            }
+            let normalized_display_name = normalize_display_name(&request.display_name)?;
+            request.display_name = normalized_display_name.clone();
             let started = Instant::now();
             let mut created = self
                 .connections()?
@@ -151,11 +159,12 @@ impl talos_service::ComputerManagement for GatewayComputerManagement {
                 .await?;
             // Validate the committed response before treating cache publication as
             // an independent effect. Never deliver a mismatched owner's secret.
-            if created.node.node_id == "embedded"
+            if created.node.node_id == talos_types::LOCAL_COMPUTER_ID
                 || created.node.mode != talos_types::NodeMode::Remote
                 || created.node.owner_user_id.as_deref() != Some(owner)
-                || created.node.display_name != request.display_name
-                || created.node.endpoint != request.endpoint
+                || created.node.display_name != normalized_display_name
+                || created.node.endpoint.is_some()
+                || created.credential.node_id != created.node.node_id
                 || created.credential.expires_at != request.credential_expires_at
             {
                 return Err(TalosError::authorization_denied());
@@ -179,44 +188,6 @@ impl talos_service::ComputerManagement for GatewayComputerManagement {
                 }
             }
             Ok(created)
-        })
-    }
-    fn update<'a>(
-        &'a self,
-        actor: &'a talos_service::Actor,
-        request: talos_types::UpdateNodeRequest,
-    ) -> AgentFuture<'a, TalosResult<talos_types::NodeInfo>> {
-        Box::pin(async move {
-            let id = request.node_id.clone();
-            let started = Instant::now();
-            let token = actor.access_token.as_deref().ok_or_else(|| {
-                TalosError::new(
-                    ErrorCode::Unauthenticated,
-                    "Sign in before managing Computers.",
-                )
-            })?;
-            let client = self.connections()?;
-            let _ = client
-                .rename_computer(
-                    token,
-                    &id,
-                    &talos_types::RenameComputerRequest {
-                        node_id: id.clone(),
-                        display_name: request.display_name,
-                    },
-                )
-                .await?;
-            let info = client
-                .set_computer_status(
-                    token,
-                    &id,
-                    &talos_types::SetComputerStatusRequest {
-                        node_id: id.clone(),
-                        status: request.status,
-                    },
-                )
-                .await?;
-            self.confirmed_computer(actor, &id, info, started).await
         })
     }
     fn rename<'a>(
@@ -262,6 +233,23 @@ impl talos_service::ComputerManagement for GatewayComputerManagement {
         })
     }
 }
+fn normalize_display_name(raw: &str) -> TalosResult<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(TalosError::new(
+            ErrorCode::InvalidRequest,
+            "Computer display name is required.",
+        ));
+    }
+    if trimmed.chars().count() > 128 {
+        return Err(TalosError::new(
+            ErrorCode::InvalidRequest,
+            "Computer display name must be 128 characters or fewer.",
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
 fn management_token(actor: &talos_service::Actor) -> TalosResult<&str> {
     actor.access_token.as_deref().ok_or_else(|| {
         TalosError::new(
@@ -270,3 +258,7 @@ fn management_token(actor: &talos_service::Actor) -> TalosResult<&str> {
         )
     })
 }
+
+#[cfg(test)]
+#[path = "computer_management_tests.rs"]
+mod tests;

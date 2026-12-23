@@ -62,7 +62,7 @@ fn worker(
         Default::default(),
     );
     let execution = crate::execution::ExecutionEngine::new(
-        "embedded".into(),
+        talos_types::LOCAL_COMPUTER_ID.into(),
         settings,
         vec![(agent.into(), harness)],
     )

@@ -140,7 +140,9 @@ impl TurnService {
     }
 
     async fn watch_queue(&self, session: &SessionRecord, mut revision: u64) -> TalosResult<()> {
-        let stop = self.execution.observation_stop(&session.execution_node_id);
+        let stop = self
+            .execution
+            .observation_stop(talos_types::LOCAL_COMPUTER_ID);
         let id = &session.id;
         let context = self
             .execution

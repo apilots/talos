@@ -25,14 +25,16 @@ fn local_actor<'a>(
     if target.is_none() {
         return Ok(std::borrow::Cow::Borrowed(actor));
     }
-    if target != Some("embedded") || !actor.matches_selected_computer("embedded") {
+    if target != Some(talos_types::LOCAL_COMPUTER_ID)
+        || !actor.matches_selected_computer(talos_types::LOCAL_COMPUTER_ID)
+    {
         return Err(talos_error_to_api_error(talos_error::TalosError::new(
             talos_error::ErrorCode::ServiceUnavailable,
             "Remote product routing is not assembled in this host.",
         )));
     }
     let mut local = actor.clone();
-    local.selected_computer = Some("embedded".into());
+    local.selected_computer = Some(talos_types::LOCAL_COMPUTER_ID.into());
     Ok(std::borrow::Cow::Owned(local))
 }
 

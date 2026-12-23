@@ -1,3 +1,6 @@
+import { TalosApiError, TalosHttpError } from "./adapters";
+import { ErrorCode } from "./generated/app-protocol";
+
 /**
  * Global sort key used to order and paginate resources across all Computers.
  *
@@ -206,6 +209,33 @@ function formatErrorMessage(reason: unknown): string {
   return String(reason);
 }
 
+const CLIENT_VALIDATION_ERROR_CODES = new Set<string>([
+  ErrorCode.InvalidRequest,
+  ErrorCode.InvalidRetryRequest,
+  ErrorCode.InvalidCursor,
+  ErrorCode.InvalidName,
+  ErrorCode.InvalidPath,
+]);
+
+function isClientValidationError(error: unknown): boolean {
+  if (error instanceof TalosApiError) {
+    return CLIENT_VALIDATION_ERROR_CODES.has(error.code);
+  }
+  if (error instanceof TalosHttpError) {
+    return error.status === 400;
+  }
+  if (typeof error === "object" && error !== null) {
+    const candidate = error as { code?: unknown; status?: unknown };
+    if (typeof candidate.code === "string" && CLIENT_VALIDATION_ERROR_CODES.has(candidate.code)) {
+      return true;
+    }
+    if (candidate.status === 400) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Concurrently query all online Computers with a `N + 1` lookahead per source,
  * filter strictly after the decoded global boundary cursor, merge and sort in
@@ -259,6 +289,9 @@ export async function aggregateAllComputersPage<
     const computer = onlineComputers[i];
     const result = settled[i];
     if (result.status === "rejected") {
+      if (isClientValidationError(result.reason)) {
+        throw result.reason;
+      }
       unavailableComputers.push({
         computerId: computer.nodeId,
         computerName: computer.displayName,

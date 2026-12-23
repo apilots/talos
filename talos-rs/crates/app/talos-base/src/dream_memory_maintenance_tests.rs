@@ -161,7 +161,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
     let node_store = Arc::new(talos_store::node::SqliteNodeStore::new(&storage));
     let nodes = talos_service::NodeAccess::computer(
         node_store
-            .upsert_embedded(
+            .upsert_local(
                 talos_types::NodeStatus::Enabled,
                 chrono::Utc::now().timestamp(),
             )
@@ -280,7 +280,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
     });
     coordinator
         .register_node(
-            "embedded".into(),
+            talos_types::LOCAL_COMPUTER_ID.into(),
             harness_factory,
             environment,
             worker.deployments(),
@@ -704,7 +704,6 @@ fn session_record(session_id: &str, user_id: &str, last_activity: u64) -> Sessio
         session_kind: talos_types::SessionKind::Standard,
         id: session_id.to_string(),
         agent_id: "dream-agent".to_string(),
-        execution_node_id: "embedded".to_string(),
         tree_root_session_id: None,
         workspace_id: "default".to_string(),
         title: "Memory test".to_string(),

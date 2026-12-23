@@ -53,9 +53,12 @@ impl TalosService {
         let id = if let Some(id) = &request.session_id {
             id.clone()
         } else {
-            let node = actor.selected_computer.as_deref().unwrap_or("embedded");
+            let node = actor
+                .selected_computer
+                .as_deref()
+                .unwrap_or(talos_types::LOCAL_COMPUTER_ID);
             self.access.ensure_worker_access(actor, node).await?;
-            let Some(id) = route.store.list_binding(&actor.user_id, node, None).await? else {
+            let Some(id) = route.store.list_binding(&actor.user_id, None).await? else {
                 return Ok(AutomationListResponse {
                     data: vec![],
                     next_cursor: None,
@@ -64,7 +67,6 @@ impl TalosService {
             id
         };
         let scoped = request.session_id.is_some();
-        let node = actor.selected_computer.as_deref().unwrap_or("embedded");
         let load = |key: String| {
             let action = Action::List(request.clone());
             async move {
@@ -79,7 +81,7 @@ impl TalosService {
         };
         // A removed agent or retired transport Session is not the list owner.
         // Retry a read once on the same authorized Computer, never fan out.
-        let (session, page) = match load(id.clone()).await {
+        let (_session, page) = match load(id.clone()).await {
             Err(e)
                 if !scoped
                     && matches!(
@@ -89,11 +91,7 @@ impl TalosService {
                             | talos_error::ErrorCode::ServiceUnavailable
                     ) =>
             {
-                let Some(other) = route
-                    .store
-                    .list_binding(&actor.user_id, node, Some(&id))
-                    .await?
-                else {
+                let Some(other) = route.store.list_binding(&actor.user_id, Some(&id)).await? else {
                     return Err(e);
                 };
                 load(other).await?
@@ -111,10 +109,7 @@ impl TalosService {
         if scoped && ids.iter().any(|other| other != &id) {
             return Err(TalosError::authorization_denied());
         }
-        route
-            .store
-            .validate_bindings(&actor.user_id, &session.execution_node_id, &ids)
-            .await?;
+        route.store.validate_bindings(&actor.user_id, &ids).await?;
         Ok(page)
     }
 }

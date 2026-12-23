@@ -69,7 +69,7 @@ impl super::TalosService {
         actor: &Actor,
         mut info: talos_types::SessionInfo,
     ) -> TalosResult<talos_types::SessionInfo> {
-        if info.node_id == "embedded" {
+        if info.node_id == talos_types::LOCAL_COMPUTER_ID {
             let host = self
                 .management_host
                 .read()
@@ -89,7 +89,7 @@ impl super::TalosService {
         actor: &Actor,
         mut info: talos_types::ProjectInfo,
     ) -> TalosResult<talos_types::ProjectInfo> {
-        if info.node_id == "embedded" {
+        if info.node_id == talos_types::LOCAL_COMPUTER_ID {
             let host = self
                 .management_host
                 .read()
@@ -189,14 +189,18 @@ impl super::TalosService {
             Some(host) => host.local_computer(actor).await?,
             None => None,
         };
-        if computer_id == "embedded" && host.is_some() && local.is_none() && !actor.auth_disabled {
+        if computer_id == talos_types::LOCAL_COMPUTER_ID
+            && host.is_some()
+            && local.is_none()
+            && !actor.auth_disabled
+        {
             return Err(TalosError::new(
                 ErrorCode::PermissionDenied,
                 "This account does not own the management host's Computer.",
             ));
         }
         Ok(if local.as_deref() == Some(computer_id) {
-            "embedded".into()
+            talos_types::LOCAL_COMPUTER_ID.into()
         } else {
             computer_id.into()
         })

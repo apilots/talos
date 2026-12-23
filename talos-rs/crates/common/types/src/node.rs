@@ -13,11 +13,14 @@ pub enum NodeType {
     Managed,
 }
 
+/// Synthetic Computer ID representing this single-node host when unenrolled.
+pub const LOCAL_COMPUTER_ID: &str = "local";
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
 pub enum NodeMode {
-    Embedded,
+    Local,
     Remote,
 }
 
@@ -101,14 +104,6 @@ pub struct NodeInfo {
     pub system_info: Option<NodeSystemInfo>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-#[ts(rename_all = "camelCase")]
-pub struct NodePage {
-    pub data: Vec<NodeInfo>,
-    pub next_cursor: Option<String>,
-}
-
 /// A one-time management response that must never be logged or re-readable.
 #[derive(Clone, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
@@ -149,27 +144,6 @@ pub struct GetNodeRequest {
     pub node_id: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-#[ts(rename_all = "camelCase")]
-pub struct ListNodesRequest {
-    #[ts(optional = nullable)]
-    pub cursor: Option<String>,
-    pub limit: u32,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-#[ts(rename_all = "camelCase")]
-pub struct UpdateNodeRequest {
-    pub node_id: String,
-    pub display_name: String,
-    /// None selects an outbound connection; Some requires a nonempty HTTPS origin.
-    #[ts(optional = nullable)]
-    pub endpoint: Option<String>,
-    pub status: NodeStatus,
-}
-
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
@@ -179,7 +153,7 @@ pub struct RotateCredentialRequest {
     pub expires_at: i64,
 }
 
-/// Selectable Computers for the caller, including the existing shared embedded node.
+/// Selectable Computers for the caller, including this local host.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
@@ -235,18 +209,10 @@ pub struct DeleteComputerResponse {
     pub node_id: String,
 }
 
-/// Identity of this gateway's embedded Worker when visible to the caller.
+/// Identity of this gateway's local Computer when visible to the caller.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
 pub struct LocalComputerResponse {
     pub node_id: Option<String>,
-}
-
-/// Bearer code for a single personal Worker. Never include in logs.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkerEnrollmentResponse {
-    pub code: String,
-    pub expires_at: i64,
 }

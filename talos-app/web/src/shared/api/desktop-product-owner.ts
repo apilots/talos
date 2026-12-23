@@ -53,12 +53,12 @@ export function desktopProductOwner(
   queries: QueryClient,
   scope: string,
   signedIn: boolean,
-  localComputer: () => Promise<string | null> = () => Promise.resolve("embedded"),
+  localComputer: () => Promise<string | null> = () => Promise.resolve("local"),
   selectedComputer?: string,
 ) {
   const forNode = async (nodeId?: string | null): Promise<TalosWebClient> => {
     const computer = nodeId ?? selectedComputer;
-    if (!computer || computer === "embedded") return local;
+    if (!computer || computer === "local") return local;
     if (computer === await localComputer()) return local;
     if (!signedIn) throw new TalosApiError({ code: AppProtocol.ErrorCode.Unauthenticated, message: "Sign in to access another Computer.", localization: null });
     return cloud.forComputer?.(computer) ?? cloud;

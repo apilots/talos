@@ -1,6 +1,9 @@
 #[path = "connections_edge_tests.rs"]
 mod edge_tests;
 
+#[path = "connections_lifecycle_tests.rs"]
+mod lifecycle_tests;
+
 use super::*;
 use axum::http::StatusCode;
 use futures_util::{SinkExt, StreamExt};
@@ -91,6 +94,7 @@ struct TestHarness {
     base_url: String,
     client: reqwest::Client,
     shutdown: CancellationToken,
+    store: ConnectionsStore,
 }
 
 impl Drop for TestHarness {
@@ -122,7 +126,8 @@ impl TestHarness {
             .unwrap();
         run_migrations(storage.pool()).await.unwrap();
         let store = ConnectionsStore::new(storage.pool().clone());
-        let mut server = ConnectionsServer::new(store, auth, config).with_webui_dir(webui_dir);
+        let mut server =
+            ConnectionsServer::new(store.clone(), auth, config).with_webui_dir(webui_dir);
         if let Some(login) = cloud_login {
             server = server.with_cloud_login(login);
         }
@@ -147,6 +152,7 @@ impl TestHarness {
             base_url: format!("http://{addr}"),
             client,
             shutdown,
+            store,
         }
     }
 
@@ -541,217 +547,6 @@ async fn connections_database_has_zero_business_tables_and_rejects_legacy_db() {
 }
 
 #[tokio::test]
-async fn computer_directory_lifecycle_unique_names_and_strict_owner_isolation() {
-    let h = TestHarness::start(ConnectionsConfig {
-        preview_base_url: None,
-        callback_origin: None,
-        cloud_auth_url: None,
-    })
-    .await;
-    let alice_comp = h.create_computer("alice-token", "MacBook").await;
-    let node_id = alice_comp.node.node_id.clone();
-
-    let dup_body = json!({ "displayName": "  macbook  ", "credentialExpiresAt": chrono::Utc::now().timestamp() + 3600 });
-    let (dup_status, dup_bytes) = h
-        .call(
-            Method::POST,
-            "/v1/computers",
-            Some("alice-token"),
-            None,
-            Some(&dup_body),
-        )
-        .await;
-    assert_eq!(dup_status, StatusCode::CONFLICT);
-    assert!(
-        matches!(serde_json::from_slice::<ApiResponse<CreatedNode>>(&dup_bytes).unwrap(), ApiResponse::Error { error } if error.code == ErrorCode::AlreadyExists)
-    );
-    assert_ne!(
-        h.create_computer("bob-token", "MacBook").await.node.node_id,
-        node_id
-    );
-
-    let sys_info = sample_system_info();
-    let lease = h
-        .register_computer(
-            &node_id,
-            &alice_comp.credential.token,
-            Some(sys_info.clone()),
-        )
-        .await;
-    assert_eq!(lease.owner_user_id, "alice");
-
-    let (rs, rb) = h
-        .conn_post::<()>(
-            PATH_CONNECTION_RENEW_LEASE,
-            &node_id,
-            &lease.lease_token,
-            None,
-        )
-        .await;
-    assert_eq!(rs, StatusCode::OK);
-    let renewed: ConnectionLeaseResponse = decode_success(&rb);
-    assert!(renewed.lease_expires_at >= lease.lease_expires_at);
-
-    let (hs, hb_bytes) = h
-        .conn_post(
-            PATH_CONNECTION_HEARTBEAT,
-            &node_id,
-            &renewed.lease_token,
-            Some(&ConnectionHeartbeatRequest {
-                health: NodeHealth::Healthy,
-            }),
-        )
-        .await;
-    assert_eq!(hs, StatusCode::OK);
-    assert!(
-        decode_success::<ConnectionHeartbeatResponse>(&hb_bytes).lease_expires_at
-            >= lease.lease_expires_at
-    );
-
-    let (gs, gb) = h
-        .call::<()>(
-            Method::GET,
-            &format!("/v1/computers/{node_id}"),
-            Some("alice-token"),
-            None,
-            None,
-        )
-        .await;
-    assert_eq!(gs, StatusCode::OK);
-    let info: NodeInfo = decode_success(&gb);
-    assert_eq!(info.health, NodeHealth::Healthy);
-    assert!(info.last_heartbeat_at.is_some() && info.system_info == Some(sys_info.clone()));
-
-    for foreign in ["admin-token", "bob-token"] {
-        let (s, _) = h
-            .call::<()>(
-                Method::GET,
-                &format!("/v1/computers/{node_id}"),
-                Some(foreign),
-                None,
-                None,
-            )
-            .await;
-        assert!(matches!(s, StatusCode::NOT_FOUND | StatusCode::FORBIDDEN));
-
-        let rename = RenameComputerRequest {
-            node_id: node_id.clone(),
-            display_name: "Stolen".into(),
-        };
-        let (s, _) = h
-            .call(
-                Method::PATCH,
-                &format!("/v1/computers/{node_id}/name"),
-                Some(foreign),
-                None,
-                Some(&rename),
-            )
-            .await;
-        assert!(matches!(s, StatusCode::NOT_FOUND | StatusCode::FORBIDDEN));
-
-        let st = SetComputerStatusRequest {
-            node_id: node_id.clone(),
-            status: NodeStatus::Disabled,
-        };
-        let (mut s, _) = h
-            .call(
-                Method::PUT,
-                &format!("/v1/computers/{node_id}/status"),
-                Some(foreign),
-                None,
-                Some(&st),
-            )
-            .await;
-        if s == StatusCode::METHOD_NOT_ALLOWED {
-            (s, _) = h
-                .call(
-                    Method::PATCH,
-                    &format!("/v1/computers/{node_id}/status"),
-                    Some(foreign),
-                    None,
-                    Some(&st),
-                )
-                .await;
-        }
-        assert!(matches!(s, StatusCode::NOT_FOUND | StatusCode::FORBIDDEN));
-
-        let rot = RotateCredentialRequest {
-            node_id: node_id.clone(),
-            expires_at: chrono::Utc::now().timestamp() + 7200,
-        };
-        let (s, _) = h
-            .call(
-                Method::POST,
-                &format!("/v1/computers/{node_id}/credential"),
-                Some(foreign),
-                None,
-                Some(&rot),
-            )
-            .await;
-        assert!(matches!(s, StatusCode::NOT_FOUND | StatusCode::FORBIDDEN));
-
-        let (s, _) = h
-            .call::<()>(
-                Method::DELETE,
-                &format!("/v1/computers/{node_id}"),
-                Some(foreign),
-                None,
-                None,
-            )
-            .await;
-        assert!(matches!(s, StatusCode::NOT_FOUND | StatusCode::FORBIDDEN));
-    }
-
-    let (us, ub) = h
-        .conn_post::<()>(
-            PATH_CONNECTION_UNREGISTER,
-            &node_id,
-            &renewed.lease_token,
-            None,
-        )
-        .await;
-    assert!(
-        us == StatusCode::OK && decode_success::<ConnectionUnregisterResponse>(&ub).unregistered
-    );
-    let (_, after_b) = h
-        .call::<()>(
-            Method::GET,
-            &format!("/v1/computers/{node_id}"),
-            Some("alice-token"),
-            None,
-            None,
-        )
-        .await;
-    let after: NodeInfo = decode_success(&after_b);
-    assert!(!after.available && after.system_info == Some(sys_info));
-
-    let (ds, db) = h
-        .call::<()>(
-            Method::DELETE,
-            &format!("/v1/computers/{node_id}"),
-            Some("alice-token"),
-            None,
-            None,
-        )
-        .await;
-    assert!(
-        ds == StatusCode::OK && decode_success::<DeleteComputerResponse>(&db).node_id == node_id
-    );
-    let (rereg, _) = h
-        .conn_post(
-            PATH_CONNECTION_REGISTER,
-            &node_id,
-            &alice_comp.credential.token,
-            Some(&ConnectionRegisterRequest { system_info: None }),
-        )
-        .await;
-    assert!(matches!(
-        rereg,
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND
-    ));
-}
-
-#[tokio::test]
 async fn two_computers_relay_http_preview_oauth_and_offline_isolation() {
     let h = TestHarness::start(ConnectionsConfig {
         preview_base_url: Some("https://preview.example.test/".into()),
@@ -1047,195 +842,4 @@ async fn remote_desktop_websocket_routes_by_ticket_over_relay_media_stream() {
     .await
     .unwrap();
     assert!(closed);
-}
-
-#[tokio::test]
-async fn computer_reports_offline_until_wss_relay_reconnects_after_disconnect_or_restart() {
-    let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("connections.db");
-    let storage = SqliteStorage::new(db_path.to_str().unwrap()).await.unwrap();
-    run_migrations(storage.pool()).await.unwrap();
-
-    let server_v1 = ConnectionsServer::new(
-        ConnectionsStore::new(storage.pool().clone()),
-        Arc::new(TestAuthService),
-        ConnectionsConfig::default(),
-    );
-    let shutdown_v1 = CancellationToken::new();
-    let listener_v1 = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr_v1 = listener_v1.local_addr().unwrap();
-    let router_v1 = server_v1.router(shutdown_v1.clone());
-    let stop_v1 = shutdown_v1.clone();
-    let task_v1 = tokio::spawn(async move {
-        axum::serve(listener_v1, router_v1)
-            .with_graceful_shutdown(stop_v1.cancelled_owned())
-            .await
-            .unwrap();
-    });
-    let h1 = TestHarness {
-        addr: addr_v1,
-        base_url: format!("http://{addr_v1}"),
-        client: reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .unwrap(),
-        shutdown: shutdown_v1.clone(),
-    };
-
-    let comp = h1.create_computer("alice-token", "Workstation").await;
-    let node_id = comp.node.node_id.clone();
-
-    // Register + heartbeat over HTTP without a WSS Relay socket -> must still be offline.
-    let lease = h1
-        .register_computer(&node_id, &comp.credential.token, Some(sample_system_info()))
-        .await;
-    let (hs, _) = h1
-        .conn_post(
-            PATH_CONNECTION_HEARTBEAT,
-            &node_id,
-            &lease.lease_token,
-            Some(&ConnectionHeartbeatRequest {
-                health: NodeHealth::Healthy,
-            }),
-        )
-        .await;
-    assert_eq!(hs, StatusCode::OK);
-
-    let (_, b_no_ws) = h1
-        .call::<()>(
-            Method::GET,
-            &format!("/v1/computers/{node_id}"),
-            Some("alice-token"),
-            None,
-            None,
-        )
-        .await;
-    assert!(!decode_success::<NodeInfo>(&b_no_ws).available);
-
-    // Connect WSS Relay -> becomes online.
-    let host = h1
-        .connect_host(
-            "ws1",
-            ConnectionAuth {
-                node_id: node_id.clone(),
-                token: lease.lease_token.clone(),
-            },
-        )
-        .await;
-    let (_, b_online) = h1
-        .call::<()>(
-            Method::GET,
-            &format!("/v1/computers/{node_id}"),
-            Some("alice-token"),
-            None,
-            None,
-        )
-        .await;
-    assert!(decode_success::<NodeInfo>(&b_online).available);
-
-    // Disconnect WSS Relay -> immediately reports offline even while DB lease/heartbeat are fresh.
-    host.disconnect.cancel();
-    let _ = host.task.await;
-    tokio::time::timeout(Duration::from_secs(3), async {
-        loop {
-            if !server_v1.directory().is_online(&node_id).await {
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
-    let (_, b_list) = h1
-        .call::<()>(
-            Method::GET,
-            "/v1/computers",
-            Some("alice-token"),
-            None,
-            None,
-        )
-        .await;
-    let listed: talos_types::ComputerListResponse = decode_success(&b_list);
-    assert!(!listed.data[0].available);
-
-    // Simulate process restart against the same SQLite store (still holding fresh lease & heartbeat).
-    shutdown_v1.cancel();
-    task_v1.await.unwrap();
-    let server_v2 = ConnectionsServer::new(
-        ConnectionsStore::new(storage.pool().clone()),
-        Arc::new(TestAuthService),
-        ConnectionsConfig::default(),
-    );
-    let shutdown_v2 = CancellationToken::new();
-    let listener_v2 = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr_v2 = listener_v2.local_addr().unwrap();
-    let router_v2 = server_v2.router(shutdown_v2.clone());
-    let stop_v2 = shutdown_v2.clone();
-    let task_v2 = tokio::spawn(async move {
-        axum::serve(listener_v2, router_v2)
-            .with_graceful_shutdown(stop_v2.cancelled_owned())
-            .await
-            .unwrap();
-    });
-    let h2 = TestHarness {
-        addr: addr_v2,
-        base_url: format!("http://{addr_v2}"),
-        client: reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .unwrap(),
-        shutdown: shutdown_v2.clone(),
-    };
-
-    let (_, b_restart_get) = h2
-        .call::<()>(
-            Method::GET,
-            &format!("/v1/computers/{node_id}"),
-            Some("alice-token"),
-            None,
-            None,
-        )
-        .await;
-    assert!(!decode_success::<NodeInfo>(&b_restart_get).available);
-    let (_, b_restart_list) = h2
-        .call::<()>(
-            Method::GET,
-            "/v1/computers",
-            Some("alice-token"),
-            None,
-            None,
-        )
-        .await;
-    assert!(
-        !decode_success::<talos_types::ComputerListResponse>(&b_restart_list).data[0].available
-    );
-
-    // Re-register + reconnect WSS Relay -> available becomes true again.
-    let lease2 = h2
-        .register_computer(&node_id, &comp.credential.token, Some(sample_system_info()))
-        .await;
-    let host2 = h2
-        .connect_host(
-            "ws2",
-            ConnectionAuth {
-                node_id: node_id.clone(),
-                token: lease2.lease_token,
-            },
-        )
-        .await;
-    let (_, b_reconnected) = h2
-        .call::<()>(
-            Method::GET,
-            &format!("/v1/computers/{node_id}"),
-            Some("alice-token"),
-            None,
-            None,
-        )
-        .await;
-    assert!(decode_success::<NodeInfo>(&b_reconnected).available);
-
-    host2.disconnect.cancel();
-    let _ = host2.task.await;
-    shutdown_v2.cancel();
-    task_v2.await.unwrap();
 }

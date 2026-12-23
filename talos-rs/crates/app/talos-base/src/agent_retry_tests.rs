@@ -39,7 +39,7 @@ async fn management_retries_confirm_commits_without_overwriting_stale_changes() 
         .file;
     let request = AgentCreateRequest {
         agent_ref: AgentRef {
-            node_id: "embedded".into(),
+            node_id: talos_types::LOCAL_COMPUTER_ID.into(),
             agent_id: "reviewer".into(),
         },
         name: " Reviewer ".into(),
@@ -192,7 +192,7 @@ async fn deleted_agent_keeps_history_until_owner_deletes_the_session() {
         .unwrap();
     let actor = Actor::auth_disabled();
     let target = AgentRef {
-        node_id: "embedded".into(),
+        node_id: talos_types::LOCAL_COMPUTER_ID.into(),
         agent_id: "reviewer".into(),
     };
     let created = runtime

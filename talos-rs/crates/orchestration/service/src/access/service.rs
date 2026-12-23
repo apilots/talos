@@ -87,13 +87,13 @@ impl ResourceAccessService {
     }
 
     async fn ensure_product_node_access(&self, actor: &Actor, node_id: &str) -> TalosResult<()> {
-        if node_id == "embedded" {
+        if node_id == talos_types::LOCAL_COMPUTER_ID {
             return Ok(());
         }
         if self.node_type == talos_types::NodeType::Personal {
             return Err(TalosError::new(
                 talos_error::ErrorCode::PermissionDenied,
-                "Personal products operate only their embedded Worker.",
+                "Personal products operate only their local Worker.",
             ));
         }
         let Some(nodes) = &self.nodes else {
@@ -129,22 +129,11 @@ impl ResourceAccessService {
         actor: &Actor,
         params: CreateSessionRequest,
     ) -> TalosResult<SessionRecord> {
-        let project = match params.project_id.as_deref() {
+        let _project = match params.project_id.as_deref() {
             Some(id) => Some(self.ensure_project_access(actor, id).await?),
             None => None,
         };
-        if let (Some(node_id), Some(project)) = (&params.node_id, &project) {
-            if node_id != &project.execution_node_id {
-                return Err(TalosError::new(
-                    talos_error::ErrorCode::InvalidRequest,
-                    "Project and requested Worker differ",
-                ));
-            }
-        }
-        let preferred = project
-            .as_ref()
-            .map(|project| project.execution_node_id.as_str())
-            .or(params.node_id.as_deref());
+        let preferred = params.node_id.as_deref();
         if params.agent_id.is_some() && preferred.is_none() {
             return Err(TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
@@ -160,7 +149,7 @@ impl ResourceAccessService {
             }
         };
         if self.nodes.is_some() {
-            let node = preferred.unwrap_or("embedded");
+            let node = preferred.unwrap_or(talos_types::LOCAL_COMPUTER_ID);
             self.ensure_worker_access(actor, node).await?;
         }
         let execution_node_id = self
@@ -207,7 +196,6 @@ impl ResourceAccessService {
                 source: params.source,
                 user_id: actor.user_id.clone(),
                 target_agent,
-                execution_node_id,
                 model_selection: params.model_selection,
                 conf: params
                     .user_permission_mode
@@ -250,13 +238,18 @@ impl ResourceAccessService {
         {
             return Ok(Vec::new());
         }
+        let target_node = request.node_id.or_else(|| actor.selected_computer.clone());
+        if target_node
+            .as_deref()
+            .is_some_and(|node| node != talos_types::LOCAL_COMPUTER_ID)
+        {
+            return Ok(Vec::new());
+        }
         let query = SessionQuery {
-            exclude_read_only: actor.request_origin
-                == talos_auth::ProductRequestOrigin::RemoteProduct,
+            exclude_read_only: actor.request_origin.is_remote(),
             tree_scope: talos_store::session::SessionTreeScope::Primary,
             user_id: Some(actor.user_id.clone()),
             provider: None,
-            execution_node_id: request.node_id.or_else(|| actor.selected_computer.clone()),
             agent_id: request.agent_id,
             project_id: request.project_id,
             limit: request.limit,
@@ -308,7 +301,6 @@ impl ResourceAccessService {
             let root = self.visible_record(actor, tree_root_session_id).await?;
             if root.tree_root_session_id.is_some()
                 || root.user_id != record.user_id
-                || root.execution_node_id != record.execution_node_id
                 || root.workspace_id != record.workspace_id
                 || root.project_id != record.project_id
             {
@@ -405,38 +397,16 @@ impl ResourceAccessService {
         if selected.is_some_and(|node| !actor.matches_selected_computer(node)) {
             return Ok(Vec::new());
         }
-        let projects = self
-            .projects
-            .list_projects(
-                &actor.user_id,
-                selected.or(actor.selected_computer.as_deref()),
-            )
+        let target_node = selected.or(actor.selected_computer.as_deref());
+        if let Some(node) = target_node {
+            if node != talos_types::LOCAL_COMPUTER_ID {
+                self.ensure_worker_access(actor, node).await?;
+            }
+        }
+        let _worker = self
+            .worker_environment(actor, talos_types::LOCAL_COMPUTER_ID)
             .await?;
-        let mut groups = std::collections::BTreeMap::new();
-        let mut order = std::collections::HashMap::new();
-        for (position, project) in projects.into_iter().enumerate() {
-            order.insert(project.project_id.clone(), position);
-            groups
-                .entry(project.execution_node_id.clone())
-                .or_insert_with(Vec::new)
-                .push(project);
-        }
-        let mut result = Vec::new();
-        for (node, bindings) in groups {
-            let worker = self.worker_environment(actor, &node).await?;
-            result.extend(
-                self.projects
-                    .list_details(
-                        worker.as_ref(),
-                        crate::access::worker_environment_context(actor),
-                        bindings,
-                    )
-                    .await?,
-            );
-        }
-        // Preserve the original binding order across Computers for equal creation times.
-        result.sort_unstable_by_key(|p| (std::cmp::Reverse(p.created_at), order[&p.project_id]));
-        Ok(result)
+        self.projects.list_projects(&actor.user_id).await
     }
 
     pub(crate) async fn get_project(
@@ -455,7 +425,7 @@ impl ResourceAccessService {
         actor: &Actor,
         node_id: &str,
     ) -> TalosResult<DesktopMediaEnvironment> {
-        if node_id == "embedded" {
+        if node_id == talos_types::LOCAL_COMPUTER_ID {
             self.ensure_worker_access(actor, node_id).await?;
         } else {
             if self.node_type != talos_types::NodeType::Managed || actor.auth_disabled {
@@ -502,14 +472,16 @@ impl ResourceAccessService {
         actor: &Actor,
         request: talos_types::ProjectCreateRequest,
     ) -> TalosResult<ProjectRecord> {
-        let node_id = request.node_id.unwrap_or_else(|| "embedded".to_owned());
+        let node_id = request
+            .node_id
+            .unwrap_or_else(|| talos_types::LOCAL_COMPUTER_ID.to_owned());
         let worker = self.worker_environment(actor, &node_id).await?;
         let context = crate::access::worker_environment_context(actor);
         let directory = worker
             .validate_project_directory(context.clone(), request.directory)
             .await?;
         self.projects
-            .create_project(worker.as_ref(), context, request.name, directory, node_id)
+            .create_project(context, request.name, directory)
             .await
     }
 
@@ -520,14 +492,11 @@ impl ResourceAccessService {
         rename: Option<String>,
     ) -> TalosResult<ProjectRecord> {
         self.ensure_project_visibility(actor, &p)?;
-        let worker = self.worker_environment(actor, &p.execution_node_id).await?;
+        let _worker = self
+            .worker_environment(actor, talos_types::LOCAL_COMPUTER_ID)
+            .await?;
         self.projects
-            .details(
-                worker.as_ref(),
-                crate::access::worker_environment_context(actor),
-                p,
-                rename,
-            )
+            .details(crate::access::worker_environment_context(actor), p, rename)
             .await
     }
 
@@ -548,30 +517,16 @@ impl ResourceAccessService {
     pub(crate) async fn delete_project(&self, actor: &Actor, id: &str) -> TalosResult<()> {
         let project = self.get_project_record(id).await?;
         self.ensure_project_visibility(actor, &project)?;
-        let node = &project.execution_node_id;
-        let removed = match &self.nodes {
-            Some(nodes)
-                if self.node_type == talos_types::NodeType::Managed && node != "embedded" =>
-            {
-                nodes
-                    .execution_node_permanently_removed(node, &project.user_id)
-                    .await?
-            }
-            _ => false,
-        };
-        if removed {
-            return self.projects.remove_binding(id).await;
-        }
-        let worker = self.worker_environment(actor, node).await?;
+        let _worker = self
+            .worker_environment(actor, talos_types::LOCAL_COMPUTER_ID)
+            .await?;
         let context = crate::access::worker_environment_context(actor);
-        self.projects
-            .delete_project(worker.as_ref(), context, project)
-            .await
+        self.projects.delete_project(context, project).await
     }
 
     fn ensure_session_visibility(&self, actor: &Actor, session: &SessionRecord) -> TalosResult<()> {
         if session.user_id == actor.user_id
-            && actor.matches_selected_computer(&session.execution_node_id)
+            && actor.matches_selected_computer(talos_types::LOCAL_COMPUTER_ID)
         {
             return Ok(());
         }
@@ -583,7 +538,7 @@ impl ResourceAccessService {
 
     fn ensure_project_visibility(&self, actor: &Actor, project: &ProjectRecord) -> TalosResult<()> {
         if project.user_id == actor.user_id
-            && actor.matches_selected_computer(&project.execution_node_id)
+            && actor.matches_selected_computer(talos_types::LOCAL_COMPUTER_ID)
         {
             return Ok(());
         }
@@ -600,7 +555,7 @@ impl ResourceAccessService {
     ) -> TalosResult<ProjectRecord> {
         let project = self.get_project_record(project_id).await?;
         self.ensure_project_visibility(actor, &project)?;
-        self.ensure_product_node_access(actor, &project.execution_node_id)
+        self.ensure_product_node_access(actor, talos_types::LOCAL_COMPUTER_ID)
             .await?;
         Ok(project)
     }

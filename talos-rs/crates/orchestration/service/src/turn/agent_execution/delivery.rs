@@ -168,8 +168,8 @@ impl AgentExecutionDriver {
                     .timeline(
                         &session.session_id,
                         agent_protocol::SessionTimelineRequest {
-                            after_worker_offset: Some(requested),
-                            through_worker_offset: Some(page.next_cursor.offset),
+                            after_execution_event_offset: Some(requested),
+                            through_execution_event_offset: Some(page.next_cursor.offset),
                             ..Default::default()
                         },
                     )
@@ -177,7 +177,7 @@ impl AgentExecutionDriver {
                     .positions;
                 if rows.len() != page.events.len()
                     || rows.iter().zip(&page.events).any(|(row, f)| {
-                        row.worker_offset != Some(f.cursor.offset)
+                        row.execution_event_offset != Some(f.cursor.offset)
                             || row.turn_id != f.event.identity.turn_id
                             || row.sequence != Some(f.event.sequence)
                     })
@@ -209,7 +209,7 @@ impl AgentExecutionDriver {
                     agent_protocol::SessionTimelineRequest {
                         delivery: true,
                         generation,
-                        after_worker_offset: Some(requested),
+                        after_execution_event_offset: Some(requested),
                         acknowledge_offset: Some(page.next_cursor.offset),
                         ..Default::default()
                     },

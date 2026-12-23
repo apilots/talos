@@ -173,14 +173,11 @@ impl TalosService {
         user_service: Arc<dyn UserService>,
     ) -> Self {
         let nodes = nodes.into();
-        let sessions = Arc::new(
-            SessionService::new(
-                session_store.clone(),
-                project_store.clone(),
-                coordinator.clone(),
-            )
-            .with_managed_nodes(nodes.clone()),
-        );
+        let sessions = Arc::new(SessionService::new(
+            session_store.clone(),
+            project_store.clone(),
+            coordinator.clone(),
+        ));
         let mut event_service = event_service;
         Arc::make_mut(&mut event_service).sessions = Some(sessions.clone());
         let execution_gate = nodes.admission_gates();
@@ -242,7 +239,6 @@ impl TalosService {
             .set_shared_home(owner == talos_types::NodeType::Personal);
         self.access.set_node_type(owner);
         Arc::make_mut(&mut self.files).access.set_node_type(owner);
-        self.sessions.set_node_type(owner);
         self
     }
 
@@ -262,7 +258,7 @@ impl TalosService {
         let _ownership = self.turns.pin_session(session_id)?;
         let _execution_guard = self
             .execution_gate
-            .for_key(&session.execution_node_id)
+            .for_key(talos_types::LOCAL_COMPUTER_ID)
             .write_owned()
             .await;
         let updated = self.access.patch_session(session, patch).await?;
@@ -305,7 +301,13 @@ impl TalosService {
         request: talos_types::ProfileReadRequest,
     ) -> ServiceResult<talos_types::ProfileReadResponse> {
         let node = self
-            .connect_selected_computer(actor, request.node_id.as_deref().unwrap_or("embedded"))
+            .connect_selected_computer(
+                actor,
+                request
+                    .node_id
+                    .as_deref()
+                    .unwrap_or(talos_types::LOCAL_COMPUTER_ID),
+            )
             .await?;
         let environment = self.access.worker_environment(actor, &node).await?;
         environment
@@ -364,7 +366,7 @@ impl TalosService {
         self.ensure_session_worker_ready(&session).await?;
         let environment = self
             .access
-            .worker_environment(actor, &session.execution_node_id)
+            .worker_environment(actor, talos_types::LOCAL_COMPUTER_ID)
             .await?;
         environment
             .session_activity(
@@ -476,7 +478,7 @@ impl TalosService {
         let session = if creating_session {
             session
         } else {
-            self.connect_selected_computer(actor, &session.execution_node_id)
+            self.connect_selected_computer(actor, talos_types::LOCAL_COMPUTER_ID)
                 .await?;
             if let Some(reply) = self.turns.replay_start_turn(&session, &prepared).await? {
                 return Ok(reply);
@@ -534,7 +536,7 @@ impl TalosService {
         if request
             .node_id
             .as_ref()
-            .is_some_and(|id| id != &session.execution_node_id)
+            .is_some_and(|id| id != talos_types::LOCAL_COMPUTER_ID)
         {
             return Err(talos_error::TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
@@ -676,7 +678,7 @@ impl TalosService {
         let _ownership = self.turns.pin_session(session_id)?;
         let _execution_guard = self
             .execution_gate
-            .for_key(&session.execution_node_id)
+            .for_key(talos_types::LOCAL_COMPUTER_ID)
             .write_owned()
             .await;
         let cursor = self.turns.prepare_session_destruction(&session).await?;
@@ -688,7 +690,7 @@ impl TalosService {
         let _ownership = self.turns.pin_session(session_id)?;
         let _execution_guard = self
             .execution_gate
-            .for_key(&session.execution_node_id)
+            .for_key(talos_types::LOCAL_COMPUTER_ID)
             .write_owned()
             .await;
         self.access.close_session(session).await

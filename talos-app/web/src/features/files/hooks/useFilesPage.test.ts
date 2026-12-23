@@ -10,7 +10,7 @@ import { useAppStore } from "@/shared/store/app-store";
 import { fileMetadataKey } from "../api";
 import { classifyFile, formatFileMeta, getFileExtension, useFilesPage } from "./useFilesPage";
 
-const selection = vi.hoisted(() => ({ nodeId: "embedded", cloud: { list: vi.fn(), read: vi.fn() } }));
+const selection = vi.hoisted(() => ({ nodeId: "local", cloud: { list: vi.fn(), read: vi.fn() } }));
 
 const fileApi = vi.hoisted(() => ({
   upload: vi.fn(),
@@ -45,7 +45,7 @@ const FILE: FileInfo = {
 describe("useFilesPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    selection.nodeId = "embedded";
+    selection.nodeId = "local";
     fileApi.list.mockResolvedValue({ data: [FILE], nextCursor: null });
     fileApi.read.mockResolvedValue({ file: FILE });
     fileApi.upload.mockResolvedValue({ file: FILE });
@@ -165,9 +165,9 @@ describe("useFilesPage", () => {
       workspaceOpen: false,
       workspaceExpanded: false,
     });
-    useAppStore.getState().openWorkspaceWindow({ kind: "file", fileId: FILE.fileId, nodeId: "embedded" });
-    useAppStore.getState().openWorkspaceWindow({ kind: "file", fileId: "other-file", nodeId: "embedded" });
-    queryClient.setQueryData(fileMetadataKey("test-connection", FILE.fileId, { sessionId: undefined, nodeId: "embedded" }), { file: FILE });
+    useAppStore.getState().openWorkspaceWindow({ kind: "file", fileId: FILE.fileId, nodeId: "local" });
+    useAppStore.getState().openWorkspaceWindow({ kind: "file", fileId: "other-file", nodeId: "local" });
+    queryClient.setQueryData(fileMetadataKey("test-connection", FILE.fileId, { sessionId: undefined, nodeId: "local" }), { file: FILE });
 
     const { result } = renderHook(() => useFilesPage(), { wrapper: createQueryWrapper(queryClient) });
     await waitFor(() => expect(result.current.items).toEqual([FILE]));
@@ -175,9 +175,9 @@ describe("useFilesPage", () => {
     await act(async () => result.current.deleteFile(FILE.fileId));
 
     expect(useAppStore.getState().workspaceWindows).toEqual([
-      { kind: "file", fileId: "other-file", nodeId: "embedded" },
+      { kind: "file", fileId: "other-file", nodeId: "local" },
     ]);
-    expect(queryClient.getQueryData(fileMetadataKey("test-connection", FILE.fileId, { sessionId: undefined, nodeId: "embedded" }))).toBeUndefined();
+    expect(queryClient.getQueryData(fileMetadataKey("test-connection", FILE.fileId, { sessionId: undefined, nodeId: "local" }))).toBeUndefined();
     expect(fileApi.read).not.toHaveBeenCalled();
     queryClient.clear();
   });

@@ -9,19 +9,15 @@ use talos_types::ProjectStatus;
 use super::ProjectRecord;
 use crate::sqlite_helpers::{StorageQueryExt, StorageRowExt};
 
-const PROJECT_SELECT: &str = "SELECT p.project_id, p.user_id, p.execution_node_id,
+const PROJECT_SELECT: &str = "SELECT p.project_id, p.user_id,
     p.name, p.directory, p.created_at, p.updated_at,
-    (SELECT COUNT(*) FROM sessions s WHERE s.project_id = p.project_id AND s.registered = 1) AS session_count
+    (SELECT COUNT(*) FROM sessions s WHERE s.project_id = p.project_id AND s.settings IS NOT NULL) AS session_count
     FROM projects p";
 
 /// Single-transaction persistence interface over the unified `projects` table.
 #[async_trait]
 pub trait ProjectStore: Send + Sync {
-    async fn list_projects(
-        &self,
-        owner: &str,
-        node: Option<&str>,
-    ) -> TalosResult<Vec<ProjectRecord>>;
+    async fn list_projects(&self, owner: &str) -> TalosResult<Vec<ProjectRecord>>;
 
     async fn get_project(&self, project_id: &str) -> TalosResult<Option<ProjectRecord>>;
 
@@ -32,7 +28,6 @@ pub trait ProjectStore: Send + Sync {
         &self,
         project_id: &str,
         user_id: &str,
-        execution_node_id: &str,
         name: &str,
         directory: &Path,
         now_ms: i64,
@@ -55,15 +50,6 @@ pub trait ProjectStore: Send + Sync {
         directory: &Path,
         user_id: &str,
     ) -> TalosResult<ProjectRecord>;
-
-    #[cfg(any(test, feature = "test-support"))]
-    async fn create_project_on_node(
-        &self,
-        name: &str,
-        directory: &Path,
-        user_id: &str,
-        node_id: &str,
-    ) -> TalosResult<ProjectRecord>;
 }
 
 /// SQLite-backed implementation of [`ProjectStore`].
@@ -84,7 +70,6 @@ impl SqliteProjectStore {
 
     fn parse_project_record(row: &Row) -> ProjectRecord {
         ProjectRecord {
-            execution_node_id: row.get_string("execution_node_id").unwrap_or_default(),
             project_id: row.get_string("project_id").unwrap_or_default(),
             name: row.get_string("name").unwrap_or_default(),
             user_id: row.get_string("user_id").unwrap_or_default(),
@@ -107,27 +92,15 @@ impl SqliteProjectStore {
 
 #[async_trait]
 impl ProjectStore for SqliteProjectStore {
-    async fn list_projects(
-        &self,
-        owner: &str,
-        node: Option<&str>,
-    ) -> TalosResult<Vec<ProjectRecord>> {
-        let mut sql = format!(
-            "{PROJECT_SELECT} WHERE p.user_id = ? AND p.state = 'active'
-          AND NOT EXISTS (SELECT 1 FROM agent_nodes d WHERE d.revoked<>0 AND d.node_id=p.execution_node_id AND d.owner_user_id=p.user_id)"
-        );
-        let mut params = vec![owner];
-        if let Some(node) = node {
-            sql.push_str(" AND p.execution_node_id = ?");
-            params.push(node);
-        }
-        sql.push_str(" ORDER BY p.created_at DESC, p.id DESC");
-        let rows = self.storage.query(&sql, &params).await?;
+    async fn list_projects(&self, owner: &str) -> TalosResult<Vec<ProjectRecord>> {
+        let sql =
+            format!("{PROJECT_SELECT} WHERE p.user_id = ? ORDER BY p.created_at DESC, p.id DESC");
+        let rows = self.storage.query(&sql, &[owner]).await?;
         Ok(rows.iter().map(Self::parse_project_record).collect())
     }
 
     async fn get_project(&self, project_id: &str) -> TalosResult<Option<ProjectRecord>> {
-        let sql = format!("{PROJECT_SELECT} WHERE p.project_id = ? AND p.state = 'active'");
+        let sql = format!("{PROJECT_SELECT} WHERE p.project_id = ?");
         Ok(self
             .storage
             .query_opt(&sql, &[project_id])
@@ -139,8 +112,7 @@ impl ProjectStore for SqliteProjectStore {
         let row = self
             .storage
             .query_opt(
-                "SELECT COUNT(*) AS project_count FROM projects p WHERE user_id = ? AND state='active'
-                  AND NOT EXISTS (SELECT 1 FROM agent_nodes d WHERE d.revoked<>0 AND d.node_id=p.execution_node_id AND d.owner_user_id=p.user_id)",
+                "SELECT COUNT(*) AS project_count FROM projects p WHERE user_id = ?",
                 &[user_id],
             )
             .await?
@@ -152,19 +124,14 @@ impl ProjectStore for SqliteProjectStore {
         &self,
         project_id: &str,
         user_id: &str,
-        execution_node_id: &str,
         name: &str,
         directory: &Path,
         now_ms: i64,
     ) -> TalosResult<ProjectRecord> {
-        if project_id.trim().is_empty()
-            || user_id.trim().is_empty()
-            || execution_node_id.trim().is_empty()
-            || !directory.is_absolute()
-        {
+        if project_id.trim().is_empty() || user_id.trim().is_empty() || !directory.is_absolute() {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
-                "Project creation requires an owner, ID, node and absolute directory.",
+                "Project creation requires an owner, ID, and absolute directory.",
             ));
         }
         let dir_str = directory
@@ -212,17 +179,9 @@ impl ProjectStore for SqliteProjectStore {
         }
         if let Err(err) = tx
             .execute(
-                "INSERT INTO projects(project_id, user_id, execution_node_id, state, name, directory, created_at, updated_at)
-                 VALUES(?, ?, ?, 'active', ?, ?, ?, ?)",
-                &[
-                    project_id,
-                    user_id,
-                    execution_node_id,
-                    name,
-                    dir_str,
-                    &now_str,
-                    &now_str,
-                ],
+                "INSERT INTO projects(project_id, user_id, name, directory, created_at, updated_at)
+                 VALUES(?, ?, ?, ?, ?, ?)",
+                &[project_id, user_id, name, dir_str, &now_str, &now_str],
             )
             .await
         {
@@ -231,7 +190,6 @@ impl ProjectStore for SqliteProjectStore {
         tx.commit().await?;
 
         Ok(ProjectRecord {
-            execution_node_id: execution_node_id.to_owned(),
             project_id: project_id.to_owned(),
             name: name.to_owned(),
             user_id: user_id.to_owned(),
@@ -255,16 +213,14 @@ impl ProjectStore for SqliteProjectStore {
         if let Err(err) = tx
             .execute(
                 "UPDATE projects SET name = ?, updated_at = ?
-                 WHERE project_id = ? AND user_id = ? AND state = 'active' AND directory IS NOT NULL AND name IS NOT ?",
+                 WHERE project_id = ? AND user_id = ? AND name IS NOT ?",
                 &[name, &now_str, project_id, user_id, name],
             )
             .await
         {
             return Self::rollback_err(tx, err).await;
         }
-        let sql = format!(
-            "{PROJECT_SELECT} WHERE p.project_id = ? AND p.user_id = ? AND p.state = 'active' AND p.directory IS NOT NULL"
-        );
+        let sql = format!("{PROJECT_SELECT} WHERE p.project_id = ? AND p.user_id = ?");
         let rows = match tx.query(&sql, &[project_id, user_id]).await {
             Ok(rows) => rows,
             Err(err) => return Self::rollback_err(tx, err).await,
@@ -301,7 +257,7 @@ impl ProjectStore for SqliteProjectStore {
         }
         let has_sessions = match tx
             .query(
-                "SELECT 1 FROM sessions WHERE project_id = ? AND registered = 1 LIMIT 1",
+                "SELECT 1 FROM sessions WHERE project_id = ? AND settings IS NOT NULL LIMIT 1",
                 &[project_id],
             )
             .await
@@ -370,21 +326,9 @@ impl ProjectStore for SqliteProjectStore {
         directory: &Path,
         user_id: &str,
     ) -> TalosResult<ProjectRecord> {
-        self.create_project_on_node(name, directory, user_id, "embedded")
-            .await
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    async fn create_project_on_node(
-        &self,
-        name: &str,
-        directory: &Path,
-        user_id: &str,
-        node_id: &str,
-    ) -> TalosResult<ProjectRecord> {
         let now = chrono::Utc::now().timestamp_millis();
         let id = uuid::Uuid::now_v7().to_string();
-        self.create_project(&id, user_id, node_id, name, directory, now)
+        self.create_project(&id, user_id, name, directory, now)
             .await
     }
 }

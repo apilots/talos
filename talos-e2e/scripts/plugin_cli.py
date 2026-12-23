@@ -34,14 +34,14 @@ def run():
     assert {plugin['kind'] for plugin in catalog['plugins']} == {'skill', 'mcp_server'}
     installed = []
     for plugin in catalog['plugins']:
-        result = cli('install', plugin['id'], '--commit', initial_commit, '--disabled', '--node', 'embedded')
+        result = cli('install', plugin['id'], '--commit', initial_commit, '--disabled', '--node', 'local')
         install = result['install']
         assert not install['enabled'] and Path(install['installed_path']).is_relative_to(WORKER_HOME)
         assert install['source']['commit'] == initial_commit
         installed.append(install)
         assert cli('enable', install['id'])['plugin']['status']['enabled']
-        assert not cli('disable', install['id'], '--node', 'embedded')['plugin']['status']['enabled']
-    listed = cli('list', '--node', 'embedded')['plugins']
+        assert not cli('disable', install['id'], '--node', 'local')['plugin']['status']['enabled']
+    listed = cli('list', '--node', 'local')['plugins']
     assert all(any(row['id'] == install['plugin_id'] for row in listed) for install in installed)
     for path in [REPO / 'skills/cli-skill/SKILL.md', REPO / 'mcp/cli-mcp/README.md']:
         path.write_text(path.read_text().replace('VERSION_ONE', 'VERSION_TWO'))
@@ -50,7 +50,7 @@ def run():
     commit = git(REPO, 'rev-parse', 'HEAD')
     assert cli('marketplace', 'refresh', source_id)['source']['last_checked_commit'] == commit
     for install in installed:
-        updated = cli('update', install['id'], '--commit', commit, '--node', 'embedded')['install']
+        updated = cli('update', install['id'], '--commit', commit, '--node', 'local')['install']
         assert updated['id'] == install['id'] and updated['source']['commit'] == commit and not updated['enabled']
         contents = 'SKILL.md' if install['kind'] == 'skill' else 'README.md'
         assert 'VERSION_TWO' in (Path(updated['installed_path']) / contents).read_text()

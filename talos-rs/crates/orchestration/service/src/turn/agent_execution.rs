@@ -127,7 +127,7 @@ impl AgentExecutionDriver {
         &self,
         execution_node_id: &str,
     ) -> tokio_util::sync::CancellationToken {
-        if execution_node_id == "embedded" {
+        if execution_node_id == talos_types::LOCAL_COMPUTER_ID {
             tokio_util::sync::CancellationToken::new()
         } else {
             self.remote_observation_stop.clone()

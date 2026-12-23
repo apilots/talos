@@ -164,7 +164,7 @@ impl EmbeddedServerClient {
         talos_sdk::AppServerClient::connect_product_http(
             &config.cloud.agent_base_url,
             token,
-            "embedded".into(),
+            talos_types::LOCAL_COMPUTER_ID.into(),
             ca.as_deref(),
         )
         .map(Some)
@@ -174,7 +174,7 @@ impl EmbeddedServerClient {
     /// into the local runtime. Embedded or this machine's registration selects local.
     pub fn select_computer(&mut self, computer_id: &str) -> TalosResult<()> {
         let config = self.runtime.config.reload()?;
-        let local = computer_id == "embedded"
+        let local = computer_id == talos_types::LOCAL_COMPUTER_ID
             || config
                 .agent_node
                 .runner

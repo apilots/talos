@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
 /// Network configuration for a standalone Agent node.
-/// This section is optional for local/embedded-only deployments.
+/// This section is optional for local-only deployments.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct AgentNodeConfig {
@@ -47,7 +47,7 @@ impl AgentNodeConfig {
     pub fn validate(&self) -> TalosResult<()> {
         if let Some(runner) = &self.runner {
             if runner.node_id.trim().is_empty()
-                || runner.node_id == "embedded"
+                || runner.node_id == "local"
                 || !runner.control_plane_endpoint.starts_with("https://")
                 || runner.credential_file.as_os_str().is_empty()
                 || runner

@@ -29,7 +29,7 @@ use talos_types::{
     ApiResponse, AuthLogoutResponse, CloudLoginCancelResponse, ComputerListRequest, ConnectionAuth,
     ConnectionHeartbeatRequest, ConnectionRegisterRequest, CreateNodeRequest,
     RenameComputerRequest, RotateCredentialRequest, SetComputerStatusRequest, UserCurrentResponse,
-    HEADER_CONNECTION_NODE_ID,
+    HEADER_CONNECTION_NODE_ID, PATH_CONNECTION_VERIFY,
 };
 use tokio_util::sync::CancellationToken;
 use tower_http::cors::CorsLayer;
@@ -135,6 +135,7 @@ impl ConnectionsServer {
             .route("/v1/auth/login/status", get(cloud_login_status_handler))
             .route("/v1/auth/login/cancel", post(cancel_cloud_login_handler))
             .route("/v1/connections/register", post(register_handler))
+            .route(PATH_CONNECTION_VERIFY, post(verify_handler))
             .route("/v1/connections/renew-lease", post(renew_lease_handler))
             .route("/v1/connections/heartbeat", post(heartbeat_handler))
             .route("/v1/connections/unregister", post(unregister_handler))
@@ -433,6 +434,15 @@ async fn register_handler(
 ) -> Result<Response, ApiError> {
     Ok(no_store_success(
         server.directory.register(&auth, req).await?,
+    ))
+}
+
+async fn verify_handler(
+    State(server): State<ConnectionsServer>,
+    ConnAuth(auth): ConnAuth,
+) -> Result<Response, ApiError> {
+    Ok(no_store_success(
+        server.directory.verify_credential(&auth).await?,
     ))
 }
 

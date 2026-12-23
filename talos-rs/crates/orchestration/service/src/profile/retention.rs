@@ -2,9 +2,10 @@ use chrono::{DateTime, Utc};
 use std::sync::Arc;
 use talos_config::ProfileUsageRetentionConfig;
 use talos_error::TalosResult;
-use talos_store::node::{ListNodesParams, NodeListScope, NodeStore};
+use talos_store::node::NodeStore;
+use talos_types::LOCAL_COMPUTER_ID;
 
-/// Routes maintenance to each running Computer; execution and deletion stay local.
+/// Runs bounded retention on the local Computer's Store.
 #[derive(Clone)]
 pub struct ProfileUsageRetention {
     nodes: Arc<dyn NodeStore>,
@@ -44,35 +45,13 @@ impl ProfileUsageRetention {
                 )
             })?,
         };
-        let mut deleted = 0;
-        let mut failure = None;
-        let mut cursor = None;
-        loop {
-            let page = self
-                .nodes
-                .list(ListNodesParams {
-                    exclude_node_id: None,
-                    scope: NodeListScope::All,
-                    query: None,
-                    cursor,
-                    limit: 100,
-                })
-                .await?;
-            for node in page.data {
-                match self.service.retain_worker_profile(&node, request).await {
-                    Ok(Some(count)) => deleted += count,
-                    Ok(None) => {}
-                    Err(error) => {
-                        tracing::warn!(node_id=%node.node_id, %error, "Worker Profile retention failed");
-                        failure.get_or_insert(error);
-                    }
-                }
-            }
-            cursor = page.next_cursor;
-            if cursor.is_none() {
-                break;
-            }
-        }
-        failure.map_or(Ok(deleted), Err)
+        let Some(node) = self.nodes.get(LOCAL_COMPUTER_ID).await? else {
+            return Ok(0);
+        };
+        Ok(self
+            .service
+            .retain_worker_profile(&node, request)
+            .await?
+            .unwrap_or(0))
     }
 }

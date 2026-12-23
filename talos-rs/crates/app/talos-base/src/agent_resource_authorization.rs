@@ -18,7 +18,6 @@ pub(crate) async fn authorize_local_session(
     if context.agent_id != session.agent_id
         || context.workspace.user_id != namespace
         || context.workspace.workspace_id != session.workspace_id
-        || session.execution_node_id != "embedded"
     {
         return Err(denied());
     }

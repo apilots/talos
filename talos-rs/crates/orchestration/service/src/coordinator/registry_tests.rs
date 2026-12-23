@@ -19,7 +19,7 @@ async fn registry_rejects_empty_worker_id() {
         .await
         .expect_err("empty Worker id should fail");
 
-    assert!(error.to_string().contains("node_id"));
+    assert!(error.to_string().contains("local Computer"));
 }
 
 #[tokio::test]
@@ -28,12 +28,10 @@ async fn registry_rejects_empty_deployment_agent_id() {
 
     let error = registry
         .register_node(
-            "embedded".into(),
+            "local".into(),
             harness_factory(Arc::new(TestHarness)),
             None,
-            vec![agent_protocol::Deployment {
-                agent_id: String::new(),
-            }],
+            vec![String::new()],
         )
         .await
         .expect_err("empty deployment id should fail");
@@ -47,30 +45,23 @@ async fn deployment_refresh_keeps_the_registered_worker_endpoint() {
     let harness: Arc<dyn AgentHarness> = Arc::new(TestHarness);
     registry
         .register_node(
-            "embedded".into(),
+            "local".into(),
             harness_factory(harness.clone()),
             None,
-            vec![agent_protocol::Deployment {
-                agent_id: "default".into(),
-            }],
+            vec!["default".into()],
         )
         .await
         .unwrap();
 
     registry
-        .update_deployments(
-            "embedded",
-            vec![agent_protocol::Deployment {
-                agent_id: "reviewer".into(),
-            }],
-        )
+        .update_deployments("local", vec!["reviewer".into()])
         .await
         .unwrap();
 
     assert!(!registry.contains_agent("default").await);
     assert!(registry.contains_agent("reviewer").await);
     assert!(Arc::ptr_eq(
-        &registry.get("embedded", "unadvertised").await.unwrap(),
+        &registry.get("local", "unadvertised").await.unwrap(),
         &harness
     ));
 }

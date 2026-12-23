@@ -1,5 +1,4 @@
 //! Worker observations used by embedded hosts and remote registration.
-use agent_protocol::Deployment;
 
 impl crate::runtime::ExecutionRuntime {
     pub fn deployment_updates(&self) -> tokio::sync::watch::Receiver<()> {
@@ -10,12 +9,10 @@ impl crate::runtime::ExecutionRuntime {
         &self.system_info
     }
 
-    pub fn deployments(&self) -> Vec<Deployment> {
+    pub fn deployments(&self) -> Vec<String> {
         self.harnesses()
-            .iter()
-            .map(|(agent_id, _)| Deployment {
-                agent_id: agent_id.clone(),
-            })
+            .into_iter()
+            .map(|(agent_id, _)| agent_id)
             .collect()
     }
 }

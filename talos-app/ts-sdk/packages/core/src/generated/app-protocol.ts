@@ -353,9 +353,7 @@ export type NodeSystemInfo = { os: NodeOperatingSystem, osVersion: string | null
 
 export type NodeInfo = { nodeId: string, displayName: string, mode: NodeMode, endpoint: string | null, status: NodeStatus, health: NodeHealth, leaseExpiresAt: number | null, lastHeartbeatAt: number | null, createdAt: number, updatedAt: number, ownerUserId: string | null, available: boolean, credentialExpiresAt: number | null, systemInfo: NodeSystemInfo | null, };
 
-export type NodePage = { data: Array<NodeInfo>, nextCursor: string | null, };
-
-export type NodeMode = "embedded" | "remote";
+export type NodeMode = "local" | "remote";
 
 export type NodeStatus = "enabled" | "disabled";
 
@@ -372,14 +370,6 @@ export type CreateNodeRequest = { displayName: string,
 endpoint?: string | null, ownerUserId?: string | null, credentialExpiresAt: number, };
 
 export type GetNodeRequest = { nodeId: string, };
-
-export type ListNodesRequest = { cursor?: string | null, limit: number, };
-
-export type UpdateNodeRequest = { nodeId: string, displayName: string,
-/**
- * None selects an outbound connection; Some requires a nonempty HTTPS origin.
- */
-endpoint?: string | null, status: NodeStatus, };
 
 export type RotateCredentialRequest = { nodeId: string, expiresAt: number, };
 

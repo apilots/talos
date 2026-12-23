@@ -36,7 +36,9 @@ async fn dropped_compaction_request_holds_session_until_background_work_settles(
             reached.expect("background compaction must reach the coordinator");
         }
     }
-    let gate = service.execution_gate.for_key("embedded");
+    let gate = service
+        .execution_gate
+        .for_key(talos_types::LOCAL_COMPUTER_ID);
     drop(gate.try_write().expect("compact must not pin the node"));
     tokio::time::timeout(
         Duration::from_secs(2),

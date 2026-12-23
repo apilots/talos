@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -110,9 +111,13 @@ pub(super) async fn start_maintenance(
     loop_scan_enabled: bool,
 ) -> TalosResult<Automation> {
     let timezone = talos_config::parse_timezone(&config.timezone)?;
-    let _ = loop_scan_enabled;
+    if !loop_scan_enabled {
+        return Automation::start(Vec::new()).await;
+    }
+    let lock_path = maintenance_lock_path(config);
     let profile_config = &config.automation.profile_usage_retention;
     let retention = ProfileUsageRetention::new(nodes, service, profile_config.clone());
+    let retention_lock_path = lock_path.clone();
     let jobs = vec![
         AutomationJob::cron_on_start(
             "profile-usage-retention",
@@ -120,7 +125,12 @@ pub(super) async fn start_maintenance(
             timezone,
             move || {
                 let retention = retention.clone();
-                async move { retention.run().await.map(|_| ()) }
+                let lock_path = retention_lock_path.clone();
+                run_with_maintenance_lock(
+                    lock_path,
+                    "profile-usage-retention",
+                    move || async move { retention.run().await.map(|_| ()) },
+                )
             },
         )
         .with_control(AutomationJobControl {
@@ -133,7 +143,12 @@ pub(super) async fn start_maintenance(
             timezone,
             move || {
                 let memory = memory.clone();
-                async move { memory.run().await.map(|_| ()) }
+                let lock_path = lock_path.clone();
+                run_with_maintenance_lock(
+                    lock_path,
+                    "dream-memory-maintenance",
+                    move || async move { memory.run().await.map(|_| ()) },
+                )
             },
         )
         .with_control(AutomationJobControl {
@@ -142,6 +157,34 @@ pub(super) async fn start_maintenance(
         }),
     ];
     Automation::start(jobs).await
+}
+
+pub(super) fn maintenance_lock_path(config: &Config) -> PathBuf {
+    config.talos_paths().data_dir.join("maintenance.lock")
+}
+
+pub(super) async fn run_with_maintenance_lock<F, Fut>(
+    lock_path: PathBuf,
+    job_name: &'static str,
+    run: F,
+) -> TalosResult<()>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = TalosResult<()>>,
+{
+    use talos_fs::FileSystem;
+
+    let Some(lock) = talos_fs::std_fs().try_file_lock(&lock_path)? else {
+        tracing::debug!(
+            job = job_name,
+            lock_path = %lock_path.display(),
+            "Skipping maintenance job because another process holds the maintenance lock"
+        );
+        return Ok(());
+    };
+    let result = run().await;
+    drop(lock);
+    result
 }
 
 pub(super) async fn drain_product_delivery(
@@ -223,3 +266,7 @@ pub(super) async fn shutdown_server(
 #[cfg(all(test, feature = "relay-client"))]
 #[path = "automation_e2e_tests.rs"]
 mod worker_tests;
+
+#[cfg(test)]
+#[path = "application_automation_tests.rs"]
+mod tests;

@@ -15,7 +15,7 @@ use talos_sdk::{
 pub(super) async fn run(client: &mut impl GatewayClient) -> Result<()> {
     let skills = client
         .list_skills(SkillsListRequest {
-            node_id: Some("embedded".into()),
+            node_id: Some("local".into()),
             include_disabled: false,
         })
         .await?;
@@ -321,7 +321,7 @@ async fn pending_exclusion(
 async fn native_job_roundtrip(client: &mut impl GatewayClient) -> Result<()> {
     let jobs = client
         .list_builtin_jobs(BuiltinJobListRequest {
-            computer_id: "embedded".into(),
+            computer_id: "local".into(),
         })
         .await?;
     let job = jobs

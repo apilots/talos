@@ -276,7 +276,6 @@ impl ComputerEnrollment<'_> {
                 ));
             }
             let _retirement = self.host.registration_retirement.lock().await;
-            self.host.retire_removed_local_registration(&actor).await?;
             self.store.retire_removed_registration(&actor.user_id)?;
         }
         let mut config = self.config.reload()?;

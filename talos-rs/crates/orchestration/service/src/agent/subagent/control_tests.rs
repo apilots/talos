@@ -42,7 +42,7 @@ async fn running_parent(
         Default::default(),
     );
     let execution = ExecutionEngine::new(
-        "embedded".into(),
+        talos_types::LOCAL_COMPUTER_ID.into(),
         Arc::new(std::sync::RwLock::new(config)),
         vec![(TEST_AGENT_ID.into(), harness), ("waiting".into(), waiting)],
     )

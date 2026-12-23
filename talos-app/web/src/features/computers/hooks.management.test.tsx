@@ -45,7 +45,7 @@ afterEach(() => {
   resetTalosClientFactory();
 });
 
-it("allows the owner of an embedded Computer to configure it regardless of host deployment", async () => {
+it("allows the owner of a local Computer to configure it regardless of host deployment", async () => {
   const connection = {
     ...useAppStore.getState().connection,
   };
@@ -55,7 +55,7 @@ it("allows the owner of an embedded Computer to configure it regardless of host 
     .selectComputer(connectionScope(connection), "owned-desktop");
   computers.read.mockResolvedValue({
     nodeId: "owned-desktop",
-    mode: "embedded",
+    mode: "local",
     ownerUserId: "alice",
   });
   computers.local.mockResolvedValue({ nodeId: "owned-desktop" });
@@ -69,9 +69,9 @@ it("allows the owner of an embedded Computer to configure it regardless of host 
 });
 it.each([
   ["desktop-worker", "desktop-worker", true],
-  [null, "embedded", true],
+  [null, "local", true],
   ["desktop-worker", "remote-worker", false],
-  ["desktop-worker", "embedded", false],
+  ["desktop-worker", "local", false],
 ] as const)("offline directory: Desktop identity %s grants configuration of %s = %s", async (identityNodeId, selectedId, allowed) => {
   desktop.active = true;
   desktop.identity.mockResolvedValue({ nodeId: identityNodeId, controlPlaneEndpoint: null });
@@ -134,14 +134,14 @@ it("keeps an offline identity display row without granting configuration when De
   computers.list.mockRejectedValue(new TypeError("Directory unavailable"));
   computers.read.mockRejectedValue(new TypeError("Directory unavailable"));
   const scope = connectionScope(useAppStore.getState().connection);
-  useAppStore.getState().selectComputer(scope, "embedded");
+  useAppStore.getState().selectComputer(scope, "local");
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const { result } = renderHook(() => ({ computers: useComputers(), canManage: useCanManageComputer() }), {
     wrapper: createQueryWrapper(query),
   });
   await waitFor(() => expect(result.current.computers.identity.isError).toBe(true));
   await waitFor(() => expect(result.current.computers.list.isError).toBe(true));
-  expect(result.current.computers.nodes.map((node) => node.nodeId)).toEqual(["embedded"]);
+  expect(result.current.computers.nodes.map((node) => node.nodeId)).toEqual(["local"]);
   await waitFor(() => expect(result.current.canManage).toMatchObject({ error: new TypeError("Directory unavailable") }));
 });
 
@@ -152,10 +152,10 @@ it("does not grant access to the center private Computer", async () => {
   useAppStore.setState({ connection });
   useAppStore
     .getState()
-    .selectComputer(connectionScope(connection), "embedded");
+    .selectComputer(connectionScope(connection), "local");
   computers.read.mockResolvedValue({
-    nodeId: "embedded",
-    mode: "embedded",
+    nodeId: "local",
+    mode: "local",
     ownerUserId: null,
   });
   computers.local.mockResolvedValue({ nodeId: null });

@@ -68,7 +68,7 @@ pub fn history_supplement() -> (
         identity: AgentTurnRef::new("session", "turn"),
         clock_segments: vec![ClockSegment {
             segment_id: "clock".into(),
-            source_node_id: "embedded".into(),
+            source_node_id: talos_types::LOCAL_COMPUTER_ID.into(),
             started_at: 1,
             relation: ClockRelation::TurnStart,
             observed_through_offset_ms: 1.0,
@@ -146,10 +146,10 @@ pub async fn seed_events(
         ..session()
     };
     let lease = std::sync::Arc::new(store.session_gate(session_id)?.write_owned().await);
-    sqlx::query("INSERT INTO sessions(session_key,user_id,agent_id,workspace_id,binding_json,generation,registered) VALUES(?,?,?,?,?,?,0)
+    sqlx::query("INSERT INTO sessions(session_key,user_id,agent_id,workspace_id,binding_json,generation) VALUES(?,?,?,?,?,?)
         ON CONFLICT(session_key) DO UPDATE SET
             binding_json=excluded.binding_json,
-            workspace_id=CASE WHEN sessions.registered=0 THEN excluded.workspace_id ELSE sessions.workspace_id END,
+            workspace_id=CASE WHEN sessions.settings IS NULL THEN excluded.workspace_id ELSE sessions.workspace_id END,
             generation=excluded.generation,
             active_turn_id=NULL,
             log_end=0

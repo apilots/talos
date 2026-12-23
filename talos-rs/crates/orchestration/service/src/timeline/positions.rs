@@ -30,7 +30,7 @@ impl TimelineEventService {
         }
         let worker = sessions
             .coordinator
-            .node_environment(&binding.execution_node_id, &binding.user_id)
+            .node_environment(talos_types::LOCAL_COMPUTER_ID, &binding.user_id)
             .await?;
         Ok((worker, binding, scope))
     }

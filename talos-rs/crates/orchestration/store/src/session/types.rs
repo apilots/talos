@@ -14,7 +14,6 @@ pub struct SessionBinding {
     pub id: String,
     pub session_kind: SessionKind,
     pub agent_id: String,
-    pub execution_node_id: String,
     pub tree_root_session_id: Option<String>,
     pub workspace_id: String,
     pub user_id: String,
@@ -29,7 +28,6 @@ pub struct SessionRecord {
     pub id: String,
     pub session_kind: SessionKind,
     pub agent_id: String,
-    pub execution_node_id: String,
     pub tree_root_session_id: Option<String>,
     pub workspace_id: String,
     pub title: String,
@@ -69,7 +67,6 @@ pub enum SessionTreeScope {
 pub struct SessionQuery {
     pub agent_id: Option<String>,
     pub exclude_read_only: bool,
-    pub execution_node_id: Option<String>,
     pub tree_scope: SessionTreeScope,
     pub user_id: Option<String>,
     pub provider: Option<String>,

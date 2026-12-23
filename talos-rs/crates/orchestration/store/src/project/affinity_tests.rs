@@ -9,18 +9,18 @@ use talos_error::ErrorCode;
 use talos_storage::{SqliteStorage, Storage};
 
 #[tokio::test]
-async fn project_bindings_and_session_lists_preserve_node_affinity() {
+async fn project_bindings_and_session_lists_preserve_single_node_isolation() {
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     migration::run_migrations(storage.pool(), &migration::test_migrations_dir())
         .await
         .unwrap();
     let store = SqliteProjectStore::new(storage.clone()).await.unwrap();
     let first = store
-        .create_project("p-a", "user-1", "worker-a", "A", Path::new("/a"), 10)
+        .create_project("p-a", "user-1", "A", Path::new("/a"), 10)
         .await
         .unwrap();
     let second = store
-        .create_project("p-b", "user-1", "worker-b", "B", Path::new("/b"), 20)
+        .create_project("p-b", "user-1", "B", Path::new("/b"), 20)
         .await
         .unwrap();
     assert_ne!(first.project_id, second.project_id);
@@ -31,15 +31,15 @@ async fn project_bindings_and_session_lists_preserve_node_affinity() {
     assert_eq!(store.count_projects_for_owner("user-1").await.unwrap(), 2);
 
     let duplicate = store
-        .create_project("p-dup", "user-1", "worker-a", "Dup", Path::new("/a"), 30)
+        .create_project("p-dup", "user-1", "Dup", Path::new("/a"), 30)
         .await
         .unwrap_err();
     assert!(duplicate.is_code(ErrorCode::Conflict));
 
     let sessions = SqliteSessionStore::new(storage).await.unwrap();
+    let project_b_id = second.project_id.clone();
     for (id, project) in [("session-a", first), ("session-b", second)] {
         let record = SessionRecord {
-            execution_node_id: project.execution_node_id,
             created_at: 0,
             last_activity: 0,
             project_id: Some(project.project_id),
@@ -47,14 +47,14 @@ async fn project_bindings_and_session_lists_preserve_node_affinity() {
         };
         sessions.insert_session_record(&record).await.unwrap();
     }
-    let listed = store.list_projects("user-1", None).await.unwrap();
+    let listed = store.list_projects("user-1").await.unwrap();
     assert_eq!(listed.len(), 2);
     assert_eq!(listed[0].session_count, 1);
     assert_eq!(listed[1].session_count, 1);
 
     let query = SessionQuery {
         user_id: Some("user-1".into()),
-        execution_node_id: Some("worker-b".into()),
+        project_id: Some(project_b_id),
         ..Default::default()
     };
     let records = sessions.list_session_records(&query).await.unwrap();
@@ -78,14 +78,7 @@ async fn single_tx_rename_and_delete_enforce_ownership_and_references() {
     let sessions = SqliteSessionStore::new(storage.clone()).await.unwrap();
 
     let created = store
-        .create_project(
-            "p-1",
-            "owner",
-            "embedded",
-            "Initial",
-            Path::new("/repo"),
-            100,
-        )
+        .create_project("p-1", "owner", "Initial", Path::new("/repo"), 100)
         .await
         .unwrap();
     assert!(store
@@ -102,7 +95,6 @@ async fn single_tx_rename_and_delete_enforce_ownership_and_references() {
     assert_eq!(renamed.directory, Path::new("/repo"));
 
     let session = SessionRecord {
-        execution_node_id: "embedded".into(),
         user_id: "owner".into(),
         project_id: Some(created.project_id.clone()),
         ..test_session_record("bound-session")

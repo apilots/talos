@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use agent_protocol::{
     AgentAdmission, AgentContext, AgentHarness, AgentInputParams, AgentInterruptParams,
-    AgentRunExecution, AgentRunParams, AgentSessionContext, NodeMode, NodeStatus,
+    AgentRunExecution, AgentRunParams, AgentSessionContext,
 };
 use async_trait::async_trait;
 use talos_agent_api::AgentInterruptOutcome;
@@ -11,10 +11,11 @@ use talos_router::Router;
 use talos_store::node::NodeStore;
 use talos_store::session::SessionStore;
 
-use super::registry::EMBEDDED_NODE_ID;
+use talos_types::{NodeMode, NodeStatus, LOCAL_COMPUTER_ID};
+
 use super::{AgentCoordinator, AgentRouter, AgentSelectionParams, HarnessFactory, HarnessRegistry};
 
-/// Default Coordinator that routes stable Agent bindings to the embedded Harness.
+/// Default Coordinator that routes stable Agent bindings to the local Harness.
 pub struct Coordinator {
     registry: HarnessRegistry,
     agent_router: AgentRouter,
@@ -39,31 +40,25 @@ impl Coordinator {
         }
     }
 
-    /// Register the embedded Computer endpoint and its lightweight Agent deployment hints.
+    /// Register the local Computer endpoint and its lightweight Agent deployment hints.
     pub async fn register_node(
         &self,
         node_id: String,
         harness_factory: HarnessFactory,
         environment: Arc<dyn agent_protocol::NodeEnvironment>,
-        deployments: Vec<agent_protocol::Deployment>,
+        agent_ids: Vec<String>,
     ) -> TalosResult<()> {
-        if node_id != EMBEDDED_NODE_ID {
-            return Err(TalosError::new(
-                ErrorCode::InvalidRequest,
-                "Only the embedded Computer can be registered",
-            ));
-        }
         self.registry
-            .register_node(node_id, harness_factory, Some(environment), deployments)
+            .register_node(node_id, harness_factory, Some(environment), agent_ids)
             .await
     }
 
-    async fn session_node(
+    async fn validate_session_binding(
         &self,
         agent_id: &str,
         session_id: &str,
         user_id: Option<&str>,
-    ) -> TalosResult<String> {
+    ) -> TalosResult<()> {
         if agent_id.trim().is_empty() {
             return Err(TalosError::internal("Agent binding cannot be empty"));
         }
@@ -85,10 +80,7 @@ impl Coordinator {
                 "Agent Session binding does not match request",
             ));
         }
-        if record.execution_node_id != EMBEDDED_NODE_ID {
-            return Err(node_unavailable());
-        }
-        Ok(record.execution_node_id)
+        Ok(())
     }
 
     async fn harness(
@@ -97,22 +89,22 @@ impl Coordinator {
         session_id: &str,
         user_id: Option<&str>,
     ) -> TalosResult<Arc<dyn AgentHarness>> {
-        let node_id = self.session_node(agent_id, session_id, user_id).await?;
-        self.registry.get(&node_id, agent_id).await
+        self.validate_session_binding(agent_id, session_id, user_id)
+            .await?;
+        self.registry.get(LOCAL_COMPUTER_ID, agent_id).await
     }
 
     async fn session_environment(
         &self,
         context: &AgentSessionContext,
     ) -> TalosResult<Arc<dyn agent_protocol::NodeEnvironment>> {
-        let node_id = self
-            .session_node(
-                &context.agent_id,
-                &context.session_id,
-                Some(&context.workspace.user_id),
-            )
-            .await?;
-        self.registry.environment(&node_id).await
+        self.validate_session_binding(
+            &context.agent_id,
+            &context.session_id,
+            Some(&context.workspace.user_id),
+        )
+        .await?;
+        self.registry.environment(LOCAL_COMPUTER_ID).await
     }
 
     async fn validate_environment_node(&self, node_id: &str) -> TalosResult<()> {
@@ -122,7 +114,7 @@ impl Coordinator {
                 "Node ID cannot be empty",
             ));
         }
-        if node_id != EMBEDDED_NODE_ID {
+        if node_id != LOCAL_COMPUTER_ID {
             return Err(TalosError::new(
                 ErrorCode::ResourceNotFound,
                 "Computer node was not found",
@@ -130,12 +122,12 @@ impl Coordinator {
         }
         let node = self
             .node_store
-            .get(EMBEDDED_NODE_ID)
+            .get(LOCAL_COMPUTER_ID)
             .await?
             .ok_or_else(|| {
                 TalosError::new(ErrorCode::ResourceNotFound, "Computer node was not found")
             })?;
-        if node.mode != NodeMode::Embedded || node.status != NodeStatus::Enabled {
+        if node.mode() != NodeMode::Local || node.status != NodeStatus::Enabled {
             return Err(node_unavailable());
         }
         Ok(())
@@ -202,7 +194,7 @@ impl AgentCoordinator for Coordinator {
         node_id: &str,
         context: agent_protocol::EnvironmentContext,
     ) -> TalosResult<Vec<agent_protocol::AgentDefinitionObservation>> {
-        if node_id != EMBEDDED_NODE_ID {
+        if node_id != LOCAL_COMPUTER_ID {
             return Err(node_unavailable());
         }
         let environment = self.registry.environment(node_id).await?;
@@ -212,9 +204,7 @@ impl AgentCoordinator for Coordinator {
                 node_id,
                 inventory
                     .iter()
-                    .map(|definition| agent_protocol::Deployment {
-                        agent_id: definition.agent_id.clone(),
-                    })
+                    .map(|definition| definition.agent_id.clone())
                     .collect(),
             )
             .await?;
@@ -247,19 +237,13 @@ impl AgentCoordinator for Coordinator {
             self.validate_environment_node(node_id).await?;
             return Ok(node_id.to_owned());
         }
-        let embedded_registered = self
-            .registry
-            .nodes_for_agent(agent_id)
-            .await
-            .into_iter()
-            .any(|node_id| node_id == EMBEDDED_NODE_ID);
-        if embedded_registered {
-            if let Some(node) = self.node_store.get(EMBEDDED_NODE_ID).await? {
-                if node.mode == NodeMode::Embedded
+        if self.registry.contains_agent(agent_id).await {
+            if let Some(node) = self.node_store.get(LOCAL_COMPUTER_ID).await? {
+                if node.mode() == NodeMode::Local
                     && node.owner_user_id.is_none()
                     && node.status == NodeStatus::Enabled
                 {
-                    return Ok(EMBEDDED_NODE_ID.to_owned());
+                    return Ok(LOCAL_COMPUTER_ID.to_owned());
                 }
             }
         }
@@ -352,12 +336,11 @@ mod affinity_tests {
     use super::super::test_support::{harness_factory, TestHarness};
     use super::*;
 
-    fn session_record(id: &str, execution_node_id: &str) -> talos_store::session::SessionRecord {
+    fn session_record(id: &str) -> talos_store::session::SessionRecord {
         talos_store::session::SessionRecord {
             session_kind: talos_types::SessionKind::Standard,
             id: id.into(),
             agent_id: "default".into(),
-            execution_node_id: execution_node_id.into(),
             tree_root_session_id: None,
             title: talos_types::DEFAULT_SESSION_TITLE.into(),
             user_id: "user-1".into(),
@@ -378,7 +361,7 @@ mod affinity_tests {
     }
 
     #[tokio::test]
-    async fn embedded_routing_selects_enabled_embedded_computer_and_rejects_remote_nodes() {
+    async fn local_routing_selects_enabled_local_computer_and_rejects_remote_nodes() {
         let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
         talos_store::migration::run_migrations(
             storage.pool(),
@@ -389,16 +372,12 @@ mod affinity_tests {
         let node_store = Arc::new(SqliteNodeStore::new(&storage));
         let now = chrono::Utc::now().timestamp();
         node_store
-            .upsert_embedded(NodeStatus::Enabled, now)
+            .upsert_local(NodeStatus::Enabled, now)
             .await
             .unwrap();
         let store = Arc::new(SqliteSessionStore::new(storage).await.unwrap());
         store
-            .insert_session_record(&session_record("session-embedded", "embedded"))
-            .await
-            .unwrap();
-        store
-            .insert_session_record(&session_record("session-remote", "z-laptop"))
+            .insert_session_record(&session_record("session-local"))
             .await
             .unwrap();
 
@@ -407,7 +386,7 @@ mod affinity_tests {
             store,
             node_store.clone(),
         );
-        let embedded: Arc<dyn AgentHarness> = Arc::new(TestHarness);
+        let local: Arc<dyn AgentHarness> = Arc::new(TestHarness);
         let environment = Arc::new(crate::manager::Manager::new(
             Arc::new(std::sync::RwLock::new(talos_config::Config::default())),
             None,
@@ -415,7 +394,7 @@ mod affinity_tests {
         assert!(coordinator
             .register_node(
                 "z-laptop".into(),
-                harness_factory(embedded.clone()),
+                harness_factory(local.clone()),
                 environment.clone(),
                 vec![],
             )
@@ -424,12 +403,10 @@ mod affinity_tests {
             .is_code(ErrorCode::InvalidRequest));
         coordinator
             .register_node(
-                "embedded".into(),
-                harness_factory(embedded.clone()),
+                LOCAL_COMPUTER_ID.into(),
+                harness_factory(local.clone()),
                 environment,
-                vec![agent_protocol::Deployment {
-                    agent_id: "default".into(),
-                }],
+                vec!["default".into()],
             )
             .await
             .unwrap();
@@ -439,17 +416,17 @@ mod affinity_tests {
                 .select_execution_node("default", "user-1", None)
                 .await
                 .unwrap(),
-            "embedded"
+            LOCAL_COMPUTER_ID
         );
         assert_eq!(
             coordinator
-                .select_execution_node("only-embedded", "user-1", Some("embedded"))
+                .select_execution_node("only-local", "user-1", Some(LOCAL_COMPUTER_ID))
                 .await
                 .unwrap(),
-            "embedded"
+            LOCAL_COMPUTER_ID
         );
         assert!(coordinator
-            .select_execution_node("only-embedded", "user-1", None)
+            .select_execution_node("only-local", "user-1", None)
             .await
             .unwrap_err()
             .is_code(ErrorCode::ResourceNotFound));
@@ -464,7 +441,7 @@ mod affinity_tests {
             .unwrap_err()
             .is_code(ErrorCode::InvalidRequest));
         assert!(coordinator
-            .node_environment("embedded", "user-1")
+            .node_environment(LOCAL_COMPUTER_ID, "user-1")
             .await
             .is_ok());
         assert!(coordinator
@@ -476,32 +453,26 @@ mod affinity_tests {
 
         assert!(Arc::ptr_eq(
             &coordinator
-                .harness("default", "session-embedded", Some("user-1"))
+                .harness("default", "session-local", Some("user-1"))
                 .await
                 .unwrap(),
-            &embedded
+            &local
         ));
         assert!(coordinator
-            .harness("default", "session-remote", Some("user-1"))
-            .await
-            .err()
-            .unwrap()
-            .is_code(ErrorCode::ServiceUnavailable));
-        assert!(coordinator
-            .harness("other-agent", "session-embedded", Some("user-1"))
+            .harness("other-agent", "session-local", Some("user-1"))
             .await
             .err()
             .unwrap()
             .is_code(ErrorCode::PermissionDenied));
         assert!(coordinator
-            .harness("default", "session-embedded", Some("user-2"))
+            .harness("default", "session-local", Some("user-2"))
             .await
             .err()
             .unwrap()
             .is_code(ErrorCode::PermissionDenied));
 
         node_store
-            .upsert_embedded(NodeStatus::Disabled, now + 1)
+            .upsert_local(NodeStatus::Disabled, now + 1)
             .await
             .unwrap();
         assert!(coordinator
@@ -510,12 +481,12 @@ mod affinity_tests {
             .unwrap_err()
             .is_code(ErrorCode::ResourceNotFound));
         assert!(coordinator
-            .select_execution_node("default", "user-1", Some("embedded"))
+            .select_execution_node("default", "user-1", Some(LOCAL_COMPUTER_ID))
             .await
             .unwrap_err()
             .is_code(ErrorCode::ServiceUnavailable));
         assert!(coordinator
-            .node_environment("embedded", "user-1")
+            .node_environment(LOCAL_COMPUTER_ID, "user-1")
             .await
             .err()
             .unwrap()

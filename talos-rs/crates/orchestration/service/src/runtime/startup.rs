@@ -148,10 +148,13 @@ impl ExecutionManagement {
                 crate::runtime::runtime::model_router(settings.clone()),
             ),
         );
-        let mut execution =
-            crate::execution::ExecutionEngine::new("embedded".into(), settings.clone(), vec![])
-                .with_session_policy(talos_error::SessionOwnerKind::Cli)
-                .with_execution_store(store.clone());
+        let mut execution = crate::execution::ExecutionEngine::new(
+            talos_types::LOCAL_COMPUTER_ID.into(),
+            settings.clone(),
+            vec![],
+        )
+        .with_session_policy(talos_error::SessionOwnerKind::Cli)
+        .with_execution_store(store.clone());
         let environment = Arc::new(
             crate::manager::Manager::new(settings, std::env::var_os("HOME").map(PathBuf::from))
                 .with_session_owner(Some(execution.session_owner()))

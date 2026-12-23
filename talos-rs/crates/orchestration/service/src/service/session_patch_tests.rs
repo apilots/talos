@@ -20,10 +20,11 @@ async fn personal_conversation_rejects_directory_writes_before_persistence() {
         .await
         .unwrap();
     let original = store.get_session_record(session_id).await.unwrap().unwrap();
-    storage.execute("INSERT INTO agent_nodes(node_id,display_name,mode,created_at,updated_at) VALUES('embedded','Embedded','embedded',0,0)", &[]).await.unwrap();
+    let _ = original;
+    storage.execute("INSERT INTO agent_nodes(node_id,display_name,created_at,updated_at) VALUES('local','Local',0,0)", &[]).await.unwrap();
     talos_store::agent::SqliteAgentStore::new(storage)
         .observe(
-            &original.execution_node_id,
+            talos_types::LOCAL_COMPUTER_ID,
             &[agent_protocol::AgentDefinitionObservation {
                 agent_id: original.agent_id.clone(),
                 conversation_session_id: Some(session_id.into()),

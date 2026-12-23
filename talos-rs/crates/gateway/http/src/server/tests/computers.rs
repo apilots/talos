@@ -151,32 +151,6 @@ impl talos_service::ComputerManagement for MemoryComputerManagement {
         })
     }
 
-    fn update<'a>(
-        &'a self,
-        actor: &'a talos_service::Actor,
-        request: talos_types::UpdateNodeRequest,
-    ) -> agent_protocol::AgentFuture<'a, TalosResult<talos_types::NodeInfo>> {
-        Box::pin(async move {
-            let mut nodes = self.nodes.lock().await;
-            let node = nodes.get_mut(&request.node_id).ok_or_else(|| {
-                TalosError::new(
-                    talos_error::ErrorCode::ResourceNotFound,
-                    "Computer not found",
-                )
-            })?;
-            if node.owner_user_id.as_deref() != Some(actor.user_id.as_str()) {
-                return Err(TalosError::new(
-                    talos_error::ErrorCode::ResourceNotFound,
-                    "Computer not found",
-                ));
-            }
-            node.display_name = request.display_name;
-            node.endpoint = request.endpoint;
-            node.status = request.status;
-            Ok(node.clone())
-        })
-    }
-
     fn rename<'a>(
         &'a self,
         actor: &'a talos_service::Actor,
@@ -257,10 +231,10 @@ impl talos_service::ComputerManagement for MemoryComputerManagement {
 
 #[tokio::test]
 async fn computer_http_management_preserves_identity_and_redacts_directory_secrets() {
-    let embedded = talos_types::NodeInfo {
-        node_id: "embedded".into(),
-        display_name: "Embedded Agent".into(),
-        mode: talos_types::NodeMode::Embedded,
+    let local = talos_types::NodeInfo {
+        node_id: talos_types::LOCAL_COMPUTER_ID.into(),
+        display_name: "Local Computer".into(),
+        mode: talos_types::NodeMode::Local,
         endpoint: None,
         status: talos_types::NodeStatus::Enabled,
         health: talos_types::NodeHealth::Healthy,
@@ -273,7 +247,7 @@ async fn computer_http_management_preserves_identity_and_redacts_directory_secre
         credential_expires_at: None,
         system_info: None,
     };
-    let nodes = talos_service::NodeAccess::computer(embedded, Default::default());
+    let nodes = talos_service::NodeAccess::computer(local, Default::default());
     nodes.set_remote_management(Arc::new(MemoryComputerManagement::default()));
     let state = build_test_state(TestStateConfig {
         nodes: Some(nodes),
@@ -375,8 +349,20 @@ async fn computer_http_management_preserves_identity_and_redacts_directory_secre
 }
 
 #[tokio::test]
-async fn single_node_local_access_reads_embedded_and_rejects_remote_provisioning() {
+async fn single_node_local_access_reads_local_and_rejects_remote_provisioning() {
     let state = test_state(false).await;
+    let local_node = state
+        .app
+        .nodes
+        .read_computer(
+            &talos_service::Actor::regular("owner"),
+            talos_types::GetNodeRequest {
+                node_id: talos_types::LOCAL_COMPUTER_ID.into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(local_node.node_id, talos_types::LOCAL_COMPUTER_ID);
     let app = auth_router(state);
     let (status, _, _) = call(
         &app,
@@ -389,14 +375,13 @@ async fn single_node_local_access_reads_embedded_and_rejects_remote_provisioning
     )
     .await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    let (status, _, embedded) = call(
+    let (status, _, _) = call(
         &app,
         "GET",
-        "/v1/computers/embedded",
+        "/v1/computers/local",
         Some("owner"),
         Value::Null,
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(embedded["data"]["nodeId"], "embedded");
 }

@@ -511,7 +511,7 @@ impl SqliteExecutionStore {
             .map_err(database_error)?;
         }
         if retire {
-            sqlx::query("UPDATE sessions SET binding_json=json_remove(binding_json, '$._cleared_context'), title='', pinned=0, settings=NULL, initial_statistics=NULL WHERE session_key=?")
+            sqlx::query("UPDATE sessions SET binding_json=json_remove(binding_json, '$._cleared_context') WHERE session_key=?")
                 .bind(&session.session_id).execute(&mut *tx).await.map_err(database_error)?;
             for table in [
                 "automation_sessions",
@@ -790,11 +790,11 @@ async fn bind_execution_session(
     session: &AgentSessionContext,
 ) -> TalosResult<(u64, Option<String>)> {
     sqlx::query(
-        "INSERT INTO sessions(session_key, user_id, agent_id, workspace_id, binding_json, registered)
-         VALUES (?, ?, ?, ?, ?, 0)
+        "INSERT INTO sessions(session_key, user_id, agent_id, workspace_id, binding_json)
+         VALUES (?, ?, ?, ?, ?)
          ON CONFLICT(session_key) DO UPDATE SET
              binding_json = excluded.binding_json,
-             workspace_id = CASE WHEN sessions.registered = 0 THEN excluded.workspace_id ELSE sessions.workspace_id END
+             workspace_id = CASE WHEN sessions.settings IS NULL THEN excluded.workspace_id ELSE sessions.workspace_id END
          WHERE sessions.binding_json IS NULL
            AND COALESCE(sessions.workspace_user_id, sessions.user_id) = excluded.user_id
            AND sessions.agent_id = excluded.agent_id",

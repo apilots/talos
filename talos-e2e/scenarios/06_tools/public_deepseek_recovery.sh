@@ -44,7 +44,7 @@ prompts = [
 ]
 for index, prompt in enumerate(prompts, 1):
     payload = {
-        "nodeId": "embedded",
+        "nodeId": "local",
         "currentDirectory": str(workspace),
         "userPermissionMode": "fullAccess",
         "modelSelection": {"modelRef": {"provider": "deepseek", "id": "deepseek-flash"}},

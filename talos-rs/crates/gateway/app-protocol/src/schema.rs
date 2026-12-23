@@ -371,7 +371,6 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_types::NodeNetworkInterface>());
     output.push_str(&export::<talos_types::NodeSystemInfo>());
     output.push_str(&export::<talos_types::NodeInfo>());
-    output.push_str(&export::<talos_types::NodePage>());
     output.push_str(&export::<talos_types::NodeMode>());
     output.push_str(&export::<talos_types::NodeStatus>());
     output.push_str(&export::<talos_types::NodeHealth>());
@@ -379,8 +378,6 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_types::CreatedNode>());
     output.push_str(&export::<talos_types::CreateNodeRequest>());
     output.push_str(&export::<talos_types::GetNodeRequest>());
-    output.push_str(&export::<talos_types::ListNodesRequest>());
-    output.push_str(&export::<talos_types::UpdateNodeRequest>());
     output.push_str(&export::<talos_types::RotateCredentialRequest>());
     output.push_str(&export::<talos_types::LocalComputerResponse>());
     output.push_str(&export::<talos_types::ComputerListRequest>());

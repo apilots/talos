@@ -6,6 +6,19 @@ pub enum ProductRequestOrigin {
     #[default]
     LocalProduct,
     RemoteProduct,
+    /// Authenticated by the trusted Connections relay on behalf of the lease owner
+    /// without forwarding bearer credentials over the relay transport.
+    RelayDelegated,
+}
+
+impl ProductRequestOrigin {
+    pub fn is_remote(self) -> bool {
+        matches!(self, Self::RemoteProduct | Self::RelayDelegated)
+    }
+
+    pub fn is_relay_delegated(self) -> bool {
+        matches!(self, Self::RelayDelegated)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

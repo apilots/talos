@@ -25,10 +25,15 @@ export async function resolveAllComputersList(
 ): Promise<readonly ComputerDescriptor[]> {
   if (computers) return computers;
   const all: ComputerDescriptor[] = [];
+  const seenCursors = new Set<string>();
   let cursor: string | null = null;
   do {
     const page = await listComputers({ limit: 200, ...(cursor ? { cursor } : {}) }, signal);
     all.push(...page.data);
+    if (!page.nextCursor || seenCursors.has(page.nextCursor)) {
+      break;
+    }
+    seenCursors.add(page.nextCursor);
     cursor = page.nextCursor;
   } while (cursor);
   return all;

@@ -23,16 +23,13 @@ impl TalosService {
             .access
             .load_session_binding(actor, &request.session_id)
             .await?;
-        let node = &target.execution_node_id;
+        let node = talos_types::LOCAL_COMPUTER_ID;
         self.access.ensure_worker_access(actor, node).await?;
         if let talos_types::SessionSendInput::Forward { turn, .. } = &request.input {
-            let source = self
+            let _source = self
                 .access
                 .load_session_binding(actor, &turn.session_id)
                 .await?;
-            if source.execution_node_id != *node {
-                return Err(TalosError::authorization_denied());
-            }
         }
         let _ownership = self.turns.pin_session(&target.id)?;
         let _guard = self.execution_gate.for_key(node).read_owned().await;
@@ -40,9 +37,6 @@ impl TalosService {
             .access
             .load_session_binding(actor, &request.session_id)
             .await?;
-        if current.execution_node_id != *node {
-            return Err(TalosError::authorization_denied());
-        }
         self.sessions
             .ensure_execution_supported(&current.id)
             .await?;

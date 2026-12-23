@@ -4,7 +4,7 @@ use agent_protocol::AgentFuture;
 use talos_error::TalosResult;
 use talos_types::{
     CreateNodeRequest, CreatedNode, NodeCredential, NodeInfo, RenameComputerRequest,
-    RotateCredentialRequest, SetComputerStatusRequest, UpdateNodeRequest,
+    RotateCredentialRequest, SetComputerStatusRequest,
 };
 
 /// The application supplies the same authenticated Node SDK used for enrollment.
@@ -31,11 +31,6 @@ pub trait ComputerManagement: Send + Sync {
         actor: &'a Actor,
         request: CreateNodeRequest,
     ) -> AgentFuture<'a, TalosResult<CreatedNode>>;
-    fn update<'a>(
-        &'a self,
-        actor: &'a Actor,
-        request: UpdateNodeRequest,
-    ) -> AgentFuture<'a, TalosResult<NodeInfo>>;
     fn rename<'a>(
         &'a self,
         actor: &'a Actor,

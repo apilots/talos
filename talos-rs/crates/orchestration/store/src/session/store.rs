@@ -97,8 +97,8 @@ impl SqliteSessionStore {
     pub async fn has_owner_outside_anonymous_scope(&self, user_id: &str) -> TalosResult<bool> {
         self.storage
             .exists(
-                "SELECT 1 FROM sessions WHERE registered = 1 AND (user_id IS NULL
-                 OR user_id NOT IN (?, 'anonymous', 'embedded')) LIMIT 1",
+                "SELECT 1 FROM sessions WHERE settings IS NOT NULL AND (user_id IS NULL
+                 OR user_id NOT IN (?, 'anonymous', 'local')) LIMIT 1",
                 &[user_id],
             )
             .await
@@ -112,7 +112,6 @@ impl SqliteSessionStore {
             .str("source_type", record.source_type.as_str())
             .str("source_provider", record.source_provider.as_str())
             .str("agent_id", &record.agent_id)
-            .str("execution_node_id", &record.execution_node_id)
             .opt_str("tree_root_session_id", record.tree_root_session_id.clone())
             .num("created_at", record.created_at)
             .str("workspace_id", &record.workspace_id)
@@ -127,8 +126,7 @@ impl SqliteSessionStore {
             .str(
                 "initial_statistics",
                 record::encode_initial_statistics(record)?,
-            )
-            .num("registered", 1);
+            );
         Ok(row)
     }
 
@@ -157,8 +155,8 @@ impl SessionStore for SqliteSessionStore {
     async fn is_agent_conversation(&self, record: &SessionRecord) -> TalosResult<bool> {
         self.storage
             .exists(
-                "SELECT 1 FROM agents WHERE pending=0 AND node_id=? AND agent_id=? AND conversation_session_id=? LIMIT 1",
-                &[&record.execution_node_id, &record.agent_id, &record.id],
+                "SELECT 1 FROM agents WHERE pending=0 AND agent_id=? AND conversation_session_id=? LIMIT 1",
+                &[&record.agent_id, &record.id],
             )
             .await
     }
@@ -167,7 +165,7 @@ impl SessionStore for SqliteSessionStore {
         Ok(self
             .storage
             .query(
-                "SELECT workspace_user_id AS namespace FROM sessions WHERE session_key = ? AND registered = 1",
+                "SELECT workspace_user_id AS namespace FROM sessions WHERE session_key = ? AND settings IS NOT NULL",
                 &[session_id],
             )
             .await?
@@ -179,7 +177,7 @@ impl SessionStore for SqliteSessionStore {
         let rows = self
             .storage
             .query(
-                "SELECT read_only FROM sessions WHERE session_key = ? AND registered = 1",
+                "SELECT read_only FROM sessions WHERE session_key = ? AND settings IS NOT NULL",
                 &[session_id],
             )
             .await?;
@@ -213,9 +211,18 @@ impl SessionStore for SqliteSessionStore {
         let (sql, params) = row.build_insert("sessions", SESSION_UPSERT_SUFFIX);
         let mut transaction = self.storage.begin_transaction().await?;
         if let Some(id) = record.project_id.as_deref() {
-            if !transaction.exists("SELECT 1 FROM projects WHERE project_id=? AND user_id=? AND execution_node_id=? AND state='active'", &[id,&record.user_id,&record.execution_node_id]).await? {
+            if !transaction
+                .exists(
+                    "SELECT 1 FROM projects WHERE project_id=? AND user_id=?",
+                    &[id, &record.user_id],
+                )
+                .await?
+            {
                 transaction.rollback().await?;
-                return Err(TalosError::new(talos_error::ErrorCode::ResourceNotFound,"Project binding unavailable."));
+                return Err(TalosError::new(
+                    talos_error::ErrorCode::ResourceNotFound,
+                    "Project binding unavailable.",
+                ));
             }
         }
         let inserted = transaction.execute(&sql, &params).await?;
@@ -241,16 +248,10 @@ impl SessionStore for SqliteSessionStore {
         // Never publish a late page after the authorized root was deleted.
         let bound = tx
             .query(
-                "SELECT 1 FROM sessions WHERE session_key=? AND user_id=? AND execution_node_id=?
+                "SELECT 1 FROM sessions WHERE session_key=? AND user_id=?
              AND workspace_id=? AND COALESCE(workspace_user_id, user_id)=?
-             AND tree_root_session_id IS NULL AND registered=1",
-                &[
-                    &root.id,
-                    &root.user_id,
-                    &root.execution_node_id,
-                    &root.workspace_id,
-                    workspace_owner,
-                ],
+             AND tree_root_session_id IS NULL AND settings IS NOT NULL",
+                &[&root.id, &root.user_id, &root.workspace_id, workspace_owner],
             )
             .await?;
         if bound.is_empty() {
@@ -262,7 +263,7 @@ impl SessionStore for SqliteSessionStore {
             .collect::<Vec<_>>();
         let placeholders = vec!["?"; keys.len()].join(",");
         let sql = format!(
-            "SELECT {} FROM sessions WHERE session_key IN ({placeholders}) AND registered=1",
+            "SELECT {} FROM sessions WHERE session_key IN ({placeholders}) AND settings IS NOT NULL",
             record::SESSION_COLUMNS
         );
         let mut saved = std::collections::HashMap::new();
@@ -274,7 +275,6 @@ impl SessionStore for SqliteSessionStore {
             if child.tree_root_session_id.as_deref() != Some(root.id.as_str())
                 || child.id == root.id
                 || child.user_id != root.user_id
-                || child.execution_node_id != root.execution_node_id
                 || child.workspace_id != root.workspace_id
                 || child.project_id != root.project_id
             {
@@ -284,7 +284,6 @@ impl SessionStore for SqliteSessionStore {
                 if existing.tree_root_session_id != child.tree_root_session_id
                     || existing.agent_id != child.agent_id
                     || existing.user_id != root.user_id
-                    || existing.execution_node_id != root.execution_node_id
                     || existing.workspace_id != root.workspace_id
                     || existing.project_id != root.project_id
                 {
@@ -364,7 +363,7 @@ impl SessionStore for SqliteSessionStore {
         let pinned_num = i64::from(pinned).to_string();
         let affected = transaction
             .execute(
-                "UPDATE sessions SET pinned = ? WHERE session_key = ? AND registered = 1 AND retired = 0",
+                "UPDATE sessions SET pinned = ? WHERE session_key = ? AND settings IS NOT NULL AND retired = 0",
                 &[&pinned_num, session_id],
             )
             .await?;
@@ -382,7 +381,7 @@ impl SessionStore for SqliteSessionStore {
         let mut transaction = self.storage.begin_transaction().await?;
         let rows = transaction
             .query(
-                "SELECT settings, pinned, binding_json FROM sessions WHERE session_key = ? AND registered = 1 AND retired = 0",
+                "SELECT settings, pinned, binding_json FROM sessions WHERE session_key = ? AND settings IS NOT NULL AND retired = 0",
                 &[session_id],
             )
             .await?;
@@ -419,14 +418,14 @@ impl SessionStore for SqliteSessionStore {
         if let Some(binding_json) = updated_binding {
             transaction
                 .execute(
-                    "UPDATE sessions SET settings = ?, pinned = ?, binding_json = ? WHERE session_key = ? AND registered = 1 AND retired = 0",
+                    "UPDATE sessions SET settings = ?, pinned = ?, binding_json = ? WHERE session_key = ? AND settings IS NOT NULL AND retired = 0",
                     &[&encoded_settings, &pinned_num, &binding_json, session_id],
                 )
                 .await?;
         } else if settings_changed || pinned.is_some() {
             transaction
                 .execute(
-                    "UPDATE sessions SET settings = ?, pinned = ? WHERE session_key = ? AND registered = 1 AND retired = 0",
+                    "UPDATE sessions SET settings = ?, pinned = ? WHERE session_key = ? AND settings IS NOT NULL AND retired = 0",
                     &[&encoded_settings, &pinned_num, session_id],
                 )
                 .await?;
@@ -512,14 +511,14 @@ impl SessionStore for SqliteSessionStore {
         let retired = transaction
             .execute(
                 "UPDATE sessions
-                 SET registered = 0, title = '', pinned = 0, settings = NULL, initial_statistics = NULL, project_id = NULL
-                 WHERE session_key = ? AND registered = 1 AND binding_json IS NOT NULL",
+                 SET title = '', pinned = 0, settings = NULL, initial_statistics = NULL, project_id = NULL
+                 WHERE session_key = ? AND settings IS NOT NULL AND binding_json IS NOT NULL",
                 &[session_id],
             )
             .await?;
         let deleted = transaction
             .execute(
-                "DELETE FROM sessions WHERE session_key = ? AND registered = 1 AND binding_json IS NULL",
+                "DELETE FROM sessions WHERE session_key = ? AND settings IS NOT NULL AND binding_json IS NULL",
                 &[session_id],
             )
             .await?;
@@ -532,8 +531,8 @@ impl SessionStore for SqliteSessionStore {
         let retired = transaction
             .execute(
                 "UPDATE sessions
-                 SET registered = 0, title = '', pinned = 0, settings = NULL, initial_statistics = NULL, project_id = NULL
-                 WHERE session_key = ?1 AND registered = 1 AND binding_json IS NOT NULL
+                 SET title = '', pinned = 0, settings = NULL, initial_statistics = NULL, project_id = NULL
+                 WHERE session_key = ?1 AND settings IS NOT NULL AND binding_json IS NOT NULL
                    AND NOT EXISTS (SELECT 1 FROM sessions AS child
                                    WHERE child.tree_root_session_id = ?1 AND child.session_key <> ?1)",
                 &[session_id],
@@ -542,7 +541,7 @@ impl SessionStore for SqliteSessionStore {
         let deleted = transaction
             .execute(
                 "DELETE FROM sessions
-                 WHERE session_key = ?1 AND registered = 1 AND binding_json IS NULL
+                 WHERE session_key = ?1 AND settings IS NOT NULL AND binding_json IS NULL
                    AND NOT EXISTS (SELECT 1 FROM sessions AS child
                                    WHERE child.tree_root_session_id = ?1 AND child.session_key <> ?1)",
                 &[session_id],
@@ -557,8 +556,8 @@ impl SessionStore for SqliteSessionStore {
         let retired = transaction
             .execute(
                 "UPDATE sessions
-                 SET registered = 0, title = '', pinned = 0, settings = NULL, initial_statistics = NULL, project_id = NULL
-                 WHERE registered = 1 AND binding_json IS NOT NULL
+                 SET title = '', pinned = 0, settings = NULL, initial_statistics = NULL, project_id = NULL
+                 WHERE settings IS NOT NULL AND binding_json IS NOT NULL
                    AND (session_key = ? OR tree_root_session_id = ?)",
                 &[tree_root_session_id, tree_root_session_id],
             )
@@ -566,7 +565,7 @@ impl SessionStore for SqliteSessionStore {
         let deleted = transaction
             .execute(
                 "DELETE FROM sessions
-                 WHERE registered = 1 AND binding_json IS NULL
+                 WHERE settings IS NOT NULL AND binding_json IS NULL
                    AND (session_key = ? OR tree_root_session_id = ?)",
                 &[tree_root_session_id, tree_root_session_id],
             )
@@ -582,7 +581,6 @@ const SESSION_UPSERT_SUFFIX: &str = " ON CONFLICT(session_key) DO UPDATE SET
     source_type = excluded.source_type,
     source_provider = excluded.source_provider,
     agent_id = excluded.agent_id,
-    execution_node_id = excluded.execution_node_id,
     tree_root_session_id = excluded.tree_root_session_id,
     created_at = excluded.created_at,
     workspace_id = excluded.workspace_id,
@@ -591,9 +589,8 @@ const SESSION_UPSERT_SUFFIX: &str = " ON CONFLICT(session_key) DO UPDATE SET
     title = COALESCE(NULLIF(sessions.title, ''), NULLIF(excluded.title, ''), ''),
     pinned = CASE WHEN sessions.pinned <> 0 THEN sessions.pinned ELSE excluded.pinned END,
     settings = COALESCE(sessions.settings, excluded.settings),
-    initial_statistics = COALESCE(sessions.initial_statistics, excluded.initial_statistics),
-    registered = 1
-    WHERE sessions.registered = 0
+    initial_statistics = COALESCE(sessions.initial_statistics, excluded.initial_statistics)
+    WHERE sessions.settings IS NULL
       AND sessions.retired = 0
       AND COALESCE(sessions.workspace_user_id, sessions.user_id) = COALESCE(excluded.workspace_user_id, excluded.user_id)
       AND sessions.agent_id = excluded.agent_id";
@@ -636,11 +633,7 @@ fn update_cleared_context_binding(
 }
 
 fn append_session_filters(query: &SessionQuery, sql: &mut String, params: &mut Vec<String>) {
-    let mut clauses = vec!["registered = 1"];
-    // Explicit tree cleanup must still fence and settle every retired child.
-    if !matches!(query.tree_scope, SessionTreeScope::SubagentTree { .. }) {
-        clauses.push("NOT EXISTS (SELECT 1 FROM agent_nodes d WHERE d.revoked<>0 AND d.node_id=sessions.execution_node_id AND d.owner_user_id=sessions.user_id)");
-    }
+    let mut clauses = vec!["settings IS NOT NULL"];
     match &query.tree_scope {
         SessionTreeScope::Primary => clauses.push("tree_root_session_id IS NULL"),
         SessionTreeScope::SubagentTree {
@@ -656,7 +649,6 @@ fn append_session_filters(query: &SessionQuery, sql: &mut String, params: &mut V
     }
     for (clause, value) in [
         ("agent_id = ?", &query.agent_id),
-        ("execution_node_id = ?", &query.execution_node_id),
         ("user_id = ?", &query.user_id),
         ("project_id = ?", &query.project_id),
     ] {

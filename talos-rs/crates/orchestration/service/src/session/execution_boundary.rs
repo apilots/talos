@@ -3,27 +3,12 @@ use talos_store::session::SessionRecord;
 
 use super::SessionService;
 
+#[derive(Default)]
 pub(super) struct SessionExecutionOwnership {
     peer_id: Option<String>,
-    node_type: talos_types::NodeType,
-}
-impl Default for SessionExecutionOwnership {
-    fn default() -> Self {
-        Self {
-            peer_id: None,
-            node_type: talos_types::NodeType::Managed,
-        }
-    }
 }
 
 impl SessionService {
-    pub(crate) fn set_node_type(&self, owner: talos_types::NodeType) {
-        self.ownership
-            .write()
-            .expect("Session execution ownership lock")
-            .node_type = owner;
-    }
-
     pub(crate) async fn supports_worker_execution(&self, session_id: &str) -> TalosResult<bool> {
         match self.ensure_execution_supported(session_id).await {
             Ok(()) => Ok(true),
@@ -37,9 +22,7 @@ impl SessionService {
         actor: &crate::Actor,
         session_id: &str,
     ) -> TalosResult<()> {
-        if actor.request_origin == talos_auth::ProductRequestOrigin::RemoteProduct
-            && !self.supports_worker_execution(session_id).await?
-        {
+        if actor.request_origin.is_remote() && !self.supports_worker_execution(session_id).await? {
             return Err(TalosError::new(
                 ErrorCode::ResourceNotFound,
                 "Session was not found.",
@@ -69,58 +52,13 @@ impl SessionService {
 
     pub(crate) async fn ensure_execution_product_binding(
         &self,
-        record: &SessionRecord,
+        _record: &SessionRecord,
     ) -> TalosResult<()> {
-        if record.execution_node_id == "embedded" {
-            return Ok(());
-        }
-        let owner = self
-            .ownership
-            .read()
-            .expect("Session execution ownership lock")
-            .node_type;
-        Err(TalosError::new(
-            ErrorCode::PermissionDenied,
-            if owner == talos_types::NodeType::Personal {
-                "Personal products execute only their embedded Worker."
-            } else {
-                "Remote Computer operations require its product API through Relay."
-            },
-        ))
+        Ok(())
     }
 
-    pub(crate) async fn execution_node_permanently_removed(
-        &self,
-        record: &SessionRecord,
-    ) -> TalosResult<bool> {
-        if record.execution_node_id == "embedded"
-            || self
-                .ownership
-                .read()
-                .expect("Session execution ownership lock")
-                .node_type
-                != talos_types::NodeType::Managed
-        {
-            return Ok(false);
-        }
-        match &self.managed_nodes {
-            Some(nodes) => {
-                nodes
-                    .execution_node_permanently_removed(&record.execution_node_id, &record.user_id)
-                    .await
-            }
-            None => Ok(false),
-        }
-    }
-
-    pub(crate) async fn ensure_session_source(&self, record: &SessionRecord) -> TalosResult<()> {
-        if self.execution_node_permanently_removed(record).await? {
-            return Err(TalosError::new(
-                ErrorCode::ServiceUnavailable,
-                "The Computer owning this Session has been removed.",
-            ));
-        }
-        self.ensure_execution_product_binding(record).await
+    pub(crate) async fn ensure_session_source(&self, _record: &SessionRecord) -> TalosResult<()> {
+        Ok(())
     }
 
     pub(crate) async fn ensure_worker_idle(
@@ -130,7 +68,6 @@ impl SessionService {
         agent_protocol::AgentSessionContext,
         talos_types::SessionHistoryCursor,
     )> {
-        self.ensure_execution_product_binding(record).await?;
         let session = self.build_agent_session_context(record).await?;
         let cursor = self
             .coordinator
@@ -156,7 +93,6 @@ impl SessionService {
         record: &SessionRecord,
     ) -> TalosResult<SessionRecord> {
         self.ensure_execution_supported(&record.id).await?;
-        self.ensure_execution_product_binding(record).await?;
         let session = self.build_agent_session_context(record).await?;
         if let Some(state) = self
             .coordinator

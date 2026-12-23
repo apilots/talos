@@ -202,7 +202,7 @@ async fn state_with_journal(
         talos_store::test_fixtures::pool(&worker_store).clone(),
     ));
     let node_store = Arc::new(talos_store::node::SqliteNodeStore::new(&storage));
-    talos_store::node::NodeStore::upsert_embedded(
+    talos_store::node::NodeStore::upsert_local(
         node_store.as_ref(),
         talos_types::NodeStatus::Enabled,
         chrono::Utc::now().timestamp(),
@@ -245,7 +245,6 @@ async fn state_with_journal(
             &worker_project_store,
             &project.project_id,
             &project.user_id,
-            &project.execution_node_id,
             &project.name,
             &project.directory,
             project.created_at,
@@ -260,7 +259,6 @@ async fn state_with_journal(
             session_kind: talos_types::SessionKind::Standard,
             id: "mock-session".to_string(),
             agent_id: "default".to_string(),
-            execution_node_id: "embedded".to_string(),
             tree_root_session_id: None,
             workspace_id: "default".to_string(),
             title: talos_types::DEFAULT_SESSION_TITLE.to_string(),
@@ -320,7 +318,7 @@ async fn state_with_journal(
     )
     .unwrap();
     let queue_harness = talos_service::execution::ExecutionEngine::new(
-        "embedded".into(),
+        talos_types::LOCAL_COMPUTER_ID.into(),
         Arc::new(std::sync::RwLock::new(worker_config)),
         vec![("default".into(), harness.clone())],
     )
@@ -450,7 +448,9 @@ impl AgentCoordinator for TestAgentCoordinator {
         _user_id: &str,
         preferred_node_id: Option<&str>,
     ) -> TalosResult<String> {
-        Ok(preferred_node_id.unwrap_or("embedded").to_string())
+        Ok(preferred_node_id
+            .unwrap_or(talos_types::LOCAL_COMPUTER_ID)
+            .to_string())
     }
 
     async fn start(&self, params: AgentRunParams) -> TalosResult<AgentRunExecution> {

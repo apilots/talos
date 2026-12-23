@@ -1,13 +1,12 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use agent_protocol::{AgentHarness, AgentResult};
 use talos_error::TalosError;
+use talos_types::LOCAL_COMPUTER_ID;
 use tokio::sync::RwLock;
 
-pub(crate) const EMBEDDED_NODE_ID: &str = "embedded";
-
-/// Resolve one Agent endpoint owned by a registered Worker.
+/// Resolve one Agent endpoint owned by the local Worker.
 pub type HarnessFactory = Arc<dyn Fn(&str) -> AgentResult<Arc<dyn AgentHarness>> + Send + Sync>;
 
 #[derive(Clone)]
@@ -17,11 +16,11 @@ struct WorkerRegistration {
     deployment_ids: HashSet<String>,
 }
 
-/// Coordinator index of registered Worker endpoints and their lightweight deployment hints.
-/// Agent Harness instances remain owned and created by each Worker.
+/// Single-node Coordinator index of the local Worker endpoint and its deployment hints.
+/// Agent Harness instances remain owned and created by the Worker.
 #[derive(Clone, Default)]
 pub(crate) struct HarnessRegistry {
-    workers: Arc<RwLock<HashMap<String, WorkerRegistration>>>,
+    worker: Arc<RwLock<Option<WorkerRegistration>>>,
 }
 
 impl HarnessRegistry {
@@ -30,40 +29,40 @@ impl HarnessRegistry {
         Self::default()
     }
 
-    /// Publish one Computer endpoint and its advertised Agent ids as selection hints.
+    /// Publish the local Computer endpoint and its advertised Agent ids as selection hints.
     pub(crate) async fn register_node(
         &self,
         node_id: String,
         harness_factory: HarnessFactory,
         environment: Option<Arc<dyn agent_protocol::NodeEnvironment>>,
-        deployments: Vec<agent_protocol::Deployment>,
+        agent_ids: Vec<String>,
     ) -> AgentResult<()> {
-        if node_id.trim().is_empty() {
+        if node_id.trim().is_empty() || node_id != LOCAL_COMPUTER_ID {
             return Err(TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
-                "node_id cannot be empty",
+                "Only the local Computer can be registered",
             ));
         }
-        let deployment_ids = deployment_ids(&deployments)?;
-        self.workers.write().await.insert(
-            node_id,
-            WorkerRegistration {
-                harness_factory,
-                environment,
-                deployment_ids,
-            },
-        );
+        let deployment_ids = validate_agent_ids(agent_ids)?;
+        *self.worker.write().await = Some(WorkerRegistration {
+            harness_factory,
+            environment,
+            deployment_ids,
+        });
         Ok(())
     }
 
     pub(crate) async fn update_deployments(
         &self,
         node_id: &str,
-        deployments: Vec<agent_protocol::Deployment>,
+        agent_ids: Vec<String>,
     ) -> AgentResult<()> {
-        let deployment_ids = deployment_ids(&deployments)?;
-        let mut workers = self.workers.write().await;
-        let worker = workers.get_mut(node_id).ok_or_else(worker_unavailable)?;
+        if node_id != LOCAL_COMPUTER_ID {
+            return Err(worker_unavailable());
+        }
+        let deployment_ids = validate_agent_ids(agent_ids)?;
+        let mut guard = self.worker.write().await;
+        let worker = guard.as_mut().ok_or_else(worker_unavailable)?;
         worker.deployment_ids = deployment_ids;
         Ok(())
     }
@@ -72,64 +71,53 @@ impl HarnessRegistry {
         &self,
         node_id: &str,
     ) -> AgentResult<Arc<dyn agent_protocol::NodeEnvironment>> {
-        self.workers
+        if node_id != LOCAL_COMPUTER_ID {
+            return Err(worker_unavailable());
+        }
+        self.worker
             .read()
             .await
-            .get(node_id)
+            .as_ref()
             .and_then(|worker| worker.environment.clone())
             .ok_or_else(worker_unavailable)
     }
 
-    /// Resolve a Harness through the Worker endpoint without consulting deployment hints.
+    /// Resolve a Harness through the local Worker endpoint without consulting deployment hints.
     pub(crate) async fn get(
         &self,
         node_id: &str,
         agent_id: &str,
     ) -> AgentResult<Arc<dyn AgentHarness>> {
+        if node_id != LOCAL_COMPUTER_ID {
+            return Err(worker_unavailable());
+        }
         let factory = self
-            .workers
+            .worker
             .read()
             .await
-            .get(node_id)
+            .as_ref()
             .map(|worker| worker.harness_factory.clone())
             .ok_or_else(worker_unavailable)?;
         factory(agent_id)
     }
 
     pub(crate) async fn contains_agent(&self, agent_id: &str) -> bool {
-        self.workers
+        self.worker
             .read()
             .await
-            .values()
-            .any(|worker| worker.deployment_ids.contains(agent_id))
-    }
-
-    pub(crate) async fn nodes_for_agent(&self, agent_id: &str) -> Vec<String> {
-        let workers = self.workers.read().await;
-        let mut nodes = workers
-            .iter()
-            .filter(|(_, worker)| worker.deployment_ids.contains(agent_id))
-            .map(|(node_id, _)| node_id.clone())
-            .collect::<Vec<_>>();
-        nodes.sort();
-        nodes
+            .as_ref()
+            .is_some_and(|worker| worker.deployment_ids.contains(agent_id))
     }
 }
 
-fn deployment_ids(deployments: &[agent_protocol::Deployment]) -> AgentResult<HashSet<String>> {
-    if deployments
-        .iter()
-        .any(|deployment| deployment.agent_id.trim().is_empty())
-    {
+fn validate_agent_ids(agent_ids: Vec<String>) -> AgentResult<HashSet<String>> {
+    if agent_ids.iter().any(|agent_id| agent_id.trim().is_empty()) {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
             "deployment agent ids cannot be empty",
         ));
     }
-    Ok(deployments
-        .iter()
-        .map(|deployment| deployment.agent_id.clone())
-        .collect())
+    Ok(agent_ids.into_iter().collect())
 }
 
 fn worker_unavailable() -> TalosError {

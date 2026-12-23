@@ -36,12 +36,7 @@ async fn seed_project(
     user_id: &str,
 ) -> ProjectRecord {
     projects
-        .create_project_on_node(
-            "Project",
-            std::path::Path::new("/tmp/project"),
-            user_id,
-            "embedded",
-        )
+        .create_project_for_owner("Project", std::path::Path::new("/tmp/project"), user_id)
         .await
         .unwrap()
 }
@@ -87,7 +82,6 @@ pub(super) fn create_session_params(
         source,
         user_id: "user-1".to_string(),
         target_agent: target_agent.to_string(),
-        execution_node_id: "embedded".to_string(),
         model_selection,
         conf: None,
         workspace_id: "default".to_string(),
@@ -519,7 +513,7 @@ async fn create_session_uses_a_non_default_configured_workspace_definition() {
     let session = service
         .create_session(CreateSessionParams {
             workspace_id: service
-                .worker_environment("embedded", "user-1")
+                .worker_environment(talos_types::LOCAL_COMPUTER_ID, "user-1")
                 .await
                 .unwrap()
                 .workspace_info(super::SessionService::environment_context("user-1", None))

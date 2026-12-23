@@ -41,7 +41,7 @@ def data(response):
 def wait_for_enrolled_computer(read_local_id, description):
     def enrolled_id():
         node_id = read_local_id()
-        return node_id if node_id and node_id != 'embedded' else None
+        return node_id if node_id and node_id != 'local' else None
 
     node_id = wait_for(enrolled_id, description)
     assert str(uuid.UUID(node_id)) == node_id, f'{description} returned non-canonical UUID: {node_id}'

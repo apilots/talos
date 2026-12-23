@@ -25,7 +25,7 @@ pub(crate) async fn run(binary: &str) -> Result<()> {
     input
         .write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}\n")
         .await?;
-    let target = json!({"nodeId":"embedded", "agentId":format!("e2e-{}", uuid::Uuid::new_v4())});
+    let target = json!({"nodeId":"local", "agentId":format!("e2e-{}", uuid::Uuid::new_v4())});
     let created = request(
         &mut input,
         &mut output,
@@ -44,7 +44,7 @@ pub(crate) async fn run(binary: &str) -> Result<()> {
         9,
         "workspace/doc/write",
         json!({
-            "nodeId":"embedded", "agentId":target["agentId"], "kind":"identity",
+            "nodeId":"local", "agentId":target["agentId"], "kind":"identity",
             "content":"# Identity\nReview code and tests.", "expected_version":null
         }),
     )
@@ -61,7 +61,7 @@ pub(crate) async fn run(binary: &str) -> Result<()> {
     });
     let updated = request(&mut input, &mut output, 3, "agent/update", edit.clone()).await?;
     request(&mut input, &mut output, 10, "workspace/doc/write", json!({
-        "nodeId":"embedded", "agentId":target["agentId"], "kind":"identity",
+        "nodeId":"local", "agentId":target["agentId"], "kind":"identity",
         "content":"# Identity\nUse evidence.", "expected_version":identity["doc"]["version_token"]
     })).await?;
     let identity = request(
@@ -70,7 +70,7 @@ pub(crate) async fn run(binary: &str) -> Result<()> {
         11,
         "workspace/doc/read",
         json!({
-            "nodeId":"embedded", "agentId":target["agentId"], "kind":"identity"
+            "nodeId":"local", "agentId":target["agentId"], "kind":"identity"
         }),
     )
     .await?;
@@ -84,7 +84,7 @@ pub(crate) async fn run(binary: &str) -> Result<()> {
         12,
         "workspace/doc/read",
         json!({
-            "nodeId":"embedded", "agentId":target["agentId"], "kind":"memory"
+            "nodeId":"local", "agentId":target["agentId"], "kind":"memory"
         }),
     )
     .await?;
@@ -126,7 +126,7 @@ pub(crate) async fn run(binary: &str) -> Result<()> {
         5,
         "agent/list",
         json!({
-            "nodeId":"embedded", "agentId":target["agentId"], "limit":1
+            "nodeId":"local", "agentId":target["agentId"], "limit":1
         }),
     )
     .await?;
@@ -151,7 +151,7 @@ pub(crate) async fn run(binary: &str) -> Result<()> {
         7,
         "agent/list",
         json!({
-            "nodeId":"embedded", "agentId":target["agentId"], "limit":1
+            "nodeId":"local", "agentId":target["agentId"], "limit":1
         }),
     )
     .await?;

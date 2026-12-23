@@ -213,7 +213,9 @@ impl AppServerApplication for DesktopApplication {
             });
         }
         // CloudCall has already resolved the host's public alias here.
-        request.computer_id = request.computer_id.map(|_| "embedded".into());
+        request.computer_id = request
+            .computer_id
+            .map(|_| talos_types::LOCAL_COMPUTER_ID.into());
         if let ClientRequestParams::Browser(params) = &request.params {
             if matches!(params.operation, talos_types::BrowserOperation::OpenLocal) {
                 let local_node = self.host.local_computer_id().await.map_err(project_error)?;
@@ -233,7 +235,7 @@ impl AppServerApplication for DesktopApplication {
                             computer_id: None,
                             method: talos_app_protocol::ClientMethod::Browser,
                             params: ClientRequestParams::Browser(talos_types::BrowserRequest {
-                                node_id: Some("embedded".into()),
+                                node_id: Some(talos_types::LOCAL_COMPUTER_ID.into()),
                                 operation: talos_types::BrowserOperation::Read,
                             }),
                         },
@@ -257,7 +259,10 @@ impl AppServerApplication for DesktopApplication {
         let local_node = self.host.local_computer_id().await.map_err(project_error)?;
         request
             .params
-            .bind_computer_target_from_alias("embedded", Some(local_node.as_str()))
+            .bind_computer_target_from_alias(
+                talos_types::LOCAL_COMPUTER_ID,
+                Some(local_node.as_str()),
+            )
             .map_err(project_error)?;
         let host_method = matches!(
             request.params,
@@ -341,7 +346,10 @@ impl AppServerApplication for DesktopApplication {
         let local_node = self.host.local_computer_id().await.map_err(project_error)?;
         routed
             .params
-            .bind_computer_target_from_alias("embedded", Some(local_node.as_str()))
+            .bind_computer_target_from_alias(
+                talos_types::LOCAL_COMPUTER_ID,
+                Some(local_node.as_str()),
+            )
             .map_err(project_error)?;
         let ClientRequestParams::TurnStart(request) = routed.params else {
             return Err(project_error(TalosError::internal(
@@ -368,12 +376,16 @@ impl AppServerApplication for DesktopApplication {
         let Some(target) = computer_id else {
             return self.local.subscribe_timeline_events(actor, params).await;
         };
-        if target == "embedded"
+        if target == talos_types::LOCAL_COMPUTER_ID
             || target == self.host.local_computer_id().await.map_err(project_error)?
         {
             return self
                 .local
-                .subscribe_scoped_timeline_events(actor, params, Some("embedded".into()))
+                .subscribe_scoped_timeline_events(
+                    actor,
+                    params,
+                    Some(talos_types::LOCAL_COMPUTER_ID.into()),
+                )
                 .await;
         }
         use talos_sdk::GatewayClient;

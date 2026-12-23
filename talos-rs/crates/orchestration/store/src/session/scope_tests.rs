@@ -54,7 +54,7 @@ fn test_normalized_optional_string_treats_blank_as_none() {
 
 #[tokio::test]
 async fn session_binding_roundtrip_excludes_executable_settings() {
-    let store = with_projects("laptop-1").await;
+    let store = with_projects().await;
     let mut record = record(
         "session-1",
         "user-1",
@@ -62,7 +62,6 @@ async fn session_binding_roundtrip_excludes_executable_settings() {
         Some(PathBuf::from("/repo")),
     );
     record.session_kind = talos_types::SessionKind::Standard;
-    record.execution_node_id = "laptop-1".to_string();
     record.conf = SessionConf {
         model_selection: Some(ModelSelection {
             agent_options: None,
@@ -115,26 +114,12 @@ async fn binding_scan_uses_creation_time_and_id_across_pages() {
 async fn subagent_binding_roundtrips() {
     let store = store().await;
     let mut child = record("child-1", "user-1", None, None);
-    child.execution_node_id = "retired".into();
     child.tree_root_session_id = Some("root-session".into());
     store.insert_session_record(&child).await.unwrap();
     assert_eq!(
         store.get_session_record("child-1").await.unwrap().unwrap(),
         child.clone().into_binding()
     );
-    store
-        .storage
-        .execute(
-            "INSERT INTO agent_nodes(node_id,owner_user_id,display_name,mode,status,created_at,updated_at,revoked) VALUES('retired','user-1','','remote','disabled',0,0,1)",
-            &[],
-        )
-        .await
-        .unwrap();
-    assert!(store
-        .list_session_records(&SessionQuery::default())
-        .await
-        .unwrap()
-        .is_empty());
     let tree = SessionQuery {
         tree_scope: SessionTreeScope::SubagentTree {
             tree_root_session_id: "root-session".into(),
@@ -180,7 +165,7 @@ async fn test_delete_session_record_removes_session() {
 
 #[tokio::test]
 async fn test_list_session_records_filters_by_project_id() {
-    let store = with_projects("embedded").await;
+    let store = with_projects().await;
     store
         .insert_session_record(&record(
             "session-1",
@@ -262,19 +247,11 @@ async fn test_list_projects_returns_session_count() {
         .unwrap();
 
     assert!(project_store
-        .list_projects("other", None)
+        .list_projects("other")
         .await
         .unwrap()
         .is_empty());
-    assert!(project_store
-        .list_projects("user-1", Some("other"))
-        .await
-        .unwrap()
-        .is_empty());
-    let projects = project_store
-        .list_projects("user-1", Some("embedded"))
-        .await
-        .unwrap();
+    let projects = project_store.list_projects("user-1").await.unwrap();
 
     assert_eq!(projects[0].session_count, 1);
 }
@@ -333,55 +310,17 @@ async fn read_only_history_cannot_execute_or_enter_remote_list() {
     );
 }
 
-async fn with_projects(node: &str) -> SqliteSessionStore {
+async fn with_projects() -> SqliteSessionStore {
     let storage = talos_store::in_memory_storage_with_max_connections(5)
         .await
         .unwrap();
     let mut tx = storage.begin_transaction().await.unwrap();
-    tx.execute("INSERT INTO projects(project_id,user_id,execution_node_id) VALUES('project-1','user-1',?),('project-2','user-1',?)",&[node,node]).await.unwrap();
+    tx.execute(
+        "INSERT INTO projects(project_id,user_id,name,directory) VALUES('project-1','user-1','Project 1','/project-1'),('project-2','user-1','Project 2','/project-2')",
+        &[],
+    )
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
     SqliteSessionStore::new(storage).await.unwrap()
-}
-
-#[tokio::test]
-async fn local_retirement_retries_leave_new_and_foreign_bindings_alone() {
-    let store = store().await;
-    for (id, owner) in [("old", "u"), ("foreign", "other"), ("new", "u")] {
-        if id == "new" {
-            store
-                .record_local_registration_removal("u", "removed")
-                .await
-                .unwrap();
-        }
-        store
-            .insert_session_record(&record(id, owner, None, None))
-            .await
-            .unwrap();
-        store
-            .storage
-            .execute(
-                "INSERT INTO projects(project_id,user_id) VALUES(?,?)",
-                &[id, owner],
-            )
-            .await
-            .unwrap();
-    }
-    assert!(store
-        .retire_local_registration("other", "removed")
-        .await
-        .is_err());
-    for _ in 0..2 {
-        store
-            .retire_local_registration("u", "removed")
-            .await
-            .unwrap();
-        for (id, node) in [
-            ("old", "removed"),
-            ("new", "embedded"),
-            ("foreign", "embedded"),
-        ] {
-            let rows = store.storage.query("SELECT 1 FROM sessions s JOIN projects p ON p.project_id=s.session_key WHERE s.session_key=?1 AND s.execution_node_id=?2 AND p.execution_node_id=?2", &[id,node]).await.unwrap();
-            assert_eq!(rows.len(), 1, "{id}");
-        }
-    }
 }

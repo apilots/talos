@@ -3,7 +3,7 @@ use super::TalosService;
 use crate::Actor;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::{agent::AgentCatalogParams, node::NodeListScope};
+use talos_store::agent::AgentCatalogParams;
 use talos_types::*;
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -36,7 +36,7 @@ impl TalosService {
             ));
         }
         let selected_node = self.selected_metadata_node(actor).await?;
-        let node_id = match request.node_id {
+        let target_node = match request.node_id {
             Some(node) => {
                 let resolved = self.resolve_computer_metadata_node(actor, &node).await?;
                 if selected_node
@@ -52,6 +52,14 @@ impl TalosService {
             }
             None => selected_node,
         };
+        if let Some(node) = &target_node {
+            if node != LOCAL_COMPUTER_ID {
+                return Err(TalosError::new(
+                    ErrorCode::ServiceUnavailable,
+                    "An Agent catalog Computer is offline.",
+                ));
+            }
+        }
         let after = request
             .cursor
             .map(|value| {
@@ -64,112 +72,120 @@ impl TalosService {
                     })
             })
             .transpose()?;
-        let include_embedded = actor.auth_disabled || !actor.user_id.trim().is_empty();
-        let scope = if actor.auth_disabled && include_embedded {
-            NodeListScope::Embedded
-        } else {
-            NodeListScope::Owner {
-                user_id: actor.user_id.clone(),
-                include_embedded,
-            }
-        };
         let alias = self.local_computer(actor).await?.node_id;
         let store = self.agent_metadata_store()?;
         let params = AgentCatalogParams {
             agent_id: request.agent_id,
-            scope,
-            node_id,
-            local_alias: alias.clone().filter(|id| id != "embedded"),
         };
-        let mut nodes = std::collections::BTreeMap::new();
+        let mut records = std::collections::HashMap::new();
         for record in store
             .list_agent_catalog_with_activity(params, &actor.user_id)
             .await?
         {
-            nodes
-                .entry(record.node_id.clone())
-                .or_insert_with(std::collections::HashMap::new)
-                .insert(record.binding.agent_id.clone(), record);
+            records.insert(record.binding.agent_id.clone(), record);
         }
         let available = self.nodes.available_node_ids().await;
-        if nodes
-            .keys()
-            .any(|id| id != "embedded" && !available.contains(id))
-        {
+        if !available.contains(LOCAL_COMPUTER_ID) {
             return Err(TalosError::new(
                 ErrorCode::ServiceUnavailable,
                 "An Agent catalog Computer is offline.",
             ));
         }
+        let environment = self
+            .access
+            .coordinator()
+            .node_environment(LOCAL_COMPUTER_ID, &actor.user_id)
+            .await?;
+        // Routing uses the internal binding. The merge and its cursor use the
+        // same Computer ID that clients receive in each Agent reference.
+        let public_id = public_node_id(LOCAL_COMPUTER_ID, alias.as_deref());
+        let definitions = environment
+            .list_agent_definitions(crate::access::worker_environment_context(actor))
+            .await?
+            .data;
         let query = request.query.unwrap_or_default().to_ascii_lowercase();
         let mut rows = Vec::new();
-        for (id, mut records) in nodes {
-            let environment = self
-                .access
-                .coordinator()
-                .node_environment(&id, &actor.user_id)
-                .await?;
-            // Routing uses the internal binding. The merge and its cursor use the
-            // same Computer ID that clients receive in each Agent reference.
-            let public_id = public_node_id(&id, alias.as_deref());
-            let definitions = environment
-                .list_agent_definitions(crate::access::worker_environment_context(actor))
-                .await?
-                .data;
-            for definition in definitions {
-                if definition.system || !definition.name.to_ascii_lowercase().contains(&query) {
-                    continue;
-                }
-                let Some(record) = records.remove(&definition.agent_id) else {
-                    continue;
-                };
-                if definition.conversation_session_id != record.binding.conversation_session_id {
-                    return Err(TalosError::new(
-                        ErrorCode::Conflict,
-                        "Agent binding changed during catalog read.",
-                    ));
-                }
-                let order = record.activity.unwrap_or(record.binding.created_at);
-                if let Some(cursor) = &after {
-                    let node_order = public_id.cmp(&cursor.node_id);
-                    if order > cursor.last_activity
-                        || (order == cursor.last_activity
-                            && (node_order.is_lt()
-                                || (node_order.is_eq() && definition.agent_id <= cursor.agent_id)))
-                    {
-                        continue;
-                    }
-                }
-                let agent_ref = AgentRef {
-                    node_id: public_id.to_owned(),
-                    agent_id: definition.agent_id,
-                };
-                let activity = record.activity.map(|ms| AgentActivity {
-                    last_activity_at: (ms / 1000) as i64,
-                });
-                let metadata = record
-                    .presentation
-                    .map(|value| Self::decode_presentation(&agent_ref, value))
-                    .transpose()?;
-                rows.push((
-                    order,
-                    AgentSummary {
-                        activity,
-                        conversation_session_id: record.binding.conversation_session_id,
-                        agent_ref,
-                        name: definition.name,
-                        enabled: definition.enabled,
-                        provider_kind: definition.provider_kind,
-                        definition_revision: definition.definition_revision,
-                        system: definition.system,
-                        metadata,
-                        available: definition.enabled && definition.provider_available,
-                    },
+        for definition in definitions {
+            if definition.system || !definition.name.to_ascii_lowercase().contains(&query) {
+                continue;
+            }
+            let Some(record) = records.remove(&definition.agent_id) else {
+                continue;
+            };
+            if definition.conversation_session_id != record.binding.conversation_session_id {
+                return Err(TalosError::new(
+                    ErrorCode::Conflict,
+                    "Agent binding changed during catalog read.",
                 ));
             }
+            let agent_ref = AgentRef {
+                node_id: public_id.to_owned(),
+                agent_id: definition.agent_id,
+            };
+            let activity = record.activity.map(|ms| AgentActivity {
+                last_activity_at: (ms / 1000) as i64,
+            });
+            let metadata = record
+                .presentation
+                .map(|value| Self::decode_presentation(&agent_ref, value))
+                .transpose()?;
+            let order = agent_sort_timestamp_ms(activity.as_ref(), metadata.as_ref());
+            if let Some(cursor) = &after {
+                let node_order = public_id.cmp(&cursor.node_id);
+                if order > cursor.last_activity
+                    || (order == cursor.last_activity
+                        && (node_order.is_lt()
+                            || (node_order.is_eq() && agent_ref.agent_id <= cursor.agent_id)))
+                {
+                    continue;
+                }
+            }
+            rows.push((
+                order,
+                AgentSummary {
+                    activity,
+                    conversation_session_id: record.binding.conversation_session_id,
+                    agent_ref,
+                    name: definition.name,
+                    enabled: definition.enabled,
+                    provider_kind: definition.provider_kind,
+                    definition_revision: definition.definition_revision,
+                    system: definition.system,
+                    metadata,
+                    available: definition.enabled && definition.provider_available,
+                },
+            ));
         }
         catalog_page(rows, limit)
     }
+}
+
+pub(super) fn to_epoch_ms(value: i64) -> u64 {
+    if value <= 0 {
+        0
+    } else if value < 1_000_000_000_000 {
+        (value as u64).saturating_mul(1000)
+    } else {
+        value as u64
+    }
+}
+
+pub(super) fn agent_sort_timestamp_ms(
+    activity: Option<&AgentActivity>,
+    metadata: Option<&AgentMetadata>,
+) -> u64 {
+    if let Some(activity) = activity {
+        return to_epoch_ms(activity.last_activity_at);
+    }
+    if let Some(metadata) = metadata {
+        let ts = if metadata.updated_at > 0 {
+            metadata.updated_at
+        } else {
+            metadata.created_at
+        };
+        return to_epoch_ms(ts);
+    }
+    0
 }
 
 pub(super) fn catalog_page(
@@ -204,7 +220,7 @@ pub(super) fn catalog_page(
 }
 
 pub(super) fn public_node_id<'a>(id: &'a str, alias: Option<&'a str>) -> &'a str {
-    if id == "embedded" {
+    if id == LOCAL_COMPUTER_ID {
         alias.unwrap_or(id)
     } else {
         id

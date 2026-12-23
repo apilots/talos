@@ -14,32 +14,24 @@ impl TalosService {
         let session = self.access.load_session_binding(actor, session_id).await?;
         let _ownership = self.turns.pin_session(session_id)?;
         self.sessions.ensure_execution_supported(session_id).await?;
-        let removed = self
-            .sessions
-            .execution_node_permanently_removed(&session)
+        self.sessions
+            .ensure_execution_product_binding(&session)
             .await?;
-        if !removed {
-            self.sessions
-                .ensure_execution_product_binding(&session)
-                .await?;
-        }
         let (session, _guards) = tokio::time::timeout(DELETION_PREFLIGHT_TIMEOUT, async {
             let guard = self
                 .execution_gate
-                .for_key(&session.execution_node_id)
+                .for_key(talos_types::LOCAL_COMPUTER_ID)
                 .write_owned()
                 .await;
             let mut depths = std::collections::HashMap::new();
-            if !removed {
-                self.connect_selected_computer(actor, &session.execution_node_id)
-                    .await?;
-                for (child, depth) in self
-                    .sessions
-                    .refresh_child_directory(&session, None)
-                    .await?
-                {
-                    depths.insert(child.id, depth);
-                }
+            self.connect_selected_computer(actor, talos_types::LOCAL_COMPUTER_ID)
+                .await?;
+            for (child, depth) in self
+                .sessions
+                .refresh_child_directory(&session, None)
+                .await?
+            {
+                depths.insert(child.id, depth);
             }
             let mut tree = self
                 .sessions
@@ -55,10 +47,6 @@ impl TalosService {
                 leases.extend(self.turns.pin_session(&child.id)?);
             }
             tree.push(session.clone());
-            if removed {
-                // Revocation fences all future access. Only the local binding remains.
-                return Ok((session, (guard, leases)));
-            }
             // Settle the entire tree before retiring any source. Retire exactly
             // the history we settled, even if another peer has since run a Turn.
             let mut prepared = Vec::with_capacity(tree.len());
@@ -83,14 +71,5 @@ impl TalosService {
         })?;
         // Do not time out the durable commit: a timed-out preflight cannot delete data.
         self.sessions.delete_session(session).await
-    }
-    /// Keep local admission fenced while retiring an embedded registration.
-    pub async fn guard_local_registration_retirement(
-        &self,
-        owner: &str,
-    ) -> ServiceResult<tokio::sync::OwnedRwLockWriteGuard<()>> {
-        let guard = self.execution_gate.for_key("embedded").write_owned().await;
-        self.sessions.reject_active_local_turns(owner).await?;
-        Ok(guard)
     }
 }

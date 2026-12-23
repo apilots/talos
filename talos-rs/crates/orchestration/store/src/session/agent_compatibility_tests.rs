@@ -1,15 +1,14 @@
 use super::*;
 use crate::agent::{AgentStore, SqliteAgentStore};
 use agent_protocol::AgentDefinitionObservation;
-use talos_types::{AgentProviderKind, AgentRef};
+use talos_types::{AgentProviderKind, AgentRef, LOCAL_COMPUTER_ID};
 
 #[tokio::test]
 async fn agent_conversation_identity_uses_exact_durable_binding_after_retirement() {
     let sessions = store().await;
-    sessions.storage.execute("INSERT INTO agent_nodes(node_id,display_name,mode,created_at,updated_at) VALUES('embedded','Embedded','embedded',0,0)", &[]).await.unwrap();
     let catalog = SqliteAgentStore::new(sessions.storage.clone());
     let target = AgentRef {
-        node_id: "embedded".into(),
+        node_id: LOCAL_COMPUTER_ID.into(),
         agent_id: "agent-a".into(),
     };
     let mut session = record("personal-session", "user-1", None, None);
@@ -33,13 +32,11 @@ async fn agent_conversation_identity_uses_exact_durable_binding_after_retirement
         .unwrap();
     assert!(sessions.is_agent_conversation(&session).await.unwrap());
 
-    // A different Session, Worker or routed Agent must retain the ordinary legacy wire shape.
-    for (node, agent, id) in [
-        ("embedded", "agent-a", "ordinary-session"),
-        ("other-node", "agent-a", "personal-session"),
-        ("embedded", "other-agent", "personal-session"),
+    // A different Session or routed Agent must retain the ordinary legacy wire shape.
+    for (agent, id) in [
+        ("agent-a", "ordinary-session"),
+        ("other-agent", "personal-session"),
     ] {
-        session.execution_node_id = node.into();
         session.agent_id = agent.into();
         session.id = id.into();
         assert!(!sessions.is_agent_conversation(&session).await.unwrap());
@@ -56,12 +53,11 @@ async fn agent_conversation_identity_uses_exact_durable_binding_after_retirement
 #[tokio::test]
 async fn custom_static_route_keeps_ordinary_session_identity() {
     let sessions = store().await;
-    sessions.storage.execute("INSERT INTO agent_nodes(node_id,display_name,mode,created_at,updated_at) VALUES('embedded','Embedded','embedded',0,0)", &[]).await.unwrap();
     let catalog = SqliteAgentStore::new(sessions.storage.clone());
     let session = record("ordinary-session", "user-1", None, None);
     catalog
         .observe(
-            &session.execution_node_id,
+            LOCAL_COMPUTER_ID,
             &[AgentDefinitionObservation {
                 agent_id: session.agent_id.clone(),
                 conversation_session_id: None,

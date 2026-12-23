@@ -25,7 +25,7 @@ impl TurnService {
     ) -> TalosResult<SubmitTurnInputResponse> {
         let _admission_guard = self
             .execution_gate
-            .for_key(&session.execution_node_id)
+            .for_key(talos_types::LOCAL_COMPUTER_ID)
             .read_owned()
             .await;
         if session.id != request.identity.session_id {

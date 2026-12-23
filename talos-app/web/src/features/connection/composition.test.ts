@@ -47,8 +47,8 @@ describe("Desktop product composition", () => {
     const fetcher = vi.spyOn(globalThis, "fetch");
     await getGatewayHealth();
     useAppStore.getState().setConnection({ authStatus: "open" });
-    await getTalosClient().models.list({ nodeId: "embedded" });
-    expect(invoke).toHaveBeenCalledWith("model/list", { nodeId: "embedded" }, expect.anything());
+    await getTalosClient().models.list({ nodeId: "local" });
+    expect(invoke).toHaveBeenCalledWith("model/list", { nodeId: "local" }, expect.anything());
     expect(fetcher).not.toHaveBeenCalled();
   });
 });

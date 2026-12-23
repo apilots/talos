@@ -34,7 +34,9 @@ impl CloudCall {
         else {
             return Ok(None);
         };
-        if computer == "embedded" || computer == host.local_computer_id().await? {
+        if computer == talos_types::LOCAL_COMPUTER_ID
+            || computer == host.local_computer_id().await?
+        {
             return Ok(None);
         }
         if actor.auth_disabled {

@@ -12,7 +12,7 @@ impl TalosService {
         node_id: Option<&str>,
     ) -> ServiceResult<Arc<dyn NodeEnvironment>> {
         let node = self
-            .connect_selected_computer(actor, node_id.unwrap_or("embedded"))
+            .connect_selected_computer(actor, node_id.unwrap_or(LOCAL_COMPUTER_ID))
             .await?;
         self.access.worker_environment(actor, &node).await
     }
@@ -64,8 +64,11 @@ impl TalosService {
         mut request: ProjectCreateRequest,
     ) -> ServiceResult<ProjectInfo> {
         request.node_id = Some(
-            self.connect_selected_computer(actor, request.node_id.as_deref().unwrap_or("embedded"))
-                .await?,
+            self.connect_selected_computer(
+                actor,
+                request.node_id.as_deref().unwrap_or(LOCAL_COMPUTER_ID),
+            )
+            .await?,
         );
         let project = self.access.create_project(actor, request).await?;
         self.project_metadata_for_client(actor, project).await

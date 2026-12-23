@@ -16,10 +16,6 @@ async fn send_checks_both_session_owners_and_worker_before_dispatch() {
         .await
         .unwrap();
     service.create_http_session(&bob, "foreign").await.unwrap();
-    let mut remote = target.clone();
-    remote.id = "remote".into();
-    remote.execution_node_id = "another-worker".into();
-    store.insert_session_record(&remote).await.unwrap();
     let mut child = target.clone();
     child.id = "child".into();
     child.tree_root_session_id = Some(target.id.clone());
@@ -28,7 +24,6 @@ async fn send_checks_both_session_owners_and_worker_before_dispatch() {
     for (destination, source, expected) in [
         ("foreign", None, ErrorCode::ResourceNotFound),
         ("target", Some("foreign"), ErrorCode::ResourceNotFound),
-        ("target", Some("remote"), ErrorCode::PermissionDenied),
         ("target", Some("child"), ErrorCode::InvalidRequest),
         ("child", None, ErrorCode::InvalidRequest),
     ] {
@@ -168,7 +163,7 @@ async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_
     let session_store = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
     let node_store = Arc::new(talos_store::node::SqliteNodeStore::new(&storage));
     node_store
-        .upsert_embedded(NodeStatus::Enabled, 1)
+        .upsert_local(NodeStatus::Enabled, 1)
         .await
         .unwrap();
     let project_store = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
@@ -197,7 +192,7 @@ async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_
     });
     coordinator
         .register_node(
-            "embedded".into(),
+            talos_types::LOCAL_COMPUTER_ID.into(),
             harness_factory,
             worker.local_environment(&host).unwrap(),
             worker.deployments(),
@@ -229,7 +224,7 @@ async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_
             &alice,
             AgentCreateRequest {
                 agent_ref: AgentRef {
-                    node_id: "embedded".into(),
+                    node_id: talos_types::LOCAL_COMPUTER_ID.into(),
                     agent_id: agent_id.into(),
                 },
                 name: "Personal Helper".into(),
@@ -249,7 +244,7 @@ async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_
 
     let mut initial = start_turn_request(&session_id, "hello agent");
     initial.agent_id = Some(agent_id.into());
-    initial.node_id = Some("embedded".into());
+    initial.node_id = Some(talos_types::LOCAL_COMPUTER_ID.into());
     service
         .start_turn(&alice, request_source(), initial, None)
         .await

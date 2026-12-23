@@ -639,24 +639,15 @@ mod preparation_tests;
 mod cross_runtime_tests;
 
 #[tokio::test]
-async fn automation_selection_ignores_unrelated_offline_workers_and_rejects_cross_node_sessions() {
+async fn automation_selection_rejects_foreign_computer_scope() {
     let (service, store) = fixture().await;
-    let mut other = service
-        .sessions
-        .load_record("alice")
-        .await
-        .unwrap()
-        .unwrap();
-    other.id = "alice-offline".into();
-    other.execution_node_id = "offline".into();
-    store.insert_session_record(&other).await.unwrap();
     store
         .automation_store()
         .create_goal(&goal("mine", "alice", GoalStatus::Complete), None)
         .await
         .unwrap();
     let mut actor = Actor::regular("alice");
-    actor.selected_computer = Some("embedded".into());
+    actor.selected_computer = Some(talos_types::LOCAL_COMPUTER_ID.into());
     let mut request = AutomationListRequest {
         session_id: None,
         scope: AutomationListScope::Ended,

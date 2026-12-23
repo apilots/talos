@@ -19,7 +19,10 @@ impl FileGateway {
     }
 
     pub(in crate::service) fn selected(actor: &Actor) -> &str {
-        actor.selected_computer.as_deref().unwrap_or("embedded")
+        actor
+            .selected_computer
+            .as_deref()
+            .unwrap_or(LOCAL_COMPUTER_ID)
     }
 
     async fn destination(
@@ -28,26 +31,21 @@ impl FileGateway {
         scope: Option<&FileScope>,
         session_id: Option<&str>,
     ) -> TalosResult<String> {
-        let project = match scope {
-            Some(FileScope::Project { project_id }) => Some(
-                self.access
-                    .ensure_project_access(actor, project_id)
-                    .await?
-                    .execution_node_id,
-            ),
-            _ => None,
+        let has_project = match scope {
+            Some(FileScope::Project { project_id }) => {
+                self.access.ensure_project_access(actor, project_id).await?;
+                true
+            }
+            _ => false,
         };
         if let Some(id) = session_id {
-            let session = self.access.load_history_session(actor, id).await?;
-            if project.is_some_and(|node| node != session.execution_node_id) {
-                return Err(TalosError::new(
-                    ErrorCode::ResourceNotFound,
-                    "Session unavailable.",
-                ));
-            }
-            return Ok(session.execution_node_id);
+            let _session = self.access.load_history_session(actor, id).await?;
+            return Ok(LOCAL_COMPUTER_ID.to_owned());
         }
-        Ok(project.unwrap_or_else(|| Self::selected(actor).to_owned()))
+        if has_project {
+            return Ok(LOCAL_COMPUTER_ID.to_owned());
+        }
+        Ok(Self::selected(actor).to_owned())
     }
 
     async fn worker(&self, actor: &Actor, node: &str) -> TalosResult<Arc<dyn NodeEnvironment>> {

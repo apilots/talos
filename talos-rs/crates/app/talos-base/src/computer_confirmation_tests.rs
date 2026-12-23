@@ -172,7 +172,7 @@ async fn malformed_create_responses_do_not_deliver_credentials_or_enter_the_cach
         response.display_name = request.display_name.clone();
         match invalid {
             "owner" => response.owner_user_id = Some("another-account".into()),
-            "mode" => response.mode = talos_types::NodeMode::Embedded,
+            "mode" => response.mode = talos_types::NodeMode::Local,
             "request" => response.endpoint = Some("https://unexpected.example.invalid".into()),
             _ => unreachable!(),
         }

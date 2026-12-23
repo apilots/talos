@@ -177,7 +177,15 @@ async fn creating_session_uses_actor_user_id() {
         .expect("session should be created");
 
     assert_eq!(session.user_id, "member-user");
-    assert_eq!(session.execution_node_id, "embedded");
+    assert_eq!(
+        access
+            .sessions
+            .session_info(&session)
+            .await
+            .unwrap()
+            .node_id,
+        talos_types::LOCAL_COMPUTER_ID
+    );
     let saved = access
         .sessions
         .load_record(&session.id)
@@ -266,11 +274,9 @@ async fn read_only_local_session_hydrates_persisted_display_and_falls_back_clean
 
 #[tokio::test]
 async fn session_list_respects_selected_computer_even_without_a_request_filter() {
-    let mut remote = record_for("owner", "remote-session");
-    remote.execution_node_id = "remote".into();
-    let (access, _) = access_service([record_for("owner", "local-session"), remote]).await;
+    let (access, _) = access_service([record_for("owner", "local-session")]).await;
     let mut actor = Actor::regular("owner");
-    actor.selected_computer = Some("embedded".into());
+    actor.selected_computer = Some(talos_types::LOCAL_COMPUTER_ID.into());
     let entries = access
         .list_sessions(&actor, Default::default())
         .await

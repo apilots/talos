@@ -43,7 +43,7 @@ pub(super) async fn run() -> Result<()> {
     let registration = marker("stop");
     let skills = first
         .list_skills(SkillsListRequest {
-            node_id: Some("embedded".into()),
+            node_id: Some("local".into()),
             include_disabled: false,
         })
         .await?;

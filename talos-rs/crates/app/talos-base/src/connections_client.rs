@@ -7,11 +7,11 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::{
     ApiResponse, ComputerListRequest, ComputerListResponse, ConnectionAuth,
     ConnectionHeartbeatRequest, ConnectionHeartbeatResponse, ConnectionLeaseResponse,
-    ConnectionRegisterRequest, ConnectionUnregisterResponse, CreateNodeRequest, CreatedNode,
-    DeleteComputerResponse, NodeCredential, NodeHealth, NodeInfo, RenameComputerRequest,
-    RotateCredentialRequest, SetComputerStatusRequest, HEADER_CONNECTION_NODE_ID,
-    PATH_CONNECTION_HEARTBEAT, PATH_CONNECTION_REGISTER, PATH_CONNECTION_RENEW_LEASE,
-    PATH_CONNECTION_UNREGISTER,
+    ConnectionRegisterRequest, ConnectionUnregisterResponse, ConnectionVerifyResponse,
+    CreateNodeRequest, CreatedNode, DeleteComputerResponse, NodeCredential, NodeHealth, NodeInfo,
+    RenameComputerRequest, RotateCredentialRequest, SetComputerStatusRequest,
+    HEADER_CONNECTION_NODE_ID, PATH_CONNECTION_HEARTBEAT, PATH_CONNECTION_REGISTER,
+    PATH_CONNECTION_RENEW_LEASE, PATH_CONNECTION_UNREGISTER, PATH_CONNECTION_VERIFY,
 };
 
 #[derive(Debug, Clone)]
@@ -78,6 +78,14 @@ impl ConnectionsClient {
         request: ConnectionRegisterRequest,
     ) -> TalosResult<ConnectionLeaseResponse> {
         self.post_json(PATH_CONNECTION_REGISTER, credential, Some(&request))
+            .await
+    }
+
+    pub async fn verify(
+        &self,
+        credential: &ConnectionAuth,
+    ) -> TalosResult<ConnectionVerifyResponse> {
+        self.post_json::<(), ConnectionVerifyResponse>(PATH_CONNECTION_VERIFY, credential, None)
             .await
     }
 

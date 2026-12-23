@@ -7287,7 +7287,7 @@
       ]
     },
     "ComputerListRequest": {
-      "description": "Selectable Computers for the caller, including the existing shared embedded node.",
+      "description": "Selectable Computers for the caller, including this local host.",
       "properties": {
         "cursor": {
           "type": [
@@ -10886,7 +10886,7 @@
       "type": "string"
     },
     "LocalComputerResponse": {
-      "description": "Identity of this gateway's embedded Worker when visible to the caller.",
+      "description": "Identity of this gateway's local Computer when visible to the caller.",
       "properties": {
         "nodeId": {
           "type": [
@@ -13384,7 +13384,7 @@
     },
     "NodeMode": {
       "enum": [
-        "embedded",
+        "local",
         "remote"
       ],
       "type": "string"

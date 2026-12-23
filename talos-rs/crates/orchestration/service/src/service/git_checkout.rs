@@ -48,10 +48,9 @@ impl TalosService {
         actor: &Actor,
         request: GitCheckoutRequest,
     ) -> ServiceResult<GitCheckoutResponse> {
-        let (node_id, directory) = match request.source {
+        let directory = match request.source {
             GitCheckoutSource::Project { project_id } => {
-                let project = self.access.get_project(actor, &project_id).await?;
-                (project.execution_node_id, project.directory)
+                self.access.get_project(actor, &project_id).await?.directory
             }
             GitCheckoutSource::Session { session_id } => {
                 let session = self.access.load_session(actor, &session_id).await?;
@@ -62,10 +61,10 @@ impl TalosService {
                 else {
                     return Ok(GitCheckoutResponse { checkout: None });
                 };
-                (session.execution_node_id, directory)
+                directory
             }
         };
-        self.worker_environment(actor, Some(&node_id))
+        self.worker_environment(actor, Some(talos_types::LOCAL_COMPUTER_ID))
             .await?
             .git_checkout(crate::access::worker_environment_context(actor), directory)
             .await

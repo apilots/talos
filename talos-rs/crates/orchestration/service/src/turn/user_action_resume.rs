@@ -50,7 +50,7 @@ impl TurnService {
         };
         let completion = match self
             .execution
-            .start(identity.clone(), &session.execution_node_id, async {
+            .start(identity.clone(), talos_types::LOCAL_COMPUTER_ID, async {
                 Ok(params)
             })
             .await
@@ -76,7 +76,12 @@ impl TurnService {
             }
             Err(error) => return Err(error),
         };
-        self.spawn_turn_completion(identity, &session.execution_node_id, completion, ownership);
+        self.spawn_turn_completion(
+            identity,
+            talos_types::LOCAL_COMPUTER_ID,
+            completion,
+            ownership,
+        );
         Ok(UserActionState::Resuming)
     }
 }

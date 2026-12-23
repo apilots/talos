@@ -51,7 +51,7 @@ impl ServerProductRouter {
         actor: &talos_auth::Actor,
         target: &str,
     ) -> TalosResult<Option<bool>> {
-        if target == "embedded" {
+        if target == talos_types::LOCAL_COMPUTER_ID {
             return Ok(Some(
                 self.host.local_computer_for_client(actor).await?.is_some(),
             ));
@@ -289,7 +289,7 @@ impl ProductRequestRouter for ServerProductRouter {
         Box::pin(async move {
             if let Some(owned) = self.resolve_local_target(&actor, &computer_id).await? {
                 if !owned {
-                    return Err(if computer_id == "embedded" {
+                    return Err(if computer_id == talos_types::LOCAL_COMPUTER_ID {
                         TalosError::new(
                             ErrorCode::PermissionDenied,
                             "This account does not own the management host's Computer.",
@@ -299,7 +299,7 @@ impl ProductRequestRouter for ServerProductRouter {
                     });
                 }
                 request.extensions_mut().insert(SelectedComputer {
-                    computer_id: "embedded".into(),
+                    computer_id: talos_types::LOCAL_COMPUTER_ID.into(),
                     requested_alias: Some(computer_id),
                 });
                 return Ok(ProductRoute::Local(request));

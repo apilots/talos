@@ -22,7 +22,7 @@ pub struct NodeAccess {
 #[derive(Clone)]
 enum ProductNodes {
     Computer {
-        embedded: Arc<NodeInfo>,
+        local: Arc<NodeInfo>,
         management: Arc<RwLock<Option<Arc<dyn ComputerManagement>>>>,
     },
     Local {
@@ -36,10 +36,10 @@ enum ProductNodes {
 
 impl NodeAccess {
     /// Assemble local product access without allocating a registration or managed lifecycle owner.
-    pub fn computer(embedded: NodeInfo, admission: Arc<KeyedLocks>) -> Self {
+    pub fn computer(local: NodeInfo, admission: Arc<KeyedLocks>) -> Self {
         Self {
             kind: ProductNodes::Computer {
-                embedded: Arc::new(embedded),
+                local: Arc::new(local),
                 management: Default::default(),
             },
             admission,
@@ -74,10 +74,11 @@ impl NodeAccess {
 
     pub async fn local_node(&self) -> TalosResult<Option<NodeInfo>> {
         match &self.kind {
-            ProductNodes::Computer { embedded, .. } => Ok(Some(embedded.as_ref().clone())),
-            ProductNodes::Local { store, .. } => {
-                Ok(store.get("embedded").await?.map(NodeRecord::into_info))
-            }
+            ProductNodes::Computer { local, .. } => Ok(Some(local.as_ref().clone())),
+            ProductNodes::Local { store, .. } => Ok(store
+                .get(LOCAL_COMPUTER_ID)
+                .await?
+                .map(NodeRecord::into_info)),
         }
     }
 
@@ -108,8 +109,8 @@ impl NodeAccess {
                 ..
             } => {
                 let mut ids = std::collections::HashSet::new();
-                if let Ok(Some(record)) = store.get("embedded").await {
-                    if record.mode == NodeMode::Embedded && record.status == NodeStatus::Enabled {
+                if let Ok(Some(record)) = store.get(LOCAL_COMPUTER_ID).await {
+                    if record.mode() == NodeMode::Local && record.status == NodeStatus::Enabled {
                         ids.insert(record.node_id);
                     }
                 }
@@ -125,9 +126,9 @@ impl NodeAccess {
                 }
                 ids
             }
-            ProductNodes::Computer { embedded, .. } => {
-                if embedded.available {
-                    [embedded.node_id.clone()].into_iter().collect()
+            ProductNodes::Computer { local, .. } => {
+                if local.available {
+                    [local.node_id.clone()].into_iter().collect()
                 } else {
                     Default::default()
                 }
@@ -172,7 +173,7 @@ impl NodeAccess {
                     if let Some(mgmt) = self.optional_management() {
                         let mut page = mgmt.list(actor, request.clone()).await?;
                         if let Some(local_id) = excluded.as_deref() {
-                            let in_directory = local_id != "embedded"
+                            let in_directory = local_id != LOCAL_COMPUTER_ID
                                 && mgmt
                                     .read(
                                         actor,
@@ -183,13 +184,13 @@ impl NodeAccess {
                                     .await
                                     .is_ok();
                             if !in_directory {
-                                let local_record = if local_id != "embedded" {
+                                let local_record = if local_id != LOCAL_COMPUTER_ID {
                                     match store.get(local_id).await? {
                                         Some(record) => Some(record),
-                                        None => store.get("embedded").await?,
+                                        None => store.get(LOCAL_COMPUTER_ID).await?,
                                     }
                                 } else {
-                                    store.get("embedded").await?
+                                    store.get(LOCAL_COMPUTER_ID).await?
                                 };
                                 if let Some(record) = local_record {
                                     append_local_computer_page(
@@ -205,39 +206,55 @@ impl NodeAccess {
                     }
                 }
                 let scope = if actor.auth_disabled {
-                    NodeListScope::Embedded
+                    NodeListScope::Local
                 } else {
                     NodeListScope::Owner {
                         user_id: actor.user_id.clone(),
-                        include_embedded: excluded.is_some(),
                     }
                 };
                 let query = request
                     .query
+                    .clone()
                     .map(|value| value.trim().to_owned())
                     .filter(|value| !value.is_empty());
                 let page = store
                     .list(ListNodesParams {
-                        exclude_node_id: excluded.filter(|id| id != "embedded"),
+                        exclude_node_id: excluded
+                            .as_deref()
+                            .filter(|id| *id != LOCAL_COMPUTER_ID)
+                            .map(str::to_owned),
                         scope,
                         query,
-                        cursor: request.cursor,
+                        cursor: request.cursor.clone(),
                         limit: request.limit.unwrap_or(50).clamp(1, 200),
                     })
                     .await?;
-                Ok(ComputerListResponse {
+                let mut response = ComputerListResponse {
                     data: page.data.into_iter().map(NodeRecord::into_info).collect(),
                     next_cursor: page.next_cursor,
                     total: page.total,
-                })
+                };
+                if !actor.auth_disabled {
+                    if let Some(local_id) = excluded.as_deref() {
+                        if let Some(record) = store.get(LOCAL_COMPUTER_ID).await? {
+                            append_local_computer_page(
+                                &mut response,
+                                record.into_info(),
+                                local_id,
+                                &request,
+                            );
+                        }
+                    }
+                }
+                Ok(response)
             }
-            ProductNodes::Computer { embedded, .. } => {
+            ProductNodes::Computer { local, .. } => {
                 let _ = &excluded;
                 if !actor.auth_disabled {
                     return self.management()?.list(actor, request).await;
                 }
                 let matches = request.query.as_deref().is_none_or(|q| {
-                    embedded
+                    local
                         .display_name
                         .to_lowercase()
                         .contains(&q.trim().to_lowercase())
@@ -245,10 +262,10 @@ impl NodeAccess {
                 let data = if request
                     .cursor
                     .as_deref()
-                    .is_none_or(|cursor| cursor < embedded.node_id.as_str())
+                    .is_none_or(|cursor| cursor < local.node_id.as_str())
                     && matches
                 {
-                    vec![embedded.as_ref().clone()]
+                    vec![local.as_ref().clone()]
                 } else {
                     vec![]
                 };
@@ -278,14 +295,14 @@ impl NodeAccess {
             ProductNodes::Local { store, .. } => {
                 if !actor.auth_disabled {
                     ensure_management_actor(actor)?;
-                    if request.node_id != "embedded" {
+                    if request.node_id != LOCAL_COMPUTER_ID {
                         if let Some(mgmt) = self.optional_management() {
                             return mgmt.read(actor, request).await;
                         }
                     }
                 }
                 let record = store.get(&request.node_id).await?.ok_or_else(not_found)?;
-                if record.mode != NodeMode::Embedded
+                if record.mode() != NodeMode::Local
                     && (actor.auth_disabled
                         || record.owner_user_id.as_deref() != Some(actor.user_id.as_str()))
                 {
@@ -293,15 +310,15 @@ impl NodeAccess {
                 }
                 Ok(record.into_info())
             }
-            ProductNodes::Computer { embedded, .. } => {
-                if request.node_id == "embedded" {
+            ProductNodes::Computer { local, .. } => {
+                if request.node_id == LOCAL_COMPUTER_ID {
                     if !actor.auth_disabled && actor.user_id.trim().is_empty() {
                         return Err(TalosError::new(
                             ErrorCode::Unauthenticated,
                             "Computer access requires an authenticated actor.",
                         ));
                     }
-                    return Ok(embedded.as_ref().clone());
+                    return Ok(local.as_ref().clone());
                 }
                 if actor.auth_disabled {
                     return Err(denied());
@@ -314,14 +331,6 @@ impl NodeAccess {
     pub async fn get_node(&self, actor: &Actor, request: GetNodeRequest) -> TalosResult<NodeInfo> {
         match &self.kind {
             ProductNodes::Local { store, .. } => {
-                if !actor.auth_disabled
-                    && store.deletion_owner(&request.node_id).await?.as_deref()
-                        == Some(&actor.user_id)
-                {
-                    return Err(TalosError::localized(
-                        talos_error::ErrorLocalization::ComputerRegistrationRemoved,
-                    ));
-                }
                 let record = owned_node(store.as_ref(), actor, &request.node_id).await?;
                 Ok(record.into_info())
             }
@@ -335,14 +344,6 @@ impl NodeAccess {
         request: CreateNodeRequest,
     ) -> TalosResult<CreatedNode> {
         self.management()?.create(actor, request).await
-    }
-
-    pub async fn update_node(
-        &self,
-        actor: &Actor,
-        request: UpdateNodeRequest,
-    ) -> TalosResult<NodeInfo> {
-        self.management()?.update(actor, request).await
     }
 
     pub async fn rename_computer(
@@ -410,22 +411,6 @@ impl NodeAccess {
         self.management()?.delete(actor, request).await
     }
 
-    pub async fn execution_node_permanently_removed(
-        &self,
-        node_id: &str,
-        user_id: &str,
-    ) -> TalosResult<bool> {
-        match &self.kind {
-            ProductNodes::Local { store, .. } => {
-                Ok(store.deletion_owner(node_id).await?.as_deref() == Some(user_id))
-            }
-            ProductNodes::Computer { .. } => {
-                let _ = (node_id, user_id);
-                Ok(false)
-            }
-        }
-    }
-
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn store(&self) -> TalosResult<&Arc<dyn NodeStore>> {
         match &self.kind {
@@ -485,18 +470,6 @@ impl NodeAccess {
         }
         Ok(node_id)
     }
-
-    #[cfg(test)]
-    pub(crate) async fn delete_remote_node_for_test(
-        &self,
-        actor: &Actor,
-        node_id: &str,
-    ) -> TalosResult<()> {
-        let store = self.store()?;
-        store.delete_owned(node_id, &actor.user_id).await?;
-        self.set_test_node_available(node_id, false);
-        Ok(())
-    }
 }
 
 fn append_local_computer_page(
@@ -510,7 +483,7 @@ fn append_local_computer_page(
         return;
     }
     page.total += 1;
-    let sort_id = if info.node_id == "embedded" {
+    let sort_id = if info.node_id == LOCAL_COMPUTER_ID {
         local_id
     } else {
         info.node_id.as_str()
@@ -538,7 +511,7 @@ async fn owned_node(
 ) -> TalosResult<NodeRecord> {
     ensure_management_actor(actor)?;
     let record = store.get(node_id).await?.ok_or_else(not_found)?;
-    if record.mode == NodeMode::Embedded {
+    if record.mode() == NodeMode::Local {
         if record
             .owner_user_id
             .as_deref()
@@ -548,7 +521,7 @@ async fn owned_node(
         }
         return Ok(record);
     }
-    if record.mode != NodeMode::Remote
+    if record.mode() != NodeMode::Remote
         || record.owner_user_id.as_deref() != Some(actor.user_id.as_str())
     {
         return Err(not_found());
@@ -598,7 +571,7 @@ fn unavailable() -> TalosError {
 fn denied() -> TalosError {
     TalosError::new(
         ErrorCode::PermissionDenied,
-        "Personal products operate only their embedded Worker.",
+        "Personal products operate only their local Worker.",
     )
 }
 
@@ -665,10 +638,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn owned_node_accepts_embedded_local_computer_for_authenticated_actor() {
+    async fn owned_node_accepts_local_computer_for_authenticated_actor() {
         let storage = talos_store::in_memory_storage().await.unwrap();
         let store = Arc::new(SqliteNodeStore::new(&storage));
-        store.upsert_embedded(NodeStatus::Enabled, 1).await.unwrap();
+        store.upsert_local(NodeStatus::Enabled, 1).await.unwrap();
         let nodes = NodeAccess::local(store, Default::default());
         let alice = Actor::new("alice");
 
@@ -676,12 +649,12 @@ mod tests {
             .get_node(
                 &alice,
                 GetNodeRequest {
-                    node_id: "embedded".into(),
+                    node_id: LOCAL_COMPUTER_ID.into(),
                 },
             )
             .await
             .unwrap();
-        assert_eq!(info.node_id, "embedded");
-        assert_eq!(info.mode, NodeMode::Embedded);
+        assert_eq!(info.node_id, LOCAL_COMPUTER_ID);
+        assert_eq!(info.mode, NodeMode::Local);
     }
 }

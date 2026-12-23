@@ -372,11 +372,14 @@ mod tests {
             limit: 10,
             message_limit: 64,
         };
-        let embedded_guard = bindings.bind("embedded", &context).await.unwrap();
+        let embedded_guard = bindings
+            .bind(talos_types::LOCAL_COMPUTER_ID, &context)
+            .await
+            .unwrap();
         let embedded = resolve(&context).unwrap();
         assert_eq!(
             embedded.session_history_reader.source_node_id().as_deref(),
-            Some("embedded")
+            Some(talos_types::LOCAL_COMPUTER_ID)
         );
         let initial = embedded
             .session_history_reader
@@ -476,7 +479,7 @@ mod tests {
         );
         assert_eq!(
             embedded.session_history_reader.source_node_id().as_deref(),
-            Some("embedded")
+            Some(talos_types::LOCAL_COMPUTER_ID)
         );
         drop(registered_guard);
         assert!(
@@ -542,8 +545,13 @@ mod tests {
                 })
             })
         }));
-        let _guard = bindings.bind("embedded", &root).await.unwrap();
-        let _child_guard = bindings.inherit(&root, "embedded", &child, None).unwrap();
+        let _guard = bindings
+            .bind(talos_types::LOCAL_COMPUTER_ID, &root)
+            .await
+            .unwrap();
+        let _child_guard = bindings
+            .inherit(&root, talos_types::LOCAL_COMPUTER_ID, &child, None)
+            .unwrap();
         let resolve = bindings.resolver(Arc::new(talos_tools::ToolRegistry::default()));
         let tools = resolve(&root).unwrap().tool_executor;
         let control = tools

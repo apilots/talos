@@ -9,8 +9,8 @@ impl TalosService {
         request: agent_protocol::ProfileRetentionRequest,
     ) -> ServiceResult<Option<u64>> {
         let node = target.node_id.as_str();
-        if node != "embedded"
-            || target.mode != talos_types::NodeMode::Embedded
+        if node != talos_types::LOCAL_COMPUTER_ID
+            || target.mode() != talos_types::NodeMode::Local
             || target.status != talos_types::NodeStatus::Enabled
         {
             return Ok(None);
@@ -42,7 +42,7 @@ impl TalosService {
         let _ownership = self.turns.pin_session(session_id)?;
         let _execution_guard = self
             .execution_gate
-            .for_key(&session.execution_node_id)
+            .for_key(talos_types::LOCAL_COMPUTER_ID)
             .write_owned()
             .await;
         self.turns.refresh_worker_state(&session).await?;
@@ -98,8 +98,7 @@ impl TalosService {
                             "Dream Memory Session no longer exists.",
                         )
                     })?;
-                if current.execution_node_id != session.execution_node_id
-                    || current.agent_id != session.agent_id
+                if current.agent_id != session.agent_id
                     || current.user_id != session.user_id
                     || current.workspace_id != session.workspace_id
                 {

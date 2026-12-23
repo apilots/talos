@@ -55,7 +55,7 @@ describe("ChatSessionPage composer", () => {
   afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
   it.each([
-    ["Agent conversation", { nodeId: "embedded", agentId: "reviewer" }],
+    ["Agent conversation", { nodeId: "local", agentId: "reviewer" }],
     ["standard conversation", undefined],
   ])("aligns the %s composer container horizontally with the timeline", (_label, agentRef) => {
     const { container } = render(
@@ -146,5 +146,5 @@ vi.mock("@/features/computers", () => ({
   useLocalComputer: () => ({}),
   useProductScope: () => "test-scope",
   useComputer: (nodeId?: string) => ({ data: nodeId ? { available: true } : undefined }),
-  useComputers: () => ({ selectedId: "embedded" }),
+  useComputers: () => ({ selectedId: "local" }),
 }));

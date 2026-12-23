@@ -12,9 +12,9 @@ use talos_error::{TalosError, TalosResult};
 use talos_storage::Row;
 use talos_types::{ContextUsage, SessionConf, SessionUsage, TokenUsage, DEFAULT_SESSION_TITLE};
 
-pub(super) const SESSION_COLUMNS: &str = "session_key, session_kind, agent_id, execution_node_id, tree_root_session_id, user_id, source_type, source_provider, created_at, workspace_id, project_id";
+pub(super) const SESSION_COLUMNS: &str = "session_key, session_kind, agent_id, tree_root_session_id, user_id, source_type, source_provider, created_at, workspace_id, project_id";
 
-pub(super) const HYDRATED_SESSION_SELECT: &str = "sessions.session_key, sessions.session_kind, sessions.agent_id, sessions.execution_node_id, sessions.tree_root_session_id, sessions.user_id, sessions.source_type, sessions.source_provider, sessions.created_at, sessions.workspace_id, sessions.project_id,
+pub(super) const HYDRATED_SESSION_SELECT: &str = "sessions.session_key, sessions.session_kind, sessions.agent_id, sessions.tree_root_session_id, sessions.user_id, sessions.source_type, sessions.source_provider, sessions.created_at, sessions.workspace_id, sessions.project_id,
     COALESCE(sessions.workspace_user_id, sessions.user_id) AS namespace,
     COALESCE(
         NULLIF(sessions.title, ''),
@@ -131,11 +131,6 @@ impl SqliteSessionStore {
             TalosError::internal("Session is missing its agent binding.")
                 .context(format!("session '{id}' is missing its agent binding"))
         })?;
-        let execution_node_id = row.opt_trimmed("execution_node_id").ok_or_else(|| {
-            TalosError::internal("Session is missing its execution node binding.").context(format!(
-                "session '{id}' is missing its execution node binding"
-            ))
-        })?;
         let workspace_id = row.opt_trimmed("workspace_id").ok_or_else(|| {
             TalosError::internal("Session is missing its workspace binding.")
                 .context(format!("session '{id}' is missing its workspace binding"))
@@ -145,7 +140,6 @@ impl SqliteSessionStore {
             id,
             session_kind: row.enum_col("session_kind", "session kind")?,
             agent_id,
-            execution_node_id,
             tree_root_session_id,
             workspace_id,
             user_id: row.get_string("user_id").unwrap_or_default(),
@@ -222,7 +216,6 @@ impl SqliteSessionStore {
             id: binding.id,
             session_kind: binding.session_kind,
             agent_id: binding.agent_id,
-            execution_node_id: binding.execution_node_id,
             tree_root_session_id: binding.tree_root_session_id,
             workspace_id: binding.workspace_id,
             title,
@@ -248,7 +241,7 @@ impl SqliteSessionStore {
 
     pub(super) async fn fetch_session_row(&self, session_key: &str) -> TalosResult<Option<Row>> {
         let sql = format!(
-            "SELECT {SESSION_COLUMNS} FROM sessions WHERE session_key = ? AND registered = 1"
+            "SELECT {SESSION_COLUMNS} FROM sessions WHERE session_key = ? AND settings IS NOT NULL"
         );
         self.storage.query_opt(&sql, &[session_key]).await
     }
@@ -258,7 +251,7 @@ impl SqliteSessionStore {
         session_key: &str,
     ) -> TalosResult<Option<Row>> {
         let sql = format!(
-            "SELECT {HYDRATED_SESSION_SELECT} FROM sessions WHERE session_key = ? AND registered = 1 AND retired = 0"
+            "SELECT {HYDRATED_SESSION_SELECT} FROM sessions WHERE session_key = ? AND settings IS NOT NULL AND retired = 0"
         );
         self.storage.query_opt(&sql, &[session_key]).await
     }

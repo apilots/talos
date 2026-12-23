@@ -95,7 +95,7 @@ impl MockGatewayState {
         SessionInfo {
             agent_id: None,
             session_kind: talos_types::SessionKind::Standard,
-            node_id: "embedded".into(),
+            node_id: talos_types::LOCAL_COMPUTER_ID.into(),
             id: self.session_id.clone(),
             title: "Untitled Session".to_string(),
             user_id: "test-user".to_string(),

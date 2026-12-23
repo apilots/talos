@@ -1,9 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   aggregateAllComputersPage,
+  AppProtocol,
   compareAllComputersSortKey,
   formatAgentQualifiedName,
   parseAgentQualifiedName,
+  TalosApiError,
+  TalosHttpError,
   type AllComputersSortKey,
   type ComputerDescriptor,
 } from "../index";
@@ -197,6 +200,58 @@ describe("All Computers resilience & boundaries", () => {
       "comp-b:b2",
       "comp-b:b3",
     ]);
+  });
+
+  it("rethrows client validation errors (TalosApiError invalidRequest/invalidCursor/invalidName and HTTP 400) instead of marking Computers unreachable", async () => {
+    const onlineComputers: ComputerDescriptor[] = [
+      { nodeId: "comp-a", displayName: "Alpha", available: true },
+      { nodeId: "comp-b", displayName: "Beta", available: true },
+    ];
+
+    const validationErrors: Error[] = [
+      new TalosApiError({
+        code: AppProtocol.ErrorCode.InvalidRequest,
+        message: "Agent list limit must be between 1 and 100.",
+        localization: null,
+      }),
+      new TalosApiError({
+        code: AppProtocol.ErrorCode.InvalidCursor,
+        message: "Invalid cursor.",
+        localization: null,
+      }),
+      new TalosApiError({
+        code: AppProtocol.ErrorCode.InvalidName,
+        message: "Invalid query name.",
+        localization: null,
+      }),
+      new TalosHttpError({
+        status: 400,
+        statusText: "Bad Request",
+        body: "Bad Request",
+        url: "https://talos.test/v1/agents",
+        method: "GET",
+      }),
+    ];
+
+    for (const validationError of validationErrors) {
+      await expect(
+        aggregateAllComputersPage({
+          computers: onlineComputers,
+          limit: 10,
+          fetchComputerPage: (computer) => {
+            if (computer.nodeId === "comp-b") {
+              return Promise.reject(validationError);
+            }
+            return Promise.resolve([datasets["comp-a"][0]]);
+          },
+          sortKeyOf: (item, computer) => ({
+            timestamp: item.updatedAt,
+            computerId: computer.nodeId,
+            resourceId: item.id,
+          }),
+        }),
+      ).rejects.toBe(validationError);
+    }
   });
 });
 

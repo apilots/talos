@@ -37,7 +37,7 @@ async fn timeline_positions_are_owned_and_independent_of_journal_offsets() {
     let page = store.session_timeline("alice", request()).await.unwrap();
     assert_eq!(page.positions.len(), 1);
     let first = &page.positions[0];
-    assert_ne!(Some(first.event_seq), first.worker_offset);
+    assert_ne!(Some(first.event_seq), first.execution_event_offset);
     assert_eq!(first.sequence, Some(1));
     assert!(!first.terminal);
     let mut active = request();

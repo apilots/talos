@@ -9,10 +9,7 @@ async fn offline_desktop_reads_its_own_session_without_falling_back_for_remote_p
 
     let fixture = DesktopFixture::new().await;
     let mut record = session_record();
-    record.execution_node_id = "embedded".into();
-    record.agent_id = fixture.runtime.worker.as_ref().unwrap().deployments()[0]
-        .agent_id
-        .clone();
+    record.agent_id = fixture.runtime.worker.as_ref().unwrap().deployments()[0].clone();
     let model_selection =
         talos_types::resolve_default_model_selection(&fixture.config.llm).unwrap();
     record.conf.model_selection = Some(model_selection);
@@ -31,7 +28,10 @@ async fn offline_desktop_reads_its_own_session_without_falling_back_for_remote_p
     let request =
         ClientRequest::decode("session/get", Some(json!({"sessionId":record.id}))).unwrap();
     let response = host.dispatch(&actor, request).await.unwrap();
-    assert_eq!(response.body["session"]["nodeId"], record.execution_node_id);
+    assert_eq!(
+        response.body["session"]["nodeId"],
+        talos_types::LOCAL_COMPUTER_ID
+    );
     let mut remote =
         ClientRequest::decode("session/get", Some(json!({"sessionId":record.id}))).unwrap();
     remote.computer_id = Some("remote-computer".into());
@@ -134,7 +134,7 @@ async fn desktop_agent_management_forwards_remote_computer_scope_and_rejects_mis
         ),
     ] {
         let mut mismatch = ClientRequest::decode(method, Some(params.clone())).unwrap();
-        mismatch.computer_id = Some("embedded".into());
+        mismatch.computer_id = Some(talos_types::LOCAL_COMPUTER_ID.into());
         assert!(matches!(
             host.dispatch(&actor, mismatch).await,
             Err(error) if error.code == ErrorCode::PermissionDenied

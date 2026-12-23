@@ -1,11 +1,8 @@
 use super::*;
 use crate::test_support::{with_worker_environment, NoopAgentCoordinator};
 use talos_config::{TalosPaths, WorkspaceConfig, WorkspaceDefinition};
-use talos_store::{
-    project::{ProjectStore, SqliteProjectStore},
-    session::SqliteSessionStore,
-};
-use talos_types::{SessionConf, TalosConfig};
+use talos_store::{project::SqliteProjectStore, session::SqliteSessionStore};
+use talos_types::{TalosConfig, LOCAL_COMPUTER_ID};
 
 #[tokio::test]
 async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes() {
@@ -48,25 +45,22 @@ async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes()
     use talos_store::node::NodeStore;
     let node_store = Arc::new(talos_store::node::SqliteNodeStore::new(&storage));
     node_store
-        .upsert_embedded(talos_types::NodeStatus::Enabled, 1)
+        .upsert_local(talos_types::NodeStatus::Enabled, 1)
         .await
         .unwrap();
-    let nodes = crate::NodeAccess::local(node_store, Default::default());
-    let node_id = "embedded".to_string();
+    let node_id = LOCAL_COMPUTER_ID.to_string();
     let store = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
     let service = SessionService::new(
         store,
         Arc::new(SqliteProjectStore::new(storage).await.unwrap()),
         coordinator,
-    )
-    .with_managed_nodes(nodes);
+    );
     let record = service
         .create_session(CreateSessionParams {
             session_id: Some("remote-session".into()),
             source: talos_types::talos::SessionSource::http(),
             user_id: "user-1".into(),
             target_agent: "default".into(),
-            execution_node_id: node_id.clone(),
             model_selection: None,
             conf: None,
             workspace_id: "pc".into(),
@@ -139,42 +133,4 @@ async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes()
         service.session_info(&record).await.unwrap().id,
         "remote-session"
     );
-}
-
-#[tokio::test]
-async fn project_binding_rejects_another_worker_before_session_is_persisted() {
-    let storage = talos_store::in_memory_storage().await.unwrap();
-    let projects = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
-    let project = projects
-        .create_project_on_node(
-            "Project",
-            std::path::Path::new("/worker-only"),
-            "user-1",
-            "worker-a",
-        )
-        .await
-        .unwrap();
-    let service = crate::test_support::session_service(
-        Arc::new(SqliteSessionStore::new(storage).await.unwrap()),
-        projects,
-        TalosConfig::default(),
-    )
-    .await;
-    let result = service
-        .create_session(CreateSessionParams {
-            session_id: Some("session-1".into()),
-            source: talos_types::talos::SessionSource::http(),
-            user_id: "user-1".into(),
-            target_agent: "default".into(),
-            execution_node_id: "worker-b".into(),
-            model_selection: None,
-            conf: Some(SessionConf::default()),
-            workspace_id: "default".into(),
-            project_id: Some(project.project_id),
-            current_directory: None,
-        })
-        .await;
-    assert!(result
-        .unwrap_err()
-        .is_code(talos_error::ErrorCode::InvalidRequest));
 }

@@ -73,8 +73,14 @@ impl SqliteExecutionStore {
 
     /// Preserve the open-mode native-job boundary for orphaned historical usage.
     pub async fn verify_anonymous_profile_owner(&self, user: &str) -> TalosResult<()> {
-        let foreign: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM turn_usage WHERE user_id NOT IN (?, 'anonymous', 'embedded'))")
-            .bind(user).fetch_one(&self.pool).await.map_err(database_error)?;
+        let foreign: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM turn_usage WHERE user_id NOT IN (?, 'anonymous', ?))",
+        )
+        .bind(user)
+        .bind(talos_types::LOCAL_COMPUTER_ID)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(database_error)?;
         if foreign {
             return Err(TalosError::new(
                 ErrorCode::PermissionDenied,
@@ -159,7 +165,7 @@ impl SqliteExecutionStore {
              FROM sessions s
              WHERE COALESCE(s.workspace_user_id,s.user_id)=?
                AND (s.settings IS NOT NULL OR s.initial_statistics IS NOT NULL
-                    OR s.registered=1 OR NULLIF(s.title,'') IS NOT NULL OR s.pinned<>0)
+                    OR NULLIF(s.title,'') IS NOT NULL OR s.pinned<>0)
                AND (s.binding_json IS NULL OR (s.retired=0
                  AND json_extract(s.binding_json,'$.workspace.user_id')=?
                  AND json_extract(s.binding_json,'$._execution_scope.tree_identity.type')='primary'))",
@@ -176,13 +182,12 @@ impl SqliteExecutionStore {
             let live_count = (user_turns.max(0) as u64).saturating_mul(2);
             message_count = message_count.saturating_add(initial_count.saturating_add(live_count));
         }
-        let project_count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM projects WHERE user_id=? AND directory IS NOT NULL",
-        )
-        .bind(user)
-        .fetch_one(&self.pool)
-        .await
-        .map_err(database_error)?;
+        let project_count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM projects WHERE user_id=?")
+                .bind(user)
+                .fetch_one(&self.pool)
+                .await
+                .map_err(database_error)?;
         Ok((session_count, message_count, project_count as u64))
     }
 }
@@ -199,7 +204,7 @@ mod tests {
             .await
             .unwrap();
         for (user, id) in [("alice", "local"), ("other", "private")] {
-            sqlx::query("INSERT INTO sessions(session_key,user_id,agent_id,generation,pinned,initial_statistics,registered) VALUES(?,?,'agent',0,0,?,0)")
+            sqlx::query("INSERT INTO sessions(session_key,user_id,agent_id,generation,pinned,initial_statistics) VALUES(?,?,'agent',0,0,?)")
                 .bind(id)
                 .bind(user)
                 .bind(

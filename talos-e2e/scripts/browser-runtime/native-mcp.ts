@@ -22,10 +22,10 @@ async function run(){console.log("NATIVE_MCP_START");await app.whenReady();conso
  try {
   console.log("CONNECTING");await controller.connect();console.log("CONNECTED");
   const actor=await controller.invoke<P.UserCurrentResponse>("user/current",{});desktopBrowserHost.workspace.bind(actor.user.user_id);
-  console.log('READ_BROWSER');const state=await controller.invoke<P.BrowserSnapshot>('browser/operate',{nodeId:'embedded',operation:{kind:'read'}});
+  console.log('READ_BROWSER');const state=await controller.invoke<P.BrowserSnapshot>('browser/operate',{nodeId:'local',operation:{kind:'read'}});
   assert.equal(state.host,'desktop');assert.equal(state.display.kind,'unavailable');assert.equal(state.selectedTargetId,'managed');
   const upload=await controller.invoke<P.FileUploadResponse>('file/upload',{request:{filename:'browser-upload.png',scope:{type:'personal'},tags:[],metadata:{}},dataBase64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5n8AAAAASUVORK5CYII='});
-  const operate=(operation:P.BrowserOperation)=>controller.invoke<P.BrowserSnapshot>('browser/operate',{nodeId:'embedded',operation});
+  const operate=(operation:P.BrowserOperation)=>controller.invoke<P.BrowserSnapshot>('browser/operate',{nodeId:'local',operation});
   async function idleSnapshot(){
     let observed=await operate({kind:'read'});
     for(let attempt=0;observed.control.owner.kind==='agent'&&attempt<50;attempt++){
@@ -38,7 +38,7 @@ async function run(){console.log("NATIVE_MCP_START");await app.whenReady();conso
   async function task(mode:P.BrowserTargetKind,historyFile:string){
     const before=await idleSnapshot();assert.equal(before.selectedTargetId,mode);
     const sessionId=randomUUID();
-    await controller.invoke('turn/start',{nodeId:'embedded',sessionId,input:{content:[{type:'text',text:'Run the deterministic browser acceptance in '+mode+'. BROWSER_UPLOAD_FILE_ID='+upload.file.fileId},{type:'file',fileId:upload.file.fileId}]},modelSelection:{modelRef:{provider:'browser-fixture',id:'browser-fixture'},reasoningEffort:null},projectId:null,currentDirectory:null,userPermissionMode:'fullAccess',clientRequestId:randomUUID()});
+    await controller.invoke('turn/start',{nodeId:'local',sessionId,input:{content:[{type:'text',text:'Run the deterministic browser acceptance in '+mode+'. BROWSER_UPLOAD_FILE_ID='+upload.file.fileId},{type:'file',fileId:upload.file.fileId}]},modelSelection:{modelRef:{provider:'browser-fixture',id:'browser-fixture'},reasoningEffort:null},projectId:null,currentDirectory:null,userPermissionMode:'fullAccess',clientRequestId:randomUUID()});
     await controller.invoke('event/subscribe',{sessionId,turnId:null,sinceEventId:null,replayLimit:50,closeWhenIdle:false,closeOnTerminal:false});
     const deadline=Date.now()+90000;let history:P.SessionHistoryResponse|undefined;
     while(Date.now()<deadline){history=await controller.invoke<P.SessionHistoryResponse>('session/history',{sessionId,limit:100,cursor:null});if(JSON.stringify(history).includes('BROWSER_WORKER_ACCEPTANCE_OK'))break;await new Promise(resolve=>setTimeout(resolve,200));}

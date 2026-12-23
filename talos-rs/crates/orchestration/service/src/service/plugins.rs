@@ -13,7 +13,7 @@ impl TalosService {
         let node = request
             .node_id
             .take()
-            .unwrap_or_else(|| "embedded".to_owned());
+            .unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned());
         let environment = self.worker_environment(actor, Some(&node)).await?;
         environment
             .list_plugin_sources(crate::access::worker_environment_context(actor), request)
@@ -27,7 +27,7 @@ impl TalosService {
         let node = request
             .node_id
             .take()
-            .unwrap_or_else(|| "embedded".to_owned());
+            .unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned());
         let environment = self.worker_environment(actor, Some(&node)).await?;
         environment
             .add_plugin_source(crate::access::worker_environment_context(actor), request)
@@ -41,7 +41,7 @@ impl TalosService {
         let node = request
             .node_id
             .take()
-            .unwrap_or_else(|| "embedded".to_owned());
+            .unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned());
         let environment = self.worker_environment(actor, Some(&node)).await?;
         environment
             .refresh_plugin_source(crate::access::worker_environment_context(actor), request)
@@ -55,7 +55,7 @@ impl TalosService {
         let node = request
             .node_id
             .take()
-            .unwrap_or_else(|| "embedded".to_owned());
+            .unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned());
         let environment = self.worker_environment(actor, Some(&node)).await?;
         environment
             .remove_plugin_source(crate::access::worker_environment_context(actor), request)
@@ -69,7 +69,7 @@ impl TalosService {
         let node = request
             .node_id
             .take()
-            .unwrap_or_else(|| "embedded".to_owned());
+            .unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned());
         let environment = self.worker_environment(actor, Some(&node)).await?;
         environment
             .search_plugins(crate::access::worker_environment_context(actor), request)
@@ -83,7 +83,7 @@ impl TalosService {
         let node = request
             .node_id
             .take()
-            .unwrap_or_else(|| "embedded".to_owned());
+            .unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned());
         let environment = self.worker_environment(actor, Some(&node)).await?;
         environment
             .list_plugins(crate::access::worker_environment_context(actor), request)
@@ -97,7 +97,7 @@ impl TalosService {
         let node = request
             .node_id
             .take()
-            .unwrap_or_else(|| "embedded".to_owned());
+            .unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned());
         let environment = self.worker_environment(actor, Some(&node)).await?;
         environment
             .read_plugin(crate::access::worker_environment_context(actor), request)
@@ -111,7 +111,7 @@ impl TalosService {
         let node = request
             .node_id
             .take()
-            .unwrap_or_else(|| "embedded".to_owned());
+            .unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned());
         let environment = self.worker_environment(actor, Some(&node)).await?;
         let prepared = environment
             .prepare_plugin_change(
@@ -151,7 +151,7 @@ impl TalosService {
         let node = request
             .node_id
             .take()
-            .unwrap_or_else(|| "embedded".to_owned());
+            .unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned());
         let environment = self.worker_environment(actor, Some(&node)).await?;
         let prepared = environment
             .prepare_plugin_change(
@@ -191,7 +191,7 @@ impl TalosService {
         let node = request
             .node_id
             .take()
-            .unwrap_or_else(|| "embedded".to_owned());
+            .unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned());
         let environment = self.worker_environment(actor, Some(&node)).await?;
         environment
             .uninstall_plugin(crate::access::worker_environment_context(actor), request)
@@ -205,7 +205,7 @@ impl TalosService {
         let node = request
             .node_id
             .take()
-            .unwrap_or_else(|| "embedded".to_owned());
+            .unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned());
         let environment = self.worker_environment(actor, Some(&node)).await?;
         environment
             .enable_plugin(crate::access::worker_environment_context(actor), request)
@@ -219,7 +219,7 @@ impl TalosService {
         let node = request
             .node_id
             .take()
-            .unwrap_or_else(|| "embedded".to_owned());
+            .unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned());
         let environment = self.worker_environment(actor, Some(&node)).await?;
         environment
             .disable_plugin(crate::access::worker_environment_context(actor), request)
@@ -288,7 +288,7 @@ impl TalosService {
         let node = request
             .node_id
             .take()
-            .unwrap_or_else(|| "embedded".to_owned());
+            .unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned());
         let environment = self.worker_environment(actor, Some(&node)).await?;
         environment
             .list_mcp_servers(crate::access::worker_environment_context(actor), request)
@@ -302,7 +302,7 @@ impl TalosService {
         let node = request
             .node_id
             .take()
-            .unwrap_or_else(|| "embedded".to_owned());
+            .unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned());
         let environment = self.worker_environment(actor, Some(&node)).await?;
         environment
             .read_mcp_authentication(crate::access::worker_environment_context(actor), request)
@@ -316,7 +316,7 @@ impl TalosService {
         let node = request
             .node_id
             .take()
-            .unwrap_or_else(|| "embedded".to_owned());
+            .unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned());
         let environment = self.worker_environment(actor, Some(&node)).await?;
         environment
             .update_mcp_credentials(crate::access::worker_environment_context(actor), request)
@@ -330,7 +330,7 @@ impl TalosService {
         let node = request
             .node_id
             .take()
-            .unwrap_or_else(|| "embedded".to_owned());
+            .unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned());
         let environment = self.worker_environment(actor, Some(&node)).await?;
         environment
             .import_mcp_server(crate::access::worker_environment_context(actor), request)

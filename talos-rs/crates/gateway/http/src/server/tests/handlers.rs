@@ -828,27 +828,16 @@ async fn project_list_http_and_rpc_filter_retained_projects_by_actor_and_compute
     };
     let temp = tempfile::tempdir().unwrap();
     let directory = temp.path().join("retained-project");
-    let remote_directory = temp.path().join("remote-retained-project");
     let projects = SqliteProjectStore::in_memory().await.unwrap();
     let local = projects
-        .create_project_on_node("local-project", &directory, &owner.user_id, "embedded")
+        .create_project_for_owner("local-project", &directory, &owner.user_id)
         .await
         .unwrap();
     let other_proj = projects
-        .create_project_on_node("other-project", &directory, &other.user_id, "embedded")
-        .await
-        .unwrap();
-    let remote = projects
-        .create_project_on_node(
-            "remote-project",
-            &remote_directory,
-            &owner.user_id,
-            "offline-worker",
-        )
+        .create_project_for_owner("other-project", &directory, &other.user_id)
         .await
         .unwrap();
     let worker_projects = vec![local.clone(), other_proj.clone()];
-    assert_ne!(remote.project_id, local.project_id);
     let state = build_test_state(TestStateConfig {
         project_store: Some(Arc::new(projects)),
         worker_projects,
@@ -860,9 +849,9 @@ async fn project_list_http_and_rpc_filter_retained_projects_by_actor_and_compute
 
     let public_id = "ad2353e8-d6b5-4347-a925-a962934228b5";
     for (authorized_local, expected) in [
-        (Some(public_id), vec![local.project_id.as_str()]),
-        (Some("different-computer"), vec![]),
-        (None, vec![]),
+        (Some(public_id), Some(vec![local.project_id.as_str()])),
+        (Some("different-computer"), None),
+        (None, None),
     ] {
         let mut scope = crate::SelectedComputer {
             computer_id: public_id.into(),
@@ -881,21 +870,36 @@ async fn project_list_http_and_rpc_filter_retained_projects_by_actor_and_compute
             )
             .await
             .unwrap();
-        let listed: ProjectListResponse = response_success_json(response).await;
-        assert_eq!(
-            listed
-                .projects
-                .iter()
-                .map(|p| p.project_id.as_str())
-                .collect::<Vec<_>>(),
-            expected
-        );
+        if let Some(expected) = expected {
+            let listed: ProjectListResponse = response_success_json(response).await;
+            assert_eq!(
+                listed
+                    .projects
+                    .iter()
+                    .map(|p| p.project_id.as_str())
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        } else {
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        }
     }
-    let local_project = (local.project_id.as_str(), "embedded");
-    let other_project = (other_proj.project_id.as_str(), "embedded");
+    let local_project = (local.project_id.as_str(), talos_types::LOCAL_COMPUTER_ID);
+    let other_project = (
+        other_proj.project_id.as_str(),
+        talos_types::LOCAL_COMPUTER_ID,
+    );
     let cases: &[(_, _, &[_])] = &[
-        (&owner, Some("embedded"), &[local_project]),
-        (&other, Some("embedded"), &[other_project]),
+        (
+            &owner,
+            Some(talos_types::LOCAL_COMPUTER_ID),
+            &[local_project],
+        ),
+        (
+            &other,
+            Some(talos_types::LOCAL_COMPUTER_ID),
+            &[other_project],
+        ),
     ];
     for &(actor, node_id, expected) in cases {
         let uri = match node_id {

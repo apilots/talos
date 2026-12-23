@@ -77,8 +77,8 @@ def workspace(cluster):
     session, answer, events = cluster.turn('alice', f"Use Bash once to run: printf '{marker}' > {filename}. Then reply exactly {marker}.", node_id=node_id, project_id=project['project_id'])
     require(marker in answer and (Path(created['path']) / filename).read_text() == marker, 'Turn did not execute in selected Project')
     require(any(event['payload']['type'] == 'messageBlockDelta' for event in events), 'No live feedback from Worker')
-    stored = cluster.node_query('alice-b', 'SELECT execution_node_id, workspace_id, project_id FROM sessions WHERE session_key=?', (session,))
-    require(stored == [('embedded', info['workspaceId'], project['project_id'])], f'Session did not persist target Worker defaults: {stored!r}')
+    stored = cluster.node_query('alice-b', 'SELECT workspace_id, project_id FROM sessions WHERE session_key=?', (session,))
+    require(stored == [(info['workspaceId'], project['project_id'])], f'Session did not persist target Worker defaults: {stored!r}')
     sessions = data(http(f'{cluster.url}/v1/sessions?{query}', token=token, computer_id=node_id))['sessions']
     require(any(item['id'] == session and item['nodeId'] == node_id for item in sessions), 'Session node projection/filter missing')
     other_node_id = cluster.nodes['alice-a']['node_id']

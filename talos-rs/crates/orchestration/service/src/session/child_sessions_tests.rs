@@ -59,7 +59,7 @@ async fn test_services() -> TestServices {
     );
     let projects = Arc::new(SqliteProjectStore::new(storage).await.unwrap());
     let project = projects
-        .create_project_on_node("Project", workspace.path(), "user-1", "embedded")
+        .create_project_for_owner("Project", workspace.path(), "user-1")
         .await
         .unwrap();
     let project_id = project.project_id;

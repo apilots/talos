@@ -150,11 +150,11 @@ impl SqliteExecutionStore {
 
         let mut tx = self.pool.begin().await.map_err(database_error)?;
         sqlx::query(
-            "INSERT INTO sessions(session_key,user_id,agent_id,workspace_id,binding_json,forked_from_session_id,forked_at_turn_id,log_end,registered)
-             VALUES (?,?,?,?,?,?,?,?,0)
+            "INSERT INTO sessions(session_key,user_id,agent_id,workspace_id,binding_json,forked_from_session_id,forked_at_turn_id,log_end)
+             VALUES (?,?,?,?,?,?,?,?)
              ON CONFLICT(session_key) DO UPDATE SET
                  binding_json=excluded.binding_json,
-                 workspace_id=CASE WHEN sessions.registered=0 THEN excluded.workspace_id ELSE sessions.workspace_id END,
+                 workspace_id=CASE WHEN sessions.settings IS NULL THEN excluded.workspace_id ELSE sessions.workspace_id END,
                  forked_from_session_id=excluded.forked_from_session_id,
                  forked_at_turn_id=excluded.forked_at_turn_id,
                  log_end=excluded.log_end

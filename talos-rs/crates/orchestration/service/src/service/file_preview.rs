@@ -113,10 +113,10 @@ impl TalosService {
             }
             FilePreviewSource::SessionPath { session_id, path } => {
                 let session = self.access.load_session(actor, &session_id).await?;
-                target.selected_computer = Some(session.execution_node_id.clone());
+                target.selected_computer = Some(LOCAL_COMPUTER_ID.to_owned());
                 let environment = self
                     .access
-                    .worker_environment(actor, &session.execution_node_id)
+                    .worker_environment(actor, LOCAL_COMPUTER_ID)
                     .await?;
                 let saved = self.sessions.build_agent_session_context(&session).await?;
                 // Validate the saved Workspace even when a checkout overrides its root.

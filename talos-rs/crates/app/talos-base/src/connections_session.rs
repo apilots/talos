@@ -109,6 +109,10 @@ impl ConnectionsSession {
         self.leases.borrow().is_some()
     }
 
+    pub(crate) fn cancel(&self) {
+        self.shutdown.cancel();
+    }
+
     pub async fn shutdown(self) -> TalosResult<()> {
         self.shutdown.cancel();
         let active_lease = self.task.await.map_err(|error| {
@@ -153,16 +157,9 @@ impl ConnectionsSession {
     pub async fn verify_saved_credential(
         client: &ConnectionsClient,
         credential: &ConnectionAuth,
-        system_info: Option<NodeSystemInfo>,
+        _system_info: Option<NodeSystemInfo>,
     ) -> TalosResult<()> {
-        let registered = client
-            .register(credential, ConnectionRegisterRequest { system_info })
-            .await?;
-        let lease_auth = ConnectionAuth {
-            node_id: registered.node_id,
-            token: registered.lease_token,
-        };
-        let _ = client.unregister(&lease_auth).await;
+        client.verify(credential).await?;
         Ok(())
     }
 }
@@ -368,225 +365,5 @@ fn is_transient(error: &TalosError) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    use std::sync::{
-        atomic::{AtomicUsize, Ordering},
-        Arc,
-    };
-
-    use axum::{routing::post, Json, Router};
-    use talos_error::ApiError;
-    use talos_types::{
-        ApiResponse, ConnectionHeartbeatResponse, ConnectionLeaseResponse,
-        ConnectionUnregisterResponse, PATH_CONNECTION_HEARTBEAT, PATH_CONNECTION_REGISTER,
-        PATH_CONNECTION_RENEW_LEASE, PATH_CONNECTION_UNREGISTER,
-    };
-
-    async fn spawn_test_server(router: Router) -> (String, JoinHandle<()>) {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let endpoint = format!("http://{}", listener.local_addr().unwrap());
-        let handle = tokio::spawn(async move {
-            axum::serve(listener, router).await.unwrap();
-        });
-        (endpoint, handle)
-    }
-
-    #[test]
-    fn relay_tls_trust_handles_pem_and_ca_file() {
-        let default = RelayTlsTrust::default();
-        assert_eq!(default.ca_pem(), None);
-
-        let from_pem = RelayTlsTrust::from_pem("-----BEGIN CERTIFICATE-----\nTEST\n");
-        assert_eq!(
-            from_pem.ca_pem(),
-            Some("-----BEGIN CERTIFICATE-----\nTEST\n")
-        );
-
-        let none_file = RelayTlsTrust::from_ca_file(None).unwrap();
-        assert_eq!(none_file.ca_pem(), None);
-
-        let dir = tempfile::tempdir().unwrap();
-        let ca_path = dir.path().join("ca.pem");
-        std::fs::write(&ca_path, "PEM-CONTENT").unwrap();
-        let loaded = RelayTlsTrust::from_ca_file(Some(&ca_path)).unwrap();
-        assert_eq!(loaded.ca_pem(), Some("PEM-CONTENT"));
-
-        let missing = RelayTlsTrust::from_ca_file(Some(&dir.path().join("missing.pem")));
-        assert!(missing.unwrap_err().is_code(ErrorCode::InvalidRequest));
-    }
-
-    #[tokio::test]
-    async fn session_registers_publishes_lease_heartbeats_and_unregisters_on_shutdown() {
-        let register_count = Arc::new(AtomicUsize::new(0));
-        let heartbeat_count = Arc::new(AtomicUsize::new(0));
-        let unregister_count = Arc::new(AtomicUsize::new(0));
-
-        let reg_c = Arc::clone(&register_count);
-        let hb_c = Arc::clone(&heartbeat_count);
-        let unreg_c = Arc::clone(&unregister_count);
-
-        let router = Router::new()
-            .route(
-                PATH_CONNECTION_REGISTER,
-                post(move || {
-                    let reg_c = Arc::clone(&reg_c);
-                    async move {
-                        reg_c.fetch_add(1, Ordering::SeqCst);
-                        Json(ApiResponse::success(ConnectionLeaseResponse {
-                            node_id: "node-1".into(),
-                            owner_user_id: "owner-1".into(),
-                            lease_token: "lease-tok-1".into(),
-                            lease_expires_at: chrono::Utc::now().timestamp() + 90,
-                            heartbeat_interval_secs: 1,
-                            renew_before_secs: 30,
-                        }))
-                    }
-                }),
-            )
-            .route(
-                PATH_CONNECTION_HEARTBEAT,
-                post(move || {
-                    let hb_c = Arc::clone(&hb_c);
-                    async move {
-                        hb_c.fetch_add(1, Ordering::SeqCst);
-                        Json(ApiResponse::success(ConnectionHeartbeatResponse {
-                            lease_expires_at: chrono::Utc::now().timestamp() + 90,
-                        }))
-                    }
-                }),
-            )
-            .route(
-                PATH_CONNECTION_RENEW_LEASE,
-                post(|| async {
-                    Json(ApiResponse::success(ConnectionLeaseResponse {
-                        node_id: "node-1".into(),
-                        owner_user_id: "owner-1".into(),
-                        lease_token: "lease-tok-2".into(),
-                        lease_expires_at: chrono::Utc::now().timestamp() + 90,
-                        heartbeat_interval_secs: 1,
-                        renew_before_secs: 30,
-                    }))
-                }),
-            )
-            .route(
-                PATH_CONNECTION_UNREGISTER,
-                post(move || {
-                    let unreg_c = Arc::clone(&unreg_c);
-                    async move {
-                        unreg_c.fetch_add(1, Ordering::SeqCst);
-                        Json(ApiResponse::success(ConnectionUnregisterResponse {
-                            unregistered: true,
-                        }))
-                    }
-                }),
-            );
-
-        let (endpoint, server) = spawn_test_server(router).await;
-        let client = ConnectionsClient::new(&endpoint, None).unwrap();
-        let cred = ConnectionAuth {
-            node_id: "node-1".into(),
-            token: "cred-secret".into(),
-        };
-
-        let session = ConnectionsSession::start(client, cred, None);
-        assert_eq!(session.node_id(), "node-1");
-        assert_eq!(session.endpoint(), endpoint);
-
-        let mut updates = session.lease_updates();
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while updates.borrow_and_update().is_none() {
-                updates.changed().await.unwrap();
-            }
-        })
-        .await
-        .unwrap();
-
-        assert!(session.is_connected());
-        let lease = updates.borrow().clone().unwrap();
-        assert_eq!(lease.auth.node_id, "node-1");
-        assert_eq!(lease.auth.token, "lease-tok-1");
-        assert_eq!(lease.owner_user_id, "owner-1");
-
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while heartbeat_count.load(Ordering::SeqCst) == 0 {
-                tokio::time::sleep(Duration::from_millis(25)).await;
-            }
-        })
-        .await
-        .unwrap();
-
-        session.shutdown().await.unwrap();
-        assert_eq!(register_count.load(Ordering::SeqCst), 1);
-        assert_eq!(unregister_count.load(Ordering::SeqCst), 1);
-
-        server.abort();
-    }
-
-    #[tokio::test]
-    async fn verify_saved_credential_registers_and_unregisters_cleanly() {
-        let unregister_count = Arc::new(AtomicUsize::new(0));
-        let unreg_c = Arc::clone(&unregister_count);
-
-        let router = Router::new()
-            .route(
-                PATH_CONNECTION_REGISTER,
-                post(|Json(_body): Json<ConnectionRegisterRequest>| async move {
-                    Json(ApiResponse::success(ConnectionLeaseResponse {
-                        node_id: "node-verify".into(),
-                        owner_user_id: "owner-1".into(),
-                        lease_token: "ephemeral-lease".into(),
-                        lease_expires_at: chrono::Utc::now().timestamp() + 90,
-                        heartbeat_interval_secs: 15,
-                        renew_before_secs: 30,
-                    }))
-                }),
-            )
-            .route(
-                PATH_CONNECTION_UNREGISTER,
-                post(move || {
-                    let unreg_c = Arc::clone(&unreg_c);
-                    async move {
-                        unreg_c.fetch_add(1, Ordering::SeqCst);
-                        Json(ApiResponse::success(ConnectionUnregisterResponse {
-                            unregistered: true,
-                        }))
-                    }
-                }),
-            );
-
-        let (endpoint, server) = spawn_test_server(router).await;
-        let client = ConnectionsClient::new(&endpoint, None).unwrap();
-        let cred = ConnectionAuth {
-            node_id: "node-verify".into(),
-            token: "cred-secret".into(),
-        };
-
-        ConnectionsSession::verify_saved_credential(&client, &cred, None)
-            .await
-            .unwrap();
-        assert_eq!(unregister_count.load(Ordering::SeqCst), 1);
-
-        server.abort();
-
-        let err_router = Router::new().route(
-            PATH_CONNECTION_REGISTER,
-            post(|| async {
-                (
-                    axum::http::StatusCode::UNAUTHORIZED,
-                    Json(ApiResponse::<ConnectionLeaseResponse>::error(
-                        ApiError::with_message(ErrorCode::Unauthenticated, "Rejected"),
-                    )),
-                )
-            }),
-        );
-        let (err_endpoint, err_server) = spawn_test_server(err_router).await;
-        let err_client = ConnectionsClient::new(&err_endpoint, None).unwrap();
-        let err = ConnectionsSession::verify_saved_credential(&err_client, &cred, None)
-            .await
-            .unwrap_err();
-        assert!(err.is_code(ErrorCode::Unauthenticated));
-        err_server.abort();
-    }
-}
+#[path = "connections_session_tests.rs"]
+mod tests;

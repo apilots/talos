@@ -24,9 +24,9 @@ pub(super) async fn positions(
     }
     let mut query = QueryBuilder::<Sqlite>::new(
         "SELECT t.event_seq AS event_seq, t.persisted_at,
-         t.worker_offset, t.notice_json, t.turn_id, e.sequence,
+         t.execution_event_offset, t.notice_json, t.turn_id, e.sequence,
          COALESCE(json_extract(e.settlement_json,'$.type')='finished',0) AS terminal
-         FROM timeline t LEFT JOIN execution_events e ON e.event_offset=t.worker_offset
+         FROM timeline t LEFT JOIN execution_events e ON e.event_offset=t.execution_event_offset
          WHERE t.session_id=",
     );
     query.push_bind(&request.session_id);
@@ -60,13 +60,17 @@ pub(super) async fn positions(
         query.push(" AND t.notice_json IS NOT NULL");
     }
     if request.unadmitted_only {
-        query.push(" AND NOT EXISTS (SELECT 1 FROM timeline a WHERE a.session_id=t.session_id AND a.generation=t.generation AND a.turn_id=t.turn_id AND a.worker_offset IS NOT NULL AND a.event_seq<=").push_bind(request.high_water.unwrap_or(i64::MAX)).push(")");
+        query.push(" AND NOT EXISTS (SELECT 1 FROM timeline a WHERE a.session_id=t.session_id AND a.generation=t.generation AND a.turn_id=t.turn_id AND a.execution_event_offset IS NOT NULL AND a.event_seq<=").push_bind(request.high_water.unwrap_or(i64::MAX)).push(")");
     }
-    if let Some(after) = request.after_worker_offset {
-        query.push(" AND t.worker_offset>").push_bind(after);
+    if let Some(after) = request.after_execution_event_offset {
+        query
+            .push(" AND t.execution_event_offset>")
+            .push_bind(after);
     }
-    if let Some(through) = request.through_worker_offset {
-        query.push(" AND t.worker_offset<=").push_bind(through);
+    if let Some(through) = request.through_execution_event_offset {
+        query
+            .push(" AND t.execution_event_offset<=")
+            .push_bind(through);
     }
     query.push(if request.descending {
         " ORDER BY t.event_seq DESC"
@@ -97,11 +101,19 @@ pub(super) async fn positions(
     Ok(rows
         .into_iter()
         .map(
-            |(event_seq, persisted_at, worker_offset, notice_json, turn_id, sequence, terminal)| {
+            |(
+                event_seq,
+                persisted_at,
+                execution_event_offset,
+                notice_json,
+                turn_id,
+                sequence,
+                terminal,
+            )| {
                 TimelineEntry {
                     event_seq,
                     persisted_at,
-                    worker_offset,
+                    execution_event_offset,
                     notice_json,
                     turn_id,
                     sequence: sequence.and_then(|value| u64::try_from(value).ok()),

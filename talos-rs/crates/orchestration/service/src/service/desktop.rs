@@ -48,13 +48,13 @@ impl TalosService {
         actor: &Actor,
         request: DesktopOpenRequest,
     ) -> TalosResult<DesktopViewGrant> {
-        if actor.auth_disabled && request.node_id != "embedded" {
+        if actor.auth_disabled && request.node_id != LOCAL_COMPUTER_ID {
             return Err(denied());
         }
         let node_id = self
             .connect_selected_computer(actor, &request.node_id)
             .await?;
-        if actor.auth_disabled && node_id != "embedded" {
+        if actor.auth_disabled && node_id != LOCAL_COMPUTER_ID {
             return Err(denied());
         }
         let environment = self.access.desktop_environment(actor, &node_id).await?;
@@ -176,7 +176,7 @@ impl TalosService {
             || actor.user_id != route.actor.user_id
             || expected_stream.is_some_and(|stream| stream != route.binding.stream_id)
             || actor.auth_disabled != route.actor.auth_disabled
-            || (actor.auth_disabled && route.node_id != "embedded")
+            || (actor.auth_disabled && route.node_id != LOCAL_COMPUTER_ID)
         {
             return Err(denied());
         }

@@ -77,7 +77,7 @@ class Desktop:
     def enrolled_identity(self):
         def identity():
             current = self.call('desktop/workerIdentity')
-            return current if current['nodeId'] != 'embedded' else None
+            return current if current['nodeId'] != 'local' else None
 
         return wait_for(identity, f'{self.name} Worker enrollment')
 
@@ -151,7 +151,7 @@ def run(cluster):
     second = None
     try:
         initial = first.call('desktop/workerIdentity')
-        require(initial['nodeId'] == 'embedded' and initial['controlPlaneEndpoint'] == cluster.ingress,
+        require(initial['nodeId'] == 'local' and initial['controlPlaneEndpoint'] == cluster.ingress,
                 'Fresh Desktop must expose its unregistered identity and configured Server')
         require(initial['controlPlaneTrustedCaPem'] == cluster.cert.read_text(), 'Desktop omitted its public trust roots')
         require(initial['systemInfo']['architecture'] and initial['systemInfo']['logicalCpuCount'] > 0,

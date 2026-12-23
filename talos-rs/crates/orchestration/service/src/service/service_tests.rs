@@ -447,23 +447,6 @@ async fn test_application_with_environment(
     test_application_with_storage(agent_execution, coordinator, config, environment, storage).await
 }
 
-async fn test_application_with_remote_worker(
-    storage: Arc<SqliteStorage>,
-) -> (TalosService, Arc<SqliteSessionStore>) {
-    let config = configured_test_config();
-    let remote =
-        crate::test_support::with_environment(Arc::new(TestAgentCoordinator {}), config.clone())
-            .await;
-    test_application_with_storage(
-        TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
-        remote,
-        config,
-        None,
-        storage,
-    )
-    .await
-}
-
 async fn test_application_with_storage(
     agent_execution: Arc<TestAgentExecution>,
     coordinator: Arc<dyn AgentCoordinator>,

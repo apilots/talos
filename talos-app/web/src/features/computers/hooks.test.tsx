@@ -128,7 +128,7 @@ it("shows only the unregistered local Desktop on an initial cloud failure", asyn
   computers.read.mockRejectedValue(new TypeError("Offline"));
   const { result } = show();
   await waitFor(() => expect(result.current.list.error).toBeTruthy());
-  expect(result.current.nodes.map((node) => node.nodeId)).toEqual(["embedded"]);
+  expect(result.current.nodes.map((node) => node.nodeId)).toEqual(["local"]);
   expect(result.current.total).toBe(1);
 });
 

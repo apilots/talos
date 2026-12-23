@@ -142,7 +142,11 @@ impl SqliteExecutionStore {
                     ));
                 }
             }
-            if let Some(offset) = reply.positions.iter().find_map(|row| row.worker_offset) {
+            if let Some(offset) = reply
+                .positions
+                .iter()
+                .find_map(|row| row.execution_event_offset)
+            {
                 reply.previous_offset=sqlx::query_scalar("SELECT MAX(event_offset) FROM execution_events WHERE session_id=? AND generation=? AND event_offset<?")
                   .bind(id).bind(generation).bind(offset).fetch_one(&mut *tx).await.map_err(database_error)?;
             }

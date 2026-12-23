@@ -1,6 +1,6 @@
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
-use talos_auth::{RequestIdentity, UserRole};
+use talos_auth::{ProductRequestOrigin, RequestIdentity, UserRole};
 use talos_types::{BrowserInputMode, WorkerDesktopOpen};
 use tokio_util::sync::CancellationToken;
 
@@ -56,7 +56,11 @@ async fn pair(
         input_epoch: None,
     };
     let reservation = ingress
-        .reserve(actor, "embedded".into(), binding.clone())
+        .reserve(
+            actor,
+            talos_types::LOCAL_COMPUTER_ID.into(),
+            binding.clone(),
+        )
         .await
         .unwrap();
     let worker = ingress
@@ -70,7 +74,7 @@ async fn pair(
     let viewer = ingress
         .view(
             actor,
-            "embedded".into(),
+            talos_types::LOCAL_COMPUTER_ID.into(),
             binding.stream_id,
             reservation.ticket,
         )
@@ -127,4 +131,88 @@ async fn authenticated_local_media_uses_cached_identity_and_closes_on_logout() {
     .await
     .unwrap();
     assert!(worker.stopped.is_cancelled());
+}
+
+#[tokio::test]
+async fn relay_delegated_media_succeeds_without_access_token() {
+    let ingress = ingress(Arc::new(LocalAuth(AtomicBool::new(false)))).await;
+    let actor = Actor::regular("alice").with_request_origin(ProductRequestOrigin::RelayDelegated);
+    let (worker, mut viewer) = pair(&ingress, &actor).await;
+    worker
+        .outgoing
+        .send(b"relay desktop bytes".to_vec())
+        .await
+        .unwrap();
+    assert_eq!(
+        viewer.incoming.recv().await.unwrap().unwrap(),
+        b"relay desktop bytes"
+    );
+    let err = ingress
+        .reserve(
+            &actor,
+            "registered-node".into(),
+            DesktopStreamBinding {
+                stream_id: uuid::Uuid::new_v4().to_string(),
+                target_id: "managed".into(),
+                viewer_id: uuid::Uuid::new_v4().to_string(),
+                generation: uuid::Uuid::new_v4().to_string(),
+                input_mode: BrowserInputMode::ReadOnly,
+                controller_id: None,
+                input_epoch: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(err.is_code(ErrorCode::InvalidRequest), "{err:?}");
+}
+
+#[tokio::test]
+async fn relay_delegated_rejects_credentialed_or_blank_identity_and_direct_requires_token() {
+    let ingress = ingress(Arc::new(LocalAuth(AtomicBool::new(true)))).await;
+    let binding = || DesktopStreamBinding {
+        stream_id: uuid::Uuid::new_v4().to_string(),
+        target_id: "managed".into(),
+        viewer_id: uuid::Uuid::new_v4().to_string(),
+        generation: uuid::Uuid::new_v4().to_string(),
+        input_mode: BrowserInputMode::ReadOnly,
+        controller_id: None,
+        input_epoch: None,
+    };
+
+    let with_token = Actor::regular("alice")
+        .with_access_token("verified-local-session")
+        .with_request_origin(ProductRequestOrigin::RelayDelegated);
+    assert!(ingress
+        .reserve(
+            &with_token,
+            talos_types::LOCAL_COMPUTER_ID.into(),
+            binding()
+        )
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
+
+    let blank_user =
+        Actor::regular("   ").with_request_origin(ProductRequestOrigin::RelayDelegated);
+    assert!(ingress
+        .reserve(
+            &blank_user,
+            talos_types::LOCAL_COMPUTER_ID.into(),
+            binding()
+        )
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
+
+    let direct_no_token =
+        Actor::regular("alice").with_request_origin(ProductRequestOrigin::RemoteProduct);
+    assert!(ingress
+        .reserve(
+            &direct_no_token,
+            talos_types::LOCAL_COMPUTER_ID.into(),
+            binding(),
+        )
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::Unauthenticated));
 }

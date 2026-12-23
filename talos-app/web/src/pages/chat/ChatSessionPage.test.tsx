@@ -23,7 +23,7 @@ vi.mock("@/shared/store/app-store", async () => {
 });
 
 const mocks = getChatSessionPageMocks();
-const apiMocks = vi.hoisted(() => ({ node: "embedded", gitWorktree: vi.fn(), list: vi.fn(), files: vi.fn(), draftFiles: vi.fn() }));
+const apiMocks = vi.hoisted(() => ({ node: "local", gitWorktree: vi.fn(), list: vi.fn(), files: vi.fn(), draftFiles: vi.fn() }));
 
 vi.mock("@/shared/api/client", () => ({ getTalosClient: (owner?: { sessionId?: string }) => ({
   automation: { commandCatalog: vi.fn().mockResolvedValue({ data: [] }) },
@@ -47,7 +47,7 @@ describe("ChatSessionPage", () => {
   beforeEach(() => {
     Element.prototype.scrollIntoView = vi.fn();
     resetChatSessionPageMocks();
-    apiMocks.node = "embedded";
+    apiMocks.node = "local";
     apiMocks.list.mockReset().mockResolvedValue({ data: ["goal", "loop"].map((name) => ({ name, scope: "system", enabled: true, read_only: true, path: `/actual-worker/${name}/SKILL.md` })) });
     mocks.setDraft.mockReset();
   });
@@ -89,7 +89,7 @@ describe("ChatSessionPage", () => {
       }], agentInput: ["text", "file"], defaultModelSelection: modelSelection,
     });
     renderSessionPage();
-    expect(mocks.catalog).toHaveBeenCalledWith("embedded", "reviewer");
+    expect(mocks.catalog).toHaveBeenCalledWith("local", "reviewer");
     expect(mocks.composerProps).toMatchObject({ supportedAttachmentKinds: ["file"] });
     act(() => (mocks.composerProps as { onReasoningLevelChange: (level: string) => void }).onReasoningLevelChange("high"));
     expect(mocks.mutateModel).toHaveBeenCalledWith({ ...modelSelection, reasoningEffort: "high" }, expect.anything());
@@ -106,7 +106,7 @@ describe("ChatSessionPage", () => {
     }));
     mocks.catalog.mockReturnValue({ models, defaultModelSelection: modelSelection });
     renderSessionPage();
-    expect(mocks.catalog).toHaveBeenCalledWith("embedded", "session-provider-codex");
+    expect(mocks.catalog).toHaveBeenCalledWith("local", "session-provider-codex");
     expect(mocks.composerProps).toMatchObject({ selectedModel: "codex:one" });
     const composer = mocks.composerProps as { agentProviderPicker?: unknown; onModelChange: (key: string) => void };
     expect(composer.agentProviderPicker).toBeUndefined();

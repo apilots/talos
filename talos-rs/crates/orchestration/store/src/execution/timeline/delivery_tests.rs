@@ -131,7 +131,7 @@ async fn acknowledge(store: &SqliteExecutionStore, offset: i64) {
             "alice",
             SessionTimelineRequest {
                 acknowledge_offset: Some(offset),
-                after_worker_offset: Some(0),
+                after_execution_event_offset: Some(0),
                 ..request()
             },
         )
@@ -189,7 +189,7 @@ async fn acknowledged_journal_cursor_replays_without_creating_another_fact() {
         .session_timeline(
             "alice",
             SessionTimelineRequest {
-                after_worker_offset: Some(offset + 1),
+                after_execution_event_offset: Some(offset + 1),
                 acknowledge_offset: Some(offset + 2),
                 ..request()
             }

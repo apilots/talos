@@ -69,7 +69,7 @@ impl crate::runtime::ExecutionRuntime {
         session_kind: talos_error::SessionOwnerKind,
     ) -> TalosResult<Arc<ExecutionHost>> {
         self.execution_host(session_kind, || {
-            ExecutionEngine::new("embedded".into(), self.config(), vec![])
+            ExecutionEngine::new(talos_types::LOCAL_COMPUTER_ID.into(), self.config(), vec![])
                 .with_session_policy(session_kind)
         })
     }
@@ -104,7 +104,7 @@ impl crate::runtime::ExecutionRuntime {
         let finished = execution.stopped_token();
         let host = Arc::new(ExecutionHost {
             execution,
-            binder: self.resource_binder("embedded"),
+            binder: self.resource_binder(talos_types::LOCAL_COMPUTER_ID),
             resources: Some(self.resource_bindings.clone()),
             finished,
             kind,

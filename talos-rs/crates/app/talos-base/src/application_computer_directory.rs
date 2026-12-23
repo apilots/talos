@@ -385,7 +385,7 @@ impl ApplicationHost {
                 )
             })??;
             for info in page.data {
-                if info.node_id == "embedded"
+                if info.node_id == talos_types::LOCAL_COMPUTER_ID
                     || info.owner_user_id.as_deref() != Some(&verified.user_id)
                 {
                     return Err(TalosError::authorization_denied());
@@ -451,7 +451,8 @@ impl ApplicationHost {
             }
         }
         let removed_local = local.filter(|id| {
-            id != "embedded" && merged.get(id).is_none_or(|value| value.info.is_none())
+            id != talos_types::LOCAL_COMPUTER_ID
+                && merged.get(id).is_none_or(|value| value.info.is_none())
         });
         // Remote directory entries remain in the account cache. Persist only this
         // host's confirmed identity instead of copying other Computers locally.

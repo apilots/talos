@@ -285,7 +285,9 @@ macro_rules! impl_noop_agent_coordinator {
                 _user_id: &str,
                 preferred_node_id: Option<&str>,
             ) -> TalosResult<String> {
-                Ok(preferred_node_id.unwrap_or("embedded").to_string())
+                Ok(preferred_node_id
+                    .unwrap_or(talos_types::LOCAL_COMPUTER_ID)
+                    .to_string())
             }
             async fn start(&self, _params: AgentRunParams) -> TalosResult<AgentRunExecution> {
                 unreachable!("execution is delegated by the scenario Coordinator")
@@ -392,7 +394,7 @@ impl_delegate_agent_coordinator!(EnvironmentCoordinator {
         node_id: &str,
         user_id: &str,
     ) -> TalosResult<std::sync::Arc<dyn agent_protocol::NodeEnvironment>> {
-        if self.embedded_owner.is_some() && node_id != "embedded" {
+        if self.embedded_owner.is_some() && node_id != talos_types::LOCAL_COMPUTER_ID {
             return self.delegate.node_environment(node_id, user_id).await;
         }
         Ok(self.environment.clone())

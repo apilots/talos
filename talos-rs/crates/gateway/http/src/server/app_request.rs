@@ -1,6 +1,7 @@
 //! Typed product dispatch for native clients, sharing the existing application adapter.
 use super::{
-    access::selected_actor,
+    access::selected_delegated_actor,
+    auth::RelayDelegatedAuth,
     errors::{api_success, ApiError},
     state::HttpApiState,
 };
@@ -15,6 +16,7 @@ use talos_auth::RequestIdentity;
 pub(super) async fn dispatch(
     State(state): State<Arc<HttpApiState>>,
     Extension(identity): Extension<RequestIdentity>,
+    delegated: Option<Extension<RelayDelegatedAuth>>,
     headers: HeaderMap,
     origin: Option<Extension<talos_app_protocol::relay::RelayCallbackOrigin>>,
     scope: Option<Extension<super::product_routing::SelectedComputer>>,
@@ -26,6 +28,11 @@ pub(super) async fn dispatch(
             .bind_computer_target_from_alias(&scope.computer_id, scope.requested_alias.as_deref())
             .map_err(ApiError::from_talos_error)?;
     }
+    let actor = selected_delegated_actor(
+        &identity,
+        scope.as_deref(),
+        delegated.as_ref().map(|ext| &ext.0),
+    );
     let params = match (origin.as_ref(), params) {
         (Some(_), ClientRequestParams::McpAuthenticationStart(request)) => {
             return super::plugin::start_mcp_authentication_handler(
@@ -37,7 +44,6 @@ pub(super) async fn dispatch(
             .await;
         }
         (_, ClientRequestParams::TurnStart(request)) => {
-            let actor = selected_actor(&identity, scope.as_deref());
             let idempotency_key = super::messages::start_turn_idempotency_key(
                 &headers,
                 request.client_request_id.clone(),
@@ -65,7 +71,7 @@ pub(super) async fn dispatch(
     );
     let response = adapter
         .dispatch(
-            &selected_actor(&identity, scope.as_deref()),
+            &actor,
             ClientRequest {
                 computer_id: None,
                 method,

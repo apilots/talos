@@ -189,7 +189,7 @@ impl TurnService {
         let session_id = session.id.clone();
         let outcome = self
             .execution
-            .compact(&session.execution_node_id, context)
+            .compact(talos_types::LOCAL_COMPUTER_ID, context)
             .await?;
         let settlement = self.recover_worker_settlements(&session_id).await;
         if let Err(error) = outcome {
@@ -258,7 +258,7 @@ impl TurnService {
         sessions.ensure_execution_supported(&session.id).await?;
         sessions.ensure_session_source(session).await?;
         let worker = sessions
-            .worker_environment(&session.execution_node_id, &session.user_id)
+            .worker_environment(talos_types::LOCAL_COMPUTER_ID, &session.user_id)
             .await?;
         let namespace = sessions.workspace_user_id(session).await?;
         let reply = worker
@@ -360,7 +360,7 @@ impl TurnService {
         let ownership = self.pin_session(&session.id)?;
         let _admission_guard = self
             .execution_gate
-            .for_key(&session.execution_node_id)
+            .for_key(talos_types::LOCAL_COMPUTER_ID)
             .read_owned()
             .await;
         let session_id = session.id.clone();
@@ -431,7 +431,7 @@ impl TurnService {
         };
         let execution_result = self
             .execution
-            .start(identity.clone(), &session.execution_node_id, prepare)
+            .start(identity.clone(), talos_types::LOCAL_COMPUTER_ID, prepare)
             .await
             .map_err(|error| {
                 if placement_completed {
@@ -450,7 +450,12 @@ impl TurnService {
             }
         }
         let completion = execution_result?;
-        self.spawn_turn_completion(identity, &session.execution_node_id, completion, ownership);
+        self.spawn_turn_completion(
+            identity,
+            talos_types::LOCAL_COMPUTER_ID,
+            completion,
+            ownership,
+        );
 
         Ok(StartTurnResponse {
             request_id,

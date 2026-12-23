@@ -31,7 +31,6 @@ pub use dream::{DreamMemoryCursor, DreamMemoryFormation, DreamMemoryParams, Drea
 mod environment;
 mod environment_oauth;
 mod environment_plugin_changes;
-mod node;
 mod port;
 mod run;
 
@@ -40,11 +39,6 @@ pub type AgentResult<T> = talos_error::TalosResult<T>;
 pub use capability::{AgentCapabilities, AgentUserActionKind, AgentUserContentKind};
 pub use checkpoint::AgentRunCheckpoint;
 pub use context::{AgentContext, AgentSessionContext};
-pub use node::{
-    CreateNodeRequest, CreatedNode, Deployment, GetNodeRequest, ListNodesRequest, NodeCredential,
-    NodeHealth, NodeInfo, NodeMode, NodePage, NodeStatus, RotateCredentialRequest,
-    UpdateNodeRequest,
-};
 pub use port::{AgentFuture, AgentHarness};
 pub use reducer::AgentEventReducer;
 pub use run::{

@@ -9,7 +9,7 @@ impl EmbeddedServerClient {
         if let Some(target) = node_id.as_deref() {
             self.select_computer(target)?;
             if self.remote.is_none() {
-                *node_id = Some("embedded".into());
+                *node_id = Some(talos_types::LOCAL_COMPUTER_ID.into());
             }
         }
         Ok(())

@@ -60,7 +60,7 @@ assert results, 'Tool result not persisted'
 assert all(r['metrics']['finishedAtMs'] is not None and r['metrics']['executionDurationMs'] is not None for r in results), results
 assert any(event['type']=='turnCompleted' for event in payloads), 'Turn not completed'
 segments=[segment for capture in captures for segment in capture.get('clockSegments', [])]
-assert segments and all(segment['sourceNodeId']=='embedded' for segment in segments), segments
+assert segments and all(segment['sourceNodeId']=='local' for segment in segments), segments
 print('Clock provenance:', json.dumps(segments))
 assert 'PROTOCOL_OK:call_chat-protocol-default_on' in events, 'Completed answer not persisted'
 assert 'TOOL_chat-protocol-default_on' in events, 'Bash result not persisted'

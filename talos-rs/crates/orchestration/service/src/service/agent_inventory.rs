@@ -3,14 +3,15 @@ use crate::Actor;
 use agent_protocol::NodeEnvironment;
 use std::sync::Arc;
 use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_types::LOCAL_COMPUTER_ID;
 use tokio::sync::OwnedRwLockWriteGuard;
 
 impl TalosService {
-    /// Refresh the embedded Worker's catalog at startup and after deployment changes.
+    /// Refresh the local Worker's catalog at startup and after deployment changes.
     /// The local Worker reads installation-wide definitions, independent of account metadata.
-    pub async fn refresh_embedded_agent_inventory(&self) -> TalosResult<()> {
-        let _inventory = self.lock_agent_inventory("embedded").await;
-        self.refresh_agent_inventory_locked("embedded").await
+    pub async fn refresh_local_agent_inventory(&self) -> TalosResult<()> {
+        let _inventory = self.lock_agent_inventory(LOCAL_COMPUTER_ID).await;
+        self.refresh_agent_inventory_locked(LOCAL_COMPUTER_ID).await
     }
 
     pub(super) async fn lock_agent_inventory(&self, node_id: &str) -> OwnedRwLockWriteGuard<()> {
@@ -19,7 +20,7 @@ impl TalosService {
 
     pub(super) async fn refresh_agent_inventory_locked(&self, node_id: &str) -> TalosResult<()> {
         let coordinator = self.access.coordinator();
-        if node_id != "embedded" {
+        if node_id != LOCAL_COMPUTER_ID {
             return Err(TalosError::new(
                 ErrorCode::ServiceUnavailable,
                 "Remote Agent inventory is not available in single-node mode.",

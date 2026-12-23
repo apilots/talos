@@ -56,12 +56,10 @@ fn test_router(policy_target: Option<&str>) -> (AgentRouter, HarnessRegistry) {
 async fn register_agent(registry: &HarnessRegistry, id: &str) {
     registry
         .register_node(
-            "embedded".into(),
+            talos_types::LOCAL_COMPUTER_ID.into(),
             super::super::test_support::harness_factory(Arc::new(TestHarness)),
             None,
-            vec![agent_protocol::Deployment {
-                agent_id: id.to_string(),
-            }],
+            vec![id.to_string()],
         )
         .await
         .expect("Worker should register");

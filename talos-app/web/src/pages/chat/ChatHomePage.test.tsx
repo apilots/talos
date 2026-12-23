@@ -64,7 +64,7 @@ describe("ChatHomePage", () => {
 
     await waitFor(() => {
       expect(startTurn).toHaveBeenCalledWith(expect.objectContaining({
-        nodeId: "embedded", sessionId: "session-1", userPermissionMode: "approveForMe",
+        nodeId: "local", sessionId: "session-1", userPermissionMode: "approveForMe",
         input: { content: [{ type: "text", text: "hello" }] },
       }));
       expect(screen.getByTestId("location-state")).toHaveTextContent("null");
@@ -99,9 +99,9 @@ describe("ChatHomePage", () => {
     </Routes></MemoryRouter>);
     fireEvent.click(screen.getByRole("button", { name: mode === "goal" ? "Send Goal" : "Send Loop" }));
     await waitFor(() => expect(startTurn).toHaveBeenCalledWith(expect.objectContaining({
-      nodeId: "embedded", input: { content: [{ type: "skillSelection", name: mode, path: `/worker/${mode}/SKILL.md` }, { type: "text", text: "Check original task" }] },
+      nodeId: "local", input: { content: [{ type: "skillSelection", name: mode, path: `/worker/${mode}/SKILL.md` }, { type: "text", text: "Check original task" }] },
     })));
-    expect(list).toHaveBeenCalledWith({ nodeId: "embedded", include_disabled: false });
+    expect(list).toHaveBeenCalledWith({ nodeId: "local", include_disabled: false });
   });
 
   it("keeps the original input, attachment and Loop on rejected admission, then navigates after one manual retry", async () => {
@@ -139,7 +139,7 @@ describe("ChatHomePage", () => {
     expect(screen.queryByTestId("location-state")).toBeNull();
     expect(startTurn.mock.calls[1][0]).toEqual(startTurn.mock.calls[0][0]);
     expect(startTurn.mock.calls[1][0]).toMatchObject({ sessionId: "session-1",
-      nodeId: "embedded", input: { content: [
+      nodeId: "local", input: { content: [
         { type: "skillSelection", name: "loop", path: "/worker/loop/SKILL.md" },
         { type: "text", text: "5m Check the original task" }, { type: "file", fileId: "image-1" },
       ] } });
@@ -262,7 +262,7 @@ describe("ChatHomePage", () => {
     </MemoryRouter>);
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(startTurn).toHaveBeenCalledOnce());
-    const key = JSON.stringify(["test-scope", "embedded", "home"]);
+    const key = JSON.stringify(["test-scope", "local", "home"]);
     expect(useAppStore.getState().composerDrafts[key]).toBe("Original task");
     expect(screen.queryByTestId("location-state")).toBeNull();
     fireEvent.click(screen.getByRole("link", { name: "Leave Home" }));

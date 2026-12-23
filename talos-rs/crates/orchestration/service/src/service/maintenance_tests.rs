@@ -110,7 +110,7 @@ async fn profile_retention_runs_only_when_embedded_worker_is_enabled() {
     .await;
     let node_store = service.nodes.store().unwrap();
     node_store
-        .upsert_embedded(
+        .upsert_local(
             talos_types::NodeStatus::Enabled,
             chrono::Utc::now().timestamp(),
         )
@@ -119,7 +119,7 @@ async fn profile_retention_runs_only_when_embedded_worker_is_enabled() {
     assert_eq!(
         service
             .retain_worker_profile(
-                &retention_target(&storage, "embedded").await,
+                &retention_target(&storage, talos_types::LOCAL_COMPUTER_ID).await,
                 profile_retention_request()
             )
             .await
@@ -127,7 +127,7 @@ async fn profile_retention_runs_only_when_embedded_worker_is_enabled() {
         Some(0)
     );
     node_store
-        .upsert_embedded(
+        .upsert_local(
             talos_types::NodeStatus::Disabled,
             chrono::Utc::now().timestamp(),
         )
@@ -136,61 +136,7 @@ async fn profile_retention_runs_only_when_embedded_worker_is_enabled() {
     assert_eq!(
         service
             .retain_worker_profile(
-                &retention_target(&storage, "embedded").await,
-                profile_retention_request()
-            )
-            .await
-            .unwrap(),
-        None
-    );
-}
-
-#[tokio::test]
-async fn profile_retention_skips_personal_and_unpublished_workers() {
-    let directory = tempfile::tempdir().unwrap();
-    let journal = Arc::new(
-        talos_store::SqliteExecutionStore::open(&directory.path().join("execution.sqlite"))
-            .await
-            .unwrap(),
-    );
-    let config = configured_test_config();
-    let environment = Arc::new(
-        crate::manager::Manager::new(
-            Arc::new(std::sync::RwLock::new(config.clone())),
-            Some(directory.path().into()),
-        )
-        .with_execution_history(journal),
-    );
-    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
-    let (service, _) = test_application_with_storage(
-        TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
-        Arc::new(TestAgentCoordinator {}),
-        config,
-        Some(environment),
-        storage.clone(),
-    )
-    .await;
-    let actor = Actor::regular("member-user");
-    let node_id = service
-        .nodes
-        .seed_remote_node_for_test(&actor, "Retention remote", false)
-        .await
-        .unwrap();
-    assert_eq!(
-        service
-            .retain_worker_profile(
-                &retention_target(&storage, &node_id).await,
-                profile_retention_request()
-            )
-            .await
-            .unwrap(),
-        None
-    );
-    service.nodes.set_test_node_available(&node_id, true);
-    assert_eq!(
-        service
-            .retain_worker_profile(
-                &retention_target(&storage, &node_id).await,
+                &retention_target(&storage, talos_types::LOCAL_COMPUTER_ID).await,
                 profile_retention_request()
             )
             .await

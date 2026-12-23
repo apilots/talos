@@ -1,23 +1,20 @@
-use agent_protocol::{NodeHealth, NodeMode, NodeStatus};
 use talos_storage::SqliteStorage;
+use talos_types::{NodeHealth, NodeMode, NodeStatus};
 
 use super::*;
 
 #[tokio::test]
-async fn embedded_and_cached_remote_nodes_persist_and_enforce_revocation() {
+async fn local_and_cached_remote_nodes_persist_and_delete_cleanly() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("agent-nodes.db");
     let database_path = database.to_str().unwrap();
     let storage = crate::sqlite_helpers::file_backed_sqlite(&database, 5).await;
     let nodes = SqliteNodeStore::new(&storage);
 
-    let embedded = nodes
-        .upsert_embedded(NodeStatus::Enabled, 10)
-        .await
-        .unwrap();
-    assert_eq!(embedded.node_id, "embedded");
-    assert_eq!(embedded.mode, NodeMode::Embedded);
-    assert_eq!(embedded.status, NodeStatus::Enabled);
+    let local = nodes.upsert_local(NodeStatus::Enabled, 10).await.unwrap();
+    assert_eq!(local.node_id, talos_types::LOCAL_COMPUTER_ID);
+    assert_eq!(local.mode(), NodeMode::Local);
+    assert_eq!(local.status, NodeStatus::Enabled);
 
     let remote = talos_types::NodeInfo {
         node_id: "laptop-1".into(),
@@ -89,7 +86,6 @@ async fn embedded_and_cached_remote_nodes_persist_and_enforce_revocation() {
                 exclude_node_id: None,
                 scope: NodeListScope::Owner {
                     user_id: "user-2".into(),
-                    include_embedded: false,
                 },
                 query: None,
                 cursor: None,
@@ -105,10 +101,7 @@ async fn embedded_and_cached_remote_nodes_persist_and_enforce_revocation() {
         nodes
             .list(ListNodesParams {
                 exclude_node_id: None,
-                scope: NodeListScope::Owner {
-                    user_id: "user-1".into(),
-                    include_embedded: true,
-                },
+                scope: NodeListScope::All,
                 query: None,
                 cursor: None,
                 limit: 50,
@@ -122,25 +115,11 @@ async fn embedded_and_cached_remote_nodes_persist_and_enforce_revocation() {
 
     nodes.delete_owned("laptop-1", "user-1").await.unwrap();
     assert!(nodes.get("laptop-1").await.unwrap().is_none());
-    assert_eq!(
-        nodes.deletion_owner("laptop-1").await.unwrap().as_deref(),
-        Some("user-1")
-    );
-    assert!(
-        sqlx::query("DELETE FROM agent_nodes WHERE node_id = 'laptop-1'")
-            .execute(reopened.pool())
-            .await
-            .is_err()
-    );
 }
 
 #[tokio::test]
-async fn only_directory_refresh_can_supersede_legacy_sync_revocation() {
+async fn replace_remote_computers_prunes_stale_entries_for_owner() {
     let storage = crate::in_memory_storage().await.unwrap();
-    sqlx::query("INSERT INTO agent_nodes(node_id,owner_user_id,display_name,mode,status,created_at,updated_at,revoked) VALUES('cached','owner','','remote','disabled',0,0,2)")
-        .execute(storage.pool())
-        .await
-        .unwrap();
     let nodes = SqliteNodeStore::new(&storage);
     let mut computer = talos_types::NodeInfo {
         node_id: "cached".into(),
@@ -159,35 +138,12 @@ async fn only_directory_refresh_can_supersede_legacy_sync_revocation() {
         system_info: None,
     };
     nodes.confirm_remote_computer(&computer).await.unwrap();
-    assert!(nodes.get("cached").await.unwrap().is_none());
+    assert!(nodes.get("cached").await.unwrap().is_some());
     computer.owner_user_id = Some("other".into());
     assert!(nodes
         .replace_remote_computers("other", &[computer.clone()])
         .await
         .is_err());
-    computer.owner_user_id = Some("owner".into());
-    nodes
-        .replace_remote_computers("owner", &[computer.clone()])
-        .await
-        .unwrap();
-    assert!(nodes.get("cached").await.unwrap().is_some());
-
-    nodes
-        .reconcile_deleted_registration("cached", "owner")
-        .await
-        .unwrap();
-    nodes.confirm_remote_computer(&computer).await.unwrap();
-    nodes
-        .replace_remote_computers("owner", &[computer])
-        .await
-        .unwrap();
+    nodes.replace_remote_computers("owner", &[]).await.unwrap();
     assert!(nodes.get("cached").await.unwrap().is_none());
-    assert!(nodes
-        .reconcile_deleted_registration("cached", "other")
-        .await
-        .is_err());
-    nodes
-        .reconcile_deleted_registration("cached", "owner")
-        .await
-        .unwrap();
 }

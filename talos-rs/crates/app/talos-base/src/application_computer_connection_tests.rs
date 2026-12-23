@@ -485,10 +485,6 @@ async fn connection_admission_uses_server_authority_and_rejects_foreign_computer
     assert!(nodes.get("foreign").await.unwrap().is_none());
     assert!(fixture.entered.try_recv().is_err());
 
-    nodes
-        .reconcile_deleted_registration("deleted", "account")
-        .await
-        .unwrap();
     fixture
         .runtime
         .connect_computer(&fixture.identity, "deleted")
@@ -603,15 +599,17 @@ fn directory_node(id: &str) -> talos_types::NodeInfo {
 mod confirmation;
 
 #[tokio::test]
-async fn local_terminal_uses_embedded_worker_without_gateway_or_host_privileges() {
+async fn local_terminal_uses_local_worker_without_gateway_or_host_privileges() {
     let fixture = Fixture::with_policy(crate::ComputerRegistration::LocalOnly).await;
     let host = &fixture.runtime.host;
     *host.local_owner.write().unwrap() = Some("desktop-owner".into());
     let user = actor();
     fixture.runtime.service.resume_account_host(&user);
     assert_eq!(
-        host.resolve_computer(&user, "embedded").await.unwrap(),
-        "embedded"
+        host.resolve_computer(&user, talos_types::LOCAL_COMPUTER_ID)
+            .await
+            .unwrap(),
+        talos_types::LOCAL_COMPUTER_ID
     );
     assert!(!host.owns_local_computer(&user).await.unwrap());
     assert!(host
@@ -623,7 +621,7 @@ async fn local_terminal_uses_embedded_worker_without_gateway_or_host_privileges(
     assert!(host.background.lock().unwrap().tasks.is_empty());
     let mismatched = Actor::regular("desktop-owner").with_access_token("credential");
     assert!(host
-        .resolve_computer(&mismatched, "embedded")
+        .resolve_computer(&mismatched, talos_types::LOCAL_COMPUTER_ID)
         .await
         .is_err());
     fixture.finish().await;

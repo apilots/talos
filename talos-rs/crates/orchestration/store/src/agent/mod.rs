@@ -97,9 +97,7 @@ impl AgentStore for SqliteAgentStore {
         }
         let now = chrono::Utc::now().timestamp().to_string();
         let mut transaction = self.storage.begin_transaction().await?;
-        if let Err(error) =
-            upsert_observation(transaction.as_mut(), &target.node_id, definition, &now).await
-        {
+        if let Err(error) = upsert_observation(transaction.as_mut(), definition, &now).await {
             transaction.rollback().await?;
             return Err(error);
         }
@@ -120,17 +118,16 @@ impl AgentStore for SqliteAgentStore {
                 "Worker returned an unexpected Agent identity.",
             ));
         }
-        if target.node_id.is_empty() || target.agent_id.is_empty() || user_id.is_empty() {
+        if target.agent_id.is_empty() || user_id.is_empty() {
             return Err(TalosError::authorization_denied());
         }
         let now = chrono::Utc::now().timestamp().to_string();
         let mut transaction = self.storage.begin_transaction().await?;
         let saved = match async {
-            upsert_observation(transaction.as_mut(), &target.node_id, definition, &now).await?;
+            upsert_observation(transaction.as_mut(), definition, &now).await?;
             Self::clear_name_reservation(transaction.as_mut(), target, &definition.name).await?;
             save_presentation_in(
                 transaction.as_mut(),
-                &target.node_id,
                 &target.agent_id,
                 user_id,
                 change,
@@ -153,11 +150,11 @@ impl AgentStore for SqliteAgentStore {
     /// Read active user presentation metadata from the unified `agents` row.
     async fn read_agent_presentation(
         &self,
-        node_id: &str,
+        _node_id: &str,
         agent_id: &str,
         user_id: &str,
     ) -> TalosResult<Option<AgentPresentation>> {
-        if node_id.is_empty() || agent_id.is_empty() || user_id.is_empty() {
+        if agent_id.is_empty() || user_id.is_empty() {
             return Err(TalosError::authorization_denied());
         }
         let row = self
@@ -165,9 +162,9 @@ impl AgentStore for SqliteAgentStore {
             .query_opt(
                 "SELECT shape, color, file_id, model_selection, revision, created_at, updated_at
                  FROM agents
-                 WHERE node_id = ? AND agent_id = ? AND pending = 0 AND retired = 0
+                 WHERE agent_id = ? AND pending = 0 AND retired = 0
                    AND revision > 0 AND user_id IN ('', ?)",
-                &[node_id, agent_id, user_id],
+                &[agent_id, user_id],
             )
             .await?;
         row.as_ref().map(decode_presentation_row).transpose()
@@ -176,32 +173,25 @@ impl AgentStore for SqliteAgentStore {
     /// Update presentation metadata on the unified `agents` row with optimistic revision check.
     async fn save_agent_presentation(
         &self,
-        node_id: &str,
+        _node_id: &str,
         agent_id: &str,
         user_id: &str,
         change: &AgentPresentation,
     ) -> TalosResult<AgentPresentation> {
-        if node_id.is_empty() || agent_id.is_empty() || user_id.is_empty() {
+        if agent_id.is_empty() || user_id.is_empty() {
             return Err(TalosError::authorization_denied());
         }
         let now = chrono::Utc::now().timestamp().to_string();
         let mut transaction = self.storage.begin_transaction().await?;
-        let saved = match save_presentation_in(
-            transaction.as_mut(),
-            node_id,
-            agent_id,
-            user_id,
-            change,
-            &now,
-        )
-        .await
-        {
-            Ok(saved) => saved,
-            Err(error) => {
-                transaction.rollback().await?;
-                return Err(error);
-            }
-        };
+        let saved =
+            match save_presentation_in(transaction.as_mut(), agent_id, user_id, change, &now).await
+            {
+                Ok(saved) => saved,
+                Err(error) => {
+                    transaction.rollback().await?;
+                    return Err(error);
+                }
+            };
         transaction.commit().await?;
         Ok(saved)
     }
@@ -211,14 +201,14 @@ impl AgentStore for SqliteAgentStore {
         let mut transaction = self.storage.begin_transaction().await?;
         transaction
             .execute(
-                "UPDATE agents SET retired=1,name_key='' WHERE pending=0 AND node_id=? AND agent_id=?",
-                &[&target.node_id, &target.agent_id],
+                "UPDATE agents SET retired=1,name_key='' WHERE pending=0 AND agent_id=?",
+                &[&target.agent_id],
             )
             .await?;
         transaction
             .execute(
-                "DELETE FROM agents WHERE pending=1 AND node_id=? AND agent_id=?",
-                &[&target.node_id, &target.agent_id],
+                "DELETE FROM agents WHERE pending=1 AND agent_id=?",
+                &[&target.agent_id],
             )
             .await?;
         transaction.commit().await
@@ -228,7 +218,7 @@ impl AgentStore for SqliteAgentStore {
     /// before reading the Worker and retain it through this commit.
     async fn observe(
         &self,
-        node_id: &str,
+        _node_id: &str,
         definitions: &[AgentDefinitionObservation],
     ) -> TalosResult<()> {
         let now = chrono::Utc::now().timestamp().to_string();
@@ -239,14 +229,10 @@ impl AgentStore for SqliteAgentStore {
         // Clear active name keys before upserting so snapshot renames/swaps do not collide,
         // while keeping `retired` intact until missing definitions are retired below.
         transaction
-            .execute(
-                "UPDATE agents SET name_key='' WHERE pending=0 AND node_id=?",
-                &[node_id],
-            )
+            .execute("UPDATE agents SET name_key='' WHERE pending=0", &[])
             .await?;
         for value in definitions {
-            if let Err(error) = upsert_observation(transaction.as_mut(), node_id, value, &now).await
-            {
+            if let Err(error) = upsert_observation(transaction.as_mut(), value, &now).await {
                 transaction.rollback().await?;
                 return Err(error);
             }
@@ -254,12 +240,12 @@ impl AgentStore for SqliteAgentStore {
         transaction
             .execute(
                 "UPDATE agents SET retired=1,name_key=''
-                 WHERE pending=0 AND node_id=?
+                 WHERE pending=0
                    AND agent_id NOT IN (SELECT value FROM json_each(?))",
-                &[node_id, &active_ids_json],
+                &[&active_ids_json],
             )
             .await?;
-        Self::reconcile_name_reservations(transaction.as_mut(), node_id).await?;
+        Self::reconcile_name_reservations(transaction.as_mut()).await?;
         transaction.commit().await
     }
 
@@ -289,19 +275,17 @@ impl AgentStore for SqliteAgentStore {
 
 async fn upsert_observation(
     transaction: &mut dyn StorageTransaction,
-    node_id: &str,
     value: &AgentDefinitionObservation,
     now: &str,
 ) -> TalosResult<()> {
     if !value.system {
-        SqliteAgentStore::check_name(transaction, node_id, &value.agent_id, value.name.trim())
-            .await?;
+        SqliteAgentStore::check_name(transaction, &value.agent_id, value.name.trim()).await?;
     }
     let updated = transaction
         .execute(
-            "INSERT INTO agents(node_id,agent_id,user_id,conversation_session_id,name_key,system,retired,created_at)
-             SELECT ?,?,'',NULLIF(?,''),lower(?),?,0,? FROM agent_nodes WHERE node_id=? AND revoked=0
-             ON CONFLICT(node_id,agent_id) WHERE pending=0 DO UPDATE SET
+            "INSERT INTO agents(agent_id,user_id,conversation_session_id,name_key,system,retired,created_at)
+             VALUES (?,'',NULLIF(?,''),lower(?),?,0,?)
+             ON CONFLICT(agent_id) WHERE pending=0 DO UPDATE SET
                conversation_session_id=excluded.conversation_session_id,
                name_key=excluded.name_key,
                system=excluded.system,
@@ -315,13 +299,11 @@ async fn upsert_observation(
                created_at=CASE WHEN agents.retired=1 THEN excluded.created_at ELSE agents.created_at END,
                updated_at=CASE WHEN agents.retired=1 THEN 0 ELSE agents.updated_at END",
             &[
-                node_id,
                 &value.agent_id,
                 value.conversation_session_id.as_deref().unwrap_or(""),
                 if value.system { "" } else { value.name.trim() },
                 if value.system { "1" } else { "0" },
                 now,
-                node_id,
             ],
         )
         .await?;
@@ -333,7 +315,6 @@ async fn upsert_observation(
 
 async fn save_presentation_in(
     transaction: &mut dyn StorageTransaction,
-    node_id: &str,
     agent_id: &str,
     user_id: &str,
     change: &AgentPresentation,
@@ -361,10 +342,9 @@ async fn save_presentation_in(
     let updated = if expected == 0 {
         transaction
             .execute(
-                "INSERT INTO agents(node_id,agent_id,user_id,shape,color,file_id,model_selection,revision,created_at,updated_at)
-                 SELECT ?,?,?,NULLIF(?,''),NULLIF(?,''),NULLIF(?,''),NULLIF(?,''),1,?,?
-                 FROM agent_nodes WHERE node_id=? AND revoked=0
-                 ON CONFLICT(node_id,agent_id) WHERE pending=0 DO UPDATE SET
+                "INSERT INTO agents(agent_id,user_id,shape,color,file_id,model_selection,revision,created_at,updated_at)
+                 VALUES (?,?,NULLIF(?,''),NULLIF(?,''),NULLIF(?,''),NULLIF(?,''),1,?,?)
+                 ON CONFLICT(agent_id) WHERE pending=0 DO UPDATE SET
                    user_id=excluded.user_id,
                    retired=0,
                    shape=excluded.shape,
@@ -376,7 +356,6 @@ async fn save_presentation_in(
                    updated_at=excluded.updated_at
                  WHERE (agents.retired=1 OR (agents.revision=0 AND agents.user_id IN ('', excluded.user_id)))",
                 &[
-                    node_id,
                     agent_id,
                     user_id,
                     &change.shape,
@@ -385,7 +364,6 @@ async fn save_presentation_in(
                     &model_json,
                     now,
                     now,
-                    node_id,
                 ],
             )
             .await?
@@ -401,9 +379,8 @@ async fn save_presentation_in(
                      model_selection=NULLIF(?,''),
                      revision=revision+1,
                      updated_at=?
-                 WHERE node_id=? AND agent_id=? AND pending=0 AND retired=0
-                   AND user_id IN ('', ?) AND revision=?
-                   AND EXISTS(SELECT 1 FROM agent_nodes n WHERE n.node_id=agents.node_id AND n.revoked=0)",
+                 WHERE agent_id=? AND pending=0 AND retired=0
+                   AND user_id IN ('', ?) AND revision=?",
                 &[
                     user_id,
                     &change.shape,
@@ -411,7 +388,6 @@ async fn save_presentation_in(
                     &change.file_id,
                     &model_json,
                     now,
-                    node_id,
                     agent_id,
                     user_id,
                     &expected_str,
@@ -429,9 +405,9 @@ async fn save_presentation_in(
         .query(
             "SELECT shape, color, file_id, model_selection, revision, created_at, updated_at
              FROM agents
-             WHERE node_id = ? AND agent_id = ? AND pending = 0 AND retired = 0
+             WHERE agent_id = ? AND pending = 0 AND retired = 0
                AND user_id = ? AND revision > 0",
-            &[node_id, agent_id, user_id],
+            &[agent_id, user_id],
         )
         .await?;
     let row = rows

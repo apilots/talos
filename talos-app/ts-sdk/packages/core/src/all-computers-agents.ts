@@ -21,16 +21,18 @@ export interface ListAllComputersAgentsOptions {
   signal?: AbortSignal;
 }
 
+/** Maximum per-request limit accepted by the server's `agent/list` endpoint. */
+export const MAX_AGENT_LIST_LIMIT = 100;
+
 /** Deterministic All Computers sort key for an Agent summary. */
 export function agentAllComputersSortKey(
   agent: Pick<AppProtocol.AgentSummary, "activity" | "agentRef" | "metadata">,
   computer?: Pick<ComputerDescriptor, "nodeId">,
 ): AllComputersSortKey {
-  const timestamp = agent.activity?.lastActivityAt !== undefined
-    ? toAllComputersEpochMs(agent.activity.lastActivityAt)
-    : toAllComputersEpochMs(agent.metadata?.updatedAt ?? agent.metadata?.createdAt ?? 0);
+  const rawTimestamp = agent.activity?.lastActivityAt
+    ?? (agent.metadata?.updatedAt || agent.metadata?.createdAt || 0);
   return {
-    timestamp,
+    timestamp: toAllComputersEpochMs(rawTimestamp),
     computerId: computer?.nodeId ?? agent.agentRef.nodeId,
     resourceId: agent.agentRef.agentId,
   };
@@ -47,22 +49,35 @@ export async function fetchComputerAgentPage(
   query?: string | null,
   signal?: AbortSignal,
 ): Promise<AppProtocol.AgentSummary[]> {
+  const targetLimit = Number.isFinite(pageOptions.limit)
+    ? Math.max(1, Math.floor(pageOptions.limit))
+    : 1;
   const collected: AppProtocol.AgentSummary[] = [];
+  const seenCursors = new Set<string>();
   let pageCursor: string | null | undefined;
   do {
+    const remaining = targetLimit - collected.length;
+    const rpcLimit = remaining > 0
+      ? Math.min(remaining, MAX_AGENT_LIST_LIMIT)
+      : MAX_AGENT_LIST_LIMIT;
     const response = await listAgents({
       nodeId: computer.nodeId,
       query: query || undefined,
       cursor: pageCursor ?? undefined,
-      limit: pageOptions.limit,
+      limit: rpcLimit,
     }, signal);
     for (const item of response.data) {
       if (!pageOptions.after || compareAllComputersSortKey(agentAllComputersSortKey(item, computer), pageOptions.after) > 0) {
         collected.push(item);
       }
     }
-    pageCursor = response.nextCursor;
-  } while (pageCursor && collected.length < pageOptions.limit);
+    const nextCursor = response.nextCursor ?? null;
+    if (!nextCursor || seenCursors.has(nextCursor)) {
+      break;
+    }
+    seenCursors.add(nextCursor);
+    pageCursor = nextCursor;
+  } while (pageCursor);
   return collected;
 }
 

@@ -70,15 +70,20 @@ pub fn desktop_media_handler(service: Arc<talos_service::TalosService>) -> Relay
                 ));
             }
             let identity = open.identity.0;
-            let mut actor = talos_service::Actor::regular(identity.user_id)
+            if identity.auth_disabled
+                || identity.access_token.is_some()
+                || identity.user_id.trim().is_empty()
+            {
+                return Err(TalosError::new(
+                    ErrorCode::PermissionDenied,
+                    "Desktop media identity is invalid.",
+                ));
+            }
+            let actor = talos_service::Actor::regular(identity.user_id)
                 .with_username(identity.username)
                 .with_role(identity.role)
                 .with_user_type(identity.user_type)
-                .with_auth_disabled(identity.auth_disabled)
-                .with_request_origin(talos_auth::ProductRequestOrigin::RemoteProduct);
-            if let Some(token) = identity.access_token {
-                actor = actor.with_access_token(token);
-            }
+                .with_request_origin(talos_auth::ProductRequestOrigin::RelayDelegated);
             let mut transport = service
                 .consume_desktop_ticket(&actor, open.ticket, Some(open.media_stream_id.as_str()))
                 .await?;

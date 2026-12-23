@@ -50,7 +50,7 @@ afterEach(cleanup);
 
 it.each([
   ["desktop-worker", "ready", false, "desktop-worker"],
-  ["embedded", "ready", false, null],
+  ["local", "ready", false, null],
   ["remote-worker", "ready", true, "desktop-worker"],
   ["desktop-worker", "restarting", true, "desktop-worker"],
 ] as const)("offline directory: %s with local runtime %s has composer disabled=%s", async (nodeId, kind, disabled, identityNodeId) => {

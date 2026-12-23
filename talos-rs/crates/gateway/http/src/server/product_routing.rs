@@ -20,9 +20,13 @@ impl SelectedComputer {
     /// Local records use the embedded binding. Only this caller's authorized
     /// Computer identity may also be used in a typed request.
     pub(super) fn bind_local_alias(&mut self, local: Option<&str>) {
-        if local == Some(self.computer_id.as_str()) && self.computer_id != "embedded" {
-            self.requested_alias =
-                Some(std::mem::replace(&mut self.computer_id, "embedded".into()));
+        if local == Some(self.computer_id.as_str())
+            && self.computer_id != talos_types::LOCAL_COMPUTER_ID
+        {
+            self.requested_alias = Some(std::mem::replace(
+                &mut self.computer_id,
+                talos_types::LOCAL_COMPUTER_ID.into(),
+            ));
         }
     }
 }
@@ -89,7 +93,7 @@ pub(super) async fn route_product_request(
         computer_id: target.clone(),
         requested_alias: None,
     });
-    if target == "embedded" {
+    if target == talos_types::LOCAL_COMPUTER_ID {
         return next.run(request).await;
     }
     let Some(router) = &state.product_router else {

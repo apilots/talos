@@ -463,7 +463,7 @@ async fn personal_product_assembly_has_no_registration_authority() {
         .await
         .unwrap();
     assert_eq!(embedded.data.len(), 1);
-    assert_eq!(embedded.data[0].node_id, "embedded");
+    assert_eq!(embedded.data[0].node_id, talos_types::LOCAL_COMPUTER_ID);
     runtime.shutdown().await.unwrap();
 }
 
@@ -489,10 +489,14 @@ async fn server_product_assembly_shares_control_plane_admission_with_product_ope
         .service
         .nodes
         .admission_gates()
-        .for_key("embedded")
+        .for_key(talos_types::LOCAL_COMPUTER_ID)
         .read_owned()
         .await;
-    let write = runtime.service.nodes.admission_gates().for_key("embedded");
+    let write = runtime
+        .service
+        .nodes
+        .admission_gates()
+        .for_key(talos_types::LOCAL_COMPUTER_ID);
     assert!(write.try_write().is_err());
     drop(read);
     assert!(write.try_write().is_ok());

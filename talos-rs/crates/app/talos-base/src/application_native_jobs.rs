@@ -42,7 +42,8 @@ impl NativeJobHost for ApplicationNativeJobHost {
                 .ok_or_else(scope_denied)?;
             // Local adapters normalize the current Computer to the embedded alias.
             // Resolve it only after checking ownership, and retain the public identity.
-            if (requested_computer != "embedded" && computer_id != requested_computer)
+            if (requested_computer != talos_types::LOCAL_COMPUTER_ID
+                && computer_id != requested_computer)
                 || actor.user_id.is_empty()
             {
                 return Err(scope_denied());

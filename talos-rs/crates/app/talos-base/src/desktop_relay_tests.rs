@@ -15,7 +15,7 @@ fn binding(viewer: &str) -> DesktopStreamBinding {
 async fn pair(relay: &DesktopRelay) -> (DesktopTransport, DesktopTransport) {
     let binding = binding(&uuid::Uuid::new_v4().to_string());
     let reservation = relay
-        .reserve("alice".into(), "embedded".into(), binding.clone())
+        .reserve("alice".into(), "local".into(), binding.clone())
         .await
         .unwrap();
     let worker = relay
@@ -26,7 +26,7 @@ async fn pair(relay: &DesktopRelay) -> (DesktopTransport, DesktopTransport) {
         .await
         .unwrap();
     let viewer = relay
-        .viewer("alice", "embedded", &binding.stream_id, &reservation.ticket)
+        .viewer("alice", "local", &binding.stream_id, &reservation.ticket)
         .await
         .unwrap();
     (worker, viewer)
@@ -37,7 +37,7 @@ async fn relay_preserves_identity_binding_single_use_and_bidirectional_bytes() {
     let relay = DesktopRelay::new(CancellationToken::new());
     let binding = binding(&uuid::Uuid::new_v4().to_string());
     let reservation = relay
-        .reserve("alice".into(), "embedded".into(), binding.clone())
+        .reserve("alice".into(), "local".into(), binding.clone())
         .await
         .unwrap();
     assert!(relay.contains_reservation(&binding.stream_id).await);
@@ -45,7 +45,7 @@ async fn relay_preserves_identity_binding_single_use_and_bidirectional_bytes() {
         binding: binding.clone(),
         nonce: reservation.nonce.clone(),
     };
-    for (owner, node) in [("bob", "embedded"), ("alice", "another-node")] {
+    for (owner, node) in [("bob", "local"), ("alice", "another-node")] {
         assert!(relay
             .worker(owner, node, request.clone())
             .await
@@ -62,9 +62,9 @@ async fn relay_preserves_identity_binding_single_use_and_bidirectional_bytes() {
     let mut worker = relay.attach_local_worker(request.clone()).await.unwrap();
     assert!(relay.attach_local_worker(request).await.is_err());
     for (owner, node, ticket) in [
-        ("bob", "embedded", reservation.ticket.clone()),
+        ("bob", "local", reservation.ticket.clone()),
         ("alice", "another-node", reservation.ticket.clone()),
-        ("alice", "embedded", uuid::Uuid::new_v4().to_string()),
+        ("alice", "local", uuid::Uuid::new_v4().to_string()),
     ] {
         assert!(relay
             .viewer(owner, node, &binding.stream_id, &ticket)
@@ -72,11 +72,11 @@ async fn relay_preserves_identity_binding_single_use_and_bidirectional_bytes() {
             .is_err());
     }
     let mut viewer = relay
-        .viewer("alice", "embedded", &binding.stream_id, &reservation.ticket)
+        .viewer("alice", "local", &binding.stream_id, &reservation.ticket)
         .await
         .unwrap();
     assert!(relay
-        .viewer("alice", "embedded", &binding.stream_id, &reservation.ticket)
+        .viewer("alice", "local", &binding.stream_id, &reservation.ticket)
         .await
         .is_err());
     let display = vec![17; 64 * 1024];
@@ -114,7 +114,7 @@ async fn failed_candidate_isolated_until_worker_admission_replaces_the_current_v
     let viewer_id = uuid::Uuid::new_v4().to_string();
     let original = binding(&viewer_id);
     let reservation = relay
-        .reserve("alice".into(), "embedded".into(), original.clone())
+        .reserve("alice".into(), "local".into(), original.clone())
         .await
         .unwrap();
     let original_worker = relay
@@ -125,21 +125,16 @@ async fn failed_candidate_isolated_until_worker_admission_replaces_the_current_v
         .await
         .unwrap();
     let original_viewer = relay
-        .viewer(
-            "alice",
-            "embedded",
-            &original.stream_id,
-            &reservation.ticket,
-        )
+        .viewer("alice", "local", &original.stream_id, &reservation.ticket)
         .await
         .unwrap();
     let candidate = binding(&viewer_id);
     let candidate_ticket = relay
-        .reserve("alice".into(), "embedded".into(), candidate.clone())
+        .reserve("alice".into(), "local".into(), candidate.clone())
         .await
         .unwrap();
     assert!(relay
-        .reserve("alice".into(), "embedded".into(), binding(&viewer_id))
+        .reserve("alice".into(), "local".into(), binding(&viewer_id))
         .await
         .err()
         .unwrap()
@@ -156,7 +151,7 @@ async fn failed_candidate_isolated_until_worker_admission_replaces_the_current_v
         ("alice", uuid::Uuid::new_v4().to_string()),
     ] {
         assert!(relay
-            .cancel(owner, "embedded", &candidate.stream_id, &ticket)
+            .cancel(owner, "local", &candidate.stream_id, &ticket)
             .await
             .is_err());
     }
@@ -164,7 +159,7 @@ async fn failed_candidate_isolated_until_worker_admission_replaces_the_current_v
     relay
         .cancel(
             "alice",
-            "embedded",
+            "local",
             &candidate.stream_id,
             &candidate_ticket.ticket,
         )
@@ -174,7 +169,7 @@ async fn failed_candidate_isolated_until_worker_admission_replaces_the_current_v
     assert!(!original_viewer.stopped.is_cancelled());
     let replacement = binding(&viewer_id);
     let ticket = relay
-        .reserve("alice".into(), "embedded".into(), replacement.clone())
+        .reserve("alice".into(), "local".into(), replacement.clone())
         .await
         .unwrap();
     let replacement_worker = relay
@@ -193,7 +188,7 @@ async fn expired_reservations_and_stale_cleanup_cannot_remove_a_reused_stream() 
     let relay = DesktopRelay::new(CancellationToken::new());
     let binding = binding(&uuid::Uuid::new_v4().to_string());
     let reservation = relay
-        .reserve("alice".into(), "embedded".into(), binding.clone())
+        .reserve("alice".into(), "local".into(), binding.clone())
         .await
         .unwrap();
     {
@@ -217,14 +212,14 @@ async fn expired_reservations_and_stale_cleanup_cannot_remove_a_reused_stream() 
         .unwrap()
         .clone();
     let fresh = relay
-        .reserve("alice".into(), "embedded".into(), binding.clone())
+        .reserve("alice".into(), "local".into(), binding.clone())
         .await
         .unwrap();
     assert!(stale.stopped.is_cancelled());
     relay.remove(&stale).await;
     assert!(relay.contains_reservation(&binding.stream_id).await);
     relay
-        .cancel("alice", "embedded", &binding.stream_id, &fresh.ticket)
+        .cancel("alice", "local", &binding.stream_id, &fresh.ticket)
         .await
         .unwrap();
 }

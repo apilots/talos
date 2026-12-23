@@ -61,6 +61,18 @@ impl DesktopFixture {
     }
 
     async fn with_auth(gateway_auth: Arc<dyn AuthService>, cloud_api: Option<String>) -> Self {
+        Self::with_auth_and_llm(gateway_auth, cloud_api, None).await
+    }
+
+    async fn with_llm(llm: talos_config::LlmConfig) -> Self {
+        Self::with_auth_and_llm(Arc::new(TestAuth), None, Some(llm)).await
+    }
+
+    async fn with_auth_and_llm(
+        gateway_auth: Arc<dyn AuthService>,
+        cloud_api: Option<String>,
+        llm: Option<talos_config::LlmConfig>,
+    ) -> Self {
         // The actual Worker directory picker is confined to the process HOME.
         // Keep all product state in an owned temporary child of that boundary.
         let home = tempfile::Builder::new()
@@ -100,11 +112,15 @@ impl DesktopFixture {
             config.cloud.api_base_url = cloud_api;
             config.gateway.auth = true;
         }
-        config.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
-            name: config.llm.model.clone(),
-            context_window: 32768,
-            ..talos_config::ProviderModelConfig::new(config.llm.model.clone())
-        }];
+        if let Some(llm) = llm {
+            config.llm = llm;
+        } else {
+            config.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
+                name: config.llm.model.clone(),
+                context_window: 32768,
+                ..talos_config::ProviderModelConfig::new(config.llm.model.clone())
+            }];
+        }
         config.cloud.agent_base_url = format!("http://{address}");
         config.cloud.agent_trusted_ca_file = Some(cert);
         persist_desktop_config(&config);
@@ -208,6 +224,9 @@ mod ownership;
 #[path = "desktop_native_job_identity_tests.rs"]
 mod job_identity;
 
+#[path = "desktop_registration_continuity_tests.rs"]
+mod continuity;
+
 #[tokio::test]
 async fn desktop_worker_identity_returns_local_system_info_without_server_or_enrollment() {
     use talos_app_server::AppServerApplication;
@@ -225,7 +244,7 @@ async fn desktop_worker_identity_returns_local_system_info_without_server_or_enr
             .unwrap()
             .system_info()
             .clone(),
-        node_id: Some("embedded".into()),
+        node_id: Some(talos_types::LOCAL_COMPUTER_ID.into()),
         control_plane_endpoint: Some(fixture.config.cloud.agent_base_url.clone()),
         control_plane_trusted_ca_pem: crate::desktop_enrollment::control_plane_trusted_ca_pem(
             &fixture.config.cloud,
@@ -265,7 +284,7 @@ async fn desktop_enrollment_registers_reuses_renamed_uuid_and_recovers_credentia
             .workspace_info(
                 &actor,
                 talos_types::WorkspaceInfoRequest {
-                    node_id: Some("embedded".into()),
+                    node_id: Some(talos_types::LOCAL_COMPUTER_ID.into()),
                 },
             )
             .await
@@ -336,7 +355,7 @@ async fn desktop_enrollment_registers_reuses_renamed_uuid_and_recovers_credentia
     let local = fixture
         .runtime
         .coordinator
-        .node_environment("embedded", "user-1")
+        .node_environment(talos_types::LOCAL_COMPUTER_ID, "user-1")
         .await
         .unwrap();
     // Server-owned registration relays HTTP requests to the same protected Worker instance.
@@ -686,89 +705,6 @@ async fn desktop_pending_first_enrollment_requires_explicit_owned_uuid() {
     fixture.server.await.unwrap().unwrap();
 }
 
-#[tokio::test]
-async fn deleted_desktop_registration_preserves_local_worker_and_explicitly_enrolls_new_uuid() {
-    let fixture = DesktopFixture::new().await;
-    fixture.login("user-1");
-    let host = fixture.host("Disposable laptop");
-    let old = host
-        .enroll_worker(None, None)
-        .await
-        .unwrap()
-        .node_id
-        .unwrap();
-    fixture.registered(&old).await;
-    let proof = fixture.home.path().join("keep-workspace.txt");
-    std::fs::write(&proof, "retained").unwrap();
-    fixture
-        .runtime
-        .service
-        .nodes
-        .delete_computer(
-            &Actor::regular("user-1").with_access_token("user-1"),
-            talos_types::DeleteComputerRequest {
-                node_id: old.clone(),
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        YamlConfigStore::new(fixture.config.source_path())
-            .removed_registration_owner()
-            .unwrap()
-            .as_deref(),
-        Some("user-1")
-    );
-    assert_eq!(
-        fixture.runtime.host.local_computer_id().await.unwrap(),
-        "embedded"
-    );
-    assert!(!host.rpc.is_finished());
-    let new = host
-        .enroll_worker(None, None)
-        .await
-        .unwrap()
-        .node_id
-        .unwrap();
-    assert_ne!(new, old);
-    fixture.registered(&new).await;
-    let deleted = fixture
-        .runtime
-        .host
-        .stores
-        .storage
-        .query(
-            "SELECT owner_user_id FROM agent_nodes WHERE node_id = ? AND revoked<>0",
-            &[&old],
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        deleted
-            .first()
-            .unwrap()
-            .get_string("owner_user_id")
-            .as_deref(),
-        Some("user-1")
-    );
-    assert_eq!(std::fs::read_to_string(proof).unwrap(), "retained");
-    assert_eq!(
-        fixture
-            .connections
-            .directory()
-            .get_computer(&talos_auth::Actor::regular("user-1"), &old)
-            .await
-            .unwrap_err()
-            .error_code(),
-        ErrorCode::ResourceNotFound
-    );
-    assert!(!host.rpc.is_finished());
-    host.stop_registration().await.unwrap();
-    fixture.runtime.shutdown_host().await.unwrap();
-    fixture.stop.cancel();
-    fixture.server.await.unwrap().unwrap();
-}
-
 #[cfg(unix)]
 #[tokio::test]
 async fn embedded_shutdown_retires_browser_ipc_before_returning() {
@@ -782,92 +718,6 @@ async fn embedded_shutdown_retires_browser_ipc_before_returning() {
     assert!(!socket.parent().unwrap().exists());
     assert!(tokio::net::UnixStream::connect(&socket).await.is_err());
     fixture.runtime.shutdown_host().await.unwrap();
-    fixture.stop.cancel();
-    fixture.server.await.unwrap().unwrap();
-}
-
-#[tokio::test]
-async fn retained_metadata_and_identity_do_not_wait_for_registration_retirement() {
-    use talos_app_protocol::{
-        requests::{ClientRequest, ClientRequestParams},
-        ClientMethod,
-    };
-    use talos_app_server::AppServerApplication;
-    let fixture = DesktopFixture::new().await;
-    fixture.login("user-1");
-    let host = fixture.host("Local metadata");
-    let registered = host
-        .enroll_worker(None, None)
-        .await
-        .unwrap()
-        .node_id
-        .unwrap();
-    let retirement = fixture.runtime.host.registration_retirement.lock().await;
-    YamlConfigStore::new(fixture.config.source_path())
-        .mark_registration_removed(&registered, "user-1")
-        .unwrap();
-    let actor = Actor::regular("user-1").with_access_token("user-1");
-    tokio::time::timeout(std::time::Duration::from_secs(1), async {
-        let identity = host
-            .dispatch(
-                &actor,
-                ClientRequest {
-                    computer_id: None,
-                    method: ClientMethod::DesktopWorkerIdentity,
-                    params: ClientRequestParams::DesktopWorkerIdentity(Default::default()),
-                },
-            )
-            .await
-            .unwrap();
-        assert_eq!(identity.body["nodeId"], "embedded");
-        assert_eq!(
-            fixture
-                .runtime
-                .host
-                .local_computer_for_client(&actor)
-                .await
-                .unwrap(),
-            Some("embedded".into())
-        );
-        fixture
-            .runtime
-            .service
-            .list_sessions(
-                &actor,
-                talos_types::SessionListRequest {
-                    include_agent_identity: false,
-                    agent_id: None,
-                    node_id: Some("embedded".into()),
-                    limit: None,
-                    offset: None,
-                    project_id: None,
-                },
-            )
-            .await
-            .unwrap();
-        fixture
-            .runtime
-            .service
-            .list_projects(
-                &actor,
-                talos_types::ProjectListRequest {
-                    node_id: Some("embedded".into()),
-                },
-            )
-            .await
-            .unwrap();
-        fixture
-            .runtime
-            .service
-            .local_computer(&actor)
-            .await
-            .unwrap();
-    })
-    .await
-    .expect("retained reads must not await registration cleanup");
-    drop(retirement);
-    host.stop_registration().await.unwrap();
-    fixture.runtime.shutdown().await.unwrap();
     fixture.stop.cancel();
     fixture.server.await.unwrap().unwrap();
 }
@@ -911,195 +761,6 @@ async fn desktop_sign_out_releases_worker_lock_before_shared_sync_cleanup() {
         serde_json::json!({"success": true})
     );
     assert!(matches!(enroll.await, Err(error) if error.code == ErrorCode::Unauthenticated));
-    fixture.stop.cancel();
-    fixture.server.await.unwrap().unwrap();
-}
-
-#[tokio::test]
-async fn signed_in_desktop_routes_local_and_remote_agent_management_through_computer_scope() {
-    use crate::connections_session::{ConnectionLeaseUpdate, RelayTlsTrust};
-    use talos_app_protocol::requests::ClientRequest;
-    use talos_app_server::AppServerApplication;
-
-    let fixture = DesktopFixture::new().await;
-    fixture.login("user-1");
-    let host = Arc::new(fixture.host("Desktop"));
-    let local_identity = host.enroll_worker(None, None).await.unwrap();
-    let local_node_id = local_identity.node_id.clone().unwrap();
-    fixture.registered(&local_node_id).await;
-
-    // Stand up a second remote Computer owned by user-1 on the same ConnectionsServer.
-    let remote_home = tempfile::Builder::new()
-        .prefix(".talos-remote-agent-test-")
-        .tempdir_in(std::env::var_os("HOME").unwrap())
-        .unwrap();
-    let remote_paths = TalosPaths::from_home(remote_home.path().to_path_buf());
-    remote_paths.ensure_base_dirs().unwrap();
-    let mut remote_config = Config::default().with_runtime_paths(remote_paths);
-    remote_config.apply_derived_paths();
-    remote_config.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
-        name: remote_config.llm.model.clone(),
-        context_window: 32768,
-        ..talos_config::ProviderModelConfig::new(remote_config.llm.model.clone())
-    }];
-    remote_config.cloud = fixture.config.cloud.clone();
-    let actor = Actor::regular("user-1").with_access_token("user-1");
-    let directory = fixture.connections.directory().clone();
-    let created = directory
-        .create_computer(
-            &actor,
-            talos_types::CreateNodeRequest {
-                display_name: "Remote Computer".into(),
-                endpoint: None,
-                owner_user_id: None,
-                credential_expires_at: chrono::Utc::now().timestamp() + 3600,
-            },
-        )
-        .await
-        .unwrap();
-    let credential = talos_types::ConnectionAuth {
-        node_id: created.credential.node_id,
-        token: created.credential.token,
-    };
-    let registration = directory
-        .register(
-            &credential,
-            talos_types::ConnectionRegisterRequest { system_info: None },
-        )
-        .await
-        .unwrap();
-    let remote_cred_file = remote_home.path().join("remote-credential");
-    std::fs::write(&remote_cred_file, &credential.token).unwrap();
-    remote_config.agent_node.runner = Some(talos_config::AgentNodeRunnerConfig {
-        transport: None,
-        node_id: credential.node_id.clone(),
-        control_plane_endpoint: fixture.config.cloud.agent_base_url.clone(),
-        credential_file: remote_cred_file,
-        trusted_ca_file: fixture.config.cloud.agent_trusted_ca_file.clone(),
-    });
-    persist_desktop_config(&remote_config);
-    let mut remote_runtime = crate::build_application_runtime_with_migration_dir(
-        remote_config.clone(),
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite"),
-    )
-    .await
-    .unwrap();
-    remote_runtime.auth_service = Arc::new(TestAuth);
-    *remote_runtime.host.local_owner.write().unwrap() = Some(actor.user_id.clone());
-    let (_lease_tx, leases) = tokio::sync::watch::channel(Some(ConnectionLeaseUpdate {
-        auth: talos_types::ConnectionAuth {
-            node_id: credential.node_id.clone(),
-            token: registration.lease_token,
-        },
-        owner_user_id: actor.user_id.clone(),
-        lease_expires_at: registration.lease_expires_at,
-    }));
-    let remote_http = talos_gateway_http::HttpServer::new(
-        remote_runtime.service.clone(),
-        remote_runtime.event_service.clone(),
-        Arc::new(TestAuth),
-        remote_config,
-        "127.0.0.1",
-        0,
-    )
-    .with_auth_disabled(false)
-    .router();
-    let remote_stop = CancellationToken::new();
-    let remote_relay = crate::relay_host::spawn_with_media(
-        fixture.config.cloud.agent_base_url.clone(),
-        RelayTlsTrust::default(),
-        leases,
-        remote_http,
-        None,
-        remote_stop.clone(),
-    );
-    fixture.registered(&credential.node_id).await;
-
-    for (target_node, agent_id, agent_name) in [
-        (local_node_id.as_str(), "local-bot", "Local Bot"),
-        (credential.node_id.as_str(), "remote-bot", "Remote Bot"),
-    ] {
-        let providers_resp = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            loop {
-                match host
-                    .dispatch(
-                        &actor,
-                        ClientRequest::decode(
-                            "agentProvider/list",
-                            Some(serde_json::json!({"nodeId": target_node})),
-                        )
-                        .unwrap(),
-                    )
-                    .await
-                {
-                    Ok(resp) => break resp,
-                    Err(err) if err.code == ErrorCode::ServiceUnavailable => {
-                        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-                    }
-                    Err(err) => panic!("agentProvider/list on {target_node} failed: {err:?}"),
-                }
-            }
-        })
-        .await
-        .unwrap();
-        let providers: talos_types::AgentProviderListResponse =
-            serde_json::from_value(providers_resp.body).unwrap();
-        assert!(providers
-            .data
-            .iter()
-            .any(|p| p.provider_kind == talos_types::AgentProviderKind::Kernel && p.available));
-
-        let created_resp = host
-            .dispatch(
-                &actor,
-                ClientRequest::decode(
-                    "agent/create",
-                    Some(serde_json::json!({
-                        "agentRef": {"nodeId": target_node, "agentId": agent_id},
-                        "name": agent_name,
-                        "enabled": true,
-                        "description": "",
-                        "providerKind": "kernel",
-                        "avatar": {"type": "preset", "shape": "orbit", "color": "blue"}
-                    })),
-                )
-                .unwrap(),
-            )
-            .await
-            .unwrap();
-        let created_agent: talos_types::AgentInfo =
-            serde_json::from_value(created_resp.body).unwrap();
-        assert_eq!(created_agent.summary.agent_ref.node_id, target_node);
-        assert_eq!(created_agent.summary.agent_ref.agent_id, agent_id);
-
-        let list_resp = host
-            .dispatch(
-                &actor,
-                ClientRequest::decode(
-                    "agent/list",
-                    Some(serde_json::json!({"nodeId": target_node})),
-                )
-                .unwrap(),
-            )
-            .await
-            .unwrap();
-        let listed: talos_types::AgentListResponse =
-            serde_json::from_value(list_resp.body).unwrap();
-        assert!(listed
-            .data
-            .iter()
-            .any(|a| a.agent_ref.node_id == target_node && a.agent_ref.agent_id == agent_id));
-        assert!(listed
-            .data
-            .iter()
-            .all(|a| a.agent_ref.node_id == target_node));
-    }
-
-    remote_stop.cancel();
-    let _ = remote_relay.await;
-    remote_runtime.shutdown().await.unwrap();
-    host.stop_registration().await.unwrap();
-    fixture.runtime.shutdown().await.unwrap();
     fixture.stop.cancel();
     fixture.server.await.unwrap().unwrap();
 }

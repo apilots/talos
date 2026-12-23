@@ -34,13 +34,13 @@ afterEach(() => {
 it.each([
   ["personal-a", true],
   ["own-registered-uuid", false],
-] as const)("keeps %s's actual embedded response on its product throughout ChatSessionPage", async (computerId, disabled) => {
+] as const)("keeps %s's actual local response on its product throughout ChatSessionPage", async (computerId, disabled) => {
   resetChatSessionPageMocks();
   const mocks = getChatSessionPageMocks();
   mocks.realSessionQuery = true;
-  const wireSession = { ...mocks.session as object, id: "sess-1", agentId: "reviewer", nodeId: "embedded", projectId: "project-1", messageCount: 0 };
+  const wireSession = { ...mocks.session as object, id: "sess-1", agentId: "reviewer", nodeId: "local", projectId: "project-1", messageCount: 0 };
   const modelCatalog = { models: [], defaultModelSelection: { modelRef: { provider: "mock", id: "model-1" }, reasoningEffort: null } };
-  const projects = { projects: [{ project_id: "project-1", nodeId: "embedded", name: "Host project", directory: "/project", status: "available", session_count: 1 }] };
+  const projects = { projects: [{ project_id: "project-1", nodeId: "local", name: "Host project", directory: "/project", status: "available", session_count: 1 }] };
   const invoke = vi.fn().mockImplementation((method: string) => Promise.resolve({ status: "success", data:
     method === "desktop/workerIdentity" ? { nodeId: "own-registered-uuid" }
       : method === "session/get" ? { session: wireSession }

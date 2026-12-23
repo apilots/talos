@@ -161,7 +161,7 @@ async fn ensure_project_exists_for_owner(
     project_id: &str,
 ) -> TalosResult<()> {
     let exists = sqlx::query_scalar::<_, i64>(
-        "SELECT 1 FROM projects WHERE project_id = ? AND user_id = ? AND state = 'active' AND directory IS NOT NULL LIMIT 1",
+        "SELECT 1 FROM projects WHERE project_id = ? AND user_id = ? LIMIT 1",
     )
     .bind(project_id)
     .bind(owner_user_id)

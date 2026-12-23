@@ -1,4 +1,4 @@
-//! Resolve execution inputs from the pinned Worker, including embedded execution.
+//! Resolve execution inputs from the local Worker.
 use super::*;
 use agent_protocol::{AgentSessionContext, EnvironmentContext, NodeEnvironment};
 

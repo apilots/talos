@@ -51,7 +51,7 @@ impl TurnService {
         let Some(route) = self.automation.get() else {
             return;
         };
-        if session.execution_node_id != "embedded" || session.tree_root_session_id.is_some() {
+        if session.tree_root_session_id.is_some() {
             return;
         }
         {

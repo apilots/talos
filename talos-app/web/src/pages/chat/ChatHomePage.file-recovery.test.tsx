@@ -75,7 +75,7 @@ it.each(["unchanged", "retry", "caption", "picker", "remove"] as const)(
       fireEvent.click(screen.getByRole("button", { name: "Remove file-second" }));
     }
     if (recovery === "unchanged" || recovery === "retry" || recovery === "picker") {
-      const key = JSON.stringify(["test-scope", "embedded", "home"]);
+      const key = JSON.stringify(["test-scope", "local", "home"]);
       expect(useAppStore.getState().composerRequests[key].requestId).toBe(sent[0].key);
     }
     fireEvent.click(screen.getByRole("button", { name: "Send" }));

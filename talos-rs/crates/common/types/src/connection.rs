@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::{NodeHealth, NodeSystemInfo};
 
 pub const PATH_CONNECTION_REGISTER: &str = "/v1/connections/register";
+pub const PATH_CONNECTION_VERIFY: &str = "/v1/connections/verify";
 pub const PATH_CONNECTION_RENEW_LEASE: &str = "/v1/connections/renew-lease";
 pub const PATH_CONNECTION_HEARTBEAT: &str = "/v1/connections/heartbeat";
 pub const PATH_CONNECTION_UNREGISTER: &str = "/v1/connections/unregister";
@@ -50,6 +51,14 @@ pub struct ConnectionHeartbeatRequest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConnectionHeartbeatResponse {
     pub lease_expires_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConnectionVerifyResponse {
+    pub valid: bool,
+    pub node_id: String,
+    pub owner_user_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

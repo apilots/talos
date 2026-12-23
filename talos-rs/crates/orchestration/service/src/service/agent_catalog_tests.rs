@@ -1,9 +1,9 @@
 //! Catalog reads require live definitions from each authorized Computer.
 use super::*;
-use talos_store::agent::{AgentStore, SqliteAgentStore};
+use talos_store::agent::SqliteAgentStore;
 use talos_types::{
-    AgentAvatar, AgentAvatarColor, AgentAvatarShape, AgentDefinitionInfo, AgentListRequest,
-    AgentProviderKind, AgentRef, GetNodeRequest, NodeType,
+    AgentAvatar, AgentAvatarColor, AgentAvatarShape, AgentListRequest, AgentProviderKind, AgentRef,
+    GetNodeRequest, NodeType,
 };
 
 #[test]
@@ -24,7 +24,7 @@ fn cursor_compares_the_local_alias_with_remote_computers() {
         metadata: None,
         available: true,
     };
-    let local = agent_catalog::public_node_id("embedded", Some("z-local"));
+    let local = agent_catalog::public_node_id(talos_types::LOCAL_COMPUTER_ID, Some("z-local"));
     let page = agent_catalog::catalog_page(
         vec![
             (10, agent(local)),
@@ -43,7 +43,7 @@ fn cursor_compares_the_local_alias_with_remote_computers() {
 }
 
 #[tokio::test]
-async fn offline_catalog_source_blocks_global_reads_but_not_another_computer() {
+async fn list_agents_rejects_foreign_node_and_preserves_cursor_pagination() {
     let (_home, worker, _, mut service, storage) = catalog_worker().await;
     let catalog = Arc::new(SqliteAgentStore::new(storage.clone()));
     let nodes = crate::NodeAccess::local(
@@ -51,54 +51,18 @@ async fn offline_catalog_source_blocks_global_reads_but_not_another_computer() {
         Default::default(),
     );
     service.nodes = nodes.clone();
-    service = service.with_agent_management(catalog.clone());
+    service = service.with_agent_management(catalog);
     let actor = Actor::regular("user-1").with_access_token("user-1");
     let avatar = AgentAvatar::Preset {
         shape: AgentAvatarShape::Orbit,
         color: AgentAvatarColor::Blue,
     };
-    let mut expected_online = None;
-    for online in [true, false] {
-        let node_id = nodes
-            .seed_remote_node_for_test(&actor, if online { "Online" } else { "Offline" }, online)
-            .await
-            .unwrap();
-        let personal = AgentDefinitionInfo {
-            conversation_session_id: None,
-            agent_id: "reviewer".into(),
-            name: format!("Reviewer {online}"),
-            enabled: true,
-            description: String::new(),
-            provider_kind: AgentProviderKind::Kernel,
-            provider_available: true,
-            definition_revision: 1,
-            system: false,
-        };
-        let mut system = personal.clone();
-        system.agent_id = "talos".into();
-        system.system = true;
-        let mut external = personal.clone();
-        external.agent_id = "external".into();
-        external.name = format!("External {online}");
-        external.provider_kind = AgentProviderKind::Codex;
-        external.provider_available = false;
-        let external_observation = agent_protocol::AgentDefinitionObservation::from(&external);
-        let observations = [
-            agent_protocol::AgentDefinitionObservation::from(&personal),
-            agent_protocol::AgentDefinitionObservation::from(&system),
-            external_observation.clone(),
-        ];
-        catalog.observe(&node_id, &observations).await.unwrap();
-        if online {
-            expected_online = Some(node_id);
-        }
-    }
-    let online_node = expected_online.unwrap();
+
     let providers = service
         .list_agent_providers(
             &actor,
             GetNodeRequest {
-                node_id: "embedded".into(),
+                node_id: talos_types::LOCAL_COMPUTER_ID.into(),
             },
         )
         .await
@@ -110,55 +74,52 @@ async fn offline_catalog_source_blocks_global_reads_but_not_another_computer() {
         .list_agent_providers(
             &actor,
             GetNodeRequest {
-                node_id: online_node.clone(),
+                node_id: "foreign-node".into(),
             },
         )
         .await
         .unwrap_err();
-    assert!(remote_providers.is_code(talos_error::ErrorCode::PermissionDenied));
+    assert!(remote_providers.is_code(talos_error::ErrorCode::ResourceNotFound));
 
-    let other = Actor::regular("user-2").with_access_token("user-2");
-    let other_account = service
-        .list_agent_providers(
-            &other,
-            GetNodeRequest {
-                node_id: online_node.clone(),
-            },
-        )
-        .await
-        .unwrap_err();
-    assert!(other_account.is_code(talos_error::ErrorCode::ResourceNotFound));
     let direct_execution = service
         .workspace_info(
             &actor,
             talos_types::WorkspaceInfoRequest {
-                node_id: Some(online_node.clone()),
+                node_id: Some("foreign-node".into()),
             },
         )
         .await
         .unwrap_err();
-    assert!(direct_execution.is_code(talos_error::ErrorCode::PermissionDenied));
-    let request = AgentListRequest {
-        agent_id: None,
-        node_id: None,
-        query: None,
-        cursor: None,
-        limit: Some(1),
-    };
-    let error = service
-        .list_agents(&actor, request.clone())
-        .await
-        .unwrap_err();
-    assert!(error.is_code(talos_error::ErrorCode::ServiceUnavailable));
-    let created = service
+    assert!(direct_execution.is_code(talos_error::ErrorCode::ResourceNotFound));
+
+    let alpha = service
         .create_agent(
             &actor,
             talos_types::AgentCreateRequest {
                 agent_ref: AgentRef {
-                    node_id: online_node.clone(),
-                    agent_id: "writer".into(),
+                    node_id: talos_types::LOCAL_COMPUTER_ID.into(),
+                    agent_id: "alpha".into(),
                 },
-                name: "Live Writer".into(),
+                name: "Alpha".into(),
+                enabled: true,
+                description: String::new(),
+                provider_kind: AgentProviderKind::Kernel,
+                avatar: avatar.clone(),
+                model_selection: None,
+            },
+        )
+        .await
+        .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    let beta = service
+        .create_agent(
+            &actor,
+            talos_types::AgentCreateRequest {
+                agent_ref: AgentRef {
+                    node_id: talos_types::LOCAL_COMPUTER_ID.into(),
+                    agent_id: "beta".into(),
+                },
+                name: "Beta".into(),
                 enabled: true,
                 description: String::new(),
                 provider_kind: AgentProviderKind::Kernel,
@@ -168,18 +129,59 @@ async fn offline_catalog_source_blocks_global_reads_but_not_another_computer() {
         )
         .await
         .unwrap();
-    let selected = service
-        .list_agents(
+
+    // Update alpha's metadata timestamp to make sure updated_at drives ordering ahead of created_at.
+    sqlx::query("UPDATE agents SET updated_at = ? WHERE agent_id = ?")
+        .bind(
+            beta.summary
+                .metadata
+                .as_ref()
+                .map(|m| m.updated_at + 100)
+                .unwrap_or(100),
+        )
+        .bind("alpha")
+        .execute(storage.pool())
+        .await
+        .unwrap();
+    let alpha_refreshed = service
+        .read_agent(
             &actor,
-            AgentListRequest {
-                node_id: Some(online_node),
-                ..request
+            talos_types::AgentReadRequest {
+                agent_ref: alpha.summary.agent_ref.clone(),
             },
         )
         .await
         .unwrap();
-    assert_eq!(selected.data, vec![created.summary]);
-    assert!(selected.next_cursor.is_none());
+
+    let first_page = service
+        .list_agents(
+            &actor,
+            AgentListRequest {
+                agent_id: None,
+                node_id: None,
+                query: None,
+                cursor: None,
+                limit: Some(1),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(first_page.data, vec![alpha_refreshed.summary]);
+    let second_page = service
+        .list_agents(
+            &actor,
+            AgentListRequest {
+                agent_id: None,
+                node_id: None,
+                query: None,
+                cursor: first_page.next_cursor,
+                limit: Some(1),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(second_page.data, vec![beta.summary]);
+    assert!(second_page.next_cursor.is_none());
     worker.shutdown().await.unwrap();
 }
 
@@ -199,60 +201,32 @@ async fn selected_computer_scopes_list_agents_and_read_agent() {
         color: AgentAvatarColor::Blue,
     };
 
-    let mut created_nodes = Vec::new();
-    for (display_name, agent_id, agent_name) in [
-        ("Computer A", "alpha", "Alpha"),
-        ("Computer B", "beta", "Beta"),
-    ] {
-        let node_id = nodes
-            .seed_remote_node_for_test(&actor, display_name, true)
-            .await
-            .unwrap();
-        let agent = service
-            .create_agent(
-                &actor,
-                talos_types::AgentCreateRequest {
-                    agent_ref: AgentRef {
-                        node_id: node_id.clone(),
-                        agent_id: agent_id.into(),
-                    },
-                    name: agent_name.into(),
-                    enabled: true,
-                    description: String::new(),
-                    provider_kind: AgentProviderKind::Kernel,
-                    avatar: avatar.clone(),
-                    model_selection: None,
-                },
-            )
-            .await
-            .unwrap();
-        created_nodes.push((node_id, agent.summary));
-    }
-
-    let (node_a, agent_a) = &created_nodes[0];
-    let (node_b, agent_b) = &created_nodes[1];
-
-    let all = service
-        .list_agents(
+    let agent_a = service
+        .create_agent(
             &actor,
-            AgentListRequest {
-                agent_id: None,
-                node_id: None,
-                query: None,
-                cursor: None,
-                limit: Some(50),
+            talos_types::AgentCreateRequest {
+                agent_ref: AgentRef {
+                    node_id: talos_types::LOCAL_COMPUTER_ID.into(),
+                    agent_id: "alpha".into(),
+                },
+                name: "Alpha".into(),
+                enabled: true,
+                description: String::new(),
+                provider_kind: AgentProviderKind::Kernel,
+                avatar,
+                model_selection: None,
             },
         )
         .await
-        .unwrap();
-    assert_eq!(all.data.len(), 2);
+        .unwrap()
+        .summary;
 
-    let mut scoped_a = actor.clone();
-    scoped_a.selected_computer = Some(node_a.clone());
+    let mut scoped_local = actor.clone();
+    scoped_local.selected_computer = Some(talos_types::LOCAL_COMPUTER_ID.into());
 
     let scoped_list = service
         .list_agents(
-            &scoped_a,
+            &scoped_local,
             AgentListRequest {
                 agent_id: None,
                 node_id: None,
@@ -265,27 +239,12 @@ async fn selected_computer_scopes_list_agents_and_read_agent() {
         .unwrap();
     assert_eq!(scoped_list.data, vec![agent_a.clone()]);
 
-    let matching_list = service
-        .list_agents(
-            &scoped_a,
-            AgentListRequest {
-                agent_id: None,
-                node_id: Some(node_a.clone()),
-                query: None,
-                cursor: None,
-                limit: Some(50),
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(matching_list.data, vec![agent_a.clone()]);
-
     let mismatched_list = service
         .list_agents(
-            &scoped_a,
+            &scoped_local,
             AgentListRequest {
                 agent_id: None,
-                node_id: Some(node_b.clone()),
+                node_id: Some("other-computer".into()),
                 query: None,
                 cursor: None,
                 limit: Some(50),
@@ -298,20 +257,23 @@ async fn selected_computer_scopes_list_agents_and_read_agent() {
 
     let read_allowed = service
         .read_agent(
-            &scoped_a,
+            &scoped_local,
             talos_types::AgentReadRequest {
                 agent_ref: agent_a.agent_ref.clone(),
             },
         )
         .await
         .unwrap();
-    assert_eq!(read_allowed.summary, *agent_a);
+    assert_eq!(read_allowed.summary, agent_a);
 
     let read_denied = service
         .read_agent(
-            &scoped_a,
+            &scoped_local,
             talos_types::AgentReadRequest {
-                agent_ref: agent_b.agent_ref.clone(),
+                agent_ref: AgentRef {
+                    node_id: "other-computer".into(),
+                    agent_id: "alpha".into(),
+                },
             },
         )
         .await
@@ -338,21 +300,21 @@ async fn agent_avatar_create_and_update_use_the_definition_worker() {
             b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR",
         ))]))
     };
-    let embedded = service
+    let local_file = service
         .files
         .upload(&actor, image(), body())
         .await
         .unwrap()
         .file;
-    let remote = files.upload(&actor, image(), body()).await.unwrap().file;
+    let _worker_file = files.upload(&actor, image(), body()).await.unwrap().file;
     let id = "reviewer";
     {
-        let node_id = super::project_lifecycle_tests::registered_node(&service, &actor).await;
+        let node_id = talos_types::LOCAL_COMPUTER_ID.to_string();
         let local_avatar = AgentAvatar::Image {
-            file_id: embedded.file_id.clone(),
+            file_id: local_file.file_id.clone(),
         };
-        let remote_avatar = AgentAvatar::Image {
-            file_id: remote.file_id.clone(),
+        let missing_avatar = AgentAvatar::Image {
+            file_id: uuid::Uuid::new_v4().to_string(),
         };
         let mut create = AgentCreateRequest {
             agent_ref: AgentRef {
@@ -363,7 +325,7 @@ async fn agent_avatar_create_and_update_use_the_definition_worker() {
             enabled: true,
             description: String::new(),
             provider_kind: AgentProviderKind::Kernel,
-            avatar: local_avatar.clone(),
+            avatar: missing_avatar.clone(),
             model_selection: None,
         };
         assert!(service
@@ -371,10 +333,10 @@ async fn agent_avatar_create_and_update_use_the_definition_worker() {
             .await
             .unwrap_err()
             .is_code(talos_error::ErrorCode::ResourceNotFound));
-        create.avatar = remote_avatar.clone();
+        create.avatar = local_avatar.clone();
         let created = service.create_agent(&actor, create).await.unwrap();
         let metadata = created.summary.metadata.unwrap();
-        assert_eq!(metadata.avatar, remote_avatar);
+        assert_eq!(metadata.avatar, local_avatar);
         let mut update = AgentUpdateRequest {
             agent_ref: created.summary.agent_ref,
             expected_definition_revision: created.definition.definition_revision,
@@ -382,7 +344,7 @@ async fn agent_avatar_create_and_update_use_the_definition_worker() {
             name: format!("{id} updated"),
             enabled: true,
             description: String::new(),
-            avatar: local_avatar,
+            avatar: missing_avatar,
             model_selection: None,
         };
         assert!(service
@@ -390,9 +352,9 @@ async fn agent_avatar_create_and_update_use_the_definition_worker() {
             .await
             .unwrap_err()
             .is_code(talos_error::ErrorCode::ResourceNotFound));
-        update.avatar = remote_avatar.clone();
+        update.avatar = local_avatar.clone();
         let updated = service.update_agent(&actor, update).await.unwrap();
-        assert_eq!(updated.summary.metadata.unwrap().avatar, remote_avatar);
+        assert_eq!(updated.summary.metadata.unwrap().avatar, local_avatar);
     }
     worker.shutdown().await.unwrap();
 }
@@ -404,7 +366,7 @@ async fn catalog_worker() -> (
     TalosService,
     Arc<SqliteStorage>,
 ) {
-    catalog_worker_with(true).await
+    catalog_worker_with(false).await
 }
 
 async fn catalog_worker_with(
@@ -467,11 +429,18 @@ async fn catalog_worker_with(
         storage.clone(),
     )
     .await;
+    {
+        use talos_store::node::NodeStore;
+        talos_store::node::SqliteNodeStore::new(&storage)
+            .upsert_local(talos_types::NodeStatus::Enabled, 1)
+            .await
+            .unwrap();
+    }
     (home, worker, files, service, storage)
 }
 
 #[tokio::test]
-async fn regular_user_can_manage_agents_on_managed_embedded_server() {
+async fn regular_user_can_manage_agents_on_managed_local_server() {
     use talos_store::node::NodeStore;
     use talos_types::{
         AgentCreateRequest, AgentDeleteRequest, AgentReadRequest, AgentUpdateRequest, NodeStatus,
@@ -480,7 +449,7 @@ async fn regular_user_can_manage_agents_on_managed_embedded_server() {
     let (_home, worker, _, mut service, storage) = catalog_worker_with(false).await;
     let node_store = Arc::new(talos_store::node::SqliteNodeStore::new(&storage));
     node_store
-        .upsert_embedded(NodeStatus::Enabled, 1)
+        .upsert_local(NodeStatus::Enabled, 1)
         .await
         .unwrap();
     service.nodes = crate::NodeAccess::local(node_store, Default::default());
@@ -490,7 +459,7 @@ async fn regular_user_can_manage_agents_on_managed_embedded_server() {
 
     let user = Actor::regular("user-1").with_access_token("user-1");
     let target = AgentRef {
-        node_id: "embedded".into(),
+        node_id: talos_types::LOCAL_COMPUTER_ID.into(),
         agent_id: "helper".into(),
     };
     let avatar = AgentAvatar::Preset {
@@ -518,7 +487,7 @@ async fn regular_user_can_manage_agents_on_managed_embedded_server() {
             &user,
             AgentListRequest {
                 agent_id: None,
-                node_id: Some("embedded".into()),
+                node_id: Some(talos_types::LOCAL_COMPUTER_ID.into()),
                 query: None,
                 cursor: None,
                 limit: Some(50),
@@ -560,12 +529,11 @@ async fn regular_user_can_manage_agents_on_managed_embedded_server() {
         .await
         .unwrap();
     assert_eq!(updated.summary.name, "Helper Updated");
-    let row_count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM agents WHERE node_id='embedded' AND agent_id='helper' AND pending=0",
-    )
-    .fetch_one(storage.pool())
-    .await
-    .unwrap();
+    let row_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM agents WHERE agent_id='helper' AND pending=0")
+            .fetch_one(storage.pool())
+            .await
+            .unwrap();
     assert_eq!(row_count, 1);
 
     // Unauthenticated actors remain rejected.

@@ -22,7 +22,7 @@ pub(super) async fn apply(
     reply.previous_offset = Some(current);
     reply.delivered_offset = current;
     if let Some(end) = request.acknowledge_offset {
-        if request.after_worker_offset.unwrap_or_default() > current {
+        if request.after_execution_event_offset.unwrap_or_default() > current {
             return Err(TalosError::new(
                 ErrorCode::Conflict,
                 "Delivery page starts after the acknowledged cursor.",
@@ -52,7 +52,7 @@ pub(super) async fn apply(
         let rows: Vec<(String, i64, i64, bool, Option<String>)> = sqlx::query_as(
             "SELECT e.turn_id,e.event_offset,t.persisted_at,e.event_kind='turnCompleted',
              json_extract(e.settlement_json,'$.missing_registration')
-             FROM execution_events e JOIN timeline t ON t.worker_offset=e.event_offset
+             FROM execution_events e JOIN timeline t ON t.execution_event_offset=e.event_offset
              WHERE e.session_id=? AND e.generation=? AND e.event_offset<=?
              AND e.settlement_json IS NOT NULL AND e.settled=0 ORDER BY e.event_offset LIMIT 256",
         )

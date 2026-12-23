@@ -67,7 +67,7 @@ impl TalosService {
         let requested_node_id = request
             .node_id
             .take()
-            .unwrap_or_else(|| "embedded".to_owned());
+            .unwrap_or_else(|| talos_types::LOCAL_COMPUTER_ID.to_owned());
         let node_id = self
             .connect_selected_computer(actor, &requested_node_id)
             .await?;

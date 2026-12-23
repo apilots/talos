@@ -168,14 +168,6 @@ async fn server_directory_pagination_ignores_legacy_local_rows_and_sync_markers(
             .await
             .unwrap();
     }
-    fixture
-        .runtime
-        .host
-        .stores
-        .nodes
-        .reconcile_deleted_registration("fast", "account")
-        .await
-        .unwrap();
     fixture.refresh_directory(&actor).await.unwrap();
     let page = fixture
         .list_computers(
@@ -738,17 +730,9 @@ async fn directory_refresh_retires_own_deleted_registration_without_ui_polling()
         store.removed_registration_owner().unwrap().as_deref(),
         Some(actor.user_id.as_str())
     );
-    assert!(fixture
-        .runtime
-        .host
-        .stores
-        .sessions
-        .local_registration_retired(&actor.user_id, "slow")
-        .await
-        .unwrap());
     assert_eq!(
         fixture.runtime.host.local_computer_id().await.unwrap(),
-        "embedded"
+        talos_types::LOCAL_COMPUTER_ID
     );
     fixture.finish().await;
 }

@@ -14,13 +14,34 @@ pub(super) fn shared_actor(actor: &RequestIdentity) -> Actor {
     }
 }
 
+pub(super) fn delegated_actor(
+    actor: &RequestIdentity,
+    relay_delegated: Option<&super::auth::RelayDelegatedAuth>,
+) -> Actor {
+    let shared = shared_actor(actor);
+    if relay_delegated.is_some() && !actor.auth_disabled && actor.access_token.is_none() {
+        shared.with_request_origin(talos_auth::ProductRequestOrigin::RelayDelegated)
+    } else {
+        shared
+    }
+}
+
+pub(super) fn selected_delegated_actor(
+    identity: &RequestIdentity,
+    scope: Option<&super::product_routing::SelectedComputer>,
+    relay_delegated: Option<&super::auth::RelayDelegatedAuth>,
+) -> Actor {
+    let mut actor = delegated_actor(identity, relay_delegated);
+    actor.selected_computer = scope.map(|scope| scope.computer_id.clone());
+    actor
+}
+
+#[allow(dead_code)]
 pub(super) fn selected_actor(
     identity: &RequestIdentity,
     scope: Option<&super::product_routing::SelectedComputer>,
 ) -> Actor {
-    let mut actor = shared_actor(identity);
-    actor.selected_computer = scope.map(|scope| scope.computer_id.clone());
-    actor
+    selected_delegated_actor(identity, scope, None)
 }
 
 pub(super) struct SelectedActor(pub Actor);
@@ -36,7 +57,11 @@ impl<S: Send + Sync> axum::extract::FromRequestParts<S> for SelectedActor {
             .extensions
             .get::<RequestIdentity>()
             .ok_or_else(|| super::errors::ApiError::new(talos_error::ErrorCode::Unauthenticated))?;
-        Ok(Self(selected_actor(identity, parts.extensions.get())))
+        Ok(Self(selected_delegated_actor(
+            identity,
+            parts.extensions.get(),
+            parts.extensions.get::<super::auth::RelayDelegatedAuth>(),
+        )))
     }
 }
 
@@ -48,6 +73,27 @@ mod tests {
         assert_eq!(
             super::shared_actor(&identity).request_origin,
             talos_auth::ProductRequestOrigin::RemoteProduct
+        );
+        assert_eq!(
+            super::delegated_actor(&identity, Some(&super::super::auth::RelayDelegatedAuth))
+                .request_origin,
+            talos_auth::ProductRequestOrigin::RemoteProduct
+        );
+        let relay_identity = talos_auth::RequestIdentity {
+            user_id: "alice".into(),
+            username: None,
+            role: talos_auth::UserRole::User,
+            user_type: talos_auth::UserType::Free,
+            auth_disabled: false,
+            access_token: None,
+        };
+        assert_eq!(
+            super::delegated_actor(
+                &relay_identity,
+                Some(&super::super::auth::RelayDelegatedAuth)
+            )
+            .request_origin,
+            talos_auth::ProductRequestOrigin::RelayDelegated
         );
     }
 }

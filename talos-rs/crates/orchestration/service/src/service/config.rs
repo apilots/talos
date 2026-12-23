@@ -12,7 +12,7 @@ impl TalosService {
         let node = request.node_id.take();
         let environment = if request.path == ConfigPath::AgentProviders {
             let node = self
-                .agent_management_node(actor, node.as_deref().unwrap_or("embedded"))
+                .agent_management_node(actor, node.as_deref().unwrap_or(LOCAL_COMPUTER_ID))
                 .await?;
             self.access
                 .coordinator()
@@ -33,7 +33,7 @@ impl TalosService {
         let node = request
             .node_id
             .take()
-            .unwrap_or_else(|| "embedded".to_owned());
+            .unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned());
         let node = self.resolve_computer_node(actor, &node).await?;
         if matches!(request.value, ConfigValue::AgentProviders { .. }) {
             self.ensure_agent_definition_management(actor, &node)
@@ -58,7 +58,7 @@ impl TalosService {
         let node = request
             .node_id
             .take()
-            .unwrap_or_else(|| "embedded".to_owned());
+            .unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned());
         let node = self.resolve_computer_node(actor, &node).await?;
         let _guard = self.execution_gate.for_key(&node).write_owned().await;
         let environment = self.worker_environment(actor, Some(&node)).await?;
@@ -74,7 +74,7 @@ impl TalosService {
         let node = request
             .node_id
             .take()
-            .unwrap_or_else(|| "embedded".to_owned());
+            .unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned());
         let node = self.resolve_computer_node(actor, &node).await?;
         let _guard = self.execution_gate.for_key(&node).write_owned().await;
         let environment = self.worker_environment(actor, Some(&node)).await?;

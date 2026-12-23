@@ -94,13 +94,13 @@ def tui(env):
 
 
 def browser_task(report):
-    snapshot = api('/v1/browser', {'nodeId': 'embedded', 'operation': {'kind': 'read'}})
+    snapshot = api('/v1/browser', {'nodeId': 'local', 'operation': {'kind': 'read'}})
     (report / 'browser-capability.json').write_text(json.dumps(snapshot, indent=2))
     assert snapshot['host'] == 'docker' and snapshot['enabled'], snapshot
     assert snapshot['display'] == {'kind': 'dockerDesktop', 'targetId': 'managed'}, snapshot
     session = 'packaged-server-' + uuid.uuid4().hex
     content = [{'type': 'text', 'text': 'Verify the local browser page.'}]
-    ack = api('/v1/turns/start', fixture.tool_turn(session, 'embedded', content))
+    ack = api('/v1/turns/start', fixture.tool_turn(session, 'local', content))
     events = fixture.turn_events(URL, session, ack['turnId'], timeout=180, token=None)
     (report / 'events.json').write_text(json.dumps(events, indent=2))
     assert events and events[-1]['payload']['type'] == 'turnCompleted', events[-1:] or 'No events'
@@ -131,17 +131,17 @@ def browser_task(report):
 
 def desktop_acceptance():
     def state():
-        return api('/v1/browser', {'nodeId': 'embedded', 'operation': {'kind': 'read'}})
+        return api('/v1/browser', {'nodeId': 'local', 'operation': {'kind': 'read'}})
 
     def operate(kind, **values):
-        return api('/v1/browser', {'nodeId': 'embedded', 'operation': {
+        return api('/v1/browser', {'nodeId': 'local', 'operation': {
             'kind': kind, 'expectedRevision': state()['control']['revision'], **values,
         }})
 
     def grant(viewer_id, control=False):
         snapshot = state()
         return api('/v1/desktop/open', {
-            'nodeId': 'embedded', 'targetId': 'managed', 'viewerId': viewer_id,
+            'nodeId': 'local', 'targetId': 'managed', 'viewerId': viewer_id,
             'generation': snapshot['control']['generation'],
             'inputMode': 'control' if control else 'readOnly',
             'controllerId': snapshot['control']['owner']['controllerId'] if control else None,
@@ -262,17 +262,17 @@ def run():
             assert '/assets/' in response.read().decode(), 'Packaged WebUI missing'
         subprocess.run(['talos', 'status'], env=env, check=True, capture_output=True, timeout=45)
         tui(env)
-        llm = api('/v1/llm?nodeId=embedded')['config']
+        llm = api('/v1/llm?nodeId=local')['config']
         llm['custom_providers'][fixture.MODEL_PROVIDER]['models'][0]['name'] = 'Edited after shared TUI'
         added = copy.deepcopy(llm['custom_providers'][fixture.MODEL_PROVIDER]['models'][0])
         added.update(id='shared-home-model', name='Added after shared TUI')
         llm['custom_providers'][fixture.MODEL_PROVIDER]['models'].append(added)
         # The HTTP API accepts the LlmConfig itself; Computer targeting is a query parameter.
-        api('/v1/llm?nodeId=embedded', llm, method='PUT')
+        api('/v1/llm?nodeId=local', llm, method='PUT')
         process.terminate()
         assert process.wait(timeout=30) == 0, 'Server did not stop cleanly'
         start()
-        assert api('/v1/llm?nodeId=embedded')['config'] == llm, 'Model edit/add lost after Server restart'
+        assert api('/v1/llm?nodeId=local')['config'] == llm, 'Model edit/add lost after Server restart'
         desktop_acceptance()
         (REPORT / 'results.json').write_text(json.dumps({
             'status': 'PASS', 'network': 'none', 'anonymous': True,

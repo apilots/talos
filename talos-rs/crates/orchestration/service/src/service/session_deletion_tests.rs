@@ -52,7 +52,10 @@ async fn unresponsive_worker_verification_or_cleanup_cannot_hang_or_delete_the_s
         // The timed-out operation must release the Computer admission lock.
         assert!(tokio::time::timeout(
             Duration::from_secs(1),
-            service.execution_gate.for_key("embedded").write_owned()
+            service
+                .execution_gate
+                .for_key(talos_types::LOCAL_COMPUTER_ID)
+                .write_owned()
         )
         .await
         .is_ok());

@@ -682,3 +682,61 @@ async fn computer_management_endpoints_encode_routes_queries_and_bearer_auth() {
 
     server.abort();
 }
+
+#[tokio::test]
+async fn verify_endpoint_sends_empty_body_with_node_id_and_bearer_headers() {
+    let recorded = RecordedRequests::default();
+    let seen_body = Arc::new(Mutex::new(None::<bytes::Bytes>));
+    let seen_body_capture = Arc::clone(&seen_body);
+
+    let router = Router::new()
+        .route(
+            PATH_CONNECTION_VERIFY,
+            post(
+                move |State(state): State<RecordedRequests>,
+                      headers: HeaderMap,
+                      body: bytes::Bytes| {
+                    let seen_body_capture = Arc::clone(&seen_body_capture);
+                    async move {
+                        state.record(PATH_CONNECTION_VERIFY, &headers);
+                        *seen_body_capture.lock().unwrap() = Some(body);
+                        Json(ApiResponse::success(ConnectionVerifyResponse {
+                            valid: true,
+                            node_id: "node-123".into(),
+                            owner_user_id: "user-456".into(),
+                        }))
+                    }
+                },
+            ),
+        )
+        .with_state(recorded.clone());
+
+    let (endpoint, server) = spawn_test_server(router).await;
+    let client = ConnectionsClient::new(&endpoint, None).unwrap();
+    let credential = ConnectionAuth {
+        node_id: "node-123".into(),
+        token: "cred-secret".into(),
+    };
+
+    let verified = client.verify(&credential).await.unwrap();
+    assert_eq!(
+        verified,
+        ConnectionVerifyResponse {
+            valid: true,
+            node_id: "node-123".into(),
+            owner_user_id: "user-456".into(),
+        }
+    );
+    assert!(seen_body.lock().unwrap().as_ref().unwrap().is_empty());
+
+    let requests = recorded.take();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].path, PATH_CONNECTION_VERIFY);
+    assert_eq!(requests[0].node_id.as_deref(), Some("node-123"));
+    assert_eq!(
+        requests[0].authorization.as_deref(),
+        Some("Bearer cred-secret")
+    );
+
+    server.abort();
+}

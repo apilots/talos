@@ -99,28 +99,18 @@ impl ApplicationHost {
         Ok(token)
     }
 
-    /// Read identity and durable removal locally; retirement belongs to maintenance.
+    /// Read identity and durable removal locally.
     pub(crate) async fn local_computer_id(&self) -> TalosResult<String> {
         if self.registration_policy == crate::ComputerRegistration::LocalOnly {
-            return Ok("embedded".into());
+            return Ok(talos_types::LOCAL_COMPUTER_ID.into());
         }
         let store = YamlConfigStore::new(self.config.source_path());
         if store.removed_registration_owner()?.is_some() {
-            return Ok("embedded".into());
+            return Ok(talos_types::LOCAL_COMPUTER_ID.into());
         }
         let Some(runner) = store.load_agent_node()?.runner else {
-            return Ok("embedded".into());
+            return Ok(talos_types::LOCAL_COMPUTER_ID.into());
         };
-        use talos_store::node::NodeStore;
-        if self
-            .stores
-            .nodes
-            .deletion_owner(&runner.node_id)
-            .await?
-            .is_some()
-        {
-            return Ok("embedded".into());
-        }
         Ok(runner.node_id)
     }
 
@@ -191,30 +181,6 @@ impl ApplicationHost {
             }
             Err(error) => Err(error),
         }
-    }
-
-    pub(crate) async fn retire_removed_local_registration(
-        &self,
-        actor: &RequestIdentity,
-    ) -> TalosResult<()> {
-        let store = YamlConfigStore::new(self.config.source_path());
-        if store.removed_registration_owner()?.as_deref() == Some(&actor.user_id) {
-            if let Some(runner) = store.load_agent_node()?.runner {
-                let _admission = self
-                    .service
-                    .guard_local_registration_retirement(&actor.user_id)
-                    .await?;
-                self.stores
-                    .nodes
-                    .reconcile_deleted_registration(&runner.node_id, &actor.user_id)
-                    .await?;
-                self.stores
-                    .sessions
-                    .retire_local_registration(&actor.user_id, &runner.node_id)
-                    .await?;
-            }
-        }
-        Ok(())
     }
 
     pub(crate) async fn attach_signed_in(

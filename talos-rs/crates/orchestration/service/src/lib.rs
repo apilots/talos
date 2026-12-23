@@ -38,8 +38,7 @@ pub use native_jobs::{
     NativeJobFuture, NativeJobHost, NativeJobPauseUpdate, NativeJobRuntime, ResolvedNativeJobs,
 };
 pub use node::{
-    ComputerManagement, CreateNodeRequest, GetNodeRequest, ListNodesRequest, NodeAccess,
-    RotateCredentialRequest, UpdateNodeRequest,
+    ComputerManagement, CreateNodeRequest, GetNodeRequest, NodeAccess, RotateCredentialRequest,
 };
 pub use profile::ProfileUsageRetention;
 pub use service::{FileGateway, McpPersonalCallback, ServiceResult, TalosService};

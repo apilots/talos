@@ -11,19 +11,17 @@ pub enum AgentNameClaim {
 impl SqliteAgentStore {
     pub(super) async fn check_name(
         transaction: &mut dyn StorageTransaction,
-        node_id: &str,
         agent_id: &str,
         name: &str,
     ) -> TalosResult<()> {
         let conflicting = transaction
             .query(
                 "SELECT 1 AS occupied
-                 FROM agents a
-                 JOIN agent_nodes n ON n.node_id=a.node_id
-                 WHERE n.revoked=0 AND a.node_id=? AND a.retired=0 AND a.system=0 AND a.name_key=lower(trim(?))
-                   AND a.agent_id<>?
+                 FROM agents
+                 WHERE retired=0 AND system=0 AND name_key=lower(trim(?))
+                   AND agent_id<>?
                  LIMIT 1",
-                &[node_id, name, agent_id],
+                &[name, agent_id],
             )
             .await?;
         if !conflicting.is_empty() {
@@ -36,7 +34,7 @@ impl SqliteAgentStore {
     }
 
     /// Check committed observations and claim the name in one write transaction.
-    /// Agent names are unique within each Computer (`node_id`), case-insensitively.
+    /// Agent names are unique on this Computer, case-insensitively.
     /// Callers must authorize the target and own its Computer inventory guard until publication or recovery.
     pub(super) async fn reserve_name_claim(
         &self,
@@ -45,23 +43,16 @@ impl SqliteAgentStore {
     ) -> TalosResult<AgentNameClaim> {
         let name = name.trim();
         let mut transaction = self.storage.begin_transaction().await?;
-        if let Err(error) = Self::check_name(
-            transaction.as_mut(),
-            &target.node_id,
-            &target.agent_id,
-            name,
-        )
-        .await
-        {
+        if let Err(error) = Self::check_name(transaction.as_mut(), &target.agent_id, name).await {
             transaction.rollback().await?;
             return Err(error);
         }
         let inserted = transaction
             .execute(
-                "INSERT INTO agents(name_key,node_id,agent_id,system,retired,created_at,pending)
-                 SELECT lower(?),?,?,0,0,0,1 FROM agent_nodes WHERE node_id=? AND revoked=0
-                 ON CONFLICT(node_id,agent_id,name_key) WHERE pending=1 DO NOTHING",
-                &[name, &target.node_id, &target.agent_id, &target.node_id],
+                "INSERT INTO agents(name_key,agent_id,system,retired,created_at,pending)
+                 VALUES (lower(?),?,0,0,0,1)
+                 ON CONFLICT(agent_id,name_key) WHERE pending=1 DO NOTHING",
+                &[name, &target.agent_id],
             )
             .await?;
         let claim = if inserted == 1 {
@@ -69,10 +60,8 @@ impl SqliteAgentStore {
         } else {
             let existing = transaction
                 .query(
-                    "SELECT 1 FROM agents
-                     WHERE pending=1 AND name_key=lower(?) AND node_id=? AND agent_id=?
-                       AND EXISTS(SELECT 1 FROM agent_nodes n WHERE n.node_id=agents.node_id AND n.revoked=0)",
-                    &[name, &target.node_id, &target.agent_id],
+                    "SELECT 1 FROM agents WHERE pending=1 AND name_key=lower(?) AND agent_id=?",
+                    &[name, &target.agent_id],
                 )
                 .await?;
             if existing.is_empty() {
@@ -94,35 +83,20 @@ impl SqliteAgentStore {
     ) -> TalosResult<()> {
         self.storage
             .execute(
-                "DELETE FROM agents
-                 WHERE pending=1 AND name_key=lower(?) AND node_id=? AND agent_id=?",
-                &[name.trim(), &target.node_id, &target.agent_id],
+                "DELETE FROM agents WHERE pending=1 AND name_key=lower(?) AND agent_id=?",
+                &[name.trim(), &target.agent_id],
             )
             .await?;
         Ok(())
     }
 
-    /// A matching observation covers the name of a committed write. A replacement
-    /// Worker connection drains the earlier registration before sending inventory.
-    /// Embedded writes and snapshots serialize under the local inventory guard.
+    /// Clear pending name reservations after observing a local snapshot.
+    /// Local writes and snapshots serialize under the local inventory guard.
     pub(super) async fn reconcile_name_reservations(
         transaction: &mut dyn StorageTransaction,
-        node_id: &str,
     ) -> TalosResult<()> {
         transaction
-            .execute(
-                "DELETE FROM agents AS r WHERE r.pending=1 AND r.node_id=? AND (
-                     EXISTS (
-                         SELECT 1 FROM agent_nodes n WHERE n.node_id=r.node_id
-                           AND n.mode='embedded'
-                     ) OR EXISTS (
-                         SELECT 1 FROM agents a
-                         WHERE a.node_id=r.node_id AND a.agent_id=r.agent_id
-                           AND a.pending=0 AND a.retired=0 AND a.system=0 AND a.name_key=r.name_key
-                     )
-                 )",
-                &[node_id],
-            )
+            .execute("DELETE FROM agents WHERE pending=1", &[])
             .await?;
         Ok(())
     }
@@ -136,9 +110,8 @@ impl SqliteAgentStore {
     ) -> TalosResult<()> {
         transaction
             .execute(
-                "DELETE FROM agents
-                 WHERE pending=1 AND name_key=lower(?) AND node_id=? AND agent_id=?",
-                &[name.trim(), &target.node_id, &target.agent_id],
+                "DELETE FROM agents WHERE pending=1 AND name_key=lower(?) AND agent_id=?",
+                &[name.trim(), &target.agent_id],
             )
             .await?;
         Ok(())

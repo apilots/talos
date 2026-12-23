@@ -12,7 +12,7 @@ import { ChatHomePage } from "./ChatHomePage";
 it("stages a named branch from the existing Project and submits it through the Turn contract", async () => {
   composer.real = true;
   useAppStore.setState({ activeProjectId: "project-1", composerDrafts: {
-    [JSON.stringify(["test-scope", "embedded", "home"])]: "Implement the change",
+    [JSON.stringify(["test-scope", "local", "home"])]: "Implement the change",
   } });
   const gitCheckout = vi.fn().mockResolvedValue({ checkout: {
     checkoutRoot: "/workspace/alpha", currentBranch: "refs/heads/main",

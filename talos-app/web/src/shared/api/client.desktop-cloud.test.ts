@@ -26,7 +26,7 @@ function desktopAccount() {
     authStatus: "authenticated" as const, authToken: "alice-token",
   };
   const scope = connectionScope(connection);
-  useAppStore.setState({ connection, selectedComputers: { [scope]: "embedded" } });
+  useAppStore.setState({ connection, selectedComputers: { [scope]: "local" } });
   const http = vi.fn<typeof fetch>().mockImplementation(() => Promise.resolve(Response.json({ status: "success", data: { ticket: "one-use" } })));
   vi.stubGlobal("fetch", http);
   return { http, invoke, prepareCloud, scope };
@@ -34,8 +34,8 @@ function desktopAccount() {
 
 it.each([
   ["default", () => getTalosClient()],
-  ["selected Computer", () => getTalosClient("embedded")],
-  ["resolved Computer", () => getTalosClient({ nodeId: "embedded" })],
+  ["selected Computer", () => getTalosClient("local")],
+  ["resolved Computer", () => getTalosClient({ nodeId: "local" })],
   ["explicit Server", () => getTalosClient({ service: "server" })],
 ] satisfies [string, () => TalosWebClient | Promise<TalosWebClient>][])(
   "uses the account Server directory for %s client reads and mutations",
@@ -115,8 +115,8 @@ it("opens a remote desktop through the authenticated Server SDK and keeps the se
   expect(http).toHaveBeenCalledWith(DESKTOP_CLOUD_ORIGIN + "/v1/desktop/open", expect.objectContaining({
     headers: expect.objectContaining({ Authorization: "Bearer alice-token" }) as unknown,
   }));
-  await getTalosClient("embedded").models.list();
-  expect(invoke).toHaveBeenCalledWith("model/list", { nodeId: "embedded" }, expect.anything());
+  await getTalosClient("local").models.list();
+  expect(invoke).toHaveBeenCalledWith("model/list", { nodeId: "local" }, expect.anything());
 });
 
 it("prepares an attachment on its Server and uses the issued native grant for presentation and release", async () => {

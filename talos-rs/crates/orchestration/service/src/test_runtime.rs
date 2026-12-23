@@ -97,7 +97,7 @@ impl<P: talos_agent::AgentProvider> DurableCoordinator<P> {
                     Ok(())
                 });
                 let (client, runtime) = crate::execution::ExecutionEngine::new(
-                    "embedded".into(),
+                    talos_types::LOCAL_COMPUTER_ID.into(),
                     Arc::new(std::sync::RwLock::new(config)),
                     vec![(agent_id.to_owned(), harness)],
                 )

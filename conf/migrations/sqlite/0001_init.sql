@@ -9,44 +9,15 @@ CREATE TABLE agent_nodes (
     node_id TEXT PRIMARY KEY NOT NULL,
     owner_user_id TEXT,
     display_name TEXT NOT NULL,
-    mode TEXT NOT NULL CHECK (mode IN ('embedded', 'remote')),
     status TEXT NOT NULL DEFAULT 'enabled' CHECK (status IN ('enabled', 'disabled')),
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
-    system_info TEXT CHECK (system_info IS NULL OR json_valid(system_info)),
-    revoked INTEGER NOT NULL DEFAULT 0 CHECK (
-        revoked IN (0, 1, 2)
-        AND (
-            revoked = 0
-            OR (
-                mode = 'remote'
-                AND status = 'disabled'
-                AND display_name = ''
-                AND system_info IS NULL
-                AND created_at = 0
-                AND updated_at = 0
-            )
-        )
-    ),
-    session_limit INTEGER,
-    project_limit INTEGER,
-    CHECK (
-        (
-            mode = 'remote'
-            AND owner_user_id IS NOT NULL
-            AND length(trim(owner_user_id)) > 0
-        )
-        OR (
-            mode = 'embedded'
-            AND owner_user_id IS NULL
-        )
-    )
+    system_info TEXT CHECK (system_info IS NULL OR json_valid(system_info))
 );
 
 CREATE INDEX agent_nodes_owner ON agent_nodes(owner_user_id);
 
 CREATE TABLE agents (
-    node_id TEXT NOT NULL DEFAULT 'embedded',
     agent_id TEXT NOT NULL,
     user_id TEXT NOT NULL DEFAULT '',
     conversation_session_id TEXT,
@@ -75,38 +46,34 @@ CREATE TABLE agents (
 );
 
 CREATE INDEX active_agent_binding_names
-    ON agents(node_id, name_key)
+    ON agents(name_key)
     WHERE retired = 0 AND system = 0;
 CREATE UNIQUE INDEX active_agent_names
-    ON agents(node_id, name_key)
+    ON agents(name_key)
     WHERE pending = 0 AND retired = 0 AND system = 0 AND name_key <> '';
 CREATE UNIQUE INDEX pending_agent_names
-    ON agents(node_id, name_key)
+    ON agents(name_key)
     WHERE pending = 1 AND name_key <> '';
 CREATE UNIQUE INDEX agent_binding_identity
-    ON agents(node_id, agent_id)
+    ON agents(agent_id)
     WHERE pending = 0;
 CREATE UNIQUE INDEX pending_agent_binding_names
-    ON agents(node_id, agent_id, name_key)
+    ON agents(agent_id, name_key)
     WHERE pending = 1;
 
 CREATE TABLE projects (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     project_id TEXT UNIQUE NOT NULL,
     user_id TEXT NOT NULL,
-    execution_node_id TEXT NOT NULL DEFAULT 'embedded' CHECK (length(trim(execution_node_id)) > 0),
-    state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('pending', 'active', 'retiring')),
-    name TEXT,
-    directory TEXT,
+    name TEXT NOT NULL,
+    directory TEXT NOT NULL,
     created_at INTEGER NOT NULL DEFAULT 0,
-    updated_at INTEGER NOT NULL DEFAULT 0,
-    CHECK ((name IS NULL) = (directory IS NULL))
+    updated_at INTEGER NOT NULL DEFAULT 0
 );
 
-CREATE INDEX projects_owner_node ON projects(user_id, execution_node_id);
+CREATE INDEX projects_owner ON projects(user_id);
 CREATE UNIQUE INDEX projects_owner_directory
-    ON projects(user_id, directory)
-    WHERE directory IS NOT NULL;
+    ON projects(user_id, directory);
 
 CREATE TABLE sessions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -119,11 +86,9 @@ CREATE TABLE sessions (
     source_provider TEXT NOT NULL DEFAULT 'system' CHECK (source_provider IN ('http', 'sdk', 'cli', 'telegram', 'websocket', 'system')),
     created_at INTEGER NOT NULL DEFAULT 0,
     tree_root_session_id TEXT,
-    execution_node_id TEXT NOT NULL DEFAULT 'embedded' CHECK (length(trim(execution_node_id)) > 0),
     workspace_user_id TEXT,
     session_kind TEXT NOT NULL DEFAULT 'standard' CHECK (session_kind IN ('standard')),
     read_only INTEGER NOT NULL DEFAULT 0 CHECK (read_only IN (0, 1)),
-    registered INTEGER NOT NULL DEFAULT 1 CHECK (registered IN (0, 1)),
     binding_json TEXT,
     generation INTEGER NOT NULL DEFAULT 0,
     active_turn_id TEXT,
@@ -144,8 +109,8 @@ CREATE TABLE sessions (
 CREATE INDEX sessions_executable_scan
     ON sessions(created_at DESC, session_key)
     WHERE read_only = 0;
-CREATE INDEX sessions_owner_node_created
-    ON sessions(user_id, execution_node_id, created_at DESC, session_key);
+CREATE INDEX sessions_owner_created
+    ON sessions(user_id, created_at DESC, session_key);
 CREATE INDEX sessions_project ON sessions(project_id);
 CREATE INDEX sessions_tree_root_binding
     ON sessions(tree_root_session_id)
@@ -337,11 +302,11 @@ CREATE TABLE timeline (
     session_id TEXT NOT NULL,
     generation INTEGER NOT NULL,
     turn_id TEXT NOT NULL,
-    worker_offset INTEGER UNIQUE REFERENCES execution_events(event_offset) ON DELETE CASCADE,
+    execution_event_offset INTEGER UNIQUE REFERENCES execution_events(event_offset) ON DELETE CASCADE,
     notice_json TEXT,
     notice_key TEXT,
     persisted_at INTEGER NOT NULL DEFAULT (unixepoch()),
-    CHECK ((worker_offset IS NULL) <> (notice_json IS NULL)),
+    CHECK ((execution_event_offset IS NULL) <> (notice_json IS NULL)),
     UNIQUE (session_id, generation, turn_id, notice_key)
 );
 
@@ -350,7 +315,7 @@ INSERT INTO sqlite_sequence(name, seq) VALUES('timeline', 1125899906842624);
 CREATE INDEX timeline_order
     ON timeline(session_id, generation, event_seq);
 CREATE INDEX timeline_turn
-    ON timeline(session_id, generation, turn_id, worker_offset);
+    ON timeline(session_id, generation, turn_id, execution_event_offset);
 
 CREATE TABLE dream_cursors (
     session_id TEXT PRIMARY KEY REFERENCES sessions(session_key) ON DELETE CASCADE,
@@ -427,22 +392,6 @@ CREATE TABLE IF NOT EXISTS file_tags (
 
 CREATE INDEX IF NOT EXISTS idx_file_tags_tag_file ON file_tags(tag, file_id);
 
-CREATE TRIGGER protect_revoked_computer BEFORE UPDATE ON agent_nodes
-WHEN OLD.revoked <> 0 AND (
-    NEW.node_id <> OLD.node_id
-    OR NEW.owner_user_id IS NOT OLD.owner_user_id
-    OR (OLD.revoked = 1 AND NEW.revoked <> 1)
-)
-BEGIN
-    SELECT RAISE(ABORT, 'Computer registration was deleted');
-END;
-
-CREATE TRIGGER retain_revoked_computer BEFORE DELETE ON agent_nodes
-WHEN OLD.revoked <> 0
-BEGIN
-    SELECT RAISE(ABORT, 'Computer registration was deleted');
-END;
-
 CREATE TRIGGER reset_delivery AFTER UPDATE OF generation ON sessions
 WHEN NEW.generation <> OLD.generation
 BEGIN
@@ -451,7 +400,7 @@ END;
 
 CREATE TRIGGER append_timeline AFTER INSERT ON execution_events
 BEGIN
-    INSERT INTO timeline(session_id, generation, turn_id, worker_offset)
+    INSERT INTO timeline(session_id, generation, turn_id, execution_event_offset)
     VALUES(NEW.session_id, NEW.generation, NEW.turn_id, NEW.event_offset);
 END;
 

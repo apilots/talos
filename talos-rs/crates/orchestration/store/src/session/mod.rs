@@ -1,6 +1,4 @@
 pub mod agent_execution;
-#[path = "store/local_registration.rs"]
-mod local_registration;
 mod store;
 mod types;
 

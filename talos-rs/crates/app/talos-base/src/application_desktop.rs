@@ -23,7 +23,7 @@ impl DesktopIngress for ApplicationDesktopIngress {
         binding: DesktopStreamBinding,
     ) -> AgentFuture<'a, TalosResult<DesktopReservation>> {
         Box::pin(async move {
-            if node_id == "embedded" {
+            if node_id == talos_types::LOCAL_COMPUTER_ID {
                 authorize_local(self.auth.as_ref(), actor)?;
                 self.local
                     .reserve(actor.user_id.clone(), node_id, binding)
@@ -42,7 +42,7 @@ impl DesktopIngress for ApplicationDesktopIngress {
         ticket: String,
     ) -> AgentFuture<'a, TalosResult<()>> {
         Box::pin(async move {
-            if node_id == "embedded" {
+            if node_id == talos_types::LOCAL_COMPUTER_ID {
                 self.local
                     .cancel(&actor.user_id, &node_id, &stream_id, &ticket)
                     .await
@@ -60,7 +60,7 @@ impl DesktopIngress for ApplicationDesktopIngress {
         ticket: String,
     ) -> AgentFuture<'a, TalosResult<DesktopTransport>> {
         Box::pin(async move {
-            if node_id != "embedded" {
+            if node_id != talos_types::LOCAL_COMPUTER_ID {
                 return Err(remote_desktop_error(actor));
             }
             authorize_local(self.auth.as_ref(), actor)?;
@@ -68,7 +68,7 @@ impl DesktopIngress for ApplicationDesktopIngress {
                 .local
                 .viewer(&actor.user_id, &node_id, &stream_id, &ticket)
                 .await?;
-            if actor.auth_disabled {
+            if actor.auth_disabled || actor.request_origin.is_relay_delegated() {
                 return Ok(transport);
             }
             let auth = self.auth.clone();
@@ -84,6 +84,12 @@ impl DesktopIngress for ApplicationDesktopIngress {
 
 fn authorize_local(auth: &dyn AuthService, actor: &Actor) -> TalosResult<()> {
     if actor.auth_disabled {
+        return Ok(());
+    }
+    if actor.request_origin.is_relay_delegated() {
+        if actor.access_token.is_some() || actor.user_id.trim().is_empty() {
+            return Err(denied());
+        }
         return Ok(());
     }
     let identity = auth.local_identity(remote_token(actor)?)?;
@@ -106,8 +112,10 @@ fn remote_token(actor: &Actor) -> TalosResult<&str> {
 }
 
 fn remote_desktop_error(actor: &Actor) -> TalosError {
-    if let Err(error) = remote_token(actor) {
-        return error;
+    if !actor.request_origin.is_relay_delegated() {
+        if let Err(error) = remote_token(actor) {
+            return error;
+        }
     }
     TalosError::new(
         ErrorCode::InvalidRequest,

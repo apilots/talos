@@ -107,7 +107,7 @@ async fn test_worker_coordinator(
         .unwrap()
         .as_secs() as i64;
     nodes
-        .upsert_embedded(talos_types::NodeStatus::Enabled, now)
+        .upsert_local(talos_types::NodeStatus::Enabled, now)
         .await
         .unwrap();
     let router = talos_router::RouterImpl::new();
@@ -154,12 +154,10 @@ async fn test_worker_coordinator(
     });
     coordinator
         .register_node(
-            "embedded".into(),
+            talos_types::LOCAL_COMPUTER_ID.into(),
             harness_factory,
             environment,
-            vec![agent_protocol::Deployment {
-                agent_id: agent_id.into(),
-            }],
+            vec![agent_id.into()],
         )
         .await
         .unwrap();

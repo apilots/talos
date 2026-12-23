@@ -169,7 +169,7 @@ pub(crate) async fn test_database_stores() -> (Arc<SqliteSessionStore>, talos_se
     let node_store = Arc::new(talos_store::node::SqliteNodeStore::new(&storage));
     use talos_store::node::NodeStore;
     node_store
-        .upsert_embedded(
+        .upsert_local(
             talos_types::NodeStatus::Enabled,
             chrono::Utc::now().timestamp(),
         )
@@ -189,7 +189,6 @@ pub(crate) async fn test_session_store() -> (Arc<SqliteSessionStore>, talos_serv
             session_kind: talos_types::SessionKind::Standard,
             id: "mock-session".to_string(),
             agent_id: "default".to_string(),
-            execution_node_id: "embedded".to_string(),
             tree_root_session_id: None,
             workspace_id: "default".to_string(),
             title: "Untitled Session".to_string(),

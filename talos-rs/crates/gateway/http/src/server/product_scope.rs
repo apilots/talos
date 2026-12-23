@@ -98,7 +98,7 @@ mod tests {
         Router::new()
             .route("/query", get(|ProductQuery(value): ProductQuery<talos_types::WorkspaceInfoRequest>| async move { Json(value) }))
             .route("/body", post(|ProductJson(value): ProductJson<talos_types::ConfigReloadRequest>| async move { Json(value) }))
-            .layer(Extension(SelectedComputer { computer_id: "embedded".into(), requested_alias: Some("personal-host".into()) }))
+            .layer(Extension(SelectedComputer { computer_id: talos_types::LOCAL_COMPUTER_ID.into(), requested_alias: Some("personal-host".into()) }))
     }
 
     #[tokio::test]
@@ -111,7 +111,10 @@ mod tests {
             assert_eq!(response.status(), StatusCode::OK);
             let bytes = to_bytes(response.into_body(), 1024).await.unwrap();
             let value: talos_types::WorkspaceInfoRequest = serde_json::from_slice(&bytes).unwrap();
-            assert_eq!(value.node_id.as_deref(), Some("embedded"));
+            assert_eq!(
+                value.node_id.as_deref(),
+                Some(talos_types::LOCAL_COMPUTER_ID)
+            );
         }
         let response = router()
             .oneshot(

@@ -127,7 +127,7 @@ export function useLocalComputer() {
   const runtime = useAppStore((state) => state.connection.desktopRuntimeState);
   const identity = useQuery({ queryKey: ["talos", scope, "local-computer"], enabled: Boolean(bridge),
     queryFn: () => createElectronAppServerClient(getDesktopBridge()!).desktop.workerIdentity(), refetchInterval: 5_000, retry: false });
-  return { nodeId: bridge && identity.data ? identity.data.nodeId ?? "embedded" : undefined, runtime, identity };
+  return { nodeId: bridge && identity.data ? identity.data.nodeId ?? "local" : undefined, runtime, identity };
 }
 
 export function useComputers() {
@@ -139,7 +139,7 @@ export function useComputers() {
   const { nodeId: desktopId, runtime, identity } = useLocalComputer();
   const webHostId = useWebHostComputerId();
   // Desktop identity is local process state, not a replicated Computer directory.
-  const localId = bridge ? desktopId ?? "embedded" : webHostId;
+  const localId = bridge ? desktopId ?? "local" : webHostId;
   const list = useComputerList();
   // This local observation is not cached as a directory record and grants no
   // registration/ownership rights. Desktop owns readiness and its current hardware report.
@@ -147,7 +147,7 @@ export function useComputers() {
     ? list.data?.pages.flatMap((page) => page.data).find((node) => node.nodeId === localId)
     : undefined;
   const local: AppProtocol.NodeInfo | undefined = bridge && localId ? mergeLocalComputer({
-    nodeId: localId, displayName: t("local"), mode: "embedded", endpoint: null,
+    nodeId: localId, displayName: t("local"), mode: "local", endpoint: null,
     status: "enabled", health: "unknown", leaseExpiresAt: null, lastHeartbeatAt: null,
     createdAt: 0, updatedAt: 0, ownerUserId: null,
     credentialExpiresAt: null,
@@ -161,7 +161,7 @@ export function useComputers() {
   const singleNodeId = nodes.length === 1 ? nodes[0].nodeId : undefined;
   useEffect(() => {
     if (selectedId === "") return;
-    if (selectedId && !(selectedId === "embedded" && localId && localId !== "embedded")) return;
+    if (selectedId && !(selectedId === "local" && localId && localId !== "local")) return;
     if (localId) {
       select(scope, localId);
     } else if (list.data?.pages[0]?.total === 1 && singleNodeId) {
@@ -207,6 +207,6 @@ export function useCanManageComputer() {
   if (data.ownerUserId) return data.ownerUserId === connection.userId;
   // Only the backend's current-host identity grants access to an unregistered
   // local Worker. Deployment mode is not an ownership or authorization proof.
-  if (data.nodeId !== "embedded") return false;
-  return connection.authStatus === "open" || connection.authRole === "admin" || webHostId === "embedded";
+  if (data.nodeId !== "local") return false;
+  return connection.authStatus === "open" || connection.authRole === "admin" || webHostId === "local";
 }

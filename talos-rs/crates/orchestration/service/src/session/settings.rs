@@ -25,7 +25,6 @@ impl SessionService {
             id: binding.id,
             session_kind: binding.session_kind,
             agent_id: binding.agent_id,
-            execution_node_id: binding.execution_node_id,
             tree_root_session_id: binding.tree_root_session_id,
             workspace_id: binding.workspace_id,
             user_id: binding.user_id,
@@ -102,7 +101,7 @@ impl SessionService {
         record: &SessionRecord,
     ) -> talos_types::ModelSelection {
         if let Ok(worker) = self
-            .worker_environment(&record.execution_node_id, &record.user_id)
+            .worker_environment(talos_types::LOCAL_COMPUTER_ID, &record.user_id)
             .await
         {
             if let Ok(catalog) = worker

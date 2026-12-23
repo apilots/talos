@@ -167,7 +167,7 @@ export function createAppStoreMock() {
 export function resetChatSessionPageMocks() {
   mocks.session = {
     context: { session_id: "sess-1" },
-    nodeId: "embedded",
+    nodeId: "local",
     title: "Session 1",
     effectiveMode: null,
     projectId: null,

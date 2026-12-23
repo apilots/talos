@@ -46,7 +46,7 @@ def run(cluster):
 
         def registered_host():
             node_id = host.call('desktop/workerIdentity')['nodeId']
-            if node_id == 'embedded':
+            if node_id == 'local':
                 return None
             response = http(f'{cluster.url}/v1/computers/{node_id}', token=token)
             node = response.get('data', {}) if response.get('status') == 'success' else {}

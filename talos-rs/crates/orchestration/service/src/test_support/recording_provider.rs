@@ -76,7 +76,9 @@ impl AgentCoordinator for RecordingAgentCoordinator {
         _user_id: &str,
         preferred_node_id: Option<&str>,
     ) -> TalosResult<String> {
-        Ok(preferred_node_id.unwrap_or("embedded").to_string())
+        Ok(preferred_node_id
+            .unwrap_or(talos_types::LOCAL_COMPUTER_ID)
+            .to_string())
     }
     async fn start(&self, _params: AgentRunParams) -> TalosResult<AgentRunExecution> {
         unreachable!("Harness owns execution")

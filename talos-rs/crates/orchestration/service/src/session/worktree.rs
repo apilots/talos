@@ -16,7 +16,7 @@ impl SessionService {
         input: Option<&talos_agent_api::AgentMessage>,
     ) -> TalosResult<agent_protocol::WorktreeUpdateStream> {
         let directory = self.resolve_unbound_directory(record).await?;
-        self.worker_environment(&record.execution_node_id, &record.user_id)
+        self.worker_environment(talos_types::LOCAL_COMPUTER_ID, &record.user_id)
             .await?
             .worktree(
                 Self::environment_context(&record.user_id, Some(record.workspace_id.clone())),

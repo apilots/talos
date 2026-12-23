@@ -47,7 +47,7 @@ function showSidebar(path = "/", pinnedIds: string[] = []) {
   const state = useAppStore.getState();
   state.setConnection({ authStatus: "authenticated", accountType: "Pro", authUsername: "user", userId: "user" });
   const scope = connectionScope(useAppStore.getState().connection);
-  state.selectComputer(scope, "embedded");
+  state.selectComputer(scope, "local");
   for (const id of ["session-known-project", "session-chat"]) state.setStreamMeta(id, { isStreaming: true });
   useAppStore.setState({
     deleteSessionAlias: mocks.deleteSessionAlias,
@@ -56,7 +56,7 @@ function showSidebar(path = "/", pinnedIds: string[] = []) {
   });
 
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } });
-  const key = JSON.stringify([scope, "embedded"]);
+  const key = JSON.stringify([scope, "local"]);
   client.setQueryData(chatKeys.projects(key), [{
     id: "project-known", name: "Known", directory: "/tmp/known", createdAt: 1, updatedAt: 1, origin: "server", sessionCount: 1,
   }]);

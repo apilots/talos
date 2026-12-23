@@ -299,7 +299,6 @@ async fn standalone_file_catalog_filters_session_before_limit_and_persists() {
                     "other-project"
                 },
                 user,
-                "embedded",
                 "Project",
                 std::path::Path::new("/project"),
                 1,
