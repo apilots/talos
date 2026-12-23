@@ -442,15 +442,27 @@ impl AgentCoordinator for TestAgentCoordinator {
         Ok("default".to_string())
     }
 
-    async fn select_execution_node(
+    async fn ensure_new_session_eligible(
         &self,
         _agent_id: &str,
         _user_id: &str,
-        preferred_node_id: Option<&str>,
-    ) -> TalosResult<String> {
-        Ok(preferred_node_id
-            .unwrap_or(talos_types::LOCAL_COMPUTER_ID)
-            .to_string())
+        target_node_id: Option<&str>,
+    ) -> TalosResult<()> {
+        if let Some(node_id) = target_node_id {
+            if node_id.trim().is_empty() {
+                return Err(talos_error::TalosError::new(
+                    talos_error::ErrorCode::InvalidRequest,
+                    "Node ID cannot be empty",
+                ));
+            }
+            if node_id != talos_types::LOCAL_COMPUTER_ID {
+                return Err(talos_error::TalosError::new(
+                    talos_error::ErrorCode::ResourceNotFound,
+                    "Computer node was not found",
+                ));
+            }
+        }
+        Ok(())
     }
 
     async fn start(&self, params: AgentRunParams) -> TalosResult<AgentRunExecution> {

@@ -72,7 +72,7 @@ async fn pending_and_committed_names_are_unique_case_insensitively() {
     assert_eq!(error.error_code(), ErrorCode::Conflict);
 
     store
-        .observe(LOCAL_COMPUTER_ID, &[definition(&first, "Planner", 1)])
+        .observe(&[definition(&first, "Planner", 1)])
         .await
         .unwrap();
     let error = store.reserve_name(&second, "Planner").await.unwrap_err();
@@ -85,14 +85,14 @@ async fn observation_keeps_committed_names_occupied_until_rename_or_retirement()
     let original = agent("agent-a");
     let sibling = agent("agent-b");
     store
-        .observe(LOCAL_COMPUTER_ID, &[definition(&original, "Old name", 1)])
+        .observe(&[definition(&original, "Old name", 1)])
         .await
         .unwrap();
     store.reserve_name(&original, "New name").await.unwrap();
     let error = store.reserve_name(&sibling, "Old name").await.unwrap_err();
     assert_eq!(error.error_code(), ErrorCode::Conflict);
     store
-        .observe(LOCAL_COMPUTER_ID, &[definition(&original, "New name", 2)])
+        .observe(&[definition(&original, "New name", 2)])
         .await
         .unwrap();
     store.reserve_name(&sibling, "Old name").await.unwrap();
@@ -121,19 +121,16 @@ async fn inventory_rejects_duplicate_names_on_local_computer() {
     let owner = agent("owner");
     let other = agent("other");
     store
-        .observe(LOCAL_COMPUTER_ID, &[definition(&owner, "Reviewer", 1)])
+        .observe(&[definition(&owner, "Reviewer", 1)])
         .await
         .unwrap();
     store.reserve_name(&owner, "Planner").await.unwrap();
     for name in [" reviewer ", "PLANNER"] {
         let error = store
-            .observe(
-                LOCAL_COMPUTER_ID,
-                &[
-                    definition(&owner, "Reviewer", 1),
-                    definition(&other, name, 2),
-                ],
-            )
+            .observe(&[
+                definition(&owner, "Reviewer", 1),
+                definition(&other, name, 2),
+            ])
             .await
             .unwrap_err();
         assert!(error.is_code(ErrorCode::Conflict));

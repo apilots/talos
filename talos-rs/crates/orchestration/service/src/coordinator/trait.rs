@@ -18,13 +18,23 @@ pub trait AgentCoordinator: Send + Sync {
     /// Resolve the Agent selected for new Session creation.
     async fn resolve_agent(&self, params: AgentSelectionParams) -> TalosResult<String>;
 
-    /// Bind a new Session, or validate its parent's pinned execution node.
-    async fn select_execution_node(
+    /// Verify that the local execution runtime is available and eligible to start
+    /// a new Session for `agent_id`, rejecting foreign targets.
+    async fn ensure_new_session_eligible(
         &self,
         agent_id: &str,
         user_id: &str,
-        preferred_node_id: Option<&str>,
-    ) -> TalosResult<String>;
+        target_node_id: Option<&str>,
+    ) -> TalosResult<()>;
+
+    /// Check that a node's environment is available without cloning the environment handle.
+    async fn ensure_node_environment_available(
+        &self,
+        node_id: &str,
+        user_id: &str,
+    ) -> TalosResult<()> {
+        self.node_environment(node_id, user_id).await.map(|_| ())
+    }
 
     /// Resolve a node's environment after checking trusted actor ownership and availability.
     /// No Session is required. Omitted product targets are resolved by Service before calling.

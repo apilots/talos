@@ -40,9 +40,6 @@ impl TalosService {
         self.sessions
             .ensure_execution_supported(&current.id)
             .await?;
-        self.sessions
-            .ensure_execution_product_binding(&current)
-            .await?;
         let current = self.sessions.resolve_settings(current).await?;
         let reply = self.sessions.send_to_worker(&current, request).await?;
         self.turns.observe_worker(&current, u64::MAX);

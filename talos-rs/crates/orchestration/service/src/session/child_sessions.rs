@@ -68,7 +68,6 @@ impl SessionService {
     }
 
     async fn child_scope(&self, root: &SessionRecord) -> TalosResult<AgentSessionContext> {
-        self.ensure_execution_product_binding(root).await?;
         self.build_agent_session_context(root).await
     }
 

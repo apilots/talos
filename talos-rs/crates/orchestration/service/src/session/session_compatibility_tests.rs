@@ -29,19 +29,16 @@ async fn session_projection_preserves_ordinary_wire_and_retired_personal_identit
         agent_id: session.agent_id.clone(),
     };
     catalog
-        .observe(
-            &target.node_id,
-            &[AgentDefinitionObservation {
-                agent_id: target.agent_id.clone(),
-                conversation_session_id: Some(session.id.clone()),
-                name: "Agent".into(),
-                enabled: true,
-                provider_kind: AgentProviderKind::Kernel,
-                provider_available: true,
-                definition_revision: 1,
-                system: false,
-            }],
-        )
+        .observe(&[AgentDefinitionObservation {
+            agent_id: target.agent_id.clone(),
+            conversation_session_id: Some(session.id.clone()),
+            name: "Agent".into(),
+            enabled: true,
+            provider_kind: AgentProviderKind::Kernel,
+            provider_available: true,
+            definition_revision: 1,
+            system: false,
+        }])
         .await
         .unwrap();
     catalog.retire_definition(&target).await.unwrap();

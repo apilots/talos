@@ -31,7 +31,7 @@ pub struct AgentDefinitions {
     home: std::path::PathBuf,
     definitions: Arc<RwLock<Vec<AgentRuntime>>>,
     router: talos_agent::AgentRouter,
-    deployment_changes: tokio::sync::watch::Sender<()>,
+    inventory_changes: tokio::sync::watch::Sender<()>,
 }
 
 impl AgentRuntime {
@@ -68,19 +68,19 @@ impl AgentDefinitions {
             .map(|definition| factory.prepare(definition, &config))
             .collect::<TalosResult<Vec<_>>>()?;
         router.replace(routes(&definitions));
-        let (deployment_changes, _) = tokio::sync::watch::channel(());
+        let (inventory_changes, _) = tokio::sync::watch::channel(());
         Ok(Self {
             factory,
             #[cfg(feature = "acp-provisioning")]
             home: config.talos_paths().talos_home,
             definitions: Arc::new(RwLock::new(definitions)),
             router,
-            deployment_changes,
+            inventory_changes,
         })
     }
 
     pub(crate) fn updates(&self) -> tokio::sync::watch::Receiver<()> {
-        self.deployment_changes.subscribe()
+        self.inventory_changes.subscribe()
     }
 
     pub(crate) fn harnesses(&self) -> Vec<(String, Arc<dyn AgentHarness>)> {
@@ -90,7 +90,7 @@ impl AgentDefinitions {
             .collect()
     }
 
-    fn definition_observations(&self) -> Vec<AgentDefinitionObservation> {
+    pub(crate) fn definition_observations(&self) -> Vec<AgentDefinitionObservation> {
         self.definitions
             .read()
             .expect("Worker definitions lock")
@@ -293,7 +293,7 @@ impl AgentDefinitions {
                 routes(&runtimes)
             };
             worker.router.replace(harnesses);
-            worker.deployment_changes.send_replace(());
+            worker.inventory_changes.send_replace(());
         }))
     }
 }

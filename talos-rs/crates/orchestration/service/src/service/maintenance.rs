@@ -78,16 +78,6 @@ impl TalosService {
                             "Dream Memory Session does not exist.",
                         )
                     })?;
-                if let Err(error) = self
-                    .sessions
-                    .ensure_execution_product_binding(&session)
-                    .await
-                {
-                    if error.is_code(talos_error::ErrorCode::PermissionDenied) {
-                        return Ok(None);
-                    }
-                    return Err(error);
-                }
                 let current = self
                     .sessions
                     .load_binding(session_id)

@@ -63,12 +63,7 @@ impl AgentRouter {
                     "no Agent routing binding matched the Session source",
                 )
             })?;
-        if !self.registry.contains_agent(&agent_id).await {
-            return Err(talos_error::TalosError::new(
-                talos_error::ErrorCode::ResourceNotFound,
-                agent_id,
-            ));
-        }
+        self.registry.ensure_new_session_eligible(&agent_id).await?;
         Ok(agent_id)
     }
 }

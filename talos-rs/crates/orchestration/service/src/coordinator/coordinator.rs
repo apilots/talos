@@ -13,7 +13,10 @@ use talos_store::session::SessionStore;
 
 use talos_types::{NodeMode, NodeStatus, LOCAL_COMPUTER_ID};
 
-use super::{AgentCoordinator, AgentRouter, AgentSelectionParams, HarnessFactory, HarnessRegistry};
+use super::{
+    AgentCoordinator, AgentRouter, AgentSelectionParams, HarnessRegistry, LocalAgentAvailability,
+    LocalExecution,
+};
 
 /// Default Coordinator that routes stable Agent bindings to the local Harness.
 pub struct Coordinator {
@@ -24,13 +27,14 @@ pub struct Coordinator {
 }
 
 impl Coordinator {
-    /// Create an empty Coordinator using the configured new-Session router.
+    /// Create a Coordinator without local execution dependencies.
+    /// Execution-dependent requests fail explicitly with [`ErrorCode::ServiceUnavailable`].
     pub fn new(
         router: Arc<dyn Router>,
         session_store: Arc<dyn SessionStore>,
         node_store: Arc<dyn NodeStore>,
     ) -> Self {
-        let registry = HarnessRegistry::new();
+        let registry = HarnessRegistry::unavailable();
         let agent_router = AgentRouter::new(router, registry.clone());
         Self {
             registry,
@@ -40,17 +44,21 @@ impl Coordinator {
         }
     }
 
-    /// Register the local Computer endpoint and its lightweight Agent deployment hints.
-    pub async fn register_node(
-        &self,
-        node_id: String,
-        harness_factory: HarnessFactory,
-        environment: Arc<dyn agent_protocol::NodeEnvironment>,
-        agent_ids: Vec<String>,
-    ) -> TalosResult<()> {
-        self.registry
-            .register_node(node_id, harness_factory, Some(environment), agent_ids)
-            .await
+    /// Create a Coordinator wired to local execution dependencies supplied at assembly time.
+    pub fn with_local_execution(
+        router: Arc<dyn Router>,
+        session_store: Arc<dyn SessionStore>,
+        node_store: Arc<dyn NodeStore>,
+        local: LocalExecution,
+    ) -> TalosResult<Self> {
+        let registry = HarnessRegistry::with_local(local)?;
+        let agent_router = AgentRouter::new(router, registry.clone());
+        Ok(Self {
+            registry,
+            agent_router,
+            session_store,
+            node_store,
+        })
     }
 
     async fn validate_session_binding(
@@ -91,7 +99,7 @@ impl Coordinator {
     ) -> TalosResult<Arc<dyn AgentHarness>> {
         self.validate_session_binding(agent_id, session_id, user_id)
             .await?;
-        self.registry.get(LOCAL_COMPUTER_ID, agent_id).await
+        self.registry.harness(agent_id)
     }
 
     async fn session_environment(
@@ -104,7 +112,7 @@ impl Coordinator {
             Some(&context.workspace.user_id),
         )
         .await?;
-        self.registry.environment(LOCAL_COMPUTER_ID).await
+        self.registry.environment(LOCAL_COMPUTER_ID)
     }
 
     async fn validate_environment_node(&self, node_id: &str) -> TalosResult<()> {
@@ -120,6 +128,10 @@ impl Coordinator {
                 "Computer node was not found",
             ));
         }
+        self.validate_local_computer().await
+    }
+
+    async fn validate_local_computer(&self) -> TalosResult<()> {
         let node = self
             .node_store
             .get(LOCAL_COMPUTER_ID)
@@ -127,7 +139,10 @@ impl Coordinator {
             .ok_or_else(|| {
                 TalosError::new(ErrorCode::ResourceNotFound, "Computer node was not found")
             })?;
-        if node.mode() != NodeMode::Local || node.status != NodeStatus::Enabled {
+        if node.mode() != NodeMode::Local
+            || node.owner_user_id.is_some()
+            || node.status != NodeStatus::Enabled
+        {
             return Err(node_unavailable());
         }
         Ok(())
@@ -186,7 +201,16 @@ impl AgentCoordinator for Coordinator {
         _user_id: &str,
     ) -> TalosResult<Arc<dyn agent_protocol::NodeEnvironment>> {
         self.validate_environment_node(node_id).await?;
-        self.registry.environment(node_id).await
+        self.registry.environment(node_id)
+    }
+
+    async fn ensure_node_environment_available(
+        &self,
+        node_id: &str,
+        _user_id: &str,
+    ) -> TalosResult<()> {
+        self.validate_environment_node(node_id).await?;
+        self.registry.ensure_environment_available(node_id)
     }
 
     async fn refresh_node_inventory(
@@ -197,16 +221,10 @@ impl AgentCoordinator for Coordinator {
         if node_id != LOCAL_COMPUTER_ID {
             return Err(node_unavailable());
         }
-        let environment = self.registry.environment(node_id).await?;
+        let environment = self.registry.environment(node_id)?;
         let inventory = environment.list_agent_definitions(context).await?.data;
         self.registry
-            .update_deployments(
-                node_id,
-                inventory
-                    .iter()
-                    .map(|definition| definition.agent_id.clone())
-                    .collect(),
-            )
+            .refresh_agent_inventory(inventory.iter().map(LocalAgentAvailability::from).collect())
             .await?;
         Ok(inventory)
     }
@@ -227,30 +245,18 @@ impl AgentCoordinator for Coordinator {
         self.agent_router.resolve_agent(params).await
     }
 
-    async fn select_execution_node(
+    async fn ensure_new_session_eligible(
         &self,
         agent_id: &str,
         _user_id: &str,
-        preferred_node_id: Option<&str>,
-    ) -> TalosResult<String> {
-        if let Some(node_id) = preferred_node_id {
+        target_node_id: Option<&str>,
+    ) -> TalosResult<()> {
+        if let Some(node_id) = target_node_id {
             self.validate_environment_node(node_id).await?;
-            return Ok(node_id.to_owned());
+        } else {
+            self.validate_local_computer().await?;
         }
-        if self.registry.contains_agent(agent_id).await {
-            if let Some(node) = self.node_store.get(LOCAL_COMPUTER_ID).await? {
-                if node.mode() == NodeMode::Local
-                    && node.owner_user_id.is_none()
-                    && node.status == NodeStatus::Enabled
-                {
-                    return Ok(LOCAL_COMPUTER_ID.to_owned());
-                }
-            }
-        }
-        Err(TalosError::new(
-            ErrorCode::ResourceNotFound,
-            "No eligible Agent execution node is registered",
-        ))
+        self.registry.ensure_new_session_eligible(agent_id).await
     }
 
     async fn start(&self, params: AgentRunParams) -> TalosResult<AgentRunExecution> {
@@ -360,8 +366,7 @@ mod affinity_tests {
         }
     }
 
-    #[tokio::test]
-    async fn local_routing_selects_enabled_local_computer_and_rejects_remote_nodes() {
+    async fn test_stores() -> (Arc<SqliteSessionStore>, Arc<SqliteNodeStore>, i64) {
         let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
         talos_store::migration::run_migrations(
             storage.pool(),
@@ -380,63 +385,106 @@ mod affinity_tests {
             .insert_session_record(&session_record("session-local"))
             .await
             .unwrap();
+        (store, node_store, now)
+    }
 
-        let coordinator = Coordinator::new(
-            Arc::new(talos_router::RouterImpl::new()),
-            store,
-            node_store.clone(),
-        );
+    #[tokio::test]
+    async fn unavailable_local_execution_fails_explicitly() {
+        let (store, node_store, _) = test_stores().await;
+        let coordinator =
+            Coordinator::new(Arc::new(talos_router::RouterImpl::new()), store, node_store);
+
+        assert!(coordinator
+            .ensure_new_session_eligible("default", "user-1", None)
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::ServiceUnavailable));
+        assert!(coordinator
+            .node_environment(LOCAL_COMPUTER_ID, "user-1")
+            .await
+            .err()
+            .unwrap()
+            .is_code(ErrorCode::ServiceUnavailable));
+        assert!(coordinator
+            .ensure_node_environment_available(LOCAL_COMPUTER_ID, "user-1")
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::ServiceUnavailable));
+        assert!(coordinator
+            .harness("default", "session-local", Some("user-1"))
+            .await
+            .err()
+            .unwrap()
+            .is_code(ErrorCode::ServiceUnavailable));
+    }
+
+    #[tokio::test]
+    async fn local_eligibility_validates_agent_computer_and_session_bindings() {
+        let (store, node_store, now) = test_stores().await;
         let local: Arc<dyn AgentHarness> = Arc::new(TestHarness);
         let environment = Arc::new(crate::manager::Manager::new(
             Arc::new(std::sync::RwLock::new(talos_config::Config::default())),
             None,
         ));
-        assert!(coordinator
-            .register_node(
-                "z-laptop".into(),
-                harness_factory(local.clone()),
-                environment.clone(),
-                vec![],
-            )
-            .await
-            .unwrap_err()
-            .is_code(ErrorCode::InvalidRequest));
+        let coordinator = Coordinator::with_local_execution(
+            Arc::new(talos_router::RouterImpl::new()),
+            store,
+            node_store.clone(),
+            LocalExecution {
+                harness_factory: harness_factory(local.clone()),
+                environment: Some(environment),
+                agent_inventory: vec![
+                    LocalAgentAvailability::eligible("default"),
+                    LocalAgentAvailability {
+                        agent_id: "disabled".into(),
+                        enabled: false,
+                        provider_available: true,
+                    },
+                    LocalAgentAvailability {
+                        agent_id: "no-provider".into(),
+                        enabled: true,
+                        provider_available: false,
+                    },
+                ],
+            },
+        )
+        .unwrap();
+
         coordinator
-            .register_node(
-                LOCAL_COMPUTER_ID.into(),
-                harness_factory(local.clone()),
-                environment,
-                vec!["default".into()],
-            )
+            .ensure_new_session_eligible("default", "user-1", None)
             .await
             .unwrap();
-
-        assert_eq!(
-            coordinator
-                .select_execution_node("default", "user-1", None)
-                .await
-                .unwrap(),
-            LOCAL_COMPUTER_ID
-        );
-        assert_eq!(
-            coordinator
-                .select_execution_node("only-local", "user-1", Some(LOCAL_COMPUTER_ID))
-                .await
-                .unwrap(),
-            LOCAL_COMPUTER_ID
-        );
+        coordinator
+            .ensure_new_session_eligible("default", "user-1", Some(LOCAL_COMPUTER_ID))
+            .await
+            .unwrap();
         assert!(coordinator
-            .select_execution_node("only-local", "user-1", None)
+            .ensure_new_session_eligible("disabled", "user-1", Some(LOCAL_COMPUTER_ID))
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::Conflict));
+        assert!(coordinator
+            .ensure_new_session_eligible("no-provider", "user-1", None)
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::ProviderUnavailable));
+        assert!(coordinator
+            .ensure_new_session_eligible("only-local", "user-1", Some(LOCAL_COMPUTER_ID))
             .await
             .unwrap_err()
             .is_code(ErrorCode::ResourceNotFound));
         assert!(coordinator
-            .select_execution_node("default", "user-1", Some("z-laptop"))
+            .ensure_new_session_eligible("only-local", "user-1", None)
             .await
             .unwrap_err()
             .is_code(ErrorCode::ResourceNotFound));
         assert!(coordinator
-            .select_execution_node("default", "user-1", Some(" "))
+            .ensure_new_session_eligible("default", "user-1", Some("z-laptop"))
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::ResourceNotFound));
+        assert!(coordinator
+            .ensure_new_session_eligible("default", "user-1", Some(" "))
             .await
             .unwrap_err()
             .is_code(ErrorCode::InvalidRequest));
@@ -476,12 +524,12 @@ mod affinity_tests {
             .await
             .unwrap();
         assert!(coordinator
-            .select_execution_node("default", "user-1", None)
+            .ensure_new_session_eligible("default", "user-1", None)
             .await
             .unwrap_err()
-            .is_code(ErrorCode::ResourceNotFound));
+            .is_code(ErrorCode::ServiceUnavailable));
         assert!(coordinator
-            .select_execution_node("default", "user-1", Some(LOCAL_COMPUTER_ID))
+            .ensure_new_session_eligible("default", "user-1", Some(LOCAL_COMPUTER_ID))
             .await
             .unwrap_err()
             .is_code(ErrorCode::ServiceUnavailable));

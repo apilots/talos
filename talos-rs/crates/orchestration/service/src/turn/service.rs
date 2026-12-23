@@ -187,10 +187,7 @@ impl TurnService {
             .build_agent_context(&session, identity)
             .await?;
         let session_id = session.id.clone();
-        let outcome = self
-            .execution
-            .compact(talos_types::LOCAL_COMPUTER_ID, context)
-            .await?;
+        let outcome = self.execution.compact(context).await?;
         let settlement = self.recover_worker_settlements(&session_id).await;
         if let Err(error) = outcome {
             if let Err(settlement_error) = settlement {
@@ -256,7 +253,6 @@ impl TurnService {
     ) -> TalosResult<Option<agent_protocol::CommandReplay>> {
         let sessions = &self.execution.sessions;
         sessions.ensure_execution_supported(&session.id).await?;
-        sessions.ensure_session_source(session).await?;
         let worker = sessions
             .worker_environment(talos_types::LOCAL_COMPUTER_ID, &session.user_id)
             .await?;
@@ -431,7 +427,7 @@ impl TurnService {
         };
         let execution_result = self
             .execution
-            .start(identity.clone(), talos_types::LOCAL_COMPUTER_ID, prepare)
+            .start(identity.clone(), prepare)
             .await
             .map_err(|error| {
                 if placement_completed {
@@ -450,12 +446,7 @@ impl TurnService {
             }
         }
         let completion = execution_result?;
-        self.spawn_turn_completion(
-            identity,
-            talos_types::LOCAL_COMPUTER_ID,
-            completion,
-            ownership,
-        );
+        self.spawn_turn_completion(identity, completion, ownership);
 
         Ok(StartTurnResponse {
             request_id,
@@ -478,7 +469,6 @@ impl TurnService {
         let hash = turn_submission_hash(&session.id, &request.input)?;
         let sessions = &self.execution.sessions;
         sessions.ensure_execution_supported(&session.id).await?;
-        sessions.ensure_session_source(&session).await?;
         let prepared = Self::prepare_submission(Some((&idempotency_key, hash)));
         if let Some(response) = self.replay_start_turn(&session, &prepared).await? {
             return Ok(response);

@@ -215,7 +215,6 @@ impl TalosService {
             &request.identity,
             Some(&request.payload_id),
         )?;
-        self.sessions.ensure_session_source(&session).await?;
         let scope = self.sessions.build_agent_session_context(&session).await?;
         let chunk = self
             .sessions

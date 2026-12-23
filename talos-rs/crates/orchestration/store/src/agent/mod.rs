@@ -49,11 +49,7 @@ pub trait AgentStore: Send + Sync {
 
     async fn retire_definition(&self, target: &AgentRef) -> TalosResult<()>;
 
-    async fn observe(
-        &self,
-        node_id: &str,
-        definitions: &[AgentDefinitionObservation],
-    ) -> TalosResult<()>;
+    async fn observe(&self, definitions: &[AgentDefinitionObservation]) -> TalosResult<()>;
 
     async fn query_catalog(
         &self,
@@ -223,11 +219,7 @@ impl AgentStore for SqliteAgentStore {
 
     /// Replace one authorized snapshot. Callers must acquire the inventory guard
     /// before reading the Worker and retain it through this commit.
-    async fn observe(
-        &self,
-        _node_id: &str,
-        definitions: &[AgentDefinitionObservation],
-    ) -> TalosResult<()> {
+    async fn observe(&self, definitions: &[AgentDefinitionObservation]) -> TalosResult<()> {
         let now = chrono::Utc::now().timestamp().to_string();
         let active_ids: Vec<&str> = definitions.iter().map(|d| d.agent_id.as_str()).collect();
         let active_ids_json = serde_json::to_string(&active_ids)

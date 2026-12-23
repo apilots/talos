@@ -119,14 +119,14 @@ impl<P: talos_agent::AgentProvider> AgentCoordinator for DurableCoordinator<P> {
     async fn resolve_agent(&self, params: AgentSelectionParams) -> TalosResult<String> {
         self.delegate.resolve_agent(params).await
     }
-    async fn select_execution_node(
+    async fn ensure_new_session_eligible(
         &self,
         agent_id: &str,
         user_id: &str,
-        preferred: Option<&str>,
-    ) -> TalosResult<String> {
+        target_node_id: Option<&str>,
+    ) -> TalosResult<()> {
         self.delegate
-            .select_execution_node(agent_id, user_id, preferred)
+            .ensure_new_session_eligible(agent_id, user_id, target_node_id)
             .await
     }
     async fn node_environment(

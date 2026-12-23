@@ -140,9 +140,6 @@ impl TurnService {
     }
 
     async fn watch_queue(&self, session: &SessionRecord, mut revision: u64) -> TalosResult<()> {
-        let stop = self
-            .execution
-            .observation_stop(talos_types::LOCAL_COMPUTER_ID);
         let id = &session.id;
         let context = self
             .execution
@@ -153,10 +150,9 @@ impl TurnService {
         let harness = self.execution.coordinator.session_harness(&scope).await?;
         let mut idle_with_pending = false;
         loop {
-            let reply = tokio::select! {
-                _=stop.cancelled()=>return Ok(()),
-                result=harness.message_queue(context.clone(), QueueCommand::Watch(revision))=>result?,
-            };
+            let reply = harness
+                .message_queue(context.clone(), QueueCommand::Watch(revision))
+                .await?;
             self.message_queue.publish(id, reply.queue.revision);
             revision = reply.revision;
             let delivered = self.execution.deliver_events(&scope).await;

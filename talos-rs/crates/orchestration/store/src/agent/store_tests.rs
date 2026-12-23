@@ -26,11 +26,8 @@ fn observation(value: &AgentDefinitionInfo) -> agent_protocol::AgentDefinitionOb
 #[tokio::test]
 async fn confirmed_removal_retires_inventory_and_preserves_binding() {
     let (storage, store) = store().await;
-    store
-        .observe(LOCAL_COMPUTER_ID, &[observation(&definition())])
-        .await
-        .unwrap();
-    store.observe(LOCAL_COMPUTER_ID, &[]).await.unwrap();
+    store.observe(&[observation(&definition())]).await.unwrap();
+    store.observe(&[]).await.unwrap();
     let page = store
         .query_catalog(AgentCatalogParams { agent_id: None })
         .await
@@ -53,10 +50,7 @@ async fn catalog_filters_by_agent_id() {
     second.agent_id = "beta".into();
     second.name = "Beta".into();
     store
-        .observe(
-            LOCAL_COMPUTER_ID,
-            &[observation(&first), observation(&second)],
-        )
+        .observe(&[observation(&first), observation(&second)])
         .await
         .unwrap();
     let page = store
@@ -119,10 +113,7 @@ async fn unified_single_row_preserves_presentation_across_observations_and_compu
     assert_eq!(saved.revision, 2);
 
     // Re-observing the definition must preserve presentation and keep strictly 1 row.
-    store
-        .observe(LOCAL_COMPUTER_ID, std::slice::from_ref(&obs))
-        .await
-        .unwrap();
+    store.observe(std::slice::from_ref(&obs)).await.unwrap();
     let row_count: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM agents WHERE agent_id='reviewer' AND pending=0")
             .fetch_one(storage.pool())
@@ -227,7 +218,7 @@ async fn reobserving_retired_agent_preserves_presentation_while_explicit_delete_
     assert_eq!(created.revision, 1);
 
     // An older snapshot omitting the agent retires it without deleting presentation.
-    store.observe(LOCAL_COMPUTER_ID, &[]).await.unwrap();
+    store.observe(&[]).await.unwrap();
     assert!(store
         .read_agent_presentation("reviewer", "alice")
         .await
@@ -235,10 +226,7 @@ async fn reobserving_retired_agent_preserves_presentation_while_explicit_delete_
         .is_none());
 
     // A fresh snapshot restores owner, avatar, model selection, and revision.
-    store
-        .observe(LOCAL_COMPUTER_ID, std::slice::from_ref(&obs))
-        .await
-        .unwrap();
+    store.observe(std::slice::from_ref(&obs)).await.unwrap();
     let restored = store
         .read_agent_presentation("reviewer", "alice")
         .await
@@ -251,7 +239,7 @@ async fn reobserving_retired_agent_preserves_presentation_while_explicit_delete_
 
     // Explicit deletion clears presentation so re-observing does not resurrect it.
     store.retire_definition(&target).await.unwrap();
-    store.observe(LOCAL_COMPUTER_ID, &[obs]).await.unwrap();
+    store.observe(&[obs]).await.unwrap();
     assert!(store
         .read_agent_presentation("reviewer", "alice")
         .await

@@ -14,9 +14,6 @@ impl TalosService {
         let session = self.access.load_session_binding(actor, session_id).await?;
         let _ownership = self.turns.pin_session(session_id)?;
         self.sessions.ensure_execution_supported(session_id).await?;
-        self.sessions
-            .ensure_execution_product_binding(&session)
-            .await?;
         let (session, _guards) = tokio::time::timeout(DELETION_PREFLIGHT_TIMEOUT, async {
             let guard = self
                 .execution_gate

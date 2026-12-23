@@ -84,14 +84,13 @@ impl NodeAccess {
 
     pub async fn observe_agent_inventory(
         &self,
-        node_id: &str,
         observations: &[AgentDefinitionObservation],
     ) -> TalosResult<()> {
         match &self.kind {
             ProductNodes::Local {
                 agent_catalog: Some(catalog),
                 ..
-            } => catalog.observe(node_id, observations).await,
+            } => catalog.observe(observations).await,
             ProductNodes::Local {
                 agent_catalog: None,
                 ..

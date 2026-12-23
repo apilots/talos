@@ -840,11 +840,6 @@ async fn desktop_relay_delegated_auth_works_end_to_end_with_real_host() {
     let session_store: Arc<dyn SessionStore> = sessions_impl.clone();
     let project_store: Arc<dyn ProjectStore> = projects_impl;
     let agent_router: Arc<dyn AgentRouter> = Arc::new(RouterImpl::new());
-    let coordinator = Arc::new(Coordinator::new(
-        agent_router,
-        session_store.clone(),
-        nodes_impl.clone(),
-    ));
 
     let media_stop = CancellationToken::new();
     let media = crate::desktop_relay::DesktopRelay::new(media_stop.clone());
@@ -873,15 +868,19 @@ async fn desktop_relay_delegated_auth_works_end_to_end_with_real_host() {
             "Harness unused in desktop relay test.",
         ))
     });
-    coordinator
-        .register_node(
-            talos_types::LOCAL_COMPUTER_ID.into(),
-            dummy_factory,
-            env,
-            Default::default(),
+    let coordinator = Arc::new(
+        Coordinator::with_local_execution(
+            agent_router,
+            session_store.clone(),
+            nodes_impl.clone(),
+            talos_service::coordinator::LocalExecution {
+                harness_factory: dummy_factory,
+                environment: Some(env),
+                agent_inventory: Vec::new(),
+            },
         )
-        .await
-        .unwrap();
+        .unwrap(),
+    );
 
     let auth_service: Arc<dyn AuthService> = Arc::new(TestAuthService);
     let event_service = Arc::new(TimelineEventService::new());

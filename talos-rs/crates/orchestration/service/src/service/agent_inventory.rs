@@ -32,9 +32,7 @@ impl TalosService {
                 crate::access::worker_environment_context(&Actor::auth_disabled()),
             )
             .await?;
-        self.agent_metadata_store()?
-            .observe(node_id, &inventory)
-            .await
+        self.agent_metadata_store()?.observe(&inventory).await
     }
 
     /// Take the lifecycle guard before resolving the endpoint and keep it

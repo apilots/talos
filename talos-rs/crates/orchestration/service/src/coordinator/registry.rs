@@ -1,128 +1,185 @@
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::Arc;
 
-use agent_protocol::{AgentHarness, AgentResult};
-use talos_error::TalosError;
+use agent_protocol::{AgentDefinitionObservation, AgentHarness, AgentResult};
+use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::LOCAL_COMPUTER_ID;
 use tokio::sync::RwLock;
 
 /// Resolve one Agent endpoint owned by the local Worker.
 pub type HarnessFactory = Arc<dyn Fn(&str) -> AgentResult<Arc<dyn AgentHarness>> + Send + Sync>;
 
-#[derive(Clone)]
-struct WorkerRegistration {
-    harness_factory: HarnessFactory,
-    environment: Option<Arc<dyn agent_protocol::NodeEnvironment>>,
-    deployment_ids: HashSet<String>,
+/// Local Agent inventory entry used for new-Session eligibility.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalAgentAvailability {
+    pub agent_id: String,
+    pub enabled: bool,
+    pub provider_available: bool,
 }
 
-/// Single-node Coordinator index of the local Worker endpoint and its deployment hints.
-/// Agent Harness instances remain owned and created by the Worker.
+impl LocalAgentAvailability {
+    /// Construct an enabled Agent entry with an available Provider.
+    pub fn eligible(agent_id: impl Into<String>) -> Self {
+        Self {
+            agent_id: agent_id.into(),
+            enabled: true,
+            provider_available: true,
+        }
+    }
+}
+
+impl From<&AgentDefinitionObservation> for LocalAgentAvailability {
+    fn from(value: &AgentDefinitionObservation) -> Self {
+        Self {
+            agent_id: value.agent_id.clone(),
+            enabled: value.enabled,
+            provider_available: value.provider_available,
+        }
+    }
+}
+
+impl From<AgentDefinitionObservation> for LocalAgentAvailability {
+    fn from(value: AgentDefinitionObservation) -> Self {
+        Self {
+            agent_id: value.agent_id,
+            enabled: value.enabled,
+            provider_available: value.provider_available,
+        }
+    }
+}
+
+/// Local execution dependencies supplied to [`super::Coordinator`] at assembly time.
+#[derive(Clone)]
+pub struct LocalExecution {
+    pub harness_factory: HarnessFactory,
+    pub environment: Option<Arc<dyn agent_protocol::NodeEnvironment>>,
+    pub agent_inventory: Vec<LocalAgentAvailability>,
+}
+
+#[derive(Clone)]
+struct LocalRuntimePort {
+    harness_factory: HarnessFactory,
+    environment: Option<Arc<dyn agent_protocol::NodeEnvironment>>,
+    agent_inventory: Arc<RwLock<HashMap<String, LocalAgentAvailability>>>,
+}
+
+/// Single-node Coordinator index of the local execution runtime and its Agent inventory.
+/// Agent Harness instances remain owned and created by the local execution runtime.
 #[derive(Clone, Default)]
 pub(crate) struct HarnessRegistry {
-    worker: Arc<RwLock<Option<WorkerRegistration>>>,
+    local: Option<LocalRuntimePort>,
 }
 
 impl HarnessRegistry {
-    /// Create an empty Worker index.
-    pub(crate) fn new() -> Self {
+    /// Create an unavailable registry when no local execution runtime was supplied.
+    pub(crate) fn unavailable() -> Self {
         Self::default()
     }
 
-    /// Publish the local Computer endpoint and its advertised Agent ids as selection hints.
-    pub(crate) async fn register_node(
+    /// Build a registry backed by local execution dependencies supplied at assembly time.
+    pub(crate) fn with_local(local: LocalExecution) -> AgentResult<Self> {
+        let inventory = validate_agent_inventory(local.agent_inventory)?;
+        Ok(Self {
+            local: Some(LocalRuntimePort {
+                harness_factory: local.harness_factory,
+                environment: local.environment,
+                agent_inventory: Arc::new(RwLock::new(inventory)),
+            }),
+        })
+    }
+
+    pub(crate) async fn refresh_agent_inventory(
         &self,
-        node_id: String,
-        harness_factory: HarnessFactory,
-        environment: Option<Arc<dyn agent_protocol::NodeEnvironment>>,
-        agent_ids: Vec<String>,
+        agent_inventory: Vec<LocalAgentAvailability>,
     ) -> AgentResult<()> {
-        if node_id.trim().is_empty() || node_id != LOCAL_COMPUTER_ID {
-            return Err(TalosError::new(
-                talos_error::ErrorCode::InvalidRequest,
-                "Only the local Computer can be registered",
-            ));
-        }
-        let deployment_ids = validate_agent_ids(agent_ids)?;
-        *self.worker.write().await = Some(WorkerRegistration {
-            harness_factory,
-            environment,
-            deployment_ids,
-        });
+        let inventory = validate_agent_inventory(agent_inventory)?;
+        let local = self.local.as_ref().ok_or_else(worker_unavailable)?;
+        *local.agent_inventory.write().await = inventory;
         Ok(())
     }
 
-    pub(crate) async fn update_deployments(
-        &self,
-        node_id: &str,
-        agent_ids: Vec<String>,
-    ) -> AgentResult<()> {
+    pub(crate) fn ensure_environment_available(&self, node_id: &str) -> TalosResult<()> {
         if node_id != LOCAL_COMPUTER_ID {
             return Err(worker_unavailable());
         }
-        let deployment_ids = validate_agent_ids(agent_ids)?;
-        let mut guard = self.worker.write().await;
-        let worker = guard.as_mut().ok_or_else(worker_unavailable)?;
-        worker.deployment_ids = deployment_ids;
-        Ok(())
+        self.local
+            .as_ref()
+            .and_then(|local| local.environment.as_ref())
+            .map(|_| ())
+            .ok_or_else(worker_unavailable)
     }
 
-    pub(crate) async fn environment(
+    pub(crate) fn environment(
         &self,
         node_id: &str,
     ) -> AgentResult<Arc<dyn agent_protocol::NodeEnvironment>> {
         if node_id != LOCAL_COMPUTER_ID {
             return Err(worker_unavailable());
         }
-        self.worker
-            .read()
-            .await
+        self.local
             .as_ref()
-            .and_then(|worker| worker.environment.clone())
+            .and_then(|local| local.environment.clone())
             .ok_or_else(worker_unavailable)
     }
 
-    /// Resolve a Harness through the local Worker endpoint without consulting deployment hints.
-    pub(crate) async fn get(
-        &self,
-        node_id: &str,
-        agent_id: &str,
-    ) -> AgentResult<Arc<dyn AgentHarness>> {
-        if node_id != LOCAL_COMPUTER_ID {
-            return Err(worker_unavailable());
-        }
-        let factory = self
-            .worker
-            .read()
-            .await
-            .as_ref()
-            .map(|worker| worker.harness_factory.clone())
-            .ok_or_else(worker_unavailable)?;
-        factory(agent_id)
+    /// Resolve a Harness through the local execution endpoint without consulting new-Session eligibility.
+    pub(crate) fn harness(&self, agent_id: &str) -> AgentResult<Arc<dyn AgentHarness>> {
+        let local = self.local.as_ref().ok_or_else(worker_unavailable)?;
+        (local.harness_factory)(agent_id)
     }
 
-    pub(crate) async fn contains_agent(&self, agent_id: &str) -> bool {
-        self.worker
-            .read()
-            .await
-            .as_ref()
-            .is_some_and(|worker| worker.deployment_ids.contains(agent_id))
+    /// Verify that the local execution runtime is available and that `agent_id`
+    /// is enabled with an available Provider for starting a new conversation.
+    pub(crate) async fn ensure_new_session_eligible(&self, agent_id: &str) -> AgentResult<()> {
+        if agent_id.trim().is_empty() {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Agent ID cannot be empty",
+            ));
+        }
+        let local = self.local.as_ref().ok_or_else(worker_unavailable)?;
+        let inventory = local.agent_inventory.read().await;
+        let entry = inventory.get(agent_id).ok_or_else(|| {
+            TalosError::new(
+                ErrorCode::ResourceNotFound,
+                format!("Agent '{agent_id}' is not available for new conversations"),
+            )
+        })?;
+        if !entry.enabled {
+            return Err(TalosError::new(
+                ErrorCode::Conflict,
+                "This Agent is disabled for new conversations.",
+            ));
+        }
+        if !entry.provider_available {
+            return Err(TalosError::new(
+                ErrorCode::ProviderUnavailable,
+                "Agent Provider is unavailable on this Computer.",
+            ));
+        }
+        Ok(())
     }
 }
 
-fn validate_agent_ids(agent_ids: Vec<String>) -> AgentResult<HashSet<String>> {
-    if agent_ids.iter().any(|agent_id| agent_id.trim().is_empty()) {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "deployment agent ids cannot be empty",
-        ));
+fn validate_agent_inventory(
+    agent_inventory: Vec<LocalAgentAvailability>,
+) -> AgentResult<HashMap<String, LocalAgentAvailability>> {
+    let mut map = HashMap::with_capacity(agent_inventory.len());
+    for entry in agent_inventory {
+        if entry.agent_id.trim().is_empty() {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "inventory agent ids cannot be empty",
+            ));
+        }
+        map.insert(entry.agent_id.clone(), entry);
     }
-    Ok(agent_ids.into_iter().collect())
+    Ok(map)
 }
 
 fn worker_unavailable() -> TalosError {
     TalosError::new(
-        talos_error::ErrorCode::ServiceUnavailable,
+        ErrorCode::ServiceUnavailable,
         "Worker endpoint is unavailable",
     )
 }

@@ -152,13 +152,12 @@ impl ResourceAccessService {
             let node = preferred.unwrap_or(talos_types::LOCAL_COMPUTER_ID);
             self.ensure_worker_access(actor, node).await?;
         }
-        let execution_node_id = self
-            .coordinator
-            .select_execution_node(&target_agent, &actor.user_id, preferred)
+        self.coordinator
+            .ensure_new_session_eligible(&target_agent, &actor.user_id, preferred)
             .await?;
         if explicit_agent {
             let definition = self
-                .worker_environment(actor, &execution_node_id)
+                .worker_environment(actor, talos_types::LOCAL_COMPUTER_ID)
                 .await?
                 .read_agent_definition(
                     crate::access::worker_environment_context(actor),
@@ -186,7 +185,7 @@ impl ResourceAccessService {
             }
         }
         let workspace = self
-            .worker_environment(actor, &execution_node_id)
+            .worker_environment(actor, talos_types::LOCAL_COMPUTER_ID)
             .await?
             .workspace_info(crate::access::worker_environment_context(actor))
             .await?;
@@ -270,7 +269,6 @@ impl ResourceAccessService {
         if !self.sessions.supports_worker_execution(session_id).await? {
             return self.sessions.resolve_read_only_settings(record).await;
         }
-        self.sessions.ensure_session_source(&record).await?;
         self.sessions.resolve_settings(record).await
     }
 
@@ -353,9 +351,6 @@ impl ResourceAccessService {
         session: SessionRecord,
         expected_history_cursor: talos_types::SessionHistoryCursor,
     ) -> TalosResult<SessionInfo> {
-        self.sessions
-            .ensure_execution_product_binding(&session)
-            .await?;
         let context = self.sessions.build_agent_session_context(&session).await?;
         self.coordinator
             .clear_session(context, expected_history_cursor)
@@ -380,9 +375,6 @@ impl ResourceAccessService {
         session: &SessionRecord,
         expected_history_cursor: talos_types::SessionHistoryCursor,
     ) -> TalosResult<()> {
-        self.sessions
-            .ensure_execution_product_binding(session)
-            .await?;
         let context = self.sessions.build_agent_session_context(session).await?;
         self.coordinator
             .retire_session(context, expected_history_cursor)
@@ -403,9 +395,7 @@ impl ResourceAccessService {
                 self.ensure_worker_access(actor, node).await?;
             }
         }
-        let _worker = self
-            .worker_environment(actor, talos_types::LOCAL_COMPUTER_ID)
-            .await?;
+        self.ensure_local_environment_access(actor).await?;
         self.projects.list_projects(&actor.user_id).await
     }
 
@@ -467,6 +457,14 @@ impl ResourceAccessService {
             .await
     }
 
+    async fn ensure_local_environment_access(&self, actor: &Actor) -> TalosResult<()> {
+        self.ensure_worker_access(actor, talos_types::LOCAL_COMPUTER_ID)
+            .await?;
+        self.coordinator
+            .ensure_node_environment_available(talos_types::LOCAL_COMPUTER_ID, &actor.user_id)
+            .await
+    }
+
     pub(crate) async fn create_project(
         &self,
         actor: &Actor,
@@ -492,9 +490,7 @@ impl ResourceAccessService {
         rename: Option<String>,
     ) -> TalosResult<ProjectRecord> {
         self.ensure_project_visibility(actor, &p)?;
-        let _worker = self
-            .worker_environment(actor, talos_types::LOCAL_COMPUTER_ID)
-            .await?;
+        self.ensure_local_environment_access(actor).await?;
         self.projects
             .details(crate::access::worker_environment_context(actor), p, rename)
             .await
@@ -517,9 +513,7 @@ impl ResourceAccessService {
     pub(crate) async fn delete_project(&self, actor: &Actor, id: &str) -> TalosResult<()> {
         let project = self.get_project_record(id).await?;
         self.ensure_project_visibility(actor, &project)?;
-        let _worker = self
-            .worker_environment(actor, talos_types::LOCAL_COMPUTER_ID)
-            .await?;
+        self.ensure_local_environment_access(actor).await?;
         let context = crate::access::worker_environment_context(actor);
         self.projects.delete_project(context, project).await
     }

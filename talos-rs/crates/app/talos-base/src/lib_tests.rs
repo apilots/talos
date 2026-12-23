@@ -273,9 +273,9 @@ async fn application_runtime_registers_configured_default_agent() {
 
     runtime
         .coordinator
-        .select_execution_node("reviewer", "user", None)
+        .ensure_new_session_eligible("reviewer", "user", None)
         .await
-        .expect("configured agent should register");
+        .expect("configured agent should be eligible for new sessions");
     runtime.shutdown().await.unwrap();
     let _ = fs::remove_dir_all(workspace);
 }
@@ -325,11 +325,340 @@ async fn application_runtime_routes_new_sessions_to_enabled_agent_and_keeps_disa
         runtime.coordinator.resolve_agent(selection).await.unwrap(),
         "enabled"
     );
-    runtime
+    let err = runtime
         .coordinator
-        .select_execution_node("disabled", "user", None)
+        .ensure_new_session_eligible("disabled", "user", None)
         .await
-        .expect("pinned Sessions retain their route");
+        .unwrap_err();
+    assert!(err.is_code(talos_error::ErrorCode::Conflict));
+    runtime.shutdown().await.unwrap();
+    let _ = fs::remove_dir_all(workspace);
+}
+
+#[cfg(feature = "server")]
+#[tokio::test]
+async fn standalone_server_without_connections_enforces_runtime_eligibility_and_history() {
+    use talos_types::{
+        AgentAvatar, AgentAvatarColor, AgentAvatarShape, AgentCreateRequest, AgentDeleteRequest,
+        AgentProviderKind, AgentRef, AgentUpdateRequest, RecoverTimelineRequest,
+        SessionHistoryRequest, StartTurnRequest, LOCAL_COMPUTER_ID,
+    };
+
+    let mut config = Config::default();
+    let workspace = isolate_runtime_workspace(&mut config, "standalone-server-eligibility");
+    config.gateway.auth = false;
+    config.storage.connection_string = workspace.join("server.sqlite").to_string_lossy().into();
+    config.llm.model = "global-model".to_string();
+    config.llm.anthropic.models = vec![provider_model("global-model")];
+    config.llm.anthropic.api_key = None;
+    config.agent_node.runner = None;
+    std::fs::create_dir_all(config.source_path().parent().unwrap()).unwrap();
+    persist_fixture_config(&config);
+
+    let runtime = super::application_runtime::build_application_runtime_with_policy(
+        config,
+        Some(&test_migrations_dir()),
+        Default::default(),
+        crate::LocalProduct::Server,
+        crate::ComputerRegistration::LocalOnly,
+    )
+    .await
+    .unwrap();
+    assert!(runtime.worker_registration.lock().await.is_none());
+
+    let alice = talos_service::Actor::auth_disabled();
+    let bob = talos_service::Actor::regular("bob");
+    let avatar = AgentAvatar::Preset {
+        shape: AgentAvatarShape::Orbit,
+        color: AgentAvatarColor::Blue,
+    };
+    let reviewer_ref = AgentRef {
+        node_id: LOCAL_COMPUTER_ID.into(),
+        agent_id: "reviewer".into(),
+    };
+    let reviewer = runtime
+        .service
+        .create_agent(
+            &alice,
+            AgentCreateRequest {
+                agent_ref: reviewer_ref.clone(),
+                name: "Reviewer".into(),
+                enabled: true,
+                description: "Review code".into(),
+                provider_kind: AgentProviderKind::Kernel,
+                avatar: avatar.clone(),
+                model_selection: None,
+            },
+        )
+        .await
+        .unwrap();
+    let _other_agent = runtime
+        .service
+        .create_agent(
+            &alice,
+            AgentCreateRequest {
+                agent_ref: AgentRef {
+                    node_id: LOCAL_COMPUTER_ID.into(),
+                    agent_id: "other-agent".into(),
+                },
+                name: "Other".into(),
+                enabled: true,
+                description: String::new(),
+                provider_kind: AgentProviderKind::Kernel,
+                avatar: avatar.clone(),
+                model_selection: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    let session_id = reviewer
+        .summary
+        .conversation_session_id
+        .clone()
+        .expect("created agent should have fixed conversation");
+    let start_req = |agent_id: Option<&str>, node_id: Option<&str>, sid: &str| StartTurnRequest {
+        agent_id: agent_id.map(str::to_owned),
+        git_placement: None,
+        node_id: node_id.map(str::to_owned),
+        session_id: sid.to_owned(),
+        input: talos_agent_api::AgentUserInput {
+            content: vec![talos_types::AgentUserContent::Text {
+                text: "hello".into(),
+            }],
+        },
+        model_selection: None,
+        user_permission_mode: None,
+        project_id: None,
+        current_directory: None,
+        client_request_id: None,
+    };
+
+    // Foreign-target request fails before creating a Session.
+    let foreign_err = runtime
+        .service
+        .start_turn(
+            &alice,
+            talos_types::talos::SessionSource::http(),
+            start_req(Some("reviewer"), Some("foreign-computer"), &session_id),
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert!(foreign_err.is_code(talos_error::ErrorCode::ResourceNotFound));
+    assert!(runtime
+        .session_store
+        .get_session_record(&session_id)
+        .await
+        .unwrap()
+        .is_none());
+
+    // Start one durable turn on the enabled Agent and wait for it to settle.
+    runtime
+        .service
+        .start_turn(
+            &alice,
+            talos_types::talos::SessionSource::http(),
+            start_req(Some("reviewer"), Some(LOCAL_COMPUTER_ID), &session_id),
+            None,
+        )
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if runtime
+                .service
+                .get_active_turn(&alice, &session_id)
+                .await
+                .unwrap()
+                .active_turn
+                .is_none()
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    // Wrong-user requests fail for both session reads and turn submission.
+    assert!(runtime
+        .service
+        .get_session(&bob, &session_id)
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::ResourceNotFound));
+    assert!(runtime
+        .service
+        .start_turn(
+            &bob,
+            talos_types::talos::SessionSource::http(),
+            start_req(Some("reviewer"), Some(LOCAL_COMPUTER_ID), &session_id),
+            None,
+        )
+        .await
+        .is_err());
+
+    // Disable `reviewer` at runtime: new conversations cannot start for it,
+    // and the existing Session binding never silently switches to another Agent.
+    let disabled = runtime
+        .service
+        .update_agent(
+            &alice,
+            AgentUpdateRequest {
+                agent_ref: reviewer_ref.clone(),
+                expected_definition_revision: reviewer.definition.definition_revision,
+                expected_metadata_revision: reviewer
+                    .summary
+                    .metadata
+                    .as_ref()
+                    .map(|m| m.metadata_revision),
+                name: "Reviewer".into(),
+                enabled: false,
+                description: "Review code".into(),
+                avatar,
+                model_selection: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(runtime
+        .coordinator
+        .ensure_new_session_eligible("reviewer", "alice", Some(LOCAL_COMPUTER_ID))
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::Conflict));
+    assert!(runtime
+        .service
+        .start_turn(
+            &alice,
+            talos_types::talos::SessionSource::http(),
+            start_req(
+                Some("reviewer"),
+                Some(LOCAL_COMPUTER_ID),
+                "new-disabled-reviewer-session",
+            ),
+            None,
+        )
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::Conflict));
+    assert!(runtime
+        .session_store
+        .get_session_record("new-disabled-reviewer-session")
+        .await
+        .unwrap()
+        .is_none());
+
+    // Attempting to switch the existing Session to `other-agent` fails.
+    assert!(runtime
+        .service
+        .start_turn(
+            &alice,
+            talos_types::talos::SessionSource::http(),
+            start_req(Some("other-agent"), Some(LOCAL_COMPUTER_ID), &session_id),
+            None,
+        )
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::InvalidRequest));
+    // Omitting agent_id on the existing Session preserves its `reviewer` binding
+    // (failing because `reviewer` is disabled) instead of silently switching.
+    let err = runtime
+        .service
+        .start_turn(
+            &alice,
+            talos_types::talos::SessionSource::http(),
+            start_req(None, Some(LOCAL_COMPUTER_ID), &session_id),
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        err.is_code(talos_error::ErrorCode::Conflict),
+        "unexpected error for disabled bound agent: {err:?}"
+    );
+    assert_eq!(
+        runtime
+            .session_store
+            .get_session_record(&session_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .agent_id,
+        "reviewer"
+    );
+
+    // Retire `reviewer` and verify the historical Session remains readable by its owner.
+    runtime
+        .service
+        .delete_agent(
+            &alice,
+            AgentDeleteRequest {
+                agent_ref: reviewer_ref,
+                expected_definition_revision: disabled.definition.definition_revision,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(runtime
+        .coordinator
+        .ensure_new_session_eligible("reviewer", "alice", None)
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::ResourceNotFound));
+
+    let loaded = runtime
+        .service
+        .get_session(&alice, &session_id)
+        .await
+        .unwrap();
+    assert_eq!(loaded.id, session_id);
+    let history = runtime
+        .service
+        .get_session_history(
+            &alice,
+            SessionHistoryRequest {
+                passive: false,
+                session_id: session_id.clone(),
+                cursor: None,
+                limit: Some(50),
+                sort: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(!history.data.is_empty());
+    let recovered = runtime
+        .service
+        .recover_timeline(
+            &alice,
+            RecoverTimelineRequest {
+                session_id: session_id.clone(),
+                after_event_id: None,
+                replay_limit: Some(50),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(!recovered.replay.events.is_empty());
+    assert!(runtime
+        .service
+        .get_session_history(
+            &bob,
+            SessionHistoryRequest {
+                passive: false,
+                session_id,
+                cursor: None,
+                limit: Some(50),
+                sort: None,
+            },
+        )
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::ResourceNotFound));
+
     runtime.shutdown().await.unwrap();
     let _ = fs::remove_dir_all(workspace);
 }

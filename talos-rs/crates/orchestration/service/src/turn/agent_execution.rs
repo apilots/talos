@@ -123,17 +123,6 @@ impl AgentExecutionDriver {
         self.remote_observation_stop.clone()
     }
 
-    pub(super) fn observation_stop(
-        &self,
-        execution_node_id: &str,
-    ) -> tokio_util::sync::CancellationToken {
-        if execution_node_id == talos_types::LOCAL_COMPUTER_ID {
-            tokio_util::sync::CancellationToken::new()
-        } else {
-            self.remote_observation_stop.clone()
-        }
-    }
-
     pub(crate) fn spawn_delivery(
         &self,
         future: impl std::future::Future<Output = ()> + Send + 'static,
@@ -169,7 +158,6 @@ impl AgentExecutionDriver {
     pub(crate) async fn start(
         &self,
         identity: AgentTurnRef,
-        execution_node_id: &str,
         prepare: impl std::future::Future<Output = TalosResult<AgentRunParams>>,
     ) -> TalosResult<oneshot::Receiver<TalosResult<AgentRunSettlement>>> {
         self.begin_admission(identity.clone()).await?;
@@ -188,18 +176,13 @@ impl AgentExecutionDriver {
                 return Err(error);
             }
         };
-        self.ingest_admission(identity, execution_node_id, execution, scope)
-            .await
+        self.ingest_admission(identity, execution, scope).await
     }
 
     /// Run one Provider Session maintenance operation through the canonical
     /// Service commit and publication path. The outer result is delivery;
     /// a delivered terminal failure still needs product settlement.
-    pub(crate) async fn compact(
-        &self,
-        execution_node_id: &str,
-        context: AgentContext,
-    ) -> TalosResult<TalosResult<()>> {
+    pub(crate) async fn compact(&self, context: AgentContext) -> TalosResult<TalosResult<()>> {
         let identity = context.identity();
         self.begin_admission(identity.clone()).await?;
         let execution = match self.coordinator.compact_session(context.clone()).await {
@@ -216,12 +199,7 @@ impl AgentExecutionDriver {
             ));
         };
         let completion = self
-            .ingest_admission(
-                identity,
-                execution_node_id,
-                execution,
-                context.session.clone(),
-            )
+            .ingest_admission(identity, execution, context.session.clone())
             .await?;
         let settlement = completion.await.map_err(|error| {
             TalosError::internal_with_source(

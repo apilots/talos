@@ -188,11 +188,6 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         )
         .expect("file service"),
     );
-    let coordinator = Arc::new(Coordinator::new(
-        Arc::new(talos_router::RouterImpl::new()),
-        sessions.clone(),
-        node_store,
-    ));
     let runtime_home = tempfile::tempdir().unwrap();
     let mut worker_config =
         config
@@ -278,15 +273,23 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
     let harness_factory: talos_service::coordinator::HarnessFactory = Arc::new(move |agent_id| {
         factory_worker.local_harness(&factory_host, agent_id, &coordinator_id)
     });
-    coordinator
-        .register_node(
-            talos_types::LOCAL_COMPUTER_ID.into(),
-            harness_factory,
-            environment,
-            worker.deployments(),
+    let coordinator = Arc::new(
+        Coordinator::with_local_execution(
+            Arc::new(talos_router::RouterImpl::new()),
+            sessions.clone(),
+            node_store,
+            talos_service::coordinator::LocalExecution {
+                harness_factory,
+                environment: Some(environment),
+                agent_inventory: worker
+                    .agent_inventory()
+                    .iter()
+                    .map(talos_service::coordinator::LocalAgentAvailability::from)
+                    .collect(),
+            },
         )
-        .await
-        .unwrap();
+        .unwrap(),
+    );
     let auth = Arc::new(TestAuthService);
     let service = Arc::new(talos_service::TalosService::new(
         coordinator.clone(),

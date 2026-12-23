@@ -6,6 +6,7 @@ use talos_router::Binding;
 use talos_types::talos::{SessionSource, SessionSourceProvider, SessionSourceType};
 
 use super::super::test_support::TestHarness;
+use super::super::{LocalAgentAvailability, LocalExecution};
 use super::*;
 
 #[derive(Clone)]
@@ -42,33 +43,27 @@ fn test_source() -> SessionSource {
     }
 }
 
-fn test_router(policy_target: Option<&str>) -> (AgentRouter, HarnessRegistry) {
-    let registry = HarnessRegistry::new();
-    let router = AgentRouter::new(
+fn test_router(policy_target: Option<&str>, agents: Vec<LocalAgentAvailability>) -> AgentRouter {
+    let registry = HarnessRegistry::with_local(LocalExecution {
+        harness_factory: super::super::test_support::harness_factory(Arc::new(TestHarness)),
+        environment: None,
+        agent_inventory: agents,
+    })
+    .expect("local registry should build");
+    AgentRouter::new(
         Arc::new(StaticPolicyRouter {
             target_agent_id: policy_target.map(str::to_string),
         }),
-        registry.clone(),
-    );
-    (router, registry)
-}
-
-async fn register_agent(registry: &HarnessRegistry, id: &str) {
-    registry
-        .register_node(
-            talos_types::LOCAL_COMPUTER_ID.into(),
-            super::super::test_support::harness_factory(Arc::new(TestHarness)),
-            None,
-            vec![id.to_string()],
-        )
-        .await
-        .expect("Worker should register");
+        registry,
+    )
 }
 
 #[tokio::test]
-async fn router_resolves_a_registered_routing_target() {
-    let (router, registry) = test_router(Some("reviewer"));
-    register_agent(&registry, "reviewer").await;
+async fn router_resolves_an_eligible_routing_target() {
+    let router = test_router(
+        Some("reviewer"),
+        vec![LocalAgentAvailability::eligible("reviewer")],
+    );
 
     let selection = router
         .resolve_agent(AgentSelectionParams::for_session_source(
@@ -82,10 +77,51 @@ async fn router_resolves_a_registered_routing_target() {
 }
 
 #[tokio::test]
+async fn router_rejects_disabled_or_unavailable_routing_target() {
+    let disabled = test_router(
+        Some("reviewer"),
+        vec![LocalAgentAvailability {
+            agent_id: "reviewer".into(),
+            enabled: false,
+            provider_available: true,
+        }],
+    );
+    let err = disabled
+        .resolve_agent(AgentSelectionParams::for_session_source(
+            test_source(),
+            "user-1".to_string(),
+        ))
+        .await
+        .unwrap_err();
+    assert!(err.is_code(talos_error::ErrorCode::Conflict));
+
+    let unavailable = test_router(
+        Some("reviewer"),
+        vec![LocalAgentAvailability {
+            agent_id: "reviewer".into(),
+            enabled: true,
+            provider_available: false,
+        }],
+    );
+    let err = unavailable
+        .resolve_agent(AgentSelectionParams::for_session_source(
+            test_source(),
+            "user-1".to_string(),
+        ))
+        .await
+        .unwrap_err();
+    assert!(err.is_code(talos_error::ErrorCode::ProviderUnavailable));
+}
+
+#[tokio::test]
 async fn router_rejects_a_missing_composition_root_binding() {
-    let (router, registry) = test_router(None);
-    register_agent(&registry, "default").await;
-    register_agent(&registry, "reviewer").await;
+    let router = test_router(
+        None,
+        vec![
+            LocalAgentAvailability::eligible("default"),
+            LocalAgentAvailability::eligible("reviewer"),
+        ],
+    );
 
     let error = router
         .resolve_agent(AgentSelectionParams::for_session_source(

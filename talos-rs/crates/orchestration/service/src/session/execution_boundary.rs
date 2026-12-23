@@ -50,17 +50,6 @@ impl SessionService {
         Ok(())
     }
 
-    pub(crate) async fn ensure_execution_product_binding(
-        &self,
-        _record: &SessionRecord,
-    ) -> TalosResult<()> {
-        Ok(())
-    }
-
-    pub(crate) async fn ensure_session_source(&self, _record: &SessionRecord) -> TalosResult<()> {
-        Ok(())
-    }
-
     pub(crate) async fn ensure_worker_idle(
         &self,
         record: &SessionRecord,

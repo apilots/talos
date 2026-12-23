@@ -1,7 +1,7 @@
-//! Worker observations used by embedded hosts and remote registration.
+//! Local Agent inventory and host info exposed to embedded and standalone runtimes.
 
 impl crate::runtime::ExecutionRuntime {
-    pub fn deployment_updates(&self) -> tokio::sync::watch::Receiver<()> {
+    pub fn agent_inventory_updates(&self) -> tokio::sync::watch::Receiver<()> {
         self.agents.updates()
     }
 
@@ -9,10 +9,7 @@ impl crate::runtime::ExecutionRuntime {
         &self.system_info
     }
 
-    pub fn deployments(&self) -> Vec<String> {
-        self.harnesses()
-            .into_iter()
-            .map(|(agent_id, _)| agent_id)
-            .collect()
+    pub fn agent_inventory(&self) -> Vec<agent_protocol::AgentDefinitionObservation> {
+        self.agents.definition_observations()
     }
 }

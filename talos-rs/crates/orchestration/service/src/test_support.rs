@@ -228,14 +228,14 @@ macro_rules! impl_delegate_agent_coordinator {
             async fn resolve_agent(&self, params: AgentSelectionParams) -> TalosResult<String> {
                 self.delegate.resolve_agent(params).await
             }
-            async fn select_execution_node(
+            async fn ensure_new_session_eligible(
                 &self,
                 agent_id: &str,
                 user_id: &str,
-                preferred_node_id: Option<&str>,
-            ) -> TalosResult<String> {
+                target_node_id: Option<&str>,
+            ) -> TalosResult<()> {
                 self.delegate
-                    .select_execution_node(agent_id, user_id, preferred_node_id)
+                    .ensure_new_session_eligible(agent_id, user_id, target_node_id)
                     .await
             }
             async fn interrupt(
@@ -279,15 +279,27 @@ macro_rules! impl_noop_agent_coordinator {
     ($ty:ty { $($custom:tt)* }) => {
         #[async_trait]
         impl AgentCoordinator for $ty {
-            async fn select_execution_node(
+            async fn ensure_new_session_eligible(
                 &self,
                 _agent_id: &str,
                 _user_id: &str,
-                preferred_node_id: Option<&str>,
-            ) -> TalosResult<String> {
-                Ok(preferred_node_id
-                    .unwrap_or(talos_types::LOCAL_COMPUTER_ID)
-                    .to_string())
+                target_node_id: Option<&str>,
+            ) -> TalosResult<()> {
+                if let Some(node_id) = target_node_id {
+                    if node_id.trim().is_empty() {
+                        return Err(talos_error::TalosError::new(
+                            talos_error::ErrorCode::InvalidRequest,
+                            "Node ID cannot be empty",
+                        ));
+                    }
+                    if node_id != talos_types::LOCAL_COMPUTER_ID {
+                        return Err(talos_error::TalosError::new(
+                            talos_error::ErrorCode::ResourceNotFound,
+                            "Computer node was not found",
+                        ));
+                    }
+                }
+                Ok(())
             }
             async fn start(&self, _params: AgentRunParams) -> TalosResult<AgentRunExecution> {
                 unreachable!("execution is delegated by the scenario Coordinator")

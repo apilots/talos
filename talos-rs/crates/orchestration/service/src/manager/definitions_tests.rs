@@ -253,7 +253,7 @@ async fn definition_edits_are_retryable_and_reject_external_revision_changes() {
         .unwrap_err()
         .is_code(ErrorCode::Conflict));
 
-    let updates = worker.deployment_updates();
+    let updates = worker.agent_inventory_updates();
     worker
         .manager()
         .config()

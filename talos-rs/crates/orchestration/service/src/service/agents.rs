@@ -246,6 +246,7 @@ impl TalosService {
                 &change,
             )
             .await?;
+        self.sync_coordinator_inventory(&local.node_id).await?;
         let metadata = Some(Self::decode_presentation(&local, saved)?);
         let public_ref = self.public_agent_ref(actor, &local).await?;
         Ok(agent_info(public_ref, definition, metadata))
@@ -328,6 +329,7 @@ impl TalosService {
                 &change,
             )
             .await?;
+        self.sync_coordinator_inventory(&local.node_id).await?;
         let metadata = Some(Self::decode_presentation(&local, saved)?);
         let public_ref = self.public_agent_ref(actor, &local).await?;
         Ok(agent_info(public_ref, definition, metadata))
@@ -376,10 +378,27 @@ impl TalosService {
             )
             .await?;
         catalog.retire_definition(&local).await?;
+        self.sync_coordinator_inventory(&local.node_id).await?;
         let public_ref = self.public_agent_ref(actor, &local).await?;
         Ok(AgentDeleteResponse {
             agent_ref: public_ref,
         })
+    }
+
+    async fn sync_coordinator_inventory(&self, node_id: &str) -> TalosResult<()> {
+        match self
+            .access
+            .coordinator()
+            .refresh_node_inventory(
+                node_id,
+                crate::access::worker_environment_context(&Actor::auth_disabled()),
+            )
+            .await
+        {
+            Ok(_) => Ok(()),
+            Err(error) if error.is_code(ErrorCode::ServiceUnavailable) => Ok(()),
+            Err(error) => Err(error),
+        }
     }
     /// Keep an uncertain write reserved until the target Worker confirms it.
     async fn settle_agent_name_claim(

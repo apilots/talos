@@ -60,7 +60,6 @@ impl TalosService {
     ) -> ServiceResult<crate::timeline::TimelineSubscriptionService> {
         let session = self.access.load_history_session(actor, session_id).await?;
         self.sessions.ensure_execution_supported(session_id).await?;
-        self.sessions.ensure_session_source(&session).await?;
         let scope = self.sessions.build_agent_session_context(&session).await?;
         Ok(self.events.for_session(&self.sessions.coordinator, scope))
     }
@@ -94,7 +93,6 @@ impl TalosService {
         &self,
         session: &talos_store::session::SessionRecord,
     ) -> ServiceResult<agent_protocol::AgentSessionContext> {
-        self.sessions.ensure_session_source(session).await?;
         let _refresh_lease = match self.turns.pin_session(&session.id) {
             Ok(lease) => lease,
             // Peers may read the authorized journal but must not drive delivery or automation.

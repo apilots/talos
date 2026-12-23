@@ -6,19 +6,12 @@ impl TurnService {
     pub(super) fn spawn_turn_completion(
         &self,
         identity: AgentTurnRef,
-        execution_node_id: &str,
         completion: oneshot::Receiver<TalosResult<AgentRunSettlement>>,
         ownership: Option<talos_run_control::SessionLease>,
     ) {
-        let observation_stop = self.execution.observation_stop(execution_node_id);
-
         let turn_service = self.clone();
         self.execution.spawn_delivery(async move {
-            let completed = tokio::select! {
-                biased;
-                _ = observation_stop.cancelled() => return,
-                completed = completion => completed,
-            };
+            let completed = completion.await;
             let needs_delivery = match completed {
                 Ok(Ok(settlement)) => {
                     if let AgentRunSettlement::Finished {

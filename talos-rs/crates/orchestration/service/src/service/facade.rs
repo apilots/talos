@@ -348,10 +348,7 @@ impl TalosService {
     }
 
     async fn ensure_session_worker_ready(&self, session: &SessionRecord) -> ServiceResult<()> {
-        self.sessions
-            .ensure_execution_supported(&session.id)
-            .await?;
-        self.sessions.ensure_session_source(session).await
+        self.sessions.ensure_execution_supported(&session.id).await
     }
 
     pub async fn session_activity(

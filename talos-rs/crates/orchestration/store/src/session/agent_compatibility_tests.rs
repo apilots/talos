@@ -15,19 +15,16 @@ async fn agent_conversation_identity_uses_exact_durable_binding_after_retirement
     assert!(!sessions.is_agent_conversation(&session).await.unwrap());
 
     catalog
-        .observe(
-            &target.node_id,
-            &[AgentDefinitionObservation {
-                agent_id: target.agent_id.clone(),
-                conversation_session_id: Some(session.id.clone()),
-                name: "Agent".into(),
-                enabled: true,
-                provider_kind: AgentProviderKind::Kernel,
-                provider_available: true,
-                definition_revision: 1,
-                system: false,
-            }],
-        )
+        .observe(&[AgentDefinitionObservation {
+            agent_id: target.agent_id.clone(),
+            conversation_session_id: Some(session.id.clone()),
+            name: "Agent".into(),
+            enabled: true,
+            provider_kind: AgentProviderKind::Kernel,
+            provider_available: true,
+            definition_revision: 1,
+            system: false,
+        }])
         .await
         .unwrap();
     assert!(sessions.is_agent_conversation(&session).await.unwrap());
@@ -56,19 +53,16 @@ async fn custom_static_route_keeps_ordinary_session_identity() {
     let catalog = SqliteAgentStore::new(sessions.storage.clone());
     let session = record("ordinary-session", "user-1", None, None);
     catalog
-        .observe(
-            LOCAL_COMPUTER_ID,
-            &[AgentDefinitionObservation {
-                agent_id: session.agent_id.clone(),
-                conversation_session_id: None,
-                name: "Custom static route".into(),
-                enabled: true,
-                provider_kind: AgentProviderKind::Kernel,
-                provider_available: true,
-                definition_revision: 1,
-                system: false,
-            }],
-        )
+        .observe(&[AgentDefinitionObservation {
+            agent_id: session.agent_id.clone(),
+            conversation_session_id: None,
+            name: "Custom static route".into(),
+            enabled: true,
+            provider_kind: AgentProviderKind::Kernel,
+            provider_available: true,
+            definition_revision: 1,
+            system: false,
+        }])
         .await
         .unwrap();
     assert!(!sessions.is_agent_conversation(&session).await.unwrap());

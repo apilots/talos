@@ -178,11 +178,6 @@ async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_
         })
         .await
         .unwrap();
-    let coordinator = Arc::new(crate::coordinator::Coordinator::new(
-        router,
-        session_store.clone(),
-        node_store.clone(),
-    ));
     let coordinator_id = uuid::Uuid::new_v4().to_string();
     let harness_factory: crate::coordinator::HarnessFactory = Arc::new({
         let worker = worker.clone();
@@ -190,15 +185,23 @@ async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_
         let coordinator_id = coordinator_id.clone();
         move |agent_id| worker.local_harness(&host, agent_id, &coordinator_id)
     });
-    coordinator
-        .register_node(
-            talos_types::LOCAL_COMPUTER_ID.into(),
-            harness_factory,
-            worker.local_environment(&host).unwrap(),
-            worker.deployments(),
+    let coordinator = Arc::new(
+        crate::coordinator::Coordinator::with_local_execution(
+            router,
+            session_store.clone(),
+            node_store.clone(),
+            crate::coordinator::LocalExecution {
+                harness_factory,
+                environment: Some(worker.local_environment(&host).unwrap()),
+                agent_inventory: worker
+                    .agent_inventory()
+                    .iter()
+                    .map(crate::coordinator::LocalAgentAvailability::from)
+                    .collect(),
+            },
         )
-        .await
-        .unwrap();
+        .unwrap(),
+    );
 
     let auth = Arc::new(TestAuthService);
     let auth_service: Arc<dyn AuthService> = auth.clone();

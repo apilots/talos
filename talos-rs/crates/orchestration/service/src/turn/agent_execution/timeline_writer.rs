@@ -13,47 +13,29 @@ impl AgentExecutionDriver {
         active: ActiveTimelineStream,
         mut events: AgentProgressEventReceiver,
         settlement: AgentRunSettlementReceiver,
-        observation_stop: tokio_util::sync::CancellationToken,
-    ) -> TalosResult<Option<AgentRunSettlement>> {
+    ) -> TalosResult<AgentRunSettlement> {
         let mut batch = Vec::with_capacity(64);
         loop {
-            tokio::select! {
-                biased;
-                _ = observation_stop.cancelled() => return Ok(None),
-                count = events.recv_many(&mut batch, 64) => {
-                    if count == 0 { break; }
-                    batch.clear();
-                    if let Err(error) = self
-                        .deliver_progress_events(
-                            &active.session,
-                            &active.identity,
-                            active.admitted_through,
-                        )
-                        .await
-                    {
-                        self.report_warning(&active.identity, error).await;
-                    }
-                }
+            let count = events.recv_many(&mut batch, 64).await;
+            if count == 0 {
+                break;
+            }
+            batch.clear();
+            if let Err(error) = self
+                .deliver_progress_events(&active.session, &active.identity, active.admitted_through)
+                .await
+            {
+                self.report_warning(&active.identity, error).await;
             }
         }
-        let received = tokio::select! {
-            biased;
-            _ = observation_stop.cancelled() => return Ok(None),
-            received = settlement.recv() => received,
-        };
-        let settlement = match received {
+        let settlement = match settlement.recv().await {
             Ok(settlement) => settlement,
-            Err(error) => {
-                return self
-                    .recover_failed_execution(&active, &error)
-                    .await
-                    .map(Some)
-            }
+            Err(error) => return self.recover_failed_execution(&active, &error).await,
         };
         let terminal_finished = matches!(&settlement, AgentRunSettlement::Finished { .. });
         self.deliver_final_events(&active.session, &active, terminal_finished)
             .await?;
-        Ok(Some(settlement))
+        Ok(settlement)
     }
 
     /// A product/transport failure does not interrupt an admitted Worker or

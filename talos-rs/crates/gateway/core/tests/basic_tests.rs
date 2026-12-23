@@ -122,7 +122,6 @@ async fn test_worker_coordinator(
     )
     .await
     .unwrap();
-    let coordinator = Arc::new(Coordinator::new(Arc::new(router), store, nodes));
     let settings = talos_service::config::ConfigService::new(
         Arc::new(InMemoryLlmConfigStore::new(config.llm.clone())),
         Arc::new(tokio::sync::RwLock::new(())),
@@ -152,16 +151,21 @@ async fn test_worker_coordinator(
             ))
         }
     });
-    coordinator
-        .register_node(
-            talos_types::LOCAL_COMPUTER_ID.into(),
-            harness_factory,
-            environment,
-            vec![agent_id.into()],
+    Arc::new(
+        Coordinator::with_local_execution(
+            Arc::new(router),
+            store,
+            nodes,
+            talos_service::coordinator::LocalExecution {
+                harness_factory,
+                environment: Some(environment),
+                agent_inventory: vec![
+                    talos_service::coordinator::LocalAgentAvailability::eligible(agent_id),
+                ],
+            },
         )
-        .await
-        .unwrap();
-    coordinator
+        .unwrap(),
+    )
 }
 
 #[async_trait]

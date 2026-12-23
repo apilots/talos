@@ -23,19 +23,16 @@ async fn personal_conversation_rejects_directory_writes_before_persistence() {
     let _ = original;
     storage.execute("INSERT INTO agent_nodes(node_id,display_name,created_at,updated_at) VALUES('local','Local',0,0)", &[]).await.unwrap();
     talos_store::agent::SqliteAgentStore::new(storage)
-        .observe(
-            talos_types::LOCAL_COMPUTER_ID,
-            &[agent_protocol::AgentDefinitionObservation {
-                agent_id: original.agent_id.clone(),
-                conversation_session_id: Some(session_id.into()),
-                name: "Agent".into(),
-                enabled: true,
-                provider_kind: talos_types::AgentProviderKind::Kernel,
-                provider_available: true,
-                definition_revision: 1,
-                system: false,
-            }],
-        )
+        .observe(&[agent_protocol::AgentDefinitionObservation {
+            agent_id: original.agent_id.clone(),
+            conversation_session_id: Some(session_id.into()),
+            name: "Agent".into(),
+            enabled: true,
+            provider_kind: talos_types::AgentProviderKind::Kernel,
+            provider_available: true,
+            definition_revision: 1,
+            system: false,
+        }])
         .await
         .unwrap();
     let directory = tempfile::tempdir().unwrap();
