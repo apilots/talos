@@ -186,7 +186,15 @@ impl AgentExecutionDriver {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(
+        test,
+        any(
+            feature = "acp-codex",
+            feature = "acp-antigravity",
+            feature = "acp-pi",
+            feature = "acp-claude"
+        )
+    ))]
     pub(crate) fn disable_product_delivery(&self) {
         self.product_attached.store(false, Ordering::Release);
     }
