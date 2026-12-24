@@ -15,6 +15,8 @@ pub use automation::SqliteExecutionAutomationStore;
 mod catalog;
 mod dream;
 mod history;
+mod native_bindings;
+pub use native_bindings::NativeBindingKey;
 mod read;
 mod recovery;
 mod schema;

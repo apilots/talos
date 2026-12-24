@@ -224,7 +224,7 @@ async fn waiting_settlement_returns_usage_and_releases_live_slot() {
         settlement.recv().await.expect("settle waiting"),
         AgentRunSettlement::WaitingForInput { metrics, .. } if metrics.usage.total_tokens == 3
     ));
-    assert!(!harness.inner.active.contains_key(&identity.session_id));
+    assert!(harness.inner.active.is_empty());
 }
 
 #[tokio::test]

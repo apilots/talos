@@ -8,7 +8,7 @@ mod test_support;
 
 pub use coordinator::Coordinator;
 pub use r#trait::AgentCoordinator;
-pub(crate) use registry::{AgentRegistry, LocalTarget};
+pub(crate) use registry::LocalTarget;
 pub use registry::{
     HarnessFactory, LocalAgentAvailability, LocalExecution, LocalExecutionBackend,
     LocalExecutionEngine,

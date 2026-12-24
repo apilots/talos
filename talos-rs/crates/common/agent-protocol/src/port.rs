@@ -285,6 +285,12 @@ pub trait AgentHarness: Send + Sync {
         })
     }
 
+    /// Stop admitting new runs while allowing already-active runs to finish,
+    /// then release Provider resources once.
+    fn drain(&self, timeout: Duration) -> AgentFuture<'_, AgentResult<()>> {
+        self.shutdown(timeout)
+    }
+
     /// Stop admission and release all Harness/Provider process resources.
     fn shutdown(&self, timeout: Duration) -> AgentFuture<'_, AgentResult<()>>;
 }

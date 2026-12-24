@@ -68,6 +68,8 @@ pub struct AgentDefinitions {
     definitions: Arc<RwLock<Vec<AgentRuntime>>>,
     target_harnesses: crate::agent::InstanceHarnesses,
     inventory_changes: tokio::sync::watch::Sender<()>,
+    retired_drains: Arc<std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>>,
+    retired_pending: Arc<std::sync::Mutex<Vec<Arc<dyn AgentHarness>>>>,
 }
 
 impl AgentRuntime {
@@ -118,6 +120,8 @@ impl AgentDefinitions {
             definitions: Arc::new(RwLock::new(definitions)),
             target_harnesses,
             inventory_changes,
+            retired_drains: Arc::new(std::sync::Mutex::new(Vec::new())),
+            retired_pending: Arc::new(std::sync::Mutex::new(Vec::new())),
         })
     }
 
@@ -344,6 +348,10 @@ impl AgentDefinitions {
             .iter()
             .map(|runtime| (runtime.prepare_config)(&candidate))
             .collect::<TalosResult<Vec<_>>>()?;
+        let retired: Vec<Arc<dyn AgentHarness>> = current
+            .into_values()
+            .filter_map(|runtime| runtime.harness)
+            .collect();
         let manager = self.clone();
         Ok(ConfigReloadPlan::new(move || {
             let harnesses = {
@@ -365,8 +373,59 @@ impl AgentDefinitions {
                 routes(&providers, &runtimes)
             };
             manager.target_harnesses.replace(harnesses);
+            manager.schedule_retired_drains(retired);
             manager.inventory_changes.send_replace(());
         }))
+    }
+
+    fn schedule_retired_drains(&self, retired: Vec<Arc<dyn AgentHarness>>) {
+        if retired.is_empty() {
+            return;
+        }
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            let mut drains = self.retired_drains.lock().expect("retired drains lock");
+            drains.retain(|task| !task.is_finished());
+            for harness in retired {
+                let task = handle.spawn(async move {
+                    if let Err(error) = harness.drain(std::time::Duration::from_secs(30)).await {
+                        talos_logging::report_error(&error);
+                    }
+                });
+                drains.push(task);
+            }
+        } else {
+            self.retired_pending
+                .lock()
+                .expect("retired pending lock")
+                .extend(retired);
+        }
+    }
+
+    pub(crate) async fn drain_retired(&self, timeout: std::time::Duration) -> TalosResult<()> {
+        let deadline = tokio::time::Instant::now() + timeout;
+        let pending =
+            std::mem::take(&mut *self.retired_pending.lock().expect("retired pending lock"));
+        for harness in pending {
+            let remaining = deadline
+                .checked_duration_since(tokio::time::Instant::now())
+                .ok_or_else(|| {
+                    TalosError::new(ErrorCode::Timeout, "Retired Agent drain timed out.")
+                })?;
+            harness
+                .drain(remaining)
+                .await
+                .inspect_err(talos_logging::report_error)?;
+        }
+        let drains = std::mem::take(&mut *self.retired_drains.lock().expect("retired drains lock"));
+        for task in drains {
+            let remaining = deadline
+                .checked_duration_since(tokio::time::Instant::now())
+                .ok_or_else(|| {
+                    TalosError::new(ErrorCode::Timeout, "Retired Agent drain timed out.")
+                })?;
+            let _ = tokio::time::timeout(remaining, task).await;
+        }
+        Ok(())
     }
 }
 

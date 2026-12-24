@@ -130,6 +130,7 @@ impl SqliteExecutionStore {
             Some(cutoff),
         )
         .await?;
+        ensure_forkable_source(&mut snapshot, &source.session_id).await?;
         snapshot.commit().await.map_err(database_error)?;
         if let (Some(scope), Some(last_range)) = (source_scope.as_mut(), events.last().copied()) {
             let cutoff_event = self
@@ -156,39 +157,7 @@ impl SqliteExecutionStore {
             })??;
 
         let mut tx = self.pool.begin().await.map_err(database_error)?;
-        let is_child: bool =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM child_sessions WHERE session_id = ?)")
-                .bind(&source.session_id)
-                .fetch_one(&mut *tx)
-                .await
-                .map_err(database_error)?;
-        if is_child {
-            return Err(TalosError::new(
-                ErrorCode::InvalidRequest,
-                "Subagent child Sessions cannot be forked.",
-            ));
-        }
-        let has_agents_table: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='agents')",
-        )
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(database_error)?;
-        if has_agents_table {
-            let bound_to_agent: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM agents WHERE pending=0 AND conversation_session_id=?)",
-            )
-            .bind(&source.session_id)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(database_error)?;
-            if bound_to_agent {
-                return Err(TalosError::new(
-                    ErrorCode::InvalidRequest,
-                    "Fork is available for ordinary Provider Sessions only.",
-                ));
-            }
-        }
+        ensure_forkable_source(&mut tx, &source.session_id).await?;
         sqlx::query(
             "INSERT INTO sessions(session_key,user_id,provider_kind,workspace_id,binding_json,forked_from_session_id,forked_at_turn_id,log_end)
              VALUES (?,?,?,?,?,?,?,?)
@@ -320,4 +289,44 @@ impl SqliteExecutionStore {
         self.commit_index(tx, (first, second)).await?;
         Ok(copied_through)
     }
+}
+
+async fn ensure_forkable_source(
+    conn: &mut sqlx::SqliteConnection,
+    session_id: &str,
+) -> TalosResult<()> {
+    let is_child: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM child_sessions WHERE session_id = ?)")
+            .bind(session_id)
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(database_error)?;
+    if is_child {
+        return Err(TalosError::new(
+            ErrorCode::InvalidRequest,
+            "Subagent child Sessions cannot be forked.",
+        ));
+    }
+    let has_agents_table: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='agents')",
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(database_error)?;
+    if has_agents_table {
+        let bound_to_agent: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM agents WHERE pending=0 AND conversation_session_id=?)",
+        )
+        .bind(session_id)
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(database_error)?;
+        if bound_to_agent {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Fork is available for ordinary Provider Sessions only.",
+            ));
+        }
+    }
+    Ok(())
 }

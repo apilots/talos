@@ -24,6 +24,11 @@ use talos_types::{
     AgentUserContent, ExternalPermissionResponse, UserActionResponse, UserPermissionMode,
 };
 
+use crate::agent::native_bindings::SqliteAcpBindingStore;
+use talos_store::SqliteExecutionStore;
+
+type Store = Arc<SqliteExecutionStore>;
+
 async fn drain_finished(
     mut events: AgentProgressEventReceiver,
     settlement: AgentRunSettlementReceiver,
@@ -39,12 +44,14 @@ async fn drain_finished(
 mod capability;
 #[path = "acp_file_tests.rs"]
 mod files;
+#[path = "acp_isolation_tests.rs"]
+mod isolation;
 #[path = "acp_replay_tests.rs"]
 mod replay;
 
 struct Fixture {
     _home: tempfile::TempDir,
-    journal: Arc<talos_store::SqliteExecutionStore>,
+    journal: Store,
     harness: Arc<dyn AgentHarness>,
     session: AgentSessionContext,
     workspace_base: std::path::PathBuf,
@@ -57,25 +64,25 @@ impl Fixture {
     }
 
     async fn with_fixture(script: &str) -> Self {
-        Self::with_provider(|home, log| make_provider(home, log, script)).await
+        Self::with_provider(|home, log, j| make_provider(home, log, j, script)).await
     }
 
     async fn ordinary(script: &str) -> Self {
-        Self::with_binding(None, |home, log| make_provider(home, log, script)).await
+        Self::with_binding(None, |home, log, j| make_provider(home, log, j, script)).await
     }
 
-    async fn with_provider(setup: impl FnOnce(&Path, &Path) -> AcpProvider) -> Self {
+    async fn with_provider(setup: impl FnOnce(&Path, &Path, Store) -> AcpProvider) -> Self {
         Self::with_binding(Some(TEST_AGENT_ID), setup).await
     }
 
     async fn with_binding(
         bound_agent_id: Option<&str>,
-        setup: impl FnOnce(&Path, &Path) -> AcpProvider,
+        setup: impl FnOnce(&Path, &Path, Store) -> AcpProvider,
     ) -> Self {
         let home = tempfile::tempdir().unwrap();
         let workspace_base = home.path().join("workspaces");
         let config = Config::default()
-            .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().into()))
+            .with_runtime_paths(TalosPaths::from_home(home.path().into()))
             .with_workspace_definition(WorkspaceDefinition::new("workspace-1", &workspace_base));
         let workspace = config
             .workspaces
@@ -89,12 +96,9 @@ impl Fixture {
         .await
         .unwrap();
         let log = home.path().join("native.jsonl");
-        let provider = setup(home.path(), &log);
-        let journal = Arc::new(
-            talos_store::SqliteExecutionStore::open(&home.path().join("execution.sqlite"))
-                .await
-                .unwrap(),
-        );
+        let db = home.path().join("execution.sqlite");
+        let journal = Arc::new(SqliteExecutionStore::open(&db).await.unwrap());
+        let provider = setup(home.path(), &log, journal.clone());
         let harness = crate::create_agent_harness(
             talos_types::AgentProviderKind::Kernel,
             bound_agent_id,
@@ -178,10 +182,16 @@ impl Fixture {
     }
 
     fn reopen(&self) -> Arc<dyn AgentHarness> {
+        let provider = make_provider(
+            self._home.path(),
+            &self.log,
+            self.journal.clone(),
+            "agent.py",
+        );
         crate::create_agent_harness(
             self.session.provider_kind,
             self.session.bound_agent_id.as_deref(),
-            make_provider(self._home.path(), &self.log, "agent.py"),
+            provider,
             self.journal.clone(),
             Default::default(),
         )
@@ -250,13 +260,14 @@ fn fork_params(
     }
 }
 
-fn make_provider(home: &Path, log: &Path, script: &str) -> AcpProvider {
-    make_provider_with(home, log, script, &[], false)
+fn make_provider(home: &Path, log: &Path, journal: Store, script: &str) -> AcpProvider {
+    make_provider_with(home, log, journal, script, &[], false)
 }
 
 fn make_provider_with(
     home: &Path,
     log: &Path,
+    journal: Store,
     script: &str,
     extra_args: &[&str],
     strict_files: bool,
@@ -280,6 +291,7 @@ fn make_provider_with(
         args,
         env: BTreeMap::new(),
         state_root: home.join("native-bindings"),
+        binding_store: Arc::new(SqliteAcpBindingStore(journal)),
         file_limits: Default::default(),
         save_file: if strict_files {
             Arc::new(|_, _, _| panic!("unexpected file save"))

@@ -59,7 +59,7 @@ pub struct FakeProvider {
     pub close_called: Arc<AtomicBool>,
     close_fails: bool,
     pub shutdown_called: Arc<AtomicBool>,
-    pub(super) shutdown_count: Arc<AtomicUsize>,
+    pub(crate) shutdown_count: Arc<AtomicUsize>,
     waiting_session: Option<String>,
 }
 

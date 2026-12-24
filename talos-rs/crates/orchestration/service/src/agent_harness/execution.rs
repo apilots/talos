@@ -15,8 +15,8 @@ use super::settlement::{
     settle_waiting, spawn_error,
 };
 use super::{
-    ActiveInvocation, ActiveOperation, DefaultAgentHarness, RUN_CANCELLATION_POLICY,
-    RUN_COMPLETION_TIMEOUT,
+    ActiveInvocation, ActiveOperation, DefaultAgentHarness, SessionCacheKey,
+    RUN_CANCELLATION_POLICY, RUN_COMPLETION_TIMEOUT,
 };
 use talos_agent::{
     AgentAdmission, AgentAdmissionPermit, AgentEventPipeline, AgentEventSink, AgentInterruptParams,
@@ -95,7 +95,7 @@ where
         if let Some(pending) = &continuation {
             self.require_capability(
                 self.inner.capabilities.durable_continuation
-                    || self.has_live_continuation(&params.context.session.session_id, pending)?,
+                    || self.has_live_continuation(&params.context.session, pending)?,
                 "durableContinuation",
             )?;
         }
@@ -118,7 +118,8 @@ where
         checkpoint: Option<AgentRunCheckpoint>,
     ) -> AgentResult<(PausedExecution, AgentRunExecution)> {
         let identity = context.identity();
-        self.reserve(&identity, control.clone())?;
+        let cache_key = SessionCacheKey::from(&context.session);
+        self.reserve(&cache_key, &identity, control.clone())?;
         let (pipeline, provider_sink, progress, events) = async {
             let fresh = checkpoint.is_none();
             let (pipeline, sink, progress) = match checkpoint {
@@ -139,7 +140,7 @@ where
             AgentResult::Ok((pipeline, sink, progress, events))
         }
         .await
-        .inspect_err(|_| self.remove_exact(&identity))?;
+        .inspect_err(|_| self.remove_exact(&cache_key, &identity))?;
 
         let (start_tx, start_rx) = oneshot::channel();
         let (settlement_tx, settlement_rx) = oneshot::channel();
@@ -195,7 +196,33 @@ where
         let _admission = self.inner.admission_gate.lock().await;
         self.validate_session_binding(params.provider_kind, params.bound_agent_id.as_deref())?;
         let identity = params.identity;
-        if !self.inner.active.contains_key(&identity.session_id) {
+        let matching = self
+            .inner
+            .active
+            .iter()
+            .filter_map(|entry| match entry.value() {
+                ActiveOperation::Reserved {
+                    identity: active_identity,
+                    control,
+                } if *active_identity == identity => Some((control.clone(), None)),
+                ActiveOperation::Running(invocation) if invocation.identity == identity => {
+                    Some((invocation.control.clone(), None))
+                }
+                ActiveOperation::CleanupPending {
+                    identity: active_identity,
+                    control,
+                    task_count,
+                } if *active_identity == identity => Some((control.clone(), Some(*task_count))),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        if matching.len() > 1 {
+            return Err(TalosError::new(
+                ErrorCode::Conflict,
+                format!("active Agent turn `{}` is ambiguous", identity.turn_id),
+            ));
+        }
+        if matching.is_empty() {
             if let Some(session) = self
                 .inner
                 .execution_store
@@ -217,7 +244,7 @@ where
                         .execution_store
                         .request_cancellation(&identity)
                         .await?;
-                    if self.has_live_continuation(&identity.session_id, &continuation)? {
+                    if self.has_live_continuation(&session, &continuation)? {
                         self.run_session_operation(
                             session.clone(),
                             super::SessionOperationKind::CancelWaiting(continuation),
@@ -249,42 +276,21 @@ where
                     return Ok(AgentInterruptOutcome::Cancelled);
                 }
             }
+            let message = if self.inner.active.iter().any(|entry| {
+                entry.key().session_id == identity.session_id
+                    && matches!(
+                        entry.value(),
+                        ActiveOperation::Maintenance { .. }
+                            | ActiveOperation::MaintenanceCleanupPending { .. }
+                    )
+            }) {
+                "Agent interrupt does not target a live Turn".to_owned()
+            } else {
+                format!("active Agent turn `{}` was not found", identity.turn_id)
+            };
+            return Err(TalosError::new(ErrorCode::ResourceNotFound, message));
         }
-        let operation = self.inner.active.get(&identity.session_id).ok_or_else(|| {
-            TalosError::new(
-                ErrorCode::ResourceNotFound,
-                format!("active Agent turn `{}` was not found", identity.turn_id),
-            )
-        })?;
-        let (active_identity, control, cleanup_pending) = match operation.value() {
-            ActiveOperation::Reserved { identity, control } => {
-                (identity.clone(), control.clone(), None)
-            }
-            ActiveOperation::Running(invocation) => (
-                invocation.identity.clone(),
-                invocation.control.clone(),
-                None,
-            ),
-            ActiveOperation::CleanupPending {
-                identity,
-                control,
-                task_count,
-            } => (identity.clone(), control.clone(), Some(*task_count)),
-            ActiveOperation::Maintenance { .. }
-            | ActiveOperation::MaintenanceCleanupPending { .. } => {
-                return Err(TalosError::new(
-                    ErrorCode::ResourceNotFound,
-                    "Agent interrupt does not target a live Turn",
-                ));
-            }
-        };
-        drop(operation);
-        if active_identity != identity {
-            return Err(TalosError::new(
-                ErrorCode::ResourceNotFound,
-                format!("active Agent turn `{}` was not found", identity.turn_id),
-            ));
-        }
+        let (control, cleanup_pending) = matching.into_iter().next().expect("single match");
         if let Some(task_count) = cleanup_pending {
             return Ok(AgentInterruptOutcome::CleanupUnconfirmed { task_count });
         }
@@ -307,12 +313,14 @@ where
         continuation: Option<AgentContinuationRef>,
     ) {
         let identity = params.context.identity();
+        let session_context = params.context.session.clone();
+        let cache_key = SessionCacheKey::from(&session_context);
         if let Err(error) = paused.wait_for_start().await {
             // No admission: the original waiting action still belongs to its caller.
             let _ = paused
                 .settlement_tx
                 .send(settle_failure(&paused.pipeline, error).await);
-            self.remove_exact(&identity);
+            self.remove_exact(&cache_key, &identity);
             return;
         }
         let PausedExecution {
@@ -323,19 +331,21 @@ where
             ..
         } = paused;
         let (input_failure, mut input_failure_rx) = watch::channel(None);
-        let session_context = params.context.session.clone();
         let start = async {
             if control.cancellation().is_requested() {
                 return Err(cancelled_before_start());
             }
             let (input_sender, input_receiver) = SessionTurnInputReceiver::channel();
-            self.activate(ActiveInvocation {
-                identity: identity.clone(),
-                control: control.clone(),
-                input: input_sender,
-                pipeline: pipeline.clone(),
-                input_failure,
-            })?;
+            self.activate(
+                &cache_key,
+                ActiveInvocation {
+                    identity: identity.clone(),
+                    control: control.clone(),
+                    input: input_sender,
+                    pipeline: pipeline.clone(),
+                    input_failure,
+                },
+            )?;
             let session = self
                 .session(session_context.clone(), &control)
                 .await?
@@ -366,10 +376,10 @@ where
             Ok(task) => task,
             Err(error) => {
                 let result = self
-                    .settle_execution_failure(&identity, &pipeline, continuation, error)
+                    .settle_execution_failure(&cache_key, &identity, &pipeline, continuation, error)
                     .await;
                 let _ = settlement_tx.send(result);
-                self.remove_exact(&identity);
+                self.remove_exact(&cache_key, &identity);
                 return;
             }
         };
@@ -423,7 +433,7 @@ where
                 }
                 Ok(Ok(_)) => {}
             }
-            self.mark_cleanup_pending(&identity, control, &lifecycle);
+            self.mark_cleanup_pending(&cache_key, &identity, control, &lifecycle);
             let _ = settlement_tx.send(Err(cleanup_error(&lifecycle)));
             return;
         }
@@ -474,15 +484,21 @@ where
                 {
                     Ok(settlement) => Ok(settlement),
                     Err(error) => self
-                        .cancel_abandoned_waiting(&identity, continuation)
+                        .cancel_abandoned_waiting(&cache_key, &identity, continuation)
                         .await
                         .and(Err(error)),
                 }
             }
             // A live approval can race interruption or an input delivery failure.
             (Some(error), Ok(SessionTurnResult::WaitingForInput { continuation, .. })) => {
-                self.settle_execution_failure(&identity, &pipeline, Some(continuation), error)
-                    .await
+                self.settle_execution_failure(
+                    &cache_key,
+                    &identity,
+                    &pipeline,
+                    Some(continuation),
+                    error,
+                )
+                .await
             }
             (Some(error), _) | (None, Err(error)) => settle_failure(&pipeline, error).await,
         };
@@ -492,7 +508,7 @@ where
             &result,
             Ok(AgentRunSettlement::Finished { result: Ok(()), .. })
         );
-        self.remove_exact(&identity);
+        self.remove_exact(&cache_key, &identity);
         let _ = settlement_tx.send(result);
         // A lost Server connection must not suppress a local title or delay the next Turn.
         if completed {
@@ -512,6 +528,7 @@ where
 
     async fn settle_execution_failure(
         &self,
+        cache_key: &SessionCacheKey,
         identity: &AgentTurnRef,
         pipeline: &AgentEventPipeline,
         continuation: Option<AgentContinuationRef>,
@@ -521,7 +538,7 @@ where
             return Err(error);
         }
         if let Some(continuation) = continuation {
-            self.cancel_abandoned_waiting(identity, continuation)
+            self.cancel_abandoned_waiting(cache_key, identity, continuation)
                 .await?;
         }
         settle_failure(pipeline, error).await

@@ -253,6 +253,9 @@ impl<P: AgentProvider> AgentHarness for DefaultAgentHarness<P> {
     fn stop_execution(&self, timeout: Duration) -> AgentFuture<'_, AgentResult<()>> {
         Box::pin(DefaultAgentHarness::stop_execution(self, timeout))
     }
+    fn drain(&self, timeout: Duration) -> AgentFuture<'_, AgentResult<()>> {
+        Box::pin(DefaultAgentHarness::drain(self, timeout))
+    }
     fn shutdown(&self, timeout: Duration) -> AgentFuture<'_, AgentResult<()>> {
         Box::pin(DefaultAgentHarness::shutdown(self, timeout))
     }

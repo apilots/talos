@@ -9,8 +9,8 @@ async fn capability_fixture(
     supports_compaction: bool,
     concurrent_prompts: bool,
 ) -> Fixture {
-    Fixture::with_provider(|home, log| {
-        let mut provider = make_provider_with(home, log, script, extra_args, true);
+    Fixture::with_provider(|home, log, journal| {
+        let mut provider = make_provider_with(home, log, journal, script, extra_args, true);
         if supports_compaction {
             provider = provider.supports_compaction();
         }

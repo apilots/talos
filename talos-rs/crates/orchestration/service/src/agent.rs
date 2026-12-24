@@ -3,6 +3,8 @@ pub mod automation;
 pub(crate) mod execution_history;
 pub(crate) mod memory_reflection;
 pub mod message_queue;
+#[cfg(any(feature = "acp-provisioning", feature = "acp-antigravity", test))]
+pub(crate) mod native_bindings;
 pub mod session;
 pub(crate) mod session_title;
 pub(crate) mod session_tool;
@@ -15,10 +17,13 @@ use std::sync::{Arc, RwLock};
 use talos_agent::ProviderInstanceKey;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
-/// Exact lookup table mapping internal [`ProviderInstanceKey`] endpoints to local harnesses.
+pub(crate) type HarnessMap = HashMap<ProviderInstanceKey, Arc<dyn AgentHarness>>;
+
+/// Exact lookup table mapping internal [`ProviderInstanceKey`] endpoints to an immutable
+/// snapshot of local harnesses.
 #[derive(Clone, Default)]
 pub(crate) struct InstanceHarnesses {
-    harnesses: Arc<RwLock<HashMap<ProviderInstanceKey, Arc<dyn AgentHarness>>>>,
+    harnesses: Arc<RwLock<Arc<HarnessMap>>>,
 }
 
 impl InstanceHarnesses {
@@ -26,16 +31,19 @@ impl InstanceHarnesses {
         entries: impl IntoIterator<Item = (ProviderInstanceKey, Arc<dyn AgentHarness>)>,
     ) -> Self {
         Self {
-            harnesses: Arc::new(RwLock::new(entries.into_iter().collect())),
+            harnesses: Arc::new(RwLock::new(Arc::new(entries.into_iter().collect()))),
         }
     }
 
-    pub(crate) fn harness(&self, key: &ProviderInstanceKey) -> TalosResult<Arc<dyn AgentHarness>> {
-        let guard = self
-            .harnesses
+    pub(crate) fn snapshot(&self) -> Arc<HarnessMap> {
+        self.harnesses
             .read()
-            .expect("InstanceHarnesses lock poisoned");
-        guard.get(key).cloned().ok_or_else(|| match key {
+            .expect("InstanceHarnesses lock poisoned")
+            .clone()
+    }
+
+    pub(crate) fn harness(&self, key: &ProviderInstanceKey) -> TalosResult<Arc<dyn AgentHarness>> {
+        self.snapshot().get(key).cloned().ok_or_else(|| match key {
             ProviderInstanceKey::Shared(provider) => TalosError::new(
                 ErrorCode::ProviderUnavailable,
                 format!("Provider '{provider}' is unavailable on this Computer."),
@@ -51,11 +59,12 @@ impl InstanceHarnesses {
         &self,
         entries: impl IntoIterator<Item = (ProviderInstanceKey, Arc<dyn AgentHarness>)>,
     ) {
+        let next = Arc::new(entries.into_iter().collect());
         let mut guard = self
             .harnesses
             .write()
             .expect("InstanceHarnesses lock poisoned");
-        *guard = entries.into_iter().collect();
+        *guard = next;
     }
 
     #[cfg(test)]
@@ -72,7 +81,9 @@ impl InstanceHarnesses {
             .get(key)
             .is_some_and(|current| Arc::ptr_eq(current, expected));
         if matches {
-            guard.remove(key);
+            let mut next = (**guard).clone();
+            next.remove(key);
+            *guard = Arc::new(next);
         }
         matches
     }

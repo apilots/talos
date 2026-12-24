@@ -229,6 +229,9 @@ impl DefinitionFactory {
             args: launch.args.clone(),
             env,
             state_root: config.talos_paths().data_dir.join("acp"),
+            binding_store: Arc::new(crate::agent::native_bindings::SqliteAcpBindingStore(
+                self.execution_store.clone(),
+            )),
             file_limits: config.storage.files.limits.clone(),
             save_file: Arc::new({
                 let bindings = self.resource_bindings.clone();

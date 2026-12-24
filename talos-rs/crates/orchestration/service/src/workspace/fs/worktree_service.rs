@@ -29,6 +29,7 @@ pub struct WorktreeService {
     home: PathBuf,
     mutation: Arc<Mutex<()>>,
     naming: Option<Arc<naming::Generator>>,
+    directory_change_check: Option<crate::workspace::worktree::DirectoryChangeCheck>,
 }
 
 impl WorktreeService {
@@ -38,7 +39,18 @@ impl WorktreeService {
             home,
             mutation: Arc::new(Mutex::new(())),
             naming: None,
+            directory_change_check: None,
         }
+    }
+
+    /// Inject a Session directory-change permission check at application assembly time.
+    #[must_use]
+    pub fn with_directory_change_check(
+        mut self,
+        check: crate::workspace::worktree::DirectoryChangeCheck,
+    ) -> Self {
+        self.directory_change_check = Some(check);
+        self
     }
 
     /// Admission holds this guard only until its execution facts commit.
@@ -122,12 +134,18 @@ impl WorktreeService {
             if scope.workspace.user_id != user {
                 return Err(TalosError::authorization_denied());
             }
-            #[cfg(any(feature = "acp-provisioning", feature = "acp-antigravity"))]
-            crate::workspace::worktree::check_native_directory(
-                &self.home,
-                &scope,
-                &request.command,
-            )?;
+            if let Some(check) = &self.directory_change_check {
+                let target = match &request.command {
+                    WorktreeCommand::Unbind => Some(None),
+                    WorktreeCommand::Place {
+                        placement: GitPlacement::BindWorktree { checkout },
+                    } => Some(Some(checkout.clone())),
+                    _ => None,
+                };
+                if let Some(target) = target {
+                    check(scope.clone(), target).await?;
+                }
+            }
             let state = self.store.execution_state(&scope).await?;
             match &request.caller {
                 Some(caller)

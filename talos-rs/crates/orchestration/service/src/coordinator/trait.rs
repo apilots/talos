@@ -53,18 +53,6 @@ pub trait AgentCoordinator: Send + Sync {
         ))
     }
 
-    /// Refresh routing hints and return the current observations from the local
-    /// execution runtime. The inventory owner holds the lifecycle guard.
-    async fn refresh_agent_inventory(
-        &self,
-        _context: agent_protocol::EnvironmentContext,
-    ) -> TalosResult<Vec<agent_protocol::AgentDefinitionObservation>> {
-        Err(talos_error::TalosError::new(
-            talos_error::ErrorCode::ServiceUnavailable,
-            "Local Agent inventory is unavailable.",
-        ))
-    }
-
     /// Resolve the Session's pinned execution port for Workspace maintenance.
     /// The caller must use trusted Session context; node ownership and availability are checked here.
     async fn session_harness(

@@ -1,7 +1,6 @@
 mod compact;
 mod turn;
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use agent_client_protocol::v2::schema;
@@ -13,11 +12,11 @@ use talos_agent_api::{AgentContinuationRef, AgentMessageStatus};
 use talos_error::{ErrorCode, TalosError};
 use tokio::sync::Mutex;
 
-use crate::binding::Binding;
+use crate::binding::{AcpBindingKey, Binding};
 use crate::connection::{prompt::Prompt, Handle, NativeSession, Session};
 use crate::interaction::Interaction;
 use crate::output::TurnOutput;
-use crate::{binding, prompt, ProviderInner};
+use crate::{prompt, ProviderInner};
 
 /// A Talos Session can maintain its local binding without attaching to ACP.
 pub struct AcpSession {
@@ -25,7 +24,7 @@ pub struct AcpSession {
     control: AgentOperationControl,
     provider: Arc<ProviderInner>,
     inspector: Arc<dyn crate::AcpProviderInspector>,
-    binding_file: PathBuf,
+    binding_key: AcpBindingKey,
     terminal_stop_grace: Option<std::time::Duration>,
     concurrent_prompts: bool,
     live: Mutex<Option<LiveSession>>,
@@ -99,13 +98,13 @@ impl AcpSession {
         terminal_stop_grace: Option<std::time::Duration>,
         concurrent_prompts: bool,
     ) -> Self {
-        let binding_file = binding::path(&provider.state_root, &provider.provider_id, &context);
+        let binding_key = AcpBindingKey::from_context(&provider.provider_id, &context);
         Self {
             context,
             control,
             provider,
             inspector,
-            binding_file,
+            binding_key,
             terminal_stop_grace,
             concurrent_prompts,
             live: Mutex::new(None),
@@ -185,7 +184,10 @@ impl AcpSession {
                     .create(&cwd, self.work.clone(), instructions)
                     .await?;
                 let binding = Binding::new(cwd, native.session.session_id().to_string());
-                if let Err(error) = binding.save(&self.binding_file) {
+                if let Err(error) = binding
+                    .save(self.provider.bindings.as_ref(), &self.binding_key)
+                    .await
+                {
                     let _ = native.session.close().await;
                     return Err(error);
                 }
@@ -348,12 +350,19 @@ impl AgentSession for AcpSession {
             }
             let _exclusive = self.detach_for_replay().await?;
             return Ok(Response::NativeHistory {
-                messages: crate::native::history(&connection, &self.binding_file).await?,
+                messages: crate::native::history(
+                    &connection,
+                    self.provider.bindings.as_ref(),
+                    &self.binding_key,
+                )
+                .await?,
             });
         }
-        let binding = Binding::load(&self.binding_file)?.ok_or_else(|| {
-            TalosError::new(ErrorCode::ResourceNotFound, "No native Session binding")
-        })?;
+        let binding = Binding::load(self.provider.bindings.as_ref(), &self.binding_key)
+            .await?
+            .ok_or_else(|| {
+                TalosError::new(ErrorCode::ResourceNotFound, "No native Session binding")
+            })?;
         let connection = self
             .work_connection(&binding, action == Action::BackgroundWork)
             .await?;
@@ -390,12 +399,15 @@ impl AgentSession for AcpSession {
             ));
         }
         let _exclusive = self.detach_for_replay().await?;
-        let target = binding::path(
-            &self.provider.state_root,
-            &self.provider.provider_id,
-            target,
-        );
-        crate::native::fork(&connection, &self.binding_file, &target, at_turn_id).await
+        let target = AcpBindingKey::from_context(&self.provider.provider_id, target);
+        crate::native::fork(
+            &connection,
+            self.provider.bindings.as_ref(),
+            &self.binding_key,
+            &target,
+            at_turn_id,
+        )
+        .await
     }
 
     async fn turn(&self, mut turn: SessionTurnParams) -> AgentResult<SessionTurnResult> {
@@ -412,7 +424,7 @@ impl AgentSession for AcpSession {
         LiveSession::discard_disconnected(&mut state);
         // Another process sharing this home may have cleared or advanced the
         // binding while we did not own the Session.
-        let mut binding = Binding::load(&self.binding_file)?;
+        let mut binding = Binding::load(self.provider.bindings.as_ref(), &self.binding_key).await?;
         if let Some(live) = state.as_mut() {
             if let Some(current) = binding.take_if(|b| b.session_id == live.binding.session_id) {
                 live.binding = current;
@@ -493,7 +505,8 @@ impl AgentSession for AcpSession {
                     &turn.context,
                     &self.provider,
                     &mut live.binding,
-                    &self.binding_file,
+                    self.provider.bindings.as_ref(),
+                    &self.binding_key,
                 )
                 .await?;
             let (blocks, context) = prompt::build_turn(
@@ -563,7 +576,9 @@ impl AgentSession for AcpSession {
                         .record(&mut live.binding, &turn.context.turn_id);
                 }
                 if changed {
-                    live.binding.save(&self.binding_file)?;
+                    live.binding
+                        .save(self.provider.bindings.as_ref(), &self.binding_key)
+                        .await?;
                 }
                 cancel_guard.armed = false;
             }
@@ -614,7 +629,7 @@ impl AgentSession for AcpSession {
 
     async fn clear(&self, control: AgentOperationControl) -> AgentResult<()> {
         self.close(control).await?;
-        talos_fs::remove_file(&self.binding_file)
+        Binding::delete(self.provider.bindings.as_ref(), &self.binding_key).await
     }
 
     async fn close(&self, control: AgentOperationControl) -> AgentResult<()> {

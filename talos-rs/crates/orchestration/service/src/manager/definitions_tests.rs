@@ -8,6 +8,9 @@ mod agent_sessions;
 #[path = "definitions_acp_tests.rs"]
 mod acp;
 
+#[path = "definitions_reload_tests.rs"]
+mod reload_tests;
+
 fn context() -> EnvironmentContext {
     EnvironmentContext {
         user_id: "owner".into(),

@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use super::settlement::{cleanup_confirmed, cleanup_error, spawn_error};
 use super::{
-    ActiveOperation, CachedSession, DefaultAgentHarness, SessionOperationKind,
+    ActiveOperation, CachedSession, DefaultAgentHarness, SessionCacheKey, SessionOperationKind,
     SessionOperationOutcome, RUN_CANCELLATION_POLICY, RUN_COMPLETION_TIMEOUT,
 };
 use talos_agent::{
@@ -41,7 +41,8 @@ where
         context: AgentSessionContext,
         operation_control: &ActiveRunControl,
     ) -> AgentResult<CachedSession<P::Session>> {
-        if let Some(cached) = self.inner.sessions.get(&context.session_id) {
+        let cache_key = SessionCacheKey::from(&context);
+        if let Some(cached) = self.inner.sessions.get(&cache_key) {
             if cached.context != context {
                 return Err(TalosError::new(
                     talos_error::ErrorCode::InvalidRequest,
@@ -84,7 +85,7 @@ where
                     })
                     .await;
                 if !cleanup_confirmed(&settlement) {
-                    self.retain_session_cleanup(&session_id, control, &settlement);
+                    self.retain_session_cleanup(&cache_key, control, &settlement);
                     return Err(cleanup_error(&settlement));
                 }
                 return Err(error);
@@ -94,7 +95,7 @@ where
             || operation_control.cancellation().is_requested()
         {
             self.release_session_handle(
-                &session_id,
+                &cache_key,
                 session,
                 control,
                 tokio::time::Instant::now() + RUN_COMPLETION_TIMEOUT,
@@ -105,7 +106,7 @@ where
                 "Agent Session acquisition completed after shutdown began",
             ));
         }
-        match self.inner.sessions.entry(session_id.clone()) {
+        match self.inner.sessions.entry(cache_key.clone()) {
             Entry::Vacant(entry) => {
                 let cached = CachedSession {
                     context,
@@ -114,11 +115,11 @@ where
                 };
                 entry.insert(cached.clone());
                 if !self.inner.accepting.load(Ordering::Acquire) {
-                    self.inner.sessions.remove_if(&session_id, |_, current| {
+                    self.inner.sessions.remove_if(&cache_key, |_, current| {
                         Arc::ptr_eq(&current.session, &cached.session)
                     });
                     self.release_session_handle(
-                        &session_id,
+                        &cache_key,
                         cached.session,
                         cached.control,
                         tokio::time::Instant::now() + RUN_COMPLETION_TIMEOUT,
@@ -134,7 +135,7 @@ where
             Entry::Occupied(_) => {}
         }
         self.release_session_handle(
-            &session_id,
+            &cache_key,
             session,
             control,
             tokio::time::Instant::now() + RUN_COMPLETION_TIMEOUT,
@@ -148,13 +149,13 @@ where
 
     pub(super) async fn release_session_handle(
         &self,
-        session_id: &str,
+        cache_key: &SessionCacheKey,
         session: Arc<P::Session>,
         session_control: Arc<ActiveRunControl>,
         deadline: tokio::time::Instant,
     ) -> AgentResult<()> {
         let control = Arc::new(ActiveRunControl::new(RunControlScope::SessionOperation {
-            session_id: session_id.to_string(),
+            session_id: cache_key.session_id.clone(),
             operation_id: format!("session_release_{}", Uuid::new_v4().simple()),
         }));
         let outcome = self
@@ -172,11 +173,11 @@ where
             })
             .await;
         if !cleanup_confirmed(&outcome.settlement) {
-            self.retain_session_cleanup(session_id, control, &outcome.settlement);
+            self.retain_session_cleanup(cache_key, control, &outcome.settlement);
             return Err(cleanup_error(&outcome.settlement));
         }
         if !cleanup_confirmed(&session_settlement) {
-            self.retain_session_cleanup(session_id, session_control, &session_settlement);
+            self.retain_session_cleanup(cache_key, session_control, &session_settlement);
             return Err(cleanup_error(&session_settlement));
         }
         outcome.result
@@ -185,11 +186,11 @@ where
     /// Retain the existing Session slot when acquisition or disposal cannot confirm cleanup.
     fn retain_session_cleanup(
         &self,
-        session_id: &str,
+        cache_key: &SessionCacheKey,
         control: Arc<ActiveRunControl>,
         settlement: &talos_run_control::Settlement,
     ) {
-        if let Entry::Occupied(mut entry) = self.inner.active.entry(session_id.to_string()) {
+        if let Entry::Occupied(mut entry) = self.inner.active.entry(cache_key.clone()) {
             let identity = match entry.get() {
                 ActiveOperation::Reserved { identity, .. }
                 | ActiveOperation::CleanupPending { identity, .. } => Some(identity.clone()),
@@ -211,27 +212,26 @@ where
 
     pub(super) fn has_live_continuation(
         &self,
-        session_id: &str,
+        context: &AgentSessionContext,
         pending: &AgentContinuationRef,
     ) -> AgentResult<bool> {
-        self.inner
-            .sessions
-            .get(session_id)
-            .map_or(Ok(false), |cached| {
-                cached.session.has_live_continuation(pending)
-            })
+        let key = SessionCacheKey::from(context);
+        self.inner.sessions.get(&key).map_or(Ok(false), |cached| {
+            cached.session.has_live_continuation(pending)
+        })
     }
 
     // The admitted Turn already owns this Session. Drop the cache guard before awaiting cleanup.
     pub(super) async fn cancel_abandoned_waiting(
         &self,
+        cache_key: &SessionCacheKey,
         identity: &AgentTurnRef,
         continuation: AgentContinuationRef,
     ) -> AgentResult<()> {
         let Some(session) = self
             .inner
             .sessions
-            .get(&identity.session_id)
+            .get(cache_key)
             .map(|entry| entry.session.clone())
         else {
             return Ok(());
@@ -249,7 +249,7 @@ where
             )
             .await;
         if !cleanup_confirmed(&outcome.settlement) {
-            self.mark_cleanup_pending(identity, cleanup, &outcome.settlement);
+            self.mark_cleanup_pending(cache_key, identity, cleanup, &outcome.settlement);
             return Err(cleanup_error(&outcome.settlement));
         }
         if let Err(error) = outcome.result {

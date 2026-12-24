@@ -498,6 +498,7 @@ impl SqliteExecutionStore {
                 .await
                 .map_err(database_error)?;
         }
+        super::native_bindings::delete_bindings_on_reset(&mut tx, session, retire).await?;
         if !retire {
             // Definitions outlive history, but references granting authority
             // to a particular invocation end with its generation.

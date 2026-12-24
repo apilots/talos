@@ -224,21 +224,29 @@ where
         &self,
         identity: &AgentTurnRef,
     ) -> AgentResult<ActiveInvocation> {
-        let operation = self.inner.active.get(&identity.session_id).ok_or_else(|| {
+        let mut matches = self
+            .inner
+            .active
+            .iter()
+            .filter_map(|entry| match entry.value() {
+                ActiveOperation::Running(invocation) if invocation.identity == *identity => {
+                    Some(invocation.clone())
+                }
+                _ => None,
+            });
+        let first = matches.next().ok_or_else(|| {
             TalosError::new(
                 talos_error::ErrorCode::ResourceNotFound,
                 "Agent input targets no live Provider invocation",
             )
         })?;
-        match operation.value() {
-            ActiveOperation::Running(invocation) if invocation.identity == *identity => {
-                Ok(invocation.clone())
-            }
-            _ => Err(TalosError::new(
-                talos_error::ErrorCode::ResourceNotFound,
-                "Agent input targets no matching live Provider invocation",
-            )),
+        if matches.next().is_some() {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::Conflict,
+                "Agent input targets multiple live invocations",
+            ));
         }
+        Ok(first)
     }
 }
 

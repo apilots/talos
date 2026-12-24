@@ -219,6 +219,21 @@ CREATE TABLE worktree_bindings (
     binding_json TEXT NOT NULL
 );
 
+CREATE TABLE native_session_bindings (
+    provider_id TEXT NOT NULL,
+    provider_kind TEXT NOT NULL CHECK (provider_kind IN ('kernel', 'codex', 'antigravity', 'pi', 'claude')),
+    workspace_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    bound_agent_id TEXT NOT NULL DEFAULT '',
+    session_id TEXT NOT NULL,
+    binding_json TEXT NOT NULL,
+    updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
+    PRIMARY KEY (provider_id, provider_kind, workspace_id, user_id, bound_agent_id, session_id)
+);
+
+CREATE INDEX native_session_bindings_session
+    ON native_session_bindings(session_id);
+
 CREATE TABLE worktree_operations (
     session_id TEXT NOT NULL,
     turn_id TEXT NOT NULL,

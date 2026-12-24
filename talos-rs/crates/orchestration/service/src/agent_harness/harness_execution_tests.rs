@@ -40,7 +40,7 @@ async fn start_waits_for_durable_admission_permit() {
 
     let settlement = execution.settlement.recv().await.expect("settle run");
     assert!(matches!(settlement, AgentRunSettlement::Finished { .. }));
-    assert!(!harness.inner.active.contains_key(&identity.session_id));
+    assert!(harness.inner.active.is_empty());
 }
 
 #[tokio::test]

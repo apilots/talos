@@ -45,7 +45,7 @@ async fn default_launch_definitions_follow_provider_availability_without_rewriti
         .harness(&talos_agent::ProviderInstanceKey::Agent("external".into()))
         .err()
         .unwrap()
-        .is_code(ErrorCode::ProviderUnavailable));
+        .is_code(ErrorCode::ResourceNotFound));
     let environment = execution.environment();
     let inventory = environment.list_agent_definitions(context()).await.unwrap();
     let observed = inventory
@@ -524,11 +524,22 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
             .workspace
             .root
             .ends_with(format!("owner/agents/{id}")));
+        let provider_id = talos_agent_provider_acp::provider_id(kind).unwrap();
+        assert!(execution
+            .execution_store()
+            .load_native_binding(talos_store::NativeBindingKey {
+                provider_id,
+                provider_kind: kind,
+                workspace_id: &session.workspace.workspace_id,
+                user_id: &session.workspace.user_id,
+                bound_agent_id: Some(id),
+                session_id: &session.session_id,
+            })
+            .await
+            .unwrap()
+            .is_some());
     }
-    assert!(std::fs::read_dir(home.path().join("data/acp"))
-        .unwrap()
-        .next()
-        .is_some());
+    assert!(!home.path().join("data/acp").exists());
     let mut candidate = execution.config().read().unwrap().clone();
     match candidate.agent.agents[0].provider.as_mut().unwrap() {
         AgentProviderConfig::Codex { launch }

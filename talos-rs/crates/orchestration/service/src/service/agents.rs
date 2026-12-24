@@ -246,7 +246,6 @@ impl TalosService {
                 &change,
             )
             .await?;
-        self.sync_coordinator_inventory().await?;
         let metadata = Some(Self::decode_presentation(&local, saved)?);
         let public_ref = self.public_agent_ref(actor, &local).await?;
         Ok(agent_info(public_ref, definition, metadata))
@@ -329,7 +328,6 @@ impl TalosService {
                 &change,
             )
             .await?;
-        self.sync_coordinator_inventory().await?;
         let metadata = Some(Self::decode_presentation(&local, saved)?);
         let public_ref = self.public_agent_ref(actor, &local).await?;
         Ok(agent_info(public_ref, definition, metadata))
@@ -378,24 +376,10 @@ impl TalosService {
             )
             .await?;
         catalog.retire_definition(&local).await?;
-        self.sync_coordinator_inventory().await?;
         let public_ref = self.public_agent_ref(actor, &local).await?;
         Ok(AgentDeleteResponse {
             agent_ref: public_ref,
         })
-    }
-
-    async fn sync_coordinator_inventory(&self) -> TalosResult<()> {
-        match self
-            .access
-            .coordinator()
-            .refresh_agent_inventory(crate::access::environment_context(&Actor::auth_disabled()))
-            .await
-        {
-            Ok(_) => Ok(()),
-            Err(error) if error.is_code(ErrorCode::ServiceUnavailable) => Ok(()),
-            Err(error) => Err(error),
-        }
     }
     /// Keep an uncertain write reserved until the execution runtime confirms it.
     async fn settle_agent_name_claim(

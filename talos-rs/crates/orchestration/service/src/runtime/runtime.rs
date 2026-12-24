@@ -113,18 +113,34 @@ impl ExecutionRuntime {
         let active_config = Arc::new(RwLock::new(config.clone()));
         let provider_router = model_router(active_config.clone());
         let llm_provider_router: Arc<dyn LlmProviderRouter> = provider_router.clone();
-        let worktrees = Arc::new(
-            crate::workspace::WorktreeService::new(
-                execution_store.clone(),
-                config.talos_paths().talos_home.clone(),
-            )
-            .with_branch_name_generator(
-                crate::runtime::builtin_model::worktree_name_generator(
-                    active_config.clone(),
-                    llm_provider_router.clone(),
-                ),
+        let worktrees = crate::workspace::WorktreeService::new(
+            execution_store.clone(),
+            config.talos_paths().talos_home.clone(),
+        )
+        .with_branch_name_generator(
+            crate::runtime::builtin_model::worktree_name_generator(
+                active_config.clone(),
+                llm_provider_router.clone(),
             ),
         );
+        #[cfg(any(feature = "acp-provisioning", feature = "acp-antigravity"))]
+        let worktrees = worktrees.with_directory_change_check({
+            let bindings: Arc<dyn talos_agent_provider_acp::AcpBindingStore> = Arc::new(
+                crate::agent::native_bindings::SqliteAcpBindingStore(execution_store.clone()),
+            );
+            Arc::new(move |session, target| {
+                let bindings = bindings.clone();
+                Box::pin(async move {
+                    talos_agent_provider_acp::check_working_directory_change(
+                        bindings.as_ref(),
+                        &session,
+                        target.as_deref(),
+                    )
+                    .await
+                })
+            })
+        });
+        let worktrees = Arc::new(worktrees);
 
         let system_info = talos_system_info::collect().await?;
         let sandbox = ToolSandbox::with_runtime_paths(sandbox_runtime_paths(&config));
@@ -485,6 +501,7 @@ impl ExecutionRuntime {
     /// Shut down the current execution harness set within one shared deadline.
     pub async fn shutdown_harnesses(&self, timeout: std::time::Duration) -> TalosResult<()> {
         let deadline = tokio::time::Instant::now() + timeout;
+        self.agents.drain_retired(timeout).await?;
         for (_, harness) in self.harnesses() {
             let remaining = deadline
                 .checked_duration_since(tokio::time::Instant::now())

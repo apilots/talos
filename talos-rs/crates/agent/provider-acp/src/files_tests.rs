@@ -122,6 +122,7 @@ fn test_harness(
             args: vec![],
             env: BTreeMap::new(),
             state_root: workspace_root.join(".state"),
+            binding_store: Arc::new(crate::InMemoryAcpBindingStore::new()),
             attachment_reader: Arc::new(|_| {
                 Err(TalosError::new(ErrorCode::InvalidRequest, "unused"))
             }),

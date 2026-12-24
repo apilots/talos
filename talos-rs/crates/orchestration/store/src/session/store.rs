@@ -593,6 +593,12 @@ impl SessionStore for SqliteSessionStore {
 
     async fn delete_session_record(&self, session_id: &str) -> TalosResult<bool> {
         let mut transaction = self.storage.begin_transaction().await?;
+        transaction
+            .execute(
+                "DELETE FROM native_session_bindings WHERE session_id = ?",
+                &[session_id],
+            )
+            .await?;
         let retired = transaction
             .execute(
                 "UPDATE sessions
@@ -613,6 +619,15 @@ impl SessionStore for SqliteSessionStore {
 
     async fn discard_unstarted_session(&self, session_id: &str) -> TalosResult<bool> {
         let mut transaction = self.storage.begin_transaction().await?;
+        transaction
+            .execute(
+                "DELETE FROM native_session_bindings
+                 WHERE session_id = ?1
+                   AND NOT EXISTS (SELECT 1 FROM sessions AS child
+                                   WHERE child.tree_root_session_id = ?1 AND child.session_key <> ?1)",
+                &[session_id],
+            )
+            .await?;
         let retired = transaction
             .execute(
                 "UPDATE sessions
@@ -638,6 +653,14 @@ impl SessionStore for SqliteSessionStore {
 
     async fn delete_session_tree(&self, tree_root_session_id: &str) -> TalosResult<bool> {
         let mut transaction = self.storage.begin_transaction().await?;
+        transaction
+            .execute(
+                "DELETE FROM native_session_bindings
+                 WHERE session_id = ?1
+                    OR session_id IN (SELECT session_key FROM sessions WHERE tree_root_session_id = ?1)",
+                &[tree_root_session_id],
+            )
+            .await?;
         let retired = transaction
             .execute(
                 "UPDATE sessions

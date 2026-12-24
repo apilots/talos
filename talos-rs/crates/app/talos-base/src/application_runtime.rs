@@ -87,21 +87,13 @@ pub(crate) async fn build_application_runtime_with_policy(
     } else {
         None
     };
-    use talos_service::coordinator::{LocalAgentAvailability, LocalExecution};
+    use talos_service::coordinator::LocalExecution;
     use talos_store::node::NodeStore;
     let (execution_host, local_execution, embedded) = if let Some(execution) = &execution {
         let host = execution.start(session_ownership.kind).await?;
         let environment = execution.local_environment(&host)?;
         let engine = execution.local_execution_engine(&host, host_id.as_str())?;
-        let local_execution = LocalExecution::with_engine(
-            engine,
-            Some(environment),
-            execution
-                .agent_inventory()
-                .iter()
-                .map(LocalAgentAvailability::from)
-                .collect(),
-        );
+        let local_execution = LocalExecution::with_engine(engine, Some(environment), Vec::new());
         let local_node = node_store
             .upsert_local(
                 talos_types::NodeStatus::Enabled,
@@ -172,7 +164,8 @@ pub(crate) async fn build_application_runtime_with_policy(
         .with_agent_management(agent_catalog),
     );
     // Only definition-management hosts (Desktop / Server) reconcile SQLite `agents`
-    // and clear pending name reservations; TUI/CLI only refresh in-memory Harness state.
+    // and clear pending name reservations; TUI/CLI read authoritative definitions directly
+    // and never mutate Desktop ownership or pending claims.
     let manages_agent_definitions = product != crate::LocalProduct::Tui
         && !matches!(
             session_ownership.kind,
@@ -182,13 +175,10 @@ pub(crate) async fn build_application_runtime_with_policy(
         );
     let embedded_inventory_updates = execution
         .as_ref()
+        .filter(|_| manages_agent_definitions)
         .map(|execution| execution.agent_inventory_updates());
     if embedded_inventory_updates.is_some() {
-        if manages_agent_definitions {
-            service.refresh_local_agent_inventory().await?;
-        } else {
-            service.refresh_local_harness_inventory().await?;
-        }
+        service.refresh_local_agent_inventory().await?;
     }
     service
         .account
@@ -343,11 +333,7 @@ pub(crate) async fn build_application_runtime_with_policy(
                     _ = stop.cancelled() => break,
                     changed = updates.changed() => if changed.is_err() { break; },
                 }
-                let result = if manages_agent_definitions {
-                    service.refresh_local_agent_inventory().await
-                } else {
-                    service.refresh_local_harness_inventory().await
-                };
+                let result = service.refresh_local_agent_inventory().await;
                 if let Err(error) = result {
                     talos_logging::report_error(&error);
                 }

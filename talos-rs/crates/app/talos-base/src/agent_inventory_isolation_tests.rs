@@ -105,9 +105,41 @@ async fn tui_startup_and_refresh_preserve_desktop_name_reservations_and_reject_c
         .unwrap();
     assert_eq!(pending_claim_count(&desktop).await, 1);
 
-    // Start TUI (`Cli`) against the same TALOS_HOME and also trigger an in-process inventory refresh.
+    // Start TUI (`Cli`) against the same TALOS_HOME and exercise read-only discovery.
     let tui = open_tui_runtime(config, SessionOwnerKind::Cli).await;
-    tui.service.refresh_local_harness_inventory().await.unwrap();
+    tui.service
+        .list_agent_providers(
+            &Actor::auth_disabled(),
+            talos_types::GetNodeRequest {
+                node_id: LOCAL_COMPUTER_ID.into(),
+            },
+        )
+        .await
+        .unwrap();
+    tui.service
+        .list_agents(
+            &Actor::auth_disabled(),
+            AgentListRequest {
+                node_id: Some(LOCAL_COMPUTER_ID.into()),
+                agent_id: None,
+                query: None,
+                cursor: None,
+                limit: Some(50),
+            },
+        )
+        .await
+        .unwrap();
+    tui.execution
+        .as_ref()
+        .unwrap()
+        .environment()
+        .list_agent_definitions(talos_service::coordinator::EnvironmentContext {
+            user_id: alice.user_id.clone(),
+            username: None,
+            workspace_id: None,
+        })
+        .await
+        .unwrap();
 
     // TUI must never clear Desktop's pending name reservation.
     assert_eq!(pending_claim_count(&desktop).await, 1);
@@ -243,8 +275,18 @@ async fn stale_tui_snapshot_never_hides_or_overwrites_newly_published_desktop_ag
     );
 
     // Replay a stale TUI snapshot omitting `reviewer` (using a separate stale config pointing at the same DB)
-    // and also refresh the live TUI runtime against the shared home.
-    tui.service.refresh_local_harness_inventory().await.unwrap();
+    // and exercise read-only discovery on the live TUI runtime against the shared home.
+    tui.execution
+        .as_ref()
+        .unwrap()
+        .environment()
+        .list_agent_definitions(talos_service::coordinator::EnvironmentContext {
+            user_id: alice.user_id.clone(),
+            username: None,
+            workspace_id: None,
+        })
+        .await
+        .unwrap();
     let stale_home = tempfile::Builder::new()
         .prefix(".talos-s06-stale-cfg-")
         .tempdir_in(std::env::var_os("HOME").unwrap())
@@ -253,8 +295,15 @@ async fn stale_tui_snapshot_never_hides_or_overwrites_newly_published_desktop_ag
     stale_config.storage = config.storage.clone();
     let stale_tui = open_tui_runtime(stale_config, SessionOwnerKind::Cli).await;
     stale_tui
-        .service
-        .refresh_local_harness_inventory()
+        .execution
+        .as_ref()
+        .unwrap()
+        .environment()
+        .list_agent_definitions(talos_service::coordinator::EnvironmentContext {
+            user_id: alice.user_id.clone(),
+            username: None,
+            workspace_id: None,
+        })
         .await
         .unwrap();
 

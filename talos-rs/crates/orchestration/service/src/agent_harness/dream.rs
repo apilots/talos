@@ -16,9 +16,9 @@ impl<P: AgentProvider> DefaultAgentHarness<P> {
         params: DreamMemoryParams,
     ) -> AgentResult<DreamMemoryResult> {
         self.validate_session_context(&params.session)?;
-        let session_id = params.session.session_id.clone();
+        let cache_key = super::SessionCacheKey::from(&params.session);
         // Dream formation requires the same idle Session admission as clear.
-        let (operation_id, control, _) = self.reserve_session_operation(&session_id, false)?;
+        let (operation_id, control, _) = self.reserve_session_operation(&cache_key, false)?;
         let harness = self.clone();
         let (mut sender, receiver) = tokio::sync::oneshot::channel();
         tokio::spawn(async move {
@@ -41,10 +41,10 @@ impl<P: AgentProvider> DefaultAgentHarness<P> {
                 })
                 .await;
             let result = if cleanup_confirmed(&settlement) {
-                harness.finish_session_operation(&session_id, &operation_id, None);
+                harness.finish_session_operation(&cache_key, &operation_id, None);
                 result
             } else {
-                harness.keep_session_cleanup_pending(&session_id, &operation_id, control);
+                harness.keep_session_cleanup_pending(&cache_key, &operation_id, control);
                 Err(cleanup_error(&settlement))
             };
             if let Err(Err(error)) = sender.send(result) {

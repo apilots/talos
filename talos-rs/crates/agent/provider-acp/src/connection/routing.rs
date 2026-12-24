@@ -235,8 +235,13 @@ pub(super) async fn route(
     }
     // Ordered SDK callbacks share one reader. Fail a slow consumer without
     // losing its native attachment or the acknowledgement of cancellation.
-    let crowded = route.sender.lock().unwrap().capacity() <= CONTROL_SLOTS;
-    if crowded {
+    // Ordered SDK callbacks share one reader. Give an active consumer multiple
+    // cooperative turns to drain bursts (Tokio caps each poll at 128 items)
+    // before failing slow consumers with Overflow.
+    for _ in 0..4 {
+        if route.sender.lock().unwrap().capacity() > CONTROL_SLOTS {
+            break;
+        }
         tokio::task::yield_now().await;
     }
     let terminal = matches!(&incoming, Incoming::V1End(_))

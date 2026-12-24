@@ -30,7 +30,10 @@ use talos_memory::UserWorkspaceMemoryReader;
 use tokio::sync::Mutex;
 
 pub use account::AcpAuthAccount;
-pub use binding::{check_working_directory_change, provider_id};
+pub use binding::{
+    check_working_directory_change, provider_id, AcpBindingKey, AcpBindingStore,
+    InMemoryAcpBindingStore,
+};
 pub use configuration::ObservedThought;
 pub use inspect::{AcpInspectContext, AcpProviderInspector, DefaultAcpInspector, InspectFuture};
 pub use permissions::PermissionMapping;
@@ -45,6 +48,7 @@ pub struct AcpProviderParams {
     pub args: Vec<String>,
     pub env: BTreeMap<String, String>,
     pub state_root: PathBuf,
+    pub binding_store: Arc<dyn AcpBindingStore>,
     pub attachment_reader: prompt::AttachmentReaderResolver,
     pub save_file: files::SaveFile,
     pub file_limits: talos_config::FileStorageLimits,
@@ -71,6 +75,7 @@ struct ProviderInner {
     allow_compatibility: bool,
     permissions: PermissionMapping,
     state_root: PathBuf,
+    bindings: Arc<dyn AcpBindingStore>,
     attachment_reader: prompt::AttachmentReaderResolver,
     save_file: files::SaveFile,
     file_limits: talos_config::FileStorageLimits,
@@ -188,8 +193,9 @@ impl AcpProvider {
         let Some(connection) = self.inner.existing_handle().await else {
             return Ok(None);
         };
-        let path = binding::path(&self.inner.state_root, &self.inner.provider_id, context);
-        let Some(binding) = binding::Binding::load(&path)? else {
+        let key = binding::AcpBindingKey::from_context(&self.inner.provider_id, context);
+        let Some(binding) = binding::Binding::load(self.inner.bindings.as_ref(), &key).await?
+        else {
             return Ok(None);
         };
         Ok(connection.title(&binding.session_id).await)
@@ -240,6 +246,7 @@ impl AcpProvider {
                     .args(params.args)
                     .envs(params.env),
                 state_root: params.state_root,
+                bindings: params.binding_store,
                 attachment_reader: params.attachment_reader,
                 save_file: params.save_file,
                 file_limits: params.file_limits,
@@ -312,8 +319,7 @@ impl AgentProvider for AcpProvider {
                     Some(agent_id.clone()),
                 ),
             };
-            let path = binding::path(
-                &self.inner.state_root,
+            let binding_key = binding::AcpBindingKey::from_context(
                 &self.inner.provider_id,
                 &AgentSessionContext {
                     workspace: workspace.clone(),
@@ -323,7 +329,7 @@ impl AgentProvider for AcpProvider {
                     definition: None,
                 },
             );
-            binding::Binding::load(&path)?
+            binding::Binding::load(self.inner.bindings.as_ref(), &binding_key).await?
         } else {
             None
         };

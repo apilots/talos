@@ -254,7 +254,7 @@ impl<P: AgentProvider> DefaultAgentHarness<P> {
         let executable = self
             .inner
             .active
-            .get(&session.session_id)
+            .get(&super::SessionCacheKey::from(session))
             .is_some_and(|active| match active.value() {
                 super::ActiveOperation::Reserved {
                     identity: reserved,

@@ -140,6 +140,23 @@ impl<S> Clone for CachedSession<S> {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) struct SessionCacheKey {
+    pub(super) owner_user_id: String,
+    pub(super) workspace_root: std::path::PathBuf,
+    pub(super) session_id: String,
+}
+
+impl From<&AgentSessionContext> for SessionCacheKey {
+    fn from(context: &AgentSessionContext) -> Self {
+        Self {
+            owner_user_id: context.workspace.user_id.clone(),
+            workspace_root: context.workspace.root.clone(),
+            session_id: context.session_id.clone(),
+        }
+    }
+}
+
 struct DefaultAgentHarnessInner<P: AgentProvider> {
     key: talos_agent::ProviderInstanceKey,
     capabilities: AgentCapabilities,
@@ -149,10 +166,12 @@ struct DefaultAgentHarnessInner<P: AgentProvider> {
     execution_store: Arc<talos_store::SqliteExecutionStore>,
     accepting: AtomicBool,
     admission_gate: tokio::sync::Mutex<()>,
+    shutdown_lock: tokio::sync::Mutex<()>,
+    shutdown_done: AtomicBool,
     services: AgentHarnessServices,
-    active: DashMap<String, ActiveOperation>,
+    active: DashMap<SessionCacheKey, ActiveOperation>,
     active_changed: Notify,
-    sessions: DashMap<String, CachedSession<P::Session>>,
+    sessions: DashMap<SessionCacheKey, CachedSession<P::Session>>,
 }
 
 /// Provider-neutral Harness host composed with one concrete Agent Provider.
@@ -189,12 +208,29 @@ where
                 execution_store,
                 accepting: AtomicBool::new(true),
                 admission_gate: tokio::sync::Mutex::new(()),
+                shutdown_lock: tokio::sync::Mutex::new(()),
+                shutdown_done: AtomicBool::new(false),
                 services: Default::default(),
                 active: DashMap::new(),
                 active_changed: Notify::new(),
                 sessions: DashMap::new(),
             }),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn cached_session_count(&self) -> usize {
+        self.inner.sessions.len()
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn cache_session_for_test(
+        &self,
+        context: AgentSessionContext,
+    ) -> AgentResult<()> {
+        self.session(context, &self.inner.provider_control)
+            .await
+            .map(|_| ())
     }
 
     pub(crate) fn with_services(mut self, services: AgentHarnessServices) -> Self {
@@ -224,14 +260,19 @@ where
         self.validate_session_binding(session.provider_kind, session.bound_agent_id.as_deref())
     }
 
-    fn reserve(&self, identity: &AgentTurnRef, control: Arc<ActiveRunControl>) -> AgentResult<()> {
+    fn reserve(
+        &self,
+        key: &SessionCacheKey,
+        identity: &AgentTurnRef,
+        control: Arc<ActiveRunControl>,
+    ) -> AgentResult<()> {
         if !self.inner.accepting.load(Ordering::Acquire) {
             return Err(TalosError::new(
                 talos_error::ErrorCode::InternalError,
                 "Agent Harness is shutting down",
             ));
         }
-        match self.inner.active.entry(identity.session_id.clone()) {
+        match self.inner.active.entry(key.clone()) {
             Entry::Occupied(_) => Err(TalosError::new(
                 talos_error::ErrorCode::ActiveTurnRunning,
                 format!(
@@ -245,7 +286,7 @@ where
                     control: control.clone(),
                 });
                 if !self.inner.accepting.load(Ordering::Acquire)
-                    && self.inner.active.get(&identity.session_id).is_some_and(|active| {
+                    && self.inner.active.get(key).is_some_and(|active| {
                         matches!(
                             active.value(),
                             ActiveOperation::Reserved {
@@ -255,21 +296,20 @@ where
                         )
                     })
                 {
-                    self.inner.active.remove(&identity.session_id);
+                    self.inner.active.remove(key);
                     self.inner.active_changed.notify_waiters();
-                    return Err(TalosError::new(talos_error::ErrorCode::InternalError, "Agent Harness is shutting down"));
+                    return Err(TalosError::new(
+                        talos_error::ErrorCode::InternalError,
+                        "Agent Harness is shutting down",
+                    ));
                 }
                 Ok(())
             }
         }
     }
 
-    fn activate(&self, invocation: ActiveInvocation) -> AgentResult<()> {
-        match self
-            .inner
-            .active
-            .entry(invocation.identity.session_id.clone())
-        {
+    fn activate(&self, key: &SessionCacheKey, invocation: ActiveInvocation) -> AgentResult<()> {
+        match self.inner.active.entry(key.clone()) {
             Entry::Occupied(mut entry) => match entry.get() {
                 ActiveOperation::Reserved { identity, .. } if identity == &invocation.identity => {
                     entry.insert(ActiveOperation::Running(invocation));
@@ -287,11 +327,11 @@ where
         }
     }
 
-    fn remove_exact(&self, identity: &AgentTurnRef) {
+    fn remove_exact(&self, key: &SessionCacheKey, identity: &AgentTurnRef) {
         if self
             .inner
             .active
-            .remove_if(&identity.session_id, |_, active| match active {
+            .remove_if(key, |_, active| match active {
                 ActiveOperation::Reserved {
                     identity: current, ..
                 } => current == identity,
@@ -308,11 +348,12 @@ where
 
     fn mark_cleanup_pending(
         &self,
+        key: &SessionCacheKey,
         identity: &AgentTurnRef,
         control: Arc<ActiveRunControl>,
         settlement: &talos_run_control::Settlement,
     ) {
-        if let Entry::Occupied(mut entry) = self.inner.active.entry(identity.session_id.clone()) {
+        if let Entry::Occupied(mut entry) = self.inner.active.entry(key.clone()) {
             entry.insert(ActiveOperation::CleanupPending {
                 identity: identity.clone(),
                 control,

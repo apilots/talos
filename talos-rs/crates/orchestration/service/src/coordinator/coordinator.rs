@@ -1,10 +1,12 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use agent_protocol::{
-    AgentAdmission, AgentContext, AgentHarness, AgentInputParams, AgentInterruptParams,
-    AgentRunExecution, AgentRunParams, AgentSessionContext,
+    AgentAdmission, AgentContext, AgentDefinitionReadParams, AgentHarness, AgentInputParams,
+    AgentInterruptParams, AgentRunExecution, AgentRunParams, AgentSessionContext,
 };
 use async_trait::async_trait;
+use talos_agent::ProviderInstanceKey;
 use talos_agent_api::AgentInterruptOutcome;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::node::NodeStore;
@@ -12,11 +14,19 @@ use talos_store::session::SessionStore;
 
 use talos_types::{AgentProviderKind, NodeMode, NodeStatus, LOCAL_COMPUTER_ID};
 
-use super::{AgentCoordinator, AgentRegistry, LocalAgentAvailability, LocalExecution, LocalTarget};
+use super::{
+    AgentCoordinator, LocalAgentAvailability, LocalExecution, LocalExecutionBackend, LocalTarget,
+};
 
-/// Default Coordinator that routes explicit target bindings to the local execution runtime.
+struct LocalRuntime {
+    backend: LocalExecutionBackend,
+    environment: Option<Arc<dyn agent_protocol::NodeEnvironment>>,
+    fallback_inventory: HashMap<String, LocalAgentAvailability>,
+}
+
+/// Minimal Coordinator forwarding Session bindings to the local execution runtime until A08 removes it.
 pub struct Coordinator {
-    registry: AgentRegistry,
+    local: Option<LocalRuntime>,
     session_store: Arc<dyn SessionStore>,
     node_store: Arc<dyn NodeStore>,
 }
@@ -25,9 +35,8 @@ impl Coordinator {
     /// Create a Coordinator without local execution dependencies.
     /// Execution-dependent requests fail explicitly with [`ErrorCode::ServiceUnavailable`].
     pub fn new(session_store: Arc<dyn SessionStore>, node_store: Arc<dyn NodeStore>) -> Self {
-        let registry = AgentRegistry::unavailable();
         Self {
-            registry,
+            local: None,
             session_store,
             node_store,
         }
@@ -39,12 +48,42 @@ impl Coordinator {
         node_store: Arc<dyn NodeStore>,
         local: LocalExecution,
     ) -> TalosResult<Self> {
-        let registry = AgentRegistry::with_local(local)?;
+        let mut fallback_inventory = HashMap::with_capacity(local.agent_inventory.len());
+        for entry in local.agent_inventory {
+            if entry.agent_id.trim().is_empty() {
+                return Err(TalosError::new(
+                    ErrorCode::InvalidRequest,
+                    "inventory agent ids cannot be empty",
+                ));
+            }
+            fallback_inventory.insert(entry.agent_id.clone(), entry);
+        }
         Ok(Self {
-            registry,
+            local: Some(LocalRuntime {
+                backend: local.backend,
+                environment: local.environment,
+                fallback_inventory,
+            }),
             session_store,
             node_store,
         })
+    }
+
+    fn local_runtime(&self) -> TalosResult<&LocalRuntime> {
+        self.local.as_ref().ok_or_else(execution_unavailable)
+    }
+
+    fn local_environment_ref(
+        &self,
+        node_id: &str,
+    ) -> TalosResult<Arc<dyn agent_protocol::NodeEnvironment>> {
+        if node_id != LOCAL_COMPUTER_ID {
+            return Err(execution_unavailable());
+        }
+        self.local_runtime()?
+            .environment
+            .clone()
+            .ok_or_else(execution_unavailable)
     }
 
     async fn validate_session_binding(
@@ -90,7 +129,13 @@ impl Coordinator {
     ) -> TalosResult<LocalTarget> {
         self.validate_session_binding(provider_kind, bound_agent_id, session_id, user_id)
             .await?;
-        self.registry.target(provider_kind, bound_agent_id)
+        let local = self.local_runtime()?;
+        match &local.backend {
+            LocalExecutionBackend::Engine(engine) => Ok(LocalTarget::Engine(engine.clone())),
+            LocalExecutionBackend::Factory(factory) => {
+                (factory)(provider_kind, bound_agent_id).map(LocalTarget::Harness)
+            }
+        }
     }
 
     async fn session_target(&self, session: &AgentSessionContext) -> TalosResult<LocalTarget> {
@@ -112,7 +157,13 @@ impl Coordinator {
     ) -> TalosResult<Arc<dyn AgentHarness>> {
         self.validate_session_binding(provider_kind, bound_agent_id, session_id, user_id)
             .await?;
-        self.registry.harness(provider_kind, bound_agent_id)
+        let local = self.local_runtime()?;
+        match &local.backend {
+            LocalExecutionBackend::Engine(engine) => engine.engine.harness(
+                &ProviderInstanceKey::for_session(provider_kind, bound_agent_id),
+            ),
+            LocalExecutionBackend::Factory(factory) => (factory)(provider_kind, bound_agent_id),
+        }
     }
 
     async fn session_environment(
@@ -126,7 +177,7 @@ impl Coordinator {
             Some(&context.workspace.user_id),
         )
         .await?;
-        self.registry.environment(LOCAL_COMPUTER_ID)
+        self.local_environment_ref(LOCAL_COMPUTER_ID)
     }
 
     async fn validate_environment_node(&self, node_id: &str) -> TalosResult<()> {
@@ -161,6 +212,13 @@ impl Coordinator {
         }
         Ok(())
     }
+}
+
+fn execution_unavailable() -> TalosError {
+    TalosError::new(
+        ErrorCode::ServiceUnavailable,
+        "Execution runtime is unavailable",
+    )
 }
 
 fn node_unavailable() -> TalosError {
@@ -206,7 +264,7 @@ impl AgentCoordinator for Coordinator {
         _user_id: &str,
     ) -> TalosResult<Arc<dyn agent_protocol::NodeEnvironment>> {
         self.validate_environment_node(node_id).await?;
-        self.registry.environment(node_id)
+        self.local_environment_ref(node_id)
     }
 
     async fn ensure_local_environment_available(
@@ -215,19 +273,7 @@ impl AgentCoordinator for Coordinator {
         _user_id: &str,
     ) -> TalosResult<()> {
         self.validate_environment_node(node_id).await?;
-        self.registry.ensure_environment_available(node_id)
-    }
-
-    async fn refresh_agent_inventory(
-        &self,
-        context: agent_protocol::EnvironmentContext,
-    ) -> TalosResult<Vec<agent_protocol::AgentDefinitionObservation>> {
-        let environment = self.registry.environment(LOCAL_COMPUTER_ID)?;
-        let inventory = environment.list_agent_definitions(context).await?.data;
-        self.registry
-            .refresh_agent_inventory(inventory.iter().map(LocalAgentAvailability::from).collect())
-            .await?;
-        Ok(inventory)
+        self.local_environment_ref(node_id).map(|_| ())
     }
 
     async fn session_harness(
@@ -244,7 +290,10 @@ impl AgentCoordinator for Coordinator {
     }
 
     fn session_gate(&self) -> Option<crate::turn::session_gate::SessionGate> {
-        self.registry.session_gate()
+        match &self.local.as_ref()?.backend {
+            LocalExecutionBackend::Engine(engine) => Some(engine.engine.session_gate()),
+            LocalExecutionBackend::Factory(_) => None,
+        }
     }
 
     async fn ensure_new_session_eligible(
@@ -259,9 +308,80 @@ impl AgentCoordinator for Coordinator {
         } else {
             self.validate_local_computer().await?;
         }
-        self.registry
-            .ensure_new_session_eligible(provider_kind, bound_agent_id)
-            .await
+        let local = self.local_runtime()?;
+        match bound_agent_id {
+            None => match &local.backend {
+                LocalExecutionBackend::Engine(engine) => engine
+                    .engine
+                    .harness(&ProviderInstanceKey::Shared(provider_kind))
+                    .map(|_| ()),
+                LocalExecutionBackend::Factory(factory) => {
+                    (factory)(provider_kind, None).map(|_| ())
+                }
+            },
+            Some(agent_id) => {
+                if agent_id.trim().is_empty() {
+                    return Err(TalosError::new(
+                        ErrorCode::InvalidRequest,
+                        "Agent ID cannot be empty",
+                    ));
+                }
+                if let Some(environment) = &local.environment {
+                    match environment
+                        .read_agent_definition(
+                            crate::access::environment_context(&crate::Actor::auth_disabled()),
+                            AgentDefinitionReadParams {
+                                agent_id: agent_id.to_owned(),
+                            },
+                        )
+                        .await
+                    {
+                        Ok(info) => {
+                            if info.provider_kind != provider_kind {
+                                return Err(TalosError::new(
+                                    ErrorCode::PermissionDenied,
+                                    "Agent Session binding does not match request",
+                                ));
+                            }
+                            if !info.enabled {
+                                return Err(TalosError::new(
+                                    ErrorCode::Conflict,
+                                    "This Agent is disabled for new conversations.",
+                                ));
+                            }
+                            if !info.provider_available {
+                                return Err(TalosError::new(
+                                    ErrorCode::ProviderUnavailable,
+                                    "Agent Provider is unavailable on this Computer.",
+                                ));
+                            }
+                            return Ok(());
+                        }
+                        Err(err) if err.is_code(ErrorCode::ServiceUnavailable) => {}
+                        Err(err) => return Err(err),
+                    }
+                }
+                let entry = local.fallback_inventory.get(agent_id).ok_or_else(|| {
+                    TalosError::new(
+                        ErrorCode::ResourceNotFound,
+                        format!("Agent '{agent_id}' is not available for new conversations"),
+                    )
+                })?;
+                if !entry.enabled {
+                    return Err(TalosError::new(
+                        ErrorCode::Conflict,
+                        "This Agent is disabled for new conversations.",
+                    ));
+                }
+                if !entry.provider_available {
+                    return Err(TalosError::new(
+                        ErrorCode::ProviderUnavailable,
+                        "Agent Provider is unavailable on this Computer.",
+                    ));
+                }
+                Ok(())
+            }
+        }
     }
 
     async fn start(&self, params: AgentRunParams) -> TalosResult<AgentRunExecution> {
