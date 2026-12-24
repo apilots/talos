@@ -1,0 +1,467 @@
+use agent_protocol::{
+    AgentExecutionPayloadParams, AgentExecutionPayloadResult, AgentSessionContext,
+    AgentSessionEventsParams, AgentSessionEventsResult, AgentSessionForkParams,
+    AgentSessionTitleParams, AgentSessionTitleResult, DreamMemoryParams, DreamMemoryResult,
+    NodeEnvironment, SessionExecutionState,
+};
+use talos_agent_api::AgentTurnRef;
+use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_store::SqliteExecutionStore;
+
+use super::driver::{execution_unavailable, invalid_request};
+use super::{session_instance_key, AgentExecutionDriver};
+use crate::turns::session_gate::SessionGate;
+
+pub(crate) enum SessionMaintenance {
+    Clear,
+    Retire,
+    #[cfg(test)]
+    Close,
+}
+
+pub(crate) async fn durable_state_with(
+    session_gate: &SessionGate,
+    session_owner: Option<&talos_run_control::SessionOwner>,
+    execution_store: Option<&std::sync::Arc<SqliteExecutionStore>>,
+    environment: Option<&std::sync::Arc<dyn NodeEnvironment>>,
+    harnesses: Option<&crate::agents::InstanceHarnesses>,
+    management_only: bool,
+    session: &AgentSessionContext,
+) -> TalosResult<SessionExecutionState> {
+    let mut marker = session_gate.read(session)?;
+    let state = if let Some(store) = execution_store {
+        let saved = store
+            .saved_session(session)
+            .await?
+            .unwrap_or_else(|| session.clone());
+        store.execution_state(&saved).await?
+    } else if let Some(env) = environment {
+        env.read_session_execution_state(session.clone()).await?
+    } else if let Some(harnesses) = harnesses {
+        harnesses
+            .harness(&session_instance_key(session))?
+            .read_session_execution_state(session.clone())
+            .await?
+    } else {
+        return Err(execution_unavailable());
+    };
+    if management_only {
+        if let Some(state) = state {
+            marker.active_turn = state.active_turn.or(marker.active_turn);
+            marker.history_cursor = state.history_cursor;
+        }
+        return Ok(marker);
+    }
+    let Some(mut state) = state else {
+        return Ok(marker);
+    };
+    if let (Some(session_owner), Some(store), Some(identity)) =
+        (session_owner, execution_store, &state.active_turn)
+    {
+        if marker.active_turn.as_ref() == Some(identity) && !session_owner.holds_turn(identity) {
+            match session_owner.pin(&session.session_id) {
+                Ok(lease) => {
+                    if let Some(reservation) =
+                        session_gate.reserve_orphan(session, &marker, identity, session_owner)?
+                    {
+                        let (recovery_store, context, identity) =
+                            (store.clone(), session.clone(), identity.clone());
+                        let generation = marker.history_cursor.history_generation;
+                        let recovered = tokio::spawn(async move {
+                            let _guards = (lease, reservation);
+                            recovery_store
+                                .recover_interrupted_turn(&context, &identity, generation)
+                                .await
+                        })
+                        .await
+                        .map_err(|err| {
+                            TalosError::internal_with_source(
+                                "Recover interrupted execution Turn.",
+                                err,
+                            )
+                        })??;
+                        if recovered {
+                            let saved = store
+                                .saved_session(session)
+                                .await?
+                                .unwrap_or_else(|| session.clone());
+                            state = store
+                                .execution_state(&saved)
+                                .await?
+                                .unwrap_or_else(|| marker.clone());
+                        }
+                    }
+                }
+                Err(error) if error.is_code(ErrorCode::SessionHeld) => {}
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    if let Some(session_owner) = session_owner {
+        if state.active_turn.is_none()
+            && marker.coordinator_id.is_some()
+            && (marker.active_turn.is_some() || state.history_cursor != marker.history_cursor)
+        {
+            match session_owner.pin(&session.session_id) {
+                Ok(_lease) => {
+                    marker = session_gate.read(session)?;
+                    let current = if let Some(store) = execution_store {
+                        let saved = store
+                            .saved_session(session)
+                            .await?
+                            .unwrap_or_else(|| session.clone());
+                        store.execution_state(&saved).await?
+                    } else {
+                        None
+                    };
+                    if let Some(current) = current {
+                        state = current;
+                        if state.active_turn.is_none() {
+                            session_gate.reconcile_idle_journal(
+                                session,
+                                &marker,
+                                &state.history_cursor,
+                                session_owner,
+                            )?;
+                            marker = session_gate.read(session)?;
+                        }
+                    }
+                }
+                Err(error) if error.is_code(ErrorCode::SessionHeld) => {}
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    state.active_turn = state.active_turn.or(marker.active_turn);
+    state.coordinator_id = marker.coordinator_id;
+    state.handoff_ready = state.active_turn.is_none() && marker.handoff_ready;
+    Ok(state)
+}
+
+pub(crate) async fn read_events_from(
+    execution_store: Option<&std::sync::Arc<SqliteExecutionStore>>,
+    environment: Option<&std::sync::Arc<dyn NodeEnvironment>>,
+    #[cfg(any(test, feature = "test-support"))] test_faults: Option<
+        &std::sync::Arc<crate::test_support::runtime::TestExecutionFaults>,
+    >,
+    mut params: AgentSessionEventsParams,
+) -> TalosResult<AgentSessionEventsResult> {
+    let result = if let Some(store) = execution_store {
+        params.session = store
+            .saved_session(&params.session)
+            .await?
+            .unwrap_or(params.session);
+        store.read_events(params).await?
+    } else if let Some(environment) = environment {
+        environment.read_session_events(params).await?
+    } else {
+        return Err(execution_unavailable());
+    };
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(faults) = test_faults {
+        faults.maybe_pause_delivery(&result).await;
+    }
+    Ok(result)
+}
+
+pub(crate) async fn read_payload_from(
+    execution_store: Option<&std::sync::Arc<SqliteExecutionStore>>,
+    environment: Option<&std::sync::Arc<dyn NodeEnvironment>>,
+    mut params: AgentExecutionPayloadParams,
+) -> TalosResult<AgentExecutionPayloadResult> {
+    if let Some(store) = execution_store {
+        params.session = store
+            .saved_session(&params.session)
+            .await?
+            .unwrap_or(params.session);
+        store.read_payload(params).await
+    } else if let Some(environment) = environment {
+        environment.read_execution_payload(params).await
+    } else {
+        Err(execution_unavailable())
+    }
+}
+
+impl AgentExecutionDriver {
+    pub(crate) fn validate_coordinator_id(coordinator_id: &str) -> TalosResult<()> {
+        if uuid::Uuid::parse_str(coordinator_id).is_err() {
+            return Err(invalid_request());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn holds_turn(&self, identity: &AgentTurnRef) -> bool {
+        self.session_owner_opt()
+            .is_some_and(|owner| owner.holds_turn(identity))
+    }
+
+    pub(crate) fn release_turn(&self, identity: &AgentTurnRef) {
+        if let Some(owner) = self.session_owner_opt() {
+            owner.release_turn(identity);
+        }
+    }
+
+    pub(crate) async fn durable_state(
+        &self,
+        session: &AgentSessionContext,
+    ) -> TalosResult<SessionExecutionState> {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(faults) = &self.test_faults {
+            faults.maybe_pause_read_state(session).await;
+            if let Some(fault) = &faults.read_state_fault {
+                if let Some(state) = fault(session).await? {
+                    return Ok(state);
+                }
+                return Err(execution_unavailable());
+            }
+        }
+        let owner = self.session_owner_opt();
+        durable_state_with(
+            &self.session_gate,
+            owner.as_ref(),
+            self.execution_store.as_ref(),
+            self.environment.as_ref(),
+            self.harnesses.as_ref(),
+            self.management_targets.is_some(),
+            session,
+        )
+        .await
+    }
+
+    pub(crate) async fn read_session_execution_state(
+        &self,
+        session: AgentSessionContext,
+    ) -> TalosResult<Option<SessionExecutionState>> {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(faults) = &self.test_faults {
+            faults.maybe_pause_read_state(&session).await;
+            if let Some(fault) = &faults.read_state_fault {
+                return fault(&session).await;
+            }
+        }
+        if self.execution_store.is_none() && self.environment.is_none() && self.harnesses.is_none()
+        {
+            return Err(execution_unavailable());
+        }
+        let session = self.validate_local_session(session, false)?;
+        Ok(Some(self.durable_state(&session).await?))
+    }
+
+    pub(super) async fn read_session_events(
+        &self,
+        mut params: AgentSessionEventsParams,
+    ) -> TalosResult<AgentSessionEventsResult> {
+        params.session = self.validate_local_session(params.session, false)?;
+        read_events_from(
+            self.execution_store.as_ref(),
+            self.environment.as_ref(),
+            #[cfg(any(test, feature = "test-support"))]
+            self.test_faults.as_ref(),
+            params,
+        )
+        .await
+    }
+
+    pub(crate) async fn generate_session_title(
+        &self,
+        mut params: AgentSessionTitleParams,
+    ) -> TalosResult<Option<AgentSessionTitleResult>> {
+        params.session = self.validate_local_session(params.session, false)?;
+        self.ensure_active()?;
+        self.session_gate.check_owner(&params.session, None)?;
+        let request = async {
+            #[cfg(any(test, feature = "test-support"))]
+            if let Some(faults) = &self.test_faults {
+                if let Some(error) = faults.take_title_fault() {
+                    return Err(error);
+                }
+            }
+            match self.harness(&session_instance_key(&params.session)) {
+                Ok(harness) => harness.generate_session_title(params).await,
+                Err(error)
+                    if error.is_code(ErrorCode::ResourceNotFound)
+                        || error.is_code(ErrorCode::ServiceUnavailable) =>
+                {
+                    let Some(store) = &self.execution_store else {
+                        return Err(error);
+                    };
+                    params.session = store.saved_session(&params.session).await?.ok_or(error)?;
+                    store.read_session_title(&params).await
+                }
+                Err(error) => Err(error),
+            }
+        };
+        tokio::select! {
+            biased;
+            _ = self.stopped.cancelled() => Err(execution_unavailable()),
+            result = request => result,
+        }
+    }
+
+    pub(crate) async fn form_dream_memory(
+        &self,
+        mut params: DreamMemoryParams,
+    ) -> TalosResult<DreamMemoryResult> {
+        let peer = self.require_peer_id()?;
+        Self::validate_coordinator_id(&peer)?;
+        let session = self.validate_local_session(params.session, true)?;
+        params.session = session.clone();
+        let _owner = self
+            .session_owner_opt()
+            .map(|owner| owner.pin(&session.session_id))
+            .transpose()?;
+        let _reflection = self.session_gate.reflection(&session, &peer)?;
+        let bind = self.default_binder();
+        let _resources = bind(&session).await?;
+        let harness = self.harness(&session_instance_key(&session))?;
+        tokio::select! {
+            biased;
+            _ = self.stopped.cancelled() => Err(execution_unavailable()),
+            result = harness.form_dream_memory(params) => result,
+        }
+    }
+
+    pub(crate) async fn reserve_binding_update(
+        &self,
+        session: &AgentSessionContext,
+        peer: &str,
+    ) -> TalosResult<impl Send> {
+        let cursor = self.durable_state(session).await?.into_idle_cursor()?;
+        self.session_gate.binding_update(session, peer, cursor)
+    }
+
+    pub(crate) async fn maintain_session(
+        &self,
+        session: AgentSessionContext,
+        expected: talos_types::SessionHistoryCursor,
+        operation: SessionMaintenance,
+    ) -> TalosResult<()> {
+        let peer = self.require_peer_id()?;
+        Self::validate_coordinator_id(&peer)?;
+        let require_live = !matches!(operation, SessionMaintenance::Retire);
+        let session = self.validate_local_session(session, require_live)?;
+        #[cfg(any(test, feature = "test-support"))]
+        if matches!(
+            operation,
+            SessionMaintenance::Clear | SessionMaintenance::Retire
+        ) {
+            if let Some(fault) = self
+                .test_faults
+                .as_ref()
+                .and_then(|faults| faults.clear_fault.as_ref())
+            {
+                fault(&session.session_id).await?;
+            }
+        }
+        let _owner = self
+            .session_owner_opt()
+            .map(|owner| owner.pin(&session.session_id))
+            .transpose()?;
+        let cursor = self.durable_state(&session).await?.into_idle_cursor()?;
+        let clear_guard = if matches!(operation, SessionMaintenance::Clear) {
+            Some(self.automation_mutations.write().await)
+        } else {
+            None
+        };
+        let _reservation = self.session_gate.maintenance(&session, &peer, &cursor)?;
+        if clear_guard.is_some() {
+            if let Some(policy) = self.automation.get() {
+                if let Some((_, context, _, _)) = policy.store.binding(&session.session_id).await? {
+                    policy.settle_pending(&context).await?;
+                }
+            }
+        }
+        let result = match (&operation, self.harness(&session_instance_key(&session))) {
+            (SessionMaintenance::Clear, Ok(harness)) => {
+                harness.clear_session(session.clone(), expected).await
+            }
+            #[cfg(test)]
+            (SessionMaintenance::Close, Ok(harness)) => {
+                return harness.close_session(session, expected).await
+            }
+            (SessionMaintenance::Retire, Ok(harness)) => {
+                harness.retire_session(session.clone(), expected).await
+            }
+            (SessionMaintenance::Retire, Err(error))
+                if error.is_code(ErrorCode::ResourceNotFound)
+                    || error.is_code(ErrorCode::ServiceUnavailable) =>
+            {
+                let (Some(store), Some(worktrees)) = (&self.execution_store, &self.worktrees)
+                else {
+                    return Err(error);
+                };
+                if !store.is_retired(&session.session_id).await? {
+                    cursor.ensure_matches(&expected)?;
+                }
+                let _workspace = worktrees.execution_guard().await?;
+                let saved = store.saved_session(&session).await?;
+                store.retire(saved.as_ref().unwrap_or(&session)).await
+            }
+            (_, Err(error)) => return Err(error),
+        };
+        result?;
+        if matches!(operation, SessionMaintenance::Retire) {
+            self.forget_queue(&session.session_id)?;
+        } else if let Some(policy) = self.automation.get() {
+            policy.forget_session_dispatch(&session.session_id);
+        }
+        if let Some(store) = &self.execution_store {
+            let saved = store
+                .saved_session(&session)
+                .await?
+                .unwrap_or_else(|| session.clone());
+            if let Some(state) = store.execution_state(&saved).await? {
+                self.session_gate
+                    .reset_cursor(&session, state.history_cursor)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn fork_session_history(
+        &self,
+        mut params: AgentSessionForkParams,
+    ) -> TalosResult<i64> {
+        let peer = self.require_peer_id()?;
+        Self::validate_coordinator_id(&peer)?;
+        if params.source.provider_kind != params.target.provider_kind
+            || params.source.bound_agent_id != params.target.bound_agent_id
+            || params.target.workspace.user_id != params.source.workspace.user_id
+        {
+            return Err(TalosError::new(
+                ErrorCode::PermissionDenied,
+                "Agent Session fork binding does not match request",
+            ));
+        }
+        if params.source.bound_agent_id.is_some() {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Fork is available for ordinary Provider Sessions only.",
+            ));
+        }
+        params.source = self.validate_local_session(params.source, true)?;
+        params.target = self.validate_local_session(params.target, true)?;
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(faults) = &self.test_faults {
+            faults.maybe_pause_fork(&params.target.session_id).await;
+        }
+        let harness = self.harness(&session_instance_key(&params.source))?;
+        let owner = self.session_owner_opt();
+        let _source = harness
+            .capabilities()
+            .native_sessions
+            .then(|| {
+                owner
+                    .as_ref()
+                    .map(|owner| owner.pin(&params.source.session_id))
+            })
+            .flatten()
+            .transpose()?;
+        let _owner = owner
+            .as_ref()
+            .map(|owner| owner.pin(&params.target.session_id))
+            .transpose()?;
+        let _reservation = self.session_gate.fork_target(&params.target, &peer)?;
+        harness.fork_session_history(params).await
+    }
+}

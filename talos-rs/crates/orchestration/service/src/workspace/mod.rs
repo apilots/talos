@@ -1,22 +1,22 @@
+mod facade;
 pub(crate) mod file;
-
 mod service;
 mod types;
 
 pub use service::EffectiveWorkspaceResolver;
 pub use types::EffectiveUserWorkspace;
 
+pub(crate) mod docs;
 pub(crate) mod fs;
-mod memory;
+pub(crate) mod memory;
+pub(crate) mod output_logs;
 mod skills;
-mod user_workspace_memory;
-mod workspace_docs;
 pub(crate) mod worktree;
-pub use fs::WorktreeService;
-pub use memory::MemoryService;
+
+pub use docs::WorkspaceDocService;
+pub use memory::{MemoryService, UserWorkspaceMemoryService};
 pub use skills::{SkillRootsProvider, SkillsService};
-pub use user_workspace_memory::UserWorkspaceMemoryService;
-pub use workspace_docs::WorkspaceDocService;
+pub use worktree::WorktreeService;
 
 mod manager;
 pub use manager::Workspace;

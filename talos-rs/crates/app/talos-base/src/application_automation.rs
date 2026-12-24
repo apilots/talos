@@ -221,7 +221,7 @@ pub(super) fn combine(
 
 #[cfg(feature = "server")]
 pub(super) async fn shutdown_server(
-    execution: Option<&talos_service::runtime::ExecutionRuntime>,
+    execution: Option<&talos_service::ExecutionRuntime>,
     automation: &Automation,
     service: &talos_service::TalosService,
     lifecycle: &Arc<ServerLifecycle>,

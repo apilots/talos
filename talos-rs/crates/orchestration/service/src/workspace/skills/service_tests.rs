@@ -13,9 +13,7 @@ fn test_service(
     );
     SkillsService::new(
         config,
-        Arc::new(crate::manager::plugins::PluginManagerService::with_manager(
-            manager,
-        )),
+        Arc::new(crate::plugins::PluginManagerService::with_manager(manager)),
     )
 }
 

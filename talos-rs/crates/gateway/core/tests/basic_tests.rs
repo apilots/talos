@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use std::sync::Arc;
-use talos_agent::{AgentHarness, AgentSessionContext};
+use talos_agent::AgentSessionContext;
 use talos_agent_api::{AgentEventPayload, AgentTurnCompleted};
 use talos_auth::{AuthService, RequestIdentity, UserDto, UserRole, UserService};
 use talos_config::{InMemoryLlmConfigStore, ProviderModelConfig};
@@ -90,11 +90,12 @@ impl talos_agent::AgentSession for RecordingProvider {
     }
 }
 
-async fn test_execution_capabilities(
+async fn test_execution_capabilities<P: talos_agent::AgentProvider>(
     config: &TalosConfig,
     storage: &SqliteStorage,
     bound_agent_id: Option<&str>,
-    harness: Arc<dyn AgentHarness>,
+    provider: P,
+    services: talos_agent::AgentHarnessServices,
     journal: Arc<talos_store::SqliteExecutionStore>,
 ) -> ExecutionCapabilities {
     let nodes = Arc::new(talos_store::node::SqliteNodeStore::new(storage));
@@ -118,18 +119,17 @@ async fn test_execution_capabilities(
         config.talos_paths().talos_home.clone(),
     ));
     let environment = Arc::new(
-        talos_service::manager::Manager::new(config_lock.clone(), Some(std::env::temp_dir()))
+        talos_service::computer::Manager::new(config_lock.clone(), Some(std::env::temp_dir()))
             .with_worktrees(worktrees.clone())
             .with_execution_history(journal.clone())
             .with_config_service(settings),
     );
-    let key = talos_agent::ProviderInstanceKey::for_session(
+    ExecutionCapabilities::for_provider(
         talos_types::AgentProviderKind::Kernel,
         bound_agent_id,
-    );
-    ExecutionCapabilities::for_harness(
+        provider,
         journal,
-        vec![(key, harness)],
+        services,
         environment,
         worktrees,
         config_lock,
@@ -183,17 +183,18 @@ async fn test_gateway() -> ServiceGateway {
             .await
             .unwrap(),
     );
-    let harness = talos_service::create_agent_harness(
-        talos_types::AgentProviderKind::Kernel,
+    let capabilities = test_execution_capabilities(
+        &config,
+        &storage,
         None,
         RecordingProvider {
             _journal_home: Arc::new(directory),
             capabilities: Default::default(),
         },
-        journal.clone(),
         talos_agent::AgentHarnessServices::default(),
-    );
-    let capabilities = test_execution_capabilities(&config, &storage, None, harness, journal).await;
+        journal,
+    )
+    .await;
     test_gateway_with_capabilities(config, storage, store, capabilities).await
 }
 

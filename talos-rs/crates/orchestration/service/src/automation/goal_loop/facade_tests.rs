@@ -1,5 +1,6 @@
-use super::*;
-use crate::agent::automation::AutomationSkillResolver;
+use crate::automation::AutomationSkillResolver;
+use crate::test_support::service_fixture::*;
+use crate::{Actor, TalosService};
 #[path = "fixture.rs"]
 mod fixture;
 use crate::test_support::{DeliveryCommit, TestExecutionEvents};
@@ -207,7 +208,7 @@ async fn admitted(
     input: AgentUserInput,
 ) -> (AgentTurnRef, DeliveryCommit) {
     let identity = AgentTurnRef::new("alice", format!("test-turn-{}", uuid::Uuid::new_v4()));
-    let message = crate::turn::completed_agent_user_input(
+    let message = crate::turns::completed_agent_user_input(
         &identity.turn_id,
         &format!("input-{}", identity.turn_id),
         input,
@@ -561,7 +562,7 @@ async fn committed_user_steer_retains_bound_definition_management() {
     )
     .await;
     assert!(!db.has_user_steer(&identity).await.unwrap());
-    let message = crate::turn::completed_agent_user_input(
+    let message = crate::turns::completed_agent_user_input(
         &identity.turn_id,
         "steer-resume",
         crate::test_support::test_user_input("Continue this Goal"),

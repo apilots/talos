@@ -3,7 +3,7 @@ use talos_error::ErrorCode;
 
 async fn cancel_user_turn(service: &TalosService, store: &AutomationStore) {
     let identity = AgentTurnRef::new("alice", format!("cancelled-{}", uuid::Uuid::new_v4()));
-    let input = crate::turn::completed_agent_user_input(
+    let input = crate::turns::completed_agent_user_input(
         &identity.turn_id,
         &format!("input-{}", identity.turn_id),
         crate::test_support::test_user_input("Ordinary User work"),
@@ -21,7 +21,7 @@ async fn cancel_user_turn(service: &TalosService, store: &AutomationStore) {
             retryable: false,
         }),
     });
-    crate::test_runtime::seed_execution_events(
+    crate::test_support::runtime::seed_execution_events(
         &service.turns().execution,
         store,
         &store.journal,

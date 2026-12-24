@@ -521,7 +521,7 @@ async fn test_http_and_app_server_adapters_share_service_contract() {
 async fn test_plugin_http_and_app_server_adapters_share_service_contract() {
     use talos_config::PluginsRuntimeConfig;
     use talos_plugin::{PluginManager, PluginStateStore};
-    use talos_service::manager::plugins::PluginManagerService;
+    use talos_service::plugins::PluginManagerService;
     use talos_types::{
         MarketplaceSourceInput, PluginKind, PluginSearchRefreshPolicy, PluginSearchRequest,
         PluginSearchStatusFilter, PluginSourceAddRequest,
@@ -559,7 +559,7 @@ Use this skill for protocol contract verification.
             let prepared = owner.prepare(servers.into_iter().map(Into::into).collect())?;
             Ok(Box::new(move || prepared.publish()))
         }),
-        talos_service::manager::plugins::McpCredentialStore::new(temp.path().join("credentials")),
+        talos_service::plugins::McpCredentialStore::new(temp.path().join("credentials")),
     );
     let state = build_test_state(TestStateConfig {
         base_config: config,

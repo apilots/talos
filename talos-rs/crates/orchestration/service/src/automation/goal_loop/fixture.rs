@@ -1,6 +1,6 @@
 //! Materialize fixture input on the same journal as real execution admission.
 use super::*;
-use crate::agent::automation::test_support::AutomationHarness;
+use crate::test_support::automation::AutomationHarness;
 
 impl TalosService {
     pub(super) fn automation_harness(&self) -> &AutomationHarness {
@@ -42,7 +42,7 @@ impl AutomationStore {
         batch: TestExecutionEvents,
     ) -> TalosResult<DeliveryCommit> {
         let id = batch.events[0].identity.session_id.clone();
-        let events = crate::test_runtime::seed_execution_events_with_origin(
+        let events = crate::test_support::runtime::seed_execution_events_with_origin(
             &self.service.sessions,
             &self.product,
             &self.journal,

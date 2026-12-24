@@ -1,0 +1,255 @@
+use std::sync::Arc;
+
+use talos_auth::{AuthService, UserService};
+use talos_store::project::ProjectStore;
+use talos_store::session::SessionStore;
+use talos_types::TalosConfig;
+
+use crate::access::ResourceAccessService;
+use crate::project::ProjectService;
+use crate::sessions::SessionService;
+use crate::turns::TurnService;
+use crate::{
+    AccountService, FileGateway, ManagementHost, TimelineEventService, TimelineSubscriptionService,
+};
+
+pub type ServiceResult<T> = talos_error::TalosResult<T>;
+
+#[derive(Clone)]
+pub struct TalosService {
+    pub(crate) agent_metadata: Option<Arc<dyn talos_store::agent::AgentStore>>,
+    pub(crate) file_preview_base_url: Option<String>,
+    pub(crate) file_previews: Arc<
+        std::sync::Mutex<
+            std::collections::HashMap<String, Arc<crate::file::preview::PreviewGrant>>,
+        >,
+    >,
+    pub(crate) desktop_ingress: Arc<std::sync::RwLock<Option<Arc<dyn crate::DesktopIngress>>>>,
+    pub(crate) desktop_routes:
+        Arc<std::sync::Mutex<std::collections::HashMap<[u8; 32], crate::desktop::ViewerRoute>>>,
+    pub(crate) management_host: Arc<std::sync::RwLock<Option<std::sync::Weak<dyn ManagementHost>>>>,
+    pub(crate) oauth_relay_origin: String,
+    pub(crate) runtime_policy: talos_types::RuntimePolicy,
+    pub(crate) oauth_routes: Arc<
+        std::sync::Mutex<
+            std::collections::HashMap<[u8; 32], Arc<crate::plugins::oauth_relay::McpRelayRoute>>,
+        >,
+    >,
+    pub(crate) oauth_capacity: Arc<tokio::sync::Semaphore>,
+    pub(crate) access: ResourceAccessService,
+    pub(crate) sessions: Arc<SessionService>,
+    pub account: AccountService,
+    pub nodes: crate::NodeAccess,
+    pub(crate) turns: Arc<TurnService>,
+    pub events: TimelineSubscriptionService,
+    #[cfg(test)]
+    pub(crate) message_queue: crate::SessionMessageQueueService,
+    #[cfg(test)]
+    pub(crate) test_runtime: crate::test_support::runtime::TestRuntimeSlot,
+    pub files: Arc<FileGateway>,
+    pub(crate) execution_gate: Arc<agent_protocol::KeyedLocks>,
+    pub(crate) native_jobs: Arc<std::sync::OnceLock<Arc<crate::automation::NativeJobService>>>,
+}
+
+impl TalosService {
+    /// Stop product admission and detach independent remote observations without
+    /// cancelling their execution. Local delivery remains joined by drain.
+    pub fn begin_execution_drain(&self) {
+        self.turns.begin_execution_drain();
+    }
+
+    /// The host stops product admissions and scheduling first, keeping the source
+    /// Harness and model resources available until product delivery finishes.
+    pub async fn drain_execution_delivery(&self) {
+        self.turns.drain_execution_delivery().await;
+    }
+
+    pub fn set_coordinator_id(&self, peer_id: String) {
+        self.sessions.set_coordinator_id(peer_id.clone());
+        self.turns.execution.set_peer_id(peer_id);
+    }
+
+    /// Share the local runtime fence with the cohosted execution runtime through composition.
+    pub fn set_session_owner(&self, owner: talos_run_control::SessionOwner) {
+        self.turns.set_session_owner(owner.clone());
+        self.sessions.set_session_owner(owner);
+    }
+
+    /// Configure product scheduling independently of the local runtime fence.
+    pub fn set_session_scan_scope(&self, scope: agent_protocol::SessionScanScope) {
+        self.turns.set_session_scan_scope(scope);
+    }
+
+    pub fn background_scan_enabled(&self) -> bool {
+        self.turns.background_scan_enabled()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn seed_waiting_marker(
+        &self,
+        identity: &talos_agent_api::AgentTurnRef,
+        peer: &str,
+    ) -> ServiceResult<()> {
+        self.turns
+            .execution
+            .seed_waiting_marker(identity, peer)
+            .await
+    }
+
+    #[cfg(test)]
+    pub(crate) fn turns(&self) -> &Arc<TurnService> {
+        &self.turns
+    }
+
+    #[cfg(test)]
+    pub(crate) fn sessions(&self) -> &Arc<SessionService> {
+        &self.sessions
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        nodes: impl Into<crate::NodeAccess>,
+        session_store: Arc<dyn SessionStore>,
+        project_store: Arc<dyn ProjectStore>,
+        event_service: Arc<TimelineEventService>,
+        base_config: TalosConfig,
+        auth_service: Arc<dyn AuthService>,
+        user_service: Arc<dyn UserService>,
+    ) -> Self {
+        Self::assemble(
+            nodes,
+            session_store,
+            project_store,
+            event_service,
+            base_config,
+            auth_service,
+            user_service,
+            crate::turns::ExecutionCapabilities::default(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_execution_capabilities(
+        nodes: impl Into<crate::NodeAccess>,
+        session_store: Arc<dyn SessionStore>,
+        project_store: Arc<dyn ProjectStore>,
+        event_service: Arc<TimelineEventService>,
+        base_config: TalosConfig,
+        auth_service: Arc<dyn AuthService>,
+        user_service: Arc<dyn UserService>,
+        capabilities: crate::turns::ExecutionCapabilities,
+    ) -> Self {
+        Self::assemble(
+            nodes,
+            session_store,
+            project_store,
+            event_service,
+            base_config,
+            auth_service,
+            user_service,
+            capabilities,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn assemble(
+        nodes: impl Into<crate::NodeAccess>,
+        session_store: Arc<dyn SessionStore>,
+        project_store: Arc<dyn ProjectStore>,
+        event_service: Arc<TimelineEventService>,
+        base_config: TalosConfig,
+        auth_service: Arc<dyn AuthService>,
+        user_service: Arc<dyn UserService>,
+        mut capabilities: crate::turns::ExecutionCapabilities,
+    ) -> Self {
+        if capabilities.session_gate.is_none() {
+            capabilities.session_gate = Some(crate::turns::SessionGate::ephemeral());
+        }
+        let nodes = nodes.into();
+        let sessions = Arc::new(SessionService::new(
+            session_store.clone(),
+            project_store.clone(),
+            Some(nodes.clone()),
+            &capabilities,
+        ));
+        let mut event_service = event_service;
+        Arc::make_mut(&mut event_service).sessions = Some(sessions.clone());
+        let execution_gate = nodes.admission_gates();
+        let projects = Arc::new(ProjectService::new(project_store.clone()));
+        let access = ResourceAccessService::with_services(
+            sessions.clone(),
+            projects,
+            Some(nodes.clone()),
+            &capabilities,
+        );
+        let execution_host = capabilities.host.clone();
+        let execution = crate::turns::AgentExecutionDriver::new(
+            capabilities,
+            event_service.clone(),
+            sessions.clone(),
+        );
+        if let Some(host) = execution_host {
+            host.install_execution_driver(execution.clone());
+        }
+        let turns = TurnService::new(execution, execution_gate.clone()).shared();
+        let _ = sessions.turns.set(Arc::downgrade(&turns));
+        let files = Arc::new(FileGateway::new(
+            base_config.storage.files.limits.clone(),
+            access.clone(),
+        ));
+        Self {
+            agent_metadata: None,
+            file_preview_base_url: base_config.storage.files.preview_base_url.clone(),
+            file_previews: Default::default(),
+            management_host: Default::default(),
+            native_jobs: Default::default(),
+            oauth_relay_origin: base_config.cloud.agent_base_url.clone(),
+            runtime_policy: talos_types::RuntimePolicy::SharedServer,
+            oauth_routes: Arc::default(),
+            oauth_capacity: Arc::new(tokio::sync::Semaphore::new(32)),
+            desktop_ingress: Default::default(),
+            desktop_routes: Default::default(),
+            nodes: nodes.clone(),
+            access,
+            sessions: sessions.clone(),
+            account: AccountService::new(
+                auth_service,
+                user_service,
+                base_config.cloud.api_base_url.clone(),
+            ),
+            turns,
+            events: TimelineSubscriptionService::new(event_service.clone()),
+            #[cfg(test)]
+            message_queue: crate::SessionMessageQueueService::new(10).unwrap(),
+            #[cfg(test)]
+            test_runtime: Default::default(),
+            files,
+            execution_gate,
+        }
+    }
+
+    /// Product assembly fixes execution ownership and browser callback policy.
+    pub fn with_runtime_policy(mut self, policy: talos_types::RuntimePolicy) -> Self {
+        self.runtime_policy = policy;
+        self.events
+            .set_shared_home(policy == talos_types::RuntimePolicy::PersonalDesktop);
+        self.access.set_runtime_policy(policy);
+        Arc::make_mut(&mut self.files).set_runtime_policy(policy);
+        self
+    }
+
+    pub(crate) async fn local_environment(
+        &self,
+        actor: &crate::Actor,
+        node_id: Option<&str>,
+    ) -> ServiceResult<Arc<dyn agent_protocol::NodeEnvironment>> {
+        let node = self
+            .connect_selected_computer(actor, node_id.unwrap_or(talos_types::LOCAL_COMPUTER_ID))
+            .await?;
+        self.access.local_environment(actor, &node).await
+    }
+}
+
+#[cfg(test)]
+#[path = "service_tests.rs"]
+mod tests;

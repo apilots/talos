@@ -1,7 +1,7 @@
 use super::*;
 use agent_protocol::{AttachmentReader, ResolvedAttachment, TurnFileScope};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use talos_agent::{AgentHarness, AgentUserContentKind};
+use talos_agent::AgentUserContentKind;
 use talos_agent_api::{AgentMessageBlockContent, AgentTurnRef, TimelineEventPayload};
 use talos_agent_kernel::KernelMemoryProgressStore;
 use talos_agent_provider_kernel::{
@@ -15,7 +15,6 @@ use talos_llm_provider::{
     ReasoningOutput, Usage,
 };
 use talos_memory::{DreamMemoryFormationStore, MemoryScope};
-use talos_service::create_agent_harness;
 use talos_tools::{Tool, ToolContext, ToolOutputPayload, ToolRegistry};
 use talos_tools_policy::ToolPolicy;
 use talos_types::{ModelRef, RecoverTimelineRequest, SessionActiveTurnRequest, SessionGetRequest};
@@ -244,10 +243,10 @@ impl DreamMemoryFormationStore for NoopMemoryWriter {
     }
 }
 
-fn build_agent(
+fn build_provider(
     config: &TalosConfig,
     journal: Arc<talos_store::SqliteExecutionStore>,
-) -> Arc<dyn AgentHarness> {
+) -> (KernelAgentProvider, talos_agent::AgentHarnessServices) {
     let registry = Arc::new(ToolRegistry::new_with_policy(ToolPolicy::allow_list(vec![
         "echo_usage",
     ])));
@@ -279,11 +278,8 @@ fn build_agent(
         rich_input: vec![AgentUserContentKind::File],
     })
     .expect("integration Provider should build");
-    create_agent_harness(
-        talos_types::AgentProviderKind::Kernel,
-        None,
+    (
         provider,
-        journal,
         talos_agent::AgentHarnessServices {
             binding: Some(talos_agent::AgentHarnessBinding {
                 definition: None,
@@ -325,8 +321,9 @@ async fn multi_round_usage_persists_the_last_request_context_through_session_get
         talos_store::test_fixtures::pool(&journal).clone(),
     ));
     let store = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
-    let agent = build_agent(&config, journal.clone());
-    let capabilities = test_execution_capabilities(&config, &storage, None, agent, journal).await;
+    let (provider, services) = build_provider(&config, journal.clone());
+    let capabilities =
+        test_execution_capabilities(&config, &storage, None, provider, services, journal).await;
     let gateway = test_gateway_with_capabilities(config, storage, store, capabilities).await;
     let actor = Actor::regular("user-1");
 

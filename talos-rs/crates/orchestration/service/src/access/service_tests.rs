@@ -33,7 +33,7 @@ async fn access_service_with_store(
     let project_store = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
     let (capabilities, _dir, _) =
         crate::test_support::test_environment_capabilities(config.clone()).await;
-    let sessions = Arc::new(crate::session::SessionService::new(
+    let sessions = Arc::new(crate::sessions::SessionService::new(
         store.clone(),
         project_store.clone(),
         None,

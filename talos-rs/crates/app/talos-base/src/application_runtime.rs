@@ -5,13 +5,13 @@ use talos_auth::{AuthService, CloudAuthService, OpenModeUserService, UserService
 use talos_config::Config;
 use talos_error::TalosResult;
 use talos_gateway::ServiceGateway;
-use talos_service::manager::files::FileService;
+use talos_service::file::FileService;
 use talos_service::{ExecutionCapabilities, TalosService, TimelineEventService};
 use talos_store::node::SqliteNodeStore;
 use talos_store::project::{ProjectStore, SqliteProjectStore};
 use talos_store::session::{SessionStore, SqliteSessionStore};
 
-use talos_service::runtime::{ExecutionRuntime, SessionResources};
+use talos_service::{ExecutionRuntime, SessionResources};
 
 use super::{application_automation, application_storage, TalosApplicationRuntime};
 
@@ -66,7 +66,7 @@ pub(crate) async fn build_application_runtime_with_policy(
     let execution = if let Some(file_service) = &file_service {
         let resources = SessionResources {
             attachment_reader: file_service.clone(),
-            tool_image_store: talos_service::manager::files::InvocationFiles::for_execution(
+            tool_image_store: talos_service::file::InvocationFiles::for_execution(
                 file_service.clone(),
             ),
             session_owner: None,
@@ -201,7 +201,7 @@ pub(crate) async fn build_application_runtime_with_policy(
                         &session,
                     )
                     .await?;
-                    let files = talos_service::manager::files::InvocationFiles::for_session(
+                    let files = talos_service::file::InvocationFiles::for_session(
                         files,
                         record.user_id.clone(),
                     );
@@ -339,7 +339,7 @@ pub(crate) async fn build_application_runtime_with_policy(
             execution_instance_id: host_id.as_str().to_owned(),
         });
     service.install_native_job_control(Arc::new(
-        talos_service::automation::native_jobs::NativeJobService::new(
+        talos_service::automation::NativeJobService::new(
             native_job_controls,
             Arc::downgrade(&native_job_host),
         ),
@@ -458,7 +458,7 @@ pub(crate) async fn build_product_runtime(
         Arc::new(agent_protocol::KeyedLocks::default()),
     );
     let management = if manage_execution {
-        talos_service::runtime::ExecutionManagement::open(&config, stores.host_id.clone()).await?
+        talos_service::ExecutionManagement::open(&config, stores.host_id.clone()).await?
     } else {
         None
     };
@@ -467,7 +467,7 @@ pub(crate) async fn build_product_runtime(
         .as_ref()
         .map(|entry| entry.environment.clone())
         .unwrap_or_else(|| {
-            Arc::new(talos_service::manager::Manager::new(
+            Arc::new(talos_service::computer::Manager::new(
                 Arc::new(std::sync::RwLock::new(config.clone())),
                 std::env::var_os("HOME").map(std::path::PathBuf::from),
             ))

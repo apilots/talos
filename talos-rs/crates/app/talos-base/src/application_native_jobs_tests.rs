@@ -8,7 +8,7 @@ use std::{
 use talos_automation::{AutomationJob, AutomationJobControl};
 use talos_config::{Config, TalosPaths};
 use talos_error::TalosResult;
-use talos_service::automation::native_jobs::NativeJobService;
+use talos_service::automation::NativeJobService;
 use talos_storage::SqliteStorage;
 use talos_store::session::{SessionRecord, SessionStore, SqliteSessionStore};
 use talos_types::{

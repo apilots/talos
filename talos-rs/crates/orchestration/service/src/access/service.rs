@@ -10,14 +10,14 @@ use talos_types::{
 
 use super::types::Actor;
 use crate::project::ProjectService;
-use crate::session::{CreateSessionParams, SessionService};
+use crate::sessions::{CreateSessionParams, SessionService};
 
 #[derive(Clone)]
 pub(crate) struct ResourceAccessService {
     sessions: Arc<SessionService>,
     projects: Arc<ProjectService>,
     nodes: Option<crate::NodeAccess>,
-    harnesses: Option<crate::agent::InstanceHarnesses>,
+    harnesses: Option<crate::agents::InstanceHarnesses>,
     management_targets: Option<Arc<std::collections::HashSet<talos_agent::ProviderInstanceKey>>>,
     runtime_policy: talos_types::RuntimePolicy,
 }
@@ -66,7 +66,7 @@ impl ResourceAccessService {
         sessions: Arc<SessionService>,
         projects: Arc<ProjectService>,
         nodes: Option<crate::NodeAccess>,
-        capabilities: &crate::turn::ExecutionCapabilities,
+        capabilities: &crate::turns::ExecutionCapabilities,
     ) -> Self {
         Self {
             sessions,

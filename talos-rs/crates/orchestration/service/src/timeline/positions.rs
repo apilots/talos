@@ -1,5 +1,5 @@
 //! Resolve public positions only on the authorized session's owning Computer.
-use super::{event_log::expired_cursor_error, TimelineEventService};
+use super::{events::expired_cursor_error, TimelineEventService};
 use agent_protocol::{SessionTimeline, SessionTimelineRequest};
 use std::sync::Arc;
 use talos_agent_api::{AgentTurnRef, TimelineEventPayload, TimelineSystemNotice};

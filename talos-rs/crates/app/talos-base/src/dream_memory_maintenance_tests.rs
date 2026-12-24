@@ -179,7 +179,7 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         .expect("memory file operator")
         .finish();
     let file_service = Arc::new(
-        talos_service::manager::files::FileService::new(
+        talos_service::file::FileService::new(
             file_store,
             BTreeMap::from([("local".to_string(), file_operator)]),
             config.storage.files.clone(),
@@ -211,15 +211,15 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
     // The control plane need not instantiate the Agent that owns this Session.
     config.agent.agents.clear();
     config.agent.kernel.timezone = "Pacific/Honolulu".into();
-    let execution = talos_service::runtime::ExecutionRuntime::build(
+    let execution = talos_service::ExecutionRuntime::build(
         exec_config
             .clone()
             .with_runtime_paths(talos_config::TalosPaths::from_home(
                 runtime_home.path().to_path_buf(),
             )),
-        talos_service::runtime::SessionResources {
+        talos_service::SessionResources {
             attachment_reader: file_service.clone(),
-            tool_image_store: talos_service::manager::files::InvocationFiles::for_execution(
+            tool_image_store: talos_service::file::InvocationFiles::for_execution(
                 file_service.clone(),
             ),
             session_owner: None,
@@ -239,11 +239,9 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
                     &context,
                 )
                 .await?;
-                Ok(talos_service::runtime::SessionResources {
+                Ok(talos_service::SessionResources {
                     attachment_reader: files.clone(),
-                    tool_image_store: talos_service::manager::files::InvocationFiles::for_execution(
-                        files,
-                    ),
+                    tool_image_store: talos_service::file::InvocationFiles::for_execution(files),
                     session_owner: None,
                 })
             })
@@ -716,7 +714,7 @@ fn candidate_response(title: &str) -> String {
 }
 
 async fn seed_execution_turn(
-    execution: &talos_service::runtime::ExecutionRuntime,
+    execution: &talos_service::ExecutionRuntime,
     _product: &SqliteSessionStore,
     config: &TalosConfig,
     session_id: &str,
@@ -795,7 +793,7 @@ async fn seed_execution_turn(
 }
 
 async fn dream_state(
-    execution: &talos_service::runtime::ExecutionRuntime,
+    execution: &talos_service::ExecutionRuntime,
     config: &TalosConfig,
     session_id: &str,
     user_id: &str,

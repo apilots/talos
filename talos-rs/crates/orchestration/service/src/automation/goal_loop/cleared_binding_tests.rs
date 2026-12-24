@@ -101,7 +101,7 @@ async fn explicit_goal_waiting_for_clarification_does_not_report_missing_registr
             prompt: "Which repository should the Goal use?".into(),
         }),
     );
-    crate::test_runtime::seed_execution_events(
+    crate::test_support::runtime::seed_execution_events(
         &service.turns().execution,
         &store,
         &store.journal,

@@ -2,36 +2,37 @@ use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use agent_protocol::{AttachmentReader, ResolvedAttachment, TurnFileScope};
+use async_trait::async_trait;
 use chrono::Utc;
 use talos_agent::{
-    AgentContext, AgentEventPipeline, AgentEventReducer, AgentFuture, AgentInputParams,
-    AgentResult, AgentRunCheckpoint, AgentRunIntent, AgentRunParams, AgentRunSettlement,
-    AgentSessionContext, AgentUserContentKind, SessionHistoryReadParams, SessionHistoryReadTurn,
-    SessionHistoryReader,
+    AgentFuture, AgentHarnessBinding, AgentHarnessServices, AgentResult, AgentUserContentKind,
+    SessionHistoryReadParams, SessionHistoryReadTurn, SessionHistoryReader,
 };
 use talos_agent_api::{
-    AgentAssistantText, AgentAssistantTextPhase, AgentContinuationRef, AgentEvent,
-    AgentEventPayload, AgentMessage, AgentMessageBlock, AgentMessageBlockContent,
-    AgentMessageBlockStatus, AgentMessageRole, AgentMessageStatus, AgentPendingInput,
-    AgentToolCall, AgentToolCallArguments, AgentTurnRef, AgentTurnStarted, AgentUserContent,
+    AgentAssistantText, AgentAssistantTextPhase, AgentEventPayload, AgentMessageBlockContent,
+    AgentPendingInput, AgentTurnRef, AgentUserContent, AgentUserInput, SubmitTurnInput,
+    SubmitTurnInputRequest, TimelineEventPayload,
 };
 use talos_agent_kernel::{
     EventAuthor, ExecutionBranch, KernelMemoryProgressStore, KernelSessionArtifactStore,
-    KernelTranscriptEvent, KernelTranscriptPayload, KernelTranscriptUserActionRequestPayload,
-    UserInput,
+    KernelTranscriptEvent, KernelTranscriptPayload,
 };
 use talos_agent_provider_kernel::{
     empty_skill_roots_resolver, FileKernelSessionArtifactStore, KernelAgentProvider,
     KernelAgentProviderParams,
 };
-use talos_config::{AgentKernelConfig, EffectiveWorkspace, ModelInputKind, ProviderModelConfig};
+use talos_auth::{AuthService, RequestIdentity, UserDto, UserRole, UserService, UserType};
+use talos_config::{
+    AgentKernelConfig, InMemoryLlmConfigStore, ModelInputKind, ProviderModelConfig, TalosPaths,
+    WorkspaceDefinition,
+};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_llm_provider::{
-    Attachment, AttachmentUsage, ChatRequest, ChatResponse, ChatStream, FunctionCall, LlmProvider,
+    Attachment, AttachmentUsage, ChatRequest, ChatResponse, ChatStream, LlmProvider,
     LlmProviderRouter, ModelBlockCompleted, ModelBlockDelta, ModelBlockStarted, ModelBlockStream,
     ModelBlockStreamEvent, ModelOutputPhase, ReasoningOutput, Role, Usage,
 };
@@ -41,17 +42,26 @@ use talos_memory::{
     UserWorkspaceMemoryEntry, UserWorkspaceMemoryEntryQuery, UserWorkspaceMemoryProducer,
     UserWorkspaceMemoryReader, UserWorkspaceMemorySnapshot,
 };
-use talos_service::create_agent_harness;
-use talos_store::SqliteExecutionStore;
-use talos_tools::{AskUserQuestionTool, ToolRegistry};
-use talos_types::{
-    ModelInfo, ModelRef, ModelSelection, PendingUserAction, QuestionAnswer, QuestionOption,
-    QuestionParams, SessionTreeIdentity, TurnExecutionMetrics, UserActionParams,
-    UserActionResponse, UserActionState, UserPermissionMode,
+use talos_service::config::{
+    ConfigReloadHook, ConfigReloadPlan, ConfigReloadTrigger, ConfigService,
 };
+use talos_service::{ExecutionCapabilities, NodeAccess, TalosService, TimelineEventService};
+use talos_store::node::{NodeStore, SqliteNodeStore};
+use talos_store::project::SqliteProjectStore;
+use talos_store::session::SqliteSessionStore;
+use talos_store::SqliteExecutionStore;
+use talos_tools::{AskUserQuestionTool, Tool, ToolContext, ToolOutputPayload, ToolRegistry};
+use talos_types::talos::SessionSource;
+use talos_types::{
+    AgentProviderKind, ModelRef, NodeStatus, QuestionAnswer, QuestionOption, QuestionParams,
+    RecoverTimelineRequest, StartTurnRequest, TalosConfig, UserActionResponse, UserPermissionMode,
+};
+use tokio::sync::Notify;
 
 const QUESTION_TOOL: &str = "AskUserQuestion";
+const GATE_TOOL: &str = "echo_test";
 const FOLLOW_UP: &str = "Review the attached note after answering.";
+const PEER_ID: &str = "11111111-1111-4111-8111-111111111111";
 
 struct StaticRouter(Arc<dyn LlmProvider>);
 
@@ -59,18 +69,65 @@ struct StaticRouter(Arc<dyn LlmProvider>);
 struct TextProvider {
     stream_calls: AtomicU64,
     requests: Option<Mutex<Vec<ChatRequest>>>,
+    first_stream_started: Option<Arc<Notify>>,
+    first_stream_release: Option<Arc<Notify>>,
+}
+
+struct ScriptedResumeLlm {
+    requests: Mutex<Vec<ChatRequest>>,
+    calls: AtomicU64,
+}
+
+struct GateTool {
+    started: Arc<Notify>,
+    release: Arc<Notify>,
 }
 
 struct NoopDreamMemoryStore;
 struct MissingUserWorkspaceMemory;
 struct EmptyHistory;
+struct TestAuth;
 
 #[derive(Default)]
 struct MemoryProgress {
     processed_until_event_seq: AtomicU64,
 }
 
-#[async_trait::async_trait]
+#[async_trait]
+impl AuthService for TestAuth {
+    async fn logout(&self, _actor: &RequestIdentity) -> TalosResult<()> {
+        Ok(())
+    }
+
+    async fn verify_access_token(&self, token: &str) -> TalosResult<RequestIdentity> {
+        Ok(RequestIdentity {
+            user_id: token.to_string(),
+            username: None,
+            role: UserRole::User,
+            user_type: UserType::Free,
+            auth_disabled: false,
+            access_token: Some(token.to_string()),
+        })
+    }
+}
+
+#[async_trait]
+impl UserService for TestAuth {
+    async fn get_current_user(&self, actor: &RequestIdentity) -> TalosResult<UserDto> {
+        Ok(UserDto {
+            user_id: actor.user_id.clone(),
+            username: actor.user_id.clone(),
+            email: None,
+            role: actor.role,
+            r#type: UserType::Free,
+            disabled: false,
+            created_at: 0,
+            updated_at: 0,
+        })
+    }
+}
+
+#[async_trait]
 impl KernelMemoryProgressStore for MemoryProgress {
     async fn processed_until_event_seq(&self, _session_id: &str) -> TalosResult<u64> {
         Ok(self.processed_until_event_seq.load(Ordering::SeqCst))
@@ -110,7 +167,7 @@ impl SessionHistoryReader for EmptyHistory {
     }
 }
 
-#[async_trait::async_trait]
+#[async_trait]
 impl LlmProvider for TextProvider {
     fn name(&self) -> &str {
         "test"
@@ -150,8 +207,10 @@ impl LlmProvider for TextProvider {
         if let Some(requests) = &self.requests {
             requests.lock().unwrap().push(request);
         }
-        let (sender, receiver) = tokio::sync::mpsc::channel(4);
+        let (sender, receiver) = tokio::sync::mpsc::channel(8);
         let stream_call = self.stream_calls.fetch_add(1, Ordering::SeqCst);
+        let started = self.first_stream_started.clone();
+        let release = self.first_stream_release.clone();
         tokio::spawn(async move {
             sender
                 .send(Ok(ModelBlockStreamEvent::BlockStarted(
@@ -164,7 +223,7 @@ impl LlmProvider for TextProvider {
             } else {
                 ("provider answer", 1)
             };
-            for _ in 0..chunk_count {
+            for i in 0..chunk_count {
                 sender
                     .send(Ok(ModelBlockStreamEvent::BlockDelta {
                         model_item_id: "assistant_text".to_string(),
@@ -174,6 +233,14 @@ impl LlmProvider for TextProvider {
                     }))
                     .await
                     .unwrap();
+                if stream_call == 0 && i == 0 {
+                    if let Some(started) = &started {
+                        started.notify_one();
+                    }
+                    if let Some(release) = &release {
+                        release.notified().await;
+                    }
+                }
             }
             sender
                 .send(Ok(ModelBlockStreamEvent::BlockCompleted(
@@ -192,6 +259,166 @@ impl LlmProvider for TextProvider {
                 .unwrap();
         });
         Ok(ModelBlockStream::new(receiver))
+    }
+}
+
+#[async_trait]
+impl LlmProvider for ScriptedResumeLlm {
+    fn name(&self) -> &str {
+        "test"
+    }
+
+    fn default_model(&self) -> String {
+        "model".to_string()
+    }
+
+    async fn chat(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
+        Ok(ChatResponse {
+            content: "provider answer".to_string(),
+            reasoning: ReasoningOutput::default(),
+            model: request.model,
+            usage: Usage::default(),
+            finish_reason: Some("stop".to_string()),
+            tool_calls: None,
+        })
+    }
+
+    async fn stream(&self, _request: ChatRequest) -> TalosResult<ChatStream> {
+        let (_sender, receiver) = tokio::sync::mpsc::channel(1);
+        Ok(ChatStream { rx: receiver })
+    }
+
+    fn validate_attachments(
+        &self,
+        _model: &str,
+        attachments: &[Attachment],
+    ) -> TalosResult<AttachmentUsage> {
+        talos_llm_provider::validate_inline_attachments(attachments, |file| {
+            file.media_type == "application/pdf"
+        })
+    }
+
+    async fn stream_model_blocks(&self, request: ChatRequest) -> TalosResult<ModelBlockStream> {
+        self.requests.lock().unwrap().push(request);
+        let call = self.calls.fetch_add(1, Ordering::SeqCst);
+        let (sender, receiver) = tokio::sync::mpsc::channel(32);
+        let events = if call == 0 {
+            let question_args = serde_json::to_string(&QuestionParams {
+                header: "Review".into(),
+                question: "Should I review the note?".into(),
+                options: [
+                    ("review", "Review", "Read the note"),
+                    ("skip", "Skip", "Leave the note unread"),
+                ]
+                .into_iter()
+                .map(|(id, label, description)| QuestionOption {
+                    id: id.into(),
+                    label: label.into(),
+                    description: description.into(),
+                })
+                .collect(),
+            })
+            .unwrap();
+            vec![
+                ModelBlockStreamEvent::BlockStarted(ModelBlockStarted::tool_call(
+                    0,
+                    Some("call-0".to_string()),
+                    Some(GATE_TOOL.to_string()),
+                )),
+                ModelBlockStreamEvent::BlockDelta {
+                    model_item_id: "tool_call_0".to_string(),
+                    delta: ModelBlockDelta::ToolArguments {
+                        delta: "{}".to_string(),
+                    },
+                },
+                ModelBlockStreamEvent::BlockCompleted(ModelBlockCompleted {
+                    model_item_id: "tool_call_0".to_string(),
+                }),
+                ModelBlockStreamEvent::BlockStarted(ModelBlockStarted::tool_call(
+                    1,
+                    Some("call-1".to_string()),
+                    Some(QUESTION_TOOL.to_string()),
+                )),
+                ModelBlockStreamEvent::BlockDelta {
+                    model_item_id: "tool_call_1".to_string(),
+                    delta: ModelBlockDelta::ToolArguments {
+                        delta: question_args.clone(),
+                    },
+                },
+                ModelBlockStreamEvent::BlockCompleted(ModelBlockCompleted {
+                    model_item_id: "tool_call_1".to_string(),
+                }),
+                ModelBlockStreamEvent::BlockStarted(ModelBlockStarted::tool_call(
+                    2,
+                    Some("call-2".to_string()),
+                    Some(QUESTION_TOOL.to_string()),
+                )),
+                ModelBlockStreamEvent::BlockDelta {
+                    model_item_id: "tool_call_2".to_string(),
+                    delta: ModelBlockDelta::ToolArguments {
+                        delta: question_args,
+                    },
+                },
+                ModelBlockStreamEvent::BlockCompleted(ModelBlockCompleted {
+                    model_item_id: "tool_call_2".to_string(),
+                }),
+                ModelBlockStreamEvent::Done {
+                    finish_reason: Some("tool_calls".to_string()),
+                    usage: Some(Usage::default()),
+                },
+            ]
+        } else {
+            vec![
+                ModelBlockStreamEvent::BlockStarted(ModelBlockStarted::assistant_text(
+                    None,
+                    ModelOutputPhase::FinalAnswer,
+                )),
+                ModelBlockStreamEvent::BlockDelta {
+                    model_item_id: "assistant_text".to_string(),
+                    delta: ModelBlockDelta::AssistantText {
+                        delta: "provider answer".to_string(),
+                    },
+                },
+                ModelBlockStreamEvent::BlockCompleted(ModelBlockCompleted {
+                    model_item_id: "assistant_text".to_string(),
+                }),
+                ModelBlockStreamEvent::Done {
+                    finish_reason: Some("stop".to_string()),
+                    usage: Some(Usage::default()),
+                },
+            ]
+        };
+        tokio::spawn(async move {
+            for event in events {
+                sender.send(Ok(event)).await.unwrap();
+            }
+        });
+        Ok(ModelBlockStream::new(receiver))
+    }
+}
+
+#[async_trait]
+impl Tool for GateTool {
+    fn name(&self) -> &str {
+        GATE_TOOL
+    }
+
+    fn description(&self) -> &str {
+        "Pause until the test submits live follow-up input"
+    }
+
+    fn parameters_schema(&self) -> Option<serde_json::Value> {
+        Some(serde_json::json!({ "type": "object" }))
+    }
+
+    async fn execute_payload(
+        &self,
+        _input: serde_json::Value,
+        _context: ToolContext,
+    ) -> TalosResult<ToolOutputPayload> {
+        self.started.notify_one();
+        self.release.notified().await;
+        Ok(ToolOutputPayload::success_text("gate-released".to_string()))
     }
 }
 
@@ -299,26 +526,29 @@ impl AttachmentReader for TestFileReader {
     }
 }
 
-fn provider(workspace_root: &Path) -> KernelAgentProvider {
-    provider_with_store(workspace_root, Arc::new(FileKernelSessionArtifactStore))
-}
-
-fn provider_with_store(
+fn provider_with_llm(
     workspace_root: &Path,
+    llm: Arc<dyn LlmProvider>,
     session_artifact_store: Arc<dyn KernelSessionArtifactStore>,
 ) -> KernelAgentProvider {
-    KernelAgentProvider::new(provider_params(workspace_root, session_artifact_store)).unwrap()
+    KernelAgentProvider::new(provider_params_with_llm(
+        workspace_root,
+        llm,
+        session_artifact_store,
+    ))
+    .unwrap()
 }
 
-fn provider_params(
+fn provider_params_with_llm(
     workspace_root: &Path,
+    llm: Arc<dyn LlmProvider>,
     session_artifact_store: Arc<dyn KernelSessionArtifactStore>,
 ) -> KernelAgentProviderParams {
     KernelAgentProviderParams {
-        key: talos_agent::ProviderInstanceKey::Agent("agent-1".into()),
+        key: talos_agent::ProviderInstanceKey::Shared(AgentProviderKind::Kernel),
         name: "Test Agent".to_string(),
         description: "Kernel Provider contract test".to_string(),
-        llm_provider_router: Arc::new(StaticRouter(Arc::new(TextProvider::default()))),
+        llm_provider_router: Arc::new(StaticRouter(llm)),
         tool_registry: Arc::new(ToolRegistry::new()),
         kernel_config: AgentKernelConfig {
             workspace_dir: workspace_root.display().to_string(),
@@ -338,160 +568,266 @@ fn provider_params(
     }
 }
 
-fn context(identity: AgentTurnRef, workspace_root: &Path) -> AgentContext {
-    AgentContext {
-        tree_identity: SessionTreeIdentity::Primary,
-        history_cursor: None,
-        session: AgentSessionContext {
+fn test_config(root: &Path) -> TalosConfig {
+    let mut config = TalosConfig::default()
+        .with_runtime_paths(TalosPaths::from_home(root.to_path_buf()))
+        .with_workspace_definition(WorkspaceDefinition::new("default", root));
+    config.llm.provider = "anthropic".to_string();
+    config.llm.model = "model".to_string();
+    config.llm.anthropic.models.push(ProviderModelConfig {
+        name: "Model".to_string(),
+        context_window: 32_768,
+        input: vec![ModelInputKind::File],
+        ..ProviderModelConfig::new("model")
+    });
+    config
+}
+
+fn test_config_reload_hook(config: TalosConfig) -> ConfigReloadHook {
+    let active = Arc::new(RwLock::new(config));
+    Arc::new(move |trigger| {
+        let mut next = active.read().unwrap().clone();
+        match trigger {
+            ConfigReloadTrigger::Llm(llm) => next.llm = *llm,
+            ConfigReloadTrigger::WebSearch(web_search) => {
+                next.agent.kernel.tools.web_search = *web_search;
+            }
+            ConfigReloadTrigger::AgentProviders(providers) => next.agent.providers = providers,
+            ConfigReloadTrigger::Explicit => {}
+        }
+        let active = active.clone();
+        Ok(ConfigReloadPlan::new(move || {
+            *active.write().unwrap() = next;
+        }))
+    })
+}
+
+async fn test_service(root: &Path, provider: KernelAgentProvider) -> TalosService {
+    let config = test_config(root);
+    let workspace = config.resolve_workspace("default", "user-1").unwrap();
+    std::fs::create_dir_all(&workspace.root).unwrap();
+    let journal = Arc::new(
+        SqliteExecutionStore::open(&root.join("execution.sqlite"))
+            .await
+            .unwrap(),
+    );
+    let storage = talos_store::in_memory_storage_with_max_connections(5)
+        .await
+        .unwrap();
+    let session_store = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
+    let project_store = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
+    let node_store = Arc::new(SqliteNodeStore::new(&storage));
+    node_store
+        .upsert_local(NodeStatus::Enabled, Utc::now().timestamp())
+        .await
+        .unwrap();
+    let nodes = NodeAccess::local(node_store, Arc::new(agent_protocol::KeyedLocks::default()));
+    let event_service = Arc::new(TimelineEventService::new());
+    let config_service = ConfigService::new(
+        Arc::new(InMemoryLlmConfigStore::new(config.llm.clone())),
+        Arc::new(tokio::sync::RwLock::new(())),
+        test_config_reload_hook(config.clone()),
+    );
+    let config_lock = Arc::new(RwLock::new(config.clone()));
+    let worktrees = Arc::new(talos_service::workspace::WorktreeService::new(
+        journal.clone(),
+        root.to_path_buf(),
+    ));
+    let environment = Arc::new(
+        talos_service::computer::Manager::new(config_lock.clone(), Some(root.to_path_buf()))
+            .with_worktrees(worktrees.clone())
+            .with_execution_history(journal.clone())
+            .with_config_service(config_service),
+    );
+    let services = AgentHarnessServices {
+        binding: Some(AgentHarnessBinding {
             definition: None,
-            provider_kind: talos_types::AgentProviderKind::Kernel,
-            bound_agent_id: Some("agent-1".into()),
-            session_id: identity.session_id,
-            workspace: workspace(workspace_root),
-        },
-        turn_id: identity.turn_id,
-        project_id: None,
-        working_directory: Some(workspace_root.to_path_buf()),
-        environment: None,
-        model: Some(ModelInfo::from_provider_model(
-            "test".to_string(),
-            ProviderModelConfig {
-                name: "Model".to_string(),
-                context_window: 32_768,
-                ..ProviderModelConfig::new("model")
-            },
-        )),
-        model_selection: ModelSelection::without_reasoning(ModelRef {
-            provider: "test".to_string(),
-            id: "model".to_string(),
+            config: config_lock.clone(),
         }),
-        permission_mode: Some(UserPermissionMode::FullAccess),
-    }
+        ..Default::default()
+    };
+    let capabilities = ExecutionCapabilities::for_provider(
+        AgentProviderKind::Kernel,
+        None,
+        provider,
+        journal,
+        services,
+        environment,
+        worktrees,
+        config_lock,
+        PEER_ID,
+    );
+    let auth = Arc::new(TestAuth);
+    TalosService::with_execution_capabilities(
+        nodes,
+        session_store,
+        project_store,
+        event_service,
+        config,
+        auth.clone(),
+        auth,
+        capabilities,
+    )
 }
 
-fn workspace(root: &Path) -> EffectiveWorkspace {
-    EffectiveWorkspace {
-        workspace_id: "workspace-1".to_string(),
-        user_id: "user-1".to_string(),
-        root: root.to_path_buf(),
-    }
+async fn recover_agent_events(
+    service: &TalosService,
+    actor: &talos_service::Actor,
+    session_id: &str,
+) -> Vec<talos_agent_api::AgentEvent> {
+    service
+        .recover_timeline(
+            actor,
+            RecoverTimelineRequest {
+                session_id: session_id.to_string(),
+                after_event_id: None,
+                replay_limit: Some(500),
+            },
+        )
+        .await
+        .unwrap()
+        .replay
+        .events
+        .into_iter()
+        .filter_map(|event| match event.event {
+            TimelineEventPayload::Agent(agent_event) => Some(agent_event),
+            _ => None,
+        })
+        .collect()
 }
 
-fn user_message() -> AgentMessage {
-    AgentMessage {
-        message_id: "message-1".to_string(),
-        turn_id: "turn-1".to_string(),
-        role: AgentMessageRole::User,
-        status: AgentMessageStatus::Completed,
-        blocks: vec![AgentMessageBlock {
-            block_id: "block-1".to_string(),
-            status: AgentMessageBlockStatus::Completed,
-            content: AgentMessageBlockContent::UserContent(AgentUserContent::Text {
-                text: "hello".to_string(),
-            }),
-            started_at: 1,
-            completed_at: Some(1),
-        }],
-        created_at: 1,
-        completed_at: Some(1),
-    }
+async fn wait_for_idle(service: &TalosService, actor: &talos_service::Actor, session_id: &str) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let active = service.get_active_turn(actor, session_id).await.unwrap();
+            if active.active_turn.is_none() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("turn should settle");
 }
 
-fn live_user_message() -> AgentMessage {
-    AgentMessage {
-        message_id: "message-2".to_string(),
-        turn_id: "turn-1".to_string(),
-        role: AgentMessageRole::User,
-        status: AgentMessageStatus::Completed,
-        blocks: vec![AgentMessageBlock {
-            block_id: "block-2".to_string(),
-            status: AgentMessageBlockStatus::Completed,
-            content: AgentMessageBlockContent::UserContent(AgentUserContent::Text {
-                text: "steer".to_string(),
-            }),
-            started_at: 2,
-            completed_at: Some(2),
-        }],
-        created_at: 2,
-        completed_at: Some(2),
+async fn wait_for_question(
+    service: &TalosService,
+    actor: &talos_service::Actor,
+    session_id: &str,
+    call_id: &str,
+) -> String {
+    match tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let events = recover_agent_events(service, actor, session_id).await;
+            if let Some(action_id) =
+                events.iter().find_map(|event| match &event.payload {
+                    AgentEventPayload::WaitingForInput(AgentPendingInput::UserAction {
+                        action,
+                    }) if action.call_id == call_id => Some(action.action_id.clone()),
+                    _ => None,
+                })
+            {
+                return action_id;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    {
+        Ok(action_id) => action_id,
+        Err(_) => {
+            let events = recover_agent_events(service, actor, session_id).await;
+            panic!("question action {call_id} must become visible; events={events:#?}");
+        }
     }
 }
 
 #[tokio::test]
 async fn kernel_provider_keeps_streaming_while_live_input_waits_for_a_safe_boundary() {
     let temp_dir = tempfile::tempdir().unwrap();
-    let provider = provider(temp_dir.path());
-    let identity = AgentTurnRef::new("session-1", "turn-1");
-    let journal = Arc::new(
-        SqliteExecutionStore::open(&temp_dir.path().join("execution.sqlite"))
-            .await
-            .unwrap(),
-    );
-    let harness = create_agent_harness(
-        talos_types::AgentProviderKind::Kernel,
-        Some("agent-1"),
-        provider,
-        journal,
-        Default::default(),
-    );
-    let context = context(identity, temp_dir.path());
-    let execution = harness
-        .start(AgentRunParams {
-            session_input: None,
-            subagent_limit: None,
-            command: None,
-            automation_origin: None,
-            context,
-            input: user_message(),
-            intent: AgentRunIntent::Start,
-        })
-        .await
-        .unwrap();
-    let mut facts = execution.admission.events;
-    execution.admission.permit.consume().await.unwrap();
-    let mut progress = execution.events;
-    loop {
-        let event = progress.recv().await.expect("Provider progress must start");
-        let started = matches!(event.payload, AgentEventPayload::MessageBlockDelta(_));
-        facts.push(event);
-        if started {
-            break;
-        }
-    }
-    let progress_drain = tokio::spawn(async move {
-        while let Some(event) = progress.recv().await {
-            facts.push(event);
-        }
-        facts
+    let stream_started = Arc::new(Notify::new());
+    let stream_release = Arc::new(Notify::new());
+    let llm = Arc::new(TextProvider {
+        first_stream_started: Some(stream_started.clone()),
+        first_stream_release: Some(stream_release.clone()),
+        ..Default::default()
     });
-    let admission = harness
-        .submit_input(AgentInputParams {
-            session_input: None,
-            command: None,
-            provider_kind: talos_types::AgentProviderKind::Kernel,
-            bound_agent_id: Some("agent-1".into()),
-            identity: AgentTurnRef::new("session-1", "turn-1"),
-            input: live_user_message(),
-        })
+    let provider = provider_with_llm(
+        temp_dir.path(),
+        llm,
+        Arc::new(FileKernelSessionArtifactStore),
+    );
+    let service = test_service(temp_dir.path(), provider).await;
+    let actor = talos_service::Actor::regular("user-1");
+
+    let started = service
+        .start_turn(
+            &actor,
+            SessionSource::http(),
+            StartTurnRequest {
+                provider_kind: Some(AgentProviderKind::Kernel),
+                git_placement: None,
+                node_id: None,
+                session_id: "session-1".to_string(),
+                input: AgentUserInput {
+                    content: vec![AgentUserContent::Text {
+                        text: "hello".to_string(),
+                    }],
+                },
+                model_selection: None,
+                user_permission_mode: Some(UserPermissionMode::FullAccess),
+                project_id: None,
+                current_directory: None,
+                client_request_id: None,
+            },
+            None,
+        )
         .await
         .unwrap();
-    let (input_result, settlement, facts) = tokio::time::timeout(Duration::from_secs(15), async {
-        tokio::join!(
-            admission.permit.consume(),
-            execution.settlement.recv(),
-            progress_drain
-        )
+
+    if tokio::time::timeout(Duration::from_secs(3), stream_started.notified())
+        .await
+        .is_err()
+    {
+        let events = recover_agent_events(&service, &actor, "session-1").await;
+        panic!("Provider progress must start; events={events:#?}");
+    }
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let events = recover_agent_events(&service, &actor, "session-1").await;
+            if events
+                .iter()
+                .any(|event| matches!(event.payload, AgentEventPayload::MessageBlockDelta(_)))
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
     })
     .await
-    .expect("live input and Turn must not deadlock at the event buffer boundary");
-    input_result.unwrap();
-    assert!(matches!(
-        settlement.unwrap(),
-        AgentRunSettlement::Finished { result: Ok(()), .. }
-    ));
-    let mut facts = facts.unwrap();
-    facts.extend(admission.events);
-    facts.sort_by_key(|event| event.sequence);
+    .expect("stream delta should be visible in timeline");
+
+    let steer = service
+        .submit_turn_input(
+            &actor,
+            SubmitTurnInputRequest {
+                identity: AgentTurnRef::new("session-1", &started.turn_id),
+                input: SubmitTurnInput::Message {
+                    input: AgentUserInput {
+                        content: vec![AgentUserContent::Text {
+                            text: "steer".to_string(),
+                        }],
+                    },
+                },
+                client_request_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    stream_release.notify_one();
+
+    wait_for_idle(&service, &actor, "session-1").await;
+    let facts = recover_agent_events(&service, &actor, "session-1").await;
     let messages: Vec<_> = facts
         .into_iter()
         .filter_map(|event| match event.payload {
@@ -513,7 +849,7 @@ async fn kernel_provider_keeps_streaming_while_live_input_waits_for_a_safe_bound
     assert_eq!(final_text, Some("provider answer"));
     let steer_position = messages
         .iter()
-        .position(|message| message.message_id == live_user_message().message_id)
+        .position(|message| message.message_id == steer.message_id)
         .unwrap();
     let answer_position = messages
         .iter()
@@ -537,6 +873,44 @@ async fn kernel_provider_keeps_streaming_while_live_input_waits_for_a_safe_bound
 async fn kernel_provider_clear_session_deletes_only_private_artifacts() {
     let temp_dir = tempfile::tempdir().unwrap();
     let artifact_store = Arc::new(FileKernelSessionArtifactStore);
+    let provider = provider_with_llm(
+        temp_dir.path(),
+        Arc::new(TextProvider::default()),
+        artifact_store.clone(),
+    );
+    let service = test_service(temp_dir.path(), provider).await;
+    let actor = talos_service::Actor::regular("user-1");
+
+    service
+        .start_turn(
+            &actor,
+            SessionSource::http(),
+            StartTurnRequest {
+                provider_kind: Some(AgentProviderKind::Kernel),
+                git_placement: None,
+                node_id: None,
+                session_id: "session-1".to_string(),
+                input: AgentUserInput {
+                    content: vec![AgentUserContent::Text {
+                        text: "hello".to_string(),
+                    }],
+                },
+                model_selection: None,
+                user_permission_mode: Some(UserPermissionMode::FullAccess),
+                project_id: None,
+                current_directory: None,
+                client_request_id: None,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    wait_for_idle(&service, &actor, "session-1").await;
+
+    let workspace_root = test_config(temp_dir.path())
+        .resolve_workspace("default", "user-1")
+        .unwrap()
+        .root;
     let mut transcript = KernelTranscriptEvent::new(
         "session-1",
         "turn-1",
@@ -551,37 +925,32 @@ async fn kernel_provider_clear_session_deletes_only_private_artifacts() {
     transcript.id = "transcript-1".to_string();
     transcript.timestamp = Utc::now();
     artifact_store
-        .append_transcript_event(temp_dir.path(), &transcript)
+        .append_transcript_event(&workspace_root, &transcript)
         .await
         .unwrap();
-    let harness = create_agent_harness(
-        talos_types::AgentProviderKind::Kernel,
-        Some("agent-1"),
-        provider_with_store(temp_dir.path(), artifact_store.clone()),
-        Arc::new(
-            SqliteExecutionStore::open(&temp_dir.path().join("execution.sqlite"))
-                .await
-                .unwrap(),
-        ),
-        Default::default(),
-    );
-    harness
-        .clear_session(
-            AgentSessionContext {
-                definition: None,
-                provider_kind: talos_types::AgentProviderKind::Kernel,
-                bound_agent_id: Some("agent-1".into()),
-                session_id: "session-1".to_string(),
-                workspace: workspace(temp_dir.path()),
-            },
-            Default::default(),
-        )
+    assert!(!artifact_store
+        .load_transcript_events(&workspace_root, "session-1", None, None)
         .await
-        .unwrap();
+        .unwrap()
+        .is_empty());
+
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match service.clear_session(&actor, "session-1").await {
+                Ok(_) => break,
+                Err(error) if error.is_code(ErrorCode::ActiveTurnRunning) => {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                Err(error) => panic!("clear_session failed unexpectedly: {error:?}"),
+            }
+        }
+    })
+    .await
+    .expect("clear_session should succeed once turn cleanup finishes");
 
     assert_eq!(
         artifact_store
-            .load_transcript_events(temp_dir.path(), "session-1", None, None)
+            .load_transcript_events(&workspace_root, "session-1", None, None)
             .await
             .unwrap(),
         Vec::new()
@@ -601,70 +970,162 @@ async fn missing_attachment_fails_only_after_the_original_batch() {
 async fn exercise_resume(attachment_available: bool) {
     let workspace = tempfile::tempdir().unwrap();
     let root = workspace.path();
-    let identity = AgentTurnRef::new("session-1", "turn-1");
-    let mut context = context(identity.clone(), root);
-    context.model.as_mut().unwrap().model.input = vec![ModelInputKind::File];
     let store = Arc::new(FileKernelSessionArtifactStore);
-    let reader = Arc::new(TestFileReader(AtomicBool::new(false)));
-    let model = Arc::new(TextProvider {
-        requests: Some(Mutex::new(Vec::new())),
-        ..Default::default()
+    let reader = Arc::new(TestFileReader(AtomicBool::new(true)));
+    let llm = Arc::new(ScriptedResumeLlm {
+        requests: Mutex::new(Vec::new()),
+        calls: AtomicU64::new(0),
     });
-    let mut params = provider_params(root, store.clone());
+    let gate_started = Arc::new(Notify::new());
+    let gate_release = Arc::new(Notify::new());
+
+    let mut params = provider_params_with_llm(root, llm.clone(), store);
     params.attachment_reader = reader.clone();
-    params.llm_provider_router = Arc::new(StaticRouter(model.clone()));
-    params.tool_registry.register(Arc::new(AskUserQuestionTool));
+    let registry = ToolRegistry::new();
+    registry.register(Arc::new(GateTool {
+        started: gate_started.clone(),
+        release: gate_release.clone(),
+    }));
+    registry.register(Arc::new(AskUserQuestionTool));
+    params.tool_registry = Arc::new(registry);
     let provider = KernelAgentProvider::new(params).unwrap();
 
-    let journal = Arc::new(
-        SqliteExecutionStore::open(&root.join("execution.sqlite"))
-            .await
-            .unwrap(),
-    );
-    let checkpoint = persist_first_question(root, &context, store.as_ref(), journal.as_ref()).await;
-    let mut reducer = AgentEventReducer::from_checkpoint(identity, checkpoint.clone()).unwrap();
-    let (events, waiting) = resume(&provider, &context, journal.clone(), "action-1", 2).await;
-    for event in events {
-        reducer.apply(event).unwrap();
+    let service = test_service(root, provider).await;
+    let actor = talos_service::Actor::regular("user-1");
+
+    let started = service
+        .start_turn(
+            &actor,
+            SessionSource::http(),
+            StartTurnRequest {
+                provider_kind: Some(AgentProviderKind::Kernel),
+                git_placement: None,
+                node_id: None,
+                session_id: "session-1".to_string(),
+                input: AgentUserInput {
+                    content: vec![AgentUserContent::Text {
+                        text: "hello".to_string(),
+                    }],
+                },
+                model_selection: None,
+                user_permission_mode: Some(UserPermissionMode::FullAccess),
+                project_id: None,
+                current_directory: None,
+                client_request_id: None,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+
+    if tokio::time::timeout(Duration::from_secs(3), gate_started.notified())
+        .await
+        .is_err()
+    {
+        let events = recover_agent_events(&service, &actor, "session-1").await;
+        panic!("gate tool must execute; events={events:#?}");
     }
-    let AgentRunSettlement::WaitingForInput { event, .. } = waiting else {
-        panic!("the second question must remain available even when its deferred attachment is missing");
-    };
-    let AgentEventPayload::WaitingForInput(AgentPendingInput::UserAction { action }) =
-        &event.payload
-    else {
-        panic!("expected second question");
-    };
-    assert_eq!(action.call_id, "call-2");
-    assert!(model.requests.as_ref().unwrap().lock().unwrap().is_empty());
-    let next_action_id = action.action_id.clone();
-    reducer.apply(event).unwrap();
+    service
+        .submit_turn_input(
+            &actor,
+            SubmitTurnInputRequest {
+                identity: AgentTurnRef::new("session-1", &started.turn_id),
+                input: SubmitTurnInput::Message {
+                    input: AgentUserInput {
+                        content: vec![
+                            AgentUserContent::Text {
+                                text: FOLLOW_UP.to_string(),
+                            },
+                            AgentUserContent::File {
+                                file_id: "file-1".to_string(),
+                            },
+                        ],
+                    },
+                },
+                client_request_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    gate_release.notify_one();
+
+    let action_1 = wait_for_question(&service, &actor, "session-1", "call-1").await;
+    reader.0.store(false, Ordering::Relaxed);
+    llm.requests.lock().unwrap().clear();
+
+    service
+        .submit_turn_input(
+            &actor,
+            SubmitTurnInputRequest {
+                identity: AgentTurnRef::new("session-1", &started.turn_id),
+                input: SubmitTurnInput::UserActionResponse {
+                    action_id: action_1,
+                    response: UserActionResponse::Question(QuestionAnswer::SelectedOption {
+                        option_id: "review".into(),
+                    }),
+                },
+                client_request_id: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    let action_2 = wait_for_question(&service, &actor, "session-1", "call-2").await;
+    assert!(llm.requests.lock().unwrap().is_empty());
 
     reader.0.store(attachment_available, Ordering::Relaxed);
-    let (events, finished) = resume(&provider, &context, journal.clone(), &next_action_id, 3).await;
-    let AgentRunSettlement::Finished { result, .. } = finished else {
-        panic!("the second answer must finish this execution");
-    };
-    for event in events {
-        reducer.apply(event).unwrap();
-    }
-    let messages = reducer.checkpoint().messages;
-    let resolved_calls: Vec<_> = messages
+    service
+        .submit_turn_input(
+            &actor,
+            SubmitTurnInputRequest {
+                identity: AgentTurnRef::new("session-1", &started.turn_id),
+                input: SubmitTurnInput::UserActionResponse {
+                    action_id: action_2,
+                    response: UserActionResponse::Question(QuestionAnswer::SelectedOption {
+                        option_id: "review".into(),
+                    }),
+                },
+                client_request_id: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    wait_for_idle(&service, &actor, "session-1").await;
+    let events = recover_agent_events(&service, &actor, "session-1").await;
+    let resolved_calls: Vec<_> = events
         .iter()
-        .flat_map(|message| &message.blocks)
+        .filter_map(|event| match &event.payload {
+            AgentEventPayload::MessageCompleted(message) => Some(&message.blocks),
+            _ => None,
+        })
+        .flatten()
         .filter_map(|block| match &block.content {
             AgentMessageBlockContent::ToolResult(result) => Some(result.call_id.as_str()),
             _ => None,
         })
         .collect();
-    assert_eq!(resolved_calls, ["call-1", "call-2"]);
-    let requests = model.requests.as_ref().unwrap().lock().unwrap();
+    assert_eq!(resolved_calls, ["call-0", "call-1", "call-2"]);
+
+    let requests = llm.requests.lock().unwrap();
     if !attachment_available {
-        assert!(result.unwrap_err().is_code(ErrorCode::ResourceNotFound));
+        let failed = events
+            .iter()
+            .find_map(|event| match &event.payload {
+                AgentEventPayload::TurnFailed(failed) => Some(failed.error.code),
+                _ => None,
+            })
+            .expect("missing deferred attachment must fail the resumed turn");
+        assert_eq!(
+            failed,
+            TalosError::new(ErrorCode::ResourceNotFound, "")
+                .to_api_error()
+                .code
+        );
         assert!(requests.is_empty());
         return;
     }
-    result.unwrap();
+
     let [request] = requests.as_slice() else {
         panic!("expected one resumed model request")
     };
@@ -696,221 +1157,4 @@ async fn exercise_resume(attachment_available: bool) {
     };
     assert_eq!(attachment.file_id.as_deref(), Some("file-1"));
     assert_eq!(attachment.bytes.as_ref(), b"%PDF");
-}
-
-async fn resume(
-    provider: &KernelAgentProvider,
-    context: &AgentContext,
-    journal: Arc<SqliteExecutionStore>,
-    action_id: &str,
-    message_number: u32,
-) -> (Vec<AgentEvent>, AgentRunSettlement) {
-    let mut answer = user_message();
-    answer.message_id = format!("answer-{message_number}");
-    answer.blocks[0].block_id = format!("answer-block-{message_number}");
-    answer.blocks[0].content =
-        AgentMessageBlockContent::UserContent(AgentUserContent::UserActionResponse {
-            action_id: action_id.into(),
-            response: UserActionResponse::Question(QuestionAnswer::SelectedOption {
-                option_id: "review".into(),
-            }),
-        });
-    let harness = create_agent_harness(
-        talos_types::AgentProviderKind::Kernel,
-        Some("agent-1"),
-        provider.clone(),
-        journal,
-        Default::default(),
-    );
-    let mut execution = harness
-        .start(AgentRunParams {
-            session_input: None,
-            subagent_limit: None,
-            command: None,
-            automation_origin: None,
-            context: context.clone(),
-            input: answer,
-            intent: AgentRunIntent::RespondUserAction,
-        })
-        .await
-        .unwrap();
-    execution.admission.permit.consume().await.unwrap();
-    let mut events = execution.admission.events;
-    let (settlement, ()) = tokio::time::timeout(Duration::from_secs(10), async {
-        tokio::join!(execution.settlement.recv(), async {
-            while let Some(event) = execution.events.recv().await {
-                events.push(event);
-            }
-        })
-    })
-    .await
-    .expect("the resumed turn must settle");
-    (events, settlement.unwrap())
-}
-
-async fn persist_first_question(
-    root: &Path,
-    context: &AgentContext,
-    store: &FileKernelSessionArtifactStore,
-    journal: &SqliteExecutionStore,
-) -> AgentRunCheckpoint {
-    let identity = context.identity();
-    let (pipeline, sink, mut events) = AgentEventPipeline::fresh(identity.clone());
-    let started = pipeline
-        .record(AgentEventPayload::TurnStarted(AgentTurnStarted {}))
-        .await
-        .unwrap();
-    let input = user_message();
-    let mut admission = vec![started];
-    admission.extend(pipeline.record_user_message(input.clone()).await.unwrap());
-    let initial_checkpoint = pipeline.checkpoint().await;
-    let command = agent_protocol::AgentExecutionCommand::Run {
-        params: Box::new(AgentRunParams {
-            session_input: None,
-            subagent_limit: None,
-            command: None,
-            automation_origin: None,
-            context: context.clone(),
-            input,
-            intent: AgentRunIntent::Start,
-        }),
-    };
-    journal
-        .admit(&context.session, &command, admission, &initial_checkpoint)
-        .await
-        .unwrap();
-    let message = sink.start_message(AgentMessageRole::Agent).await.unwrap();
-    let params = QuestionParams {
-        header: "Review".into(),
-        question: "Should I review the note?".into(),
-        options: [
-            ("review", "Review", "Read the note"),
-            ("skip", "Skip", "Leave the note unread"),
-        ]
-        .into_iter()
-        .map(|(id, label, description)| QuestionOption {
-            id: id.into(),
-            label: label.into(),
-            description: description.into(),
-        })
-        .collect(),
-    };
-    let arguments = serde_json::to_value(&params).unwrap();
-    let calls =
-        ["call-1", "call-2"].map(|id| FunctionCall::new(id, QUESTION_TOOL, arguments.clone()));
-    let mut blocks = Vec::new();
-    for call in &calls {
-        blocks.push(
-            sink.start_block(
-                &message,
-                AgentMessageBlockContent::ToolCall(AgentToolCall {
-                    call_id: call.id.clone(),
-                    name: call.name.clone(),
-                    arguments: AgentToolCallArguments::Complete {
-                        value: arguments.clone().into(),
-                    },
-                    progress: vec![],
-                }),
-            )
-            .await
-            .unwrap(),
-        );
-    }
-    let block_id = blocks[0].block_id().to_string();
-    let action_id = "action-1";
-    let waiting = pipeline
-        .record(AgentEventPayload::WaitingForInput(
-            AgentPendingInput::UserAction {
-                action: PendingUserAction {
-                    action_id: action_id.into(),
-                    call_id: "call-1".into(),
-                    item_id: Some(block_id.clone()),
-                    state: UserActionState::Pending,
-                    params: UserActionParams::Question(params.clone()),
-                },
-            },
-        ))
-        .await
-        .unwrap();
-
-    let mut payload = KernelTranscriptUserActionRequestPayload {
-        action_id: action_id.into(),
-        call_id: "call-1".into(),
-        tool_name: QUESTION_TOOL.into(),
-        arguments: arguments.into(),
-        params: UserActionParams::Question(params),
-        sandbox_request_fingerprint: None,
-        reasoning_continuation: None,
-        tool_calls: calls.to_vec(),
-        tool_messages: vec![],
-        deferred_tool_calls: vec![calls[1].clone()],
-        deferred_inputs: vec![UserInput {
-            text: FOLLOW_UP.into(),
-            file_ids: vec!["file-1".into()],
-        }],
-    };
-    for _ in 0..2 {
-        store
-            .append_transcript_event(
-                root,
-                &KernelTranscriptEvent::new(
-                    &identity.session_id,
-                    &identity.turn_id,
-                    ExecutionBranch::ReactiveLoop,
-                    EventAuthor::System,
-                    KernelTranscriptPayload::UserActionRequest {
-                        payload: Box::new(payload.clone()),
-                    },
-                ),
-            )
-            .await
-            .unwrap();
-        // A newer request with the same call ID cannot replace this action.
-        payload.action_id = "other-action".into();
-        payload.deferred_inputs.clear();
-    }
-
-    let reference = AgentContinuationRef {
-        opaque_id: serde_json::to_string(&serde_json::json!({
-            "version": 1,
-            "actionId": action_id,
-            "callId": "call-1",
-            "toolName": QUESTION_TOOL,
-            "messageId": message.message_id(),
-            "blockId": block_id,
-            "executionMetrics": TurnExecutionMetrics {
-                model_rounds: 1,
-                tool_calls: 2,
-                ..Default::default()
-            },
-        }))
-        .unwrap(),
-    };
-    let checkpoint = pipeline.checkpoint().await;
-    let mut progress = Vec::new();
-    while let Ok(event) = events.try_recv() {
-        progress.push(event);
-    }
-    journal
-        .record_waiting_continuation(
-            &context.session,
-            &waiting.identity,
-            waiting.sequence,
-            &reference,
-        )
-        .await
-        .unwrap();
-    progress.push(waiting);
-    journal
-        .append(
-            &context.session,
-            progress,
-            &checkpoint,
-            Some(agent_protocol::AgentExecutionSettlement::WaitingForInput {
-                metrics: checkpoint.metrics.clone(),
-            }),
-        )
-        .await
-        .unwrap();
-    checkpoint
 }

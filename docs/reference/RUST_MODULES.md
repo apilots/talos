@@ -13,7 +13,7 @@
 - `crates/common/file-preview/`: bounded file preview generation.
 - `crates/common/knowledge-format/`: shared structured knowledge document format.
 - `crates/common/prompt/`: prompt and dynamic context construction.
-- `crates/common/types/`: shared domain and API objects, including Skill and tool prompt contracts.
+- `crates/common/types/`: shared domain and API objects (`ProviderInstanceKey`-aware bindings, Skill and tool prompt contracts).
 - `crates/common/agent-api/`: canonical Agent messages, events and history objects.
 - `crates/common/agent-protocol/`: shared execution and wire contract types.
 - `crates/common/run-control/`: cancellation, task cleanup and shared-home runtime Session fences.
@@ -22,11 +22,11 @@
 
 All crates under `crates/agent/*` are strictly stateless with zero `talos-store` or
 `sqlx` dependencies. Durable execution persistence is inverted through the
-`ExecutionEventJournal` trait, implemented by `talos-service::agent_harness`.
+`ExecutionEventJournal` trait, implemented privately inside `talos-service::turns::invocation`.
 
-- `crates/agent/harness/` (`talos-agent`): strictly stateless Provider SPI,
-  `ExecutionEventJournal` dependency-inversion trait, `AgentEventPipeline` /
-  `AgentEventSink`, and routing contracts (`AgentRouter`).
+- `crates/agent/harness/` (`talos-agent`): strictly stateless `AgentProvider` SPI,
+  `ProviderInstanceKey`, `ExecutionEventJournal` dependency-inversion trait, and
+  `AgentEventPipeline` / `AgentEventSink`.
 - `crates/agent/kernel/` (`talos-agent-kernel`): stateless model-driven reasoning
   and tool-loop engine.
 - `crates/agent/provider-kernel/` (`talos-agent-provider-kernel`): stateless SPI-to-Kernel adaptation.
@@ -39,7 +39,7 @@ All crates under `crates/agent/*` are strictly stateless with zero `talos-store`
 - `crates/infra/`: errors (`error`), configuration (`config`), logging (`logging`), storage (`storage`), authentication (`auth`), automation (`automation`), and system metadata (`system-info`).
 - `crates/infra/system-info/`: bounded Linux/macOS hardware collection (`collect()` using `sysinfo` and `wgpu`). Identity, authorization, and heartbeat remain with their existing owners.
 - `crates/perception/channels/`: external channel adapters.
-- `crates/cognition/memory/`: typed memory documents (`MemoryRecord`, `MemoryKind`) and reader/writer ports; `talos-service::agent_harness` drives Dream formation and `talos-store` owns the derived SQLite FTS5 index.
+- `crates/cognition/memory/`: typed memory documents (`MemoryRecord`, `MemoryKind`) and reader/writer ports; `talos-service::turns::invocation` drives Dream formation and `talos-store` owns the derived SQLite FTS5 index.
 - `crates/action/`: tools, Skills, plugins, MCP, permission policy, sandbox execution, and browser host backends (`crates/action/browser/`, with no gateway dependency).
 
 ## Orchestration, connections, and gateways
@@ -49,31 +49,39 @@ All crates under `crates/agent/*` are strictly stateless with zero `talos-store`
   read-only legacy database rejection, Turn JSONL logs (`TurnLog`) under
   `TALOS_HOME/data/history/`, local `turn_usage` accounting, derived `memory`
   FTS5 search index, `files` catalog, `timeline` event positions (seeded at
-  `1 << 50`), local Computer ownership cache (`agent_nodes`), per-Computer Agent
-  presentation claims (`agents`), unified `projects` and `sessions`, and
-  execution recovery state. (Authoritative Computer registrations belong to
-  `talos-connections`.)
+  `1 << 50`), local Computer ownership cache (`agent_nodes`), single-direction
+  `Agent -> Session` claims (`agents.conversation_session_id`), unified `projects`
+  and `sessions` (`Session -> Provider` via immutable `provider_kind` and optional
+  `bound_agent_id`), and execution recovery state. (Authoritative Computer
+  registrations belong to `talos-connections`.)
 - `crates/orchestration/service/` (`talos-service`): authorizes requests and owns
-  single-node business orchestration across its flattened `access/`, `account/`,
-  `agent/`, `automation/`, `config/`, `coordinator/`, `execution/`, `history/`,
-  `manager/`, `model/`, `node/`, `profile/`, `project/`, `runtime/`, `service/`,
-  `session/`, `timeline/`, `turn/`, and `workspace/` modules alongside
-  `talos-service::agent_harness` (Service-owned persistence orchestration: Turn admission, event persistence via
-  `ExecutionEventJournal`, checkpoints, settlement, Dream formation, and crash
-  recovery).
+  single-node business orchestration across `lib.rs`, `service.rs` (`TalosService`),
+  named root domain modules (`access/`, `account/`, `computer/`, `config/`,
+  `desktop/`, `file/`, `model/`, `profile/`, `project/`), feature-gated
+  `test_support/`, and seven core domains:
+  1. `agents/` (user-defined Agents, catalog, definitions, bindings),
+  2. `sessions/` (CRUD, settings, history, fork, child tree, deletion),
+  3. `turns/` (single Turn orchestration path: admission, `session_gate.rs`
+     + `session_gate/marker.rs`, delivery, recovery, `queue/`, `subagent/`,
+     `tools/`, `ExecutionCapabilities::for_provider`, and private `invocation/`
+     implementing `AgentHarness` and `ExecutionEventJournal`),
+  4. `timeline/` (events, cursor, subscription, replay, snapshot),
+  5. `automation/` (goals, jobs, scheduler, actions, dispatch),
+  6. `workspace/` (`fs/`, `worktree/`, `memory/`, `skills/`, `docs/`),
+  7. `plugins/` (catalog, configuration, credentials, MCP, OAuth).
 - `crates/connections/talos-connections/` (`talos-connections`): dedicated
   connection plane (`ConnectionsServer`, `ConnectionsDirectory`, `ConnectionsStore`)
-  with **zero business tables** (`conf/migrations/connections/0001_init.sql`).
+  with **zero business tables** (`conf/migrations/connections/0001_init.sql`),
+  configured via `connectionsEndpoint` / `connections_endpoint` on `RELAY_VERSION = 1`.
   Owns Computer directory, lease authority, Preview subdomain routing
   (`PreviewSubdomainRoute`), in-memory OAuth state-hash callback routing
   (`OAuthCallbackRouter`), and Remote Desktop WebSocket ticket routing
   (`DesktopTicketRouter`) over Relay Media Stream.
 - `crates/gateway/relay-server/` (`talos-relay-server`): independent Talos Relay
-  Server decoupled via the `RelayAuthority` trait, providing bounded HTTP/SSE
-  forwarding and bidirectional `RelayLane::Media` streams over outbound WSS,
-  with zero dependency on `talos-connections` or `talos-store`.
-- `crates/orchestration/router/` (`talos-router`): Agent binding and dispatch.
-- `crates/gateway/`: shared Gateway API (`core`), HTTP (`http`), JSON-RPC
+  Server decoupled via the `RelayAuthority` trait, speaking `RELAY_VERSION = 1`
+  for bounded HTTP/SSE forwarding and bidirectional `RelayLane::Media` streams over
+  outbound WSS, with zero dependency on `talos-connections` or `talos-store`.
+- `crates/gateway/`: concrete `ServiceGateway` (`core`), HTTP (`http`), JSON-RPC
   `app-server`, and protocol definitions (`app-protocol`).
 - `crates/gateway/sdk/`: Rust client (`talos-sdk`) for Gateway and App Server.
 
@@ -81,11 +89,12 @@ All crates under `crates/agent/*` are strictly stateless with zero `talos-store`
 
 - `crates/app/talos-base/`: shared runtime composition for product binaries and
   embedded clients. `server` gates channel orchestration and HTTP server
-  assembly, while `relay-client` composes personal outbound publishing. Personal
+  assembly, while `relay-client` composes personal outbound publishing over
+  `connectionsEndpoint` / `connections_endpoint` (`RELAY_VERSION = 1`). Personal
   entry points do not depend on Server implementation libraries.
-- `crates/app/talos-files/` (`talos-files`, renamed from `talos-worker-files`):
-  single-node file catalog, validation, and object storage (`FileService`),
-  retaining both local filesystem (`data/uploads/`) and S3 backends via OpenDAL.
+- `crates/app/talos-files/` (`talos-files`): single-node file catalog, validation,
+  and object storage (`FileService`), retaining both local filesystem
+  (`data/uploads/`) and S3 backends via OpenDAL.
 - `crates/app/talos-upgrade/`: release upgrade capability.
 - `apps/sdk-embedded/`: in-process Rust SDK (`talos-sdk-embedded`).
 - `apps/app-server-test-client/`: JSON-RPC App Server test client (`talos-app-server-test-client`).

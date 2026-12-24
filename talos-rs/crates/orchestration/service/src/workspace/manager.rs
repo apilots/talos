@@ -206,7 +206,7 @@ impl Workspace {
     ) -> AgentFuture<'_, TalosResult<GitCheckoutResponse>> {
         Box::pin(async move {
             environment_actor(&context)?;
-            crate::workspace::fs::worktree::inspect(&directory).await
+            crate::workspace::worktree::inspect(&directory).await
         })
     }
     pub fn worktree(

@@ -1,58 +1,50 @@
-mod agent;
-pub mod agent_harness;
-pub mod config;
-pub mod manager;
-pub mod runtime;
-pub mod workspace;
+//! Talos orchestration service organized into seven core domains and root modules.
 
 mod access;
 mod account;
+mod agents;
 pub mod automation;
+pub mod computer;
+pub mod config;
 mod desktop;
-mod history;
-
+pub mod file;
 mod model;
-mod native_jobs;
-mod node;
+pub mod plugins;
 mod profile;
 mod project;
 mod service;
-mod session;
+mod sessions;
 mod timeline;
-mod turn;
+mod turns;
+pub mod workspace;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod test_support;
 
 pub use access::Actor;
 pub use account::AccountService;
-#[cfg(test)]
-pub(crate) use agent::message_queue::SessionMessageQueueService;
-pub use agent_harness::create_agent_harness;
-#[cfg(any(test, feature = "test-support"))]
-pub use agent_harness::test_support as turn_test_support;
 pub use agent_protocol::managed_files::{FileByteStream, FileContent};
-pub use desktop::DesktopIngress;
-pub use history::SessionHistoryService;
-pub use native_jobs::{
+pub use automation::{
     NativeJobFuture, NativeJobHost, NativeJobPauseUpdate, NativeJobRuntime, ResolvedNativeJobs,
 };
-pub use node::{
-    ComputerManagement, CreateNodeRequest, GetNodeRequest, NodeAccess, RotateCredentialRequest,
+pub use computer::{
+    read_trusted_ca, ComputerManagement, CreateNodeRequest, ExecutionHost, ExecutionManagement,
+    ExecutionRuntime, GetNodeRequest, ManagementHost, NodeAccess, RotateCredentialRequest,
+    SessionResources,
 };
+pub use desktop::DesktopIngress;
+pub use file::FileGateway;
+pub use plugins::McpPersonalCallback;
 pub use profile::ProfileUsageRetention;
-pub use service::{FileGateway, McpPersonalCallback, ServiceResult, TalosService};
+pub use service::{ServiceResult, TalosService};
 pub use timeline::{
     TimelineCursorStatus, TimelineEventService, TimelineEventStream, TimelineSubscribeCommand,
     TimelineSubscription, TimelineSubscriptionCloseReason, TimelineSubscriptionClosed,
     TimelineSubscriptionMessage, TimelineSubscriptionService,
 };
-pub use turn::{ExecutionCapabilities, LocalResourceBinder};
+pub use turns::{ExecutionCapabilities, LocalResourceBinder};
 
-pub use service::ManagementHost;
+#[cfg(test)]
+pub(crate) use turns::SessionMessageQueueService;
 
-#[cfg(any(test, feature = "test-support"))]
-mod test_runtime;
-
-mod tls_trust;
-pub use tls_trust::read_trusted_ca;
+pub use talos_browser::run_stdio as run_browser_mcp;

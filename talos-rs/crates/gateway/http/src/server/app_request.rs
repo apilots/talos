@@ -119,16 +119,15 @@ pub(super) async fn dispatch(
         state.app.clone(),
         state.base_config.agent.timeline_replay_batch_size,
     );
-    let response = adapter
-        .dispatch(
-            &actor,
-            ClientRequest {
-                computer_id: None,
-                method,
-                params,
-            },
-        )
-        .await
-        .map_err(|error| ApiError::from_talos_error(error.into()))?;
+    let response = Box::pin(adapter.dispatch(
+        &actor,
+        ClientRequest {
+            computer_id: None,
+            method,
+            params,
+        },
+    ))
+    .await
+    .map_err(|error| ApiError::from_talos_error(error.into()))?;
     Ok(api_success(response.body).into_response())
 }

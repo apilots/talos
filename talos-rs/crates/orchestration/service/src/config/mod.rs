@@ -2,9 +2,10 @@
 use std::sync::{Arc, RwLock};
 use talos_config::{Config, ConfigStore, YamlConfigStore};
 use talos_llm_provider::ReloadableLlmProviderRouter;
+mod facade;
 mod service;
 mod types;
-use crate::manager::plugins::{McpCredentialStore, PluginManagerService};
+use crate::plugins::{McpCredentialStore, PluginManagerService};
 pub use service::ConfigService;
 pub use types::{ConfigReloadHook, ConfigReloadPlan, ConfigReloadTrigger};
 
@@ -14,7 +15,7 @@ pub(crate) fn service(
     plugins: PluginManagerService,
     mcp: Arc<talos_mcp::TalosMcpRuntime>,
     credentials: McpCredentialStore,
-    agents: crate::manager::definitions::AgentDefinitions,
+    agents: crate::agents::AgentDefinitions,
     output_logs_changed: talos_guard_task::GuardTaskHandle,
 ) -> ConfigService {
     let initial = active
@@ -55,8 +56,8 @@ pub(crate) fn service(
         candidate.validate_runtime()?;
         crate::workspace::MemoryService::validate_config(&candidate)?;
         let agent_plan = agents.prepare_config(candidate.clone())?;
-        crate::runtime::create_llm_provider(&candidate)?;
-        let update = crate::runtime::mcp::prepare(
+        crate::model::create_llm_provider(&candidate)?;
+        let update = crate::plugins::prepare_mcp(
             &mcp,
             &candidate.agent.kernel,
             plugins.mcp_servers()?.servers,

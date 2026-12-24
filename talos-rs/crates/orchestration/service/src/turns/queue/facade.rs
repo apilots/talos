@@ -1,0 +1,101 @@
+use crate::{Actor, ServiceResult, TalosService};
+use agent_protocol::{QueueCommand, QueueReply};
+use talos_types::*;
+
+impl TalosService {
+    async fn queue_operation(
+        &self,
+        actor: &Actor,
+        id: &str,
+        command: QueueCommand,
+    ) -> ServiceResult<QueueReply> {
+        let session = self.access.load_session(actor, id).await?;
+        if !matches!(command, QueueCommand::List) {
+            self.sessions.ensure_execution_supported(id).await?;
+        }
+        self.turns.queue_command(&session, command).await
+    }
+    pub async fn add_queued_message(
+        &self,
+        actor: &Actor,
+        request: MessageQueueAddRequest,
+    ) -> ServiceResult<MessageQueue> {
+        Ok(self
+            .queue_operation(actor, &request.session_id, QueueCommand::Add(request.input))
+            .await?
+            .queue)
+    }
+    pub async fn list_message_queue(
+        &self,
+        actor: &Actor,
+        request: MessageQueueListRequest,
+    ) -> ServiceResult<MessageQueue> {
+        Ok(self
+            .queue_operation(actor, &request.session_id, QueueCommand::List)
+            .await?
+            .queue)
+    }
+    pub async fn update_queued_message(
+        &self,
+        actor: &Actor,
+        request: MessageQueueUpdateRequest,
+    ) -> ServiceResult<MessageQueue> {
+        Ok(self
+            .queue_operation(
+                actor,
+                &request.session_id,
+                QueueCommand::Update {
+                    message_id: request.message_id,
+                    input: request.input,
+                },
+            )
+            .await?
+            .queue)
+    }
+    pub async fn delete_queued_message(
+        &self,
+        actor: &Actor,
+        request: MessageQueueDeleteRequest,
+    ) -> ServiceResult<MessageQueue> {
+        Ok(self
+            .queue_operation(
+                actor,
+                &request.session_id,
+                QueueCommand::Delete(request.message_id),
+            )
+            .await?
+            .queue)
+    }
+    pub async fn reorder_message_queue(
+        &self,
+        actor: &Actor,
+        request: MessageQueueReorderRequest,
+    ) -> ServiceResult<MessageQueue> {
+        Ok(self
+            .queue_operation(
+                actor,
+                &request.session_id,
+                QueueCommand::Reorder {
+                    message_ids: request.message_ids,
+                },
+            )
+            .await?
+            .queue)
+    }
+    pub async fn start_queued_message(
+        &self,
+        actor: &Actor,
+        request: MessageQueueStartRequest,
+    ) -> ServiceResult<StartTurnResponse> {
+        self.queue_operation(
+            actor,
+            &request.session_id,
+            QueueCommand::Start {
+                message_id: request.message_id,
+            },
+        )
+        .await?
+        .started
+        .ok_or_else(|| TalosError::internal("Missing queue admission receipt"))
+    }
+}

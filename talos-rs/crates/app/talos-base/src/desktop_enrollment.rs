@@ -24,7 +24,7 @@ pub(crate) struct ComputerEnrollment<'a> {
     pub account: &'a talos_service::AccountService,
     pub auth: &'a std::sync::Arc<dyn talos_auth::AuthService>,
     pub connections_session: &'a std::sync::Arc<tokio::sync::Mutex<Option<ConnectionsSession>>>,
-    pub execution: &'a talos_service::runtime::ExecutionRuntime,
+    pub execution: &'a talos_service::ExecutionRuntime,
     pub device_name: &'a str,
     pub registration_failures: &'a tokio::sync::watch::Sender<Option<talos_error::ApiError>>,
 }

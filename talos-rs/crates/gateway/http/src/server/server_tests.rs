@@ -144,7 +144,7 @@ struct TestStateConfig {
     auth_disabled: bool,
     lifecycle: Arc<ServerLifecycle>,
     config_store: Option<Arc<dyn ConfigStore>>,
-    plugins: Option<talos_service::manager::plugins::PluginManagerService>,
+    plugins: Option<talos_service::plugins::PluginManagerService>,
     execution_fixture: Option<ExecutionEventFixture>,
     held_turn: Option<Arc<tokio::sync::Notify>>,
     nodes: Option<talos_service::NodeAccess>,
@@ -169,11 +169,11 @@ impl Default for TestStateConfig {
 }
 
 async fn build_test_state(config: TestStateConfig) -> Arc<HttpApiState> {
-    state_with_store(config).await.0
+    Box::pin(state_with_store(config)).await.0
 }
 
 async fn state_with_store(config: TestStateConfig) -> (Arc<HttpApiState>, Arc<SqliteSessionStore>) {
-    let (state, store, _) = state_with_journal(config).await;
+    let (state, store, _) = Box::pin(state_with_journal(config)).await;
     (state, store)
 }
 
@@ -223,7 +223,7 @@ async fn state_with_journal(
     memory.rebuild_known_scopes().await.unwrap();
     let reload_hook = test_config_reload_hook(config.base_config.clone());
     let plugins = config.plugins.unwrap_or_else(|| {
-        talos_service::manager::plugins::PluginManagerService::new(
+        talos_service::plugins::PluginManagerService::new(
             config.base_config.agent.kernel.plugins.clone(),
             config.base_config.agent.kernel.skills.clone(),
         )
@@ -319,14 +319,13 @@ async fn state_with_journal(
             .or(waiting_identity);
         seed_execution_fixture(&execution_store, &execution_config, fixture).await;
     }
-    let harness = http_fixture_harness(execution_store.clone(), config.held_turn);
     let worktrees = Arc::new(talos_service::workspace::WorktreeService::new(
         execution_store.clone(),
         execution_directory.path().to_owned(),
     ));
     let config_lock = Arc::new(std::sync::RwLock::new(execution_config));
     let environment = Arc::new(
-        talos_service::manager::Manager::new(config_lock.clone(), Some(std::env::temp_dir()))
+        talos_service::computer::Manager::new(config_lock.clone(), Some(std::env::temp_dir()))
             .with_execution_history(execution_store.clone())
             .with_files(Some(files))
             .with_worktrees(worktrees.clone())
@@ -335,12 +334,9 @@ async fn state_with_journal(
             .with_plugin_manager(plugins),
     );
     let peer_id = uuid::Uuid::new_v4().to_string();
-    let capabilities = ExecutionCapabilities::for_harness(
+    let capabilities = http_fixture_capabilities(
         execution_store.clone(),
-        vec![(
-            talos_agent::ProviderInstanceKey::Shared(talos_types::AgentProviderKind::Kernel),
-            harness,
-        )],
+        config.held_turn,
         environment,
         worktrees,
         config_lock,
@@ -510,28 +506,38 @@ struct HttpFixtureProvider {
     capabilities: agent_protocol::AgentCapabilities,
 }
 
-fn http_fixture_harness(
+#[inline(never)]
+fn http_fixture_capabilities(
     store: Arc<talos_store::SqliteExecutionStore>,
     held_turn: Option<Arc<tokio::sync::Notify>>,
-) -> Arc<dyn talos_agent::AgentHarness> {
-    talos_service::create_agent_harness(
+    environment: Arc<dyn agent_protocol::NodeEnvironment>,
+    worktrees: Arc<talos_service::workspace::WorktreeService>,
+    config_lock: Arc<std::sync::RwLock<talos_types::TalosConfig>>,
+    peer_id: String,
+) -> ExecutionCapabilities {
+    let provider = HttpFixtureProvider {
+        held_turn,
+        store: store.clone(),
+        capabilities: agent_protocol::AgentCapabilities {
+            context_compaction: true,
+            durable_continuation: true,
+            user_actions: vec![
+                agent_protocol::AgentUserActionKind::Question,
+                agent_protocol::AgentUserActionKind::DynamicToolResult,
+            ],
+            ..Default::default()
+        },
+    };
+    ExecutionCapabilities::for_provider(
         talos_types::AgentProviderKind::Kernel,
         None,
-        HttpFixtureProvider {
-            held_turn,
-            store: store.clone(),
-            capabilities: agent_protocol::AgentCapabilities {
-                context_compaction: true,
-                durable_continuation: true,
-                user_actions: vec![
-                    agent_protocol::AgentUserActionKind::Question,
-                    agent_protocol::AgentUserActionKind::DynamicToolResult,
-                ],
-                ..Default::default()
-            },
-        },
+        provider,
         store,
         Default::default(),
+        environment,
+        worktrees,
+        config_lock,
+        peer_id,
     )
 }
 impl talos_agent::AgentProvider for HttpFixtureProvider {

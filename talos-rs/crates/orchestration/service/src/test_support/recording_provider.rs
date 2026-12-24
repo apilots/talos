@@ -1,5 +1,4 @@
 //! Scripted Provider for Turn tests. The real Harness owns admission and settlement.
-use super::*;
 use agent_protocol::{AgentInputParams, AgentRunParams, AgentSessionContext};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -8,7 +7,8 @@ use talos_agent::{
     AgentOperationControl, AgentProvider, AgentSession, SessionTurnParams, SessionTurnResult,
 };
 use talos_agent_api::{
-    AgentMessageBlockContent, AgentMessageRole, AgentStopReason, AgentToolResult,
+    AgentMessageBlockContent, AgentMessageBlockStatus, AgentMessageRole, AgentMessageStatus,
+    AgentStopReason, AgentToolResult,
 };
 use talos_error::{TalosError, TalosResult};
 use talos_types::talos::StopReason;
@@ -18,13 +18,13 @@ use tokio::sync::Notify;
 pub(crate) struct RecordingAgentExecution {
     pub(crate) extra_rich_input: Vec<agent_protocol::AgentUserContentKind>,
     // The execution runtime owns this provider. A strong link back would leak the fixture.
-    pub(crate) runtime: Mutex<std::sync::Weak<crate::test_runtime::TestRuntimeHandle>>,
+    pub(crate) runtime: Mutex<std::sync::Weak<crate::test_support::runtime::TestRuntimeHandle>>,
     pub(crate) execution_store: Mutex<Option<Arc<talos_store::SqliteExecutionStore>>>,
     pub(crate) stream_requests: Mutex<Vec<AgentRunParams>>,
     pub(crate) stream_request_received: Notify,
     pub(crate) input_delivery_error: Mutex<Option<talos_error::TalosError>>,
     pub(crate) provider_error: Mutex<Option<talos_error::TalosError>>,
-    pub(crate) admission_fault: Arc<Mutex<crate::test_runtime::AdmissionFault>>,
+    pub(crate) admission_fault: Arc<Mutex<crate::test_support::runtime::AdmissionFault>>,
     pub(crate) hold_input_delivery: Mutex<bool>,
     pub(crate) input_delivery_started: Notify,
     pub(crate) input_delivery_release: Notify,

@@ -1,0 +1,288 @@
+#![cfg_attr(any(test, feature = "test-support"), allow(dead_code))]
+#[cfg(test)]
+pub(crate) mod automation;
+#[cfg(test)]
+pub(crate) mod config;
+#[cfg(test)]
+pub(crate) mod counting_storage;
+#[cfg(test)]
+pub(crate) mod harness;
+#[cfg(test)]
+pub(crate) mod recording_provider;
+pub(crate) mod runtime;
+#[cfg(test)]
+pub(crate) mod service_fixture;
+#[cfg(test)]
+pub(crate) mod turn;
+
+#[cfg(test)]
+pub(crate) use unit_helpers::*;
+
+#[cfg(test)]
+mod unit_helpers {
+    use std::path::Path;
+    pub(crate) use talos_store::test_support::{
+        last_projected_event, test_session_record, DeliveryCommit, ProjectTestEvents,
+        TestExecutionEvents,
+    };
+
+    use sqlx::SqlitePool;
+    use talos_agent_api::{
+        AgentEvent, AgentEventPayload, AgentMessage, AgentMessageBlockCompleted,
+        AgentMessageBlockStarted, AgentMessageBlockStatus, AgentMessageStarted, AgentMessageStatus,
+        AgentUserContent, AgentUserInput,
+    };
+    use talos_store::session::SessionStore;
+
+    pub(crate) async fn run_test_migrations(pool: &SqlitePool) {
+        let migration_dir =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite");
+        talos_store::migration::run_migrations(pool, &migration_dir)
+            .await
+            .expect("test migrations should run");
+    }
+
+    pub(crate) fn start_turn_request(
+        session_id: &str,
+        text: &str,
+    ) -> talos_types::StartTurnRequest {
+        talos_types::StartTurnRequest {
+            provider_kind: Some(talos_types::AgentProviderKind::Kernel),
+            git_placement: None,
+            node_id: None,
+            session_id: session_id.to_string(),
+            input: test_user_input(text),
+            model_selection: None,
+            user_permission_mode: None,
+            project_id: None,
+            current_directory: None,
+            client_request_id: None,
+        }
+    }
+
+    pub(crate) fn test_user_input(text: impl Into<String>) -> AgentUserInput {
+        AgentUserInput {
+            content: vec![AgentUserContent::Text { text: text.into() }],
+        }
+    }
+
+    pub(crate) async fn timeline_fixture() -> (
+        std::sync::Arc<talos_store::session::SqliteSessionStore>,
+        crate::TimelineEventService,
+    ) {
+        let storage = talos_store::in_memory_storage().await.unwrap();
+        let store = std::sync::Arc::new(
+            talos_store::session::SqliteSessionStore::new(storage)
+                .await
+                .expect("Session Store should initialize"),
+        );
+        let service = crate::TimelineEventService::new(store.clone());
+        (store, service)
+    }
+
+    pub(crate) async fn admit_empty_user_turn(
+        store: &talos_store::session::SqliteSessionStore,
+        identity: &talos_agent_api::AgentTurnRef,
+        message_id: &str,
+    ) -> DeliveryCommit {
+        let message = AgentMessage {
+            message_id: message_id.to_string(),
+            turn_id: identity.turn_id.clone(),
+            role: talos_agent_api::AgentMessageRole::User,
+            status: AgentMessageStatus::Completed,
+            blocks: Vec::new(),
+            created_at: 10,
+            completed_at: Some(10),
+        };
+        commit_test_running_turn(store, identity.clone(), message).await
+    }
+
+    pub(crate) async fn complete_test_turn(
+        store: &talos_store::session::SqliteSessionStore,
+        identity: &talos_agent_api::AgentTurnRef,
+        sequence: u64,
+        occurred_at: i64,
+    ) -> DeliveryCommit {
+        let event = canonical_event(
+            identity.clone(),
+            sequence,
+            occurred_at,
+            AgentEventPayload::TurnCompleted(talos_agent_api::AgentTurnCompleted {
+                stop_reason: talos_agent_api::AgentStopReason::EndTurn,
+            }),
+        );
+        store
+            .project_test_events(TestExecutionEvents::new(vec![event]))
+            .await
+            .expect("terminal event should commit")
+    }
+
+    pub(crate) fn canonical_event(
+        identity: talos_agent_api::AgentTurnRef,
+        sequence: u64,
+        occurred_at: i64,
+        payload: AgentEventPayload,
+    ) -> AgentEvent {
+        AgentEvent {
+            identity,
+            sequence,
+            occurred_at,
+            payload,
+        }
+    }
+
+    pub(crate) fn canonical_user_admission(
+        identity: talos_agent_api::AgentTurnRef,
+        message: AgentMessage,
+        sequence: u64,
+        include_turn_started: bool,
+    ) -> Vec<AgentEvent> {
+        let mut events = Vec::new();
+        let message_sequence = if include_turn_started {
+            sequence.saturating_add(1)
+        } else {
+            sequence
+        };
+        if include_turn_started {
+            events.push(AgentEvent {
+                identity: identity.clone(),
+                sequence,
+                occurred_at: message.created_at,
+                payload: AgentEventPayload::TurnStarted(talos_agent_api::AgentTurnStarted {}),
+            });
+        }
+        events.extend(canonical_completed_message_events(
+            identity,
+            message,
+            message_sequence,
+        ));
+        events
+    }
+
+    pub(crate) fn canonical_completed_message_events(
+        identity: talos_agent_api::AgentTurnRef,
+        message: AgentMessage,
+        mut sequence: u64,
+    ) -> Vec<AgentEvent> {
+        let mut events = Vec::new();
+        let mut started_message = message.clone();
+        started_message.status = AgentMessageStatus::InProgress;
+        started_message.blocks.clear();
+        started_message.completed_at = None;
+        events.push(AgentEvent {
+            identity: identity.clone(),
+            sequence,
+            occurred_at: message.created_at,
+            payload: AgentEventPayload::MessageStarted(AgentMessageStarted {
+                message: started_message,
+            }),
+        });
+        sequence = sequence.saturating_add(1);
+        for block in &message.blocks {
+            let mut started_block = block.clone();
+            started_block.status = AgentMessageBlockStatus::Running;
+            started_block.completed_at = None;
+            events.push(AgentEvent {
+                identity: identity.clone(),
+                sequence,
+                occurred_at: block.started_at,
+                payload: AgentEventPayload::MessageBlockStarted(AgentMessageBlockStarted {
+                    message_id: message.message_id.clone(),
+                    block: started_block,
+                }),
+            });
+            sequence = sequence.saturating_add(1);
+            events.push(AgentEvent {
+                identity: identity.clone(),
+                sequence,
+                occurred_at: block.completed_at.unwrap_or(block.started_at),
+                payload: AgentEventPayload::MessageBlockCompleted(AgentMessageBlockCompleted {
+                    message_id: message.message_id.clone(),
+                    block: block.clone(),
+                }),
+            });
+            sequence = sequence.saturating_add(1);
+        }
+        events.push(AgentEvent {
+            identity,
+            sequence,
+            occurred_at: message.completed_at.unwrap_or(message.created_at),
+            payload: AgentEventPayload::MessageCompleted(message),
+        });
+        events
+    }
+
+    pub(crate) async fn commit_test_running_turn(
+        store: &talos_store::session::SqliteSessionStore,
+        identity: talos_agent_api::AgentTurnRef,
+        message: AgentMessage,
+    ) -> DeliveryCommit {
+        if store
+            .get_session_record(&identity.session_id)
+            .await
+            .unwrap()
+            .is_none()
+        {
+            store
+                .insert_session_record(&test_session_record(&identity.session_id))
+                .await
+                .unwrap();
+        }
+        store
+            .project_test_events(TestExecutionEvents::new(canonical_user_admission(
+                identity, message, 1, true,
+            )))
+            .await
+            .expect("canonical test Turn admission should commit")
+    }
+
+    /// Reuse a real execution environment with deterministic fixture config and host paths.
+    pub(crate) async fn test_environment_capabilities(
+        config: talos_types::TalosConfig,
+    ) -> (
+        crate::turns::ExecutionCapabilities,
+        tempfile::TempDir,
+        std::sync::Arc<talos_store::SqliteExecutionStore>,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let store = std::sync::Arc::new(
+            talos_store::SqliteExecutionStore::open(&directory.path().join("execution.sqlite"))
+                .await
+                .unwrap(),
+        );
+        let environment = std::sync::Arc::new(
+            crate::computer::Manager::new(
+                std::sync::Arc::new(std::sync::RwLock::new(config.clone())),
+                Some(std::env::temp_dir()),
+            )
+            .with_execution_history(store.clone())
+            .with_worktrees(std::sync::Arc::new(
+                crate::workspace::WorktreeService::new(
+                    store.clone(),
+                    config.talos_paths().talos_home.clone(),
+                ),
+            )),
+        );
+        let mut capabilities = crate::turns::ExecutionCapabilities::with_environment(environment);
+        capabilities.execution_store = Some(store.clone());
+        capabilities.management_targets = Some(std::sync::Arc::new(
+            talos_types::AgentProviderKind::ALL
+                .into_iter()
+                .map(talos_agent::ProviderInstanceKey::Shared)
+                .collect(),
+        ));
+        (capabilities, directory, store)
+    }
+
+    pub(crate) async fn session_service(
+        store: std::sync::Arc<dyn talos_store::session::SessionStore>,
+        projects: std::sync::Arc<dyn talos_store::project::ProjectStore>,
+        config: talos_types::TalosConfig,
+    ) -> (crate::sessions::SessionService, tempfile::TempDir) {
+        let (capabilities, directory, _) = test_environment_capabilities(config).await;
+        (
+            crate::sessions::SessionService::new(store, projects, None, &capabilities),
+            directory,
+        )
+    }
+}

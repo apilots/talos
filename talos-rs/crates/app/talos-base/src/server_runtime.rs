@@ -18,7 +18,7 @@ pub struct TalosServerRuntime {
     lifecycle: Arc<ServerLifecycle>,
     automation: Automation,
     _native_job_host: Arc<dyn talos_service::NativeJobHost>,
-    execution_host: Option<Arc<talos_service::runtime::ExecutionHost>>,
+    execution_host: Option<Arc<talos_service::ExecutionHost>>,
     resource_stop: tokio_util::sync::CancellationToken,
     _resource_stop_guard: Arc<tokio_util::sync::DropGuard>,
     connections_session:
