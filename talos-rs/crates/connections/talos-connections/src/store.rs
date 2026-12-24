@@ -1,4 +1,6 @@
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use sqlx::sqlite::{SqliteConnectOptions, SqliteRow};
 use sqlx::{Connection, Row, SqliteConnection};
@@ -198,15 +200,27 @@ pub struct StoredNode {
 #[derive(Clone)]
 pub struct ConnectionsStore {
     pool: sqlx::SqlitePool,
+    read_count: Arc<AtomicU64>,
 }
 
 impl ConnectionsStore {
     pub fn new(pool: sqlx::SqlitePool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            read_count: Arc::new(AtomicU64::new(0)),
+        }
     }
 
     pub fn pool(&self) -> &sqlx::SqlitePool {
         &self.pool
+    }
+
+    pub fn read_count(&self) -> u64 {
+        self.read_count.load(Ordering::Relaxed)
+    }
+
+    pub fn reset_read_count(&self) {
+        self.read_count.store(0, Ordering::Relaxed);
     }
 
     pub async fn insert_node(&self, node: &StoredNode) -> TalosResult<()> {
@@ -250,6 +264,7 @@ impl ConnectionsStore {
     }
 
     pub async fn get_node(&self, node_id: &str) -> TalosResult<Option<StoredNode>> {
+        self.read_count.fetch_add(1, Ordering::Relaxed);
         let row = sqlx::query(&format!(
             "SELECT {NODE_COLUMNS} FROM agent_nodes WHERE node_id = ?"
         ))
@@ -279,6 +294,7 @@ impl ConnectionsStore {
             .begin()
             .await
             .map_err(storage_error("begin Computer directory read"))?;
+        self.read_count.fetch_add(2, Ordering::Relaxed);
 
         let filter = "owner_user_id = ? AND revoked = 0 \
             AND (? IS NULL OR instr(lower(display_name), lower(?)) > 0)";

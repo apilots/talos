@@ -11,7 +11,6 @@ use std::{
 use talos_app_protocol::relay::{
     HostToRelay, RelayLane, RelayToHost, RELAY_MAX_FRAME_BYTES, RELAY_VERSION,
 };
-use talos_auth::Actor;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use tokio_util::sync::CancellationToken;
 
@@ -34,25 +33,24 @@ impl RelayServer {
             return Err(invalid("Product relay authentication is required."));
         };
         let guard = self.inner.authority.lock_lifecycle(&auth.node_id).await;
-        let principal = self.inner.authority.authenticate_lease(&auth).await?;
-        if principal.node_id != auth.node_id {
-            return Err(invalid("Product relay lease does not match host node."));
-        }
-        self.inner
-            .authority
-            .authorize_target(
-                &Actor::regular(principal.owner_user_id.clone()),
-                &auth.node_id,
-            )
-            .await?;
+        let principal = self.inner.authority.revalidate_connection(&auth).await?;
         let lifetime = principal.cancellation;
+        let mut deadline_rx = principal.deadline;
+        if *deadline_rx.borrow_and_update() <= tokio::time::Instant::now() {
+            return Err(TalosError::new(
+                ErrorCode::ResourceExpired,
+                "Product relay lease has expired.",
+            ));
+        }
         let (connection, receivers) = Connection::new(auth);
-        let previous = self
-            .inner
-            .connections
-            .write()
-            .await
-            .insert(connection.auth.node_id.clone(), connection.clone());
+        let previous = {
+            let mut connections = self.inner.connections.write().await;
+            let previous = connections.insert(connection.auth.node_id.clone(), connection.clone());
+            self.inner
+                .presence
+                .mark_connected(&connection.auth.node_id, connection.id);
+            previous
+        };
         if let Some(previous) = previous {
             previous.cancel.cancel();
         }
@@ -133,25 +131,56 @@ impl RelayServer {
             }
             Ok(())
         };
+        let fallback_interval = self.validation_interval;
         let validity = async {
-            let mut interval = tokio::time::interval(Duration::from_secs(1));
+            let mut fallback = tokio::time::interval_at(
+                tokio::time::Instant::now() + fallback_interval,
+                fallback_interval,
+            );
+            fallback.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut current_deadline = *deadline_rx.borrow_and_update();
+            let sleep = tokio::time::sleep_until(current_deadline);
+            tokio::pin!(sleep);
             loop {
-                interval.tick().await;
-                let principal = self
-                    .inner
-                    .authority
-                    .authenticate_lease(&connection.auth)
-                    .await?;
-                if principal.node_id != connection.auth.node_id {
-                    return Err(invalid("Product relay lease no longer matches host node."));
+                tokio::select! {
+                    biased;
+                    () = &mut sleep => {
+                        return Err(TalosError::new(
+                            ErrorCode::ResourceExpired,
+                            "Product relay lease has expired.",
+                        ));
+                    }
+                    changed = deadline_rx.changed() => {
+                        match changed {
+                            Ok(()) => {
+                                let next_deadline = *deadline_rx.borrow_and_update();
+                                if next_deadline != current_deadline {
+                                    current_deadline = next_deadline;
+                                    sleep.as_mut().reset(current_deadline);
+                                }
+                            }
+                            Err(_) => return Ok(()),
+                        }
+                    }
+                    _ = fallback.tick() => {
+                        let principal = self
+                            .inner
+                            .authority
+                            .revalidate_connection(&connection.auth)
+                            .await?;
+                        let next_deadline = *principal.deadline.borrow();
+                        if next_deadline <= tokio::time::Instant::now() {
+                            return Err(TalosError::new(
+                                ErrorCode::ResourceExpired,
+                                "Product relay lease has expired.",
+                            ));
+                        }
+                        if next_deadline != current_deadline {
+                            current_deadline = next_deadline;
+                            sleep.as_mut().reset(current_deadline);
+                        }
+                    }
                 }
-                self.inner
-                    .authority
-                    .authorize_target(
-                        &Actor::regular(principal.owner_user_id),
-                        &connection.auth.node_id,
-                    )
-                    .await?;
             }
         };
         let result = tokio::select! {
@@ -168,6 +197,9 @@ impl RelayServer {
             {
                 current.remove(&connection.auth.node_id);
             }
+            self.inner
+                .presence
+                .mark_disconnected(&connection.auth.node_id, connection.id);
         }
         connection.fail_all().await;
         result

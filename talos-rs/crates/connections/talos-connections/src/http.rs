@@ -13,9 +13,11 @@ use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, patch, post, put};
 use axum::Router;
 use serde::Serialize;
+use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 use talos_app_protocol::requests::ServerCapabilities;
 use talos_auth::{
     Actor, AuthService, CloudLoginCancelRequest, CloudLoginPersistence, CloudLoginService,
@@ -24,7 +26,7 @@ use talos_auth::{
     UserService,
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_relay_server::RelayServer;
+use talos_relay_server::{RelayPresence, RelayServer};
 use talos_types::{
     ApiResponse, AuthLogoutResponse, CloudLoginCancelResponse, ComputerListRequest, ConnectionAuth,
     ConnectionHeartbeatRequest, ConnectionRegisterRequest, CreateNodeRequest,
@@ -32,7 +34,6 @@ use talos_types::{
     HEADER_CONNECTION_NODE_ID, PATH_CONNECTION_VERIFY,
 };
 use tokio_util::sync::CancellationToken;
-use tower_http::cors::CorsLayer;
 
 const MAX_PRODUCT_OP_BODY_BYTES: usize = 64 * 1024;
 const MAX_DESKTOP_FRAME_BYTES: usize = 64 * 1024;
@@ -48,6 +49,7 @@ pub struct ConnectionsConfig {
     pub preview_base_url: Option<String>,
     pub callback_origin: Option<String>,
     pub cloud_auth_url: Option<String>,
+    pub allowed_origins: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -61,6 +63,7 @@ pub struct ConnectionsServer {
     oauth_callbacks: Arc<OAuthCallbackRouter>,
     webui_dir: Option<PathBuf>,
     config: ConnectionsConfig,
+    allowed_origins: Arc<HashSet<String>>,
 }
 
 impl ConnectionsServer {
@@ -73,14 +76,23 @@ impl ConnectionsServer {
         let oauth_callbacks = Arc::new(OAuthCallbackRouter::new());
         let tickets = Arc::clone(&desktop_tickets);
         let callbacks = Arc::clone(&oauth_callbacks);
-        let directory = Arc::new(ConnectionsDirectory::new(store).with_revocation_callback(
-            Arc::new(move |computer_id| {
-                tickets.revoke_computer(computer_id);
-                callbacks.revoke_computer(computer_id);
-            }),
-        ));
-        let relay = RelayServer::new(directory.clone());
-        directory.attach_relay(relay.clone());
+        let presence = RelayPresence::new();
+        let directory = Arc::new(
+            ConnectionsDirectory::new(store, presence.clone()).with_revocation_callback(Arc::new(
+                move |computer_id| {
+                    tickets.revoke_computer(computer_id);
+                    callbacks.revoke_computer(computer_id);
+                },
+            )),
+        );
+        let relay = RelayServer::with_presence(directory.clone(), presence);
+        let allowed_origins = Arc::new(
+            config
+                .allowed_origins
+                .iter()
+                .filter_map(|origin| edge::normalize_origin(origin))
+                .collect(),
+        );
         Self {
             directory,
             relay,
@@ -91,7 +103,14 @@ impl ConnectionsServer {
             oauth_callbacks,
             webui_dir: None,
             config,
+            allowed_origins,
         }
+    }
+
+    #[must_use]
+    pub fn with_relay_validation_interval(mut self, interval: Duration) -> Self {
+        self.relay = self.relay.with_validation_interval(interval);
+        self
     }
 
     #[must_use]
@@ -167,7 +186,10 @@ impl ConnectionsServer {
             .fallback(edge::relay_fallback)
             .with_state(self.clone())
             .merge(self.relay.routes(shutdown))
-            .layer(CorsLayer::permissive())
+            .layer(axum::middleware::from_fn_with_state(
+                self.clone(),
+                edge::edge_origin_policy,
+            ))
             .layer(axum::middleware::from_fn_with_state(
                 self.clone(),
                 edge::preview_origin_isolation,

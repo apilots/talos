@@ -4,6 +4,15 @@ mod edge_tests;
 #[path = "connections_lifecycle_tests.rs"]
 mod lifecycle_tests;
 
+#[path = "connections_lease_v1_tests.rs"]
+mod lease_v1_tests;
+
+#[path = "connections_scale_tests.rs"]
+mod scale_tests;
+
+#[path = "connections_origin_tests.rs"]
+mod origin_tests;
+
 use super::*;
 use axum::http::StatusCode;
 use futures_util::{SinkExt, StreamExt};
@@ -552,6 +561,7 @@ async fn two_computers_relay_http_preview_oauth_and_offline_isolation() {
         preview_base_url: Some("https://preview.example.test/".into()),
         callback_origin: Some("https://cloud.example.test".into()),
         cloud_auth_url: None,
+        ..Default::default()
     })
     .await;
     let comp_a = h.create_computer("alice-token", "Studio-A").await;
@@ -743,6 +753,7 @@ async fn remote_desktop_websocket_routes_by_ticket_over_relay_media_stream() {
         preview_base_url: None,
         callback_origin: None,
         cloud_auth_url: None,
+        ..Default::default()
     })
     .await;
     let comp_a = h.create_computer("alice-token", "Desktop-A").await;

@@ -49,7 +49,10 @@ impl RelayServer {
             .authority
             .authenticate_lease(&connection.auth)
             .await?;
-        if principal.node_id != computer_id {
+        if principal.node_id != computer_id
+            || principal.cancellation.is_cancelled()
+            || *principal.deadline.borrow() <= tokio::time::Instant::now()
+        {
             return Err(state::unavailable());
         }
         self.forward(
@@ -85,7 +88,10 @@ impl RelayServer {
             .authority
             .authenticate_lease(&connection.auth)
             .await?;
-        if principal.node_id != computer_id {
+        if principal.node_id != computer_id
+            || principal.cancellation.is_cancelled()
+            || *principal.deadline.borrow() <= tokio::time::Instant::now()
+        {
             return Err(state::unavailable());
         }
         if principal.owner_user_id != actor.user_id {

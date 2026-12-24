@@ -104,7 +104,10 @@ pub(super) async fn desktop_stream_handler(
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Result<Response, StatusCode> {
-    if headers.contains_key(header::ORIGIN) && !same_origin(&headers) {
+    if headers.contains_key(header::ORIGIN)
+        && !same_origin(&headers)
+        && allowed_origin_header(&server, &headers).is_none()
+    {
         return Err(StatusCode::FORBIDDEN);
     }
     Ok(ws
@@ -221,6 +224,167 @@ fn same_origin(headers: &HeaderMap) -> bool {
         && origin[url::Position::BeforeHost..url::Position::AfterPort].eq_ignore_ascii_case(host)
 }
 
+pub(super) fn normalize_origin(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let parsed = url::Url::parse(trimmed).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https")
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.path() != "/"
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return None;
+    }
+    Some(parsed.origin().ascii_serialization())
+}
+
+fn allowed_origin_header(server: &ConnectionsServer, headers: &HeaderMap) -> Option<HeaderValue> {
+    let raw = headers.get(header::ORIGIN)?.to_str().ok()?.trim();
+    if raw.ends_with('/') {
+        return None;
+    }
+    let normalized = normalize_origin(raw)?;
+    if !server.allowed_origins.contains(&normalized) {
+        return None;
+    }
+    HeaderValue::from_str(raw).ok()
+}
+
+enum OriginDecision {
+    NoOrigin,
+    SameOrigin,
+    Allowed(HeaderValue),
+    Denied,
+}
+
+fn classify_origin(server: &ConnectionsServer, headers: &HeaderMap) -> OriginDecision {
+    if !headers.contains_key(header::ORIGIN) {
+        return OriginDecision::NoOrigin;
+    }
+    if same_origin(headers) {
+        return OriginDecision::SameOrigin;
+    }
+    match allowed_origin_header(server, headers) {
+        Some(value) => OriginDecision::Allowed(value),
+        None => OriginDecision::Denied,
+    }
+}
+
+fn strip_cors_headers(headers: &mut HeaderMap) {
+    for name in [
+        header::ACCESS_CONTROL_ALLOW_ORIGIN,
+        header::ACCESS_CONTROL_ALLOW_CREDENTIALS,
+        header::ACCESS_CONTROL_ALLOW_METHODS,
+        header::ACCESS_CONTROL_ALLOW_HEADERS,
+        header::ACCESS_CONTROL_EXPOSE_HEADERS,
+        header::ACCESS_CONTROL_MAX_AGE,
+    ] {
+        headers.remove(name);
+    }
+}
+
+fn append_vary(headers: &mut HeaderMap, value: &'static str) {
+    let already_present = headers
+        .get_all(header::VARY)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .any(|token| token.trim().eq_ignore_ascii_case(value));
+    if !already_present {
+        headers.append(header::VARY, HeaderValue::from_static(value));
+    }
+}
+
+fn preflight_allowed_response(origin: HeaderValue, req_headers: &HeaderMap) -> Response {
+    let allow_headers = req_headers
+        .get(header::ACCESS_CONTROL_REQUEST_HEADERS)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .and_then(|v| HeaderValue::from_str(v).ok())
+        .unwrap_or_else(|| {
+            HeaderValue::from_static("authorization, content-type, x-talos-computer")
+        });
+
+    let mut response = StatusCode::OK.into_response();
+    let headers = response.headers_mut();
+    headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_METHODS,
+        HeaderValue::from_static("GET, POST, PUT, PATCH, DELETE, OPTIONS"),
+    );
+    headers.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, allow_headers);
+    headers.insert(
+        header::ACCESS_CONTROL_MAX_AGE,
+        HeaderValue::from_static("600"),
+    );
+    append_vary(headers, "Origin");
+    append_vary(headers, "Access-Control-Request-Method");
+    append_vary(headers, "Access-Control-Request-Headers");
+    response
+}
+
+fn preflight_denied_response() -> Response {
+    let mut response = StatusCode::FORBIDDEN.into_response();
+    append_vary(response.headers_mut(), "Origin");
+    response
+}
+
+fn finalize_origin_response(decision: OriginDecision, mut response: Response) -> Response {
+    strip_cors_headers(response.headers_mut());
+    match decision {
+        OriginDecision::NoOrigin => response,
+        OriginDecision::SameOrigin | OriginDecision::Denied => {
+            append_vary(response.headers_mut(), "Origin");
+            response
+        }
+        OriginDecision::Allowed(origin) => {
+            append_vary(response.headers_mut(), "Origin");
+            response
+                .headers_mut()
+                .insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+            response
+        }
+    }
+}
+
+pub(super) async fn edge_origin_policy(
+    State(server): State<ConnectionsServer>,
+    request: Request<Body>,
+    next: Next,
+) -> Response {
+    if request.uri().path() == "/talos/product/connect" {
+        if request.headers().contains_key(header::ORIGIN) {
+            return preflight_denied_response();
+        }
+        return next.run(request).await;
+    }
+
+    let decision = classify_origin(&server, request.headers());
+    let is_preflight =
+        request.method() == Method::OPTIONS && !request.headers().contains_key(header::UPGRADE);
+    if is_preflight {
+        match decision {
+            OriginDecision::Denied => return preflight_denied_response(),
+            OriginDecision::Allowed(origin)
+                if request
+                    .headers()
+                    .contains_key(header::ACCESS_CONTROL_REQUEST_METHOD) =>
+            {
+                return preflight_allowed_response(origin, request.headers());
+            }
+            _ => {}
+        }
+    }
+
+    let response = next.run(request).await;
+    finalize_origin_response(decision, response)
+}
+
 pub(super) async fn preview_origin_isolation(
     State(server): State<ConnectionsServer>,
     mut request: Request<Body>,
@@ -245,18 +409,33 @@ pub(super) async fn preview_origin_isolation(
                 }
                 Err(error) => return ApiError(error).into_response(),
             };
+            let decision = classify_origin(&server, request.headers());
+            if request.method() == Method::OPTIONS {
+                match decision {
+                    OriginDecision::Denied => return preflight_denied_response(),
+                    OriginDecision::Allowed(origin)
+                        if request
+                            .headers()
+                            .contains_key(header::ACCESS_CONTROL_REQUEST_METHOD) =>
+                    {
+                        return preflight_allowed_response(origin, request.headers());
+                    }
+                    _ => {}
+                }
+            }
             match rewrite_preview_uri(request.uri(), &route.preview_id()) {
                 Ok(uri) => *request.uri_mut() = uri,
                 Err(error) => return ApiError(error).into_response(),
             }
-            match server
+            let response = match server
                 .relay
                 .forward_preview(&route.computer_id(), request)
                 .await
             {
                 Ok(response) => response,
                 Err(error) => ApiError(error).into_response(),
-            }
+            };
+            finalize_origin_response(decision, response)
         }
     }
 }
@@ -287,6 +466,7 @@ pub(super) async fn relay_fallback(
             .insert(RelayCallbackOrigin(origin.clone()));
     }
     let mut response = server.relay.forward(&actor, &computer_id, request).await?;
+    strip_cors_headers(response.headers_mut());
     let operation = response.headers_mut().remove(PRODUCT_OPERATION_HEADER);
     if response.status().is_success() {
         if let Some(op) = operation.as_ref().and_then(|v| v.to_str().ok()) {

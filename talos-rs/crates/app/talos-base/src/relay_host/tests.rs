@@ -27,9 +27,11 @@ impl TestRelayFixture {
             .await
             .unwrap();
         run_migrations(storage.pool()).await.unwrap();
-        let directory = Arc::new(ConnectionsDirectory::new(ConnectionsStore::new(
-            storage.pool().clone(),
-        )));
+        let presence = talos_relay_server::RelayPresence::new();
+        let directory = Arc::new(ConnectionsDirectory::new(
+            ConnectionsStore::new(storage.pool().clone()),
+            presence.clone(),
+        ));
         let owner = Actor::regular(owner_id);
         let now = chrono::Utc::now().timestamp();
         let created = directory
@@ -51,7 +53,7 @@ impl TestRelayFixture {
             .register(&credential, ConnectionRegisterRequest { system_info: None })
             .await
             .unwrap();
-        let relay = talos_relay_server::RelayServer::new(directory);
+        let relay = talos_relay_server::RelayServer::with_presence(directory, presence);
         let shutdown = CancellationToken::new();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = format!("http://{}", listener.local_addr().unwrap());

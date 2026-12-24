@@ -17,32 +17,79 @@ use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 const TALOS_WEBUI_DIR_ENV: &str = "TALOS_WEBUI_DIR";
+const TALOS_CONNECTIONS_ALLOWED_ORIGINS_ENV: &str = "TALOS_CONNECTIONS_ALLOWED_ORIGINS";
 
 #[tokio::main]
 async fn main() {
-    let command = std::env::args().nth(1);
-    if matches!(command.as_deref(), Some("--version" | "-V")) {
-        println!("talos-connections {}", env!("CARGO_PKG_VERSION"));
-        return;
-    }
-    if matches!(command.as_deref(), Some("--help" | "-h")) {
-        print_help();
-        return;
-    }
-    if let Some(arg) = command {
-        eprintln!("unknown talos-connections argument: {arg}");
-        print_help();
-        std::process::exit(2);
-    }
+    let cli_allowed_origins = match parse_cli_args() {
+        Ok(Some(origins)) => origins,
+        Ok(None) => return,
+        Err(message) => {
+            eprintln!("{message}");
+            print_help();
+            std::process::exit(2);
+        }
+    };
 
-    if let Err(error) = run().await {
+    if let Err(error) = run(cli_allowed_origins).await {
         talos_logging::report_error(&error);
         eprintln!("talos-connections error: {}", error.to_api_error().message);
         std::process::exit(1);
     }
 }
 
-async fn run() -> TalosResult<()> {
+fn parse_cli_args() -> Result<Option<Vec<String>>, String> {
+    let mut allowed_origins = Vec::new();
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--version" | "-V" => {
+                println!("talos-connections {}", env!("CARGO_PKG_VERSION"));
+                return Ok(None);
+            }
+            "--help" | "-h" => {
+                print_help();
+                return Ok(None);
+            }
+            "--allowed-origin" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| "missing value for --allowed-origin".to_string())?;
+                allowed_origins.push(value);
+            }
+            _ if arg.starts_with("--allowed-origin=") => {
+                let value = arg.trim_start_matches("--allowed-origin=");
+                if value.is_empty() {
+                    return Err("missing value for --allowed-origin".to_string());
+                }
+                allowed_origins.push(value.to_string());
+            }
+            _ => return Err(format!("unknown talos-connections argument: {arg}")),
+        }
+    }
+    Ok(Some(allowed_origins))
+}
+
+fn resolve_allowed_origins(cli_origins: Vec<String>) -> Vec<String> {
+    let mut origins = Vec::new();
+    if let Ok(env_val) = std::env::var(TALOS_CONNECTIONS_ALLOWED_ORIGINS_ENV) {
+        for part in env_val.split(',') {
+            let trimmed = part.trim();
+            if !trimmed.is_empty() {
+                origins.push(trimmed.to_string());
+            }
+        }
+    }
+    for origin in cli_origins {
+        let trimmed = origin.trim();
+        if !trimmed.is_empty() {
+            origins.push(trimmed.to_string());
+        }
+    }
+    origins
+}
+
+async fn run(cli_allowed_origins: Vec<String>) -> TalosResult<()> {
     if std::env::var_os("TALOS_CONFIG").is_none() {
         talos_config::refresh_default_config_template()?;
         talos_config::upgrade_default_config()?;
@@ -78,6 +125,7 @@ async fn run() -> TalosResult<()> {
     let cloud_auth_url =
         (!config.cloud.web_base_url.trim().is_empty()).then(|| config.cloud.web_base_url.clone());
     let webui_dir = resolve_webui_dir();
+    let allowed_origins = resolve_allowed_origins(cli_allowed_origins);
     let server = ConnectionsServer::new(
         store,
         auth,
@@ -85,6 +133,7 @@ async fn run() -> TalosResult<()> {
             preview_base_url: config.storage.files.preview_base_url.clone(),
             callback_origin,
             cloud_auth_url,
+            allowed_origins,
         },
     )
     .with_user_service(user_service)
@@ -193,7 +242,7 @@ fn canonical_or_original(path: PathBuf) -> PathBuf {
 
 fn print_help() {
     println!(
-        "Talos Connections {}\n\nUsage:\n  talos-connections\n  talos-connections --version\n  talos-connections --help",
+        "Talos Connections {}\n\nUsage:\n  talos-connections [--allowed-origin <ORIGIN>]\n  talos-connections --version\n  talos-connections --help\n\nEnv:\n  TALOS_CONNECTIONS_ALLOWED_ORIGINS  Comma-separated cross-origin browser origins",
         env!("CARGO_PKG_VERSION")
     );
 }

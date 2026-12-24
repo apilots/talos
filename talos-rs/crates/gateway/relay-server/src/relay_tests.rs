@@ -1,3 +1,6 @@
+#[path = "relay_lease_tests.rs"]
+mod lease_tests;
+
 use super::*;
 use axum::{
     body::{to_bytes, Body},
@@ -22,6 +25,7 @@ struct TestNode {
     runtime_policy: RuntimePolicy,
     lease_token: Option<String>,
     cancellation: CancellationToken,
+    deadline_tx: tokio::sync::watch::Sender<tokio::time::Instant>,
     heartbeats: u64,
 }
 
@@ -33,8 +37,19 @@ struct TestRelayAuthority {
 
 impl TestRelayAuthority {
     async fn register(&self, owner_user_id: &str, runtime_policy: RuntimePolicy) -> ConnectionAuth {
+        self.register_with_ttl(owner_user_id, runtime_policy, Duration::from_secs(90))
+            .await
+    }
+
+    async fn register_with_ttl(
+        &self,
+        owner_user_id: &str,
+        runtime_policy: RuntimePolicy,
+        ttl: Duration,
+    ) -> ConnectionAuth {
         let node_id = uuid::Uuid::new_v4().to_string();
         let token = format!("lease-{}", uuid::Uuid::new_v4());
+        let (deadline_tx, _) = tokio::sync::watch::channel(tokio::time::Instant::now() + ttl);
         self.nodes.write().await.insert(
             node_id.clone(),
             TestNode {
@@ -42,6 +57,7 @@ impl TestRelayAuthority {
                 runtime_policy,
                 lease_token: Some(token.clone()),
                 cancellation: CancellationToken::new(),
+                deadline_tx,
                 heartbeats: 0,
             },
         );
@@ -88,10 +104,17 @@ impl RelayAuthority for TestRelayAuthority {
                 "Invalid or revoked computer lease.",
             ));
         }
+        if *node.deadline_tx.borrow() <= tokio::time::Instant::now() {
+            return Err(TalosError::new(
+                ErrorCode::ResourceExpired,
+                "Computer lease has expired.",
+            ));
+        }
         Ok(RelayLeasePrincipal {
             node_id: auth.node_id.clone(),
             owner_user_id: node.owner_user_id.clone(),
             cancellation: node.cancellation.clone(),
+            deadline: node.deadline_tx.subscribe(),
         })
     }
 

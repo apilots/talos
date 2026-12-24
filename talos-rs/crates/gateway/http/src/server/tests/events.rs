@@ -184,3 +184,49 @@ async fn test_subscribe_timeline_events_filters_replay_by_turn() {
     assert!(body_text.contains("target turn output"));
     assert!(!body_text.contains(&ids[1]));
 }
+
+#[tokio::test]
+async fn test_direct_self_hosted_http_and_sse_remain_usable() {
+    let state = two_turns("direct self-hosted sse").await;
+    let server = HttpServer::new(
+        state.app.clone(),
+        state.event_service.clone(),
+        state.auth_service.clone(),
+        test_config(),
+        "127.0.0.1",
+        0,
+    );
+
+    let http_resp = server
+        .router()
+        .oneshot(
+            Request::builder()
+                .uri("/v1/sessions")
+                .header(axum::http::header::AUTHORIZATION, "Bearer static-token")
+                .header(axum::http::header::ORIGIN, "http://localhost:5173")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(http_resp.status(), StatusCode::OK);
+
+    let sse_resp = server
+        .router()
+        .oneshot(
+            Request::builder()
+                .uri("/v1/sessions/mock-session/events?close_when_idle=true")
+                .header(axum::http::header::AUTHORIZATION, "Bearer static-token")
+                .header(axum::http::header::ORIGIN, "http://localhost:5173")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(sse_resp.status(), StatusCode::OK);
+    assert_sse_headers(&sse_resp);
+    let body = axum::body::to_bytes(sse_resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert!(String::from_utf8_lossy(&body).contains("direct self-hosted sse"));
+}

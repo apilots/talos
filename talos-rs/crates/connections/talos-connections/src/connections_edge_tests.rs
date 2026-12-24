@@ -6,6 +6,7 @@ async fn health_and_capabilities_match_frontend_control_plane_contract() {
         preview_base_url: None,
         callback_origin: None,
         cloud_auth_url: Some("https://auth.example.test".into()),
+        ..Default::default()
     })
     .await;
 
@@ -599,6 +600,7 @@ async fn preview_subdomain_origin_isolation_blocks_control_plane_and_webui_and_r
             preview_base_url: Some("https://preview.example.test/".into()),
             callback_origin: None,
             cloud_auth_url: None,
+            ..Default::default()
         },
         Arc::new(TestAuthService),
         None,
@@ -703,6 +705,7 @@ async fn logout_revokes_pending_oauth_callbacks_and_desktop_tickets_for_actor_on
         preview_base_url: None,
         callback_origin: Some("https://cloud.example.test".into()),
         cloud_auth_url: None,
+        ..Default::default()
     })
     .await;
 
@@ -865,6 +868,7 @@ async fn cors_allows_cross_origin_control_plane_requests_while_preserving_previe
         preview_base_url: Some("https://preview.example.test/".into()),
         callback_origin: None,
         cloud_auth_url: None,
+        allowed_origins: vec!["http://localhost:3000".into()],
     })
     .await;
 
@@ -886,7 +890,7 @@ async fn cors_allows_cross_origin_control_plane_requests_while_preserving_previe
             .headers()
             .get(reqwest::header::ACCESS_CONTROL_ALLOW_ORIGIN)
             .and_then(|v| v.to_str().ok()),
-        Some("*")
+        Some("http://localhost:3000")
     );
 
     let health = h
@@ -902,7 +906,7 @@ async fn cors_allows_cross_origin_control_plane_requests_while_preserving_previe
             .headers()
             .get(reqwest::header::ACCESS_CONTROL_ALLOW_ORIGIN)
             .and_then(|v| v.to_str().ok()),
-        Some("*")
+        Some("http://localhost:3000")
     );
 
     let bad_preview_preflight = h

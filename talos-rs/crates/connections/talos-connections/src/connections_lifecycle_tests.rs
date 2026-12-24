@@ -3,12 +3,7 @@ use talos_types::{ConnectionVerifyResponse, CreateNodeRequest, PATH_CONNECTION_V
 
 #[tokio::test]
 async fn computer_directory_lifecycle_unique_names_and_strict_owner_isolation() {
-    let h = TestHarness::start(ConnectionsConfig {
-        preview_base_url: None,
-        callback_origin: None,
-        cloud_auth_url: None,
-    })
-    .await;
+    let h = TestHarness::start(ConnectionsConfig::default()).await;
     let alice_comp = h.create_computer("alice-token", "MacBook").await;
     let node_id = alice_comp.node.node_id.clone();
 

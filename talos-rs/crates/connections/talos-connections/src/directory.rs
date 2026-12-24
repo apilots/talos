@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use talos_auth::Actor;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_relay_server::{RelayAuthority, RelayLeasePrincipal, RelayServer};
+use talos_relay_server::{RelayAuthority, RelayLeasePrincipal, RelayPresence};
 use talos_types::{
     ComputerListRequest, ComputerListResponse, ConnectionAuth, ConnectionHeartbeatResponse,
     ConnectionLeaseResponse, ConnectionRegisterRequest, ConnectionUnregisterResponse,
@@ -15,7 +15,7 @@ use talos_types::{
     NodeCredential, NodeHealth, NodeInfo, NodeMode, NodeStatus, RenameComputerRequest,
     SetComputerStatusRequest,
 };
-use tokio::sync::{Mutex, OwnedMutexGuard};
+use tokio::sync::{watch, Mutex, OwnedMutexGuard};
 use tokio_util::sync::CancellationToken;
 
 use crate::store::{ConnectionsStore, StoredNode};
@@ -29,6 +29,7 @@ pub type RevocationCallback = Arc<dyn Fn(&str) + Send + Sync>;
 struct LiveLease {
     lease_token_hash: [u8; 32],
     cancellation: CancellationToken,
+    deadline_tx: watch::Sender<tokio::time::Instant>,
 }
 
 #[derive(Clone)]
@@ -37,29 +38,22 @@ pub struct ConnectionsDirectory {
     leases: Arc<Mutex<HashMap<String, LiveLease>>>,
     lifecycle_locks: Arc<Mutex<HashMap<String, Weak<Mutex<()>>>>>,
     revocation_callback: Option<RevocationCallback>,
-    relay: Arc<std::sync::OnceLock<RelayServer>>,
+    presence: RelayPresence,
 }
 
 impl ConnectionsDirectory {
-    pub fn new(store: ConnectionsStore) -> Self {
+    pub fn new(store: ConnectionsStore, presence: RelayPresence) -> Self {
         Self {
             store,
             leases: Arc::new(Mutex::new(HashMap::new())),
             lifecycle_locks: Arc::new(Mutex::new(HashMap::new())),
             revocation_callback: None,
-            relay: Arc::new(std::sync::OnceLock::new()),
+            presence,
         }
     }
 
-    pub(crate) fn attach_relay(&self, relay: RelayServer) {
-        let _ = self.relay.set(relay);
-    }
-
-    async fn is_relay_connected(&self, node_id: &str) -> bool {
-        match self.relay.get() {
-            Some(relay) => relay.is_connected(node_id).await,
-            None => false,
-        }
+    pub fn presence(&self) -> &RelayPresence {
+        &self.presence
     }
 
     #[must_use]
@@ -76,7 +70,7 @@ impl ConnectionsDirectory {
         let Ok(Some(node)) = self.store.get_node(node_id).await else {
             return false;
         };
-        let relay_connected = self.is_relay_connected(&node.node_id).await;
+        let relay_connected = self.presence.is_connected(&node.node_id);
         let leases = self.leases.lock().await;
         is_node_online(
             &node,
@@ -150,15 +144,11 @@ impl ConnectionsDirectory {
             .await?;
 
         let now = now_secs();
-        let mut relay_connected = Vec::with_capacity(nodes.len());
-        for node in &nodes {
-            relay_connected.push(self.is_relay_connected(&node.node_id).await);
-        }
         let leases = self.leases.lock().await;
         let data = nodes
             .into_iter()
-            .zip(relay_connected)
-            .map(|(node, connected)| {
+            .map(|node| {
+                let connected = self.presence.is_connected(&node.node_id);
                 let online = is_node_online(&node, leases.get(&node.node_id), connected, now);
                 to_node_info(node, online)
             })
@@ -306,8 +296,9 @@ impl ConnectionsDirectory {
             )
             .await?;
 
-        self.install_live_lease(&saved.node_id, lease_token_hash, false)
-            .await?;
+        let deadline = deadline_from_unix_secs(lease_expires_at);
+        self.install_live_lease(&saved.node_id, lease_token_hash, deadline)
+            .await;
         Ok(lease_response(
             saved.node_id,
             saved.owner_user_id,
@@ -385,7 +376,8 @@ impl ConnectionsDirectory {
             .await?;
 
         // Keep existing live CancellationToken intact so active Relay sockets stay connected.
-        self.install_live_lease(&saved.node_id, lease_hash, true)
+        let deadline = deadline_from_unix_secs(lease_expires_at);
+        self.renew_or_install_live_lease(&saved.node_id, lease_hash, deadline)
             .await?;
         Ok(lease_response(
             saved.node_id,
@@ -442,31 +434,81 @@ impl ConnectionsDirectory {
         &self,
         node_id: &str,
         lease_token_hash: [u8; 32],
-        reuse_active: bool,
-    ) -> TalosResult<CancellationToken> {
-        let mut leases = self.leases.lock().await;
-        if reuse_active {
-            if let Some(live) = leases
-                .get(node_id)
-                .filter(|live| bool::from(live.lease_token_hash.ct_eq(&lease_token_hash)))
-            {
-                if live.cancellation.is_cancelled() {
-                    return Err(unauthenticated());
-                }
-                return Ok(live.cancellation.clone());
-            }
-        }
+        deadline: tokio::time::Instant,
+    ) -> CancellationToken {
         let token = CancellationToken::new();
+        let (deadline_tx, _) = watch::channel(deadline);
+        let mut leases = self.leases.lock().await;
         if let Some(prev) = leases.insert(
             node_id.to_string(),
             LiveLease {
                 lease_token_hash,
                 cancellation: token.clone(),
+                deadline_tx,
+            },
+        ) {
+            prev.cancellation.cancel();
+        }
+        token
+    }
+
+    async fn renew_or_install_live_lease(
+        &self,
+        node_id: &str,
+        lease_token_hash: [u8; 32],
+        deadline: tokio::time::Instant,
+    ) -> TalosResult<CancellationToken> {
+        let mut leases = self.leases.lock().await;
+        if let Some(live) = leases
+            .get(node_id)
+            .filter(|live| bool::from(live.lease_token_hash.ct_eq(&lease_token_hash)))
+        {
+            if live.cancellation.is_cancelled() {
+                return Err(unauthenticated());
+            }
+            live.deadline_tx.send_replace(deadline);
+            return Ok(live.cancellation.clone());
+        }
+        let token = CancellationToken::new();
+        let (deadline_tx, _) = watch::channel(deadline);
+        if let Some(prev) = leases.insert(
+            node_id.to_string(),
+            LiveLease {
+                lease_token_hash,
+                cancellation: token.clone(),
+                deadline_tx,
             },
         ) {
             prev.cancellation.cancel();
         }
         Ok(token)
+    }
+
+    async fn lookup_live_lease(
+        &self,
+        node_id: &str,
+        lease_token_hash: &[u8; 32],
+    ) -> TalosResult<(CancellationToken, watch::Receiver<tokio::time::Instant>)> {
+        let leases = self.leases.lock().await;
+        let live = leases.get(node_id).ok_or_else(unauthenticated)?;
+        if !bool::from(live.lease_token_hash.ct_eq(lease_token_hash))
+            || live.cancellation.is_cancelled()
+        {
+            return Err(unauthenticated());
+        }
+        Ok((live.cancellation.clone(), live.deadline_tx.subscribe()))
+    }
+
+    #[cfg(test)]
+    pub async fn set_live_deadline_for_test(&self, node_id: &str, deadline: tokio::time::Instant) {
+        if let Some(live) = self.leases.lock().await.get(node_id) {
+            live.deadline_tx.send_replace(deadline);
+        }
+    }
+
+    #[cfg(test)]
+    pub async fn has_live_lease_for_test(&self, node_id: &str) -> bool {
+        self.leases.lock().await.contains_key(node_id)
     }
 
     async fn cancel_live_lease(&self, node_id: &str) {
@@ -482,7 +524,7 @@ impl ConnectionsDirectory {
     }
 
     async fn project_node_info(&self, node: StoredNode) -> NodeInfo {
-        let relay_connected = self.is_relay_connected(&node.node_id).await;
+        let relay_connected = self.presence.is_connected(&node.node_id);
         let leases = self.leases.lock().await;
         let online = is_node_online(
             &node,
@@ -505,7 +547,7 @@ impl ConnectionsDirectory {
             .get_node(&auth.node_id)
             .await?
             .ok_or_else(unauthenticated)?;
-        if node.revoked {
+        if node.revoked || node.owner_user_id.trim().is_empty() {
             return Err(unauthenticated());
         }
         let expected = node
@@ -537,14 +579,24 @@ impl ConnectionsDirectory {
 impl RelayAuthority for ConnectionsDirectory {
     async fn authenticate_lease(&self, auth: &ConnectionAuth) -> TalosResult<RelayLeasePrincipal> {
         let (node, lease_hash, _now) = self.authenticate_db_lease(auth).await?;
-        let cancellation = self
-            .install_live_lease(&node.node_id, lease_hash, true)
-            .await?;
+        let (cancellation, deadline) = self.lookup_live_lease(&node.node_id, &lease_hash).await?;
         Ok(RelayLeasePrincipal {
             node_id: node.node_id,
             owner_user_id: node.owner_user_id,
             cancellation,
+            deadline,
         })
+    }
+
+    async fn revalidate_connection(
+        &self,
+        auth: &ConnectionAuth,
+    ) -> TalosResult<RelayLeasePrincipal> {
+        let principal = self.authenticate_lease(auth).await?;
+        if principal.node_id != auth.node_id {
+            return Err(unauthenticated());
+        }
+        Ok(principal)
     }
 
     async fn lock_lifecycle(&self, node_id: &str) -> Box<dyn Send + Sync> {
@@ -707,6 +759,13 @@ fn sha256_bytes(input: &[u8]) -> [u8; 32] {
 
 fn now_secs() -> i64 {
     chrono::Utc::now().timestamp()
+}
+
+fn deadline_from_unix_secs(expires_at_secs: i64) -> tokio::time::Instant {
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let exp_ms = expires_at_secs.saturating_mul(1000);
+    let remaining_ms = exp_ms.saturating_sub(now_ms).max(0) as u64;
+    tokio::time::Instant::now() + std::time::Duration::from_millis(remaining_ms)
 }
 
 fn unauthenticated() -> TalosError {
