@@ -120,7 +120,7 @@ impl ExecutionEngine {
         })
     }
 
-    fn check_management_agent(&self, id: &str) -> TalosResult<()> {
+    pub(crate) fn check_management_agent(&self, id: &str) -> TalosResult<()> {
         if self
             .management_agents
             .as_ref()
@@ -229,31 +229,6 @@ impl ExecutionEngine {
         })
     }
 
-    /// Bind the existing typed Harness API to this host's causal gate.
-    /// Shares state with the local execution boundary; never opens a listener.
-    pub(crate) fn local_harness(
-        &self,
-        agent_id: String,
-        coordinator_id: String,
-        bind: LocalResourceBinder,
-    ) -> TalosResult<Arc<dyn AgentHarness>> {
-        self.ensure_active()?;
-        if uuid::Uuid::parse_str(&coordinator_id).is_err() {
-            return Err(invalid_request());
-        }
-        // The local adapter also serves historical Sessions after Agent removal.
-        // Operations requiring a live Agent resolve its Harness at dispatch.
-        if self.management_agents.is_some() || self.execution_store.is_none() {
-            self.check_management_agent(&agent_id)?;
-        }
-        Ok(Arc::new(state::LocalAgentHarness {
-            host: self.clone(),
-            bind,
-            agent_id,
-            coordinator_id,
-        }))
-    }
-
     pub fn new(
         node_id: String,
         config: Arc<std::sync::RwLock<Config>>,
@@ -333,41 +308,25 @@ impl ExecutionEngine {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn test_harness(
+    pub fn test_automation_engine(
         self,
-        agent_id: String,
-        queue: crate::agent::message_queue::SessionMessageQueueService,
-        store: Arc<talos_store::SqliteExecutionStore>,
-        delivery: Arc<dyn Fn(bool) -> TalosResult<()> + Send + Sync>,
-    ) -> TalosResult<Arc<dyn AgentHarness>> {
-        self.test_automation_harness(agent_id, queue, store, delivery)
-            .map(|(h, _)| h)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn test_automation_harness(
-        self,
-        agent_id: String,
         queue: crate::agent::message_queue::SessionMessageQueueService,
         store: Arc<talos_store::SqliteExecutionStore>,
         delivery: Arc<dyn Fn(bool) -> TalosResult<()> + Send + Sync>,
     ) -> TalosResult<(
-        Arc<dyn AgentHarness>,
+        Self,
+        String,
         crate::agent::automation::test_support::AutomationHarness,
     )> {
         let mut engine = self.with_execution_store(store);
         engine.message_queue = queue;
         engine.queue_delivery = Some(delivery);
         let peer = uuid::Uuid::new_v4().to_string();
-        let client = engine.local_harness(
-            agent_id,
+        let automation = crate::agent::automation::test_support::AutomationHarness::new(
+            engine.clone(),
             peer.clone(),
-            Arc::new(|_| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) })),
-        )?;
-        Ok((
-            client,
-            crate::agent::automation::test_support::AutomationHarness::new(engine, peer),
-        ))
+        );
+        Ok((engine, peer, automation))
     }
 
     /// The host supplies its journal for per-Session crash recovery.

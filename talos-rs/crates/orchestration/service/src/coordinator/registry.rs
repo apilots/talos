@@ -48,17 +48,66 @@ impl From<AgentDefinitionObservation> for LocalAgentAvailability {
     }
 }
 
+/// Local execution Engine handle supplied to [`super::Coordinator`] in production.
+#[derive(Clone)]
+pub struct LocalExecutionEngine {
+    pub engine: crate::execution::ExecutionEngine,
+    pub coordinator_id: String,
+    pub bind: crate::execution::LocalResourceBinder,
+}
+
+/// Local execution dispatch backend supplied to [`super::Coordinator`].
+#[derive(Clone)]
+pub enum LocalExecutionBackend {
+    Engine(Arc<LocalExecutionEngine>),
+    Factory(HarnessFactory),
+}
+
 /// Local execution dependencies supplied to [`super::Coordinator`] at assembly time.
 #[derive(Clone)]
 pub struct LocalExecution {
-    pub harness_factory: HarnessFactory,
+    pub backend: LocalExecutionBackend,
     pub environment: Option<Arc<dyn agent_protocol::NodeEnvironment>>,
     pub agent_inventory: Vec<LocalAgentAvailability>,
 }
 
+impl LocalExecution {
+    /// Construct a production local execution configuration backed by `ExecutionEngine`.
+    pub fn with_engine(
+        engine: LocalExecutionEngine,
+        environment: Option<Arc<dyn agent_protocol::NodeEnvironment>>,
+        agent_inventory: Vec<LocalAgentAvailability>,
+    ) -> Self {
+        Self {
+            backend: LocalExecutionBackend::Engine(Arc::new(engine)),
+            environment,
+            agent_inventory,
+        }
+    }
+
+    /// Construct a local execution configuration backed by a `HarnessFactory`.
+    pub fn with_factory(
+        harness_factory: HarnessFactory,
+        environment: Option<Arc<dyn agent_protocol::NodeEnvironment>>,
+        agent_inventory: Vec<LocalAgentAvailability>,
+    ) -> Self {
+        Self {
+            backend: LocalExecutionBackend::Factory(harness_factory),
+            environment,
+            agent_inventory,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) enum LocalTarget {
+    Engine(Arc<LocalExecutionEngine>),
+    Harness(Arc<dyn AgentHarness>),
+}
+
 #[derive(Clone)]
 struct LocalRuntimePort {
-    harness_factory: HarnessFactory,
+    backend: LocalExecutionBackend,
     environment: Option<Arc<dyn agent_protocol::NodeEnvironment>>,
     agent_inventory: Arc<RwLock<HashMap<String, LocalAgentAvailability>>>,
 }
@@ -66,11 +115,11 @@ struct LocalRuntimePort {
 /// Single-node Coordinator index of the local execution runtime and its Agent inventory.
 /// Agent Harness instances remain owned and created by the local execution runtime.
 #[derive(Clone, Default)]
-pub(crate) struct HarnessRegistry {
+pub(crate) struct AgentRegistry {
     local: Option<LocalRuntimePort>,
 }
 
-impl HarnessRegistry {
+impl AgentRegistry {
     /// Create an unavailable registry when no local execution runtime was supplied.
     pub(crate) fn unavailable() -> Self {
         Self::default()
@@ -81,7 +130,7 @@ impl HarnessRegistry {
         let inventory = validate_agent_inventory(local.agent_inventory)?;
         Ok(Self {
             local: Some(LocalRuntimePort {
-                harness_factory: local.harness_factory,
+                backend: local.backend,
                 environment: local.environment,
                 agent_inventory: Arc::new(RwLock::new(inventory)),
             }),
@@ -122,10 +171,24 @@ impl HarnessRegistry {
             .ok_or_else(execution_unavailable)
     }
 
+    /// Resolve the local execution target (direct `ExecutionEngine` or mock `AgentHarness`).
+    pub(crate) fn target(&self, agent_id: &str) -> AgentResult<LocalTarget> {
+        let local = self.local.as_ref().ok_or_else(execution_unavailable)?;
+        match &local.backend {
+            LocalExecutionBackend::Engine(engine) => Ok(LocalTarget::Engine(engine.clone())),
+            LocalExecutionBackend::Factory(factory) => {
+                (factory)(agent_id).map(LocalTarget::Harness)
+            }
+        }
+    }
+
     /// Resolve a Harness through the local execution endpoint without consulting new-Session eligibility.
     pub(crate) fn harness(&self, agent_id: &str) -> AgentResult<Arc<dyn AgentHarness>> {
         let local = self.local.as_ref().ok_or_else(execution_unavailable)?;
-        (local.harness_factory)(agent_id)
+        match &local.backend {
+            LocalExecutionBackend::Engine(engine) => engine.engine.harness(agent_id),
+            LocalExecutionBackend::Factory(factory) => (factory)(agent_id),
+        }
     }
 
     /// Verify that the local execution runtime is available and that `agent_id`

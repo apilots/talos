@@ -4,11 +4,11 @@ use agent_protocol::AgentHarness;
 use talos_error::ErrorCode;
 
 use super::super::test_support::{harness_factory, TestHarness};
-use super::{HarnessRegistry, LocalAgentAvailability, LocalExecution};
+use super::{AgentRegistry, LocalAgentAvailability, LocalExecution};
 
 #[tokio::test]
 async fn unavailable_registry_rejects_operations_with_service_unavailable() {
-    let registry = HarnessRegistry::unavailable();
+    let registry = AgentRegistry::unavailable();
 
     assert!(registry
         .ensure_new_session_eligible("default")
@@ -34,11 +34,11 @@ async fn unavailable_registry_rejects_operations_with_service_unavailable() {
 
 #[test]
 fn registry_rejects_empty_inventory_agent_id() {
-    let error = HarnessRegistry::with_local(LocalExecution {
-        harness_factory: harness_factory(Arc::new(TestHarness)),
-        environment: None,
-        agent_inventory: vec![LocalAgentAvailability::eligible(String::new())],
-    })
+    let error = AgentRegistry::with_local(LocalExecution::with_factory(
+        harness_factory(Arc::new(TestHarness)),
+        None,
+        vec![LocalAgentAvailability::eligible(String::new())],
+    ))
     .err()
     .expect("empty inventory id should fail");
 
@@ -48,11 +48,11 @@ fn registry_rejects_empty_inventory_agent_id() {
 #[tokio::test]
 async fn inventory_refresh_updates_new_session_eligibility_while_keeping_harness_access() {
     let harness: Arc<dyn AgentHarness> = Arc::new(TestHarness);
-    let registry = HarnessRegistry::with_local(LocalExecution {
-        harness_factory: harness_factory(harness.clone()),
-        environment: None,
-        agent_inventory: vec![LocalAgentAvailability::eligible("default")],
-    })
+    let registry = AgentRegistry::with_local(LocalExecution::with_factory(
+        harness_factory(harness.clone()),
+        None,
+        vec![LocalAgentAvailability::eligible("default")],
+    ))
     .unwrap();
 
     registry

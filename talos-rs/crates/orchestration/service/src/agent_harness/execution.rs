@@ -15,7 +15,8 @@ use super::settlement::{
     settle_waiting, spawn_error,
 };
 use super::{
-    ActiveInvocation, ActiveOperation, Harness, RUN_CANCELLATION_POLICY, RUN_COMPLETION_TIMEOUT,
+    ActiveInvocation, ActiveOperation, DefaultAgentHarness, RUN_CANCELLATION_POLICY,
+    RUN_COMPLETION_TIMEOUT,
 };
 use talos_agent::{
     AgentAdmission, AgentAdmissionPermit, AgentEventPipeline, AgentEventSink, AgentInterruptParams,
@@ -57,7 +58,7 @@ pub(super) fn cancelled_before_start() -> TalosError {
     )
 }
 
-impl<P> Harness<P>
+impl<P> DefaultAgentHarness<P>
 where
     P: AgentProvider,
 {

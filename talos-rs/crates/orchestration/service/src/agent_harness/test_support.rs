@@ -509,8 +509,8 @@ pub(super) async fn execution_store() -> (tempfile::TempDir, Arc<talos_store::Sq
 #[cfg(test)]
 pub(super) async fn harness_fixture(
     provider: FakeProvider,
-) -> (tempfile::TempDir, super::Harness<FakeProvider>) {
+) -> (tempfile::TempDir, super::DefaultAgentHarness<FakeProvider>) {
     let (directory, journal) = execution_store().await;
-    let harness = super::Harness::new(TEST_AGENT_ID.to_string(), provider, journal);
+    let harness = super::DefaultAgentHarness::new(TEST_AGENT_ID.to_string(), provider, journal);
     (directory, harness)
 }

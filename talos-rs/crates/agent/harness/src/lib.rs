@@ -2,7 +2,7 @@
 //!
 //! This crate has zero persistence (`store` / `sqlx`) dependencies. Durable Turn
 //! admission, event recording, checkpoints, settlement, and crash recovery live
-//! in `talos-service` (`turn_orchestrator`).
+//! in `talos-service` (`agent_harness`).
 
 mod definition;
 mod event_admission;

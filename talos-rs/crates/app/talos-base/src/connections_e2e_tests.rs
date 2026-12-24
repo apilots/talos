@@ -875,11 +875,11 @@ async fn desktop_relay_delegated_auth_works_end_to_end_with_real_host() {
             agent_router,
             session_store.clone(),
             nodes_impl.clone(),
-            talos_service::coordinator::LocalExecution {
-                harness_factory: dummy_factory,
-                environment: Some(env),
-                agent_inventory: Vec::new(),
-            },
+            talos_service::coordinator::LocalExecution::with_factory(
+                dummy_factory,
+                Some(env),
+                Vec::new(),
+            ),
         )
         .unwrap(),
     );

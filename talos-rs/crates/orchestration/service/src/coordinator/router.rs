@@ -4,7 +4,7 @@ use talos_error::TalosResult;
 use talos_router::Router;
 use talos_types::talos::SessionSource;
 
-use super::HarnessRegistry;
+use super::AgentRegistry;
 
 /// Parameters used by Coordinator to select an Agent.
 ///
@@ -34,12 +34,12 @@ impl AgentSelectionParams {
 #[derive(Clone)]
 pub(crate) struct AgentRouter {
     routing_policy: Arc<dyn Router>,
-    registry: HarnessRegistry,
+    registry: AgentRegistry,
 }
 
 impl AgentRouter {
     /// Build a Coordinator Agent router.
-    pub(crate) fn new(routing_policy: Arc<dyn Router>, registry: HarnessRegistry) -> Self {
+    pub(crate) fn new(routing_policy: Arc<dyn Router>, registry: AgentRegistry) -> Self {
         Self {
             routing_policy,
             registry,

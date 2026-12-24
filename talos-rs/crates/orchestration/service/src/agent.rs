@@ -18,18 +18,18 @@ impl crate::runtime::ExecutionRuntime {
         self.agents.clone()
     }
 
-    pub fn local_harness(
+    pub fn local_execution_engine(
         &self,
         host: &ExecutionHost,
-        agent_id: &str,
         coordinator_id: &str,
-    ) -> TalosResult<Arc<dyn agent_protocol::AgentHarness>> {
+    ) -> TalosResult<crate::coordinator::LocalExecutionEngine> {
         self.ensure_execution_host(host)?;
-        host.execution.local_harness(
-            agent_id.to_owned(),
-            coordinator_id.to_owned(),
-            host.local_resources(),
-        )
+        host.execution.ensure_active()?;
+        Ok(crate::coordinator::LocalExecutionEngine {
+            engine: host.execution.clone(),
+            coordinator_id: coordinator_id.to_owned(),
+            bind: host.local_resources(),
+        })
     }
 
     pub fn local_environment(

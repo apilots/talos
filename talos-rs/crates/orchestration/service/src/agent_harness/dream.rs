@@ -5,12 +5,12 @@ use talos_error::{ErrorCode, TalosError};
 use talos_run_control::{ActiveRunControl, CancellationPolicy, RunTaskCompletion, RunTermination};
 
 use super::settlement::{cleanup_confirmed, cleanup_error, spawn_error};
-use super::{Harness, RUN_COMPLETION_TIMEOUT};
+use super::{DefaultAgentHarness, RUN_COMPLETION_TIMEOUT};
 use talos_agent::{
     AgentOperationControl, AgentProvider, AgentResult, AgentSessionContext, MemoryUsageObserver,
 };
 
-impl<P: AgentProvider> Harness<P> {
+impl<P: AgentProvider> DefaultAgentHarness<P> {
     pub(super) async fn form_dream_memory(
         &self,
         params: DreamMemoryParams,

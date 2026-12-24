@@ -269,6 +269,53 @@ macro_rules! impl_delegate_agent_coordinator {
             async fn submit_input(&self, params: AgentInputParams) -> TalosResult<AgentAdmission> {
                 self.delegate.submit_input(params).await
             }
+            async fn fork_session_history(
+                &self,
+                params: agent_protocol::AgentSessionForkParams,
+            ) -> TalosResult<i64> {
+                self.delegate.fork_session_history(params).await
+            }
+            async fn session_subagents(
+                &self,
+                root: AgentSessionContext,
+                page: talos_types::SessionSubagentsRequest,
+            ) -> TalosResult<agent_protocol::ChildPage> {
+                self.delegate.session_subagents(root, page).await
+            }
+            async fn automation(
+                &self,
+                context: AgentContext,
+                command: agent_protocol::AutomationCommand,
+            ) -> TalosResult<agent_protocol::AutomationReply> {
+                self.delegate.automation(context, command).await
+            }
+            async fn session_send(
+                &self,
+                context: AgentContext,
+                owner: String,
+                request: talos_types::SessionSendRequest,
+            ) -> TalosResult<talos_types::SessionSendResponse> {
+                self.delegate.session_send(context, owner, request).await
+            }
+            async fn message_queue(
+                &self,
+                context: AgentContext,
+                command: agent_protocol::QueueCommand,
+            ) -> TalosResult<agent_protocol::QueueReply> {
+                self.delegate.message_queue(context, command).await
+            }
+            async fn generate_session_title(
+                &self,
+                params: agent_protocol::AgentSessionTitleParams,
+            ) -> TalosResult<Option<agent_protocol::AgentSessionTitleResult>> {
+                self.delegate.generate_session_title(params).await
+            }
+            async fn form_dream_memory(
+                &self,
+                params: agent_protocol::DreamMemoryParams,
+            ) -> TalosResult<agent_protocol::DreamMemoryResult> {
+                self.delegate.form_dream_memory(params).await
+            }
             $($custom)*
         }
     };

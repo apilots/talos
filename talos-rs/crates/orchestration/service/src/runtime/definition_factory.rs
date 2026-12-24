@@ -72,7 +72,8 @@ impl DefinitionFactory {
         definition: talos_agent::AgentDefinition,
         config: &Config,
     ) -> TalosResult<crate::manager::definitions::AgentRuntime> {
-        let Some(launch) = external_launch(&definition.provider) else {
+        let Some(launch) = crate::manager::definitions::external_launch(&definition.provider)
+        else {
             return self.prepare_kernel(definition, config);
         };
         let kind = definition.provider_kind();
@@ -337,15 +338,87 @@ impl DefinitionFactory {
     }
 }
 
-pub(crate) fn external_launch(
-    provider: &AgentProviderConfig,
-) -> Option<&ExternalAgentLaunchConfig> {
-    match provider {
-        AgentProviderConfig::Kernel { .. } => None,
-        AgentProviderConfig::Codex { launch }
-        | AgentProviderConfig::Antigravity { launch }
-        | AgentProviderConfig::Claude { launch }
-        | AgentProviderConfig::Pi { launch } => Some(launch),
+pub(crate) fn default_provider_command(kind: AgentProviderKind) -> Option<&'static str> {
+    #[cfg(feature = "acp-provisioning")]
+    if let Some(adapter) = crate::runtime::provisioning::adapter(kind) {
+        return Some(adapter.command);
+    }
+    match kind {
+        #[cfg(feature = "acp-antigravity")]
+        AgentProviderKind::Antigravity => Some(talos_agent_provider_antigravity::DEFAULT_COMMAND),
+        _ => None,
+    }
+}
+
+impl crate::manager::definitions::RuntimeAgentFactory for DefinitionFactory {
+    fn config(&self) -> &Arc<RwLock<Config>> {
+        &self.config
+    }
+
+    fn execution_store(&self) -> &Arc<talos_store::SqliteExecutionStore> {
+        &self.execution_store
+    }
+
+    fn plugin_manager(&self) -> &PluginManagerService {
+        &self.plugin_manager
+    }
+
+    fn provider_env(&self) -> &BTreeMap<String, String> {
+        &self.provider_env
+    }
+
+    fn launch_environment(&self, launch: &ExternalAgentLaunchConfig) -> BTreeMap<String, String> {
+        DefinitionFactory::launch_environment(self, launch)
+    }
+
+    fn prepare(
+        &self,
+        definition: AgentDefinition,
+        config: &Config,
+    ) -> TalosResult<crate::manager::definitions::AgentRuntime> {
+        DefinitionFactory::prepare(self, definition, config)
+    }
+
+    fn default_provider_command(&self, kind: AgentProviderKind) -> Option<&'static str> {
+        default_provider_command(kind)
+    }
+
+    fn check_provider(
+        &self,
+        kind: AgentProviderKind,
+        env: &BTreeMap<String, String>,
+    ) -> Option<talos_types::AgentProviderUnavailableReason> {
+        if kind == AgentProviderKind::Kernel {
+            return None;
+        }
+        #[cfg(feature = "acp-provisioning")]
+        if let Some(adapter) = crate::runtime::provisioning::adapter(kind) {
+            let home = &self
+                .config
+                .read()
+                .expect("Execution config lock")
+                .talos_paths()
+                .talos_home;
+            return adapter.discover(home, env);
+        }
+        let Some(command) = default_provider_command(kind) else {
+            return Some(talos_types::AgentProviderUnavailableReason::NotBundled);
+        };
+        talos_fs::find_executable_in_env(command.as_ref(), env)
+            .is_none()
+            .then_some(talos_types::AgentProviderUnavailableReason::MissingCli)
+    }
+
+    #[cfg(feature = "acp-provisioning")]
+    fn start_provisioning(&self, tasks: &talos_guard_task::GuardTasks) {
+        let home = self
+            .config
+            .read()
+            .expect("Execution config lock")
+            .talos_paths()
+            .talos_home
+            .clone();
+        crate::runtime::provisioning::register(tasks, home, self.provider_env["PATH"].clone());
     }
 }
 
@@ -357,7 +430,7 @@ fn external_config_prepare(
         if definition.provider_kind() != provider_kind {
             return Err(immutable_provider());
         }
-        if external_launch(&definition.provider) != Some(&launch) {
+        if crate::manager::definitions::external_launch(&definition.provider) != Some(&launch) {
             return Err(TalosError::new(
                 ErrorCode::Conflict,
                 "Restart Talos to apply external Agent launch changes.",

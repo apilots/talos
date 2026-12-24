@@ -624,15 +624,15 @@ async fn open_agent_catalog_instance(
             Arc::new(talos_router::RouterImpl::new()),
             session_store.clone(),
             node_store.clone(),
-            LocalExecution {
-                harness_factory: Arc::new(|_| Err(TalosError::internal("unused in catalog test"))),
-                environment: Some(environment.clone()),
-                agent_inventory: runtime
+            LocalExecution::with_factory(
+                Arc::new(|_| Err(TalosError::internal("unused in catalog test"))),
+                Some(environment.clone()),
+                runtime
                     .agent_inventory()
                     .iter()
                     .map(LocalAgentAvailability::from)
                     .collect(),
-            },
+            ),
         )
         .unwrap(),
     );

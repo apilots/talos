@@ -11,14 +11,14 @@ use uuid::Uuid;
 
 use super::settlement::{cleanup_confirmed, cleanup_error, spawn_error};
 use super::{
-    ActiveOperation, CachedSession, Harness, SessionOperationKind, SessionOperationOutcome,
-    RUN_CANCELLATION_POLICY, RUN_COMPLETION_TIMEOUT,
+    ActiveOperation, CachedSession, DefaultAgentHarness, SessionOperationKind,
+    SessionOperationOutcome, RUN_CANCELLATION_POLICY, RUN_COMPLETION_TIMEOUT,
 };
 use talos_agent::{
     AgentOperationControl, AgentProvider, AgentResult, AgentSession, AgentSessionContext,
 };
 
-impl<P> Harness<P>
+impl<P> DefaultAgentHarness<P>
 where
     P: AgentProvider,
 {

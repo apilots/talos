@@ -1,4 +1,4 @@
 mod service;
 mod types;
 
-pub use service::SkillsService;
+pub use service::{SkillRootsProvider, SkillsService};

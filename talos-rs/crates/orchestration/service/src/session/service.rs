@@ -226,8 +226,8 @@ impl SessionService {
             session_id: child_id.into(),
             ..scope.clone()
         };
-        let harness = self.coordinator.session_harness(&scope).await?;
-        let copied_through = harness
+        let copied_through = self
+            .coordinator
             .fork_session_history(agent_protocol::AgentSessionForkParams {
                 source: agent_protocol::AgentSessionContext {
                     definition: None,
@@ -587,7 +587,7 @@ impl SessionService {
         }
         let changed =
             previous_conf != record.conf || previous_directory != record.current_directory;
-        let (session, _) = self.ensure_session_idle(&record).await?;
+        let (_session, _) = self.ensure_session_idle(&record).await?;
         let next_settings = settings::settings(&record)?;
         let Some(pinned) = self
             .session_store
@@ -597,14 +597,28 @@ impl SessionService {
             return Ok(None);
         };
         record.pinned = pinned;
-        if changed {
-            if let Ok(harness) = self.coordinator.session_harness(&session).await {
-                let context = self
-                    .build_prepared_agent_context(&record, AgentTurnRef::new(&record.id, ""), None)
-                    .await?;
-                harness
-                    .message_queue(context, agent_protocol::QueueCommand::RefreshBinding)
-                    .await?;
+        if changed
+            && self
+                .coordinator
+                .ensure_local_environment_available(talos_types::LOCAL_COMPUTER_ID, &record.user_id)
+                .await
+                .is_ok()
+        {
+            let context = self
+                .build_prepared_agent_context(&record, AgentTurnRef::new(&record.id, ""), None)
+                .await?;
+            match self
+                .coordinator
+                .message_queue(context, agent_protocol::QueueCommand::RefreshBinding)
+                .await
+            {
+                Ok(_) => {}
+                Err(error)
+                    if error.is_code(talos_error::ErrorCode::ServiceUnavailable)
+                        || error
+                            .to_string()
+                            .contains("Coordinator does not provide Session maintenance") => {}
+                Err(error) => return Err(error),
             }
         }
         Ok(Some(record))
@@ -619,8 +633,6 @@ impl SessionService {
             .build_prepared_agent_context(record, AgentTurnRef::new(&record.id, ""), None)
             .await?;
         self.coordinator
-            .session_harness(&context.session)
-            .await?
             .session_send(context, record.user_id.clone(), request)
             .await
     }

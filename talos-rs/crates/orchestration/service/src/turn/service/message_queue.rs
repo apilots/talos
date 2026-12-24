@@ -46,13 +46,12 @@ impl TurnService {
             .sessions
             .build_prepared_agent_context(session, AgentTurnRef::new(id, ""), None)
             .await?;
-        let harness = self
+        let scope = context.session.clone();
+        let reply = self
             .execution
             .coordinator
-            .session_harness(&context.session)
+            .message_queue(context, command)
             .await?;
-        let scope = context.session.clone();
-        let reply = harness.message_queue(context, command).await?;
         self.message_queue.publish(id, reply.queue.revision);
         let observe = reply.started.is_some() || (reply.active && !reply.queue.messages.is_empty());
         if steer || observe {
@@ -147,10 +146,11 @@ impl TurnService {
             .build_prepared_agent_context(session, AgentTurnRef::new(id, ""), None)
             .await?;
         let scope = context.session.clone();
-        let harness = self.execution.coordinator.session_harness(&scope).await?;
         let mut idle_with_pending = false;
         loop {
-            let reply = harness
+            let reply = self
+                .execution
+                .coordinator
                 .message_queue(context.clone(), QueueCommand::Watch(revision))
                 .await?;
             self.message_queue.publish(id, reply.queue.revision);

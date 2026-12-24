@@ -14,13 +14,13 @@ use talos_store::session::SessionStore;
 use talos_types::{NodeMode, NodeStatus, LOCAL_COMPUTER_ID};
 
 use super::{
-    AgentCoordinator, AgentRouter, AgentSelectionParams, HarnessRegistry, LocalAgentAvailability,
-    LocalExecution,
+    AgentCoordinator, AgentRegistry, AgentRouter, AgentSelectionParams, LocalAgentAvailability,
+    LocalExecution, LocalTarget,
 };
 
-/// Default Coordinator that routes stable Agent bindings to the local Harness.
+/// Default Coordinator that routes stable Agent bindings to the local execution runtime.
 pub struct Coordinator {
-    registry: HarnessRegistry,
+    registry: AgentRegistry,
     agent_router: AgentRouter,
     session_store: Arc<dyn SessionStore>,
     node_store: Arc<dyn NodeStore>,
@@ -34,7 +34,7 @@ impl Coordinator {
         session_store: Arc<dyn SessionStore>,
         node_store: Arc<dyn NodeStore>,
     ) -> Self {
-        let registry = HarnessRegistry::unavailable();
+        let registry = AgentRegistry::unavailable();
         let agent_router = AgentRouter::new(router, registry.clone());
         Self {
             registry,
@@ -51,7 +51,7 @@ impl Coordinator {
         node_store: Arc<dyn NodeStore>,
         local: LocalExecution,
     ) -> TalosResult<Self> {
-        let registry = HarnessRegistry::with_local(local)?;
+        let registry = AgentRegistry::with_local(local)?;
         let agent_router = AgentRouter::new(router, registry.clone());
         Ok(Self {
             registry,
@@ -89,6 +89,26 @@ impl Coordinator {
             ));
         }
         Ok(())
+    }
+
+    async fn target(
+        &self,
+        agent_id: &str,
+        session_id: &str,
+        user_id: Option<&str>,
+    ) -> TalosResult<LocalTarget> {
+        self.validate_session_binding(agent_id, session_id, user_id)
+            .await?;
+        self.registry.target(agent_id)
+    }
+
+    async fn session_target(&self, session: &AgentSessionContext) -> TalosResult<LocalTarget> {
+        self.target(
+            &session.agent_id,
+            &session.session_id,
+            Some(&session.workspace.user_id),
+        )
+        .await
     }
 
     async fn harness(
@@ -146,15 +166,6 @@ impl Coordinator {
             return Err(node_unavailable());
         }
         Ok(())
-    }
-
-    async fn context_harness(&self, context: &AgentContext) -> TalosResult<Arc<dyn AgentHarness>> {
-        self.harness(
-            &context.session.agent_id,
-            &context.session.session_id,
-            Some(&context.session.workspace.user_id),
-        )
-        .await
     }
 }
 
@@ -256,27 +267,57 @@ impl AgentCoordinator for Coordinator {
     }
 
     async fn start(&self, params: AgentRunParams) -> TalosResult<AgentRunExecution> {
-        let harness = self.context_harness(&params.context).await?;
-        harness.start(params).await
+        match self.session_target(&params.context.session).await? {
+            LocalTarget::Engine(local) => {
+                local
+                    .engine
+                    .start_turn(params, &local.coordinator_id, &local.bind)
+                    .await
+            }
+            LocalTarget::Harness(harness) => harness.start(params).await,
+        }
     }
 
     async fn submit_input(&self, params: AgentInputParams) -> TalosResult<AgentAdmission> {
-        let harness = self
-            .harness(&params.agent_id, &params.identity.session_id, None)
-            .await?;
-        harness.submit_input(params).await
+        match self
+            .target(&params.agent_id, &params.identity.session_id, None)
+            .await?
+        {
+            LocalTarget::Engine(local) => {
+                local
+                    .engine
+                    .submit_turn_input(params, &local.coordinator_id)
+                    .await
+            }
+            LocalTarget::Harness(harness) => harness.submit_input(params).await,
+        }
     }
 
     async fn interrupt(&self, params: AgentInterruptParams) -> TalosResult<AgentInterruptOutcome> {
-        let harness = self
-            .harness(&params.agent_id, &params.identity.session_id, None)
-            .await?;
-        harness.interrupt(params).await
+        match self
+            .target(&params.agent_id, &params.identity.session_id, None)
+            .await?
+        {
+            LocalTarget::Engine(local) => {
+                local
+                    .engine
+                    .interrupt_turn(params, &local.coordinator_id)
+                    .await
+            }
+            LocalTarget::Harness(harness) => harness.interrupt(params).await,
+        }
     }
 
     async fn compact_session(&self, context: AgentContext) -> TalosResult<AgentRunExecution> {
-        let harness = self.context_harness(&context).await?;
-        harness.compact_session(context).await
+        match self.session_target(&context.session).await? {
+            LocalTarget::Engine(local) => {
+                local
+                    .engine
+                    .compact_session_turn(context, &local.coordinator_id, &local.bind)
+                    .await
+            }
+            LocalTarget::Harness(harness) => harness.compact_session(context).await,
+        }
     }
 
     async fn clear_session(
@@ -284,14 +325,17 @@ impl AgentCoordinator for Coordinator {
         params: AgentSessionContext,
         expected_history_cursor: talos_types::SessionHistoryCursor,
     ) -> TalosResult<()> {
-        let harness = self
-            .harness(
-                &params.agent_id,
-                &params.session_id,
-                Some(&params.workspace.user_id),
-            )
-            .await?;
-        harness.clear_session(params, expected_history_cursor).await
+        match self.session_target(&params).await? {
+            LocalTarget::Engine(local) => {
+                local
+                    .engine
+                    .clear_session_history(params, expected_history_cursor, &local.coordinator_id)
+                    .await
+            }
+            LocalTarget::Harness(harness) => {
+                harness.clear_session(params, expected_history_cursor).await
+            }
+        }
     }
 
     async fn retire_session(
@@ -299,16 +343,19 @@ impl AgentCoordinator for Coordinator {
         params: AgentSessionContext,
         expected_history_cursor: talos_types::SessionHistoryCursor,
     ) -> TalosResult<()> {
-        let harness = self
-            .harness(
-                &params.agent_id,
-                &params.session_id,
-                Some(&params.workspace.user_id),
-            )
-            .await?;
-        harness
-            .retire_session(params, expected_history_cursor)
-            .await
+        match self.session_target(&params).await? {
+            LocalTarget::Engine(local) => {
+                local
+                    .engine
+                    .retire_session_history(params, expected_history_cursor, &local.coordinator_id)
+                    .await
+            }
+            LocalTarget::Harness(harness) => {
+                harness
+                    .retire_session(params, expected_history_cursor)
+                    .await
+            }
+        }
     }
 
     async fn close_session(
@@ -316,224 +363,128 @@ impl AgentCoordinator for Coordinator {
         params: AgentSessionContext,
         expected_history_cursor: talos_types::SessionHistoryCursor,
     ) -> TalosResult<()> {
-        let harness = self
-            .harness(
-                &params.agent_id,
-                &params.session_id,
-                Some(&params.workspace.user_id),
-            )
-            .await?;
-        harness.close_session(params, expected_history_cursor).await
+        match self.session_target(&params).await? {
+            LocalTarget::Engine(local) => {
+                local
+                    .engine
+                    .close_session_resources(params, expected_history_cursor, &local.coordinator_id)
+                    .await
+            }
+            LocalTarget::Harness(harness) => {
+                harness.close_session(params, expected_history_cursor).await
+            }
+        }
+    }
+
+    async fn fork_session_history(
+        &self,
+        params: agent_protocol::AgentSessionForkParams,
+    ) -> TalosResult<i64> {
+        if params.target.agent_id != params.source.agent_id
+            || params.target.workspace.user_id != params.source.workspace.user_id
+        {
+            return Err(TalosError::new(
+                ErrorCode::PermissionDenied,
+                "Agent Session fork binding does not match request",
+            ));
+        }
+        match self.session_target(&params.source).await? {
+            LocalTarget::Engine(local) => {
+                local
+                    .engine
+                    .fork_session_history_typed(params, &local.coordinator_id)
+                    .await
+            }
+            LocalTarget::Harness(harness) => harness.fork_session_history(params).await,
+        }
+    }
+
+    async fn session_subagents(
+        &self,
+        root: AgentSessionContext,
+        page: talos_types::SessionSubagentsRequest,
+    ) -> TalosResult<agent_protocol::ChildPage> {
+        match self.session_target(&root).await? {
+            LocalTarget::Engine(local) => local.engine.session_subagents_typed(root, page).await,
+            LocalTarget::Harness(harness) => harness.session_subagents(root, page).await,
+        }
+    }
+
+    async fn automation(
+        &self,
+        context: AgentContext,
+        command: agent_protocol::AutomationCommand,
+    ) -> TalosResult<agent_protocol::AutomationReply> {
+        match self.session_target(&context.session).await? {
+            LocalTarget::Engine(local) => {
+                local
+                    .engine
+                    .automation_typed(context, &local.coordinator_id, &local.bind, command)
+                    .await
+            }
+            LocalTarget::Harness(harness) => harness.automation(context, command).await,
+        }
+    }
+
+    async fn session_send(
+        &self,
+        context: AgentContext,
+        owner: String,
+        request: talos_types::SessionSendRequest,
+    ) -> TalosResult<talos_types::SessionSendResponse> {
+        match self.session_target(&context.session).await? {
+            LocalTarget::Engine(local) => {
+                local
+                    .engine
+                    .session_send_typed(context, &local.coordinator_id, &local.bind, owner, request)
+                    .await
+            }
+            LocalTarget::Harness(harness) => harness.session_send(context, owner, request).await,
+        }
+    }
+
+    async fn message_queue(
+        &self,
+        context: AgentContext,
+        command: agent_protocol::QueueCommand,
+    ) -> TalosResult<agent_protocol::QueueReply> {
+        match self.session_target(&context.session).await? {
+            LocalTarget::Engine(local) => {
+                local
+                    .engine
+                    .message_queue_typed(context, &local.coordinator_id, &local.bind, command)
+                    .await
+            }
+            LocalTarget::Harness(harness) => harness.message_queue(context, command).await,
+        }
+    }
+
+    async fn generate_session_title(
+        &self,
+        params: agent_protocol::AgentSessionTitleParams,
+    ) -> TalosResult<Option<agent_protocol::AgentSessionTitleResult>> {
+        match self.session_target(&params.session).await? {
+            LocalTarget::Engine(local) => local.engine.generate_session_title_typed(params).await,
+            LocalTarget::Harness(harness) => harness.generate_session_title(params).await,
+        }
+    }
+
+    async fn form_dream_memory(
+        &self,
+        params: agent_protocol::DreamMemoryParams,
+    ) -> TalosResult<agent_protocol::DreamMemoryResult> {
+        match self.session_target(&params.session).await? {
+            LocalTarget::Engine(local) => {
+                local
+                    .engine
+                    .form_dream_memory_typed(params, &local.coordinator_id, &local.bind)
+                    .await
+            }
+            LocalTarget::Harness(harness) => harness.form_dream_memory(params).await,
+        }
     }
 }
 
 #[cfg(test)]
-mod affinity_tests {
-    use std::path::Path;
-
-    use talos_storage::SqliteStorage;
-    use talos_store::node::SqliteNodeStore;
-    use talos_store::session::SqliteSessionStore;
-
-    use super::super::test_support::{harness_factory, TestHarness};
-    use super::*;
-
-    fn session_record(id: &str) -> talos_store::session::SessionRecord {
-        talos_store::session::SessionRecord {
-            session_kind: talos_types::SessionKind::Standard,
-            id: id.into(),
-            agent_id: "default".into(),
-            tree_root_session_id: None,
-            title: talos_types::DEFAULT_SESSION_TITLE.into(),
-            user_id: "user-1".into(),
-            source_type: talos_types::talos::SessionSourceType::System,
-            source_provider: talos_types::talos::SessionSourceProvider::System,
-            environment: None,
-            created_at: 0,
-            last_activity: 0,
-            message_count: 0,
-            latest_turn_seq: 0,
-            usage: Default::default(),
-            conf: Default::default(),
-            workspace_id: "default".into(),
-            project_id: None,
-            current_directory: None,
-            pinned: false,
-        }
-    }
-
-    async fn test_stores() -> (Arc<SqliteSessionStore>, Arc<SqliteNodeStore>, i64) {
-        let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
-        talos_store::migration::run_migrations(
-            storage.pool(),
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite"),
-        )
-        .await
-        .unwrap();
-        let node_store = Arc::new(SqliteNodeStore::new(&storage));
-        let now = chrono::Utc::now().timestamp();
-        node_store
-            .upsert_local(NodeStatus::Enabled, now)
-            .await
-            .unwrap();
-        let store = Arc::new(SqliteSessionStore::new(storage).await.unwrap());
-        store
-            .insert_session_record(&session_record("session-local"))
-            .await
-            .unwrap();
-        (store, node_store, now)
-    }
-
-    #[tokio::test]
-    async fn unavailable_local_execution_fails_explicitly() {
-        let (store, node_store, _) = test_stores().await;
-        let coordinator =
-            Coordinator::new(Arc::new(talos_router::RouterImpl::new()), store, node_store);
-
-        assert!(coordinator
-            .ensure_new_session_eligible("default", "user-1", None)
-            .await
-            .unwrap_err()
-            .is_code(ErrorCode::ServiceUnavailable));
-        assert!(coordinator
-            .local_environment(LOCAL_COMPUTER_ID, "user-1")
-            .await
-            .err()
-            .unwrap()
-            .is_code(ErrorCode::ServiceUnavailable));
-        assert!(coordinator
-            .ensure_local_environment_available(LOCAL_COMPUTER_ID, "user-1")
-            .await
-            .unwrap_err()
-            .is_code(ErrorCode::ServiceUnavailable));
-        assert!(coordinator
-            .harness("default", "session-local", Some("user-1"))
-            .await
-            .err()
-            .unwrap()
-            .is_code(ErrorCode::ServiceUnavailable));
-    }
-
-    #[tokio::test]
-    async fn local_eligibility_validates_agent_computer_and_session_bindings() {
-        let (store, node_store, now) = test_stores().await;
-        let local: Arc<dyn AgentHarness> = Arc::new(TestHarness);
-        let environment = Arc::new(crate::manager::Manager::new(
-            Arc::new(std::sync::RwLock::new(talos_config::Config::default())),
-            None,
-        ));
-        let coordinator = Coordinator::with_local_execution(
-            Arc::new(talos_router::RouterImpl::new()),
-            store,
-            node_store.clone(),
-            LocalExecution {
-                harness_factory: harness_factory(local.clone()),
-                environment: Some(environment),
-                agent_inventory: vec![
-                    LocalAgentAvailability::eligible("default"),
-                    LocalAgentAvailability {
-                        agent_id: "disabled".into(),
-                        enabled: false,
-                        provider_available: true,
-                    },
-                    LocalAgentAvailability {
-                        agent_id: "no-provider".into(),
-                        enabled: true,
-                        provider_available: false,
-                    },
-                ],
-            },
-        )
-        .unwrap();
-
-        coordinator
-            .ensure_new_session_eligible("default", "user-1", None)
-            .await
-            .unwrap();
-        coordinator
-            .ensure_new_session_eligible("default", "user-1", Some(LOCAL_COMPUTER_ID))
-            .await
-            .unwrap();
-        assert!(coordinator
-            .ensure_new_session_eligible("disabled", "user-1", Some(LOCAL_COMPUTER_ID))
-            .await
-            .unwrap_err()
-            .is_code(ErrorCode::Conflict));
-        assert!(coordinator
-            .ensure_new_session_eligible("no-provider", "user-1", None)
-            .await
-            .unwrap_err()
-            .is_code(ErrorCode::ProviderUnavailable));
-        assert!(coordinator
-            .ensure_new_session_eligible("only-local", "user-1", Some(LOCAL_COMPUTER_ID))
-            .await
-            .unwrap_err()
-            .is_code(ErrorCode::ResourceNotFound));
-        assert!(coordinator
-            .ensure_new_session_eligible("only-local", "user-1", None)
-            .await
-            .unwrap_err()
-            .is_code(ErrorCode::ResourceNotFound));
-        assert!(coordinator
-            .ensure_new_session_eligible("default", "user-1", Some("z-laptop"))
-            .await
-            .unwrap_err()
-            .is_code(ErrorCode::ResourceNotFound));
-        assert!(coordinator
-            .ensure_new_session_eligible("default", "user-1", Some(" "))
-            .await
-            .unwrap_err()
-            .is_code(ErrorCode::InvalidRequest));
-        assert!(coordinator
-            .local_environment(LOCAL_COMPUTER_ID, "user-1")
-            .await
-            .is_ok());
-        assert!(coordinator
-            .local_environment("z-laptop", "user-1")
-            .await
-            .err()
-            .unwrap()
-            .is_code(ErrorCode::ResourceNotFound));
-
-        assert!(Arc::ptr_eq(
-            &coordinator
-                .harness("default", "session-local", Some("user-1"))
-                .await
-                .unwrap(),
-            &local
-        ));
-        assert!(coordinator
-            .harness("other-agent", "session-local", Some("user-1"))
-            .await
-            .err()
-            .unwrap()
-            .is_code(ErrorCode::PermissionDenied));
-        assert!(coordinator
-            .harness("default", "session-local", Some("user-2"))
-            .await
-            .err()
-            .unwrap()
-            .is_code(ErrorCode::PermissionDenied));
-
-        node_store
-            .upsert_local(NodeStatus::Disabled, now + 1)
-            .await
-            .unwrap();
-        assert!(coordinator
-            .ensure_new_session_eligible("default", "user-1", None)
-            .await
-            .unwrap_err()
-            .is_code(ErrorCode::ServiceUnavailable));
-        assert!(coordinator
-            .ensure_new_session_eligible("default", "user-1", Some(LOCAL_COMPUTER_ID))
-            .await
-            .unwrap_err()
-            .is_code(ErrorCode::ServiceUnavailable));
-        assert!(coordinator
-            .local_environment(LOCAL_COMPUTER_ID, "user-1")
-            .await
-            .err()
-            .unwrap()
-            .is_code(ErrorCode::ServiceUnavailable));
-    }
-}
+#[path = "coordinator_tests.rs"]
+mod tests;

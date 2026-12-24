@@ -158,7 +158,11 @@ async fn definition_reads_wait_for_an_admitted_publication() {
     let execution = build_execution_runtime(home.path()).await;
     let definitions = execution.agent_definitions();
     let params = create();
-    let publication = definitions.factory.plugin_manager.begin_publication().await;
+    let publication = definitions
+        .factory
+        .plugin_manager()
+        .begin_publication()
+        .await;
     let mut create = definitions.create(context(), params.clone());
     let mut list = definitions.list(context());
     let mut read = definitions.read(
@@ -586,22 +590,20 @@ async fn definition_publication_updates_an_existing_execution_entry() {
         .context
         .session;
     session.agent_id = "agent-id".into();
-    let before = execution
-        .local_harness(&host, "agent-id", &coordinator)
-        .unwrap();
-    assert!(before
-        .close_session(session.clone(), Default::default())
+    assert!(execution
+        .start(talos_error::SessionOwnerKind::Server)
+        .await
+        .unwrap()
+        .execution
+        .close_session_resources(session.clone(), Default::default(), &coordinator)
         .await
         .err()
         .unwrap()
         .is_code(ErrorCode::ResourceNotFound));
     let definitions = execution.agent_definitions();
     let created = definitions.create(context(), create()).await.unwrap();
-    let active = execution
-        .local_harness(&host, &created.agent_id, &coordinator)
-        .unwrap();
-    active
-        .close_session(session.clone(), Default::default())
+    host.execution
+        .close_session_resources(session.clone(), Default::default(), &coordinator)
         .await
         .unwrap();
     definitions
@@ -614,11 +616,9 @@ async fn definition_publication_updates_an_existing_execution_entry() {
         )
         .await
         .unwrap();
-    let after = execution
-        .local_harness(&host, &created.agent_id, &coordinator)
-        .unwrap();
-    assert!(after
-        .close_session(session, Default::default())
+    assert!(host
+        .execution
+        .close_session_resources(session, Default::default(), &coordinator)
         .await
         .err()
         .unwrap()

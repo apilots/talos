@@ -137,4 +137,86 @@ pub trait AgentCoordinator: Send + Sync {
         params: AgentSessionContext,
         expected_history_cursor: talos_types::SessionHistoryCursor,
     ) -> TalosResult<()>;
+
+    /// Fork Session execution history onto a child Session.
+    async fn fork_session_history(
+        &self,
+        params: agent_protocol::AgentSessionForkParams,
+    ) -> TalosResult<i64> {
+        self.session_harness(&params.source)
+            .await?
+            .fork_session_history(params)
+            .await
+    }
+
+    /// List subagent child Sessions under a root Session.
+    async fn session_subagents(
+        &self,
+        root: AgentSessionContext,
+        page: talos_types::SessionSubagentsRequest,
+    ) -> TalosResult<agent_protocol::ChildPage> {
+        self.session_harness(&root)
+            .await?
+            .session_subagents(root, page)
+            .await
+    }
+
+    /// Execute an automation command against the bound Session owner.
+    async fn automation(
+        &self,
+        context: AgentContext,
+        command: agent_protocol::AutomationCommand,
+    ) -> TalosResult<agent_protocol::AutomationReply> {
+        self.session_harness(&context.session)
+            .await?
+            .automation(context, command)
+            .await
+    }
+
+    /// Deliver a personal-Agent `session_send` message into the target Session.
+    async fn session_send(
+        &self,
+        context: AgentContext,
+        owner: String,
+        request: talos_types::SessionSendRequest,
+    ) -> TalosResult<talos_types::SessionSendResponse> {
+        self.session_harness(&context.session)
+            .await?
+            .session_send(context, owner, request)
+            .await
+    }
+
+    /// Execute or watch a Session message-queue command.
+    async fn message_queue(
+        &self,
+        context: AgentContext,
+        command: agent_protocol::QueueCommand,
+    ) -> TalosResult<agent_protocol::QueueReply> {
+        self.session_harness(&context.session)
+            .await?
+            .message_queue(context, command)
+            .await
+    }
+
+    /// Generate or read a retained Session title.
+    async fn generate_session_title(
+        &self,
+        params: agent_protocol::AgentSessionTitleParams,
+    ) -> TalosResult<Option<agent_protocol::AgentSessionTitleResult>> {
+        self.session_harness(&params.session)
+            .await?
+            .generate_session_title(params)
+            .await
+    }
+
+    /// Run or acknowledge Dream Memory formation for a Session.
+    async fn form_dream_memory(
+        &self,
+        params: agent_protocol::DreamMemoryParams,
+    ) -> TalosResult<agent_protocol::DreamMemoryResult> {
+        self.session_harness(&params.session)
+            .await?
+            .form_dream_memory(params)
+            .await
+    }
 }

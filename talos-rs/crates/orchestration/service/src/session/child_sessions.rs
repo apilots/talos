@@ -1,6 +1,6 @@
 //! Resolve child sessions on their owning Computer.
 use super::*;
-use agent_protocol::{AgentHarness, AgentSessionContext};
+use agent_protocol::AgentSessionContext;
 use std::collections::HashSet;
 
 impl SessionService {
@@ -33,10 +33,11 @@ impl SessionService {
             return Ok(SessionTreeIdentity::Primary);
         }
         let root = self.tree_root(row).await?;
-        let (scope, harness) = self.prepare_child_directory(&root).await?;
+        let scope = self.child_scope(&root).await?;
         let mut cursor = None;
         loop {
-            let page = harness
+            let page = self
+                .coordinator
                 .session_subagents(
                     scope.clone(),
                     talos_types::SessionSubagentsRequest {
@@ -71,23 +72,13 @@ impl SessionService {
         self.build_agent_session_context(root).await
     }
 
-    async fn prepare_child_directory(
-        &self,
-        root: &SessionRecord,
-    ) -> TalosResult<(AgentSessionContext, std::sync::Arc<dyn AgentHarness>)> {
-        let scope = self.child_scope(root).await?;
-
-        let harness = self.coordinator.session_harness(&scope).await?;
-        Ok((scope, harness))
-    }
-
     pub(crate) async fn session_subagents(
         &self,
         root: &SessionRecord,
         request: talos_types::SessionSubagentsRequest,
     ) -> TalosResult<talos_types::SessionSubagentsResponse> {
-        let (scope, harness) = self.prepare_child_directory(root).await?;
-        self.child_page(root, &scope, harness.as_ref(), request)
+        let scope = self.child_scope(root).await?;
+        self.child_page(root, &scope, request)
             .await
             .map(|(page, _)| page)
     }
@@ -96,14 +87,15 @@ impl SessionService {
         &self,
         root: &SessionRecord,
         scope: &AgentSessionContext,
-        harness: &dyn AgentHarness,
         request: talos_types::SessionSubagentsRequest,
     ) -> TalosResult<(
         talos_types::SessionSubagentsResponse,
         Vec<(SessionRecord, usize)>,
     )> {
-        let agent_protocol::ChildPage { page, children } =
-            harness.session_subagents(scope.clone(), request).await?;
+        let agent_protocol::ChildPage { page, children } = self
+            .coordinator
+            .session_subagents(scope.clone(), request)
+            .await?;
         if !page
             .data
             .iter()
@@ -172,14 +164,13 @@ impl SessionService {
     ) -> TalosResult<Vec<(SessionRecord, usize)>> {
         let mut found = Vec::new();
         let root = self.tree_root(row).await?;
-        let (scope, harness) = self.prepare_child_directory(&root).await?;
+        let scope = self.child_scope(&root).await?;
         let mut cursor = None;
         loop {
             let (page, children) = self
                 .child_page(
                     &root,
                     &scope,
-                    harness.as_ref(),
                     talos_types::SessionSubagentsRequest {
                         session_id: root.id.clone(),
                         cursor,

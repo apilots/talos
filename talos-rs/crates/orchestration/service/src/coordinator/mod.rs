@@ -9,8 +9,11 @@ mod test_support;
 
 pub use coordinator::Coordinator;
 pub use r#trait::AgentCoordinator;
-pub(crate) use registry::HarnessRegistry;
-pub use registry::{HarnessFactory, LocalAgentAvailability, LocalExecution};
+pub(crate) use registry::{AgentRegistry, LocalTarget};
+pub use registry::{
+    HarnessFactory, LocalAgentAvailability, LocalExecution, LocalExecutionBackend,
+    LocalExecutionEngine,
+};
 pub(crate) use router::AgentRouter;
 pub use router::AgentSelectionParams;
 

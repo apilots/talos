@@ -141,11 +141,6 @@ impl ExecutionEngine {
         // as the original clear, even if the previous response was lost.
         let _owner = self.session_owner.pin(&session.session_id)?;
         let cursor = self.durable_state(&session).await?.into_idle_cursor()?;
-        let retry = matches!(operation, SessionMaintenance::Clear)
-            && cursor.is_cleared_successor_of(expected.history_generation);
-        if !retry {
-            cursor.ensure_matches(&expected)?;
-        }
         let clear_guard = if matches!(operation, SessionMaintenance::Clear) {
             Some(self.automation_mutations.write().await)
         } else {
@@ -178,6 +173,9 @@ impl ExecutionEngine {
                 else {
                     return Err(error);
                 };
+                if !store.is_retired(&session.session_id).await? {
+                    cursor.ensure_matches(&expected)?;
+                }
                 let _workspace = worktrees.execution_guard().await?;
                 let saved = store.saved_session(&session).await?;
                 store.retire(saved.as_ref().unwrap_or(&session)).await
@@ -230,360 +228,341 @@ impl ExecutionEngine {
         }
         Ok(())
     }
-}
-
-// Library projection of the same execution boundary, not a second Harness owner.
-pub(super) struct LocalAgentHarness {
-    pub(super) host: ExecutionEngine,
-    pub(super) bind: LocalResourceBinder,
-    pub(super) agent_id: String,
-    pub(super) coordinator_id: String,
-}
-impl LocalAgentHarness {
-    fn maintain_session(
+    pub(crate) fn validate_local_session(
         &self,
-        session: agent_protocol::AgentSessionContext,
-        expected: talos_types::SessionHistoryCursor,
-        operation: SessionMaintenance,
-    ) -> agent_protocol::AgentFuture<'_, TalosResult<()>> {
-        Box::pin(async move {
-            let session = match operation {
-                SessionMaintenance::Retire => self.management_session(session)?,
-                _ => self.session(session)?,
-            };
-            self.host
-                .maintain_session(session, expected, &self.coordinator_id, operation)
-                .await?
+        mut session: agent_protocol::AgentSessionContext,
+        require_live_harness: bool,
+    ) -> TalosResult<agent_protocol::AgentSessionContext> {
+        self.ensure_active()?;
+        if session.agent_id.trim().is_empty() || session.session_id.is_empty() {
+            return Err(invalid_request());
+        }
+        if require_live_harness {
+            self.harness(&session.agent_id)?;
+        } else if self.management_agents.is_some() || self.execution_store.is_none() {
+            self.check_management_agent(&session.agent_id)?;
+        }
+        self.session_gate.check_owner(&session, None)?;
+        // Resolve paths at the owning execution runtime.
+        session.workspace = self.resolve_session_workspace(&session)?;
+        Ok(session)
+    }
+
+    fn validate_coordinator_id(coordinator_id: &str) -> TalosResult<()> {
+        if uuid::Uuid::parse_str(coordinator_id).is_err() {
+            return Err(invalid_request());
+        }
+        Ok(())
+    }
+
+    pub async fn start_turn(
+        &self,
+        mut params: agent_protocol::AgentRunParams,
+        coordinator_id: &str,
+        bind: &LocalResourceBinder,
+    ) -> TalosResult<AgentRunExecution> {
+        Self::validate_coordinator_id(coordinator_id)?;
+        params.validate()?;
+        if params.session_input.is_some() || params.context.turn_id.is_empty() {
+            return Err(invalid_request());
+        }
+        params.context.session = self.validate_local_session(params.context.session, true)?;
+        self.admit_start(params, coordinator_id, None, |session| bind(session))
+            .await?
+    }
+
+    pub async fn compact_session_turn(
+        &self,
+        mut context: agent_protocol::AgentContext,
+        coordinator_id: &str,
+        bind: &LocalResourceBinder,
+    ) -> TalosResult<AgentRunExecution> {
+        Self::validate_coordinator_id(coordinator_id)?;
+        if context.turn_id.is_empty() {
+            return Err(invalid_request());
+        }
+        context.session = self.validate_local_session(context.session, true)?;
+        self.admit_compact(context, coordinator_id, |session| bind(session))
+            .await?
+    }
+
+    pub async fn submit_turn_input(
+        &self,
+        params: agent_protocol::AgentInputParams,
+        coordinator_id: &str,
+    ) -> TalosResult<agent_protocol::AgentAdmission> {
+        Self::validate_coordinator_id(coordinator_id)?;
+        if params.session_input.is_some() || params.agent_id.trim().is_empty() {
+            return Err(invalid_request());
+        }
+        let stopped = self.stopped.clone();
+        let admission = self.admit_input(params, Some(coordinator_id)).await??;
+        Ok(agent_protocol::AgentAdmission {
+            events: admission.events,
+            permit: agent_protocol::AgentAdmissionPermit::new(async move {
+                tokio::select! {
+                    biased;
+                    _ = stopped.cancelled() => Err(service_unavailable()),
+                    result = admission.permit.consume() => result,
+                }
+            }),
         })
     }
 
-    fn session(
+    pub async fn interrupt_turn(
         &self,
-        session: agent_protocol::AgentSessionContext,
-    ) -> TalosResult<agent_protocol::AgentSessionContext> {
-        self.host.harness(&self.agent_id)?;
-        self.management_session(session)
-    }
-
-    fn management_session(
-        &self,
-        mut session: agent_protocol::AgentSessionContext,
-    ) -> TalosResult<agent_protocol::AgentSessionContext> {
-        self.host.ensure_active()?;
-        self.host.session_gate.check_owner(&session, None)?;
-        if session.agent_id != self.agent_id || session.session_id.is_empty() {
+        params: AgentInterruptParams,
+        coordinator_id: &str,
+    ) -> TalosResult<talos_agent_api::AgentInterruptOutcome> {
+        Self::validate_coordinator_id(coordinator_id)?;
+        if params.agent_id.trim().is_empty() {
             return Err(invalid_request());
         }
-        // Resolve paths at the owning execution runtime, exactly as external adapters do.
-        session.workspace = self.host.resolve_session_workspace(&session)?;
-        Ok(session)
+        self.interrupt_typed(params, coordinator_id).await
     }
-}
-impl AgentHarness for LocalAgentHarness {
-    fn import_subagents(
+
+    pub async fn clear_session_history(
+        &self,
+        session: agent_protocol::AgentSessionContext,
+        expected: talos_types::SessionHistoryCursor,
+        coordinator_id: &str,
+    ) -> TalosResult<()> {
+        Self::validate_coordinator_id(coordinator_id)?;
+        let session = self.validate_local_session(session, true)?;
+        self.maintain_session(session, expected, coordinator_id, SessionMaintenance::Clear)
+            .await?
+    }
+
+    pub async fn retire_session_history(
+        &self,
+        session: agent_protocol::AgentSessionContext,
+        expected: talos_types::SessionHistoryCursor,
+        coordinator_id: &str,
+    ) -> TalosResult<()> {
+        Self::validate_coordinator_id(coordinator_id)?;
+        let session = self.validate_local_session(session, false)?;
+        self.maintain_session(
+            session,
+            expected,
+            coordinator_id,
+            SessionMaintenance::Retire,
+        )
+        .await?
+    }
+
+    pub async fn close_session_resources(
+        &self,
+        session: agent_protocol::AgentSessionContext,
+        expected: talos_types::SessionHistoryCursor,
+        coordinator_id: &str,
+    ) -> TalosResult<()> {
+        Self::validate_coordinator_id(coordinator_id)?;
+        let session = self.validate_local_session(session, true)?;
+        self.maintain_session(session, expected, coordinator_id, SessionMaintenance::Close)
+            .await?
+    }
+
+    pub async fn fork_session_history_typed(
+        &self,
+        mut params: agent_protocol::AgentSessionForkParams,
+        coordinator_id: &str,
+    ) -> TalosResult<i64> {
+        Self::validate_coordinator_id(coordinator_id)?;
+        if params.source.agent_id != params.target.agent_id {
+            return Err(invalid_request());
+        }
+        params.source = self.validate_local_session(params.source, true)?;
+        params.target = self.validate_local_session(params.target, true)?;
+        self.fork_session_history(params, coordinator_id).await
+    }
+
+    pub async fn import_subagents_typed(
         &self,
         root: agent_protocol::AgentSessionContext,
         children: Vec<agent_protocol::ChildSession>,
-    ) -> agent_protocol::AgentFuture<'_, TalosResult<()>> {
-        Box::pin(async move {
-            self.host
-                .import_subagents(self.session(root)?, children, /*register*/ false)
-                .await
-        })
+    ) -> TalosResult<()> {
+        let root = self.validate_local_session(root, true)?;
+        self.import_subagents(root, children, /*register*/ false)
+            .await
     }
-    fn session_subagents(
+
+    pub async fn session_subagents_typed(
         &self,
         root: agent_protocol::AgentSessionContext,
         page: talos_types::SessionSubagentsRequest,
-    ) -> agent_protocol::AgentFuture<'_, TalosResult<agent_protocol::ChildPage>> {
-        Box::pin(async move {
-            self.host
-                .session_subagents(self.management_session(root)?, page)
-                .await
-        })
-    }
-    fn automation(
-        &self,
-        mut context: agent_protocol::AgentContext,
-        command: agent_protocol::AutomationCommand,
-    ) -> agent_protocol::AgentFuture<'_, TalosResult<agent_protocol::AutomationReply>> {
-        Box::pin(async move {
-            context.session = self.management_session(context.session)?;
-            let bind = self.bind.clone();
-            self.host
-                .automation(
-                    context,
-                    &self.coordinator_id,
-                    Arc::new(move |session, _| bind(session)),
-                    command,
-                )
-                .await
-        })
+    ) -> TalosResult<agent_protocol::ChildPage> {
+        let root = self.validate_local_session(root, false)?;
+        self.session_subagents(root, page).await
     }
 
-    fn session_send(
+    pub async fn automation_typed(
         &self,
         mut context: agent_protocol::AgentContext,
+        coordinator_id: &str,
+        bind: &LocalResourceBinder,
+        command: agent_protocol::AutomationCommand,
+    ) -> TalosResult<agent_protocol::AutomationReply> {
+        Self::validate_coordinator_id(coordinator_id)?;
+        context.session = self.validate_local_session(context.session, false)?;
+        let bind = bind.clone();
+        self.automation(
+            context,
+            coordinator_id,
+            Arc::new(move |session, _| bind(session)),
+            command,
+        )
+        .await
+    }
+
+    pub async fn session_send_typed(
+        &self,
+        mut context: agent_protocol::AgentContext,
+        coordinator_id: &str,
+        bind: &LocalResourceBinder,
         owner: String,
         request: talos_types::SessionSendRequest,
-    ) -> agent_protocol::AgentFuture<'_, TalosResult<talos_types::SessionSendResponse>> {
-        Box::pin(async move {
-            context.session = self.session(context.session)?;
-            let bind = self.bind.clone();
-            self.host
-                .session_send(
-                    context,
-                    &self.coordinator_id,
-                    owner,
-                    request,
-                    Arc::new(move |session, _| bind(session)),
-                )
-                .await
-        })
+    ) -> TalosResult<talos_types::SessionSendResponse> {
+        Self::validate_coordinator_id(coordinator_id)?;
+        context.session = self.validate_local_session(context.session, true)?;
+        let bind = bind.clone();
+        self.session_send(
+            context,
+            coordinator_id,
+            owner,
+            request,
+            Arc::new(move |session, _| bind(session)),
+        )
+        .await
     }
 
-    fn message_queue(
+    pub async fn message_queue_typed(
         &self,
         mut context: agent_protocol::AgentContext,
+        coordinator_id: &str,
+        bind: &LocalResourceBinder,
         command: agent_protocol::QueueCommand,
-    ) -> agent_protocol::AgentFuture<'_, TalosResult<agent_protocol::QueueReply>> {
-        Box::pin(async move {
-            context.session = self.management_session(context.session)?;
-            if self.host.management_agents.is_some()
-                && !matches!(command, agent_protocol::QueueCommand::RefreshBinding)
-            {
-                return Err(TalosError::authorization_denied());
-            }
-            let bind = self.bind.clone();
-            #[cfg(any(test, feature = "test-support"))]
-            let delivery = self
-                .host
-                .queue_delivery
-                .as_ref()
-                .filter(|_| matches!(command, agent_protocol::QueueCommand::Start { .. }));
-            #[cfg(any(test, feature = "test-support"))]
-            if let Some(check) = delivery {
-                check(/*committed*/ false)?;
-            }
-            let reply = self
-                .host
-                .message_queue(
-                    context,
-                    &self.coordinator_id,
-                    command,
-                    Arc::new(move |session, _| bind(session)),
-                )
-                .await?;
-            #[cfg(any(test, feature = "test-support"))]
-            if let Some(check) = delivery {
-                check(/*committed*/ true)?;
-            }
-            Ok(reply)
-        })
+    ) -> TalosResult<agent_protocol::QueueReply> {
+        Self::validate_coordinator_id(coordinator_id)?;
+        context.session = self.validate_local_session(context.session, false)?;
+        if self.management_agents.is_some()
+            && !matches!(command, agent_protocol::QueueCommand::RefreshBinding)
+        {
+            return Err(TalosError::authorization_denied());
+        }
+        let bind = bind.clone();
+        #[cfg(any(test, feature = "test-support"))]
+        let delivery = self
+            .queue_delivery
+            .as_ref()
+            .filter(|_| matches!(command, agent_protocol::QueueCommand::Start { .. }));
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(check) = delivery {
+            check(/*committed*/ false)?;
+        }
+        let reply = self
+            .message_queue(
+                context,
+                coordinator_id,
+                command,
+                Arc::new(move |session, _| bind(session)),
+            )
+            .await?;
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(check) = delivery {
+            check(/*committed*/ true)?;
+        }
+        Ok(reply)
     }
 
-    fn fork_session_history(
+    pub async fn generate_session_title_typed(
         &self,
-        mut params: agent_protocol::AgentSessionForkParams,
-    ) -> agent_protocol::AgentFuture<'_, TalosResult<i64>> {
-        Box::pin(async move {
-            params.source = self.session(params.source)?;
-            params.target = self.session(params.target)?;
-            self.host
-                .fork_session_history(params, &self.coordinator_id)
-                .await
-        })
+        mut params: agent_protocol::AgentSessionTitleParams,
+    ) -> TalosResult<Option<agent_protocol::AgentSessionTitleResult>> {
+        params.session = self.validate_local_session(params.session, false)?;
+        self.session_title(params).await
     }
 
-    fn read_execution_payload(
+    pub async fn form_dream_memory_typed(
+        &self,
+        mut params: agent_protocol::DreamMemoryParams,
+        coordinator_id: &str,
+        bind: &LocalResourceBinder,
+    ) -> TalosResult<agent_protocol::DreamMemoryResult> {
+        Self::validate_coordinator_id(coordinator_id)?;
+        let session = self.validate_local_session(params.session, true)?;
+        params.session = session.clone();
+        let _reflection = self.reserve_reflection(&session, coordinator_id)?;
+        let _resources = bind(&session).await?;
+        let harness = self.harness(&session.agent_id)?;
+        tokio::select! {
+            biased;
+            _ = self.stopped.cancelled() => Err(service_unavailable()),
+            result = harness.form_dream_memory(params) => result,
+        }
+    }
+
+    pub async fn read_execution_payload_typed(
         &self,
         mut params: agent_protocol::AgentExecutionPayloadParams,
-    ) -> agent_protocol::AgentFuture<'_, TalosResult<agent_protocol::AgentExecutionPayloadResult>>
-    {
-        Box::pin(async move {
-            params.session = self.session(params.session)?;
-            self.host
-                .harness(&self.agent_id)?
-                .read_execution_payload(params)
-                .await
-        })
+    ) -> TalosResult<agent_protocol::AgentExecutionPayloadResult> {
+        params.session = self.validate_local_session(params.session, false)?;
+        match &self.environment {
+            Some(environment) => environment.read_execution_payload(params).await,
+            None => {
+                self.harness(&params.session.agent_id)?
+                    .read_execution_payload(params)
+                    .await
+            }
+        }
     }
-    fn read_session_events(
+
+    pub async fn read_session_events_typed(
         &self,
         mut params: agent_protocol::AgentSessionEventsParams,
-    ) -> agent_protocol::AgentFuture<'_, TalosResult<agent_protocol::AgentSessionEventsResult>>
-    {
-        Box::pin(async move {
-            params.session = self.session(params.session)?;
-            self.host
-                .harness(&self.agent_id)?
-                .read_session_events(params)
-                .await
-        })
+    ) -> TalosResult<agent_protocol::AgentSessionEventsResult> {
+        params.session = self.validate_local_session(params.session, false)?;
+        match &self.environment {
+            Some(environment) => environment.read_session_events(params).await,
+            None => {
+                self.harness(&params.session.agent_id)?
+                    .read_session_events(params)
+                    .await
+            }
+        }
     }
 
-    fn read_session_execution_state(
+    pub async fn read_session_execution_state_typed(
         &self,
         session: agent_protocol::AgentSessionContext,
-    ) -> agent_protocol::AgentFuture<'_, TalosResult<Option<agent_protocol::SessionExecutionState>>>
-    {
-        Box::pin(async move {
-            Ok(Some(
-                self.host.durable_state(&self.session(session)?).await?,
-            ))
-        })
+    ) -> TalosResult<Option<agent_protocol::SessionExecutionState>> {
+        let session = self.validate_local_session(session, false)?;
+        Ok(Some(self.durable_state(&session).await?))
     }
 
-    fn start(
-        &self,
-        mut params: agent_protocol::AgentRunParams,
-    ) -> agent_protocol::AgentFuture<'_, TalosResult<AgentRunExecution>> {
-        Box::pin(async move {
-            params.validate()?;
-            if params.session_input.is_some() || params.context.turn_id.is_empty() {
-                return Err(invalid_request());
-            }
-            params.context.session = self.session(params.context.session)?;
-            self.host
-                .admit_start(params, &self.coordinator_id, None, |session| {
-                    (self.bind)(session)
-                })
-                .await?
-        })
-    }
-    fn compact_session(
-        &self,
-        mut context: agent_protocol::AgentContext,
-    ) -> agent_protocol::AgentFuture<'_, TalosResult<AgentRunExecution>> {
-        Box::pin(async move {
-            if context.turn_id.is_empty() {
-                return Err(invalid_request());
-            }
-            context.session = self.session(context.session)?;
-            self.host
-                .admit_compact(context, &self.coordinator_id, |session| {
-                    (self.bind)(session)
-                })
-                .await?
-        })
-    }
-    fn submit_input(
-        &self,
-        params: agent_protocol::AgentInputParams,
-    ) -> agent_protocol::AgentFuture<'_, TalosResult<agent_protocol::AgentAdmission>> {
-        Box::pin(async move {
-            if params.session_input.is_some() || params.agent_id != self.agent_id {
-                return Err(invalid_request());
-            }
-            self.host.ensure_active()?;
-            let stopped = self.host.stopped.clone();
-            let admission = self
-                .host
-                .admit_input(params, Some(&self.coordinator_id))
-                .await??;
-            Ok(agent_protocol::AgentAdmission {
-                events: admission.events,
-                permit: agent_protocol::AgentAdmissionPermit::new(async move {
-                    tokio::select! { biased; _ = stopped.cancelled() => Err(service_unavailable()), result = admission.permit.consume() => result }
-                }),
-            })
-        })
-    }
-    fn interrupt(
-        &self,
-        params: AgentInterruptParams,
-    ) -> agent_protocol::AgentFuture<'_, TalosResult<talos_agent_api::AgentInterruptOutcome>> {
-        Box::pin(async move {
-            if params.agent_id != self.agent_id {
-                return Err(invalid_request());
-            }
-            self.host
-                .interrupt_typed(params, &self.coordinator_id)
-                .await
-        })
-    }
-    fn clear_session(
+    pub async fn read_workspace_memory_typed(
         &self,
         session: agent_protocol::AgentSessionContext,
-        expected: talos_types::SessionHistoryCursor,
-    ) -> agent_protocol::AgentFuture<'_, TalosResult<()>> {
-        self.maintain_session(session, expected, SessionMaintenance::Clear)
+    ) -> TalosResult<talos_memory::UserWorkspaceMemorySnapshot> {
+        let session = self.validate_local_session(session, true)?;
+        self.harness(&session.agent_id)?
+            .read_workspace_memory(session)
+            .await
     }
-    fn retire_session(
-        &self,
-        session: agent_protocol::AgentSessionContext,
-        expected: talos_types::SessionHistoryCursor,
-    ) -> agent_protocol::AgentFuture<'_, TalosResult<()>> {
-        self.maintain_session(session, expected, SessionMaintenance::Retire)
-    }
-    fn close_session(
-        &self,
-        session: agent_protocol::AgentSessionContext,
-        expected: talos_types::SessionHistoryCursor,
-    ) -> agent_protocol::AgentFuture<'_, TalosResult<()>> {
-        self.maintain_session(session, expected, SessionMaintenance::Close)
-    }
-    fn read_workspace_memory(
-        &self,
-        session: agent_protocol::AgentSessionContext,
-    ) -> agent_protocol::AgentFuture<'_, TalosResult<talos_memory::UserWorkspaceMemorySnapshot>>
-    {
-        Box::pin(async move {
-            let session = self.session(session)?;
-            self.host
-                .harness(&self.agent_id)?
-                .read_workspace_memory(session)
-                .await
-        })
-    }
-    fn update_workspace_memory(
+
+    pub async fn update_workspace_memory_typed(
         &self,
         session: agent_protocol::AgentSessionContext,
         update: talos_memory::UserWorkspaceMemoryUpdate,
-    ) -> agent_protocol::AgentFuture<'_, TalosResult<talos_memory::UserWorkspaceMemorySnapshot>>
-    {
-        Box::pin(async move {
-            let session = self.session(session)?;
-            self.host
-                .harness(&self.agent_id)?
-                .update_workspace_memory(session, update)
-                .await
-        })
-    }
-    fn generate_session_title(
-        &self,
-        mut params: agent_protocol::AgentSessionTitleParams,
-    ) -> agent_protocol::AgentFuture<'_, TalosResult<Option<agent_protocol::AgentSessionTitleResult>>>
-    {
-        Box::pin(async move {
-            params.session = self.management_session(params.session)?;
-            self.host.session_title(params).await
-        })
+    ) -> TalosResult<talos_memory::UserWorkspaceMemorySnapshot> {
+        let session = self.validate_local_session(session, true)?;
+        self.harness(&session.agent_id)?
+            .update_workspace_memory(session, update)
+            .await
     }
 
-    fn form_dream_memory(
-        &self,
-        mut params: agent_protocol::DreamMemoryParams,
-    ) -> agent_protocol::AgentFuture<'_, TalosResult<agent_protocol::DreamMemoryResult>> {
-        Box::pin(async move {
-            let session = self.session(params.session)?;
-            params.session = session.clone();
-            self.host.ensure_active()?;
-            let _reflection = self
-                .host
-                .reserve_reflection(&session, &self.coordinator_id)?;
-            let _resources = (self.bind)(&session).await?;
-            let harness = self.host.harness(&self.agent_id)?;
-            tokio::select! { biased; _ = self.host.stopped.cancelled() => Err(service_unavailable()), result = harness.form_dream_memory(params) => result }
-        })
-    }
-    fn shutdown(&self, timeout: Duration) -> agent_protocol::AgentFuture<'_, TalosResult<()>> {
-        Box::pin(async move {
-            self.host.ensure_active()?;
-            let harness = self.host.harness(&self.agent_id)?;
-            self.host
-                .shutdown_harness(&self.agent_id, harness, timeout)
-                .await
-        })
+    pub async fn shutdown_agent(&self, agent_id: &str, timeout: Duration) -> TalosResult<()> {
+        self.ensure_active()?;
+        let harness = self.harness(agent_id)?;
+        self.shutdown_harness(agent_id, harness, timeout).await
     }
 }

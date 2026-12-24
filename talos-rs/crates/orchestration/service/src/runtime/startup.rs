@@ -145,9 +145,11 @@ impl ExecutionManagement {
                 store.clone(),
                 config.talos_paths().talos_home.clone(),
             )
-            .with_naming_model(
-                settings.clone(),
-                crate::runtime::runtime::model_router(settings.clone()),
+            .with_branch_name_generator(
+                crate::runtime::builtin_model::worktree_name_generator(
+                    settings.clone(),
+                    crate::runtime::runtime::model_router(settings.clone()),
+                ),
             ),
         );
         let mut execution = crate::execution::ExecutionEngine::new(
@@ -165,10 +167,13 @@ impl ExecutionManagement {
         );
         execution = execution.with_environment(environment.clone());
         execution.management_agents = Some(Arc::new(
-            crate::manager::definitions::runtime_definitions(config)?
-                .into_iter()
-                .map(|definition| definition.id)
-                .collect(),
+            crate::manager::definitions::runtime_definitions_with(
+                config,
+                crate::runtime::definition_factory::default_provider_command,
+            )?
+            .into_iter()
+            .map(|definition| definition.id)
+            .collect(),
         ));
         execution.automation_service()?;
         Ok(Some(Self {
@@ -182,11 +187,11 @@ impl ExecutionManagement {
         self.execution.session_owner()
     }
 
-    pub fn harness(&self, agent_id: &str) -> TalosResult<Arc<dyn agent_protocol::AgentHarness>> {
-        self.execution.local_harness(
-            agent_id.into(),
-            self.coordinator.clone(),
-            Arc::new(|_| Box::pin(async { Err(TalosError::authorization_denied()) })),
-        )
+    pub fn local_execution_engine(&self) -> crate::coordinator::LocalExecutionEngine {
+        crate::coordinator::LocalExecutionEngine {
+            engine: self.execution.clone(),
+            coordinator_id: self.coordinator.clone(),
+            bind: Arc::new(|_| Box::pin(async { Err(TalosError::authorization_denied()) })),
+        }
     }
 }

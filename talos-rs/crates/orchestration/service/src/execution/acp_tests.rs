@@ -320,8 +320,13 @@ async fn invoke(
     client: &dyn AgentHarness,
     params: AgentRunParams,
 ) -> (Vec<AgentEvent>, AgentRunSettlement) {
+    invoke_execution(client.start(params).await.unwrap()).await
+}
+
+async fn invoke_execution(
+    mut execution: agent_protocol::AgentRunExecution,
+) -> (Vec<AgentEvent>, AgentRunSettlement) {
     tokio::time::timeout(Duration::from_secs(20), async {
-        let mut execution = client.start(params).await.unwrap();
         let mut events = execution.admission.events;
         execution.admission.permit.consume().await.unwrap();
         while let Some(event) = execution.events.recv().await {
@@ -374,23 +379,26 @@ async fn acp_snapshot_is_canonical_through_execution_replay_and_history() {
         config,
         vec![(TEST_AGENT_ID.into(), fixture.harness.clone())],
     );
-    let local = execution
-        .local_harness(
-            TEST_AGENT_ID.into(),
-            uuid::Uuid::new_v4().to_string(),
-            Arc::new(|_| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) })),
-        )
-        .unwrap();
+    let peer = uuid::Uuid::new_v4().to_string();
+    let bind: super::LocalResourceBinder =
+        Arc::new(|_| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) }));
     let params = fixture.params("session-1", "snapshot-turn", "snapshot");
     let identity = params.context.identity();
-    let (events, settlement) = invoke(local.as_ref(), params.clone()).await;
+    let run = execution
+        .start_turn(params.clone(), &peer, &bind)
+        .await
+        .unwrap();
+    let (events, settlement) = invoke_execution(run).await;
     finished(settlement);
     let mut request = agent_protocol::AgentSessionTitleParams {
         session: params.context.session.clone(),
         identity: identity.clone(),
         mode: agent_protocol::AgentSessionTitleMode::Generate,
     };
-    let title = local.generate_session_title(request.clone()).await.unwrap();
+    let title = execution
+        .generate_session_title_typed(request.clone())
+        .await
+        .unwrap();
     assert_eq!(
         title,
         Some(agent_protocol::AgentSessionTitleResult {
@@ -433,12 +441,13 @@ async fn acp_snapshot_is_canonical_through_execution_replay_and_history() {
         new_session["params"]["cwd"].as_str().unwrap(),
         fixture.session.workspace.root.to_str().unwrap()
     );
-    let (replayed, settlement) = invoke(local.as_ref(), params).await;
+    let run = execution.start_turn(params, &peer, &bind).await.unwrap();
+    let (replayed, settlement) = invoke_execution(run).await;
     finished(settlement);
     assert_eq!(replayed, stored);
     assert_eq!(prompt_blocks(&fixture.requests()), prompts);
-    let page = local
-        .read_session_events(agent_protocol::AgentSessionEventsParams {
+    let page = execution
+        .read_session_events_typed(agent_protocol::AgentSessionEventsParams {
             session: fixture.session.clone(),
             after_cursor: None,
             limit: 256,
@@ -447,8 +456,17 @@ async fn acp_snapshot_is_canonical_through_execution_replay_and_history() {
         .unwrap();
     assert_eq!(page.events.len(), stored.len());
     request.mode = agent_protocol::AgentSessionTitleMode::ReadRetained;
-    assert_eq!(local.generate_session_title(request).await.unwrap(), title);
-    local.shutdown(Duration::from_secs(5)).await.unwrap();
+    assert_eq!(
+        execution
+            .generate_session_title_typed(request)
+            .await
+            .unwrap(),
+        title
+    );
+    execution
+        .shutdown_agent(TEST_AGENT_ID, Duration::from_secs(5))
+        .await
+        .unwrap();
 }
 
 async fn check_rejected_before_prompt(

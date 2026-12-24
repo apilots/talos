@@ -136,7 +136,7 @@ impl Manager {
         actor(context)?;
         Ok(crate::workspace::SkillsService::new(
             self.snapshot().agent.kernel.skills,
-            self.plugins()?.clone(),
+            Arc::new(self.plugins()?.clone()),
         ))
     }
 
@@ -191,11 +191,5 @@ impl Manager {
 }
 
 pub(crate) fn actor(context: &EnvironmentContext) -> TalosResult<Actor> {
-    if context.user_id.trim().is_empty() {
-        return Err(TalosError::new(
-            ErrorCode::InvalidRequest,
-            "Execution actor cannot be empty",
-        ));
-    }
-    Ok(Actor::regular(&context.user_id).with_username(context.username.clone()))
+    crate::workspace::environment_actor(context)
 }

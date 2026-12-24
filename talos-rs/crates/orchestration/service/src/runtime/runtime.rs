@@ -118,7 +118,12 @@ impl ExecutionRuntime {
                 execution_store.clone(),
                 config.talos_paths().talos_home.clone(),
             )
-            .with_naming_model(active_config.clone(), llm_provider_router.clone()),
+            .with_branch_name_generator(
+                crate::runtime::builtin_model::worktree_name_generator(
+                    active_config.clone(),
+                    llm_provider_router.clone(),
+                ),
+            ),
         );
 
         let system_info = talos_system_info::collect().await?;
@@ -266,8 +271,10 @@ impl ExecutionRuntime {
         };
         let execution_host = Arc::new(std::sync::Mutex::new(None));
         let router = crate::agent::AgentRouter::default();
-        let agents =
-            crate::manager::definitions::AgentDefinitions::new(definition_factory, router.clone())?;
+        let agents = crate::manager::definitions::AgentDefinitions::new(
+            Arc::new(definition_factory),
+            router.clone(),
+        )?;
 
         let background_tasks = Arc::new(talos_guard_task::GuardTasks::default());
         let output_logs_changed = background_tasks.register(

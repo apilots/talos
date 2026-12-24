@@ -325,22 +325,18 @@ async fn state_with_journal(
             .max_messages_per_session,
     )
     .unwrap();
-    let queue_harness = talos_service::execution::ExecutionEngine::new(
+    let (queue_engine, queue_coordinator_id, _) = talos_service::execution::ExecutionEngine::new(
         talos_types::LOCAL_COMPUTER_ID.into(),
         Arc::new(std::sync::RwLock::new(execution_config)),
         vec![("default".into(), harness.clone())],
     )
-    .test_harness(
-        "default".into(),
-        queue,
-        execution_store.clone(),
-        Arc::new(|_| Ok(())),
-    )
+    .test_automation_engine(queue, execution_store.clone(), Arc::new(|_| Ok(())))
     .unwrap();
     let coordinator = Arc::new(TestAgentCoordinator {
         files,
         execution_store: execution_store.clone(),
-        queue_harness,
+        queue_engine,
+        queue_coordinator_id,
         worktrees: Arc::new(talos_service::workspace::WorktreeService::new(
             execution_store.clone(),
             execution_directory.path().to_owned(),
@@ -407,7 +403,8 @@ async fn test_state_with_config(
 struct TestAgentCoordinator {
     execution_store: Arc<talos_store::SqliteExecutionStore>,
     files: Arc<talos_service::manager::files::FileService>,
-    queue_harness: Arc<dyn talos_agent::AgentHarness>,
+    queue_engine: talos_service::execution::ExecutionEngine,
+    queue_coordinator_id: String,
     worktrees: Arc<talos_service::workspace::WorktreeService>,
     config: talos_types::TalosConfig,
     memory: talos_service::workspace::MemoryService,
@@ -423,7 +420,19 @@ impl AgentCoordinator for TestAgentCoordinator {
         &self,
         _context: &agent_protocol::AgentSessionContext,
     ) -> TalosResult<Arc<dyn agent_protocol::AgentHarness>> {
-        Ok(self.queue_harness.clone())
+        Ok(self.harness.clone())
+    }
+
+    async fn message_queue(
+        &self,
+        context: AgentContext,
+        command: agent_protocol::QueueCommand,
+    ) -> TalosResult<agent_protocol::QueueReply> {
+        let bind: talos_service::execution::LocalResourceBinder =
+            Arc::new(|_| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) }));
+        self.queue_engine
+            .message_queue_typed(context, &self.queue_coordinator_id, &bind, command)
+            .await
     }
 
     async fn local_environment(
@@ -476,11 +485,16 @@ impl AgentCoordinator for TestAgentCoordinator {
     async fn start(&self, params: AgentRunParams) -> TalosResult<AgentRunExecution> {
         // Pre-seeded UserAction continuations have a Harness checkpoint but
         // no live execution reservation. New Turns enter through the execution engine.
-        let harness = match params.intent {
-            agent_protocol::AgentRunIntent::RespondUserAction => &self.harness,
-            _ => &self.queue_harness,
-        };
-        harness.start(params).await
+        match params.intent {
+            agent_protocol::AgentRunIntent::RespondUserAction => self.harness.start(params).await,
+            _ => {
+                let bind: talos_service::execution::LocalResourceBinder =
+                    Arc::new(|_| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) }));
+                self.queue_engine
+                    .start_turn(params, &self.queue_coordinator_id, &bind)
+                    .await
+            }
+        }
     }
 
     async fn submit_input(&self, params: AgentInputParams) -> TalosResult<AgentAdmission> {

@@ -1,5 +1,5 @@
 //! Local workspace, memory, skill and filesystem management.
-use super::fs::FsService;
+use super::{environment_actor, fs::FsService};
 use agent_protocol::{AgentFuture, EnvironmentContext};
 use std::{
     path::PathBuf,
@@ -56,7 +56,7 @@ impl Workspace {
     }
 
     fn workspace_config(&self, context: &EnvironmentContext) -> TalosResult<Config> {
-        crate::manager::actor(context)?;
+        environment_actor(context)?;
         let mut config = self.snapshot();
         if let Some(id) = &context.workspace_id {
             config.resolve_workspace(id, &context.user_id)?;
@@ -90,7 +90,7 @@ impl Workspace {
     ) -> AgentFuture<'_, TalosResult<MemoryFileListResponse>> {
         Box::pin(async move {
             self.memory(&context)?
-                .list_files_with_request(&crate::manager::actor(&context)?, params)
+                .list_files_with_request(&environment_actor(&context)?, params)
                 .await
         })
     }
@@ -103,7 +103,7 @@ impl Workspace {
             Ok(MemoryFileReadResponse {
                 file: self
                     .memory(&context)?
-                    .read_file_with_request(&crate::manager::actor(&context)?, params)
+                    .read_file_with_request(&environment_actor(&context)?, params)
                     .await?,
             })
         })
@@ -117,7 +117,7 @@ impl Workspace {
             Ok(MemoryFileWriteResponse {
                 file: self
                     .memory(&context)?
-                    .write_file_with_request(&crate::manager::actor(&context)?, params)
+                    .write_file_with_request(&environment_actor(&context)?, params)
                     .await?,
             })
         })
@@ -129,7 +129,7 @@ impl Workspace {
     ) -> AgentFuture<'_, TalosResult<MemorySearchResponse>> {
         Box::pin(async move {
             self.memory(&context)?
-                .search(&crate::manager::actor(&context)?, params)
+                .search(&environment_actor(&context)?, params)
                 .await
         })
     }
@@ -140,7 +140,7 @@ impl Workspace {
     ) -> AgentFuture<'_, TalosResult<MemoryGetResponse>> {
         Box::pin(async move {
             self.memory(&context)?
-                .get(&crate::manager::actor(&context)?, params)
+                .get(&environment_actor(&context)?, params)
                 .await
         })
     }
@@ -149,7 +149,7 @@ impl Workspace {
         context: EnvironmentContext,
     ) -> AgentFuture<'_, TalosResult<WorkspaceInfoResponse>> {
         Box::pin(async move {
-            crate::manager::actor(&context)?;
+            environment_actor(&context)?;
             let config = self.snapshot();
             let id = context
                 .workspace_id
@@ -173,7 +173,7 @@ impl Workspace {
         params: PreviewResourceRequest,
     ) -> AgentFuture<'_, TalosResult<PreviewResourceResponse>> {
         Box::pin(async move {
-            crate::manager::actor(&context)?;
+            environment_actor(&context)?;
             self.preview_roots.operate(context.user_id, params).await
         })
     }
@@ -184,7 +184,7 @@ impl Workspace {
     ) -> AgentFuture<'_, TalosResult<FsDirectorySnapshot>> {
         Box::pin(async move {
             self.fs()
-                .read_directory(&crate::manager::actor(&context)?, params.path)
+                .read_directory(&environment_actor(&context)?, params.path)
                 .await
         })
     }
@@ -195,11 +195,7 @@ impl Workspace {
     ) -> AgentFuture<'_, TalosResult<FsDirectoryCreateResponse>> {
         Box::pin(async move {
             self.fs()
-                .create_directory(
-                    &crate::manager::actor(&context)?,
-                    params.parent,
-                    params.name,
-                )
+                .create_directory(&environment_actor(&context)?, params.parent, params.name)
                 .await
         })
     }
@@ -209,7 +205,7 @@ impl Workspace {
         directory: PathBuf,
     ) -> AgentFuture<'_, TalosResult<GitCheckoutResponse>> {
         Box::pin(async move {
-            crate::manager::actor(&context)?;
+            environment_actor(&context)?;
             crate::workspace::fs::worktree::inspect(&directory).await
         })
     }
@@ -219,7 +215,7 @@ impl Workspace {
         request: talos_types::WorktreeRequest,
     ) -> AgentFuture<'_, TalosResult<agent_protocol::WorktreeUpdateStream>> {
         Box::pin(async move {
-            crate::manager::actor(&context)?;
+            environment_actor(&context)?;
             let service = self.worktrees.as_ref().ok_or_else(|| {
                 talos_error::TalosError::new(
                     talos_error::ErrorCode::ServiceUnavailable,
@@ -235,7 +231,7 @@ impl Workspace {
         directory: PathBuf,
     ) -> AgentFuture<'_, TalosResult<ProjectStatus>> {
         Box::pin(async move {
-            crate::manager::actor(&context)?;
+            environment_actor(&context)?;
             Ok(self.fs().project_status_for_directory(&directory))
         })
     }
@@ -245,7 +241,7 @@ impl Workspace {
         directory: PathBuf,
     ) -> AgentFuture<'_, TalosResult<PathBuf>> {
         Box::pin(async move {
-            crate::manager::actor(&context)?;
+            environment_actor(&context)?;
             validate_project_directory(&directory)?;
             let directory = talos_fs::canonicalize_path(&directory)?;
             talos_fs::read_directory(&directory)?;

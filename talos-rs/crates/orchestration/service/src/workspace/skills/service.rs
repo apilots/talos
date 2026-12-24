@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use talos_config::SkillsRuntimeConfig;
 use talos_error::TalosResult;
 use talos_skills::{
@@ -9,18 +10,20 @@ use talos_types::{
     SkillsResolveRequest, SkillsResolveResponse, SkillsSuggestRequest, SkillsSuggestResponse,
 };
 
-use crate::manager::plugins::PluginManagerService;
+pub trait SkillRootsProvider: Send + Sync {
+    fn skill_roots(&self, config: &SkillsRuntimeConfig) -> TalosResult<SkillRoots>;
+}
 
 #[derive(Clone)]
 pub struct SkillsService {
     config: SkillsRuntimeConfig,
-    plugins: PluginManagerService,
+    roots: Arc<dyn SkillRootsProvider>,
 }
 
 impl SkillsService {
-    /// Uses the existing plugin installation owner.
-    pub fn new(config: SkillsRuntimeConfig, plugins: PluginManagerService) -> Self {
-        Self { config, plugins }
+    /// Uses the supplied plugin/root provider without depending on manager internals.
+    pub fn new(config: SkillsRuntimeConfig, roots: Arc<dyn SkillRootsProvider>) -> Self {
+        Self { config, roots }
     }
 
     pub fn refresh(&self) -> TalosResult<SkillSnapshot> {
@@ -97,7 +100,7 @@ impl SkillsService {
     }
 
     fn current_roots(&self) -> TalosResult<SkillRoots> {
-        self.plugins.skill_roots(&self.config)
+        self.roots.skill_roots(&self.config)
     }
 }
 

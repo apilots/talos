@@ -1,10 +1,10 @@
 use super::context::{guard_admission, guard_execution};
-use super::Harness;
+use super::DefaultAgentHarness;
 use agent_protocol::*;
 use std::time::Duration;
 use talos_agent::{AgentProvider, AgentSession};
 use talos_error::{ErrorCode, TalosError};
-impl<P: AgentProvider> AgentHarness for Harness<P> {
+impl<P: AgentProvider> AgentHarness for DefaultAgentHarness<P> {
     fn capabilities(&self) -> Option<&AgentCapabilities> {
         Some(&self.inner.capabilities)
     }
@@ -88,7 +88,7 @@ impl<P: AgentProvider> AgentHarness for Harness<P> {
             let _guard = self.execution_permit().await?;
             let mut params = params;
             params.session = self.resolve_session(params.session).await?;
-            Harness::form_dream_memory(self, params).await
+            DefaultAgentHarness::form_dream_memory(self, params).await
         })
     }
 
@@ -97,12 +97,19 @@ impl<P: AgentProvider> AgentHarness for Harness<P> {
         session: AgentSessionContext,
     ) -> AgentFuture<'_, AgentResult<Option<SessionExecutionState>>> {
         Box::pin(async move {
-            if self.unadmitted_agent_child(&session)
-                && self.saved_session(&session).await?.is_none()
-            {
-                return Ok(None);
-            }
-            let session = self.resolve_session(session).await?;
+            self.validate_agent_id(&session.agent_id)?;
+            let saved = self.saved_session(&session).await?;
+            let Some(session) = saved else {
+                if self.unadmitted_agent_child(&session) {
+                    return Ok(None);
+                }
+                return Ok(Some(SessionExecutionState {
+                    history_cursor: Default::default(),
+                    active_turn: None,
+                    coordinator_id: None,
+                    handoff_ready: true,
+                }));
+            };
             Ok(Some(
                 self.inner
                     .execution_store
@@ -123,7 +130,7 @@ impl<P: AgentProvider> AgentHarness for Harness<P> {
         mut params: AgentExecutionPayloadParams,
     ) -> AgentFuture<'_, AgentResult<AgentExecutionPayloadResult>> {
         Box::pin(async move {
-            params.session = self.resolve_session(params.session).await?;
+            params.session = self.read_scope(params.session).await?;
             self.inner.execution_store.read_payload(params).await
         })
     }
@@ -132,7 +139,7 @@ impl<P: AgentProvider> AgentHarness for Harness<P> {
         mut params: AgentSessionEventsParams,
     ) -> AgentFuture<'_, AgentResult<AgentSessionEventsResult>> {
         Box::pin(async move {
-            params.session = self.resolve_session(params.session).await?;
+            params.session = self.read_scope(params.session).await?;
             self.inner.execution_store.read_events(params).await
         })
     }
@@ -161,7 +168,7 @@ impl<P: AgentProvider> AgentHarness for Harness<P> {
                 .finish_turn
                 .clone()
                 .map(|finish| (finish, params.context.identity()));
-            match Harness::start(self, params).await {
+            match DefaultAgentHarness::start(self, params).await {
                 Ok(execution) => Ok(guard_execution(
                     guard_admission(execution, workspace_guard),
                     guard,
@@ -180,7 +187,7 @@ impl<P: AgentProvider> AgentHarness for Harness<P> {
         &self,
         params: AgentInputParams,
     ) -> AgentFuture<'_, AgentResult<AgentAdmission>> {
-        Box::pin(Harness::submit_input(self, params))
+        Box::pin(DefaultAgentHarness::submit_input(self, params))
     }
     fn compact_session(
         &self,
@@ -189,7 +196,7 @@ impl<P: AgentProvider> AgentHarness for Harness<P> {
         Box::pin(async move {
             let guard = self.execution_permit().await?;
             let workspace_guard = self.prepare_execution_workspace(&mut context).await?;
-            let execution = Harness::compact_session(self, context).await?;
+            let execution = DefaultAgentHarness::compact_session(self, context).await?;
             // Once admitted, the journal and session reservation protect compaction.
             Ok(guard_admission(execution, (workspace_guard, guard)))
         })
@@ -198,7 +205,7 @@ impl<P: AgentProvider> AgentHarness for Harness<P> {
         &self,
         params: AgentInterruptParams,
     ) -> AgentFuture<'_, AgentResult<talos_agent_api::AgentInterruptOutcome>> {
-        Box::pin(Harness::interrupt(self, params))
+        Box::pin(DefaultAgentHarness::interrupt(self, params))
     }
     fn clear_session(
         &self,
@@ -206,18 +213,14 @@ impl<P: AgentProvider> AgentHarness for Harness<P> {
         expected: talos_types::SessionHistoryCursor,
     ) -> AgentFuture<'_, AgentResult<()>> {
         Box::pin(async move {
-            let session = self.maintenance_scope(session).await?;
-            let cursor = self.idle_cursor(&session).await?;
-            if cursor.is_cleared_successor_of(expected.history_generation) {
-                return self
-                    .inner
-                    .execution_store
-                    .reclaim_cleared_log(&session)
-                    .await;
-            }
-            cursor.ensure_matches(&expected)?;
+            let Some(session) = self
+                .prepare_idle_maintenance(session, &expected, super::IdleMaintenanceMode::Clear)
+                .await?
+            else {
+                return Ok(());
+            };
             let generation = expected.history_generation;
-            Harness::clear_session(self, session.clone()).await?;
+            DefaultAgentHarness::clear_session(self, session.clone()).await?;
             self.inner.execution_store.clear(&session, generation).await
         })
     }
@@ -228,24 +231,14 @@ impl<P: AgentProvider> AgentHarness for Harness<P> {
     ) -> AgentFuture<'_, AgentResult<()>> {
         Box::pin(async move {
             let _workspace_guard = self.workspace_guard().await?;
-            let session = self.maintenance_scope(session).await?;
-            if self
-                .inner
-                .execution_store
-                .is_retired(&session.session_id)
+            let Some(session) = self
+                .prepare_idle_maintenance(session, &expected, super::IdleMaintenanceMode::Retire)
                 .await?
-            {
-                return self
-                    .inner
-                    .execution_store
-                    .reclaim_cleared_log(&session)
-                    .await;
-            }
-            self.idle_cursor(&session)
-                .await?
-                .ensure_matches(&expected)?;
-            Harness::clear_session(self, session.clone()).await?;
-            Harness::close_session(self, session.clone()).await?;
+            else {
+                return Ok(());
+            };
+            DefaultAgentHarness::clear_session(self, session.clone()).await?;
+            DefaultAgentHarness::close_session(self, session.clone()).await?;
             self.inner.execution_store.retire(&session).await
         })
     }
@@ -255,18 +248,18 @@ impl<P: AgentProvider> AgentHarness for Harness<P> {
         expected: talos_types::SessionHistoryCursor,
     ) -> AgentFuture<'_, AgentResult<()>> {
         Box::pin(async move {
-            let session = self.maintenance_scope(session).await?;
-            self.idle_cursor(&session)
+            let session = self
+                .prepare_idle_maintenance(session, &expected, super::IdleMaintenanceMode::Close)
                 .await?
-                .ensure_matches(&expected)?;
-            Harness::close_session(self, session).await
+                .expect("close does not skip retired or cleared retry");
+            DefaultAgentHarness::close_session(self, session).await
         })
     }
     fn stop_execution(&self, timeout: Duration) -> AgentFuture<'_, AgentResult<()>> {
-        Box::pin(Harness::stop_execution(self, timeout))
+        Box::pin(DefaultAgentHarness::stop_execution(self, timeout))
     }
     fn shutdown(&self, timeout: Duration) -> AgentFuture<'_, AgentResult<()>> {
-        Box::pin(Harness::shutdown(self, timeout))
+        Box::pin(DefaultAgentHarness::shutdown(self, timeout))
     }
     fn fork_session_history(
         &self,

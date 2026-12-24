@@ -1,4 +1,11 @@
 use super::*;
+#[cfg(any(
+    feature = "acp-codex",
+    feature = "acp-claude",
+    feature = "acp-antigravity",
+    feature = "acp-pi"
+))]
+use crate::runtime::definition_factory::default_provider_command;
 
 #[tokio::test]
 async fn default_launch_definitions_follow_provider_availability_without_rewriting_yaml() {
@@ -60,7 +67,7 @@ async fn default_launch_definitions_follow_provider_availability_without_rewriti
     assert_eq!(
         available,
         talos_agent_provider_acp::provisioning::CODEX
-            .discover(home.path(), &execution.agents.factory.provider_env)
+            .discover(home.path(), execution.agents.factory.provider_env())
             .is_none()
     );
     assert_eq!(definition.provider_available, available);
@@ -220,7 +227,9 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
                 .unwrap()
                 .provider_available
         );
-        let harness = execution.local_harness(&host, id, &coordinator).unwrap();
+        let local = execution
+            .local_execution_engine(&host, &coordinator)
+            .unwrap();
         use talos_types::AgentConfigValue;
         let environment = execution.local_environment(&host).unwrap();
         let catalog = environment
@@ -312,7 +321,11 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
             if index == 1 {
                 initial.input.blocks.push(file.clone());
             }
-            let mut execution = harness.start(initial).await.unwrap();
+            let mut execution = local
+                .engine
+                .start_turn(initial, &local.coordinator_id, &local.bind)
+                .await
+                .unwrap();
             execution.admission.permit.consume().await.unwrap();
             if index == 2 {
                 // The fixture keeps this prompt running until another input arrives.
@@ -360,14 +373,18 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
                 let mut input = params.input.clone();
                 input.message_id = "additional".into();
                 input.blocks = vec![file];
-                let admission = harness
-                    .submit_input(AgentInputParams {
-                        session_input: None,
-                        command: None,
-                        agent_id: id.into(),
-                        identity: params.context.identity(),
-                        input,
-                    })
+                let admission = local
+                    .engine
+                    .submit_turn_input(
+                        AgentInputParams {
+                            session_input: None,
+                            command: None,
+                            agent_id: id.into(),
+                            identity: params.context.identity(),
+                            input,
+                        },
+                        &local.coordinator_id,
+                    )
                     .await
                     .unwrap();
                 admission.permit.consume().await.unwrap();
@@ -380,8 +397,9 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
             };
             result.unwrap();
             if index == 1 {
-                let title = harness
-                    .generate_session_title(AgentSessionTitleParams {
+                let title = local
+                    .engine
+                    .generate_session_title_typed(AgentSessionTitleParams {
                         session: params.context.session.clone(),
                         identity: params.context.identity(),
                         mode: AgentSessionTitleMode::Generate,
@@ -421,15 +439,19 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
             .await
             .unwrap_err()
             .is_code(ErrorCode::SessionHeld));
-        assert!(harness
-            .fork_session_history(agent_protocol::AgentSessionForkParams {
-                target: agent_protocol::AgentSessionContext {
-                    session_id: format!("{id}-fork"),
-                    ..source.clone()
+        assert!(local
+            .engine
+            .fork_session_history_typed(
+                agent_protocol::AgentSessionForkParams {
+                    target: agent_protocol::AgentSessionContext {
+                        session_id: format!("{id}-fork"),
+                        ..source.clone()
+                    },
+                    source,
+                    at_turn_id: params.context.turn_id.clone(),
                 },
-                source,
-                at_turn_id: params.context.turn_id.clone(),
-            })
+                &local.coordinator_id,
+            )
             .await
             .unwrap_err()
             .is_code(ErrorCode::SessionHeld));
@@ -592,7 +614,11 @@ async fn agy_discovers_models_and_closes_the_probe_without_a_prompt() {
 #[cfg(feature = "acp-codex")]
 #[test]
 fn ordinary_session_provider_route_does_not_create_a_personal_conversation() {
-    let definitions = runtime_definitions(&talos_config::Config::default()).unwrap();
+    let definitions = runtime_definitions_with(
+        &talos_config::Config::default(),
+        crate::runtime::definition_factory::default_provider_command,
+    )
+    .unwrap();
     assert_eq!(definitions[0].id, "default");
     let route = AgentProviderKind::Codex.session_agent_id().unwrap();
     let definition = definitions

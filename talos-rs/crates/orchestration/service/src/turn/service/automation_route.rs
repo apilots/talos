@@ -2,8 +2,7 @@
 //! contains only managed wake hints and session bindings.
 use super::*;
 use agent_protocol::{
-    AgentContext, AgentHarness, AutomationCommand, AutomationCommandAction as Action,
-    AutomationReply,
+    AgentContext, AutomationCommand, AutomationCommandAction as Action, AutomationReply,
 };
 use talos_store::automation::goal_loop::SqliteAutomationStore;
 use talos_types::AutomationChangedNotification;
@@ -16,15 +15,16 @@ pub(crate) struct AutomationRoute {
 }
 
 struct Target {
+    execution: AgentExecutionDriver,
     context: AgentContext,
-    harness: Arc<dyn AgentHarness>,
     owner: String,
 }
 
 impl Target {
     async fn send(&self, action: Action) -> TalosResult<AutomationReply> {
         let reply = self
-            .harness
+            .execution
+            .coordinator
             .automation(
                 self.context.clone(),
                 AutomationCommand {
@@ -96,14 +96,9 @@ impl AutomationRoute {
             .sessions
             .build_prepared_agent_context(session, AgentTurnRef::new(&session.id, ""), None)
             .await?;
-        let harness = self
-            .execution
-            .coordinator
-            .session_harness(&context.session)
-            .await?;
         Ok(Target {
+            execution: self.execution.clone(),
             context,
-            harness,
             owner: session.user_id.clone(),
         })
     }

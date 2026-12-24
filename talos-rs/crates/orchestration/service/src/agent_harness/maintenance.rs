@@ -13,7 +13,10 @@ use super::execution::{cancelled_before_start, PausedExecution};
 use super::settlement::{
     cleanup_confirmed, cleanup_error, settle_completed, settle_failure, spawn_error,
 };
-use super::{ActiveOperation, Harness, SessionOperationKind, RUN_COMPLETION_TIMEOUT};
+use super::{
+    ActiveOperation, DefaultAgentHarness, IdleMaintenanceMode, SessionOperationKind,
+    RUN_COMPLETION_TIMEOUT,
+};
 use talos_agent::{
     AgentContext, AgentOperationControl, AgentProvider, AgentResult, AgentRunExecution,
     AgentSession, AgentSessionContext, SessionCompactionParams,
@@ -21,7 +24,7 @@ use talos_agent::{
 
 // Dropping an Activity request must also release its idle Session reservation.
 pub(super) struct ReplayReservation<'a, P: AgentProvider> {
-    harness: &'a Harness<P>,
+    harness: &'a DefaultAgentHarness<P>,
     session_id: String,
     operation_id: String,
 }
@@ -33,7 +36,7 @@ impl<P: AgentProvider> Drop for ReplayReservation<'_, P> {
     }
 }
 
-impl<P> Harness<P>
+impl<P> DefaultAgentHarness<P>
 where
     P: AgentProvider,
 {
@@ -99,17 +102,45 @@ where
         Ok(execution)
     }
 
-    pub(super) async fn idle_cursor(
+    pub(super) async fn prepare_idle_maintenance(
         &self,
-        session: &AgentSessionContext,
-    ) -> AgentResult<talos_types::SessionHistoryCursor> {
-        self.inner
+        session: AgentSessionContext,
+        expected: &talos_types::SessionHistoryCursor,
+        mode: IdleMaintenanceMode,
+    ) -> AgentResult<Option<AgentSessionContext>> {
+        let session = self.maintenance_scope(session).await?;
+        if matches!(mode, IdleMaintenanceMode::Retire)
+            && self
+                .inner
+                .execution_store
+                .is_retired(&session.session_id)
+                .await?
+        {
+            self.inner
+                .execution_store
+                .reclaim_cleared_log(&session)
+                .await?;
+            return Ok(None);
+        }
+        let cursor = self
+            .inner
             .execution_store
-            .execution_state(session)
+            .execution_state(&session)
             .await?
             .map(agent_protocol::SessionExecutionState::into_idle_cursor)
-            .transpose()
-            .map(Option::unwrap_or_default)
+            .transpose()?
+            .unwrap_or_default();
+        if matches!(mode, IdleMaintenanceMode::Clear)
+            && cursor.is_cleared_successor_of(expected.history_generation)
+        {
+            self.inner
+                .execution_store
+                .reclaim_cleared_log(&session)
+                .await?;
+            return Ok(None);
+        }
+        cursor.ensure_matches(expected)?;
+        Ok(Some(session))
     }
 
     /// Delete reconstructable Provider-owned state for one idle Session.

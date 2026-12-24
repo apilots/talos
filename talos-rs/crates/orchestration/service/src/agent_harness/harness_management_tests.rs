@@ -10,7 +10,7 @@ use talos_agent_api::{AgentEvent, AgentEventPayload, AgentInterruptOutcome, Agen
 use super::test_support::{
     context, input_params, interrupt_params, run_params, session_params, FakeMode, FakeProvider,
 };
-use super::Harness;
+use super::DefaultAgentHarness;
 
 #[tokio::test]
 async fn input_admission_blocks_delivery_until_permit() {
@@ -65,7 +65,7 @@ async fn losing_a_duplicate_input_admission_keeps_the_turn_running() {
     winner.permit.consume().await.unwrap();
 
     // Resume the second caller after its preflight missed the winning admission.
-    let loser = Harness::<FakeProvider>::reserve_input(
+    let loser = DefaultAgentHarness::<FakeProvider>::reserve_input(
         invocation,
         second.input.clone(),
         agent_protocol::AgentExecutionCommand::Input {
@@ -125,7 +125,7 @@ async fn cleared_input_key_does_not_cancel_the_next_turn() {
             .history_cursor,
     );
     let provider = FakeProvider::new(FakeMode::Release);
-    let harness = Harness::new(scope.agent_id, provider.clone(), store.clone());
+    let harness = DefaultAgentHarness::new(scope.agent_id, provider.clone(), store.clone());
     let run = harness.start(params).await.unwrap();
     run.admission.permit.consume().await.unwrap();
     provider.wait_started().await;
@@ -482,7 +482,7 @@ async fn shutdown_retains_cached_session_when_close_fails() {
 }
 
 async fn start_execution(
-    harness: &Harness<FakeProvider>,
+    harness: &DefaultAgentHarness<FakeProvider>,
     provider: &FakeProvider,
     identity: AgentTurnRef,
 ) -> AgentRunSettlementReceiver {

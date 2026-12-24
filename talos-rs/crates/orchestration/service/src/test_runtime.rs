@@ -24,7 +24,7 @@ pub(crate) type TestRuntimeSlot = Arc<TestRuntimeHandle>;
 struct DurableCoordinator<P: talos_agent::AgentProvider> {
     runtime: TestRuntimeSlot,
     delegate: Arc<dyn AgentCoordinator>,
-    harnesses: Mutex<std::collections::HashMap<String, Arc<dyn AgentHarness>>>,
+    engines: Mutex<std::collections::HashMap<String, (crate::execution::ExecutionEngine, String)>>,
     provider: P,
     store: Arc<talos_store::SqliteExecutionStore>,
     directory: tempfile::TempDir,
@@ -33,8 +33,12 @@ struct DurableCoordinator<P: talos_agent::AgentProvider> {
     admission_fault: Arc<Mutex<AdmissionFault>>,
 }
 impl<P: talos_agent::AgentProvider> DurableCoordinator<P> {
-    fn harness(&self, agent_id: &str) -> Arc<dyn AgentHarness> {
-        self.harnesses
+    fn binder() -> crate::execution::LocalResourceBinder {
+        Arc::new(|_| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) }))
+    }
+
+    fn engine(&self, agent_id: &str) -> (crate::execution::ExecutionEngine, String) {
+        self.engines
             .lock()
             .unwrap()
             .entry(agent_id.to_owned())
@@ -96,20 +100,15 @@ impl<P: talos_agent::AgentProvider> DurableCoordinator<P> {
                     }
                     Ok(())
                 });
-                let (client, runtime) = crate::execution::ExecutionEngine::new(
+                let (engine, peer, runtime) = crate::execution::ExecutionEngine::new(
                     talos_types::LOCAL_COMPUTER_ID.into(),
                     Arc::new(std::sync::RwLock::new(config)),
                     vec![(agent_id.to_owned(), harness)],
                 )
-                .test_automation_harness(
-                    agent_id.to_owned(),
-                    self.queue.clone(),
-                    self.store.clone(),
-                    delivery,
-                )
+                .test_automation_engine(self.queue.clone(), self.store.clone(), delivery)
                 .unwrap();
                 let _ = self.runtime.set(runtime);
-                client
+                (engine, peer)
             })
             .clone()
     }
@@ -140,29 +139,29 @@ impl<P: talos_agent::AgentProvider> AgentCoordinator for DurableCoordinator<P> {
         &self,
         session: &AgentSessionContext,
     ) -> TalosResult<Arc<dyn AgentHarness>> {
-        Ok(self.harness(&session.agent_id))
+        self.engine(&session.agent_id).0.harness(&session.agent_id)
     }
     async fn read_session_events(
         &self,
         params: AgentSessionEventsParams,
     ) -> TalosResult<AgentSessionEventsResult> {
-        self.harness(&params.session.agent_id)
-            .read_session_events(params)
+        self.engine(&params.session.agent_id)
+            .0
+            .read_session_events_typed(params)
             .await
     }
     async fn read_session_execution_state(
         &self,
         params: AgentSessionContext,
     ) -> TalosResult<Option<SessionExecutionState>> {
-        self.harness(&params.agent_id)
-            .read_session_execution_state(params)
+        self.engine(&params.agent_id)
+            .0
+            .read_session_execution_state_typed(params)
             .await
     }
     async fn start(&self, params: AgentRunParams) -> TalosResult<AgentRunExecution> {
-        let mut execution = self
-            .harness(&params.context.session.agent_id)
-            .start(params)
-            .await?;
+        let (engine, peer) = self.engine(&params.context.session.agent_id);
+        let mut execution = engine.start_turn(params, &peer, &Self::binder()).await?;
         let fault = std::mem::take(&mut *self.admission_fault.lock().unwrap());
         match fault {
             AdmissionFault::None => {}
@@ -198,17 +197,20 @@ impl<P: talos_agent::AgentProvider> AgentCoordinator for DurableCoordinator<P> {
         Ok(execution)
     }
     async fn submit_input(&self, params: AgentInputParams) -> TalosResult<AgentAdmission> {
-        self.harness(&params.agent_id).submit_input(params).await
+        let (engine, peer) = self.engine(&params.agent_id);
+        engine.submit_turn_input(params, &peer).await
     }
     async fn interrupt(
         &self,
         params: AgentInterruptParams,
     ) -> TalosResult<talos_agent_api::AgentInterruptOutcome> {
-        self.harness(&params.agent_id).interrupt(params).await
+        let (engine, peer) = self.engine(&params.agent_id);
+        engine.interrupt_turn(params, &peer).await
     }
     async fn compact_session(&self, params: AgentContext) -> TalosResult<AgentRunExecution> {
-        self.harness(&params.session.agent_id)
-            .compact_session(params)
+        let (engine, peer) = self.engine(&params.session.agent_id);
+        engine
+            .compact_session_turn(params, &peer, &Self::binder())
             .await
     }
     async fn clear_session(
@@ -216,26 +218,85 @@ impl<P: talos_agent::AgentProvider> AgentCoordinator for DurableCoordinator<P> {
         params: AgentSessionContext,
         expected: talos_types::SessionHistoryCursor,
     ) -> TalosResult<()> {
-        self.harness(&params.agent_id)
-            .clear_session(params, expected)
-            .await
+        let (engine, peer) = self.engine(&params.agent_id);
+        engine.clear_session_history(params, expected, &peer).await
     }
     async fn retire_session(
         &self,
         params: AgentSessionContext,
         expected: talos_types::SessionHistoryCursor,
     ) -> TalosResult<()> {
-        self.harness(&params.agent_id)
-            .retire_session(params, expected)
-            .await
+        let (engine, peer) = self.engine(&params.agent_id);
+        engine.retire_session_history(params, expected, &peer).await
     }
     async fn close_session(
         &self,
         params: AgentSessionContext,
         expected: talos_types::SessionHistoryCursor,
     ) -> TalosResult<()> {
-        self.harness(&params.agent_id)
-            .close_session(params, expected)
+        let (engine, peer) = self.engine(&params.agent_id);
+        engine
+            .close_session_resources(params, expected, &peer)
+            .await
+    }
+    async fn fork_session_history(&self, params: AgentSessionForkParams) -> TalosResult<i64> {
+        let (engine, peer) = self.engine(&params.source.agent_id);
+        engine.fork_session_history_typed(params, &peer).await
+    }
+    async fn session_subagents(
+        &self,
+        root: AgentSessionContext,
+        page: talos_types::SessionSubagentsRequest,
+    ) -> TalosResult<ChildPage> {
+        self.engine(&root.agent_id)
+            .0
+            .session_subagents_typed(root, page)
+            .await
+    }
+    async fn automation(
+        &self,
+        context: AgentContext,
+        command: AutomationCommand,
+    ) -> TalosResult<AutomationReply> {
+        let (engine, peer) = self.engine(&context.session.agent_id);
+        engine
+            .automation_typed(context, &peer, &Self::binder(), command)
+            .await
+    }
+    async fn session_send(
+        &self,
+        context: AgentContext,
+        owner: String,
+        request: talos_types::SessionSendRequest,
+    ) -> TalosResult<talos_types::SessionSendResponse> {
+        let (engine, peer) = self.engine(&context.session.agent_id);
+        engine
+            .session_send_typed(context, &peer, &Self::binder(), owner, request)
+            .await
+    }
+    async fn message_queue(
+        &self,
+        context: AgentContext,
+        command: QueueCommand,
+    ) -> TalosResult<QueueReply> {
+        let (engine, peer) = self.engine(&context.session.agent_id);
+        engine
+            .message_queue_typed(context, &peer, &Self::binder(), command)
+            .await
+    }
+    async fn generate_session_title(
+        &self,
+        params: AgentSessionTitleParams,
+    ) -> TalosResult<Option<AgentSessionTitleResult>> {
+        self.engine(&params.session.agent_id)
+            .0
+            .generate_session_title_typed(params)
+            .await
+    }
+    async fn form_dream_memory(&self, params: DreamMemoryParams) -> TalosResult<DreamMemoryResult> {
+        let (engine, peer) = self.engine(&params.session.agent_id);
+        engine
+            .form_dream_memory_typed(params, &peer, &Self::binder())
             .await
     }
 }
@@ -260,7 +321,7 @@ pub(crate) async fn durable_with_provider_and_fault_and_queue<P: talos_agent::Ag
         Arc::new(DurableCoordinator {
             runtime,
             delegate: coordinator.clone(),
-            harnesses: Default::default(),
+            engines: Default::default(),
             provider,
             store: store.clone(),
             directory,

@@ -634,11 +634,11 @@ async fn exercise_desktop_open_for_policy(label: &str, policy: RuntimePolicy) {
             agent_router,
             session_store.clone(),
             nodes_impl.clone(),
-            LocalExecution {
-                harness_factory: Arc::new(|_| Err(talos_error::TalosError::internal("unused"))),
-                environment: Some(Arc::new(DesktopEnv(browser))),
-                agent_inventory: vec![],
-            },
+            LocalExecution::with_factory(
+                Arc::new(|_| Err(talos_error::TalosError::internal("unused"))),
+                Some(Arc::new(DesktopEnv(browser))),
+                vec![],
+            ),
         )
         .unwrap(),
     );

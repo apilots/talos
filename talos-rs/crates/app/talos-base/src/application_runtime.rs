@@ -110,26 +110,16 @@ pub(crate) async fn build_application_runtime_with_policy(
     let (execution_host, local_execution, embedded) = if let Some(execution) = &execution {
         let host = execution.start(session_ownership.kind).await?;
         let environment = execution.local_environment(&host)?;
-        let factory_host = host.clone();
-        let factory_execution = execution.clone();
-        let factory_coordinator_id = host_id.clone();
-        let harness_factory: talos_service::coordinator::HarnessFactory =
-            Arc::new(move |agent_id| {
-                factory_execution.local_harness(
-                    &factory_host,
-                    agent_id,
-                    factory_coordinator_id.as_str(),
-                )
-            });
-        let local_execution = LocalExecution {
-            harness_factory,
-            environment: Some(environment),
-            agent_inventory: execution
+        let engine = execution.local_execution_engine(&host, host_id.as_str())?;
+        let local_execution = LocalExecution::with_engine(
+            engine,
+            Some(environment),
+            execution
                 .agent_inventory()
                 .iter()
                 .map(LocalAgentAvailability::from)
                 .collect(),
-        };
+        );
         let local_node = node_store
             .upsert_local(
                 talos_types::NodeStatus::Enabled,
@@ -529,26 +519,28 @@ pub(crate) async fn build_product_runtime(
                 std::env::var_os("HOME").map(std::path::PathBuf::from),
             ))
         });
-    let factory: talos_service::coordinator::HarnessFactory = Arc::new(move |agent| {
-        management
-            .as_ref()
-            .ok_or_else(|| {
-                talos_error::TalosError::new(
+    let local_execution = match &management {
+        Some(entry) => talos_service::coordinator::LocalExecution::with_engine(
+            entry.local_execution_engine(),
+            Some(environment),
+            Vec::new(),
+        ),
+        None => talos_service::coordinator::LocalExecution::with_factory(
+            Arc::new(|_| {
+                Err(talos_error::TalosError::new(
                     talos_error::ErrorCode::ServiceUnavailable,
                     "No existing execution journal.",
-                )
-            })?
-            .harness(agent)
-    });
+                ))
+            }),
+            Some(environment),
+            Vec::new(),
+        ),
+    };
     let coordinator = Arc::new(Coordinator::with_local_execution(
         Arc::new(RouterImpl::new()),
         stores.session_store_impl.clone(),
         stores.node_store,
-        talos_service::coordinator::LocalExecution {
-            harness_factory: factory,
-            environment: Some(environment),
-            agent_inventory: Vec::new(),
-        },
+        local_execution,
     )?);
     let cloud = Arc::new(CloudAuthService::new(config.cloud.api_base_url.clone()));
     let auth_service: Arc<dyn AuthService> = cloud.clone();

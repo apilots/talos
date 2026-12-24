@@ -179,26 +179,23 @@ async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_
         .await
         .unwrap();
     let coordinator_id = uuid::Uuid::new_v4().to_string();
-    let harness_factory: crate::coordinator::HarnessFactory = Arc::new({
-        let runtime = runtime.clone();
-        let host = host.clone();
-        let coordinator_id = coordinator_id.clone();
-        move |agent_id| runtime.local_harness(&host, agent_id, &coordinator_id)
-    });
+    let engine = runtime
+        .local_execution_engine(&host, &coordinator_id)
+        .unwrap();
     let coordinator = Arc::new(
         crate::coordinator::Coordinator::with_local_execution(
             router,
             session_store.clone(),
             node_store.clone(),
-            crate::coordinator::LocalExecution {
-                harness_factory,
-                environment: Some(runtime.local_environment(&host).unwrap()),
-                agent_inventory: runtime
+            crate::coordinator::LocalExecution::with_engine(
+                engine.clone(),
+                Some(runtime.local_environment(&host).unwrap()),
+                runtime
                     .agent_inventory()
                     .iter()
                     .map(crate::coordinator::LocalAgentAvailability::from)
                     .collect(),
-            },
+            ),
         )
         .unwrap(),
     );
@@ -299,9 +296,6 @@ async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_
         .unwrap_err();
     assert!(foreign.is_code(ErrorCode::ResourceNotFound), "{foreign}");
 
-    let harness = runtime
-        .local_harness(&host, agent_id, &coordinator_id)
-        .unwrap();
     for (owner, workspace_id, workspace_user_id, expected) in [
         (
             "bob",
@@ -340,9 +334,12 @@ async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_
             permission_mode: None,
         };
         wrong_context.session.workspace.root = expected_workspace.root.clone();
-        let error = harness
-            .session_send(
+        let error = engine
+            .engine
+            .session_send_typed(
                 wrong_context,
+                &engine.coordinator_id,
+                &engine.bind,
                 owner.into(),
                 SessionSendRequest {
                     client_request_id: format!("bad-{owner}-{workspace_id}-{workspace_user_id}"),

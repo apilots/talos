@@ -1,5 +1,5 @@
 //! Durable recovery and replay for the existing Harness execution lifecycle.
-use super::Harness;
+use super::DefaultAgentHarness;
 use agent_protocol::*;
 use std::time::Duration;
 use talos_agent::{AgentEventPipeline, AgentProvider};
@@ -90,7 +90,7 @@ pub(crate) async fn waiting_run_state(
     }))
 }
 
-impl<P: AgentProvider> Harness<P> {
+impl<P: AgentProvider> DefaultAgentHarness<P> {
     pub(super) async fn admitted_run(
         &self,
         params: &AgentRunParams,
@@ -226,7 +226,7 @@ impl<P: AgentProvider> Harness<P> {
     }
 }
 
-impl<P: AgentProvider> Harness<P> {
+impl<P: AgentProvider> DefaultAgentHarness<P> {
     pub(super) async fn admit_execution(
         &self,
         pipeline: &AgentEventPipeline,

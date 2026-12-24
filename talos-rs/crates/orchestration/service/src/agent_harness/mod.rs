@@ -65,7 +65,7 @@ pub fn create_agent_harness<P: AgentProvider>(
     execution_store: Arc<talos_store::SqliteExecutionStore>,
     services: AgentHarnessServices,
 ) -> Arc<dyn AgentHarness> {
-    Arc::new(Harness::new(agent_id, provider, execution_store).with_services(services))
+    Arc::new(DefaultAgentHarness::new(agent_id, provider, execution_store).with_services(services))
 }
 
 const RUN_COMPLETION_TIMEOUT: Duration = Duration::from_secs(5);
@@ -104,6 +104,13 @@ enum ActiveOperation {
 }
 
 #[derive(Debug, Clone)]
+enum IdleMaintenanceMode {
+    Clear,
+    Retire,
+    Close,
+}
+
+#[derive(Debug, Clone)]
 enum SessionOperationKind {
     Clear,
     Close,
@@ -131,7 +138,7 @@ impl<S> Clone for CachedSession<S> {
     }
 }
 
-struct HarnessInner<P: AgentProvider> {
+struct DefaultAgentHarnessInner<P: AgentProvider> {
     agent_id: String,
     capabilities: AgentCapabilities,
     provider: P,
@@ -151,11 +158,11 @@ struct HarnessInner<P: AgentProvider> {
 /// This host owns admission, durable events and recovery, input delivery, and
 /// exact Turn cancellation, sharing one lifecycle and canonical event reducer.
 #[derive(Clone)]
-pub(crate) struct Harness<P: AgentProvider> {
-    inner: Arc<HarnessInner<P>>,
+pub(crate) struct DefaultAgentHarness<P: AgentProvider> {
+    inner: Arc<DefaultAgentHarnessInner<P>>,
 }
 
-impl<P> Harness<P>
+impl<P> DefaultAgentHarness<P>
 where
     P: AgentProvider,
 {
@@ -167,7 +174,7 @@ where
     ) -> Self {
         let capabilities = provider.capabilities().clone();
         Self {
-            inner: Arc::new(HarnessInner {
+            inner: Arc::new(DefaultAgentHarnessInner {
                 agent_id,
                 capabilities,
                 provider,

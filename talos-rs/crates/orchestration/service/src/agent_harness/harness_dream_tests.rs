@@ -10,7 +10,7 @@ use super::{
     test_support::{
         run_params, session_params, FakeMode, FakeProvider, FakeSession, TEST_AGENT_ID,
     },
-    Harness,
+    DefaultAgentHarness,
 };
 use talos_agent::{
     AgentCapabilities, AgentOperationControl, AgentProvider, AgentResult, AgentSessionContext,
@@ -87,7 +87,7 @@ async fn memory_formation_retains_usage_and_replays_without_another_provider_cal
         let (_directory, journal) = super::test_support::execution_store().await;
         let inner = FakeProvider::new(FakeMode::Release);
         let calls = Arc::new(AtomicUsize::new(0));
-        let harness = Harness::new(
+        let harness = DefaultAgentHarness::new(
             TEST_AGENT_ID.into(),
             MemoryProvider {
                 inner: inner.clone(),
@@ -141,7 +141,7 @@ async fn memory_cancellation_keeps_usage_and_excludes_session_maintenance() {
         let (_directory, journal) = super::test_support::execution_store().await;
         let inner = FakeProvider::new(FakeMode::Release);
         let started = Arc::new(tokio::sync::Notify::new());
-        let raw = Harness::new(
+        let raw = DefaultAgentHarness::new(
             TEST_AGENT_ID.into(),
             MemoryProvider {
                 inner: inner.clone(),

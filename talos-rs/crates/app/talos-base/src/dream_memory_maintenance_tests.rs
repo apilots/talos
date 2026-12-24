@@ -267,26 +267,23 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         .await
         .unwrap();
     let environment = execution.local_environment(&execution_host).unwrap();
-    let factory_execution = execution.clone();
-    let factory_host = execution_host.clone();
-    let coordinator_id = "11111111-1111-4111-8111-111111111111".to_owned();
-    let harness_factory: talos_service::coordinator::HarnessFactory = Arc::new(move |agent_id| {
-        factory_execution.local_harness(&factory_host, agent_id, &coordinator_id)
-    });
+    let engine = execution
+        .local_execution_engine(&execution_host, "11111111-1111-4111-8111-111111111111")
+        .unwrap();
     let coordinator = Arc::new(
         Coordinator::with_local_execution(
             Arc::new(talos_router::RouterImpl::new()),
             sessions.clone(),
             node_store,
-            talos_service::coordinator::LocalExecution {
-                harness_factory,
-                environment: Some(environment),
-                agent_inventory: execution
+            talos_service::coordinator::LocalExecution::with_engine(
+                engine,
+                Some(environment),
+                execution
                     .agent_inventory()
                     .iter()
                     .map(talos_service::coordinator::LocalAgentAvailability::from)
                     .collect(),
-            },
+            ),
         )
         .unwrap(),
     );
@@ -504,11 +501,6 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
             .resolve_workspace("execution-only", "u1")
             .unwrap(),
     };
-    let harness = maintenance
-        .coordinator
-        .session_harness(&context)
-        .await
-        .unwrap();
     let title = agent_protocol::AgentSessionTitleParams {
         session: context,
         identity: AgentTurnRef::new("s1", "turn-s1"),
@@ -522,7 +514,8 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
     let requests_before_title = model.requests.lock().unwrap().len();
     sqlx::query("CREATE TRIGGER fail_title_usage BEFORE INSERT ON turn_usage WHEN NEW.usage_kind='title' BEGIN SELECT RAISE(ABORT,'injected execution title usage failure'); END")
         .execute(&execution_pool).await.unwrap();
-    harness
+    maintenance
+        .coordinator
         .generate_session_title(title.clone())
         .await
         .expect_err("paid title stays retained when local accounting fails");
@@ -535,8 +528,12 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         .await
         .unwrap();
     let (generated, replayed) = tokio::join!(
-        harness.generate_session_title(title.clone()),
-        harness.generate_session_title(title.clone())
+        maintenance
+            .coordinator
+            .generate_session_title(title.clone()),
+        maintenance
+            .coordinator
+            .generate_session_title(title.clone())
     );
     let generated = generated.unwrap().unwrap();
     assert_eq!(replayed.unwrap().as_ref(), Some(&generated));
@@ -553,7 +550,11 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
     let requests_after_title = model.requests.lock().unwrap().len();
     assert_eq!(requests_after_title, requests_before_title + 1);
     assert_eq!(
-        harness.generate_session_title(title.clone()).await.unwrap(),
+        maintenance
+            .coordinator
+            .generate_session_title(title.clone())
+            .await
+            .unwrap(),
         Some(generated)
     );
     assert_eq!(model.requests.lock().unwrap().len(), requests_after_title);
@@ -567,23 +568,20 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
             .resolve_workspace("execution-only", "u2")
             .unwrap(),
     };
-    let failed_harness = maintenance
-        .coordinator
-        .session_harness(&failed_context)
-        .await
-        .unwrap();
     let failed_params = agent_protocol::AgentSessionTitleParams {
         session: failed_context,
         identity: AgentTurnRef::new("s2", "turn-s2"),
         mode: agent_protocol::AgentSessionTitleMode::Generate,
     };
-    let failed = failed_harness
+    let failed = maintenance
+        .coordinator
         .generate_session_title(failed_params.clone())
         .await
         .unwrap()
         .unwrap();
     assert_eq!(
-        failed_harness
+        maintenance
+            .coordinator
             .generate_session_title(failed_params)
             .await
             .unwrap(),

@@ -11,7 +11,12 @@ fn test_service(
         plugins.clone(),
         PluginStateStore::new(temp.path().join("plugin-state")),
     );
-    SkillsService::new(config, PluginManagerService::with_manager(manager))
+    SkillsService::new(
+        config,
+        Arc::new(crate::manager::plugins::PluginManagerService::with_manager(
+            manager,
+        )),
+    )
 }
 
 #[test]

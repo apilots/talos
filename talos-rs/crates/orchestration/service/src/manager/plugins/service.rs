@@ -391,3 +391,9 @@ impl PluginManagerService {
         self.manager.mcp_servers()
     }
 }
+
+impl crate::workspace::SkillRootsProvider for PluginManagerService {
+    fn skill_roots(&self, config: &SkillsRuntimeConfig) -> TalosResult<SkillRoots> {
+        self.skill_roots(config)
+    }
+}

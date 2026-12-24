@@ -1,12 +1,12 @@
 //! Trusted definition, Workspace and model binding inside the execution Harness.
-use super::Harness;
+use super::DefaultAgentHarness;
 use talos_agent::{
     AgentAdmission, AgentAdmissionPermit, AgentContext, AgentDefinition, AgentProvider,
     AgentResult, AgentRunExecution, AgentRunSettlementReceiver, AgentSessionContext,
     AgentTurnFinalizer,
 };
 
-impl<P: AgentProvider> Harness<P> {
+impl<P: AgentProvider> DefaultAgentHarness<P> {
     pub(super) fn provider_defaults(&self) -> Option<talos_config::AgentProviderDefaults> {
         let binding = self.inner.services.binding.as_ref()?;
         let config = binding.config.read().expect("Execution config lock");
@@ -57,6 +57,16 @@ impl<P: AgentProvider> Harness<P> {
         session: &AgentSessionContext,
     ) -> AgentResult<Option<AgentSessionContext>> {
         self.inner.execution_store.saved_session(session).await
+    }
+
+    /// Resolve a read-only Session scope without binding policy or checking
+    /// new-Session eligibility (`enabled` / `conversation_session_id`).
+    pub(super) async fn read_scope(
+        &self,
+        session: AgentSessionContext,
+    ) -> AgentResult<AgentSessionContext> {
+        self.validate_agent_id(&session.agent_id)?;
+        Ok(self.saved_session(&session).await?.unwrap_or(session))
     }
 
     pub(super) async fn maintenance_scope(

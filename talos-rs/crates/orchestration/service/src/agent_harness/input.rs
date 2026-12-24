@@ -4,13 +4,13 @@ use talos_agent_api::{
 use talos_error::TalosError;
 use talos_run_control::{RunTaskCompletion, SpawnError};
 
-use super::{ActiveInvocation, ActiveOperation, Harness};
+use super::{ActiveInvocation, ActiveOperation, DefaultAgentHarness};
 use talos_agent::{
     AgentAdmission, AgentAdmissionPermit, AgentInputParams, AgentProvider, AgentResult,
     AgentUserActionKind, AgentUserContentKind, SessionTurnResult,
 };
 
-impl<P> Harness<P>
+impl<P> DefaultAgentHarness<P>
 where
     P: AgentProvider,
 {

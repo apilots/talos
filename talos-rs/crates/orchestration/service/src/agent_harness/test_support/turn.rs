@@ -49,7 +49,7 @@ async fn commit(
 }
 
 #[cfg(test)]
-impl super::super::Harness<FakeProvider> {
+impl super::super::DefaultAgentHarness<FakeProvider> {
     /// Exercise the direct Harness path, including cases that never enter a Provider.
     pub async fn begin_turn(
         &self,

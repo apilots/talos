@@ -14,7 +14,7 @@ async fn running_parent(
 ) -> (
     tempfile::TempDir,
     Arc<ExecutionHost>,
-    Arc<dyn agent_protocol::AgentHarness>,
+    String,
     AgentCaller,
     SubagentService,
 ) {
@@ -55,14 +55,7 @@ async fn running_parent(
         finished,
         kind: talos_error::SessionOwnerKind::Server,
     });
-    let client = host
-        .execution
-        .local_harness(
-            TEST_AGENT_ID.into(),
-            uuid::Uuid::new_v4().to_string(),
-            host.local_resources(),
-        )
-        .unwrap();
+    let peer = uuid::Uuid::new_v4().to_string();
     let caller = AgentCaller {
         agent_id: TEST_AGENT_ID.into(),
         session_id: "root".into(),
@@ -74,14 +67,18 @@ async fn running_parent(
         store: store.clone(),
         execution: Some(Arc::downgrade(&host)),
     };
-    let run = client.start(parent).await.unwrap();
+    let run = host
+        .execution
+        .start_turn(parent, &peer, &host.local_resources())
+        .await
+        .unwrap();
     run.admission.permit.consume().await.unwrap();
-    (home, host, client, caller, service)
+    (home, host, peer, caller, service)
 }
 
 #[tokio::test]
 async fn child_controls_steer_once_and_interrupt_only_the_selected_turn() {
-    let (_home, _host, client, caller, service) = running_parent(FakeMode::Input, 20).await;
+    let (_home, host, peer, caller, service) = running_parent(FakeMode::Input, 20).await;
     let store = service.store.clone();
     let target = AgentTarget::canonical("/root/child".parse().unwrap());
     let params = |id: &str| {
@@ -93,7 +90,11 @@ async fn child_controls_steer_once_and_interrupt_only_the_selected_turn() {
         };
         params
     };
-    let mut first = client.start(params("first")).await.unwrap();
+    let mut first = host
+        .execution
+        .start_turn(params("first"), &peer, &host.local_resources())
+        .await
+        .unwrap();
     first.admission.permit.consume().await.unwrap();
     let send = SendSubagentMessageRequest {
         caller: caller.clone(),
@@ -110,8 +111,9 @@ async fn child_controls_steer_once_and_interrupt_only_the_selected_turn() {
     assert_eq!(accepted.turn, AgentTurnRef::new("child", "first"));
     while first.events.recv().await.is_some() {}
     first.settlement.recv().await.unwrap();
-    let page = client
-        .read_session_events(agent_protocol::AgentSessionEventsParams {
+    let page = host
+        .execution
+        .read_session_events_typed(agent_protocol::AgentSessionEventsParams {
             session: params("first").context.session,
             after_cursor: None,
             limit: 64,
@@ -141,13 +143,21 @@ async fn child_controls_steer_once_and_interrupt_only_the_selected_turn() {
             .unwrap()
             .history_cursor,
     );
-    let next = client.start(next).await.unwrap();
+    let next = host
+        .execution
+        .start_turn(next, &peer, &host.local_resources())
+        .await
+        .unwrap();
     next.admission.permit.consume().await.unwrap();
-    assert!(client
-        .submit_input(input_params(&accepted.turn, "late"))
+    assert!(host
+        .execution
+        .submit_turn_input(input_params(&accepted.turn, "late"), &peer)
         .await
         .is_err());
-    let _ = client.interrupt(interrupt_params(accepted.turn)).await;
+    let _ = host
+        .execution
+        .interrupt_turn(interrupt_params(accepted.turn), &peer)
+        .await;
     assert_eq!(
         store
             .active_turn_state("child")
@@ -169,12 +179,12 @@ async fn child_controls_steer_once_and_interrupt_only_the_selected_turn() {
     .unwrap()
     .outcome;
     assert!(matches!(outcome,SubagentOutcome::Interrupted{turn_id} if turn_id=="next"));
-    stop_parent(client, &caller).await;
+    stop_parent(&host, &peer, &caller).await;
 }
 
-async fn stop_parent(client: Arc<dyn agent_protocol::AgentHarness>, caller: &AgentCaller) {
-    client
-        .interrupt(interrupt_params(caller.turn_ref()))
+async fn stop_parent(host: &ExecutionHost, peer: &str, caller: &AgentCaller) {
+    host.execution
+        .interrupt_turn(interrupt_params(caller.turn_ref()), peer)
         .await
         .unwrap();
 }
@@ -218,7 +228,7 @@ async fn interrupt_child(
 
 #[tokio::test]
 async fn child_spawn_reuses_the_bound_session_and_follow_up_excludes_competitors() {
-    let (_home, _host, client, caller, service) = running_parent(FakeMode::Input, 20).await;
+    let (_home, _host, peer, caller, service) = running_parent(FakeMode::Input, 20).await;
     let request = spawn_request(&caller, "review");
     let mut invalid = request.clone();
     invalid.prompt = "x".repeat(32 * 1024 + 1);
@@ -304,7 +314,7 @@ async fn child_spawn_reuses_the_bound_session_and_follow_up_excludes_competitors
         matches!(next.outcome,SubagentOutcome::Running{turn_id} if turn_id!=first.turn.turn_id)
     );
     interrupt_child(&service, &caller, &first.subagent).await;
-    stop_parent(client, &caller).await;
+    stop_parent(&_host, &peer, &caller).await;
     assert!(
         AgentControl::spawn(&service, spawn_request(&caller, "stale"))
             .await
@@ -314,7 +324,7 @@ async fn child_spawn_reuses_the_bound_session_and_follow_up_excludes_competitors
 
 #[tokio::test]
 async fn child_admission_is_atomic_per_tree_and_releases_at_settlement() {
-    let (_home, _host, client, caller, service) = running_parent(FakeMode::Input, 1).await;
+    let (_home, host, peer, caller, service) = running_parent(FakeMode::Input, 1).await;
     let (a, b) = tokio::join!(
         AgentControl::spawn(&service, spawn_request(&caller, "a")),
         AgentControl::spawn(&service, spawn_request(&caller, "b"))
@@ -343,12 +353,12 @@ async fn child_admission_is_atomic_per_tree_and_releases_at_settlement() {
         .await
         .unwrap();
     interrupt_child(&service, &caller, &second.subagent).await;
-    stop_parent(client, &caller).await;
+    stop_parent(&host, &peer, &caller).await;
 }
 
 #[tokio::test]
 async fn child_spawn_supports_recursive_child_parent_and_enforces_depth() {
-    let (_home, _host, client, caller, service) = running_parent(FakeMode::Input, 20).await;
+    let (_home, host, peer, caller, service) = running_parent(FakeMode::Input, 20).await;
     let first = AgentControl::spawn(&service, spawn_request(&caller, "review"))
         .await
         .unwrap();
@@ -376,12 +386,12 @@ async fn child_spawn_supports_recursive_child_parent_and_enforces_depth() {
     );
     interrupt_child(&service, &caller, &second.subagent).await;
     interrupt_child(&service, &caller, &first.subagent).await;
-    stop_parent(client, &caller).await;
+    stop_parent(&host, &peer, &caller).await;
 }
 
 #[tokio::test]
 async fn child_input_admission_survives_provider_rejection() {
-    let (_home, _host, client, caller, service) = running_parent(FakeMode::RejectInput, 20).await;
+    let (_home, host, peer, caller, service) = running_parent(FakeMode::RejectInput, 20).await;
     let child = AgentControl::spawn(&service, spawn_request(&caller, "reject"))
         .await
         .unwrap();
@@ -410,19 +420,15 @@ async fn child_input_admission_survives_provider_rejection() {
     assert!(
         matches!(snapshot.outcome,SubagentOutcome::Failed{error,..} if error=="fake Provider rejected input")
     );
-    stop_parent(client, &caller).await;
+    stop_parent(&host, &peer, &caller).await;
 }
 
 #[tokio::test]
 async fn child_waiting_interrupt_clears_its_durable_continuation() {
-    let (_home, host, client, caller, service) = running_parent(FakeMode::Input, 20).await;
+    let (_home, host, parent_peer, caller, service) = running_parent(FakeMode::Input, 20).await;
     let peer = host
         .execution
         .active_caller_peer(&service.session, &caller)
-        .unwrap();
-    let waiting = host
-        .execution
-        .local_harness("waiting".into(), peer, host.local_resources())
         .unwrap();
     let mut params = run_params(AgentTurnRef::new("waiting-child", "wait"), "w");
     params.context.session.agent_id = "waiting".into();
@@ -436,7 +442,11 @@ async fn child_waiting_interrupt_clears_its_durable_continuation() {
         parent: caller.turn_ref(),
         path: child.path.clone(),
     };
-    let mut run = waiting.start(params).await.unwrap();
+    let mut run = host
+        .execution
+        .start_turn(params, &peer, &host.local_resources())
+        .await
+        .unwrap();
     run.admission.permit.consume().await.unwrap();
     while run.events.recv().await.is_some() {}
     run.settlement.recv().await.unwrap();
@@ -451,5 +461,5 @@ async fn child_waiting_interrupt_clears_its_durable_continuation() {
         .await
         .unwrap()
         .is_none());
-    stop_parent(client, &caller).await;
+    stop_parent(&host, &parent_peer, &caller).await;
 }

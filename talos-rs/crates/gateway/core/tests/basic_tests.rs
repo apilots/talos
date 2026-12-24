@@ -156,13 +156,11 @@ async fn test_execution_coordinator(
             Arc::new(router),
             store,
             nodes,
-            talos_service::coordinator::LocalExecution {
+            talos_service::coordinator::LocalExecution::with_factory(
                 harness_factory,
-                environment: Some(environment),
-                agent_inventory: vec![
-                    talos_service::coordinator::LocalAgentAvailability::eligible(agent_id),
-                ],
-            },
+                Some(environment),
+                vec![talos_service::coordinator::LocalAgentAvailability::eligible(agent_id)],
+            ),
         )
         .unwrap(),
     )

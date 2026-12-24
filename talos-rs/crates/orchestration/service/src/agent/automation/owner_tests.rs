@@ -6,7 +6,7 @@ use crate::runtime::ExecutionHost;
 use crate::turn_test_support::{
     context, open_journal, run_params, FakeMode, FakeProvider, TEST_AGENT_ID,
 };
-use agent_protocol::{AgentHarness, AutomationCommand, AutomationCommandAction as Action};
+use agent_protocol::{AutomationCommand, AutomationCommandAction as Action};
 use std::sync::RwLock;
 use std::time::Duration;
 use talos_config::{Config, TalosPaths, WorkspaceDefinition};
@@ -99,16 +99,14 @@ async fn exercise_local() {
     let home = tempfile::tempdir().unwrap();
     let store = open_journal(home.path()).await;
     let (host, provider) = execution_host(&home, store.clone(), TEST_AGENT_ID);
-    let client: Arc<dyn AgentHarness> = host
-        .execution
-        .local_harness(
-            TEST_AGENT_ID.into(),
-            uuid::Uuid::new_v4().to_string(),
-            host.local_resources(),
-        )
-        .unwrap();
+    let peer = uuid::Uuid::new_v4().to_string();
+    let bind = host.local_resources();
     let initial = context(AgentTurnRef::new("autonomous", ""));
-    let reply = client.automation(initial, create_goal()).await.unwrap();
+    let reply = host
+        .execution
+        .automation_typed(initial, &peer, &bind, create_goal())
+        .await
+        .unwrap();
     let goal = reply.snapshot.goal.as_ref().unwrap();
     assert_eq!(
         crate::agent::automation::next_due_at(&reply.snapshot),
@@ -119,9 +117,11 @@ async fn exercise_local() {
     // deleting the definition or manually scheduling its next Turn.
     let mut changed = context(AgentTurnRef::new("autonomous", ""));
     changed.permission_mode = Some(talos_types::UserPermissionMode::AskForApproval);
-    client
-        .message_queue(
+    host.execution
+        .message_queue_typed(
             changed.clone(),
+            &peer,
+            &bind,
             agent_protocol::QueueCommand::RefreshBinding,
         )
         .await
@@ -134,8 +134,8 @@ async fn exercise_local() {
         .unwrap()
         .1;
     assert_eq!(saved.permission_mode, changed.permission_mode);
-    client
-        .clear_session(changed.session, Default::default())
+    host.execution
+        .clear_session_history(changed.session, Default::default(), &peer)
         .await
         .unwrap();
     assert!(store
@@ -143,7 +143,6 @@ async fn exercise_local() {
         .await
         .unwrap()
         .is_none());
-    drop(client);
     host.start_automation();
     let identity = tokio::time::timeout(Duration::from_secs(18), async {
         loop {
@@ -205,21 +204,19 @@ async fn cli_management_joins_live_and_closed_execution_without_admitting_turns(
         .unwrap();
     let (host, _) = execution_host(&home, journal, "default");
     let executor = &host.execution;
+    let bind = host.local_resources();
     let store = &executor.automation_service().unwrap().store;
-    let live = executor
-        .local_harness("default".into(), peer.clone(), host.local_resources())
-        .unwrap();
     let entry = crate::runtime::ExecutionManagement::open(&settings, peer.clone())
         .await
         .unwrap()
         .unwrap();
-    let client = entry.harness("default").unwrap();
+    let client = entry.local_execution_engine();
     let mut goal = context(AgentTurnRef::new("goal", ""));
     goal.session.agent_id = "default".into();
     let mut task = goal.clone();
     task.session.session_id = "loop".into();
-    let goal_id = live
-        .automation(goal.clone(), create_goal())
+    let goal_id = executor
+        .automation_typed(goal.clone(), &peer, &bind, create_goal())
         .await
         .unwrap()
         .snapshot
@@ -232,8 +229,8 @@ async fn cli_management_joins_live_and_closed_execution_without_admitting_turns(
             schedule: talos_types::LoopSchedule::ModelDecided {},
         },
     }));
-    let loop_id = live
-        .automation(task.clone(), create_loop)
+    let loop_id = executor
+        .automation_typed(task.clone(), &peer, &bind, create_loop)
         .await
         .unwrap()
         .snapshot
@@ -242,8 +239,11 @@ async fn cli_management_joins_live_and_closed_execution_without_admitting_turns(
         .id;
     let held = executor.session_owner().pin("goal").unwrap();
     let paused = client
-        .automation(
+        .engine
+        .automation_typed(
             goal.clone(),
+            &client.coordinator_id,
+            &client.bind,
             command(Action::Execute(AutomationAction::Goal {
                 action: GoalAction::Pause { goal_id },
             })),
@@ -252,13 +252,25 @@ async fn cli_management_joins_live_and_closed_execution_without_admitting_turns(
         .unwrap();
     assert_eq!(paused.snapshot.goal.unwrap().status, GoalStatus::Paused);
     assert!(client
-        .message_queue(goal.clone(), QueueCommand::RefreshBinding)
+        .engine
+        .message_queue_typed(
+            goal.clone(),
+            &client.coordinator_id,
+            &client.bind,
+            QueueCommand::RefreshBinding,
+        )
         .await
         .unwrap_err()
         .is_code(ErrorCode::SessionHeld));
     task.model_selection.model_ref.id = "changed".into();
     client
-        .message_queue(task.clone(), QueueCommand::RefreshBinding)
+        .engine
+        .message_queue_typed(
+            task.clone(),
+            &client.coordinator_id,
+            &client.bind,
+            QueueCommand::RefreshBinding,
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -274,8 +286,11 @@ async fn cli_management_joins_live_and_closed_execution_without_admitting_turns(
     drop(held);
     let held = executor.session_owner().pin("loop").unwrap();
     client
-        .automation(
+        .engine
+        .automation_typed(
             task,
+            &client.coordinator_id,
+            &client.bind,
             command(Action::Execute(AutomationAction::Loop {
                 action: LoopAction::Stop {
                     loop_id: loop_id.clone(),
@@ -290,16 +305,25 @@ async fn cli_management_joins_live_and_closed_execution_without_admitting_turns(
     );
     let mut forbidden = run_params(AgentTurnRef::new("goal", "forbidden"), "message");
     forbidden.context.session = goal.session.clone();
-    assert!(client.start(forbidden).await.is_err());
-    drop((held, client, entry, live, host, lease));
+    assert!(client
+        .engine
+        .start_turn(forbidden, &client.coordinator_id, &client.bind)
+        .await
+        .is_err());
+    drop((held, client, entry, host, lease));
     let reopened = crate::runtime::ExecutionManagement::open(&settings, peer)
         .await
         .unwrap()
         .unwrap();
-    let snapshot = reopened
-        .harness("default")
-        .unwrap()
-        .automation(goal, command(Action::Snapshot))
+    let reopened_engine = reopened.local_execution_engine();
+    let snapshot = reopened_engine
+        .engine
+        .automation_typed(
+            goal,
+            &reopened_engine.coordinator_id,
+            &reopened_engine.bind,
+            command(Action::Snapshot),
+        )
         .await
         .unwrap()
         .snapshot;
@@ -314,13 +338,10 @@ async fn failed_binding_updates_keep_queued_dispatch_and_automation() {
     let store = open_journal(home.path()).await;
     let (host, _) = execution_host(&home, store.clone(), TEST_AGENT_ID);
     let peer = uuid::Uuid::new_v4().to_string();
-    let client = host
-        .execution
-        .local_harness(TEST_AGENT_ID.into(), peer.clone(), host.local_resources())
-        .unwrap();
+    let bind = host.local_resources();
     let initial = context(AgentTurnRef::new("patch", ""));
-    client
-        .automation(initial.clone(), create_goal())
+    host.execution
+        .automation_typed(initial.clone(), &peer, &bind, create_goal())
         .await
         .unwrap();
     host.execution
@@ -337,15 +358,26 @@ async fn failed_binding_updates_keep_queued_dispatch_and_automation() {
     let winner = UserPermissionMode::AskForApproval;
     let mut committed = initial.clone();
     committed.permission_mode = Some(winner);
-    client
-        .message_queue(committed.clone(), QueueCommand::RefreshBinding)
+    host.execution
+        .message_queue_typed(
+            committed.clone(),
+            &peer,
+            &bind,
+            QueueCommand::RefreshBinding,
+        )
         .await
         .unwrap();
     let binding = host.execution.bind_session(committed, &peer).unwrap();
 
     // A rejected queue command must leave both the gate and the pending dispatch untouched.
-    assert!(client
-        .message_queue(initial.clone(), QueueCommand::Delete("missing".into()))
+    assert!(host
+        .execution
+        .message_queue_typed(
+            initial.clone(),
+            &peer,
+            &bind,
+            QueueCommand::Delete("missing".into()),
+        )
         .await
         .unwrap_err()
         .is_code(ErrorCode::ResourceNotFound));
@@ -364,8 +396,9 @@ async fn failed_binding_updates_keep_queued_dispatch_and_automation() {
     .execute(&db)
     .await
     .unwrap();
-    assert!(client
-        .message_queue(initial.clone(), QueueCommand::RefreshBinding)
+    assert!(host
+        .execution
+        .message_queue_typed(initial.clone(), &peer, &bind, QueueCommand::RefreshBinding)
         .await
         .unwrap_err()
         .is_code(ErrorCode::InternalError));
@@ -373,17 +406,21 @@ async fn failed_binding_updates_keep_queued_dispatch_and_automation() {
 
     // An automation can retain a live binding when the user queue is empty.
     let queued = host.execution.message_queue.list("patch").unwrap();
-    let reply = client
-        .message_queue(
+    let reply = host
+        .execution
+        .message_queue_typed(
             binding.context().clone(),
+            &peer,
+            &bind,
             QueueCommand::Delete(queued.messages[0].id.clone()),
         )
         .await
         .unwrap();
     assert!(reply.queue.messages.is_empty());
     assert!(host.execution.current_queue_binding(&binding));
-    assert!(client
-        .message_queue(initial.clone(), QueueCommand::RefreshBinding)
+    assert!(host
+        .execution
+        .message_queue_typed(initial.clone(), &peer, &bind, QueueCommand::RefreshBinding)
         .await
         .unwrap_err()
         .is_code(ErrorCode::InternalError));

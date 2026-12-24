@@ -1,5 +1,5 @@
 use super::test_support::{interrupt_params, run_params, FakeMode, FakeProvider};
-use super::Harness;
+use super::DefaultAgentHarness;
 use agent_protocol::{AgentCommandIdentity, AgentSessionEventsParams};
 use std::sync::Arc;
 use talos_agent::{
@@ -33,7 +33,7 @@ async fn open_runtime(
 ) {
     let store = super::test_support::open_journal(directory.path()).await;
     let provider = FakeProvider::new(mode);
-    let harness = Arc::new(Harness::new(
+    let harness = Arc::new(DefaultAgentHarness::new(
         "agent-1".into(),
         provider.clone(),
         store.clone(),
@@ -229,8 +229,8 @@ async fn runtime_schedules_title_after_commit_without_a_server_request() {
     let release = Arc::new(tokio::sync::Notify::new());
     let blocked = release.clone();
     drop(harness);
-    let harness = Harness::new("agent-1".into(), provider.clone(), store.clone()).with_services(
-        AgentHarnessServices {
+    let harness = DefaultAgentHarness::new("agent-1".into(), provider.clone(), store.clone())
+        .with_services(AgentHarnessServices {
             generate_title: Some(Arc::new(move |params| {
                 let store = store.clone();
                 let signal = signal.clone();
@@ -244,8 +244,7 @@ async fn runtime_schedules_title_after_commit_without_a_server_request() {
                 })
             })),
             ..Default::default()
-        },
-    );
+        });
     let params = run_params(
         AgentTurnRef::new("session-1", "turn-title"),
         "message-title",
@@ -294,12 +293,11 @@ async fn local_memory_observer_usage_is_committed_with_the_original_terminal_fac
         })
     });
     drop(harness);
-    let harness = Harness::new("agent-1".into(), provider.clone(), store.clone()).with_services(
-        AgentHarnessServices {
+    let harness = DefaultAgentHarness::new("agent-1".into(), provider.clone(), store.clone())
+        .with_services(AgentHarnessServices {
             terminal_observer: Some(observer),
             ..Default::default()
-        },
-    );
+        });
     let params = run_params(
         AgentTurnRef::new("session-1", "turn-memory"),
         "message-memory",

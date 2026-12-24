@@ -107,8 +107,8 @@ impl DreamMemoryMaintenance {
                 self.session_store
                     .ensure_execution_session(&record.id)
                     .await?;
-                let harness = self.coordinator.session_harness(&context).await?;
-                let result = harness
+                let result = self
+                    .coordinator
                     .form_dream_memory(agent_protocol::DreamMemoryParams {
                         session: context.clone(),
                         after_cursor: None,
@@ -120,7 +120,7 @@ impl DreamMemoryMaintenance {
                     // No retained receipt remains after this cursor, so observing progress
                     // cannot hide paid usage from an interrupted formation.
                     if result.processed_until_seq > 0 {
-                        harness
+                        self.coordinator
                             .form_dream_memory(agent_protocol::DreamMemoryParams {
                                 session: context,
                                 after_cursor: Some(result.next_cursor),
@@ -131,7 +131,7 @@ impl DreamMemoryMaintenance {
                     }
                     return Ok(false);
                 };
-                harness
+                self.coordinator
                     .form_dream_memory(agent_protocol::DreamMemoryParams {
                         session: context,
                         after_cursor: Some(result.next_cursor),
