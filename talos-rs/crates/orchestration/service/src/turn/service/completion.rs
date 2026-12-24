@@ -102,7 +102,9 @@ impl TurnService {
                     continue;
                 }
             };
-            if self.execution.has_live_execution(session_id) {
+            if self.execution.has_delivery_stream(session_id)
+                || self.execution.session_gate().is_reserved(session_id)
+            {
                 continue;
             }
             if needs_delivery {
@@ -176,7 +178,7 @@ impl TurnService {
     }
 
     pub(crate) async fn settle_pending_if_idle(&self, session_id: &str) -> TalosResult<()> {
-        if !self.execution.has_live_execution(session_id) {
+        if !self.execution.has_delivery_stream(session_id) {
             self.recover_pending_settlements(session_id).await?;
         }
         Ok(())

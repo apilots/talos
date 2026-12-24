@@ -138,6 +138,16 @@ impl TalosService {
         self.turns.background_scan_enabled()
     }
 
+    #[cfg(test)]
+    pub(crate) fn turns(&self) -> &Arc<TurnService> {
+        &self.turns
+    }
+
+    #[cfg(test)]
+    pub(crate) fn sessions(&self) -> &Arc<SessionService> {
+        &self.sessions
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         coordinator: Arc<dyn AgentCoordinator>,
@@ -258,13 +268,17 @@ impl TalosService {
                 .await;
         }
         let _ownership = self.turns.pin_session(session_id)?;
-        let _execution_guard = self
-            .execution_gate
-            .for_key(talos_types::LOCAL_COMPUTER_ID)
-            .write_owned()
-            .await;
-        let updated = self.access.patch_session(session, patch).await?;
-        self.session_for_client(actor, self.sessions.session_info(&updated).await?)
+        self.turns
+            .run_session_maintenance(session_id, || async {
+                let _execution_guard = self
+                    .execution_gate
+                    .for_key(talos_types::LOCAL_COMPUTER_ID)
+                    .write_owned()
+                    .await;
+                let updated = self.access.patch_session(session, patch).await?;
+                self.session_for_client(actor, self.sessions.session_info(&updated).await?)
+                    .await
+            })
             .await
     }
 
@@ -675,24 +689,32 @@ impl TalosService {
         let session = self.access.load_session_binding(actor, session_id).await?;
         self.ensure_session_execution_ready(&session).await?;
         let _ownership = self.turns.pin_session(session_id)?;
-        let _execution_guard = self
-            .execution_gate
-            .for_key(talos_types::LOCAL_COMPUTER_ID)
-            .write_owned()
-            .await;
-        let cursor = self.turns.prepare_session_destruction(&session).await?;
-        self.access.clear_session(session, cursor).await
+        self.turns
+            .run_session_maintenance(session_id, || async {
+                let _execution_guard = self
+                    .execution_gate
+                    .for_key(talos_types::LOCAL_COMPUTER_ID)
+                    .write_owned()
+                    .await;
+                let cursor = self.turns.prepare_session_destruction(&session).await?;
+                self.access.clear_session(session, cursor).await
+            })
+            .await
     }
 
     pub async fn close_session(&self, actor: &Actor, session_id: &str) -> ServiceResult<()> {
         let session = self.access.load_session(actor, session_id).await?;
         let _ownership = self.turns.pin_session(session_id)?;
-        let _execution_guard = self
-            .execution_gate
-            .for_key(talos_types::LOCAL_COMPUTER_ID)
-            .write_owned()
-            .await;
-        self.access.close_session(session).await
+        self.turns
+            .run_session_maintenance(session_id, || async {
+                let _execution_guard = self
+                    .execution_gate
+                    .for_key(talos_types::LOCAL_COMPUTER_ID)
+                    .write_owned()
+                    .await;
+                self.access.close_session(session).await
+            })
+            .await
     }
 
     pub async fn submit_turn_input(

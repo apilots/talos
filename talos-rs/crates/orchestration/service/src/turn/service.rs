@@ -181,13 +181,14 @@ impl TurnService {
         session: SessionRecord,
         identity: AgentTurnRef,
     ) -> TalosResult<SessionInfo> {
-        let context = self
-            .execution
-            .sessions
-            .build_agent_context(&session, identity)
-            .await?;
         let session_id = session.id.clone();
-        let outcome = self.execution.compact(context).await?;
+        let sessions = &self.execution.sessions;
+        let outcome = self
+            .execution
+            .compact(identity.clone(), async move {
+                sessions.build_agent_context(&session, identity).await
+            })
+            .await?;
         let settlement = self.recover_pending_settlements(&session_id).await;
         if let Err(error) = outcome {
             if let Err(settlement_error) = settlement {
@@ -354,11 +355,6 @@ impl TurnService {
         prepared: PreparedTurnSubmission,
     ) -> TalosResult<StartTurnResponse> {
         let ownership = self.pin_session(&session.id)?;
-        let _admission_guard = self
-            .execution_gate
-            .for_key(talos_types::LOCAL_COMPUTER_ID)
-            .read_owned()
-            .await;
         let session_id = session.id.clone();
         let PreparedTurnSubmission {
             request_id,
@@ -390,6 +386,11 @@ impl TurnService {
         let replay = command.clone();
         let mut placement_completed = false;
         let prepare = async {
+            let _admission_guard = self
+                .execution_gate
+                .for_key(talos_types::LOCAL_COMPUTER_ID)
+                .read_owned()
+                .await;
             let sessions = &self.execution.sessions;
             let session = sessions.load_record(&session_id).await?.ok_or_else(|| {
                 TalosError::new(
@@ -438,7 +439,6 @@ impl TurnService {
             });
         if let (Err(error), Some(command)) = (&execution_result, replay) {
             if admission_conflict(error) {
-                drop(_admission_guard);
                 self.execution.wait_for_admission(&session_id).await;
                 if let Some(reply) = self.replay_submission(&session, &command).await? {
                     return Ok(reply);
@@ -492,6 +492,31 @@ impl TurnService {
         self.execution.has_active_turn(identity)
     }
 
+    pub(crate) fn session_gate(&self) -> &crate::turn::session_gate::SessionGate {
+        self.execution.session_gate()
+    }
+
+    pub(crate) async fn run_session_maintenance<T, F, Fut>(
+        &self,
+        session_id: &str,
+        operation: F,
+    ) -> TalosResult<T>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = TalosResult<T>>,
+    {
+        let reservation = self
+            .execution
+            .session_gate()
+            .reserve_maintenance_ingress(session_id)?;
+        let token = reservation.token();
+        crate::turn::session_gate::with_maintenance_token(token, async move {
+            let _reservation = reservation;
+            operation().await
+        })
+        .await
+    }
+
     pub(crate) async fn run_when_session_idle<T, F, Fut>(
         &self,
         session_id: &str,
@@ -501,14 +526,11 @@ impl TurnService {
         F: FnOnce() -> Fut,
         Fut: std::future::Future<Output = TalosResult<T>>,
     {
-        let _maintenance = match self.execution.begin_session_maintenance(session_id) {
-            Ok(maintenance) => maintenance,
-            Err(error) if error.is_code(talos_error::ErrorCode::ActiveTurnRunning) => {
-                return Ok(None);
-            }
-            Err(error) => return Err(error),
-        };
-        operation().await.map(Some)
+        match self.run_session_maintenance(session_id, operation).await {
+            Ok(value) => Ok(Some(value)),
+            Err(error) if error.is_code(talos_error::ErrorCode::ActiveTurnRunning) => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 }
 

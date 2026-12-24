@@ -182,6 +182,13 @@ impl AgentRegistry {
         }
     }
 
+    pub(crate) fn session_gate(&self) -> Option<crate::turn::session_gate::SessionGate> {
+        match &self.local.as_ref()?.backend {
+            LocalExecutionBackend::Engine(engine) => Some(engine.engine.session_gate()),
+            LocalExecutionBackend::Factory(_) => None,
+        }
+    }
+
     /// Resolve a Harness through the local execution endpoint without consulting new-Session eligibility.
     pub(crate) fn harness(&self, agent_id: &str) -> AgentResult<Arc<dyn AgentHarness>> {
         let local = self.local.as_ref().ok_or_else(execution_unavailable)?;

@@ -19,6 +19,7 @@ impl ExecutionEngine {
             return Ok(None);
         };
         if self.message_queue.list(session_id)?.messages.is_empty()
+            || self.session_gate().is_reserved(session_id)
             || self
                 .durable_state(&binding.context().session)
                 .await?
@@ -56,11 +57,12 @@ impl ExecutionEngine {
         message_id: Option<&str>,
     ) -> TalosResult<StartTurnResponse> {
         let binding = &pending.source.as_ref().expect("bound queue").0;
-        if self
-            .durable_state(&binding.context().session)
-            .await?
-            .active_turn
-            .is_some()
+        if self.session_gate().is_reserved(session_id)
+            || self
+                .durable_state(&binding.context().session)
+                .await?
+                .active_turn
+                .is_some()
         {
             return Err(TalosError::new(
                 ErrorCode::ActiveTurnRunning,

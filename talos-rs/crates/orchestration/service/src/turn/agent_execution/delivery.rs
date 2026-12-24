@@ -69,6 +69,13 @@ impl AgentExecutionDriver {
             active.terminal_commit_tx.send_replace(true);
         }
         self.remove_stream(active);
+        drop(
+            active
+                .mock_ingress
+                .lock()
+                .expect("mock ingress lock")
+                .take(),
+        );
     }
 
     async fn deliver_with_mode(
@@ -153,7 +160,7 @@ impl AgentExecutionDriver {
                     {
                         for (child, _) in children {
                             if started.contains(child.id.as_str())
-                                && !self.has_live_execution(&child.id)
+                                && !self.has_delivery_stream(&child.id)
                             {
                                 turns.observe_execution(&child, u64::MAX);
                             }

@@ -24,6 +24,8 @@ pub(crate) type TestRuntimeSlot = Arc<TestRuntimeHandle>;
 struct DurableCoordinator<P: talos_agent::AgentProvider> {
     runtime: TestRuntimeSlot,
     delegate: Arc<dyn AgentCoordinator>,
+    session_gate: crate::turn::session_gate::SessionGate,
+    before_gate_release: Option<crate::execution::BeforeGateReleaseHook>,
     engines: Mutex<std::collections::HashMap<String, (crate::execution::ExecutionEngine, String)>>,
     provider: P,
     store: Arc<talos_store::SqliteExecutionStore>,
@@ -100,13 +102,18 @@ impl<P: talos_agent::AgentProvider> DurableCoordinator<P> {
                     }
                     Ok(())
                 });
-                let (engine, peer, runtime) = crate::execution::ExecutionEngine::new(
+                let mut engine = crate::execution::ExecutionEngine::new(
                     talos_types::LOCAL_COMPUTER_ID.into(),
                     Arc::new(std::sync::RwLock::new(config)),
                     vec![(agent_id.to_owned(), harness)],
                 )
-                .test_automation_engine(self.queue.clone(), self.store.clone(), delivery)
-                .unwrap();
+                .with_session_gate(self.session_gate.clone());
+                if let Some(hook) = &self.before_gate_release {
+                    engine = engine.with_before_gate_release(hook.clone());
+                }
+                let (engine, peer, runtime) = engine
+                    .test_automation_engine(self.queue.clone(), self.store.clone(), delivery)
+                    .unwrap();
                 let _ = self.runtime.set(runtime);
                 (engine, peer)
             })
@@ -115,6 +122,9 @@ impl<P: talos_agent::AgentProvider> DurableCoordinator<P> {
 }
 #[async_trait]
 impl<P: talos_agent::AgentProvider> AgentCoordinator for DurableCoordinator<P> {
+    fn session_gate(&self) -> Option<crate::turn::session_gate::SessionGate> {
+        Some(self.session_gate.clone())
+    }
     async fn resolve_agent(&self, params: AgentSelectionParams) -> TalosResult<String> {
         self.delegate.resolve_agent(params).await
     }
@@ -312,15 +322,48 @@ pub(crate) async fn durable_with_provider_and_fault_and_queue<P: talos_agent::Ag
     Arc<dyn AgentCoordinator>,
     Arc<talos_store::SqliteExecutionStore>,
 ) {
-    let directory = tempfile::tempdir().unwrap();
+    durable_with_provider_and_gate_hook(
+        pool,
+        coordinator,
+        provider,
+        admission_fault,
+        queue,
+        config,
+        runtime,
+        None,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn durable_with_provider_and_gate_hook<P: talos_agent::AgentProvider>(
+    pool: sqlx::SqlitePool,
+    coordinator: Arc<dyn AgentCoordinator>,
+    provider: P,
+    admission_fault: Arc<Mutex<AdmissionFault>>,
+    queue: SessionMessageQueueService,
+    config: talos_config::Config,
+    runtime: TestRuntimeSlot,
+    before_gate_release: Option<crate::execution::BeforeGateReleaseHook>,
+    directory_override: Option<tempfile::TempDir>,
+) -> (
+    Arc<dyn AgentCoordinator>,
+    Arc<talos_store::SqliteExecutionStore>,
+) {
+    let directory = directory_override.unwrap_or_else(|| tempfile::tempdir().unwrap());
     let store = Arc::new(talos_store::test_fixtures::store_from_pool(
         &directory.path().join("talos.db"),
         pool,
     ));
+    let session_gate =
+        crate::turn::session_gate::SessionGate::new(directory.path().join("execution-admission"));
     (
         Arc::new(DurableCoordinator {
             runtime,
             delegate: coordinator.clone(),
+            session_gate,
+            before_gate_release,
             engines: Default::default(),
             provider,
             store: store.clone(),

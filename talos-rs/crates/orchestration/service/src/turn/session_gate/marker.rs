@@ -1,157 +1,9 @@
-//! One execution boundary shared by every Harness and transport. Only a small
-//! causal marker fences ingress; complete execution facts stay in the execution journal.
-//! Local work holds only its trusted execution context, never a transport credential.
-use super::BoundSession;
-use agent_protocol::{AgentSessionContext, SessionExecutionState, SessionHistoryCursor};
-use serde::{Deserialize, Serialize};
+use super::*;
 use sha2::{Digest, Sha256};
-use std::{
-    collections::HashMap,
-    fs,
-    path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard, Weak},
-};
-use talos_error::{ErrorCode, TalosError, TalosResult};
+use std::fs;
 use talos_run_control::SessionOwner;
-use talos_types::AgentTurnRef;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Marker {
-    binding: Binding,
-    // Keep the private marker storage key stable; this is a naming change only.
-    #[serde(rename = "head")]
-    history_cursor: SessionHistoryCursor,
-    coordinator_id: String,
-    active: Option<AgentTurnRef>,
-    cleanup_confirmed: bool,
-}
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Binding {
-    agent_id: String,
-    workspace_id: String,
-    user_id: String,
-}
-impl From<&AgentSessionContext> for Binding {
-    fn from(context: &AgentSessionContext) -> Self {
-        Self {
-            agent_id: context.agent_id.clone(),
-            workspace_id: context.workspace.workspace_id.clone(),
-            user_id: context.workspace.user_id.clone(),
-        }
-    }
-}
-#[derive(Debug, Default)]
-struct State {
-    reservations: HashMap<String, Marker>,
-    configuration_reserved: bool,
-    bindings: HashMap<String, Weak<BoundSession>>,
-}
-impl State {
-    fn live_binding(&self, session_id: &str) -> Option<Arc<BoundSession>> {
-        self.bindings.get(session_id).and_then(Weak::upgrade)
-    }
-}
-#[derive(Debug, Clone)]
-pub(super) struct SessionGate {
-    root: PathBuf,
-    state: Arc<Mutex<State>>,
-}
-#[derive(Clone, Copy)]
-pub(super) enum RunAdmission {
-    NewTurn,
-    Continuation,
-}
-enum Maintenance {
-    Idle(SessionHistoryCursor),
-    Binding(SessionHistoryCursor),
-    ForkTarget,
-    Reflection,
-}
-#[derive(Debug)]
-pub(super) struct Reservation {
-    gate: SessionGate,
-    session_id: Option<String>,
-    consumed: bool,
-    previous_marker: Option<Marker>,
-    pub(super) execution: Option<Arc<BoundSession>>,
-}
-impl Drop for Reservation {
-    fn drop(&mut self) {
-        let mut state = self.gate.lock_state();
-        let Some(session_id) = &self.session_id else {
-            state.configuration_reserved = false;
-            return;
-        };
-        state.reservations.remove(session_id);
-        if !self.consumed {
-            let restored = match self.previous_marker.take() {
-                Some(marker) => self.gate.save(session_id, &marker),
-                None => talos_fs::remove_file(&self.gate.path(session_id)).and_then(|()| {
-                    fs::File::open(&self.gate.root)
-                        .and_then(|dir| dir.sync_all())
-                        .map_err(io_error)
-                }),
-            };
-            if let Err(error) = restored {
-                talos_logging::report_error(&error);
-            }
-        }
-    }
-}
-impl Reservation {
-    pub(super) fn rollback(mut self) {
-        self.consumed = false;
-    }
-
-    pub(super) fn consuming(&mut self, identity: &AgentTurnRef) -> TalosResult<()> {
-        self.gate.consuming(identity, self.execution.as_ref())?;
-        self.consumed = true;
-        Ok(())
-    }
-}
-impl super::ExecutionEngine {
-    pub(crate) fn queue_binding(&self, id: &str) -> Option<Arc<BoundSession>> {
-        self.session_gate.active_binding(id).ok()
-    }
-
-    // Restore only our own candidate. A concurrent replacement must win.
-    pub(crate) fn restore_queue_binding(
-        &self,
-        rejected: &Arc<BoundSession>,
-        previous: &Arc<BoundSession>,
-    ) {
-        let mut state = self.session_gate.lock_state();
-        if SessionGate::check_binding(&state, rejected).is_ok() {
-            state.bindings.insert(
-                previous.context.session.session_id.clone(),
-                Arc::downgrade(previous),
-            );
-        }
-    }
-}
 
 impl SessionGate {
-    fn lock_state(&self) -> MutexGuard<'_, State> {
-        self.state.lock().expect("Execution Session gate lock")
-    }
-
-    fn reservation(
-        &self,
-        session_id: Option<String>,
-        consumed: bool,
-        previous_marker: Option<Marker>,
-    ) -> Reservation {
-        Reservation {
-            gate: self.clone(),
-            execution: None,
-            session_id,
-            consumed,
-            previous_marker,
-        }
-    }
-
     fn load_required(&self, state: &State, session_id: &str) -> TalosResult<Marker> {
         self.load(state, session_id)?.ok_or_else(conflict)
     }
@@ -159,44 +11,9 @@ impl SessionGate {
     fn save_and_sync(&self, state: &mut State, id: &str, marker: Marker) -> TalosResult<()> {
         self.save(id, &marker)?;
         if let Some(cached) = state.reservations.get_mut(id) {
-            *cached = marker;
+            cached.marker = marker;
         }
         Ok(())
-    }
-
-    /// Serialize capacity changes with the final idle-sleep check.
-    pub(super) fn with_queue_write<T>(
-        &self,
-        operation: impl FnOnce() -> TalosResult<T>,
-    ) -> TalosResult<T> {
-        if self.lock_state().configuration_reserved {
-            return Err(busy());
-        }
-        operation()
-    }
-
-    /// Configuration changes exclude every unfinished Session, including waiting
-    /// continuations and recovery markers loaded after a runtime restart.
-    pub(super) fn reserve_configuration(&self) -> TalosResult<Reservation> {
-        self.reserve_exclusive(true)
-    }
-
-    pub(super) fn reserve_exclusive(&self, invalidate_bindings: bool) -> TalosResult<Reservation> {
-        let mut state = self.lock_state();
-        if state.configuration_reserved || !state.reservations.is_empty() {
-            return Err(busy());
-        }
-        self.visit_markers(|marker| {
-            if marker.active.is_some() || !marker.cleanup_confirmed {
-                return Err(busy());
-            }
-            Ok(())
-        })?;
-        state.configuration_reserved = true;
-        if invalidate_bindings {
-            state.bindings.clear();
-        }
-        Ok(self.reservation(None, true, None))
     }
 
     fn decode_marker(bytes: &[u8]) -> TalosResult<Marker> {
@@ -208,8 +25,14 @@ impl SessionGate {
         })
     }
 
-    fn visit_markers(&self, mut visit: impl FnMut(Marker) -> TalosResult<()>) -> TalosResult<()> {
-        let entries = match std::fs::read_dir(&self.root) {
+    pub(super) fn visit_markers(
+        &self,
+        mut visit: impl FnMut(Marker) -> TalosResult<()>,
+    ) -> TalosResult<()> {
+        let Some(root) = &self.root else {
+            return Ok(());
+        };
+        let entries = match std::fs::read_dir(root) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(io_error(error)),
@@ -225,7 +48,7 @@ impl SessionGate {
         Ok(())
     }
 
-    pub(super) fn active_sessions(&self) -> TalosResult<Vec<AgentSessionContext>> {
+    pub(crate) fn active_sessions(&self) -> TalosResult<Vec<AgentSessionContext>> {
         let _state = self.lock_state();
         let mut sessions = Vec::new();
         self.visit_markers(|marker| {
@@ -242,7 +65,7 @@ impl SessionGate {
         Ok(sessions)
     }
 
-    pub(super) fn authorize_active(
+    pub(crate) fn authorize_active(
         &self,
         agent_id: &str,
         identity: &AgentTurnRef,
@@ -266,7 +89,7 @@ impl SessionGate {
 
     /// The caller has the OS Session lock. Reserve the exact stale marker so
     /// another operation in this process cannot admit or resume it during repair.
-    pub(super) fn reserve_orphan(
+    pub(crate) fn reserve_orphan(
         &self,
         context: &AgentSessionContext,
         observed: &SessionExecutionState,
@@ -275,7 +98,7 @@ impl SessionGate {
     ) -> TalosResult<Option<Reservation>> {
         let mut state = self.lock_state();
         if state.configuration_reserved
-            || state.reservations.contains_key(&context.session_id)
+            || state.is_locally_reserved(&context.session_id)
             || owner.holds_turn(identity)
         {
             return Ok(None);
@@ -290,11 +113,14 @@ impl SessionGate {
         {
             return Ok(None);
         }
-        state
-            .reservations
-            .insert(context.session_id.clone(), marker);
+        let token = self.allocate_token();
+        state.reservations.insert(
+            context.session_id.clone(),
+            ActiveReservation { marker, token },
+        );
         Ok(Some(self.reservation(
             Some(context.session_id.clone()),
+            token,
             true,
             None,
         )))
@@ -302,7 +128,7 @@ impl SessionGate {
 
     /// The caller holds the execution session lease. Reconcile only the marker
     /// authorized for this coordinator and exact Turn.
-    pub(super) fn confirm_orphan_cleanup(
+    pub(crate) fn confirm_orphan_cleanup(
         &self,
         agent_id: &str,
         identity: &AgentTurnRef,
@@ -332,36 +158,39 @@ impl SessionGate {
         Ok(())
     }
 
-    pub(super) fn new(root: PathBuf) -> Self {
-        Self {
-            root,
-            state: Arc::new(Mutex::new(State::default())),
-        }
-    }
-    fn load(&self, state: &State, session_id: &str) -> TalosResult<Option<Marker>> {
+    pub(super) fn load(&self, state: &State, session_id: &str) -> TalosResult<Option<Marker>> {
         if session_id.is_empty() {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
                 "Session identity is invalid",
             ));
         }
-        if let Some(marker) = state.reservations.get(session_id) {
-            return Ok(Some(marker.clone()));
+        if let Some(active) = state.reservations.get(session_id) {
+            return Ok(Some(active.marker.clone()));
         }
+        let Some(path) = self.path(session_id) else {
+            return Ok(None);
+        };
         // Without a local reservation, another owner may have advanced the marker.
-        match std::fs::read(self.path(session_id)) {
+        match std::fs::read(path) {
             Ok(bytes) => Self::decode_marker(&bytes).map(Some),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(io_error(error)),
         }
     }
-    fn path(&self, id: &str) -> PathBuf {
+
+    fn path(&self, id: &str) -> Option<PathBuf> {
         self.root
-            .join(format!("{:x}.json", Sha256::digest(id.as_bytes())))
+            .as_ref()
+            .map(|root| root.join(format!("{:x}.json", Sha256::digest(id.as_bytes()))))
     }
-    fn save(&self, id: &str, marker: &Marker) -> TalosResult<()> {
+
+    pub(super) fn save(&self, id: &str, marker: &Marker) -> TalosResult<()> {
+        let Some(path) = self.path(id) else {
+            return Ok(());
+        };
         talos_fs::write_json_pretty_with(
-            &self.path(id),
+            &path,
             marker,
             talos_fs::WriteOptions {
                 permissions: Some(talos_fs::FilePermissions::unix(0o600)),
@@ -370,20 +199,30 @@ impl SessionGate {
         )
     }
 
-    pub(super) fn read(&self, context: &AgentSessionContext) -> TalosResult<SessionExecutionState> {
+    pub(super) fn remove_marker(&self, id: &str) -> TalosResult<()> {
+        let (Some(root), Some(path)) = (&self.root, self.path(id)) else {
+            return Ok(());
+        };
+        talos_fs::remove_file(&path)?;
+        fs::File::open(root)
+            .and_then(|dir| dir.sync_all())
+            .map_err(io_error)
+    }
+
+    pub(crate) fn read(&self, context: &AgentSessionContext) -> TalosResult<SessionExecutionState> {
         let state = self.lock_state();
         let Some(marker) = self.load(&state, &context.session_id)? else {
             return Ok(SessionExecutionState {
                 history_cursor: SessionHistoryCursor::default(),
                 active_turn: None,
                 coordinator_id: None,
-                handoff_ready: true,
+                handoff_ready: !state.is_locally_reserved(&context.session_id),
             });
         };
         binding(&marker, context)?;
         let handoff_ready = marker.active.is_none()
             && marker.cleanup_confirmed
-            && !state.reservations.contains_key(&context.session_id);
+            && !state.is_locally_reserved(&context.session_id);
         Ok(SessionExecutionState {
             history_cursor: marker.history_cursor,
             active_turn: marker.active,
@@ -391,9 +230,10 @@ impl SessionGate {
             handoff_ready,
         })
     }
+
     /// Called with the trusted configuration from Start or a Session operation.
     /// A Session can own queued work before its first journal event.
-    pub(super) fn check_owner(
+    pub(crate) fn check_owner(
         &self,
         session: &AgentSessionContext,
         owner: Option<&str>,
@@ -420,65 +260,7 @@ impl SessionGate {
         Ok(())
     }
 
-    pub(super) fn bind_session(
-        &self,
-        binding_context: BoundSession,
-    ) -> TalosResult<Arc<BoundSession>> {
-        let context = &binding_context.context.session;
-        let mut state = self.lock_state();
-        if state.configuration_reserved {
-            return Err(busy());
-        }
-        if let Some(marker) = self.load(&state, &context.session_id)? {
-            binding(&marker, context)?;
-            if marker.active.is_some() && marker.coordinator_id != binding_context.peer {
-                return Err(conflict());
-            }
-        }
-        if let Some(current) = state.live_binding(&context.session_id) {
-            if Binding::from(&current.context.session) != Binding::from(context)
-                || current.owner != binding_context.owner
-            {
-                return Err(conflict());
-            }
-            if current.context == binding_context.context && current.peer == binding_context.peer {
-                return Ok(current);
-            }
-        }
-        let binding = Arc::new(binding_context);
-        state
-            .bindings
-            .retain(|_, previously_bound| previously_bound.strong_count() != 0);
-        state.bindings.insert(
-            binding.context.session.session_id.clone(),
-            Arc::downgrade(&binding),
-        );
-        Ok(binding)
-    }
-
-    pub(super) fn active_binding(&self, session_id: &str) -> TalosResult<Arc<BoundSession>> {
-        self.lock_state()
-            .live_binding(session_id)
-            .ok_or_else(TalosError::authorization_denied)
-    }
-
-    pub(super) fn ensure_current(&self, binding: &Arc<BoundSession>) -> TalosResult<()> {
-        Self::check_binding(&self.lock_state(), binding)
-    }
-
-    fn check_binding(state: &State, binding: &Arc<BoundSession>) -> TalosResult<()> {
-        if state
-            .bindings
-            .get(&binding.context.session.session_id)
-            .is_some_and(|current| current.ptr_eq(&Arc::downgrade(binding)))
-        {
-            Ok(())
-        } else {
-            Err(conflict())
-        }
-    }
-
-    pub(super) fn reserve(
+    pub(crate) fn reserve(
         &self,
         context: &AgentSessionContext,
         identity: &AgentTurnRef,
@@ -496,6 +278,19 @@ impl SessionGate {
         if state.configuration_reserved || state.reservations.contains_key(&context.session_id) {
             return Err(busy());
         }
+        if let Some(ingress) = state.ingress.get_mut(&context.session_id) {
+            let matched = matches!(
+                &ingress.kind,
+                IngressKind::Turn {
+                    identity: lock_id,
+                    admission: lock_admission,
+                } if lock_id == identity && *lock_admission == admission
+            ) && current_turn_token() == Some(ingress.token);
+            if !matched {
+                return Err(busy());
+            }
+            ingress.handed_off = true;
+        }
         let previous_marker = self.load(&state, &context.session_id)?;
         if let Some(marker) = &previous_marker {
             binding(marker, context)?;
@@ -503,10 +298,7 @@ impl SessionGate {
                 return Err(conflict());
             }
             if !marker.cleanup_confirmed {
-                return Err(TalosError::new(
-                    ErrorCode::RunCleanupUnconfirmed,
-                    "Execution Session cleanup requires recovery by its last coordinator",
-                ));
+                return Err(cleanup_unconfirmed());
             }
             if marker.active.is_some()
                 && !(matches!(admission, RunAdmission::Continuation)
@@ -526,14 +318,23 @@ impl SessionGate {
         marker.coordinator_id = peer.into();
         marker.active = Some(identity.clone());
         self.save(&context.session_id, &marker)?;
-        state
-            .reservations
-            .insert(context.session_id.clone(), marker);
-        Ok(self.reservation(Some(context.session_id.clone()), false, previous_marker))
+        let token = self.allocate_token();
+        state.reservations.insert(
+            context.session_id.clone(),
+            ActiveReservation { marker, token },
+        );
+        Ok(self.reservation(
+            Some(context.session_id.clone()),
+            token,
+            false,
+            previous_marker,
+        ))
     }
-    fn consuming(
+
+    pub(super) fn consuming(
         &self,
         identity: &AgentTurnRef,
+        token: u64,
         binding: Option<&Arc<BoundSession>>,
     ) -> TalosResult<()> {
         let mut state = self.lock_state();
@@ -543,15 +344,17 @@ impl SessionGate {
         let cached = state
             .reservations
             .get_mut(&identity.session_id)
+            .filter(|active| active.token == token)
             .ok_or_else(conflict)?;
-        let mut marker = cached.clone();
+        let mut marker = cached.marker.clone();
         marker.active = Some(identity.clone());
         marker.cleanup_confirmed = false;
         self.save(&identity.session_id, &marker)?;
-        *cached = marker;
+        cached.marker = marker;
         Ok(())
     }
-    pub(super) fn cleaned(&self, identity: &AgentTurnRef) -> TalosResult<()> {
+
+    pub(crate) fn cleaned(&self, identity: &AgentTurnRef) -> TalosResult<()> {
         let mut state = self.lock_state();
         let mut marker = self.load_required(&state, &identity.session_id)?;
         if marker.active.as_ref() != Some(identity) {
@@ -560,8 +363,9 @@ impl SessionGate {
         marker.cleanup_confirmed = true;
         self.save_and_sync(&mut state, &identity.session_id, marker)
     }
+
     /// Advance the causal marker from the runtime's own committed terminal facts.
-    pub(super) fn settled(
+    pub(crate) fn settled(
         &self,
         context: &AgentSessionContext,
         identity: &AgentTurnRef,
@@ -587,7 +391,7 @@ impl SessionGate {
     }
 
     /// Release only a pre-admission marker proven absent from the local journal.
-    pub(super) fn reconcile_unadmitted(
+    pub(crate) fn reconcile_unadmitted(
         &self,
         context: &AgentSessionContext,
         identity: &AgentTurnRef,
@@ -611,7 +415,7 @@ impl SessionGate {
 
     /// The caller holds the cross-process lease. A second operation on this
     /// runtime can still race the journal read: only update the observed marker.
-    pub(super) fn reconcile_idle_journal(
+    pub(crate) fn reconcile_idle_journal(
         &self,
         context: &AgentSessionContext,
         observed: &SessionExecutionState,
@@ -659,7 +463,7 @@ impl SessionGate {
         Ok(())
     }
 
-    pub(super) fn reset_cursor(
+    pub(crate) fn reset_cursor(
         &self,
         context: &AgentSessionContext,
         history_cursor: SessionHistoryCursor,
@@ -681,7 +485,7 @@ impl SessionGate {
         self.save_and_sync(&mut state, &context.session_id, marker)
     }
 
-    pub(super) fn maintenance(
+    pub(crate) fn maintenance(
         &self,
         context: &AgentSessionContext,
         peer: &str,
@@ -693,7 +497,8 @@ impl SessionGate {
             Maintenance::Idle(expected_history_cursor.clone()),
         )
     }
-    pub(super) fn binding_update(
+
+    pub(crate) fn binding_update(
         &self,
         context: &AgentSessionContext,
         peer: &str,
@@ -702,20 +507,22 @@ impl SessionGate {
         self.reserve_maintenance(context, peer, Maintenance::Binding(expected))
     }
 
-    pub(super) fn fork_target(
+    pub(crate) fn fork_target(
         &self,
         context: &AgentSessionContext,
         peer: &str,
     ) -> TalosResult<Reservation> {
         self.reserve_maintenance(context, peer, Maintenance::ForkTarget)
     }
-    pub(super) fn reflection(
+
+    pub(crate) fn reflection(
         &self,
         context: &AgentSessionContext,
         peer: &str,
     ) -> TalosResult<Reservation> {
         self.reserve_maintenance(context, peer, Maintenance::Reflection)
     }
+
     fn reserve_maintenance(
         &self,
         context: &AgentSessionContext,
@@ -728,6 +535,13 @@ impl SessionGate {
         let mut state = self.lock_state();
         if state.configuration_reserved || state.reservations.contains_key(&context.session_id) {
             return Err(busy());
+        }
+        if let Some(ingress) = state.ingress.get(&context.session_id) {
+            let matched = matches!(ingress.kind, IngressKind::Maintenance)
+                && current_maintenance_token() == Some(ingress.token);
+            if !matched {
+                return Err(busy());
+            }
         }
         let mut marker = self
             .load(&state, &context.session_id)?
@@ -763,46 +577,11 @@ impl SessionGate {
             marker.coordinator_id = peer.into();
             self.save(&context.session_id, &marker)?;
         }
-        state
-            .reservations
-            .insert(context.session_id.clone(), marker);
-        Ok(self.reservation(Some(context.session_id.clone()), true, None))
+        let token = self.allocate_token();
+        state.reservations.insert(
+            context.session_id.clone(),
+            ActiveReservation { marker, token },
+        );
+        Ok(self.reservation(Some(context.session_id.clone()), token, true, None))
     }
 }
-fn cleanup_unconfirmed() -> TalosError {
-    TalosError::new(
-        ErrorCode::RunCleanupUnconfirmed,
-        "Agent Turn cleanup is not confirmed by this node instance",
-    )
-}
-
-fn binding(marker: &Marker, context: &AgentSessionContext) -> TalosResult<()> {
-    if marker.binding != Binding::from(context) {
-        Err(conflict())
-    } else {
-        Ok(())
-    }
-}
-fn conflict() -> TalosError {
-    TalosError::new(
-        ErrorCode::Conflict,
-        "Session execution boundary does not match the bound runtime",
-    )
-}
-fn busy() -> TalosError {
-    TalosError::new(
-        ErrorCode::ActiveTurnRunning,
-        "Session is reserved or active in this runtime",
-    )
-}
-fn io_error(error: std::io::Error) -> TalosError {
-    TalosError::from_source(
-        ErrorCode::ServiceUnavailable,
-        "Execution marker could not be persisted",
-        error,
-    )
-}
-
-#[cfg(test)]
-#[path = "session_gate_tests.rs"]
-mod tests;

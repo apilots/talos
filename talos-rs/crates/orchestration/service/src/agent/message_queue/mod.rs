@@ -84,117 +84,122 @@ impl ExecutionEngine {
         }
         let engine = self.clone();
         let peer = coordinator.to_owned();
+        let maintenance_token = crate::turn::session_gate::current_maintenance_token();
         // Keep mutations and permit acknowledgement together on caller cancellation.
-        tokio::spawn(async move {
-            let reading = matches!(command, QueueCommand::List);
-            let refresh = matches!(command, QueueCommand::RefreshBinding);
-            let result: TalosResult<QueueReply> = async {
-                let _refresh = if refresh {
-                    Some(engine.automation_mutations.write().await)
-                } else {
-                    None
-                };
-                let mut pending = state.pending.lock().await;
-                engine.authorize_queue(&context.session)?;
-                if let Some((binding, _)) = &pending.source {
-                    engine.check_session_binding(&context.session, binding)?;
-                }
-                if let Some(store) = &engine.execution_store {
-                    if store.is_retired(&id).await? {
-                        return Err(TalosError::new(
-                            ErrorCode::SessionNotFound,
-                            "The Session has been retired.",
-                        ));
-                    }
-                }
-                let before = engine.message_queue.list(&id)?.revision;
-                let mut started = None;
-                if !matches!(command, QueueCommand::List | QueueCommand::Watch(_)) {
-                    let _ownership = engine.session_owner().pin(&id)?;
-                    let _reservation = if refresh {
-                        Some(
-                            engine
-                                .reserve_binding_update(&context.session, &peer)
-                                .await?,
-                        )
+        tokio::spawn(crate::turn::session_gate::with_optional_maintenance_token(
+            maintenance_token,
+            async move {
+                let reading = matches!(command, QueueCommand::List);
+                let refresh = matches!(command, QueueCommand::RefreshBinding);
+                let result: TalosResult<QueueReply> = async {
+                    let _refresh = if refresh {
+                        Some(engine.automation_mutations.write().await)
                     } else {
                         None
                     };
-                    let previous = engine.queue_binding(&id);
-                    let binding = engine.bind_session(context.clone(), &peer)?;
-                    let mut candidate = Pending {
-                        source: Some((binding.clone(), bind)),
-                    };
-                    started = async {
-                        if refresh {
-                            engine
-                                .refresh_automation_context(&binding, /*idle_refresh*/ true)
-                                .await?;
-                        }
-                        engine.apply_queue(&id, &mut candidate, command).await
+                    let mut pending = state.pending.lock().await;
+                    engine.authorize_queue(&context.session)?;
+                    if let Some((binding, _)) = &pending.source {
+                        engine.check_session_binding(&context.session, binding)?;
                     }
-                    .await
-                    .inspect_err(|_| {
-                        if let Some(previous) = &previous {
-                            engine.restore_queue_binding(&binding, previous);
+                    if let Some(store) = &engine.execution_store {
+                        if store.is_retired(&id).await? {
+                            return Err(TalosError::new(
+                                ErrorCode::SessionNotFound,
+                                "The Session has been retired.",
+                            ));
                         }
-                    })?;
-                    *pending = candidate;
-                }
-                let queue = engine.message_queue.list(&id)?;
-                if queue.messages.is_empty() {
-                    pending.source = None;
-                }
-                if before != queue.revision {
-                    state.notify();
-                }
-                let revision = *state.changed.borrow();
-                let active = engine
-                    .durable_state(&context.session)
-                    .await?
-                    .active_turn
-                    .is_some()
-                    || state.dispatching.load(std::sync::atomic::Ordering::Acquire) > 0;
-                let waiting_for_input = match &engine.execution_store {
-                    Some(store) if active => {
-                        store
-                            .active_turn_state(&id)
-                            .await?
-                            .is_some_and(|(_, state)| {
-                                state == talos_agent_api::ActiveTurnState::WaitingForInput
-                            })
                     }
-                    _ => false,
+                    let before = engine.message_queue.list(&id)?.revision;
+                    let mut started = None;
+                    if !matches!(command, QueueCommand::List | QueueCommand::Watch(_)) {
+                        let _ownership = engine.session_owner().pin(&id)?;
+                        let _reservation = if refresh {
+                            Some(
+                                engine
+                                    .reserve_binding_update(&context.session, &peer)
+                                    .await?,
+                            )
+                        } else {
+                            None
+                        };
+                        let previous = engine.queue_binding(&id);
+                        let binding = engine.bind_session(context.clone(), &peer)?;
+                        let mut candidate = Pending {
+                            source: Some((binding.clone(), bind)),
+                        };
+                        started = async {
+                            if refresh {
+                                engine
+                                    .refresh_automation_context(
+                                        &binding, /*idle_refresh*/ true,
+                                    )
+                                    .await?;
+                            }
+                            engine.apply_queue(&id, &mut candidate, command).await
+                        }
+                        .await
+                        .inspect_err(|_| {
+                            if let Some(previous) = &previous {
+                                engine.restore_queue_binding(&binding, previous);
+                            }
+                        })?;
+                        *pending = candidate;
+                    }
+                    let queue = engine.message_queue.list(&id)?;
+                    if queue.messages.is_empty() {
+                        pending.source = None;
+                    }
+                    if before != queue.revision {
+                        state.notify();
+                    }
+                    let revision = *state.changed.borrow();
+                    let active = engine
+                        .durable_state(&context.session)
+                        .await?
+                        .active_turn
+                        .is_some()
+                        || state.dispatching.load(std::sync::atomic::Ordering::Acquire) > 0;
+                    let waiting_for_input =
+                        match &engine.execution_store {
+                            Some(store) if active => store
+                                .active_turn_state(&id)
+                                .await?
+                                .is_some_and(|(_, state)| {
+                                    state == talos_agent_api::ActiveTurnState::WaitingForInput
+                                }),
+                            _ => false,
+                        };
+                    Ok(QueueReply {
+                        waiting_for_input,
+                        queue,
+                        started,
+                        revision,
+                        active,
+                    })
+                }
+                .await;
+                let cleanup = match &result {
+                    Ok(reply) => {
+                        reply.queue.messages.is_empty()
+                            && (!reply.active || reading && reply.revision == 0)
+                    }
+                    Err(_) => engine
+                        .message_queue
+                        .list(&id)
+                        .is_ok_and(|q| q.messages.is_empty()),
                 };
-                Ok(QueueReply {
-                    waiting_for_input,
-                    queue,
-                    started,
-                    revision,
-                    active,
-                })
-            }
-            .await;
-            let cleanup = match &result {
-                Ok(reply) => {
-                    reply.queue.messages.is_empty()
-                        && (!reply.active || reading && reply.revision == 0)
+                if cleanup {
+                    let mut sessions = engine.queue_dispatch.0.lock().expect("queue dispatch lock");
+                    if Arc::strong_count(&state) == 2
+                        && sessions.get(&id).is_some_and(|s| Arc::ptr_eq(s, &state))
+                    {
+                        sessions.remove(&id);
+                    }
                 }
-                Err(_) => engine
-                    .message_queue
-                    .list(&id)
-                    .is_ok_and(|q| q.messages.is_empty()),
-            };
-            if cleanup {
-                let mut sessions = engine.queue_dispatch.0.lock().expect("queue dispatch lock");
-                if Arc::strong_count(&state) == 2
-                    && sessions.get(&id).is_some_and(|s| Arc::ptr_eq(s, &state))
-                {
-                    sessions.remove(&id);
-                }
-            }
-            result
-        })
+                result
+            },
+        ))
         .await
         .map_err(|e| TalosError::internal_with_source("Execution queue operation failed", e))?
     }

@@ -7,11 +7,14 @@ use talos_types::StartTurnResponse;
 
 mod agent_execution;
 mod service;
+pub(crate) mod session_gate;
 mod types;
 
 pub(crate) use agent_execution::AgentExecutionDriver;
 pub(crate) use agent_protocol::{completed_agent_user_input, completed_user_action_message};
 pub(crate) use service::{PlacementAccepted, TurnService};
+#[doc(hidden)]
+pub use session_gate::SessionGate;
 pub(crate) use types::{PreparedTurnSubmission, TurnRetryParams};
 
 pub(crate) use agent_protocol::{validate_active_turn_input, validate_user_input};

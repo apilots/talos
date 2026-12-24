@@ -47,6 +47,8 @@ mod queue_dispatch_tests;
 mod retry_tests;
 #[path = "running_input_tests.rs"]
 mod running_input_tests;
+#[path = "session_gate_contention_tests.rs"]
+mod session_gate_contention_tests;
 #[path = "turn_progress_tests.rs"]
 mod turn_progress_tests;
 #[path = "user_action_recovery_tests.rs"]

@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::coordinator::AgentCoordinator;
+use crate::turn::session_gate::{self, IngressReservation, RunAdmission, SessionGate};
 use agent_protocol::{
     AgentContext, AgentInputParams, AgentRunExecution, AgentRunParams, AgentRunSettlement,
 };
@@ -25,6 +26,7 @@ struct ActiveTimelineStream {
     identity: AgentTurnRef,
     session: agent_protocol::AgentSessionContext,
     terminal_commit_tx: watch::Sender<bool>,
+    mock_ingress: Arc<Mutex<Option<IngressReservation>>>,
 }
 
 pub(super) fn next_execution_id() -> u64 {
@@ -32,60 +34,27 @@ pub(super) fn next_execution_id() -> u64 {
     NEXT_EXECUTION_ID.fetch_add(1, Ordering::Relaxed)
 }
 
-#[derive(Clone)]
-enum LiveExecution {
-    Admitting(AgentTurnRef, watch::Sender<()>),
-    Running(Box<ActiveTimelineStream>),
-    Maintenance { operation_id: String },
-}
-
-impl LiveExecution {
-    fn matches_turn(&self, identity: &AgentTurnRef) -> bool {
-        match self {
-            Self::Admitting(active, _) => active == identity,
-            Self::Running(active) => active.identity == *identity,
-            Self::Maintenance { .. } => false,
-        }
-    }
-}
-
-pub(crate) struct SessionMaintenanceGuard {
-    active: Arc<Mutex<HashMap<String, LiveExecution>>>,
-    session_id: String,
-    operation_id: String,
-}
-
-impl Drop for SessionMaintenanceGuard {
-    fn drop(&mut self) {
-        let mut active = self.active.lock().expect("active Timeline stream lock");
-        if active.get(&self.session_id).is_some_and(|execution| {
-            matches!(
-                execution,
-                LiveExecution::Maintenance { operation_id, .. }
-                    if operation_id == &self.operation_id
-            )
-        }) {
-            active.remove(&self.session_id);
-        }
-    }
-}
-
-/// Execution event delivery driver. Execution commits facts
-/// before admission returns. This driver publishes them and settles usage.
+/// Execution event delivery driver. `SessionGate` alone grants or rejects local
+/// Session admission & maintenance reservations; this driver manages live
+/// timeline delivery streams (fenced by `execution_id`) and usage settlement.
 #[derive(Clone)]
 pub(crate) struct AgentExecutionDriver {
     // Shared only with the sibling turn policy; assembly owns their identity.
     pub(super) coordinator: Arc<dyn AgentCoordinator>,
-
+    session_gate: SessionGate,
     pub(super) event_service: Arc<TimelineEventService>,
     pub(super) sessions: Arc<crate::session::SessionService>,
-    active: Arc<Mutex<HashMap<String, LiveExecution>>>,
+    delivery_streams: Arc<Mutex<HashMap<String, ActiveTimelineStream>>>,
     delivery_tasks: tokio_util::task::TaskTracker,
     remote_observation_stop: tokio_util::sync::CancellationToken,
     pub(super) child_observer: Arc<std::sync::OnceLock<std::sync::Weak<super::TurnService>>>,
 }
 
 impl AgentExecutionDriver {
+    pub(crate) fn session_gate(&self) -> &SessionGate {
+        &self.session_gate
+    }
+
     pub(crate) fn begin_delivery_drain(&self) {
         self.remote_observation_stop.cancel();
         self.delivery_tasks.close();
@@ -130,25 +99,27 @@ impl AgentExecutionDriver {
         self.delivery_tasks.spawn(future);
     }
 
-    pub(crate) fn has_live_execution(&self, session_id: &str) -> bool {
-        self.active
+    pub(crate) fn has_delivery_stream(&self, session_id: &str) -> bool {
+        self.delivery_streams
             .lock()
-            .expect("execution lock")
+            .expect("active Timeline stream lock")
             .contains_key(session_id)
     }
 
     pub(crate) fn new(
         coordinator: Arc<dyn AgentCoordinator>,
-
         event_service: Arc<TimelineEventService>,
         sessions: Arc<crate::session::SessionService>,
     ) -> Self {
+        let session_gate = coordinator
+            .session_gate()
+            .unwrap_or_else(SessionGate::ephemeral);
         Self {
             coordinator,
-
+            session_gate,
             event_service,
             sessions,
-            active: Arc::new(Mutex::new(HashMap::new())),
+            delivery_streams: Arc::new(Mutex::new(HashMap::new())),
             delivery_tasks: tokio_util::task::TaskTracker::new(),
             remote_observation_stop: tokio_util::sync::CancellationToken::new(),
             child_observer: Default::default(),
@@ -160,47 +131,56 @@ impl AgentExecutionDriver {
         identity: AgentTurnRef,
         prepare: impl std::future::Future<Output = TalosResult<AgentRunParams>>,
     ) -> TalosResult<oneshot::Receiver<TalosResult<AgentRunSettlement>>> {
-        self.begin_admission(identity.clone()).await?;
-        let params = match prepare.await {
-            Ok(params) => params,
-            Err(error) => {
-                self.remove_live_execution(&identity);
-                return Err(error);
-            }
-        };
-        let scope = params.context.session.clone();
-        let execution = match self.coordinator.start(params).await {
-            Ok(execution) => execution,
-            Err(error) => {
-                self.remove_live_execution(&identity);
-                return Err(error);
-            }
-        };
-        self.ingest_admission(identity, execution, scope).await
+        self.start_with_admission(identity, RunAdmission::NewTurn, prepare)
+            .await
+    }
+
+    pub(crate) async fn start_with_admission(
+        &self,
+        identity: AgentTurnRef,
+        admission: RunAdmission,
+        prepare: impl std::future::Future<Output = TalosResult<AgentRunParams>>,
+    ) -> TalosResult<oneshot::Receiver<TalosResult<AgentRunSettlement>>> {
+        self.ensure_accepting()?;
+        let ingress = self
+            .session_gate
+            .reserve_turn_ingress(&identity, admission)?;
+        let token = ingress.token();
+        session_gate::with_turn_token(token, async move {
+            let params = prepare.await?;
+            let scope = params.context.session.clone();
+            let execution = self.coordinator.start(params).await?;
+            self.ingest_admission(identity, execution, scope, ingress)
+                .await
+        })
+        .await
     }
 
     /// Run one Provider Session maintenance operation through the canonical
     /// Service commit and publication path. The outer result is delivery;
     /// a delivered terminal failure still needs product settlement.
-    pub(crate) async fn compact(&self, context: AgentContext) -> TalosResult<TalosResult<()>> {
-        let identity = context.identity();
-        self.begin_admission(identity.clone()).await?;
-        let execution = match self.coordinator.compact_session(context.clone()).await {
-            Ok(execution) => execution,
-            Err(error) => {
-                self.remove_live_execution(&identity);
-                return Err(error);
-            }
-        };
-        let [_started] = execution.admission.events.as_slice() else {
-            self.remove_live_execution(&identity);
-            return Err(TalosError::internal(
-                "Agent compaction admission must contain one TurnStarted event",
-            ));
-        };
-        let completion = self
-            .ingest_admission(identity, execution, context.session.clone())
-            .await?;
+    pub(crate) async fn compact(
+        &self,
+        identity: AgentTurnRef,
+        prepare: impl std::future::Future<Output = TalosResult<AgentContext>>,
+    ) -> TalosResult<TalosResult<()>> {
+        self.ensure_accepting()?;
+        let ingress = self
+            .session_gate
+            .reserve_turn_ingress(&identity, RunAdmission::NewTurn)?;
+        let token = ingress.token();
+        let completion = session_gate::with_turn_token(token, async move {
+            let context = prepare.await?;
+            let execution = self.coordinator.compact_session(context.clone()).await?;
+            let [_started] = execution.admission.events.as_slice() else {
+                return Err(TalosError::internal(
+                    "Agent compaction admission must contain one TurnStarted event",
+                ));
+            };
+            self.ingest_admission(identity, execution, context.session, ingress)
+                .await
+        })
+        .await?;
         let settlement = completion.await.map_err(|error| {
             TalosError::internal_with_source(
                 "Agent compaction writer stopped before reporting its result",
@@ -227,27 +207,23 @@ impl AgentExecutionDriver {
         &self,
         identity: &AgentTurnRef,
     ) -> Option<watch::Receiver<bool>> {
-        self.active
+        self.delivery_streams
             .lock()
             .expect("active Timeline stream lock")
             .get(&identity.session_id)
-            .and_then(|execution| match execution {
-                LiveExecution::Running(active) if active.identity == *identity => {
-                    Some(active.terminal_commit_tx.subscribe())
-                }
-                LiveExecution::Admitting(..)
-                | LiveExecution::Running(_)
-                | LiveExecution::Maintenance { .. } => None,
-            })
+            .filter(|active| active.identity == *identity)
+            .map(|active| active.terminal_commit_tx.subscribe())
     }
 
     #[cfg(test)]
     pub(crate) fn has_active_turn(&self, identity: &AgentTurnRef) -> bool {
-        self.active
-            .lock()
-            .expect("active Timeline stream lock")
-            .get(&identity.session_id)
-            .is_some_and(|execution| execution.matches_turn(identity))
+        self.session_gate.is_turn_active(identity)
+            || self
+                .delivery_streams
+                .lock()
+                .expect("active Timeline stream lock")
+                .get(&identity.session_id)
+                .is_some_and(|active| active.identity == *identity)
     }
 
     pub(crate) async fn wait_for_terminal_commit(
@@ -286,131 +262,29 @@ impl AgentExecutionDriver {
         Ok(())
     }
 
-    /// The sender drops on admission or rejection, before the Turn runs to completion.
+    /// Wait until an in-flight Turn admission hands off to durable execution or aborts.
     pub(super) async fn wait_for_admission(&self, session: &str) {
-        let mut pending = match self
-            .active
+        self.session_gate.wait_for_admission(session).await;
+    }
+
+    fn register_stream(&self, stream: ActiveTimelineStream) {
+        let mut streams = self
+            .delivery_streams
             .lock()
-            .expect("active Timeline stream lock")
-            .get(session)
-        {
-            Some(LiveExecution::Admitting(_, tx)) => tx.subscribe(),
-            _ => return,
-        };
-        let _ = pending.changed().await;
-    }
-
-    async fn begin_admission(&self, identity: AgentTurnRef) -> TalosResult<()> {
-        self.ensure_accepting()?;
-        let previous = self
-            .active
-            .lock()
-            .expect("active Timeline stream lock")
-            .get(&identity.session_id)
-            .and_then(|execution| match execution {
-                LiveExecution::Running(stream) => {
-                    Some((stream.identity.clone(), stream.session.clone()))
-                }
-                _ => None,
-            });
-        if let Some((previous, session)) = previous.filter(|(turn, _)| turn != &identity) {
-            if self
-                .coordinator
-                .read_session_execution_state(session)
-                .await?
-                .is_some_and(|state| {
-                    state.handoff_ready
-                        && state.active_turn.is_none()
-                        && state.history_cursor.completed_turn_id.as_deref()
-                            == Some(&previous.turn_id)
-                })
-            {
-                self.remove_live_execution(&previous);
-            }
-        }
-        let mut active = self.active.lock().expect("active Timeline stream lock");
-        if active.contains_key(&identity.session_id) {
-            return Err(TalosError::new(
-                ErrorCode::ActiveTurnRunning,
-                format!(
-                    "session `{}` already has a live Agent execution",
-                    identity.session_id
-                ),
-            ));
-        }
-        active.insert(
-            identity.session_id.clone(),
-            LiveExecution::Admitting(identity, watch::channel(()).0),
-        );
-        Ok(())
-    }
-
-    pub(crate) fn begin_session_maintenance(
-        &self,
-        session_id: &str,
-    ) -> TalosResult<SessionMaintenanceGuard> {
-        let mut active = self.active.lock().expect("active Timeline stream lock");
-        if active.contains_key(session_id) {
-            return Err(TalosError::new(
-                ErrorCode::ActiveTurnRunning,
-                format!("session `{session_id}` already has a live Agent execution"),
-            ));
-        }
-        let operation_id = uuid::Uuid::new_v4().simple().to_string();
-        active.insert(
-            session_id.to_string(),
-            LiveExecution::Maintenance {
-                operation_id: operation_id.clone(),
-            },
-        );
-        Ok(SessionMaintenanceGuard {
-            active: self.active.clone(),
-            session_id: session_id.to_string(),
-            operation_id,
-        })
-    }
-
-    fn promote_admission(&self, stream: ActiveTimelineStream) -> TalosResult<()> {
-        let mut active = self.active.lock().expect("active Timeline stream lock");
-        let Some(current) = active.get(&stream.identity.session_id) else {
-            return Err(TalosError::internal(
-                "live Agent admission owner is missing",
-            ));
-        };
-        if !current.matches_turn(&stream.identity) {
-            return Err(TalosError::internal(
-                "live Agent admission owner changed before launch",
-            ));
-        }
-        active.insert(
-            stream.identity.session_id.clone(),
-            LiveExecution::Running(Box::new(stream)),
-        );
-        Ok(())
-    }
-
-    pub(super) fn remove_live_execution(&self, identity: &AgentTurnRef) {
-        let mut active = self.active.lock().expect("active Timeline stream lock");
-        if active
-            .get(&identity.session_id)
-            .is_some_and(|execution| execution.matches_turn(identity))
-        {
-            active.remove(&identity.session_id);
-        }
+            .expect("active Timeline stream lock");
+        streams.insert(stream.identity.session_id.clone(), stream);
     }
 
     fn remove_stream(&self, stream: &ActiveTimelineStream) {
-        let mut active = self.active.lock().expect("active Timeline stream lock");
-        if active
+        let mut streams = self
+            .delivery_streams
+            .lock()
+            .expect("active Timeline stream lock");
+        if streams
             .get(&stream.identity.session_id)
-            .is_some_and(|execution| {
-                matches!(
-                    execution,
-                    LiveExecution::Running(current) if current.execution_id == stream.execution_id
-                )
-            })
+            .is_some_and(|current| current.execution_id == stream.execution_id)
         {
-            active.remove(&stream.identity.session_id);
+            streams.remove(&stream.identity.session_id);
         }
     }
 }

@@ -14,16 +14,20 @@ use agent_protocol::{AgentHarness, AgentInterruptParams, AgentRunExecution};
 mod admission;
 #[path = "environment.rs"]
 mod environment;
-#[path = "session_gate.rs"]
-mod session_gate;
 #[path = "state.rs"]
 mod state;
+
+use crate::turn::session_gate;
 
 pub type ResourceGuardFuture = agent_protocol::AgentFuture<'static, TalosResult<Box<dyn Send>>>;
 pub(crate) type QueueResourceBinder =
     Arc<dyn Fn(&agent_protocol::AgentSessionContext, &str) -> ResourceGuardFuture + Send + Sync>;
 pub type LocalResourceBinder =
     Arc<dyn Fn(&agent_protocol::AgentSessionContext) -> ResourceGuardFuture + Send + Sync>;
+#[cfg(test)]
+pub(crate) type BeforeGateReleaseHook = Arc<
+    dyn Fn(&talos_types::AgentTurnRef) -> agent_protocol::AgentFuture<'static, ()> + Send + Sync,
+>;
 type TurnKey = (String, String, String);
 
 // The outer result is a preflight status. The inner result is the Harness
@@ -52,6 +56,8 @@ pub struct ExecutionEngine {
         Arc<std::sync::OnceLock<crate::agent::automation::SessionAutomationService>>,
     #[cfg(any(test, feature = "test-support"))]
     queue_delivery: Option<Arc<dyn Fn(bool) -> TalosResult<()> + Send + Sync>>,
+    #[cfg(test)]
+    before_gate_release: Option<BeforeGateReleaseHook>,
     pub(crate) message_queue: crate::agent::message_queue::SessionMessageQueueService,
     pub(crate) send_gates: Arc<agent_protocol::KeyedLocks>,
     pub(crate) queue_dispatch: crate::agent::message_queue::Dispatches,
@@ -143,6 +149,19 @@ impl ExecutionEngine {
 
     pub(crate) fn current_queue_binding(&self, binding: &Arc<BoundSession>) -> bool {
         self.session_gate.ensure_current(binding).is_ok()
+    }
+
+    pub(crate) fn queue_binding(&self, id: &str) -> Option<Arc<BoundSession>> {
+        self.session_gate.active_binding(id).ok()
+    }
+
+    // Restore only our own candidate. A concurrent replacement must win.
+    pub(crate) fn restore_queue_binding(
+        &self,
+        rejected: &Arc<BoundSession>,
+        previous: &Arc<BoundSession>,
+    ) {
+        self.session_gate.restore_binding(rejected, previous);
     }
 
     pub(crate) fn check_session_binding(
@@ -249,6 +268,8 @@ impl ExecutionEngine {
         Self {
             #[cfg(any(test, feature = "test-support"))]
             queue_delivery: None,
+            #[cfg(test)]
+            before_gate_release: None,
             management_agents: None,
             message_queue: crate::agent::message_queue::SessionMessageQueueService::new(
                 queue_limit,
@@ -350,6 +371,24 @@ impl ExecutionEngine {
 
     pub(crate) fn session_owner(&self) -> talos_run_control::SessionOwner {
         self.session_owner.clone()
+    }
+
+    #[doc(hidden)]
+    pub fn session_gate(&self) -> session_gate::SessionGate {
+        self.session_gate.clone()
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_session_gate(mut self, gate: session_gate::SessionGate) -> Self {
+        self.session_gate = gate;
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_before_gate_release(mut self, hook: BeforeGateReleaseHook) -> Self {
+        self.before_gate_release = Some(hook);
+        self
     }
 
     pub(crate) fn node_id(&self) -> &str {

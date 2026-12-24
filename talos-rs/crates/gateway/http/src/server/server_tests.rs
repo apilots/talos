@@ -416,6 +416,10 @@ struct TestAgentCoordinator {
 
 #[async_trait::async_trait]
 impl AgentCoordinator for TestAgentCoordinator {
+    fn session_gate(&self) -> Option<talos_service::turn::SessionGate> {
+        Some(self.queue_engine.session_gate())
+    }
+
     async fn session_harness(
         &self,
         _context: &agent_protocol::AgentSessionContext,

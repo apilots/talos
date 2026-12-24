@@ -252,6 +252,10 @@ impl AgentCoordinator for Coordinator {
         self.agent_router.resolve_agent(params).await
     }
 
+    fn session_gate(&self) -> Option<crate::turn::session_gate::SessionGate> {
+        self.registry.session_gate()
+    }
+
     async fn ensure_new_session_eligible(
         &self,
         agent_id: &str,

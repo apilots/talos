@@ -18,6 +18,12 @@ pub trait AgentCoordinator: Send + Sync {
     /// Resolve the Agent selected for new Session creation.
     async fn resolve_agent(&self, params: AgentSelectionParams) -> TalosResult<String>;
 
+    /// Expose the local SessionGate when backed by an in-process ExecutionEngine.
+    #[doc(hidden)]
+    fn session_gate(&self) -> Option<crate::turn::session_gate::SessionGate> {
+        None
+    }
+
     /// Verify that the local execution runtime is available and eligible to start
     /// a new Session for `agent_id`, rejecting foreign targets.
     async fn ensure_new_session_eligible(

@@ -80,7 +80,7 @@ impl TurnService {
     }
 
     pub(crate) fn has_local_delivery(&self, id: &str) -> bool {
-        self.execution.has_live_execution(id)
+        self.execution.has_delivery_stream(id)
     }
 
     // An admission arriving during the last delivery must rearm the reader
@@ -161,7 +161,7 @@ impl TurnService {
                 self.retry_execution_delivery(id, true).await;
                 return Ok(());
             }
-            if !self.execution.has_live_execution(id) {
+            if !self.execution.has_delivery_stream(id) {
                 self.recover_pending_settlements(id).await?;
             }
             if !reply.active && !reply.queue.messages.is_empty() && !idle_with_pending {

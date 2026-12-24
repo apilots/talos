@@ -50,7 +50,11 @@ impl TurnService {
         };
         let completion = match self
             .execution
-            .start(identity.clone(), async { Ok(params) })
+            .start_with_admission(
+                identity.clone(),
+                crate::turn::session_gate::RunAdmission::Continuation,
+                async { Ok(params) },
+            )
             .await
         {
             Ok(completion) => completion,

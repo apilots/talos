@@ -225,6 +225,9 @@ macro_rules! impl_delegate_agent_coordinator {
     ($ty:ty { $($custom:tt)* }) => {
         #[async_trait]
         impl AgentCoordinator for $ty {
+            fn session_gate(&self) -> Option<crate::turn::session_gate::SessionGate> {
+                self.delegate.session_gate()
+            }
             async fn resolve_agent(&self, params: AgentSelectionParams) -> TalosResult<String> {
                 self.delegate.resolve_agent(params).await
             }

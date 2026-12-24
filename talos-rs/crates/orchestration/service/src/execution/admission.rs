@@ -8,7 +8,7 @@ struct PreparedRun {
     session: agent_protocol::AgentSessionContext,
     identity: talos_types::AgentCaller,
     ownership: talos_run_control::SessionLease,
-    reservation: super::session_gate::Reservation,
+    reservation: session_gate::Reservation,
 }
 
 impl ExecutionEngine {
@@ -59,6 +59,10 @@ impl ExecutionEngine {
         identity: &talos_agent_api::AgentTurnRef,
         settlement: &agent_protocol::AgentRunSettlement,
     ) -> TalosResult<()> {
+        #[cfg(test)]
+        if let Some(hook) = &self.before_gate_release {
+            hook(identity).await;
+        }
         if let Some(policy) = self.automation.get() {
             if let Ok(binding) = self.session_gate.active_binding(&identity.session_id) {
                 if let Err(error) = policy.settle_pending(binding.context()).await {
@@ -107,7 +111,7 @@ impl ExecutionEngine {
         resources: (
             talos_run_control::SessionLease,
             Box<dyn Send>,
-            super::session_gate::Reservation,
+            session_gate::Reservation,
         ),
     ) -> AgentRunExecution {
         use agent_protocol::{
@@ -291,14 +295,14 @@ impl ExecutionEngine {
         &self,
         owned: OwnedRun,
         context: &agent_protocol::AgentContext,
-        admission: super::session_gate::RunAdmission,
+        admission: session_gate::RunAdmission,
         coordinator: &str,
     ) -> TalosResult<PreparedRun> {
         let OwnedRun { ownership } = owned;
         let identity = context.identity();
         let agent_id = context.session.agent_id.clone();
         let harness = self.harness(&agent_id)?;
-        if matches!(admission, super::session_gate::RunAdmission::Continuation) {
+        if matches!(admission, session_gate::RunAdmission::Continuation) {
             self.session_gate
                 .confirm_orphan_cleanup(&agent_id, &identity, coordinator, || {
                     !self.session_owner.holds_turn(&identity)
@@ -402,9 +406,9 @@ impl ExecutionEngine {
             return Ok(Ok(execution));
         }
         let admission = if params.intent == agent_protocol::AgentRunIntent::RespondUserAction {
-            super::session_gate::RunAdmission::Continuation
+            session_gate::RunAdmission::Continuation
         } else {
-            super::session_gate::RunAdmission::NewTurn
+            session_gate::RunAdmission::NewTurn
         };
         let mut prepared = self
             .prepare_run(owned, &params.context, admission, coordinator)
@@ -490,7 +494,7 @@ impl ExecutionEngine {
             .prepare_run(
                 self.own_run(&context)?,
                 &context,
-                super::session_gate::RunAdmission::NewTurn,
+                session_gate::RunAdmission::NewTurn,
                 coordinator,
             )
             .await?;
