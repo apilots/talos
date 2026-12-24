@@ -19,7 +19,14 @@ impl ExecutionEngine {
         identity: &talos_agent_api::AgentTurnRef,
         settlement: impl Future<Output = TalosResult<agent_protocol::AgentRunSettlement>>,
     ) {
-        let receipt = match interrupt_disconnected(harness, &session.agent_id, identity).await {
+        let receipt = match interrupt_disconnected(
+            harness,
+            session.provider_kind,
+            session.bound_agent_id.as_deref(),
+            identity,
+        )
+        .await
+        {
             // Provider effects can stop before the recorder commits the settlement.
             Ok(()) => settlement.await,
             Err(error) if error.is_code(ErrorCode::ResourceNotFound) => {
@@ -120,7 +127,10 @@ impl ExecutionEngine {
         };
         use tokio::sync::oneshot;
         let identity = caller.turn_ref();
-        let agent_id = caller.agent_id;
+        let key = talos_agent::ProviderInstanceKey::for_session(
+            caller.provider_kind,
+            caller.bound_agent_id.as_deref(),
+        );
         let (events_tx, events_rx) = mpsc::channel(1);
         let (settlement_tx, settlement_rx) = oneshot::channel();
         let (commit_tx, commit_rx) = oneshot::channel();
@@ -147,7 +157,7 @@ impl ExecutionEngine {
                     .lock()
                     .expect("Agent active lock poisoned")
                     .insert((
-                        agent_id.clone(),
+                        key.clone(),
                         identity.session_id.clone(),
                         identity.turn_id.clone(),
                     ));
@@ -209,7 +219,7 @@ impl ExecutionEngine {
                     host.active
                         .lock()
                         .expect("Agent active lock poisoned")
-                        .remove(&(agent_id, identity.session_id, identity.turn_id));
+                        .remove(&(key, identity.session_id, identity.turn_id));
                     return;
                 }
                 None => {
@@ -219,7 +229,7 @@ impl ExecutionEngine {
                     host.active
                         .lock()
                         .expect("Agent active lock poisoned")
-                        .remove(&(agent_id, identity.session_id, identity.turn_id));
+                        .remove(&(key, identity.session_id, identity.turn_id));
                     return;
                 }
             }
@@ -250,7 +260,7 @@ impl ExecutionEngine {
                             }
                             result => result,
                         };
-                        host.active.lock().expect("Agent active lock poisoned").remove(&(agent_id, identity.session_id, identity.turn_id));
+                        host.active.lock().expect("Agent active lock poisoned").remove(&(key, identity.session_id, identity.turn_id));
                         let completed_binding = reservation.execution.take();
                         drop(reservation);
                         if matches!(&result, Ok(agent_protocol::AgentRunSettlement::Finished { .. })) {
@@ -270,7 +280,7 @@ impl ExecutionEngine {
             host.active
                 .lock()
                 .expect("Agent active lock poisoned")
-                .remove(&(agent_id, identity.session_id, identity.turn_id));
+                .remove(&(key, identity.session_id, identity.turn_id));
         });
         AgentRunExecution {
             admission: AgentAdmission {
@@ -300,13 +310,16 @@ impl ExecutionEngine {
     ) -> TalosResult<PreparedRun> {
         let OwnedRun { ownership } = owned;
         let identity = context.identity();
-        let agent_id = context.session.agent_id.clone();
-        let harness = self.harness(&agent_id)?;
+        let key = session_instance_key(&context.session);
+        let harness = self.harness(&key)?;
         if matches!(admission, session_gate::RunAdmission::Continuation) {
-            self.session_gate
-                .confirm_orphan_cleanup(&agent_id, &identity, coordinator, || {
-                    !self.session_owner.holds_turn(&identity)
-                })?;
+            self.session_gate.confirm_orphan_cleanup(
+                context.session.provider_kind,
+                context.session.bound_agent_id.as_deref(),
+                &identity,
+                coordinator,
+                || !self.session_owner.holds_turn(&identity),
+            )?;
         }
         let expected = self.durable_state(&context.session).await?.history_cursor;
         let reservation = self.session_gate.reserve(
@@ -321,7 +334,8 @@ impl ExecutionEngine {
             harness,
             session: context.session.clone(),
             identity: talos_types::AgentCaller {
-                agent_id,
+                provider_kind: context.session.provider_kind,
+                bound_agent_id: context.session.bound_agent_id.clone(),
                 session_id: identity.session_id,
                 turn_id: identity.turn_id,
             },
@@ -361,7 +375,7 @@ impl ExecutionEngine {
         // A newer terminal cursor cannot settle that stale reservation.
         if marker.active_turn.is_none() && marker.history_cursor.completed_turn_id.is_some() {
             return self
-                .harness(&params.context.session.agent_id)?
+                .harness(&session_instance_key(&params.context.session))?
                 .replay_admitted_run(params.clone())
                 .await;
         }
@@ -370,7 +384,7 @@ impl ExecutionEngine {
         {
             return Ok(None);
         }
-        let harness = self.harness(&params.context.session.agent_id)?;
+        let harness = self.harness(&session_instance_key(&params.context.session))?;
         let state = harness
             .read_session_execution_state(params.context.session.clone())
             .await?;
@@ -509,14 +523,22 @@ impl ExecutionEngine {
     ) -> Preflight<agent_protocol::AgentAdmission> {
         self.ensure_active()?;
         let peer = peer.ok_or_else(invalid_request)?;
-        self.session_gate
-            .authorize_active(&params.agent_id, &params.identity, peer)?;
+        self.session_gate.authorize_active(
+            params.provider_kind,
+            params.bound_agent_id.as_deref(),
+            &params.identity,
+            peer,
+        )?;
+        let key = talos_agent::ProviderInstanceKey::for_session(
+            params.provider_kind,
+            params.bound_agent_id.as_deref(),
+        );
         if !self
             .active
             .lock()
             .expect("Agent active lock poisoned")
             .contains(&(
-                params.agent_id.clone(),
+                key.clone(),
                 params.identity.session_id.clone(),
                 params.identity.turn_id.clone(),
             ))
@@ -526,7 +548,7 @@ impl ExecutionEngine {
                 "Agent Turn is not active on this node",
             ));
         }
-        Ok(self.harness(&params.agent_id)?.submit_input(params).await)
+        Ok(self.harness(&key)?.submit_input(params).await)
     }
 }
 fn confirms_cleanup(settlement: &agent_protocol::AgentRunSettlement) -> bool {

@@ -39,15 +39,16 @@ async fn execute_as_alice(
         .unwrap()
 }
 async fn caller(store: &AutomationStore, identity: &AgentTurnRef) -> AgentCaller {
+    let record = store
+        .get_session_record(&identity.session_id)
+        .await
+        .unwrap()
+        .unwrap();
     AgentCaller {
         session_id: identity.session_id.clone(),
         turn_id: identity.turn_id.clone(),
-        agent_id: store
-            .get_session_record(&identity.session_id)
-            .await
-            .unwrap()
-            .unwrap()
-            .agent_id,
+        provider_kind: record.provider_kind,
+        bound_agent_id: record.bound_agent_id,
     }
 }
 fn goal(id: &str, session: &str, status: GoalStatus) -> SessionGoal {

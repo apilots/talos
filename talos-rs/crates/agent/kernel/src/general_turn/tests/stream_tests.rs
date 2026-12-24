@@ -641,6 +641,7 @@ async fn streamed_tool_blocks_execute_in_model_index_order() {
                 session_id: "ordered-stream".to_string(),
                 turn_id: "turn-ordered-stream".to_string(),
                 agent_id: "agent-1".to_string(),
+                bound_agent_id: None,
                 workspace_id: "default".to_string(),
                 user_id: "user-1".to_string(),
                 project_root: None,

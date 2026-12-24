@@ -523,7 +523,7 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
             &actor,
             talos_types::talos::SessionSource::http(),
             StartTurnRequest {
-                agent_id: None,
+                provider_kind: Some(talos_types::AgentProviderKind::Kernel),
                 git_placement: None,
                 node_id: Some(talos_types::LOCAL_COMPUTER_ID.into()),
                 session_id: "personal-html-preview".into(),

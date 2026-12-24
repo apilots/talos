@@ -49,7 +49,7 @@ impl SqliteExecutionStore {
         use agent_protocol::AgentExecutionCommand;
         use talos_types::IdempotentCommand;
 
-        if user.is_empty() || request.session_id.is_empty() || request.agent_id.is_empty() {
+        if user.is_empty() || request.session_id.is_empty() {
             return Err(TalosError::authorization_denied());
         }
         if request.key.is_empty() || request.request_hash.is_empty() {
@@ -71,17 +71,19 @@ impl SqliteExecutionStore {
         let (authorized, original): (bool, Option<String>) = sqlx::query_as(
             "SELECT CASE WHEN s.binding_json IS NOT NULL THEN
                 s.retired=0 AND json_extract(s.binding_json,'$.workspace.user_id')=?2
-                AND json_extract(s.binding_json,'$.agent_id')=?3
+                AND json_extract(s.binding_json,'$.provider_kind')=?3
+                AND COALESCE(json_extract(s.binding_json,'$.bound_agent_id'),'')=COALESCE(?4,'')
              WHEN s.session_key IS NOT NULL THEN
-                s.retired=0 AND COALESCE(s.workspace_user_id,s.user_id)=?2 AND s.agent_id=?3
+                s.retired=0 AND COALESCE(s.workspace_user_id,s.user_id)=?2 AND s.provider_kind=?3
              ELSE 1 END, a.request_json
              FROM (SELECT ?1 AS session_key) b LEFT JOIN sessions s USING(session_key)
              LEFT JOIN turn_admissions a ON a.session_id=s.session_key
-                AND a.generation=s.generation AND a.input_id=?4",
+                AND a.generation=s.generation AND a.input_id=?5",
         )
         .bind(&request.session_id)
         .bind(user)
-        .bind(&request.agent_id)
+        .bind(request.provider_kind.as_str())
+        .bind(request.bound_agent_id.as_deref())
         .bind(&key)
         .fetch_one(&self.pool)
         .await
@@ -146,7 +148,8 @@ mod tests {
         });
         let request = CommandReplayRequest {
             session_id: "session".into(),
-            agent_id: "agent".into(),
+            provider_kind: session().provider_kind,
+            bound_agent_id: session().bound_agent_id,
             key: "key".into(),
             request_hash: "hash".into(),
             turn_input: true,
@@ -189,7 +192,7 @@ mod tests {
             .unwrap_err()
             .is_code(ErrorCode::PermissionDenied));
         let mut different = request.clone();
-        different.agent_id = "another".into();
+        different.bound_agent_id = Some("another".into());
         assert!(store
             .command_replay("alice", different)
             .await

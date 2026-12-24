@@ -133,7 +133,9 @@ pub struct AgentInputParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_input: Option<SessionInputOrigin>,
     pub command: Option<AgentCommandIdentity>,
-    pub agent_id: String,
+    pub provider_kind: talos_types::AgentProviderKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bound_agent_id: Option<String>,
     pub identity: AgentTurnRef,
     pub input: AgentMessage,
 }
@@ -141,7 +143,9 @@ pub struct AgentInputParams {
 /// Parameters for interrupting one exact live invocation.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AgentInterruptParams {
-    pub agent_id: String,
+    pub provider_kind: talos_types::AgentProviderKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bound_agent_id: Option<String>,
     pub identity: AgentTurnRef,
 }
 

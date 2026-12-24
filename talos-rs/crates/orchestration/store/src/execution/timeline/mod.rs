@@ -21,7 +21,7 @@ impl SqliteExecutionStore {
     ) -> TalosResult<SessionTimeline> {
         let id = &request.session_id;
         let generation = i64::try_from(request.generation).map_err(|_| expired())?;
-        if user.is_empty() || id.is_empty() || request.agent_id.is_empty() {
+        if user.is_empty() || id.is_empty() {
             return Err(TalosError::authorization_denied());
         }
         let mut tx = self.pool.begin().await.map_err(database_error)?;
@@ -37,17 +37,19 @@ impl SqliteExecutionStore {
         }
         let (valid, retired): (bool, bool) = sqlx::query_as(
             "SELECT CASE WHEN binding_json IS NOT NULL THEN
-                        generation=?4 AND json_extract(binding_json,'$.workspace.user_id')=?2
-                        AND json_extract(binding_json,'$.agent_id')=?3
+                        generation=?5 AND json_extract(binding_json,'$.workspace.user_id')=?2
+                        AND json_extract(binding_json,'$.provider_kind')=?3
+                        AND COALESCE(json_extract(binding_json,'$.bound_agent_id'),'')=COALESCE(?4,'')
                     ELSE
                         (settings IS NOT NULL OR initial_statistics IS NOT NULL OR NULLIF(title,'') IS NOT NULL OR pinned<>0)
-                        AND generation=?4 AND COALESCE(workspace_user_id,user_id)=?2 AND agent_id=?3
+                        AND generation=?5 AND COALESCE(workspace_user_id,user_id)=?2 AND provider_kind=?3
                     END, retired
              FROM sessions WHERE session_key=?1",
         )
         .bind(id)
         .bind(user)
-        .bind(&request.agent_id)
+        .bind(request.provider_kind.as_str())
+        .bind(request.bound_agent_id.as_deref())
         .bind(generation)
         .fetch_optional(&mut *tx)
         .await

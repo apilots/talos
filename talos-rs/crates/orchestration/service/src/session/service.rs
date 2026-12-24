@@ -74,11 +74,18 @@ impl SessionService {
         })
     }
 
+    pub(crate) async fn find_agent_conversation(
+        &self,
+        session_id: &str,
+    ) -> TalosResult<Option<(String, bool)>> {
+        self.session_store.find_agent_conversation(session_id).await
+    }
+
     pub(crate) async fn session_info(&self, record: &SessionRecord) -> TalosResult<SessionInfo> {
         let model_selection = Self::persisted_model_selection(record)?.clone();
         Ok(SessionInfo {
-            agent_id: talos_types::AgentProviderKind::is_session_agent_id(&record.agent_id)
-                .then(|| record.agent_id.clone()),
+            provider_kind: record.provider_kind,
+            bound_agent_id: record.bound_agent_id.clone(),
             session_kind: record.session_kind,
             node_id: talos_types::LOCAL_COMPUTER_ID.to_owned(),
             id: record.id.clone(),
@@ -287,7 +294,11 @@ impl SessionService {
                 "Agent identity does not match its source Session",
             ));
         }
-        if prepared.agent_id.trim().is_empty() {
+        if prepared
+            .bound_agent_id
+            .as_deref()
+            .is_some_and(|agent_id| agent_id.trim().is_empty())
+        {
             return Err(
                 TalosError::internal("Session is missing its Agent binding.").context(format!(
                     "session '{}' is missing its Agent binding",
@@ -461,14 +472,22 @@ impl SessionService {
         let session_id = params
             .session_id
             .unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
+        let model_params = match params.bound_agent_id.as_deref() {
+            Some(agent_id) => agent_protocol::ModelListParams {
+                provider_kind: None,
+                agent_id: Some(agent_id.to_owned()),
+                refresh: false,
+            },
+            None => agent_protocol::ModelListParams {
+                provider_kind: Some(params.provider_kind),
+                agent_id: None,
+                refresh: false,
+            },
+        };
         let catalog = environment
             .list_models(
                 Self::environment_context(&params.user_id, Some(params.workspace_id.clone())),
-                agent_protocol::ModelListParams {
-                    agent_id: Some(params.target_agent.clone()),
-                    provider_kind: None,
-                    refresh: false,
-                },
+                model_params,
             )
             .await?;
         let effective_selection = params
@@ -485,7 +504,7 @@ impl SessionService {
         Self::validate_permission_override(&catalog, conf.user_permission_mode)?;
         let selection = conf.model_selection.get_or_insert(effective_selection);
         talos_types::ModelListResponse::resolve_catalog_selection(
-            &params.target_agent,
+            params.provider_kind,
             catalog,
             selection,
         )?;
@@ -494,7 +513,8 @@ impl SessionService {
         let record = SessionRecord {
             session_kind: talos_types::SessionKind::Standard,
             id: session_id,
-            agent_id: params.target_agent,
+            provider_kind: params.provider_kind,
+            bound_agent_id: params.bound_agent_id,
             tree_root_session_id: match tree_identity {
                 SessionTreeIdentity::Primary => None,
                 SessionTreeIdentity::Subagent {
@@ -549,6 +569,18 @@ impl SessionService {
                     .agent_options
                     .is_some();
             if conf.model_selection.is_some() || native_override {
+                let model_params = match record.bound_agent_id.as_deref() {
+                    Some(agent_id) => agent_protocol::ModelListParams {
+                        provider_kind: None,
+                        agent_id: Some(agent_id.to_owned()),
+                        refresh: false,
+                    },
+                    None => agent_protocol::ModelListParams {
+                        provider_kind: Some(record.provider_kind),
+                        agent_id: None,
+                        refresh: false,
+                    },
+                };
                 let catalog = self
                     .local_environment(talos_types::LOCAL_COMPUTER_ID, &record.user_id)
                     .await?
@@ -557,17 +589,13 @@ impl SessionService {
                             &record.user_id,
                             Some(record.workspace_id.clone()),
                         ),
-                        agent_protocol::ModelListParams {
-                            agent_id: Some(record.agent_id.clone()),
-                            provider_kind: None,
-                            refresh: false,
-                        },
+                        model_params,
                     )
                     .await?;
                 Self::validate_permission_override(&catalog, conf.user_permission_mode)?;
                 if let Some(selection) = &conf.model_selection {
                     talos_types::ModelListResponse::resolve_catalog_selection(
-                        &record.agent_id,
+                        record.provider_kind,
                         catalog,
                         selection,
                     )?;

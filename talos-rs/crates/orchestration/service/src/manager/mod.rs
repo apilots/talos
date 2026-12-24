@@ -147,7 +147,10 @@ impl Manager {
     ) -> TalosResult<crate::workspace::WorkspaceDocService> {
         let service = self.workspace.docs(context)?;
         match agent_id {
-            Some(id) => Ok(service.with_workspace(self.agents()?.workspace(context, id)?)),
+            Some(id) => Ok(service.with_workspace(self.agents()?.workspace(
+                context,
+                &talos_agent::ProviderInstanceKey::Agent(id.to_owned()),
+            )?)),
             None => Ok(service),
         }
     }

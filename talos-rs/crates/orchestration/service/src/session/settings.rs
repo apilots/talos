@@ -24,7 +24,8 @@ impl SessionService {
         SessionRecord {
             id: binding.id,
             session_kind: binding.session_kind,
-            agent_id: binding.agent_id,
+            provider_kind: binding.provider_kind,
+            bound_agent_id: binding.bound_agent_id,
             tree_root_session_id: binding.tree_root_session_id,
             workspace_id: binding.workspace_id,
             user_id: binding.user_id,
@@ -108,8 +109,8 @@ impl SessionService {
                 .list_models(
                     Self::environment_context(&record.user_id, Some(record.workspace_id.clone())),
                     agent_protocol::ModelListParams {
-                        agent_id: Some(record.agent_id.clone()),
-                        provider_kind: None,
+                        provider_kind: Some(record.provider_kind),
+                        agent_id: record.bound_agent_id.clone(),
                         refresh: false,
                     },
                 )

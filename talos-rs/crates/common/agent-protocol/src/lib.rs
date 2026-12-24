@@ -50,8 +50,8 @@ pub use run::{
 
 #[derive(Debug, Default, Clone)]
 pub struct ModelListParams {
-    pub agent_id: Option<String>,
     pub provider_kind: Option<talos_types::AgentProviderKind>,
+    pub agent_id: Option<String>,
     pub refresh: bool,
 }
 

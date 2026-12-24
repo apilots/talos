@@ -52,7 +52,8 @@ impl TimelineEventService {
         }
         let (environment, binding, scope) = self.local_timeline_target(id).await?;
         request.session_id = binding.id;
-        request.agent_id = binding.agent_id;
+        request.provider_kind = binding.provider_kind;
+        request.bound_agent_id = binding.bound_agent_id;
         if request.acknowledge_offset.is_none() && request.settled_offset.is_none() {
             request.generation = environment
                 .read_session_execution_state(scope.clone())

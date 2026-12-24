@@ -18,7 +18,7 @@ use talos_agent_api::{
 use talos_auth::{AuthService, RequestIdentity, UserDto, UserService};
 use talos_config::{ConfigStore, InMemoryLlmConfigStore};
 use talos_error::{TalosError, TalosResult};
-use talos_service::coordinator::{AgentCoordinator, AgentSelectionParams};
+use talos_service::coordinator::AgentCoordinator;
 use talos_service::TalosService;
 use talos_service::TimelineEventService;
 use talos_store::project::SqliteProjectStore;
@@ -258,7 +258,8 @@ async fn state_with_journal(
         &talos_store::session::SessionRecord {
             session_kind: talos_types::SessionKind::Standard,
             id: "mock-session".to_string(),
-            agent_id: "default".to_string(),
+            provider_kind: talos_types::AgentProviderKind::Kernel,
+            bound_agent_id: None,
             tree_root_session_id: None,
             workspace_id: "default".to_string(),
             title: talos_types::DEFAULT_SESSION_TITLE.to_string(),
@@ -325,13 +326,18 @@ async fn state_with_journal(
             .max_messages_per_session,
     )
     .unwrap();
-    let (queue_engine, queue_coordinator_id, _) = talos_service::execution::ExecutionEngine::new(
-        talos_types::LOCAL_COMPUTER_ID.into(),
-        Arc::new(std::sync::RwLock::new(execution_config)),
-        vec![("default".into(), harness.clone())],
-    )
-    .test_automation_engine(queue, execution_store.clone(), Arc::new(|_| Ok(())))
-    .unwrap();
+    let (queue_engine, queue_coordinator_id, _) =
+        talos_service::execution::ExecutionEngine::with_provider_harnesses(
+            talos_types::LOCAL_COMPUTER_ID.into(),
+            Arc::new(std::sync::RwLock::new(execution_config)),
+            vec![(
+                talos_types::AgentProviderKind::Kernel,
+                None,
+                harness.clone(),
+            )],
+        )
+        .test_automation_engine(queue, execution_store.clone(), Arc::new(|_| Ok(())))
+        .unwrap();
     let coordinator = Arc::new(TestAgentCoordinator {
         files,
         execution_store: execution_store.clone(),
@@ -478,14 +484,10 @@ impl AgentCoordinator for TestAgentCoordinator {
         ))
     }
 
-    async fn resolve_agent(&self, params: AgentSelectionParams) -> TalosResult<String> {
-        let _ = params;
-        Ok("default".to_string())
-    }
-
     async fn ensure_new_session_eligible(
         &self,
-        _agent_id: &str,
+        _provider_kind: talos_types::AgentProviderKind,
+        _bound_agent_id: Option<&str>,
         _user_id: &str,
         target_node_id: Option<&str>,
     ) -> TalosResult<()> {
@@ -691,7 +693,8 @@ fn http_fixture_harness(
     held_turn: Option<Arc<tokio::sync::Notify>>,
 ) -> Arc<dyn talos_agent::AgentHarness> {
     talos_service::create_agent_harness(
-        "default".into(),
+        talos_types::AgentProviderKind::Kernel,
+        None,
         HttpFixtureProvider {
             held_turn,
             store: store.clone(),
@@ -796,7 +799,8 @@ async fn seed_timeline_fixture(
 ) {
     let session = AgentSessionContext {
         definition: None,
-        agent_id: "default".into(),
+        provider_kind: talos_types::AgentProviderKind::Kernel,
+        bound_agent_id: None,
         session_id: "mock-session".into(),
         workspace: config.resolve_workspace("default", "static-token").unwrap(),
     };
@@ -907,7 +911,8 @@ async fn seed_execution_fixture(
     };
     let session = AgentSessionContext {
         definition: None,
-        agent_id: "default".into(),
+        provider_kind: talos_types::AgentProviderKind::Kernel,
+        bound_agent_id: None,
         session_id: "mock-session".into(),
         workspace: config.resolve_workspace("default", "static-token").unwrap(),
     };

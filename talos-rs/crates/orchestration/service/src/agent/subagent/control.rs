@@ -63,7 +63,8 @@ impl SubagentService {
                 AgentInputParams {
                     session_input: None,
                     command: None,
-                    agent_id: child.agent_id.clone(),
+                    provider_kind: child.provider_kind,
+                    bound_agent_id: child.bound_agent_id.clone(),
                     identity: identity.clone(),
                     input,
                 },
@@ -75,7 +76,10 @@ impl SubagentService {
             .await?;
         Ok(SendMessageResult {
             subagent: child.subagent,
-            agent_id: child.agent_id,
+            agent_id: child
+                .bound_agent_id
+                .clone()
+                .unwrap_or_else(|| child.provider_kind.as_str().to_owned()),
             turn: identity,
             accepted: true,
         })
@@ -100,7 +104,8 @@ impl SubagentService {
             .execution
             .interrupt_typed(
                 AgentInterruptParams {
-                    agent_id: child.agent_id.clone(),
+                    provider_kind: child.provider_kind,
+                    bound_agent_id: child.bound_agent_id.clone(),
                     identity: identity.clone(),
                 },
                 &peer,

@@ -22,7 +22,7 @@ pub type AgentTitleGenerator = dyn Fn(
 /// Trusted definition and configuration shared with the management publisher.
 #[derive(Clone)]
 pub struct AgentHarnessBinding {
-    pub definition: Arc<RwLock<AgentDefinition>>,
+    pub definition: Option<Arc<RwLock<AgentDefinition>>>,
     pub config: Arc<RwLock<talos_config::Config>>,
 }
 

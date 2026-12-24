@@ -4,27 +4,60 @@ use talos_store::agent::AgentStore;
 
 #[tokio::test]
 async fn personal_conversation_rejects_directory_writes_before_persistence() {
-    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
+    use crate::runtime::host::tests::UnusedFiles;
+    use crate::runtime::{ExecutionRuntime, SessionResources};
+
+    let home = tempfile::tempdir().unwrap();
+    let session_id = "personal-conversation";
+    let mut config = configured_test_config()
+        .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().into()));
+    config.apply_derived_paths();
+    config
+        .agent
+        .agents
+        .push(talos_config::AgentDefinitionConfig {
+            id: "agent-a".into(),
+            name: "Agent".into(),
+            enabled: true,
+            conversation_session_id: Some(session_id.into()),
+            workspace_scope: talos_config::AgentWorkspaceScope::Agent,
+            ..Default::default()
+        });
+    std::fs::create_dir_all(config.source_path().parent().unwrap()).unwrap();
+    let mut value = serde_json::to_value(&config).unwrap();
+    value["logging"].as_object_mut().unwrap().remove("file");
+    value["storage"]
+        .as_object_mut()
+        .unwrap()
+        .remove("connection_string");
+    std::fs::write(config.source_path(), serde_json::to_vec(&value).unwrap()).unwrap();
+    let runtime = ExecutionRuntime::build(
+        config.clone(),
+        SessionResources {
+            attachment_reader: Arc::new(UnusedFiles),
+            tool_image_store: Arc::new(UnusedFiles),
+            session_owner: None,
+        },
+    )
+    .await
+    .unwrap();
+
+    let storage = Arc::new(SqliteStorage::from_pool(
+        talos_store::test_fixtures::pool(runtime.execution_store().as_ref()).clone(),
+    ));
     let (service, store) = test_application_with_storage(
         TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
         Arc::new(TestAgentCoordinator {}),
-        configured_test_config(),
-        None,
+        config,
+        Some(runtime.environment()),
         storage.clone(),
     )
     .await;
     let actor = Actor::regular("member-user");
-    let session_id = "personal-conversation";
-    service
-        .create_http_session(&actor, session_id)
-        .await
-        .unwrap();
-    let original = store.get_session_record(session_id).await.unwrap().unwrap();
-    let _ = original;
     storage.execute("INSERT INTO agent_nodes(node_id,display_name,created_at,updated_at) VALUES('local','Local',0,0)", &[]).await.unwrap();
     talos_store::agent::SqliteAgentStore::new(storage)
         .observe(&[agent_protocol::AgentDefinitionObservation {
-            agent_id: original.agent_id.clone(),
+            agent_id: "agent-a".into(),
             conversation_session_id: Some(session_id.into()),
             name: "Agent".into(),
             enabled: true,
@@ -35,6 +68,11 @@ async fn personal_conversation_rejects_directory_writes_before_persistence() {
         }])
         .await
         .unwrap();
+    let mut init = create_session_params(session_id, request_source(), None);
+    init.provider_kind = None;
+    init.node_id = Some(talos_types::LOCAL_COMPUTER_ID.into());
+    service.create_session(&actor, init).await.unwrap();
+    let original = store.get_session_record(session_id).await.unwrap().unwrap();
     let directory = tempfile::tempdir().unwrap();
     let patch_error = service
         .patch_session(
@@ -49,12 +87,16 @@ async fn personal_conversation_rejects_directory_writes_before_persistence() {
         )
         .await
         .unwrap_err();
-    assert!(patch_error.is_code(talos_error::ErrorCode::InvalidRequest));
+    assert!(
+        patch_error.is_code(talos_error::ErrorCode::InvalidRequest),
+        "patch_error={patch_error}"
+    );
     assert_eq!(
         store.get_session_record(session_id).await.unwrap().unwrap(),
         original
     );
     let mut request = start_turn_request(session_id, "attempt directory binding");
+    request.provider_kind = None;
     request.current_directory = Some(directory.path().into());
     let start_error = service
         .start_turn(&actor, request_source(), request, None)
@@ -66,13 +108,10 @@ async fn personal_conversation_rejects_directory_writes_before_persistence() {
         original
     );
 
+    let mut cont = start_turn_request(session_id, "continue");
+    cont.provider_kind = None;
     service
-        .start_turn(
-            &actor,
-            request_source(),
-            start_turn_request(session_id, "continue"),
-            None,
-        )
+        .start_turn(&actor, request_source(), cont, None)
         .await
         .unwrap();
     assert!(service
@@ -104,6 +143,7 @@ async fn personal_conversation_rejects_directory_writes_before_persistence() {
         patched.current_directory,
         Some(directory.path().canonicalize().unwrap())
     );
+    runtime.shutdown().await.unwrap();
 }
 
 #[tokio::test]

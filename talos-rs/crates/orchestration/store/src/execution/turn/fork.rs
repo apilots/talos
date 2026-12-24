@@ -20,11 +20,18 @@ impl SqliteExecutionStore {
     ) -> TalosResult<i64> {
         if source.session_id == target.session_id
             || source.workspace != target.workspace
-            || source.agent_id != target.agent_id
+            || source.provider_kind != target.provider_kind
+            || source.bound_agent_id != target.bound_agent_id
         {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
-                "Fork requires a fresh Session in the same Agent and Workspace.",
+                "Fork requires a fresh Session with the same Provider and Workspace.",
+            ));
+        }
+        if source.bound_agent_id.is_some() || target.bound_agent_id.is_some() {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Fork is available for ordinary Provider Sessions only.",
             ));
         }
         let mut sessions = [&source.session_id, &target.session_id];
@@ -149,8 +156,41 @@ impl SqliteExecutionStore {
             })??;
 
         let mut tx = self.pool.begin().await.map_err(database_error)?;
+        let is_child: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM child_sessions WHERE session_id = ?)")
+                .bind(&source.session_id)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(database_error)?;
+        if is_child {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Subagent child Sessions cannot be forked.",
+            ));
+        }
+        let has_agents_table: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='agents')",
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        if has_agents_table {
+            let bound_to_agent: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM agents WHERE pending=0 AND conversation_session_id=?)",
+            )
+            .bind(&source.session_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(database_error)?;
+            if bound_to_agent {
+                return Err(TalosError::new(
+                    ErrorCode::InvalidRequest,
+                    "Fork is available for ordinary Provider Sessions only.",
+                ));
+            }
+        }
         sqlx::query(
-            "INSERT INTO sessions(session_key,user_id,agent_id,workspace_id,binding_json,forked_from_session_id,forked_at_turn_id,log_end)
+            "INSERT INTO sessions(session_key,user_id,provider_kind,workspace_id,binding_json,forked_from_session_id,forked_at_turn_id,log_end)
              VALUES (?,?,?,?,?,?,?,?)
              ON CONFLICT(session_key) DO UPDATE SET
                  binding_json=excluded.binding_json,
@@ -160,11 +200,11 @@ impl SqliteExecutionStore {
                  log_end=excluded.log_end
              WHERE sessions.binding_json IS NULL
                AND COALESCE(sessions.workspace_user_id,sessions.user_id)=excluded.user_id
-               AND sessions.agent_id=excluded.agent_id",
+               AND sessions.provider_kind=excluded.provider_kind",
         )
         .bind(&target.session_id)
         .bind(&target.workspace.user_id)
-        .bind(&target.agent_id)
+        .bind(target.provider_kind.as_str())
         .bind(&target.workspace.workspace_id)
         .bind(super::super::session_list::attach_stored_session_scope(
             target,

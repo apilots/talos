@@ -366,21 +366,15 @@ impl<C: SdkRequestSource> GatewayClient for C {
 
     async fn list_sessions(&self) -> TalosResult<Vec<SessionInfo>> {
         let mut client = self.request().await;
-        SdkGatewayClient::list_sessions(
-            client.client(),
-            SessionListRequest {
-                include_agent_identity: true,
-                ..Default::default()
-            },
-        )
-        .await
-        .map(|response| {
-            response
-                .sessions
-                .into_iter()
-                .map(|entry| entry.session)
-                .collect()
-        })
+        SdkGatewayClient::list_sessions(client.client(), SessionListRequest::default())
+            .await
+            .map(|response| {
+                response
+                    .sessions
+                    .into_iter()
+                    .map(|entry| entry.session)
+                    .collect()
+            })
     }
 
     async fn get_session(&self, session_id: &str) -> TalosResult<SessionInfo> {
@@ -390,7 +384,6 @@ impl<C: SdkRequestSource> GatewayClient for C {
             SessionGetRequest {
                 passive: false,
                 session_id: session_id.to_string(),
-                include_agent_identity: true,
             },
         )
         .await

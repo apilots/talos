@@ -73,7 +73,10 @@ async fn running_caller(
 ) -> TalosResult<PrimarySessionState> {
     if caller.session_id.trim().is_empty()
         || caller.turn_id.trim().is_empty()
-        || caller.agent_id.trim().is_empty()
+        || caller
+            .bound_agent_id
+            .as_deref()
+            .is_some_and(|id| id.trim().is_empty())
         || user_id.trim().is_empty()
     {
         return Err(TalosError::authorization_denied());
@@ -84,7 +87,8 @@ async fn running_caller(
         .ok_or_else(TalosError::authorization_denied)?;
     if info.active_turn_id.as_deref() != Some(caller.turn_id.as_str())
         || info.active_turn_state != Some(talos_agent_api::ActiveTurnState::Running)
-        || info.binding.agent_id != caller.agent_id
+        || info.binding.provider_kind != caller.provider_kind
+        || info.binding.bound_agent_id != caller.bound_agent_id
     {
         return Err(TalosError::authorization_denied());
     }

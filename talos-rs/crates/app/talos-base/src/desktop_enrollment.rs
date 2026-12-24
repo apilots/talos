@@ -29,7 +29,7 @@ pub(crate) struct ComputerEnrollment<'a> {
     pub registration_failures: &'a tokio::sync::watch::Sender<Option<talos_error::ApiError>>,
 }
 
-pub(super) fn control_plane_trusted_ca_pem(
+pub(super) fn connections_trusted_ca_pem(
     config: &talos_config::CloudConfig,
 ) -> TalosResult<Option<String>> {
     talos_service::read_trusted_ca(config.agent_trusted_ca_file.as_deref())?
@@ -181,8 +181,8 @@ impl ComputerEnrollment<'_> {
         Ok(DesktopComputerIdentityResponse {
             system_info: self.execution.system_info().clone(),
             node_id: Some(runner.node_id),
-            control_plane_endpoint: Some(runner.connections_endpoint),
-            control_plane_trusted_ca_pem: control_plane_trusted_ca_pem(&config.cloud)?,
+            connections_endpoint: Some(runner.connections_endpoint),
+            connections_trusted_ca_pem: connections_trusted_ca_pem(&config.cloud)?,
         })
     }
 

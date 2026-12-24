@@ -84,7 +84,8 @@ impl TurnService {
                         AgentInputParams {
                             session_input: None,
                             command,
-                            agent_id: session.agent_id.clone(),
+                            provider_kind: session.provider_kind,
+                            bound_agent_id: session.bound_agent_id.clone(),
                             identity: identity.clone(),
                             input: message,
                         },

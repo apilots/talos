@@ -28,23 +28,21 @@ async fn running_parent(
     config.agent.subagent_admission.max_depth = 2.try_into().unwrap();
     config.agent.subagent_admission.max_active_turns = max_active.try_into().unwrap();
     let store = open_journal(home.path()).await;
-    let provider = FakeProvider::new(mode);
+    let provider = FakeProvider::new(mode).with_waiting_session("waiting-child");
     let harness = create_agent_harness(
-        TEST_AGENT_ID.into(),
+        talos_types::AgentProviderKind::Kernel,
+        Some(TEST_AGENT_ID),
         provider.clone(),
-        store.clone(),
-        Default::default(),
-    );
-    let waiting = create_agent_harness(
-        "waiting".into(),
-        FakeProvider::new(FakeMode::Waiting),
         store.clone(),
         Default::default(),
     );
     let execution = ExecutionEngine::new(
         talos_types::LOCAL_COMPUTER_ID.into(),
         Arc::new(std::sync::RwLock::new(config)),
-        vec![(TEST_AGENT_ID.into(), harness), ("waiting".into(), waiting)],
+        vec![(
+            talos_agent::ProviderInstanceKey::Agent(TEST_AGENT_ID.into()),
+            harness,
+        )],
     )
     .with_execution_store(store.clone());
     let finished = execution.stopped_token();
@@ -57,7 +55,8 @@ async fn running_parent(
     });
     let peer = uuid::Uuid::new_v4().to_string();
     let caller = AgentCaller {
-        agent_id: TEST_AGENT_ID.into(),
+        provider_kind: talos_types::AgentProviderKind::Kernel,
+        bound_agent_id: Some(TEST_AGENT_ID.into()),
         session_id: "root".into(),
         turn_id: "parent".into(),
     };
@@ -240,12 +239,15 @@ async fn child_spawn_reuses_the_bound_session_and_follow_up_excludes_competitors
     }));
     assert!(AgentControl::spawn(&service, invalid).await.is_err());
     let mut wrong = request.clone();
-    wrong.caller.agent_id = "untrusted".into();
+    wrong.caller.bound_agent_id = Some("untrusted".into());
     assert!(AgentControl::spawn(&service, wrong).await.is_err());
     let first = AgentControl::spawn(&service, request.clone())
         .await
         .unwrap();
-    assert_eq!(first.agent_id, caller.agent_id);
+    assert_eq!(
+        Some(first.agent_id.as_str()),
+        caller.bound_agent_id.as_deref()
+    );
     assert_eq!(first.subagent.parent, caller.turn_ref());
     assert_eq!(first.subagent.path.as_str(), "/root/review");
     assert!(AgentControl::spawn(&service, request.clone())
@@ -364,7 +366,8 @@ async fn child_spawn_supports_recursive_child_parent_and_enforces_depth() {
         .unwrap();
     let nested = |child: &SubagentSpawnResult| AgentCaller {
         session_id: child.subagent.session_id.clone(),
-        agent_id: child.agent_id.clone(),
+        provider_kind: talos_types::AgentProviderKind::Kernel,
+        bound_agent_id: Some(child.agent_id.clone()),
         turn_id: child.turn.turn_id.clone(),
     };
     let nested_service = |scope| SubagentService {
@@ -431,7 +434,7 @@ async fn child_waiting_interrupt_clears_its_durable_continuation() {
         .active_caller_peer(&service.session, &caller)
         .unwrap();
     let mut params = run_params(AgentTurnRef::new("waiting-child", "wait"), "w");
-    params.context.session.agent_id = "waiting".into();
+    params.context.session.bound_agent_id = Some(TEST_AGENT_ID.into());
     let child = SubagentRef {
         session_id: "waiting-child".into(),
         path: "/root/wait".parse().unwrap(),

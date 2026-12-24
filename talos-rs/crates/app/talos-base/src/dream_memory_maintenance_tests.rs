@@ -272,7 +272,6 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         .unwrap();
     let coordinator = Arc::new(
         Coordinator::with_local_execution(
-            Arc::new(talos_router::RouterImpl::new()),
             sessions.clone(),
             node_store,
             talos_service::coordinator::LocalExecution::with_engine(
@@ -330,7 +329,7 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         let content = std::fs::read_to_string(user_workspace.join("memory/2026-07-17.md"))
             .expect("read formed Dream Memory");
         let context = DreamMemoryDocumentContext::new(
-            MemoryAgentId::parse("dream-agent").expect("agent id"),
+            MemoryAgentId::parse("kernel").expect("agent id"),
             MemoryUserId::parse(user_id).expect("user id"),
             DreamMemoryDate::parse("2026-07-17").expect("date"),
             MemoryTimezone::new(
@@ -495,7 +494,8 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
     // Reuse the same real execution/model fixture for the migrated title path.
     let context = agent_protocol::AgentSessionContext {
         definition: None,
-        agent_id: "dream-agent".into(),
+        provider_kind: talos_types::AgentProviderKind::Kernel,
+        bound_agent_id: None,
         session_id: "s1".into(),
         workspace: exec_config
             .resolve_workspace("execution-only", "u1")
@@ -562,7 +562,8 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
     // replay on the other completed Session, which still needs its first title.
     let failed_context = agent_protocol::AgentSessionContext {
         definition: None,
-        agent_id: "dream-agent".into(),
+        provider_kind: talos_types::AgentProviderKind::Kernel,
+        bound_agent_id: None,
         session_id: "s2".into(),
         workspace: exec_config
             .resolve_workspace("execution-only", "u2")
@@ -704,7 +705,8 @@ fn session_record(session_id: &str, user_id: &str, last_activity: u64) -> Sessio
     SessionRecord {
         session_kind: talos_types::SessionKind::Standard,
         id: session_id.to_string(),
-        agent_id: "dream-agent".to_string(),
+        provider_kind: talos_types::AgentProviderKind::Kernel,
+        bound_agent_id: None,
         tree_root_session_id: None,
         workspace_id: "default".to_string(),
         title: "Memory test".to_string(),
@@ -755,7 +757,8 @@ async fn seed_execution_turn(
         .unwrap();
     let context = agent_protocol::AgentSessionContext {
         definition: None,
-        agent_id: "dream-agent".into(),
+        provider_kind: talos_types::AgentProviderKind::Kernel,
+        bound_agent_id: None,
         session_id: session_id.into(),
         workspace: config
             .resolve_workspace(&config.workspaces.default_workspace_id, user_id)
@@ -769,7 +772,8 @@ async fn seed_execution_turn(
                 params: Box::new(agent_protocol::AgentInputParams {
                     session_input: None,
                     command: None,
-                    agent_id: "dream-agent".into(),
+                    provider_kind: talos_types::AgentProviderKind::Kernel,
+                    bound_agent_id: None,
                     identity,
                     input: input.clone(),
                 }),
@@ -821,7 +825,8 @@ async fn dream_state(
 ) -> (Option<agent_protocol::DreamMemoryCursor>, bool) {
     let context = agent_protocol::AgentSessionContext {
         definition: None,
-        agent_id: "dream-agent".into(),
+        provider_kind: talos_types::AgentProviderKind::Kernel,
+        bound_agent_id: None,
         session_id: session_id.into(),
         workspace: config.resolve_workspace("execution-only", user_id).unwrap(),
     };

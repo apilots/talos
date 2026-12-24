@@ -205,7 +205,8 @@ pub fn test_session_record(session_id: &str) -> crate::session::SessionRecord {
     crate::session::SessionRecord {
         session_kind: talos_types::SessionKind::Standard,
         id: session_id.into(),
-        agent_id: "default".into(),
+        provider_kind: talos_types::AgentProviderKind::Kernel,
+        bound_agent_id: None,
         tree_root_session_id: None,
         workspace_id: "default".into(),
         title: talos_types::DEFAULT_SESSION_TITLE.into(),
@@ -250,7 +251,8 @@ impl Journal {
         mut request: agent_protocol::SessionTimelineRequest,
     ) -> TalosResult<agent_protocol::SessionTimeline> {
         let scope = crate::test_fixtures::session();
-        request.agent_id = scope.agent_id;
+        request.provider_kind = scope.provider_kind;
+        request.bound_agent_id = scope.bound_agent_id;
         request.session_id = id.into();
         request.generation = generation;
         self.execution
@@ -265,7 +267,8 @@ impl crate::session::SessionRecord {
         crate::session::SessionBinding {
             id: self.id,
             session_kind: self.session_kind,
-            agent_id: self.agent_id,
+            provider_kind: self.provider_kind,
+            bound_agent_id: self.bound_agent_id,
             tree_root_session_id: self.tree_root_session_id,
             workspace_id: self.workspace_id,
             user_id: self.user_id,

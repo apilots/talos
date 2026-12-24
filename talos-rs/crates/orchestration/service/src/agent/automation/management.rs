@@ -33,7 +33,8 @@ impl ExecutionEngine {
         if let Some((saved, previous, registered, _)) = policy.store.binding(id).await? {
             if saved != owner
                 || registered != remote
-                || previous.session.agent_id != context.session.agent_id
+                || previous.session.provider_kind != context.session.provider_kind
+                || previous.session.bound_agent_id != context.session.bound_agent_id
                 || previous.session.workspace.user_id != context.session.workspace.user_id
                 || previous.session.workspace.workspace_id != context.session.workspace.workspace_id
             {
@@ -65,7 +66,7 @@ impl ExecutionEngine {
                 }
                 list = Some(policy.store.list(&owner, remote, &request).await?);
             }
-            Action::Execute(action) if self.management_agents.is_some() => {
+            Action::Execute(action) if self.management_targets.is_some() => {
                 if !matches!(
                     &action,
                     AutomationAction::Goal {

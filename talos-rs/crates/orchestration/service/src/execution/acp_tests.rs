@@ -1,6 +1,8 @@
 //! Production execution Harness and journal exercised with a real SDK process.
 use super::ExecutionEngine;
-use crate::turn_test_support::{input_params, run_params, session_params, TEST_AGENT_ID};
+use crate::turn_test_support::{
+    input_params, interrupt_params, run_params, session_params, TEST_AGENT_ID,
+};
 use agent_protocol::{
     AgentHarness, AgentInterruptParams, AgentProgressEventReceiver, AgentRunParams,
     AgentRunSettlementReceiver, AgentSessionContext, SessionHistoryCursor,
@@ -58,7 +60,18 @@ impl Fixture {
         Self::with_provider(|home, log| make_provider(home, log, script)).await
     }
 
+    async fn ordinary(script: &str) -> Self {
+        Self::with_binding(None, |home, log| make_provider(home, log, script)).await
+    }
+
     async fn with_provider(setup: impl FnOnce(&Path, &Path) -> AcpProvider) -> Self {
+        Self::with_binding(Some(TEST_AGENT_ID), setup).await
+    }
+
+    async fn with_binding(
+        bound_agent_id: Option<&str>,
+        setup: impl FnOnce(&Path, &Path) -> AcpProvider,
+    ) -> Self {
         let home = tempfile::tempdir().unwrap();
         let workspace_base = home.path().join("workspaces");
         let config = Config::default()
@@ -83,7 +96,8 @@ impl Fixture {
                 .unwrap(),
         );
         let harness = crate::create_agent_harness(
-            TEST_AGENT_ID.into(),
+            talos_types::AgentProviderKind::Kernel,
+            bound_agent_id,
             provider.clone(),
             journal.clone(),
             talos_agent::AgentHarnessServices {
@@ -95,6 +109,7 @@ impl Fixture {
             },
         );
         let mut session = session_params();
+        session.bound_agent_id = bound_agent_id.map(str::to_owned);
         session.workspace = workspace;
         Self {
             _home: home,
@@ -164,7 +179,8 @@ impl Fixture {
 
     fn reopen(&self) -> Arc<dyn AgentHarness> {
         crate::create_agent_harness(
-            TEST_AGENT_ID.into(),
+            self.session.provider_kind,
+            self.session.bound_agent_id.as_deref(),
             make_provider(self._home.path(), &self.log, "agent.py"),
             self.journal.clone(),
             Default::default(),
@@ -377,7 +393,10 @@ async fn acp_snapshot_is_canonical_through_execution_replay_and_history() {
     let execution = ExecutionEngine::new(
         "node-1".into(),
         config,
-        vec![(TEST_AGENT_ID.into(), fixture.harness.clone())],
+        vec![(
+            talos_agent::ProviderInstanceKey::Agent(TEST_AGENT_ID.into()),
+            fixture.harness.clone(),
+        )],
     );
     let peer = uuid::Uuid::new_v4().to_string();
     let bind: super::LocalResourceBinder =
@@ -464,7 +483,10 @@ async fn acp_snapshot_is_canonical_through_execution_replay_and_history() {
         title
     );
     execution
-        .shutdown_agent(TEST_AGENT_ID, Duration::from_secs(5))
+        .shutdown_target(
+            &talos_agent::ProviderInstanceKey::Agent(TEST_AGENT_ID.into()),
+            Duration::from_secs(5),
+        )
         .await
         .unwrap();
 }
@@ -615,10 +637,7 @@ async fn check_permission(fixture: Fixture, v2: bool) {
     assert_eq!(
         fixture
             .harness
-            .interrupt(AgentInterruptParams {
-                agent_id: TEST_AGENT_ID.into(),
-                identity: identity.clone(),
-            })
+            .interrupt(interrupt_params(identity.clone()))
             .await
             .unwrap(),
         AgentInterruptOutcome::Cancelled
@@ -667,13 +686,7 @@ async fn acp_withdrawn_approval_expires_and_releases_the_session() {
         harness.start(params).await,
         Err(error) if error.is_code(ErrorCode::InvalidRequest)
     ));
-    harness
-        .interrupt(AgentInterruptParams {
-            agent_id: TEST_AGENT_ID.into(),
-            identity,
-        })
-        .await
-        .unwrap();
+    harness.interrupt(interrupt_params(identity)).await.unwrap();
 
     fixture
         .run_ok("session-1", "after-withdrawal", "fast")
@@ -783,10 +796,7 @@ async fn check_cancellation(fixture: Fixture) {
     fixture.run_ok("session-2", "parallel", "fast").await;
     let outcome = fixture
         .harness
-        .interrupt(AgentInterruptParams {
-            agent_id: TEST_AGENT_ID.into(),
-            identity,
-        })
+        .interrupt(interrupt_params(identity))
         .await
         .unwrap();
     assert_eq!(outcome, AgentInterruptOutcome::Cancelled);
@@ -804,7 +814,7 @@ async fn check_cancellation(fixture: Fixture) {
 #[tokio::test]
 async fn native_replay_and_exact_fork_preserve_the_canonical_journal() {
     use talos_types::{SessionActivityAction, SessionActivityResponse};
-    let fixture = Fixture::new().await;
+    let fixture = Fixture::ordinary("agent.py").await;
     let harness = fixture.harness.as_ref();
     let params = fixture.params("session-1", "source-turn", "snapshot");
     let identity = params.context.identity();
@@ -858,7 +868,7 @@ async fn native_replay_and_exact_fork_preserve_the_canonical_journal() {
 
 #[tokio::test]
 async fn worktree_binding_blocks_new_native_forks_but_preserves_retries() {
-    let fixture = Fixture::new().await;
+    let fixture = Fixture::ordinary("agent.py").await;
     let harness = fixture.harness.as_ref();
     let mut params = fixture.params("session-1", "source", "snapshot");
     let checkout = fixture._home.path().join("checkout");
@@ -900,7 +910,7 @@ async fn worktree_binding_blocks_new_native_forks_but_preserves_retries() {
 
 #[tokio::test]
 async fn oversized_native_preview_closes_replay_but_preserves_exact_fork() {
-    let fixture = Fixture::new().await;
+    let fixture = Fixture::ordinary("agent.py").await;
     let harness = fixture.harness.as_ref();
     fixture.run_ok("session-1", "source", "large-history").await;
     let preview = harness
@@ -1064,10 +1074,7 @@ async fn inspecting_a_restarted_session_does_not_restore_its_lost_approval() {
         .unwrap();
     assert_eq!(
         reopened
-            .interrupt(AgentInterruptParams {
-                agent_id: TEST_AGENT_ID.into(),
-                identity
-            })
+            .interrupt(interrupt_params(identity))
             .await
             .unwrap(),
         AgentInterruptOutcome::Cancelled
@@ -1208,7 +1215,7 @@ async fn agy_v1_streams_before_prompt_completion_and_loads_without_echoing_histo
 
 #[tokio::test]
 async fn v1_fork_requires_an_exact_still_authorized_turn_boundary() {
-    let fixture = Fixture::with_fixture("agy.py").await;
+    let fixture = Fixture::ordinary("agy.py").await;
     let harness = fixture.harness.as_ref();
     for turn in ["anonymous", "exact", "revoked", "latest"] {
         fixture.run_ok("session-1", turn, turn).await;

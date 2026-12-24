@@ -174,7 +174,10 @@ async fn direct_acp_turn_without_display_does_not_wake_for_dream() {
     let mut scope = session();
     scope.definition = Some(talos_types::AgentDefinitionInfo {
         conversation_session_id: None,
-        agent_id: scope.agent_id.clone(),
+        agent_id: scope
+            .bound_agent_id
+            .clone()
+            .unwrap_or_else(|| scope.provider_kind.as_str().to_owned()),
         name: "Direct".into(),
         enabled: true,
         description: String::new(),

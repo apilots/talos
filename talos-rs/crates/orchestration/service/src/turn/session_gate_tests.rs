@@ -7,7 +7,8 @@ use tokio::sync::Notify;
 fn context() -> AgentSessionContext {
     AgentSessionContext {
         definition: None,
-        agent_id: "kernel".into(),
+        provider_kind: talos_types::AgentProviderKind::Kernel,
+        bound_agent_id: None,
         session_id: "session".into(),
         workspace: talos_config::EffectiveWorkspace {
             workspace_id: "pc".into(),

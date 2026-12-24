@@ -91,7 +91,7 @@ def data(response):
 TERMINAL_EVENTS = ('turnCompleted', 'turnFailed', 'turnCancelled')
 
 def tool_turn(session, node, content):
-    return {'sessionId': session, 'nodeId': node, 'userPermissionMode': 'fullAccess',
+    return {'providerKind': 'kernel', 'sessionId': session, 'nodeId': node, 'userPermissionMode': 'fullAccess',
             'modelSelection': {'modelRef': {'provider': MODEL_PROVIDER, 'id': MODEL['id']}, 'reasoningEffort': None},
             'input': {'content': content}}
 

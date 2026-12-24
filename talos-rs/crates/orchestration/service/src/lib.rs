@@ -35,8 +35,7 @@ pub use agent_harness::create_agent_harness;
 pub use agent_harness::test_support as turn_test_support;
 pub use agent_protocol::managed_files::{FileByteStream, FileContent};
 pub use coordinator::{
-    AgentCoordinator, AgentSelectionParams, Coordinator, HarnessFactory, LocalExecutionBackend,
-    LocalExecutionEngine,
+    AgentCoordinator, Coordinator, HarnessFactory, LocalExecutionBackend, LocalExecutionEngine,
 };
 pub use desktop::DesktopIngress;
 pub use history::SessionHistoryService;

@@ -159,8 +159,12 @@ impl NodeEnvironment for Manager {
         Box::pin(async move {
             actor(&context)?;
             let agents = self.agents()?;
-            let harness = agents.router().harness(&params.agent_id)?;
-            let workspace = agents.workspace(&context, &params.agent_id)?;
+            let key = talos_agent::ProviderInstanceKey::for_session(
+                params.provider_kind,
+                params.bound_agent_id.as_deref(),
+            );
+            let harness = agents.target_harnesses().harness(&key)?;
+            let workspace = agents.workspace(&context, &key)?;
             let _source = if params.action == SessionActivityAction::NativeHistory {
                 let owner = self.session_owner.as_ref().ok_or_else(|| {
                     TalosError::new(
@@ -175,7 +179,8 @@ impl NodeEnvironment for Manager {
             harness
                 .session_activity(
                     agent_protocol::AgentSessionContext {
-                        agent_id: params.agent_id,
+                        provider_kind: params.provider_kind,
+                        bound_agent_id: params.bound_agent_id,
                         session_id: params.session_id,
                         workspace,
                         definition: None,
@@ -445,8 +450,8 @@ impl NodeEnvironment for Manager {
                     .list_models(
                         context,
                         agent_protocol::ModelListParams {
-                            agent_id: None,
                             provider_kind: Some(*provider_kind),
+                            agent_id: None,
                             refresh: false,
                         },
                     )
@@ -605,16 +610,38 @@ impl NodeEnvironment for Manager {
     ) -> AgentFuture<'_, TalosResult<ModelListResponse>> {
         Box::pin(async move {
             actor(&context)?;
-            if let Some(kind) = params.provider_kind {
-                if params.agent_id.is_some() {
-                    return Err(TalosError::new(
-                        ErrorCode::InvalidRequest,
-                        "Select either an Agent or a Provider",
-                    ));
+            if params.provider_kind.is_some() && params.agent_id.is_some() {
+                return Err(TalosError::new(
+                    ErrorCode::InvalidRequest,
+                    "Specify either providerKind or agentId, not both.",
+                ));
+            }
+            if let Some(agent_id) = params.agent_id {
+                if let Some(agents) = &self.definitions {
+                    let key = talos_agent::ProviderInstanceKey::Agent(agent_id);
+                    let harness = agents.catalog_harness(&key)?;
+                    if let Some(catalog) = harness
+                        .model_catalog(agents.workspace(&context, &key)?, params.refresh)
+                        .await?
+                    {
+                        return Ok(catalog);
+                    }
                 }
-                if kind != AgentProviderKind::Kernel {
-                    return self
-                        .definitions
+                let config = self.snapshot();
+                return ModelListResponse::configured(&config, None);
+            }
+            match params.provider_kind.unwrap_or(AgentProviderKind::Kernel) {
+                AgentProviderKind::Kernel => {
+                    if let Some(agents) = &self.definitions {
+                        return agents
+                            .provider_models(&context, AgentProviderKind::Kernel, params.refresh)
+                            .await;
+                    }
+                    let config = self.snapshot();
+                    ModelListResponse::configured(&config, None)
+                }
+                provider => {
+                    self.definitions
                         .as_ref()
                         .ok_or_else(|| {
                             TalosError::new(
@@ -622,21 +649,10 @@ impl NodeEnvironment for Manager {
                                 "Agent definitions unavailable",
                             )
                         })?
-                        .provider_models(&context, kind, params.refresh)
-                        .await;
+                        .provider_models(&context, provider, params.refresh)
+                        .await
                 }
             }
-            if let (Some(id), Some(agents)) = (params.agent_id, &self.definitions) {
-                let harness = agents.catalog_harness(&id)?;
-                if let Some(catalog) = harness
-                    .model_catalog(agents.workspace(&context, &id)?, params.refresh)
-                    .await?
-                {
-                    return Ok(catalog);
-                }
-            }
-            let config = self.snapshot();
-            ModelListResponse::configured(&config, None)
         })
     }
     fn preview_resource(

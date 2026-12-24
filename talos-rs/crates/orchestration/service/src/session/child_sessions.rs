@@ -52,7 +52,9 @@ impl SessionService {
                 .into_iter()
                 .find(|child| child.subagent.session_id == row.id)
             {
-                if child.agent_id != row.agent_id {
+                if child.provider_kind != row.provider_kind
+                    || child.bound_agent_id != row.bound_agent_id
+                {
                     return Err(TalosError::authorization_denied());
                 }
                 return Ok(SessionTreeIdentity::Subagent {
@@ -114,7 +116,8 @@ impl SessionService {
                 (
                     SessionRecord {
                         id: item.subagent.session_id,
-                        agent_id: item.agent_id,
+                        provider_kind: item.provider_kind,
+                        bound_agent_id: item.bound_agent_id,
                         tree_root_session_id: Some(root.id.clone()),
                         source_type: source.source_type,
                         source_provider: source.source_provider,
@@ -137,7 +140,8 @@ impl SessionService {
             .collect::<Vec<_>>();
         for (child, _) in &children {
             if let Some(existing) = self.load_binding(&child.id).await? {
-                if existing.agent_id != child.agent_id
+                if existing.provider_kind != child.provider_kind
+                    || existing.bound_agent_id != child.bound_agent_id
                     || existing.tree_root_session_id != child.tree_root_session_id
                     || existing.user_id != child.user_id
                     || existing.workspace_id != child.workspace_id

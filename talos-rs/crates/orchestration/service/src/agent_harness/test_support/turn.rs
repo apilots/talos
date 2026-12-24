@@ -24,7 +24,8 @@ pub fn input_params(identity: &AgentTurnRef, message_id: &str) -> AgentInputPara
     AgentInputParams {
         session_input: None,
         command: None,
-        agent_id: TEST_AGENT_ID.into(),
+        provider_kind: talos_types::AgentProviderKind::Kernel,
+        bound_agent_id: Some(TEST_AGENT_ID.into()),
         identity: identity.clone(),
         input: user_message(identity, message_id),
     }
@@ -32,7 +33,8 @@ pub fn input_params(identity: &AgentTurnRef, message_id: &str) -> AgentInputPara
 
 pub fn interrupt_params(identity: AgentTurnRef) -> AgentInterruptParams {
     AgentInterruptParams {
-        agent_id: TEST_AGENT_ID.into(),
+        provider_kind: talos_types::AgentProviderKind::Kernel,
+        bound_agent_id: Some(TEST_AGENT_ID.into()),
         identity,
     }
 }

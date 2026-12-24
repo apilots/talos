@@ -263,7 +263,7 @@ fn build_agent(
         .pop()
         .unwrap();
     let provider = KernelAgentProvider::new(KernelAgentProviderParams {
-        agent_id: definition.id.clone(),
+        key: talos_agent::ProviderInstanceKey::Shared(talos_types::AgentProviderKind::Kernel),
         name: definition.name.clone(),
         description: definition.description.clone(),
         llm_provider_router: provider_router,
@@ -280,12 +280,13 @@ fn build_agent(
     })
     .expect("integration Provider should build");
     create_agent_harness(
-        AGENT_ID.to_string(),
+        talos_types::AgentProviderKind::Kernel,
+        None,
         provider,
         journal,
         talos_agent::AgentHarnessServices {
             binding: Some(talos_agent::AgentHarnessBinding {
-                definition: Arc::new(std::sync::RwLock::new(definition)),
+                definition: None,
                 config: Arc::new(std::sync::RwLock::new(config.clone())),
             }),
             ..Default::default()
@@ -326,8 +327,7 @@ async fn multi_round_usage_persists_the_last_request_context_through_session_get
     let store = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
     let agent = build_agent(&config, journal.clone());
     let coordinator =
-        test_execution_coordinator(&config, &storage, store.clone(), AGENT_ID, agent, journal)
-            .await;
+        test_execution_coordinator(&config, &storage, store.clone(), None, agent, journal).await;
     let gateway = test_gateway_with_coordinator(
         config,
         storage,
@@ -342,7 +342,7 @@ async fn multi_round_usage_persists_the_last_request_context_through_session_get
             &actor,
             super::request_source(),
             StartTurnRequest {
-                agent_id: None,
+                provider_kind: Some(talos_types::AgentProviderKind::Kernel),
                 git_placement: None,
                 node_id: None,
                 session_id: SESSION_ID.to_string(),
@@ -450,28 +450,16 @@ async fn multi_round_usage_persists_the_last_request_context_through_session_get
             SessionGetRequest {
                 passive: false,
                 session_id: SESSION_ID.to_string(),
-                include_agent_identity: false,
             },
         )
         .await
         .expect("completed session should be readable")
         .session;
-    assert_eq!(session.agent_id, None);
-    let with_identity = gateway
-        .get_session(
-            &actor,
-            SessionGetRequest {
-                passive: false,
-                session_id: SESSION_ID.to_string(),
-                include_agent_identity: true,
-            },
-        )
-        .await
-        .unwrap()
-        .session;
-    let mut expected_with_identity = session.clone();
-    expected_with_identity.agent_id = Some(AGENT_ID.into());
-    assert_eq!(with_identity, expected_with_identity);
+    assert_eq!(
+        session.provider_kind,
+        talos_types::AgentProviderKind::Kernel
+    );
+    assert_eq!(session.bound_agent_id, None);
     assert_eq!(session.usage.tokens.total_tokens, 180);
     let context = session
         .usage

@@ -113,7 +113,8 @@ impl SqliteExecutionStore {
             let saved: AgentSessionContext = decode(&binding)?;
             if saved.session_id != context.session_id
                 || context.session_id != identity.session_id
-                || saved.agent_id != context.agent_id
+                || saved.provider_kind != context.provider_kind
+                || saved.bound_agent_id != context.bound_agent_id
                 || saved.workspace.user_id != context.workspace.user_id
                 || saved.workspace.workspace_id != context.workspace.workspace_id
             {

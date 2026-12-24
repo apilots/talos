@@ -5,7 +5,7 @@ pub use talos_types::SessionTreeIdentity;
 use serde::{Deserialize, Serialize};
 use talos_types::{
     talos::{SessionSourceProvider, SessionSourceType, TalosSessionEnvironment},
-    SessionConf, SessionKind, SessionUsage,
+    AgentProviderKind, SessionConf, SessionKind, SessionUsage,
 };
 
 /// The complete Session data available to routing and authorization without runtime I/O.
@@ -13,7 +13,8 @@ use talos_types::{
 pub struct SessionBinding {
     pub id: String,
     pub session_kind: SessionKind,
-    pub agent_id: String,
+    pub provider_kind: AgentProviderKind,
+    pub bound_agent_id: Option<String>,
     pub tree_root_session_id: Option<String>,
     pub workspace_id: String,
     pub user_id: String,
@@ -27,7 +28,9 @@ pub struct SessionBinding {
 pub struct SessionRecord {
     pub id: String,
     pub session_kind: SessionKind,
-    pub agent_id: String,
+    pub provider_kind: AgentProviderKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bound_agent_id: Option<String>,
     pub tree_root_session_id: Option<String>,
     pub workspace_id: String,
     pub title: String,
@@ -65,7 +68,8 @@ pub enum SessionTreeScope {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SessionQuery {
-    pub agent_id: Option<String>,
+    pub provider_kind: Option<AgentProviderKind>,
+    pub bound_agent_id: Option<String>,
     pub exclude_read_only: bool,
     pub tree_scope: SessionTreeScope,
     pub user_id: Option<String>,

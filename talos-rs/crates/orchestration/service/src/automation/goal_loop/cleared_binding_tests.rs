@@ -139,7 +139,8 @@ async fn successful_loop_registration_is_not_missing_after_completion_or_clear()
                 caller: AgentCaller {
                     session_id: session.id.clone(),
                     turn_id: identity.turn_id.clone(),
-                    agent_id: session.agent_id.clone(),
+                    provider_kind: session.provider_kind,
+                    bound_agent_id: session.bound_agent_id.clone(),
                 },
                 call_id: "register-loop".into(),
                 action: AutomationAction::Loop {

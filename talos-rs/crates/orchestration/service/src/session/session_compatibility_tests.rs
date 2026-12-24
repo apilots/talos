@@ -17,16 +17,17 @@ async fn session_projection_preserves_ordinary_wire_and_retired_personal_identit
         .await
         .unwrap();
     let ordinary = service.session_info(&session).await.unwrap();
-    assert_eq!(ordinary.agent_id, None);
+    assert_eq!(ordinary.provider_kind, AgentProviderKind::Kernel);
+    assert_eq!(ordinary.bound_agent_id, None);
     assert!(serde_json::to_value(&ordinary)
         .unwrap()
-        .get("agentId")
+        .get("boundAgentId")
         .is_none());
 
     let catalog = SqliteAgentStore::new(storage);
     let target = AgentRef {
         node_id: LOCAL_COMPUTER_ID.into(),
-        agent_id: session.agent_id.clone(),
+        agent_id: "reviewer".into(),
     };
     catalog
         .observe(&[AgentDefinitionObservation {
@@ -43,29 +44,17 @@ async fn session_projection_preserves_ordinary_wire_and_retired_personal_identit
         .unwrap();
     catalog.retire_definition(&target).await.unwrap();
 
-    let personal = service.session_info(&session).await.unwrap();
-    assert_eq!(personal, ordinary);
+    let personal_record = service.load_record(&session.id).await.unwrap().unwrap();
+    let personal = service.session_info(&personal_record).await.unwrap();
+    assert_eq!(personal.bound_agent_id, Some(target.agent_id.clone()));
     let listed = service
-        .list_sessions(SessionQuery::default(), false)
+        .list_sessions(SessionQuery::default())
         .await
         .unwrap();
     assert_eq!(
         listed,
         vec![talos_types::SessionListEntry {
-            session: ordinary.clone(),
-            has_active_turn: false
-        }]
-    );
-    let listed_with_identity = service
-        .list_sessions(SessionQuery::default(), true)
-        .await
-        .unwrap();
-    let mut expected = ordinary;
-    expected.agent_id = Some(target.agent_id);
-    assert_eq!(
-        listed_with_identity,
-        vec![talos_types::SessionListEntry {
-            session: expected,
+            session: personal,
             has_active_turn: false
         }]
     );
@@ -98,9 +87,12 @@ fn ordinary_acp_selection_uses_the_bound_catalog_and_its_default() {
         agent_options: Some(Default::default()),
     };
     catalog.default_model_selection = selection("one", Some(ReasoningEffort::High));
-    let agent_id = AgentProviderKind::Codex.session_agent_id().unwrap();
     let resolve = |catalog, selection: &ModelSelection| {
-        talos_types::ModelListResponse::resolve_catalog_selection(agent_id, catalog, selection)
+        talos_types::ModelListResponse::resolve_catalog_selection(
+            AgentProviderKind::Codex,
+            catalog,
+            selection,
+        )
     };
     assert!(resolve(
         catalog.clone(),

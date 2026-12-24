@@ -299,7 +299,7 @@ def collaboration(cluster):
         f"Received from Talos A session {sess_a}: {text_a.strip()}. Confirm by echoing exact token {marker_a}.",
         session=agent_b_conv_id,
         node_id=talos_b["node_id"],
-        agent_id="reviewer-b",
+        provider_kind=None,
     )
     require(marker_a in reply_b, f"Talos B Personal Agent did not process Talos A handoff: {reply_b!r}")
     require(events_b[-1]["payload"]["type"] == "turnCompleted", "Talos B Personal Agent turn did not complete")
@@ -334,7 +334,7 @@ def collaboration(cluster):
         session=agent_a_conv_id,
         node_id=talos_a["node_id"],
         via=talos_b["url"],
-        agent_id="planner-a",
+        provider_kind=None,
     )
     require(marker_b in reply_a, f"Talos A Personal Agent did not process Talos B handoff: {reply_a!r}")
     require(events_a[-1]["payload"]["type"] == "turnCompleted", "Talos A Personal Agent turn did not complete")

@@ -99,7 +99,7 @@ async def client(binary, env, name):
 
 
 async def start(rpc, session, text):
-    return (await rpc('turn/start', {'sessionId': session, 'input': {
+    return (await rpc('turn/start', {'providerKind': 'kernel', 'sessionId': session, 'input': {
         'content': [{'type': 'text', 'text': text}]}}))['turnId']
 
 
@@ -184,8 +184,10 @@ async def exercise(binary, env, fixture):
             # A live TUI uses messageQueue/add; a direct client uses turn/start.
             for method in ('turn/start', 'messageQueue/add'):
                 try:
-                    await two(method, {'sessionId': a, 'input': {
-                        'content': [{'type': 'text', 'text': REJECTED}]}})
+                    params = {'sessionId': a, 'input': {'content': [{'type': 'text', 'text': REJECTED}]}}
+                    if method == 'turn/start':
+                        params['providerKind'] = 'kernel'
+                    await two(method, params)
                 except Refused as error:
                     detail, = error.args
                     assert detail['code'] == 'sessionHeld', detail

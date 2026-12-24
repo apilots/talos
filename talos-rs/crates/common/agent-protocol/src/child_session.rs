@@ -2,7 +2,8 @@
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChildSession {
     pub subagent: talos_types::SubagentRef,
-    pub agent_id: String,
+    pub provider_kind: talos_types::AgentProviderKind,
+    pub bound_agent_id: Option<String>,
     pub model_selection: Option<talos_types::ModelSelection>,
     pub last_activity: u64,
     pub created_at: u64,

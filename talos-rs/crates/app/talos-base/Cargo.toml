@@ -39,7 +39,6 @@ tokio-util = { workspace = true }
 tracing = { workspace = true }
 rustls = { workspace = true }
 agent-protocol = { workspace = true }
-talos-agent = { path = "../../agent/harness" }
 talos-agent-api = { workspace = true }
 talos-service = { workspace = true }
 talos-auth = { path = "../../infra/auth" }
@@ -53,7 +52,6 @@ talos-gateway = { path = "../../gateway/core" }
 talos-gateway-http = { path = "../../gateway/http" }
 talos-logging = { workspace = true }
 talos-memory = { workspace = true }
-talos-router = { path = "../../orchestration/router" }
 talos-store = { workspace = true }
 talos-storage = { workspace = true }
 talos-tools = { workspace = true }

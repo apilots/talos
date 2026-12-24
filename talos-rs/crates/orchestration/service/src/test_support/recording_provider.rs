@@ -67,12 +67,10 @@ pub(crate) struct RecordingAgentCoordinator;
 
 #[async_trait]
 impl AgentCoordinator for RecordingAgentCoordinator {
-    async fn resolve_agent(&self, _params: AgentSelectionParams) -> TalosResult<String> {
-        Ok("default".to_string())
-    }
     async fn ensure_new_session_eligible(
         &self,
-        _agent_id: &str,
+        _provider_kind: talos_types::AgentProviderKind,
+        _bound_agent_id: Option<&str>,
         _user_id: &str,
         target_node_id: Option<&str>,
     ) -> TalosResult<()> {
@@ -268,7 +266,8 @@ impl AgentSession for RecordingProvider {
                         let params = AgentInputParams {
                             session_input: None,
                             command: None,
-                            agent_id: turn.context.session.agent_id.clone(),
+                            provider_kind: turn.context.session.provider_kind,
+                            bound_agent_id: turn.context.session.bound_agent_id.clone(),
                             identity: turn.context.identity(),
                             input: delivery.input().clone(),
                         };

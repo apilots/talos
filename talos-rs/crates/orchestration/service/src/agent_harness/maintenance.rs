@@ -69,13 +69,13 @@ where
 
     /// Admit one user-requested compaction as a canonical Agent execution.
     pub async fn compact_session(&self, context: AgentContext) -> AgentResult<AgentRunExecution> {
-        self.validate_agent_id(&context.session.agent_id)?;
+        self.validate_session_context(&context.session)?;
         if !self.inner.capabilities.context_compaction {
             return Err(TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
                 format!(
-                    "agent `{}` does not support capability `contextCompaction`",
-                    self.inner.agent_id
+                    "provider `{}` does not support capability `contextCompaction`",
+                    self.inner.key
                 ),
             ));
         }
@@ -427,7 +427,7 @@ where
         params: AgentSessionContext,
         kind: SessionOperationKind,
     ) -> AgentResult<()> {
-        self.validate_agent_id(&params.agent_id)?;
+        self.validate_session_context(&params)?;
         let session_id = params.session_id.clone();
         let (operation_id, control, previous_pending) = self
             .reserve_session_operation(&session_id, matches!(kind, SessionOperationKind::Close))?;

@@ -173,6 +173,7 @@ pub struct PreparedGeneralTurn {
     pub user_id: String,
     pub invocation_id: String,
     pub agent_id: String,
+    pub bound_agent_id: Option<String>,
     pub workspace_id: String,
     pub project_root: Option<PathBuf>,
     pub selected_model: String,

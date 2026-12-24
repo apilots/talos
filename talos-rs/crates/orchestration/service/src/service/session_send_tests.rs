@@ -108,7 +108,6 @@ async fn history_reads_session_input_provenance_from_the_execution_store() {
 
 #[tokio::test]
 async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_auth() {
-    use talos_router::Router;
     use talos_store::node::NodeStore;
     use talos_types::{
         AgentAvatar, AgentAvatarColor, AgentAvatarShape, AgentCreateRequest, AgentProviderKind,
@@ -168,23 +167,12 @@ async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_
         .unwrap();
     let project_store = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
     let event_service = Arc::new(TimelineEventService::new(session_store.clone()));
-    let router = Arc::new(talos_router::RouterImpl::new());
-    router
-        .add_binding(talos_router::Binding {
-            id: "default_binding".into(),
-            agent_id: "default".into(),
-            rule: talos_router::MatchRule::Default,
-            priority: 1,
-        })
-        .await
-        .unwrap();
     let coordinator_id = uuid::Uuid::new_v4().to_string();
     let engine = runtime
         .local_execution_engine(&host, &coordinator_id)
         .unwrap();
     let coordinator = Arc::new(
         crate::coordinator::Coordinator::with_local_execution(
-            router,
             session_store.clone(),
             node_store.clone(),
             crate::coordinator::LocalExecution::with_engine(
@@ -243,7 +231,7 @@ async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_
     let session_id = created.definition.conversation_session_id.unwrap();
 
     let mut initial = start_turn_request(&session_id, "hello agent");
-    initial.agent_id = Some(agent_id.into());
+    initial.provider_kind = None;
     initial.node_id = Some(talos_types::LOCAL_COMPUTER_ID.into());
     service
         .start_turn(&alice, request_source(), initial, None)
@@ -315,7 +303,8 @@ async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_
             tree_identity: talos_types::SessionTreeIdentity::Primary,
             history_cursor: None,
             session: AgentSessionContext::from_saved_ids(
-                agent_id.into(),
+                talos_types::AgentProviderKind::Kernel,
+                Some(agent_id.to_string()),
                 session_id.clone(),
                 workspace_id.into(),
                 workspace_user_id.into(),

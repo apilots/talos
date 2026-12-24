@@ -188,7 +188,8 @@ pub(crate) async fn test_session_store() -> (Arc<SqliteSessionStore>, talos_serv
         .insert_session_record(&SessionRecord {
             session_kind: talos_types::SessionKind::Standard,
             id: "mock-session".to_string(),
-            agent_id: "default".to_string(),
+            provider_kind: talos_types::AgentProviderKind::Kernel,
+            bound_agent_id: None,
             tree_root_session_id: None,
             workspace_id: "default".to_string(),
             title: "Untitled Session".to_string(),

@@ -262,7 +262,6 @@ async fn test_get_session_handler_returns_not_found_for_unknown_session() {
             talos_types::SessionGetRequest {
                 passive: false,
                 session_id: "unknown-session".to_string(),
-                include_agent_identity: false,
             },
         )
         .await
@@ -283,31 +282,29 @@ async fn test_get_session_handler_returns_not_found_for_unknown_session() {
 #[tokio::test]
 async fn test_get_session_handler_returns_session_usage() {
     let state = test_state(false).await;
-    for (path, expected_agent) in [
-        ("/v1/sessions/mock-session", None),
-        ("/v1/sessions/mock-session?includeAgentIdentity=false", None),
-        (
-            "/v1/sessions/mock-session?includeAgentIdentity=true",
-            Some("default"),
-        ),
-    ] {
-        let request = talos_types::SessionGetRequest {
-            passive: false,
-            session_id: "mock-session".into(),
-            include_agent_identity: expected_agent.is_some(),
-        };
-        let data: talos_types::SessionGetResponse =
-            shared_get(&state, path, rpc_test_params!(get_session, request)).await;
-        assert_eq!(data.session.agent_id.as_deref(), expected_agent);
-        assert_eq!(data.session.usage.tokens.total_tokens, 120);
-        assert_eq!(
-            data.session
-                .usage
-                .context
-                .map(|context| context.used_tokens),
-            Some(80)
-        );
-    }
+    let request = talos_types::SessionGetRequest {
+        passive: false,
+        session_id: "mock-session".into(),
+    };
+    let data: talos_types::SessionGetResponse = shared_get(
+        &state,
+        "/v1/sessions/mock-session",
+        rpc_test_params!(get_session, request),
+    )
+    .await;
+    assert_eq!(
+        data.session.provider_kind,
+        talos_types::AgentProviderKind::Kernel
+    );
+    assert_eq!(data.session.bound_agent_id, None);
+    assert_eq!(data.session.usage.tokens.total_tokens, 120);
+    assert_eq!(
+        data.session
+            .usage
+            .context
+            .map(|context| context.used_tokens),
+        Some(80)
+    );
 }
 
 #[tokio::test]

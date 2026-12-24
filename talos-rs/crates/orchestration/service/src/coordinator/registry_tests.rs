@@ -11,12 +11,12 @@ async fn unavailable_registry_rejects_operations_with_service_unavailable() {
     let registry = AgentRegistry::unavailable();
 
     assert!(registry
-        .ensure_new_session_eligible("default")
+        .ensure_new_session_eligible(talos_types::AgentProviderKind::Kernel, None)
         .await
         .unwrap_err()
         .is_code(ErrorCode::ServiceUnavailable));
     assert!(registry
-        .harness("default")
+        .harness(talos_types::AgentProviderKind::Kernel, None)
         .err()
         .unwrap()
         .is_code(ErrorCode::ServiceUnavailable));
@@ -56,7 +56,7 @@ async fn inventory_refresh_updates_new_session_eligibility_while_keeping_harness
     .unwrap();
 
     registry
-        .ensure_new_session_eligible("default")
+        .ensure_new_session_eligible(talos_types::AgentProviderKind::Kernel, Some("default"))
         .await
         .unwrap();
 
@@ -78,21 +78,23 @@ async fn inventory_refresh_updates_new_session_eligibility_while_keeping_harness
         .unwrap();
 
     assert!(registry
-        .ensure_new_session_eligible("default")
+        .ensure_new_session_eligible(talos_types::AgentProviderKind::Kernel, Some("default"))
         .await
         .unwrap_err()
         .is_code(ErrorCode::Conflict));
     assert!(registry
-        .ensure_new_session_eligible("no-provider")
+        .ensure_new_session_eligible(talos_types::AgentProviderKind::Kernel, Some("no-provider"))
         .await
         .unwrap_err()
         .is_code(ErrorCode::ProviderUnavailable));
     registry
-        .ensure_new_session_eligible("reviewer")
+        .ensure_new_session_eligible(talos_types::AgentProviderKind::Kernel, Some("reviewer"))
         .await
         .unwrap();
     assert!(Arc::ptr_eq(
-        &registry.harness("unadvertised").unwrap(),
+        &registry
+            .harness(talos_types::AgentProviderKind::Kernel, Some("unadvertised"))
+            .unwrap(),
         &harness
     ));
 }

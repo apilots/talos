@@ -715,6 +715,7 @@ pub async fn prepare_general_turn(
         user_id: ctx.user_id.clone(),
         invocation_id,
         agent_id,
+        bound_agent_id: ctx.bound_agent_id.clone(),
         workspace_id: ctx.workspace_id.clone(),
         project_root: ctx.project_root.clone(),
         selected_model,

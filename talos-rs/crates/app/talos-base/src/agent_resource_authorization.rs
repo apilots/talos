@@ -15,7 +15,8 @@ pub(crate) async fn authorize_local_session(
         .get_workspace_user_id(session_id)
         .await?
         .unwrap_or_else(|| session.user_id.clone());
-    if context.agent_id != session.agent_id
+    if context.provider_kind != session.provider_kind
+        || context.bound_agent_id != session.bound_agent_id
         || context.workspace.user_id != namespace
         || context.workspace.workspace_id != session.workspace_id
     {

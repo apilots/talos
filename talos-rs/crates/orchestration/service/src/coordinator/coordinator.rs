@@ -7,21 +7,16 @@ use agent_protocol::{
 use async_trait::async_trait;
 use talos_agent_api::AgentInterruptOutcome;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_router::Router;
 use talos_store::node::NodeStore;
 use talos_store::session::SessionStore;
 
-use talos_types::{NodeMode, NodeStatus, LOCAL_COMPUTER_ID};
+use talos_types::{AgentProviderKind, NodeMode, NodeStatus, LOCAL_COMPUTER_ID};
 
-use super::{
-    AgentCoordinator, AgentRegistry, AgentRouter, AgentSelectionParams, LocalAgentAvailability,
-    LocalExecution, LocalTarget,
-};
+use super::{AgentCoordinator, AgentRegistry, LocalAgentAvailability, LocalExecution, LocalTarget};
 
-/// Default Coordinator that routes stable Agent bindings to the local execution runtime.
+/// Default Coordinator that routes explicit target bindings to the local execution runtime.
 pub struct Coordinator {
     registry: AgentRegistry,
-    agent_router: AgentRouter,
     session_store: Arc<dyn SessionStore>,
     node_store: Arc<dyn NodeStore>,
 }
@@ -29,16 +24,10 @@ pub struct Coordinator {
 impl Coordinator {
     /// Create a Coordinator without local execution dependencies.
     /// Execution-dependent requests fail explicitly with [`ErrorCode::ServiceUnavailable`].
-    pub fn new(
-        router: Arc<dyn Router>,
-        session_store: Arc<dyn SessionStore>,
-        node_store: Arc<dyn NodeStore>,
-    ) -> Self {
+    pub fn new(session_store: Arc<dyn SessionStore>, node_store: Arc<dyn NodeStore>) -> Self {
         let registry = AgentRegistry::unavailable();
-        let agent_router = AgentRouter::new(router, registry.clone());
         Self {
             registry,
-            agent_router,
             session_store,
             node_store,
         }
@@ -46,16 +35,13 @@ impl Coordinator {
 
     /// Create a Coordinator wired to local execution dependencies supplied at assembly time.
     pub fn with_local_execution(
-        router: Arc<dyn Router>,
         session_store: Arc<dyn SessionStore>,
         node_store: Arc<dyn NodeStore>,
         local: LocalExecution,
     ) -> TalosResult<Self> {
         let registry = AgentRegistry::with_local(local)?;
-        let agent_router = AgentRouter::new(router, registry.clone());
         Ok(Self {
             registry,
-            agent_router,
             session_store,
             node_store,
         })
@@ -63,11 +49,12 @@ impl Coordinator {
 
     async fn validate_session_binding(
         &self,
-        agent_id: &str,
+        provider_kind: AgentProviderKind,
+        bound_agent_id: Option<&str>,
         session_id: &str,
         user_id: Option<&str>,
     ) -> TalosResult<()> {
-        if agent_id.trim().is_empty() {
+        if bound_agent_id.is_some_and(|agent_id| agent_id.trim().is_empty()) {
             return Err(TalosError::internal("Agent binding cannot be empty"));
         }
         let record = self
@@ -82,7 +69,10 @@ impl Coordinator {
             .get_workspace_user_id(session_id)
             .await?
             .unwrap_or_else(|| record.user_id.clone());
-        if record.agent_id != agent_id || user_id.is_some_and(|user_id| user_id != namespace) {
+        if record.provider_kind != provider_kind
+            || record.bound_agent_id.as_deref() != bound_agent_id
+            || user_id.is_some_and(|user_id| user_id != namespace)
+        {
             return Err(TalosError::new(
                 ErrorCode::PermissionDenied,
                 "Agent Session binding does not match request",
@@ -93,18 +83,20 @@ impl Coordinator {
 
     async fn target(
         &self,
-        agent_id: &str,
+        provider_kind: AgentProviderKind,
+        bound_agent_id: Option<&str>,
         session_id: &str,
         user_id: Option<&str>,
     ) -> TalosResult<LocalTarget> {
-        self.validate_session_binding(agent_id, session_id, user_id)
+        self.validate_session_binding(provider_kind, bound_agent_id, session_id, user_id)
             .await?;
-        self.registry.target(agent_id)
+        self.registry.target(provider_kind, bound_agent_id)
     }
 
     async fn session_target(&self, session: &AgentSessionContext) -> TalosResult<LocalTarget> {
         self.target(
-            &session.agent_id,
+            session.provider_kind,
+            session.bound_agent_id.as_deref(),
             &session.session_id,
             Some(&session.workspace.user_id),
         )
@@ -113,13 +105,14 @@ impl Coordinator {
 
     async fn harness(
         &self,
-        agent_id: &str,
+        provider_kind: AgentProviderKind,
+        bound_agent_id: Option<&str>,
         session_id: &str,
         user_id: Option<&str>,
     ) -> TalosResult<Arc<dyn AgentHarness>> {
-        self.validate_session_binding(agent_id, session_id, user_id)
+        self.validate_session_binding(provider_kind, bound_agent_id, session_id, user_id)
             .await?;
-        self.registry.harness(agent_id)
+        self.registry.harness(provider_kind, bound_agent_id)
     }
 
     async fn session_environment(
@@ -127,7 +120,8 @@ impl Coordinator {
         context: &AgentSessionContext,
     ) -> TalosResult<Arc<dyn agent_protocol::NodeEnvironment>> {
         self.validate_session_binding(
-            &context.agent_id,
+            context.provider_kind,
+            context.bound_agent_id.as_deref(),
             &context.session_id,
             Some(&context.workspace.user_id),
         )
@@ -241,15 +235,12 @@ impl AgentCoordinator for Coordinator {
         context: &AgentSessionContext,
     ) -> TalosResult<Arc<dyn AgentHarness>> {
         self.harness(
-            &context.agent_id,
+            context.provider_kind,
+            context.bound_agent_id.as_deref(),
             &context.session_id,
             Some(&context.workspace.user_id),
         )
         .await
-    }
-
-    async fn resolve_agent(&self, params: AgentSelectionParams) -> TalosResult<String> {
-        self.agent_router.resolve_agent(params).await
     }
 
     fn session_gate(&self) -> Option<crate::turn::session_gate::SessionGate> {
@@ -258,7 +249,8 @@ impl AgentCoordinator for Coordinator {
 
     async fn ensure_new_session_eligible(
         &self,
-        agent_id: &str,
+        provider_kind: AgentProviderKind,
+        bound_agent_id: Option<&str>,
         _user_id: &str,
         target_node_id: Option<&str>,
     ) -> TalosResult<()> {
@@ -267,7 +259,9 @@ impl AgentCoordinator for Coordinator {
         } else {
             self.validate_local_computer().await?;
         }
-        self.registry.ensure_new_session_eligible(agent_id).await
+        self.registry
+            .ensure_new_session_eligible(provider_kind, bound_agent_id)
+            .await
     }
 
     async fn start(&self, params: AgentRunParams) -> TalosResult<AgentRunExecution> {
@@ -284,7 +278,12 @@ impl AgentCoordinator for Coordinator {
 
     async fn submit_input(&self, params: AgentInputParams) -> TalosResult<AgentAdmission> {
         match self
-            .target(&params.agent_id, &params.identity.session_id, None)
+            .target(
+                params.provider_kind,
+                params.bound_agent_id.as_deref(),
+                &params.identity.session_id,
+                None,
+            )
             .await?
         {
             LocalTarget::Engine(local) => {
@@ -299,7 +298,12 @@ impl AgentCoordinator for Coordinator {
 
     async fn interrupt(&self, params: AgentInterruptParams) -> TalosResult<AgentInterruptOutcome> {
         match self
-            .target(&params.agent_id, &params.identity.session_id, None)
+            .target(
+                params.provider_kind,
+                params.bound_agent_id.as_deref(),
+                &params.identity.session_id,
+                None,
+            )
             .await?
         {
             LocalTarget::Engine(local) => {
@@ -384,7 +388,14 @@ impl AgentCoordinator for Coordinator {
         &self,
         params: agent_protocol::AgentSessionForkParams,
     ) -> TalosResult<i64> {
-        if params.target.agent_id != params.source.agent_id
+        if params.source.bound_agent_id.is_some() {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Fork is available for ordinary Provider Sessions only.",
+            ));
+        }
+        if params.target.provider_kind != params.source.provider_kind
+            || params.target.bound_agent_id != params.source.bound_agent_id
             || params.target.workspace.user_id != params.source.workspace.user_id
         {
             return Err(TalosError::new(

@@ -113,7 +113,13 @@ async fn kernel_catalog_uses_published_defaults_before_and_after_agent_creation(
         Some(UserPermissionMode::AskForApproval)
     );
     assert_eq!(list(None, None).await.unwrap(), preview);
-    assert_eq!(list(Some("default".into()), None).await.unwrap(), preview);
+    assert!(list(Some("default".into()), None).await.is_err());
+    assert!(
+        list(Some("agent-id".into()), Some(AgentProviderKind::Kernel))
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::InvalidRequest)
+    );
 
     let created = definitions.create(context(), create()).await.unwrap();
     assert_eq!(
@@ -272,7 +278,7 @@ async fn definition_edits_are_retryable_and_reject_external_revision_changes() {
     assert!(execution
         .harnesses()
         .iter()
-        .any(|(id, _)| id == "yaml-agent"));
+        .any(|(key, _)| key == &talos_agent::ProviderInstanceKey::Agent("yaml-agent".into())));
     let manual = definitions.read_definition("yaml-agent").unwrap();
     assert!(manual.description.is_empty());
     let renamed = definitions
@@ -297,24 +303,35 @@ async fn definition_edits_are_retryable_and_reject_external_revision_changes() {
 
 fn run(
     execution: &crate::runtime::ExecutionRuntime,
-    agent_id: &str,
+    bound_agent_id: Option<&str>,
     session_id: &str,
 ) -> AgentRunParams {
     use talos_agent_api::*;
     let config = execution.config();
     let config = config.read().unwrap();
-    let definition = execution
-        .agent_definitions()
-        .read_definition(agent_id)
-        .unwrap();
-    let session_id = definition
-        .conversation_session_id
-        .as_deref()
-        .unwrap_or(session_id);
-    let personal = definition.conversation_session_id.is_some();
+    let (session_id, personal, provider_kind) = match bound_agent_id {
+        Some(agent_id) => {
+            let definition = execution
+                .agent_definitions()
+                .read_definition(agent_id)
+                .unwrap();
+            let sid = definition
+                .conversation_session_id
+                .as_deref()
+                .unwrap_or(session_id)
+                .to_owned();
+            (
+                sid,
+                definition.conversation_session_id.is_some(),
+                definition.provider_kind,
+            )
+        }
+        None => (session_id.to_owned(), false, AgentProviderKind::Kernel),
+    };
     let scope = AgentSessionContext {
-        agent_id: agent_id.into(),
-        session_id: session_id.into(),
+        provider_kind,
+        bound_agent_id: bound_agent_id.map(str::to_owned),
+        session_id,
         definition: None,
         workspace: config.resolve_workspace("default", "owner").unwrap(),
     };
@@ -354,10 +371,10 @@ async fn bound_definition_and_canonical_history_survive_edit_restart_and_removal
     let (_, harness) = execution
         .harnesses()
         .into_iter()
-        .find(|(id, _)| id == &first.agent_id)
+        .find(|(key, _)| key == &talos_agent::ProviderInstanceKey::Agent(first.agent_id.clone()))
         .unwrap();
     let session_id = first.conversation_session_id.clone().unwrap();
-    let params = run(&execution, &first.agent_id, &session_id);
+    let params = run(&execution, Some(&first.agent_id), &session_id);
     admit(harness.as_ref(), params.clone()).await;
     let saved = execution
         .execution_store()
@@ -403,7 +420,7 @@ async fn bound_definition_and_canonical_history_survive_edit_restart_and_removal
     let (_, harness) = execution
         .harnesses()
         .into_iter()
-        .find(|(id, _)| id == &first.agent_id)
+        .find(|(key, _)| key == &talos_agent::ProviderInstanceKey::Agent(first.agent_id.clone()))
         .unwrap();
     assert!(harness
         .replay_admitted_run(params.clone())
@@ -446,7 +463,7 @@ async fn bound_definition_and_canonical_history_survive_edit_restart_and_removal
     assert!(!execution
         .harnesses()
         .iter()
-        .any(|(id, _)| id == &first.agent_id));
+        .any(|(key, _)| key == &talos_agent::ProviderInstanceKey::Agent(first.agent_id.clone())));
     let mut other = params.context.session;
     other.workspace.user_id = "other-user".into();
     assert!(environment
@@ -472,8 +489,13 @@ async fn session_maintenance_uses_the_execution_binding_and_preserves_identity_c
         .create(context(), create())
         .await
         .unwrap();
-    let harness = execution.router.harness("default").unwrap();
-    let params = run(&execution, "default", "maintenance");
+    let harness = execution
+        .harnesses
+        .harness(&talos_agent::ProviderInstanceKey::Shared(
+            AgentProviderKind::Kernel,
+        ))
+        .unwrap();
+    let params = run(&execution, None, "maintenance");
     let session = params.context.session.clone();
     let mut unstarted = session.clone();
     unstarted.session_id = "unstarted".into();
@@ -568,10 +590,10 @@ async fn disabled_definition_cannot_admit_a_new_session() {
     let (_, harness) = execution
         .harnesses()
         .into_iter()
-        .find(|(id, _)| id == "agent-id")
+        .find(|(key, _)| key == &talos_agent::ProviderInstanceKey::Agent("agent-id".into()))
         .unwrap();
     let result = harness
-        .start(run(&execution, "agent-id", "new-disabled-session"))
+        .start(run(&execution, Some("agent-id"), "new-disabled-session"))
         .await;
     assert!(matches!(result,Err(error) if error.is_code(ErrorCode::Conflict)));
     execution.shutdown().await.unwrap();
@@ -586,10 +608,8 @@ async fn definition_publication_updates_an_existing_execution_entry() {
         .await
         .unwrap();
     let coordinator = uuid::Uuid::new_v4().to_string();
-    let mut session = run(&execution, "default", "publication-check")
-        .context
-        .session;
-    session.agent_id = "agent-id".into();
+    let mut session = run(&execution, None, "publication-check").context.session;
+    session.bound_agent_id = Some("agent-id".into());
     assert!(execution
         .start(talos_error::SessionOwnerKind::Server)
         .await
@@ -635,18 +655,27 @@ async fn old_harness_cleanup_preserves_a_published_replacement() {
         .create(context(), create())
         .await
         .unwrap();
-    let original = execution.router.harness("default").unwrap();
-    let replacement = execution.router.harness("agent-id").unwrap();
-    let routes = crate::agent::AgentRouter::new(vec![("route".into(), original.clone())]);
-    routes.replace(vec![("route".into(), Some(replacement.clone()))]);
-    routes.remove_if_same("route", &original);
-    assert!(Arc::ptr_eq(&routes.harness("route").unwrap(), &replacement));
-    routes.remove_if_same("route", &replacement);
+    let original = execution
+        .harnesses
+        .harness(&talos_agent::ProviderInstanceKey::Shared(
+            AgentProviderKind::Kernel,
+        ))
+        .unwrap();
+    let replacement = execution
+        .harnesses
+        .harness(&talos_agent::ProviderInstanceKey::Agent("agent-id".into()))
+        .unwrap();
+    let route = talos_agent::ProviderInstanceKey::Shared(AgentProviderKind::Kernel);
+    let routes = crate::agent::InstanceHarnesses::new(vec![(route.clone(), original.clone())]);
+    routes.replace(vec![(route.clone(), replacement.clone())]);
+    routes.remove_if_same(&route, &original);
+    assert!(Arc::ptr_eq(&routes.harness(&route).unwrap(), &replacement));
+    routes.remove_if_same(&route, &replacement);
     assert!(routes
-        .harness("route")
+        .harness(&route)
         .err()
         .unwrap()
-        .is_code(ErrorCode::ResourceNotFound));
+        .is_code(ErrorCode::ProviderUnavailable));
     execution.shutdown().await.unwrap();
 }
 

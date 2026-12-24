@@ -252,8 +252,8 @@ async fn desktop_computer_identity_returns_local_system_info_without_server_or_e
             .system_info()
             .clone(),
         node_id: Some(talos_types::LOCAL_COMPUTER_ID.into()),
-        control_plane_endpoint: Some(fixture.config.cloud.agent_base_url.clone()),
-        control_plane_trusted_ca_pem: crate::desktop_enrollment::control_plane_trusted_ca_pem(
+        connections_endpoint: Some(fixture.config.cloud.agent_base_url.clone()),
+        connections_trusted_ca_pem: crate::desktop_enrollment::connections_trusted_ca_pem(
             &fixture.config.cloud,
         )
         .unwrap(),
@@ -321,7 +321,7 @@ async fn desktop_enrollment_registers_reuses_renamed_uuid_and_recovers_credentia
         .unwrap();
     assert_eq!(
         identity
-            .control_plane_trusted_ca_pem
+            .connections_trusted_ca_pem
             .as_deref()
             .map(str::as_bytes),
         Some(pem.as_slice())

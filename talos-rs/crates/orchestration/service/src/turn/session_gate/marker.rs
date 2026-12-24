@@ -54,7 +54,8 @@ impl SessionGate {
         self.visit_markers(|marker| {
             if let Some(turn) = marker.active {
                 sessions.push(AgentSessionContext::from_saved_ids(
-                    marker.binding.agent_id,
+                    marker.binding.provider_kind,
+                    marker.binding.bound_agent_id,
                     turn.session_id,
                     marker.binding.workspace_id,
                     marker.binding.user_id,
@@ -67,7 +68,8 @@ impl SessionGate {
 
     pub(crate) fn authorize_active(
         &self,
-        agent_id: &str,
+        provider_kind: AgentProviderKind,
+        bound_agent_id: Option<&str>,
         identity: &AgentTurnRef,
         peer: &str,
     ) -> TalosResult<bool> {
@@ -78,7 +80,8 @@ impl SessionGate {
                 "Agent Turn is not known to this node instance",
             )
         })?;
-        if marker.binding.agent_id != agent_id
+        if marker.binding.provider_kind != provider_kind
+            || marker.binding.bound_agent_id.as_deref() != bound_agent_id
             || marker.active.as_ref() != Some(identity)
             || marker.coordinator_id != peer
         {
@@ -130,7 +133,8 @@ impl SessionGate {
     /// authorized for this coordinator and exact Turn.
     pub(crate) fn confirm_orphan_cleanup(
         &self,
-        agent_id: &str,
+        provider_kind: AgentProviderKind,
+        bound_agent_id: Option<&str>,
         identity: &AgentTurnRef,
         peer: &str,
         can_confirm: impl FnOnce() -> bool,
@@ -142,7 +146,8 @@ impl SessionGate {
         let mut marker = self
             .load(&state, &identity.session_id)?
             .ok_or_else(cleanup_unconfirmed)?;
-        if marker.binding.agent_id != agent_id
+        if marker.binding.provider_kind != provider_kind
+            || marker.binding.bound_agent_id.as_deref() != bound_agent_id
             || marker.active.as_ref() != Some(identity)
             || marker.coordinator_id != peer
         {

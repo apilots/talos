@@ -9,14 +9,8 @@ async fn offline_desktop_reads_its_own_session_without_falling_back_for_remote_p
 
     let fixture = DesktopFixture::new().await;
     let mut record = session_record();
-    record.agent_id = fixture
-        .runtime
-        .execution
-        .as_ref()
-        .unwrap()
-        .agent_inventory()[0]
-        .agent_id
-        .clone();
+    record.provider_kind = talos_types::AgentProviderKind::Kernel;
+    record.bound_agent_id = None;
     let model_selection =
         talos_types::resolve_default_model_selection(&fixture.config.llm).unwrap();
     record.conf.model_selection = Some(model_selection);

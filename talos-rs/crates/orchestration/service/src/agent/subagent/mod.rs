@@ -178,14 +178,19 @@ impl SubagentService {
     ) -> TalosResult<AuthorizedCaller> {
         if caller.session_id.trim().is_empty()
             || caller.turn_id.trim().is_empty()
-            || caller.agent_id.trim().is_empty()
+            || caller
+                .bound_agent_id
+                .as_deref()
+                .is_some_and(|id| id.trim().is_empty())
         {
             return Err(TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
-                "a trusted caller session, turn, and agent are required".to_string(),
+                "a trusted caller session and turn are required".to_string(),
             ));
         }
-        if caller.session_id != self.session.session_id || caller.agent_id != self.session.agent_id
+        if caller.session_id != self.session.session_id
+            || caller.provider_kind != self.session.provider_kind
+            || caller.bound_agent_id != self.session.bound_agent_id
         {
             return Err(TalosError::authorization_denied());
         }

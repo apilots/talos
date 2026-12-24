@@ -316,9 +316,12 @@ impl TuiApp {
     }
 
     pub(crate) fn apply_session_snapshot(&mut self, session: &SessionInfo) {
-        // Patch responses omit the Agent ID. Keep the selected route within this Session.
-        if self.session_id.as_deref() != Some(session.id.as_str()) || session.agent_id.is_some() {
-            self.model_request.agent_id = session.agent_id.clone();
+        if let Some(agent_id) = &session.bound_agent_id {
+            self.model_request.provider_kind = None;
+            self.model_request.agent_id = Some(agent_id.clone());
+        } else {
+            self.model_request.provider_kind = Some(session.provider_kind);
+            self.model_request.agent_id = None;
         }
         self.model_request.node_id = Some(session.node_id.clone());
         self.session_id = Some(session.id.clone());

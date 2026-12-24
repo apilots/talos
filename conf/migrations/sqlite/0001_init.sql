@@ -57,6 +57,9 @@ CREATE UNIQUE INDEX pending_agent_names
 CREATE UNIQUE INDEX agent_binding_identity
     ON agents(agent_id)
     WHERE pending = 0;
+CREATE UNIQUE INDEX agent_conversation_session
+    ON agents(conversation_session_id)
+    WHERE pending = 0 AND conversation_session_id IS NOT NULL;
 CREATE UNIQUE INDEX pending_agent_binding_names
     ON agents(agent_id, name_key)
     WHERE pending = 1;
@@ -78,7 +81,7 @@ CREATE UNIQUE INDEX projects_owner_directory
 CREATE TABLE sessions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     session_key TEXT UNIQUE NOT NULL,
-    agent_id TEXT NOT NULL DEFAULT 'default' CHECK (length(trim(agent_id)) > 0),
+    provider_kind TEXT NOT NULL CHECK (provider_kind IN ('kernel', 'codex', 'antigravity', 'pi', 'claude')),
     workspace_id TEXT NOT NULL DEFAULT 'default' CHECK (length(trim(workspace_id)) > 0),
     project_id TEXT,
     user_id TEXT NOT NULL DEFAULT 'anonymous' CHECK (length(trim(user_id)) > 0),
@@ -111,6 +114,8 @@ CREATE INDEX sessions_executable_scan
 CREATE INDEX sessions_owner_created
     ON sessions(user_id, created_at DESC, session_key);
 CREATE INDEX sessions_project ON sessions(project_id);
+CREATE INDEX sessions_provider
+    ON sessions(provider_kind, created_at DESC, session_key);
 CREATE INDEX sessions_tree_root_binding
     ON sessions(tree_root_session_id)
     WHERE tree_root_session_id IS NOT NULL;
@@ -240,7 +245,7 @@ CREATE TABLE child_sessions (
     session_id TEXT PRIMARY KEY,
     root_id TEXT NOT NULL,
     agent_path TEXT NOT NULL,
-    agent_id TEXT NOT NULL,
+    provider_kind TEXT NOT NULL CHECK (provider_kind IN ('kernel', 'codex', 'antigravity', 'pi', 'claude')),
     user_id TEXT NOT NULL,
     workspace_id TEXT NOT NULL,
     parent_json TEXT NOT NULL,
@@ -256,7 +261,7 @@ CREATE INDEX child_session_page
 CREATE TABLE child_tree_owners (
     root_id TEXT PRIMARY KEY,
     account TEXT,
-    agent_id TEXT NOT NULL,
+    provider_kind TEXT NOT NULL CHECK (provider_kind IN ('kernel', 'codex', 'antigravity', 'pi', 'claude')),
     user_id TEXT NOT NULL,
     workspace_id TEXT NOT NULL
 );

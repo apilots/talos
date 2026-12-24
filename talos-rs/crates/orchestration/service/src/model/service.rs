@@ -6,8 +6,14 @@ impl TalosService {
         actor: &Actor,
         request: ModelListRequest,
     ) -> ServiceResult<ModelListResponse> {
+        if request.provider_kind.is_some() && request.agent_id.is_some() {
+            return Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "Specify either providerKind or agentId, not both.",
+            ));
+        }
         let node = request.node_id.as_deref();
-        let environment = if request.provider_kind.is_some() {
+        let environment = if request.agent_id.is_none() {
             self.agent_management_environment(actor, node.unwrap_or(talos_types::LOCAL_COMPUTER_ID))
                 .await?
         } else {
@@ -17,8 +23,8 @@ impl TalosService {
             .list_models(
                 crate::access::environment_context(actor),
                 agent_protocol::ModelListParams {
-                    agent_id: request.agent_id,
                     provider_kind: request.provider_kind,
+                    agent_id: request.agent_id,
                     refresh: request.refresh,
                 },
             )

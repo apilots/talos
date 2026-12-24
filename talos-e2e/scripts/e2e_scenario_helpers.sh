@@ -39,6 +39,7 @@ import json
 import os
 
 payload = {
+    "providerKind": "kernel",
     "modelSelection": {
         "modelRef": {
             "provider": os.environ["PRIMARY_PROVIDER"],

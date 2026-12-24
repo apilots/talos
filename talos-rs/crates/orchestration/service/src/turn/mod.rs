@@ -63,8 +63,11 @@ pub(crate) fn turn_submission_hash(
     Ok(digest.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
-pub(crate) fn start_turn_hash(request: &talos_types::StartTurnRequest) -> TalosResult<String> {
-    // Keep the current public command fingerprint stable when no Agent is selected.
+pub(crate) fn start_turn_hash(
+    request: &talos_types::StartTurnRequest,
+    provider_kind: talos_types::AgentProviderKind,
+    bound_agent_id: Option<&str>,
+) -> TalosResult<String> {
     #[derive(serde::Serialize)]
     #[serde(rename_all = "camelCase")]
     struct Fingerprint<'a> {
@@ -77,8 +80,11 @@ pub(crate) fn start_turn_hash(request: &talos_types::StartTurnRequest) -> TalosR
         project_id: &'a Option<String>,
         current_directory: &'a Option<std::path::PathBuf>,
         client_request_id: &'a Option<String>,
+        provider_kind: talos_types::AgentProviderKind,
         #[serde(skip_serializing_if = "Option::is_none")]
-        agent_id: &'a Option<String>,
+        bound_agent_id: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        requested_provider_kind: &'a Option<talos_types::AgentProviderKind>,
     }
     let fingerprint = Fingerprint {
         node_id: &request.node_id,
@@ -90,7 +96,9 @@ pub(crate) fn start_turn_hash(request: &talos_types::StartTurnRequest) -> TalosR
         project_id: &request.project_id,
         current_directory: &request.current_directory,
         client_request_id: &request.client_request_id,
-        agent_id: &request.agent_id,
+        provider_kind,
+        bound_agent_id,
+        requested_provider_kind: &request.provider_kind,
     };
     let bytes = serde_json::to_vec(&fingerprint).map_err(|error| {
         TalosError::internal_with_source(

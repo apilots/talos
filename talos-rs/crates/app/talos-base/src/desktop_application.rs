@@ -134,8 +134,8 @@ impl DesktopApplication {
         Ok(DesktopComputerIdentityResponse {
             system_info: self.execution.system_info().clone(),
             node_id: Some(self.host.local_computer_id().await?),
-            control_plane_endpoint: Some(self.config.cloud.agent_base_url.clone()),
-            control_plane_trusted_ca_pem: crate::desktop_enrollment::control_plane_trusted_ca_pem(
+            connections_endpoint: Some(self.config.cloud.agent_base_url.clone()),
+            connections_trusted_ca_pem: crate::desktop_enrollment::connections_trusted_ca_pem(
                 &self.config.cloud,
             )?,
         })

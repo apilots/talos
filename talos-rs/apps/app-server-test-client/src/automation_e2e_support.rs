@@ -5,12 +5,13 @@ use std::{
     time::{Duration, Instant},
 };
 use talos_sdk::{
-    ActiveTurnSnapshot, AgentMessage, AgentMessageBlockContent, AgentMessageRole, AgentRunResult,
-    AgentTurnRef, AgentUserContent, AgentUserInput, AutomationAction, AutomationInputOrigin,
-    AutomationRequest, GatewayClient, LoopAction, MessageQueueAddRequest, MessageQueueListRequest,
-    ModelSelection, QueuedMessageSource, SessionActiveTurnRequest, SessionAutomationReadRequest,
-    SessionAutomationSnapshot, SessionHistoryRequest, SessionHistoryTurn, SkillSummary,
-    StartTurnRequest, SubmitTurnInput, SubmitTurnInputRequest, UserPermissionMode,
+    ActiveTurnSnapshot, AgentMessage, AgentMessageBlockContent, AgentMessageRole,
+    AgentProviderKind, AgentRunResult, AgentTurnRef, AgentUserContent, AgentUserInput,
+    AutomationAction, AutomationInputOrigin, AutomationRequest, GatewayClient, LoopAction,
+    MessageQueueAddRequest, MessageQueueListRequest, ModelSelection, QueuedMessageSource,
+    SessionActiveTurnRequest, SessionAutomationReadRequest, SessionAutomationSnapshot,
+    SessionHistoryRequest, SessionHistoryTurn, SkillSummary, StartTurnRequest, SubmitTurnInput,
+    SubmitTurnInputRequest, UserPermissionMode,
 };
 const POLL: Duration = Duration::from_millis(50);
 const LIMIT: Duration = Duration::from_secs(140);
@@ -52,7 +53,7 @@ pub(super) async fn start(
 ) -> Result<()> {
     client
         .start_turn(StartTurnRequest {
-            agent_id: None,
+            provider_kind: Some(AgentProviderKind::Kernel),
             git_placement: None,
             node_id: None,
             session_id: session.into(),

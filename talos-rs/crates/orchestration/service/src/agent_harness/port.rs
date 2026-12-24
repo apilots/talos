@@ -16,7 +16,7 @@ impl<P: AgentProvider> AgentHarness for DefaultAgentHarness<P> {
     ) -> AgentFuture<'_, AgentResult<talos_types::SessionActivityResponse>> {
         Box::pin(async move {
             let _permit = self.execution_permit().await?;
-            self.validate_agent_id(&session.agent_id)?;
+            self.validate_session_context(&session)?;
             let saved = self.saved_session(&session).await?.ok_or_else(|| {
                 TalosError::new(
                     ErrorCode::ResourceNotFound,
@@ -58,12 +58,7 @@ impl<P: AgentProvider> AgentHarness for DefaultAgentHarness<P> {
             let mut catalog = self
                 .inner
                 .provider
-                .model_catalog(
-                    &workspace,
-                    &self.inner.agent_id,
-                    session_id.as_deref(),
-                    refresh,
-                )
+                .model_catalog(&workspace, &self.inner.key, session_id.as_deref(), refresh)
                 .await?;
             if let (Some(catalog), Some(defaults)) = (&mut catalog, self.provider_defaults()) {
                 if let Some(mut selection) =
@@ -97,7 +92,7 @@ impl<P: AgentProvider> AgentHarness for DefaultAgentHarness<P> {
         session: AgentSessionContext,
     ) -> AgentFuture<'_, AgentResult<Option<SessionExecutionState>>> {
         Box::pin(async move {
-            self.validate_agent_id(&session.agent_id)?;
+            self.validate_session_context(&session)?;
             let saved = self.saved_session(&session).await?;
             let Some(session) = saved else {
                 if self.unadmitted_agent_child(&session) {
@@ -266,10 +261,17 @@ impl<P: AgentProvider> AgentHarness for DefaultAgentHarness<P> {
         params: agent_protocol::AgentSessionForkParams,
     ) -> AgentFuture<'_, AgentResult<i64>> {
         Box::pin(async move {
+            if params.source.bound_agent_id.is_some() {
+                return Err(TalosError::new(
+                    ErrorCode::InvalidRequest,
+                    "Fork is available for ordinary Provider Sessions only.",
+                ));
+            }
             let _admission = self.execution_permit().await?;
             let source = self.resolve_session(params.source).await?;
             let mut target = self.resolve_session(params.target).await?;
-            if target.agent_id != source.agent_id
+            if target.provider_kind != source.provider_kind
+                || target.bound_agent_id != source.bound_agent_id
                 || target.workspace.user_id != source.workspace.user_id
                 || target.workspace.workspace_id != source.workspace.workspace_id
             {

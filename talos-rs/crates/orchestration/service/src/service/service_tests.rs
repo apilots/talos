@@ -1,6 +1,6 @@
 use super::*;
 use crate::access::CreateSessionRequest;
-use crate::coordinator::{AgentCoordinator, AgentSelectionParams};
+use crate::coordinator::AgentCoordinator;
 use crate::test_support::{run_test_migrations, start_turn_request};
 use agent_protocol::{
     AgentAdmission, AgentContext, AgentInputParams, AgentInterruptParams, AgentRunExecution,
@@ -298,13 +298,6 @@ fn configured_test_config_with_turn_model() -> TalosConfig {
 }
 
 crate::test_support::impl_noop_agent_coordinator!(TestAgentCoordinator {
-    async fn resolve_agent(&self, _params: AgentSelectionParams) -> TalosResult<String> {
-        Ok("default".to_string())
-    }
-
-
-
-
     async fn interrupt(&self, _params: AgentInterruptParams) -> TalosResult<AgentInterruptOutcome> {
         unreachable!("Harness owns cancellation")
     }
@@ -640,7 +633,7 @@ fn create_session_params(
     current_directory: Option<std::path::PathBuf>,
 ) -> CreateSessionRequest {
     CreateSessionRequest {
-        agent_id: None,
+        provider_kind: Some(talos_types::AgentProviderKind::Kernel),
         node_id: None,
         session_id: session_id.to_string(),
         source,

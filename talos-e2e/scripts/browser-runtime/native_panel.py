@@ -37,6 +37,7 @@ def drive_turn(page, mode, navigate, filled, click):
     session = str(uuid.uuid4())
     prompt = f'Fill and submit the {mode} browser fixture.'
     fixture.data(page.evaluate("""params => window.talos.invoke('turn/start', params)""", {
+        'providerKind': 'kernel',
         'nodeId': 'local', 'sessionId': session, 'clientRequestId': str(uuid.uuid4()),
         'input': {'content': [{'type': 'text', 'text': prompt}]},
         'modelSelection': {'modelRef': {'provider': fixture.MODEL_PROVIDER, 'id': fixture.MODEL['id']},

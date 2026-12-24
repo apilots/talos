@@ -12,7 +12,12 @@ async fn concurrent_idempotent_submission_does_not_start_a_second_execution() {
     // Race after both callers have missed the initial execution lookup.
     let submit = || {
         let prepared = service
-            .prepare_start_turn(&request, Some("in-progress"))
+            .prepare_start_turn(
+                &request,
+                talos_types::AgentProviderKind::Kernel,
+                None,
+                Some("in-progress"),
+            )
             .unwrap();
         service.submit_start_turn(test_session(), request.clone(), prepared)
     };

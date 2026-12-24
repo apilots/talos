@@ -110,7 +110,8 @@ impl SqliteExecutionStore {
     ) -> TalosResult<Option<AgentSessionContext>> {
         let saved = self.session_scope(&session.session_id).await?;
         if saved.as_ref().is_some_and(|saved| {
-            saved.agent_id != session.agent_id
+            saved.provider_kind != session.provider_kind
+                || saved.bound_agent_id != session.bound_agent_id
                 || saved.workspace.workspace_id != session.workspace.workspace_id
                 || saved.workspace.user_id != session.workspace.user_id
         }) {

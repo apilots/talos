@@ -249,7 +249,8 @@ async fn stale_user_action_response_cannot_reopen_a_terminal_turn() {
         .execution
         .coordinator
         .interrupt(agent_protocol::AgentInterruptParams {
-            agent_id: test_session().agent_id,
+            provider_kind: test_session().provider_kind,
+            bound_agent_id: test_session().bound_agent_id,
             identity: AgentTurnRef::new("s1", "turn-original"),
         })
         .await

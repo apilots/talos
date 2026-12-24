@@ -27,7 +27,8 @@ async fn admit(
     let mut config = talos_config::Config::default();
     configure_model(&mut config);
     let session = AgentSessionContext::from_saved_ids(
-        "agent".into(),
+        talos_types::AgentProviderKind::Kernel,
+        Some("agent".into()),
         id.into(),
         "workspace".into(),
         "alice".into(),
@@ -60,7 +61,8 @@ fn child(parent: &str, path: &str) -> SessionTreeIdentity {
 }
 fn caller(session_id: &str) -> AgentCaller {
     AgentCaller {
-        agent_id: "agent".into(),
+        provider_kind: talos_types::AgentProviderKind::Kernel,
+        bound_agent_id: Some("agent".into()),
         session_id: session_id.into(),
         turn_id: "turn-1".into(),
     }
@@ -203,7 +205,8 @@ async fn concurrent_waiters_observe_live_completion() {
 
 fn registered(id: &str, parent: &str, path: &str, at: u64) -> ChildSession {
     ChildSession {
-        agent_id: "agent".into(),
+        provider_kind: talos_types::AgentProviderKind::Kernel,
+        bound_agent_id: Some("agent".into()),
         subagent: talos_types::SubagentRef {
             session_id: id.into(),
             path: path.parse().unwrap(),

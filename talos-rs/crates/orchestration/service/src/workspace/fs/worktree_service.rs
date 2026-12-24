@@ -132,7 +132,8 @@ impl WorktreeService {
             match &request.caller {
                 Some(caller)
                     if caller.session_id == request.session_id
-                        && caller.agent_id == scope.agent_id
+                        && caller.provider_kind == scope.provider_kind
+                        && caller.bound_agent_id == scope.bound_agent_id
                         && state
                             .as_ref()
                             .and_then(|state| state.active_turn.as_ref())

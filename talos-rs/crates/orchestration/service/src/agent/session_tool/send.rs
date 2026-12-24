@@ -267,7 +267,7 @@ impl ExecutionEngine {
             .as_ref()
             .ok_or_else(TalosError::authorization_denied)?;
         let id = &send.origin.target_session_id;
-        if self.management_agents.is_some() {
+        if self.management_targets.is_some() {
             return Err(TalosError::authorization_denied());
         }
         let response = |turn| SessionSendResponse {
@@ -309,7 +309,8 @@ impl ExecutionEngine {
                     .await?
             };
             if context.session.session_id != *id
-                || context.session.agent_id != session.agent_id
+                || context.session.provider_kind != session.provider_kind
+                || context.session.bound_agent_id != session.bound_agent_id
                 || context.session.workspace != session.workspace
                 || !matches!(context.tree_identity, SessionTreeIdentity::Primary)
             {
@@ -331,7 +332,8 @@ impl ExecutionEngine {
             let bind = bind.clone();
             let origin = send.origin.clone();
             let input = send.input.clone();
-            let agent_id = session.agent_id.clone();
+            let target_provider = session.provider_kind;
+            let target_agent = session.bound_agent_id.clone();
             let result: TalosResult<AgentTurnRef> = tokio::spawn(async move {
                 let _guards = (lock, policy, ownership);
                 let id = &origin.target_session_id;
@@ -348,7 +350,8 @@ impl ExecutionEngine {
                             AgentInputParams {
                                 session_input: Some(origin),
                                 command: None,
-                                agent_id,
+                                provider_kind: target_provider,
+                                bound_agent_id: target_agent,
                                 identity: identity.clone(),
                                 input,
                             },

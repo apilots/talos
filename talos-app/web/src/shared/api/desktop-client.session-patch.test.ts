@@ -36,7 +36,7 @@ describe("createDesktopTalosClient session patch", () => {
     ]);
   });
 
-  it("preserves resetPermissionMode in sessions.patch and agentId filter in sessions.list", async () => {
+  it("preserves resetPermissionMode in sessions.patch and boundAgentId/providerKind filters in sessions.list", async () => {
     const calls: Array<{ method: AppProtocol.ClientMethod; params: unknown }> = [];
     const bridge = bridgeWithInvoke(function <T>(
       method: AppProtocol.ClientMethod,
@@ -58,7 +58,8 @@ describe("createDesktopTalosClient session patch", () => {
       resetPermissionMode: true,
     });
     await client.sessions.list({
-      agentId: "reviewer",
+      boundAgentId: "reviewer",
+      providerKind: "kernel",
       projectId: null,
       limit: 20,
       offset: 0,
@@ -77,7 +78,8 @@ describe("createDesktopTalosClient session patch", () => {
       {
         method: "session/list",
         params: {
-          agentId: "reviewer",
+          boundAgentId: "reviewer",
+          providerKind: "kernel",
           projectId: null,
           limit: 20,
           offset: 0,

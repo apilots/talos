@@ -344,7 +344,6 @@ impl TalosService {
             talos_types::SessionGetRequest {
                 passive: false,
                 session_id: session_id.to_owned(),
-                include_agent_identity: false,
             },
         )
         .await
@@ -356,10 +355,7 @@ impl TalosService {
         request: talos_types::SessionGetRequest,
     ) -> ServiceResult<SessionInfo> {
         let record = self.access.load_session(actor, &request.session_id).await?;
-        let mut info = self.sessions.session_info(&record).await?;
-        if request.include_agent_identity {
-            info.agent_id = Some(record.agent_id);
-        }
+        let info = self.sessions.session_info(&record).await?;
         self.session_for_client(actor, info).await
     }
 
@@ -390,7 +386,8 @@ impl TalosService {
                 },
                 talos_types::SessionActivityRequest {
                     session_id: session.id,
-                    agent_id: session.agent_id,
+                    provider_kind: session.provider_kind,
+                    bound_agent_id: session.bound_agent_id,
                     action: params.action,
                 },
             )
@@ -439,10 +436,15 @@ impl TalosService {
         idempotency_key: Option<String>,
     ) -> ServiceResult<StartTurnResponse> {
         TurnService::validate_start_turn_request(&request)?;
-        // Idempotency describes the public command, before host-local routing aliases.
-        let prepared = self
-            .turns
-            .prepare_start_turn(&request, idempotency_key.as_deref())?;
+        if idempotency_key
+            .as_deref()
+            .is_some_and(|k| k.trim().is_empty())
+        {
+            return Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "Idempotency-Key must not be empty",
+            ));
+        }
         if let Some(node) = request.node_id.take() {
             request.node_id = Some(self.connect_selected_computer(actor, &node).await?);
         }
@@ -450,11 +452,42 @@ impl TalosService {
         let existing_session = match self.access.load_session_binding(actor, &session_id).await {
             Ok(session) => {
                 Self::validate_turn_binding(&session, &request)?;
+                if let Some(agent_id) = session.bound_agent_id.as_deref() {
+                    self.access
+                        .ensure_active_agent_conversation(
+                            actor,
+                            agent_id,
+                            &session.id,
+                            session.provider_kind,
+                        )
+                        .await?;
+                }
                 Some(session)
             }
             Err(error) if error.is_code(talos_error::ErrorCode::ResourceNotFound) => None,
             Err(error) => return Err(error),
         };
+        let (resolved_provider_kind, resolved_bound_agent_id) = match &existing_session {
+            Some(session) => (session.provider_kind, session.bound_agent_id.clone()),
+            None => {
+                self.access
+                    .resolve_new_session_ownership(
+                        actor,
+                        &session_id,
+                        request.provider_kind,
+                        request.node_id.as_deref(),
+                        request.project_id.as_deref(),
+                        request.current_directory.as_ref(),
+                    )
+                    .await?
+            }
+        };
+        let prepared = self.turns.prepare_start_turn(
+            &request,
+            resolved_provider_kind,
+            resolved_bound_agent_id.as_deref(),
+            idempotency_key.as_deref(),
+        )?;
         let _ownership = self.turns.pin_session(&session_id)?;
         let (session, creating_session) = match existing_session {
             Some(session) => (session, false),
@@ -464,7 +497,7 @@ impl TalosService {
                     .create_session(
                         actor,
                         CreateSessionRequest {
-                            agent_id: request.agent_id.clone(),
+                            provider_kind: request.provider_kind,
                             node_id: request.node_id.clone(),
                             session_id: session_id.clone(),
                             source,
@@ -482,6 +515,16 @@ impl TalosService {
                     {
                         let session = self.access.load_session_binding(actor, &session_id).await?;
                         Self::validate_turn_binding(&session, &request)?;
+                        if let Some(agent_id) = session.bound_agent_id.as_deref() {
+                            self.access
+                                .ensure_active_agent_conversation(
+                                    actor,
+                                    agent_id,
+                                    &session.id,
+                                    session.provider_kind,
+                                )
+                                .await?;
+                        }
                         (session, false)
                     }
                     result => (result?, true),
@@ -537,13 +580,20 @@ impl TalosService {
         request: &StartTurnRequest,
     ) -> ServiceResult<()> {
         if request
-            .agent_id
-            .as_ref()
-            .is_some_and(|agent_id| agent_id != &session.agent_id)
+            .provider_kind
+            .is_some_and(|provider_kind| provider_kind != session.provider_kind)
         {
             return Err(talos_error::TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
-                "Session Agent binding is immutable.",
+                "Session providerKind binding is immutable.",
+            ));
+        }
+        if session.bound_agent_id.is_some()
+            && (request.project_id.is_some() || request.current_directory.is_some())
+        {
+            return Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "Dedicated Agent conversations do not bind a project or directory.",
             ));
         }
         if request

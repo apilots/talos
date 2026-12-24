@@ -257,7 +257,9 @@ impl AgentTurnRef {
 pub struct AgentCaller {
     pub session_id: String,
     pub turn_id: String,
-    pub agent_id: String,
+    pub provider_kind: crate::AgentProviderKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bound_agent_id: Option<String>,
 }
 
 impl AgentCaller {

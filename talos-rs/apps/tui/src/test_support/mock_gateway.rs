@@ -93,7 +93,8 @@ pub(crate) fn mock_model_info(id: &str, context_window: u32) -> ModelInfo {
 impl MockGatewayState {
     pub(super) fn session_info(&self, message_count: u64) -> SessionInfo {
         SessionInfo {
-            agent_id: None,
+            provider_kind: talos_types::AgentProviderKind::Kernel,
+            bound_agent_id: None,
             session_kind: talos_types::SessionKind::Standard,
             node_id: talos_types::LOCAL_COMPUTER_ID.into(),
             id: self.session_id.clone(),

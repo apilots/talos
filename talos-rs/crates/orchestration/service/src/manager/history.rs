@@ -13,7 +13,10 @@ impl Manager {
         &self,
         requested: agent_protocol::AgentSessionContext,
     ) -> TalosResult<agent_protocol::AgentSessionContext> {
-        if requested.agent_id.is_empty()
+        if requested
+            .bound_agent_id
+            .as_deref()
+            .is_some_and(str::is_empty)
             || requested.session_id.is_empty()
             || requested.workspace.user_id.is_empty()
             || requested.workspace.workspace_id.is_empty()

@@ -315,7 +315,7 @@ fn provider_params(
     session_artifact_store: Arc<dyn KernelSessionArtifactStore>,
 ) -> KernelAgentProviderParams {
     KernelAgentProviderParams {
-        agent_id: "agent-1".to_string(),
+        key: talos_agent::ProviderInstanceKey::Agent("agent-1".into()),
         name: "Test Agent".to_string(),
         description: "Kernel Provider contract test".to_string(),
         llm_provider_router: Arc::new(StaticRouter(Arc::new(TextProvider::default()))),
@@ -344,7 +344,8 @@ fn context(identity: AgentTurnRef, workspace_root: &Path) -> AgentContext {
         history_cursor: None,
         session: AgentSessionContext {
             definition: None,
-            agent_id: "agent-1".to_string(),
+            provider_kind: talos_types::AgentProviderKind::Kernel,
+            bound_agent_id: Some("agent-1".into()),
             session_id: identity.session_id,
             workspace: workspace(workspace_root),
         },
@@ -426,8 +427,13 @@ async fn kernel_provider_keeps_streaming_while_live_input_waits_for_a_safe_bound
             .await
             .unwrap(),
     );
-    let harness =
-        create_agent_harness("agent-1".to_string(), provider, journal, Default::default());
+    let harness = create_agent_harness(
+        talos_types::AgentProviderKind::Kernel,
+        Some("agent-1"),
+        provider,
+        journal,
+        Default::default(),
+    );
     let context = context(identity, temp_dir.path());
     let execution = harness
         .start(AgentRunParams {
@@ -462,7 +468,8 @@ async fn kernel_provider_keeps_streaming_while_live_input_waits_for_a_safe_bound
         .submit_input(AgentInputParams {
             session_input: None,
             command: None,
-            agent_id: "agent-1".to_string(),
+            provider_kind: talos_types::AgentProviderKind::Kernel,
+            bound_agent_id: Some("agent-1".into()),
             identity: AgentTurnRef::new("session-1", "turn-1"),
             input: live_user_message(),
         })
@@ -548,7 +555,8 @@ async fn kernel_provider_clear_session_deletes_only_private_artifacts() {
         .await
         .unwrap();
     let harness = create_agent_harness(
-        "agent-1".to_string(),
+        talos_types::AgentProviderKind::Kernel,
+        Some("agent-1"),
         provider_with_store(temp_dir.path(), artifact_store.clone()),
         Arc::new(
             SqliteExecutionStore::open(&temp_dir.path().join("execution.sqlite"))
@@ -561,7 +569,8 @@ async fn kernel_provider_clear_session_deletes_only_private_artifacts() {
         .clear_session(
             AgentSessionContext {
                 definition: None,
-                agent_id: "agent-1".to_string(),
+                provider_kind: talos_types::AgentProviderKind::Kernel,
+                bound_agent_id: Some("agent-1".into()),
                 session_id: "session-1".to_string(),
                 workspace: workspace(temp_dir.path()),
             },
@@ -707,7 +716,8 @@ async fn resume(
             }),
         });
     let harness = create_agent_harness(
-        "agent-1".into(),
+        talos_types::AgentProviderKind::Kernel,
+        Some("agent-1"),
         provider.clone(),
         journal,
         Default::default(),

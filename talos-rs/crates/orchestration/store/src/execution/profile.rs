@@ -204,7 +204,7 @@ mod tests {
             .await
             .unwrap();
         for (user, id) in [("alice", "local"), ("other", "private")] {
-            sqlx::query("INSERT INTO sessions(session_key,user_id,agent_id,generation,pinned,initial_statistics) VALUES(?,?,'agent',0,0,?)")
+            sqlx::query("INSERT INTO sessions(session_key,user_id,provider_kind,generation,pinned,initial_statistics) VALUES(?,?,'kernel',0,0,?)")
                 .bind(id)
                 .bind(user)
                 .bind(

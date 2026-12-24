@@ -293,20 +293,16 @@ export class TalosClient {
     list: async (query?: AppProtocol.SessionListRequest, signal?: AbortSignal): Promise<AppProtocol.SessionListResponse> => {
       if (!query?.nodeId && !this.computerId && await this.isRelayPlane()) {
         const result = await this.sessions.listAllComputers({
+          providerKind: query?.providerKind ?? null,
+          boundAgentId: query?.boundAgentId ?? null,
           projectId: query?.projectId ?? null,
-          agentId: query?.agentId ?? null,
-          includeAgentIdentity: query?.includeAgentIdentity || undefined,
           limit: query?.limit ?? null,
           offset: query?.offset ?? null,
           signal,
         });
         return { sessions: result.items.map((entry) => entry.item) };
       }
-      return this.httpCall(
-        "session/list",
-        query ? { ...query, includeAgentIdentity: query.includeAgentIdentity || undefined } : {},
-        signal,
-      );
+      return this.httpCall("session/list", query ?? {}, signal);
     },
     listAllComputers: (options: ListAllComputersSessionsOptions = {}) => {
       const root = this.routeRoot ?? this;
@@ -317,7 +313,7 @@ export class TalosClient {
       }, options);
     },
     get: (request: AppProtocol.SessionGetRequest): Promise<AppProtocol.SessionGetResponse> =>
-      this.httpCall("session/get", { ...request, includeAgentIdentity: request.includeAgentIdentity || undefined }),
+      this.httpCall("session/get", request),
     getById: (sessionId: string): Promise<AppProtocol.SessionGetResponse> =>
       this.sessions.get({ sessionId }),
     close: async (request: AppProtocol.SessionCloseRequest): Promise<AppProtocol.SessionCloseResponse> => {

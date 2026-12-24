@@ -24,10 +24,17 @@ async fn production_harness_replays_only_committed_commands_without_starting_wor
     )
     .await
     .unwrap();
-    let (agent_id, harness) = &execution.harnesses()[0];
+    let (key, harness) = &execution.harnesses()[0];
+    let (provider_kind, bound_agent_id) = match key {
+        talos_agent::ProviderInstanceKey::Shared(kind) => (*kind, None),
+        talos_agent::ProviderInstanceKey::Agent(id) => {
+            (talos_types::AgentProviderKind::Kernel, Some(id.clone()))
+        }
+    };
     let scope = AgentSessionContext {
         definition: None,
-        agent_id: agent_id.clone(),
+        provider_kind,
+        bound_agent_id,
         session_id: "journal-replay".into(),
         workspace: config.resolve_workspace("workspace-1", "user-1").unwrap(),
     };

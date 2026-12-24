@@ -74,16 +74,13 @@ export function createDesktopTalosClient(
       activity: client.sessions.activity,
       subagents: client.sessions.subagents,
       history: client.sessions.history,
-      list: (query) => {
-        const { includeAgentIdentity, ...rest } = query ?? {};
-        return client.sessions.list({
+      list: (query) =>
+        client.sessions.list({
           projectId: null,
           limit: null,
           offset: null,
-          ...rest,
-          ...(includeAgentIdentity ? { includeAgentIdentity: true } : {}),
-        });
-      },
+          ...query,
+        }),
       patch: client.sessions.patch,
       cancel: (request) =>
         client.interruptTurn(request),

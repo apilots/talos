@@ -37,7 +37,7 @@ function show() {
 beforeEach(() => {
   vi.resetAllMocks();
   desktop.active = false;
-  desktop.identity.mockResolvedValue({ nodeId: "desktop-node", controlPlaneEndpoint: null });
+  desktop.identity.mockResolvedValue({ nodeId: "desktop-node", connectionsEndpoint: null });
   useAppStore.setState({
     selectedComputers: {},
     connection: {
@@ -123,7 +123,7 @@ it("uses Desktop process identity rather than the Server Computer as this comput
 
 it("shows only the unregistered local Desktop on an initial cloud failure", async () => {
   desktop.active = true;
-  desktop.identity.mockResolvedValue({ nodeId: null, controlPlaneEndpoint: null });
+  desktop.identity.mockResolvedValue({ nodeId: null, connectionsEndpoint: null });
   computers.list.mockRejectedValue(new TypeError("Offline"));
   computers.read.mockRejectedValue(new TypeError("Offline"));
   const { result } = show();

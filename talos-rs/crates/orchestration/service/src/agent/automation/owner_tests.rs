@@ -37,7 +37,7 @@ where
 fn execution_host(
     home: &tempfile::TempDir,
     store: Arc<talos_store::SqliteExecutionStore>,
-    agent: &str,
+    agent: Option<&str>,
 ) -> (Arc<ExecutionHost>, FakeProvider) {
     let settings = config(home.path());
     let plugins =
@@ -56,15 +56,20 @@ fn execution_host(
             ..talos_agent::AgentProvider::capabilities(&provider).clone()
         });
     let harness = create_agent_harness(
-        agent.into(),
+        talos_types::AgentProviderKind::Kernel,
+        agent,
         provider.clone(),
         store.clone(),
         Default::default(),
     );
+    let key = talos_agent::ProviderInstanceKey::for_session(
+        talos_types::AgentProviderKind::Kernel,
+        agent,
+    );
     let execution = crate::execution::ExecutionEngine::new(
         talos_types::LOCAL_COMPUTER_ID.into(),
         settings,
-        vec![(agent.into(), harness)],
+        vec![(key, harness)],
     )
     .with_execution_store(store)
     .with_environment(Arc::new(manager));
@@ -98,7 +103,7 @@ fn create_goal() -> AutomationCommand {
 async fn exercise_local() {
     let home = tempfile::tempdir().unwrap();
     let store = open_journal(home.path()).await;
-    let (host, provider) = execution_host(&home, store.clone(), TEST_AGENT_ID);
+    let (host, provider) = execution_host(&home, store.clone(), Some(TEST_AGENT_ID));
     let peer = uuid::Uuid::new_v4().to_string();
     let bind = host.local_resources();
     let initial = context(AgentTurnRef::new("autonomous", ""));
@@ -202,7 +207,7 @@ async fn cli_management_joins_live_and_closed_execution_without_admitting_turns(
         .initialize()
         .await
         .unwrap();
-    let (host, _) = execution_host(&home, journal, "default");
+    let (host, _) = execution_host(&home, journal, None);
     let executor = &host.execution;
     let bind = host.local_resources();
     let store = &executor.automation_service().unwrap().store;
@@ -212,7 +217,7 @@ async fn cli_management_joins_live_and_closed_execution_without_admitting_turns(
         .unwrap();
     let client = entry.local_execution_engine();
     let mut goal = context(AgentTurnRef::new("goal", ""));
-    goal.session.agent_id = "default".into();
+    goal.session.bound_agent_id = None;
     let mut task = goal.clone();
     task.session.session_id = "loop".into();
     let goal_id = executor
@@ -336,7 +341,7 @@ async fn failed_binding_updates_keep_queued_dispatch_and_automation() {
     use talos_types::UserPermissionMode;
     let home = tempfile::tempdir().unwrap();
     let store = open_journal(home.path()).await;
-    let (host, _) = execution_host(&home, store.clone(), TEST_AGENT_ID);
+    let (host, _) = execution_host(&home, store.clone(), Some(TEST_AGENT_ID));
     let peer = uuid::Uuid::new_v4().to_string();
     let bind = host.local_resources();
     let initial = context(AgentTurnRef::new("patch", ""));

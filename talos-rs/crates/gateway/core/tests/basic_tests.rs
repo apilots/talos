@@ -96,7 +96,7 @@ async fn test_execution_coordinator(
     config: &TalosConfig,
     storage: &SqliteStorage,
     store: Arc<SqliteSessionStore>,
-    agent_id: &str,
+    bound_agent_id: Option<&str>,
     harness: Arc<dyn AgentHarness>,
     journal: Arc<talos_store::SqliteExecutionStore>,
 ) -> Arc<Coordinator> {
@@ -110,18 +110,6 @@ async fn test_execution_coordinator(
         .upsert_local(talos_types::NodeStatus::Enabled, now)
         .await
         .unwrap();
-    let router = talos_router::RouterImpl::new();
-    talos_router::Router::add_binding(
-        &router,
-        talos_router::Binding {
-            id: "test-default".into(),
-            agent_id: agent_id.into(),
-            rule: talos_router::MatchRule::Default,
-            priority: 0,
-        },
-    )
-    .await
-    .unwrap();
     let settings = talos_service::config::ConfigService::new(
         Arc::new(InMemoryLlmConfigStore::new(config.llm.clone())),
         Arc::new(tokio::sync::RwLock::new(())),
@@ -140,9 +128,12 @@ async fn test_execution_coordinator(
         .with_config_service(settings),
     );
     let local_harness = harness;
-    let registered_agent = agent_id.to_owned();
-    let harness_factory: HarnessFactory = Arc::new(move |requested_agent| {
-        if requested_agent == registered_agent {
+    let registered_agent = bound_agent_id.map(str::to_owned);
+    let factory_agent = registered_agent.clone();
+    let harness_factory: HarnessFactory = Arc::new(move |provider_kind, requested_agent| {
+        if provider_kind == talos_types::AgentProviderKind::Kernel
+            && requested_agent == factory_agent.as_deref()
+        {
             Ok(local_harness.clone())
         } else {
             Err(TalosError::new(
@@ -153,13 +144,15 @@ async fn test_execution_coordinator(
     });
     Arc::new(
         Coordinator::with_local_execution(
-            Arc::new(router),
             store,
             nodes,
             talos_service::coordinator::LocalExecution::with_factory(
                 harness_factory,
                 Some(environment),
-                vec![talos_service::coordinator::LocalAgentAvailability::eligible(agent_id)],
+                registered_agent
+                    .into_iter()
+                    .map(talos_service::coordinator::LocalAgentAvailability::eligible)
+                    .collect(),
             ),
         )
         .unwrap(),
@@ -213,7 +206,8 @@ async fn test_gateway() -> ServiceGateway {
             .unwrap(),
     );
     let harness = talos_service::create_agent_harness(
-        "default".into(),
+        talos_types::AgentProviderKind::Kernel,
+        None,
         RecordingProvider {
             _journal_home: Arc::new(directory),
             capabilities: Default::default(),
@@ -221,15 +215,8 @@ async fn test_gateway() -> ServiceGateway {
         journal.clone(),
         talos_agent::AgentHarnessServices::default(),
     );
-    let coordinator = test_execution_coordinator(
-        &config,
-        &storage,
-        store.clone(),
-        "default",
-        harness,
-        journal,
-    )
-    .await;
+    let coordinator =
+        test_execution_coordinator(&config, &storage, store.clone(), None, harness, journal).await;
     test_gateway_with_coordinator(config, storage, store, coordinator).await
 }
 
@@ -298,7 +285,7 @@ async fn gateway_start_turn_delegates_to_service() {
             &Actor::regular("user-1"),
             request_source(),
             StartTurnRequest {
-                agent_id: None,
+                provider_kind: Some(talos_types::AgentProviderKind::Kernel),
                 git_placement: None,
                 node_id: None,
                 session_id: "session-1".to_string(),
@@ -330,7 +317,7 @@ async fn gateway_start_turn_rejects_invalid_request() {
             &Actor::regular("user-1"),
             request_source(),
             StartTurnRequest {
-                agent_id: None,
+                provider_kind: Some(talos_types::AgentProviderKind::Kernel),
                 git_placement: None,
                 node_id: None,
                 session_id: "session-1".to_string(),

@@ -91,21 +91,15 @@ impl AgentCoordinator for BarrierCoordinator {
         self.delegate.session_gate()
     }
 
-    async fn resolve_agent(
-        &self,
-        params: crate::coordinator::AgentSelectionParams,
-    ) -> TalosResult<String> {
-        self.delegate.resolve_agent(params).await
-    }
-
     async fn ensure_new_session_eligible(
         &self,
-        agent_id: &str,
+        provider_kind: talos_types::AgentProviderKind,
+        bound_agent_id: Option<&str>,
         user_id: &str,
         target_node_id: Option<&str>,
     ) -> TalosResult<()> {
         self.delegate
-            .ensure_new_session_eligible(agent_id, user_id, target_node_id)
+            .ensure_new_session_eligible(provider_kind, bound_agent_id, user_id, target_node_id)
             .await
     }
 

@@ -5,8 +5,7 @@ use agent_protocol::{
 use async_trait::async_trait;
 use talos_agent_api::AgentInterruptOutcome;
 use talos_error::TalosResult;
-
-use super::AgentSelectionParams;
+use talos_types::AgentProviderKind;
 
 /// Single Service-to-Agent orchestration port.
 ///
@@ -15,9 +14,6 @@ use super::AgentSelectionParams;
 /// persist events, interpret concrete Provider configuration, or expose transport DTOs.
 #[async_trait]
 pub trait AgentCoordinator: Send + Sync {
-    /// Resolve the Agent selected for new Session creation.
-    async fn resolve_agent(&self, params: AgentSelectionParams) -> TalosResult<String>;
-
     /// Expose the local SessionGate when backed by an in-process ExecutionEngine.
     #[doc(hidden)]
     fn session_gate(&self) -> Option<crate::turn::session_gate::SessionGate> {
@@ -25,10 +21,11 @@ pub trait AgentCoordinator: Send + Sync {
     }
 
     /// Verify that the local execution runtime is available and eligible to start
-    /// a new Session for `agent_id`, rejecting foreign targets.
+    /// a new Session for `(provider_kind, bound_agent_id)`, rejecting foreign or disabled Agents.
     async fn ensure_new_session_eligible(
         &self,
-        agent_id: &str,
+        provider_kind: AgentProviderKind,
+        bound_agent_id: Option<&str>,
         user_id: &str,
         target_node_id: Option<&str>,
     ) -> TalosResult<()>;
@@ -149,7 +146,8 @@ pub trait AgentCoordinator: Send + Sync {
         &self,
         params: agent_protocol::AgentSessionForkParams,
     ) -> TalosResult<i64> {
-        if params.target.agent_id != params.source.agent_id
+        if params.target.provider_kind != params.source.provider_kind
+            || params.target.bound_agent_id != params.source.bound_agent_id
             || params.target.workspace.user_id != params.source.workspace.user_id
         {
             return Err(talos_error::TalosError::new(

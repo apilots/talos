@@ -13,7 +13,7 @@ use std::{
     },
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_types::AgentTurnRef;
+use talos_types::{AgentProviderKind, AgentTurnRef};
 use tokio::sync::watch;
 
 mod marker;
@@ -67,7 +67,9 @@ struct Marker {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Binding {
-    agent_id: String,
+    provider_kind: AgentProviderKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bound_agent_id: Option<String>,
     workspace_id: String,
     user_id: String,
 }
@@ -75,7 +77,8 @@ struct Binding {
 impl From<&AgentSessionContext> for Binding {
     fn from(context: &AgentSessionContext) -> Self {
         Self {
-            agent_id: context.agent_id.clone(),
+            provider_kind: context.provider_kind,
+            bound_agent_id: context.bound_agent_id.clone(),
             workspace_id: context.workspace.workspace_id.clone(),
             user_id: context.workspace.user_id.clone(),
         }

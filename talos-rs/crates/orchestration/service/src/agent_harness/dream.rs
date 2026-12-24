@@ -15,7 +15,7 @@ impl<P: AgentProvider> DefaultAgentHarness<P> {
         &self,
         params: DreamMemoryParams,
     ) -> AgentResult<DreamMemoryResult> {
-        self.validate_agent_id(&params.session.agent_id)?;
+        self.validate_session_context(&params.session)?;
         let session_id = params.session.session_id.clone();
         // Dream formation requires the same idle Session admission as clear.
         let (operation_id, control, _) = self.reserve_session_operation(&session_id, false)?;

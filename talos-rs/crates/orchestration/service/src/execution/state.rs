@@ -7,7 +7,7 @@ impl ExecutionEngine {
         self.ensure_active()?;
         self.session_gate.check_owner(&params.session, None)?;
         let request = async {
-            match self.harness(&params.session.agent_id) {
+            match self.harness(&session_instance_key(&params.session)) {
                 Ok(harness) => harness.generate_session_title(params).await,
                 // A late settlement can recover a retained title after Agent deletion.
                 Err(error) if error.is_code(ErrorCode::ResourceNotFound) => {
@@ -28,7 +28,7 @@ impl ExecutionEngine {
         session: &agent_protocol::AgentSessionContext,
     ) -> TalosResult<agent_protocol::SessionExecutionState> {
         let mut marker = self.session_gate.read(session)?;
-        if self.management_agents.is_some() {
+        if self.management_targets.is_some() {
             if let Some(state) = self.history_state(session.clone()).await? {
                 marker.active_turn = state.active_turn.or(marker.active_turn);
                 marker.history_cursor = state.history_cursor;
@@ -154,7 +154,7 @@ impl ExecutionEngine {
                 }
             }
         }
-        let result = match (&operation, self.harness(&session.agent_id)) {
+        let result = match (&operation, self.harness(&session_instance_key(&session))) {
             (SessionMaintenance::Clear, Ok(harness)) => {
                 harness.clear_session(session.clone(), expected).await
             }
@@ -210,7 +210,7 @@ impl ExecutionEngine {
         params: agent_protocol::AgentSessionForkParams,
         peer: &str,
     ) -> TalosResult<i64> {
-        let harness = self.harness(&params.source.agent_id)?;
+        let harness = self.harness(&session_instance_key(&params.source))?;
         let _source = harness
             .capabilities()
             .is_some_and(|capabilities| capabilities.native_sessions)
@@ -234,13 +234,19 @@ impl ExecutionEngine {
         require_live_harness: bool,
     ) -> TalosResult<agent_protocol::AgentSessionContext> {
         self.ensure_active()?;
-        if session.agent_id.trim().is_empty() || session.session_id.is_empty() {
+        if session.session_id.is_empty()
+            || session
+                .bound_agent_id
+                .as_deref()
+                .is_some_and(|agent_id| agent_id.trim().is_empty())
+        {
             return Err(invalid_request());
         }
+        let key = session_instance_key(&session);
         if require_live_harness {
-            self.harness(&session.agent_id)?;
-        } else if self.management_agents.is_some() || self.execution_store.is_none() {
-            self.check_management_agent(&session.agent_id)?;
+            self.harness(&key)?;
+        } else if self.management_targets.is_some() || self.execution_store.is_none() {
+            self.check_management_target(&key)?;
         }
         self.session_gate.check_owner(&session, None)?;
         // Resolve paths at the owning execution runtime.
@@ -292,7 +298,12 @@ impl ExecutionEngine {
         coordinator_id: &str,
     ) -> TalosResult<agent_protocol::AgentAdmission> {
         Self::validate_coordinator_id(coordinator_id)?;
-        if params.session_input.is_some() || params.agent_id.trim().is_empty() {
+        if params.session_input.is_some()
+            || params
+                .bound_agent_id
+                .as_deref()
+                .is_some_and(|agent_id| agent_id.trim().is_empty())
+        {
             return Err(invalid_request());
         }
         let stopped = self.stopped.clone();
@@ -315,7 +326,11 @@ impl ExecutionEngine {
         coordinator_id: &str,
     ) -> TalosResult<talos_agent_api::AgentInterruptOutcome> {
         Self::validate_coordinator_id(coordinator_id)?;
-        if params.agent_id.trim().is_empty() {
+        if params
+            .bound_agent_id
+            .as_deref()
+            .is_some_and(|agent_id| agent_id.trim().is_empty())
+        {
             return Err(invalid_request());
         }
         self.interrupt_typed(params, coordinator_id).await
@@ -368,7 +383,10 @@ impl ExecutionEngine {
         coordinator_id: &str,
     ) -> TalosResult<i64> {
         Self::validate_coordinator_id(coordinator_id)?;
-        if params.source.agent_id != params.target.agent_id {
+        if params.source.bound_agent_id.is_some()
+            || params.source.provider_kind != params.target.provider_kind
+            || params.source.bound_agent_id != params.target.bound_agent_id
+        {
             return Err(invalid_request());
         }
         params.source = self.validate_local_session(params.source, true)?;
@@ -444,7 +462,7 @@ impl ExecutionEngine {
     ) -> TalosResult<agent_protocol::QueueReply> {
         Self::validate_coordinator_id(coordinator_id)?;
         context.session = self.validate_local_session(context.session, false)?;
-        if self.management_agents.is_some()
+        if self.management_targets.is_some()
             && !matches!(command, agent_protocol::QueueCommand::RefreshBinding)
         {
             return Err(TalosError::authorization_denied());
@@ -493,7 +511,7 @@ impl ExecutionEngine {
         params.session = session.clone();
         let _reflection = self.reserve_reflection(&session, coordinator_id)?;
         let _resources = bind(&session).await?;
-        let harness = self.harness(&session.agent_id)?;
+        let harness = self.harness(&session_instance_key(&session))?;
         tokio::select! {
             biased;
             _ = self.stopped.cancelled() => Err(service_unavailable()),
@@ -509,7 +527,7 @@ impl ExecutionEngine {
         match &self.environment {
             Some(environment) => environment.read_execution_payload(params).await,
             None => {
-                self.harness(&params.session.agent_id)?
+                self.harness(&session_instance_key(&params.session))?
                     .read_execution_payload(params)
                     .await
             }
@@ -524,7 +542,7 @@ impl ExecutionEngine {
         match &self.environment {
             Some(environment) => environment.read_session_events(params).await,
             None => {
-                self.harness(&params.session.agent_id)?
+                self.harness(&session_instance_key(&params.session))?
                     .read_session_events(params)
                     .await
             }
@@ -544,7 +562,7 @@ impl ExecutionEngine {
         session: agent_protocol::AgentSessionContext,
     ) -> TalosResult<talos_memory::UserWorkspaceMemorySnapshot> {
         let session = self.validate_local_session(session, true)?;
-        self.harness(&session.agent_id)?
+        self.harness(&session_instance_key(&session))?
             .read_workspace_memory(session)
             .await
     }
@@ -555,14 +573,19 @@ impl ExecutionEngine {
         update: talos_memory::UserWorkspaceMemoryUpdate,
     ) -> TalosResult<talos_memory::UserWorkspaceMemorySnapshot> {
         let session = self.validate_local_session(session, true)?;
-        self.harness(&session.agent_id)?
+        self.harness(&session_instance_key(&session))?
             .update_workspace_memory(session, update)
             .await
     }
 
-    pub async fn shutdown_agent(&self, agent_id: &str, timeout: Duration) -> TalosResult<()> {
+    #[cfg(test)]
+    pub(crate) async fn shutdown_target(
+        &self,
+        key: &talos_agent::ProviderInstanceKey,
+        timeout: Duration,
+    ) -> TalosResult<()> {
         self.ensure_active()?;
-        let harness = self.harness(agent_id)?;
-        self.shutdown_harness(agent_id, harness, timeout).await
+        let harness = self.harness(key)?;
+        self.shutdown_harness(key, harness, timeout).await
     }
 }

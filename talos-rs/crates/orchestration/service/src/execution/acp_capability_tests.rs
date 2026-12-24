@@ -418,7 +418,8 @@ async fn v1_concurrent_steering_settles_only_after_all_in_flight_prompts_end() {
     assert_eq!(
         harness
             .interrupt(AgentInterruptParams {
-                agent_id: TEST_AGENT_ID.into(),
+                provider_kind: talos_types::AgentProviderKind::Kernel,
+                bound_agent_id: Some(TEST_AGENT_ID.into()),
                 identity: cancel_id,
             })
             .await
@@ -588,7 +589,8 @@ async fn v2_steering_ordering_cancel_and_settlement_race_regression() {
     assert_eq!(
         harness
             .interrupt(AgentInterruptParams {
-                agent_id: TEST_AGENT_ID.into(),
+                provider_kind: talos_types::AgentProviderKind::Kernel,
+                bound_agent_id: Some(TEST_AGENT_ID.into()),
                 identity: id3,
             })
             .await

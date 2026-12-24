@@ -433,7 +433,6 @@ async fn exercise_desktop_open_for_policy(label: &str, policy: RuntimePolicy) {
     use talos_browser::{
         BrowserAction, BrowserBackend, BrowserDispatch, BrowserFuture, BrowserRuntime,
     };
-    use talos_router::{Router as AgentRouter, RouterImpl};
     use talos_service::coordinator::{Coordinator, LocalExecution};
     use talos_service::{NodeAccess, TalosService, TimelineEventService};
     use talos_store::{
@@ -605,7 +604,6 @@ async fn exercise_desktop_open_for_policy(label: &str, policy: RuntimePolicy) {
     let projects_impl = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
     let session_store: Arc<dyn SessionStore> = sessions_impl.clone();
     let project_store: Arc<dyn ProjectStore> = projects_impl;
-    let agent_router: Arc<dyn AgentRouter> = Arc::new(RouterImpl::new());
     let media_stop = CancellationToken::new();
     let media = crate::desktop_relay::DesktopRelay::new(media_stop.clone());
     let browser = BrowserRuntime::new(
@@ -631,11 +629,10 @@ async fn exercise_desktop_open_for_policy(label: &str, policy: RuntimePolicy) {
         .generation;
     let coordinator = Arc::new(
         Coordinator::with_local_execution(
-            agent_router,
             session_store.clone(),
             nodes_impl.clone(),
             LocalExecution::with_factory(
-                Arc::new(|_| Err(talos_error::TalosError::internal("unused"))),
+                Arc::new(|_, _| Err(talos_error::TalosError::internal("unused"))),
                 Some(Arc::new(DesktopEnv(browser))),
                 vec![],
             ),

@@ -16,7 +16,7 @@ where
 {
     /// Reserve one typed User message and return its durable-delivery permit.
     pub async fn submit_input(&self, params: AgentInputParams) -> AgentResult<AgentAdmission> {
-        self.validate_agent_id(&params.agent_id)?;
+        self.validate_session_binding(params.provider_kind, params.bound_agent_id.as_deref())?;
         self.require_capability(
             self.inner.provider.supports_dynamic_input().await,
             "dynamicInput",
@@ -188,8 +188,8 @@ where
         Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
             format!(
-                "agent `{}` does not support capability `{capability_name}`",
-                self.inner.agent_id
+                "provider `{}` does not support capability `{capability_name}`",
+                self.inner.key
             ),
         ))
     }
@@ -201,8 +201,8 @@ where
         Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
             format!(
-                "agent `{}` does not support capability `richInput`",
-                self.inner.agent_id
+                "provider `{}` does not support capability `richInput`",
+                self.inner.key
             ),
         ))
     }
@@ -214,8 +214,8 @@ where
         Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
             format!(
-                "agent `{}` does not support capability `userAction`",
-                self.inner.agent_id
+                "provider `{}` does not support capability `userAction`",
+                self.inner.key
             ),
         ))
     }

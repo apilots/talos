@@ -218,6 +218,8 @@ impl TurnService {
     pub(crate) fn prepare_start_turn(
         &self,
         request: &StartTurnRequest,
+        provider_kind: talos_types::AgentProviderKind,
+        bound_agent_id: Option<&str>,
         key: Option<&str>,
     ) -> TalosResult<PreparedTurnSubmission> {
         if key.is_some_and(|k| k.trim().is_empty()) {
@@ -227,8 +229,10 @@ impl TurnService {
             ));
         }
         Ok(Self::prepare_submission(
-            key.map(|key| start_turn_hash(request).map(|hash| (key, hash)))
-                .transpose()?,
+            key.map(|key| {
+                start_turn_hash(request, provider_kind, bound_agent_id).map(|hash| (key, hash))
+            })
+            .transpose()?,
         ))
     }
 
@@ -266,7 +270,8 @@ impl TurnService {
                 ),
                 agent_protocol::CommandReplayRequest {
                     session_id: session.id.clone(),
-                    agent_id: session.agent_id.clone(),
+                    provider_kind: session.provider_kind,
+                    bound_agent_id: session.bound_agent_id.clone(),
                     key: command.idempotency_key.clone(),
                     request_hash: command.request_hash.clone(),
                     turn_input: command.command == talos_types::IdempotentCommand::TurnInput,

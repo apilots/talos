@@ -352,7 +352,7 @@ fn build_start_turn_request(
     (
         source,
         StartTurnRequest {
-            agent_id: None,
+            provider_kind: Some(talos_types::AgentProviderKind::Kernel),
             git_placement: None,
             node_id: None,
             session_id,

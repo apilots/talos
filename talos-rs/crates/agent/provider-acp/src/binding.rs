@@ -81,7 +81,8 @@ pub(crate) fn path(root: &Path, provider: &str, context: &AgentSessionContext) -
         provider,
         &context.workspace.workspace_id,
         &context.workspace.user_id,
-        &context.agent_id,
+        context.bound_agent_id.as_deref().unwrap_or("shared"),
+        context.provider_kind.as_str(),
         &context.session_id,
     ] {
         hash.update((value.len() as u64).to_be_bytes());
@@ -108,11 +109,7 @@ pub fn check_working_directory_change(
     context: &AgentSessionContext,
     target: Option<&Path>,
 ) -> AgentResult<()> {
-    let Some(provider) = context
-        .definition
-        .as_ref()
-        .and_then(|d| provider_id(d.provider_kind))
-    else {
+    let Some(provider) = provider_id(context.provider_kind) else {
         return Ok(());
     };
     if let Some(binding) = Binding::load(&path(root, provider, context))? {
@@ -130,13 +127,14 @@ pub fn check_working_directory_change(
 fn native_session_rejects_worktree_relocation_only_after_binding() {
     let dir = tempfile::tempdir().unwrap();
     let mut context = AgentSessionContext::from_saved_ids(
-        "agent".into(),
+        talos_types::AgentProviderKind::Codex,
+        Some("agent".into()),
         "session".into(),
         "workspace".into(),
         "user".into(),
     );
     context.definition = Some(talos_types::AgentDefinitionInfo {
-        agent_id: context.agent_id.clone(),
+        agent_id: "agent".into(),
         name: "Test".into(),
         description: String::new(),
         enabled: true,

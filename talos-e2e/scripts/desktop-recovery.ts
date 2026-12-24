@@ -177,7 +177,7 @@ try {
   const retiredApi = await fetch(`${httpOrigin}/v1/sync/status`, { headers });
   assert.equal(retiredApi.status, 404);
   console.log("CASE desktop_enrollment_from_legacy_config PASS");
-  const turn = { sessionId: params.sessionId, input: { content: [{ type: "text", text: "before restart" }] }, modelSelection: null, userPermissionMode: "fullAccess", projectId: null, currentDirectory: null, clientRequestId: randomUUID() };
+  const turn = { providerKind: "kernel" as const, sessionId: params.sessionId, input: { content: [{ type: "text", text: "before restart" }] }, modelSelection: null, userPermissionMode: "fullAccess", projectId: null, currentDirectory: null, clientRequestId: randomUUID() };
   await controller.invoke("turn/start", turn, options);
   await waitFor(async () => (await controller.invoke<AppProtocol.SessionHistoryResponse>("session/history", { sessionId: params.sessionId, limit: 50, cursor: null }, options)).data.length === 1);
   await assert.rejects(bridges[0]!.invoke("event/subscribe", params), (error) => error instanceof TalosApiError && error.code === "unauthenticated");

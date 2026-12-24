@@ -89,6 +89,7 @@ def run_turn(origin, session, prompt):
     while True:
         try:
             turn = request(origin, "/v1/turns/start", "POST", {
+                "providerKind": "kernel",
                 "sessionId": session,
                 "input": {"content": [{"type": "text", "text": prompt}]},
             })["turnId"]

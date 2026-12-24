@@ -2,6 +2,7 @@
 use std::collections::HashSet;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
+#[cfg(test)]
 use std::time::Duration;
 use talos_config::Config;
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -28,7 +29,7 @@ pub type LocalResourceBinder =
 pub(crate) type BeforeGateReleaseHook = Arc<
     dyn Fn(&talos_types::AgentTurnRef) -> agent_protocol::AgentFuture<'static, ()> + Send + Sync,
 >;
-type TurnKey = (String, String, String);
+type TurnKey = (talos_agent::ProviderInstanceKey, String, String);
 
 // The outer result is a preflight status. The inner result is the Harness
 // payload. A library caller observes both as domain errors.
@@ -50,7 +51,8 @@ struct ActiveInterrupt {
 /// Serves a node's existing Harness instances without owning product state.
 #[derive(Clone)]
 pub struct ExecutionEngine {
-    pub(crate) management_agents: Option<Arc<std::collections::HashSet<String>>>,
+    pub(crate) management_targets:
+        Option<Arc<std::collections::HashSet<talos_agent::ProviderInstanceKey>>>,
     pub(crate) automation_mutations: Arc<tokio::sync::RwLock<()>>,
     pub(crate) automation:
         Arc<std::sync::OnceLock<crate::agent::automation::SessionAutomationService>>,
@@ -67,7 +69,7 @@ pub struct ExecutionEngine {
     pub(crate) environment: Option<Arc<dyn agent_protocol::NodeEnvironment>>,
     config: Arc<std::sync::RwLock<Config>>,
     worktrees: Option<Arc<crate::workspace::WorktreeService>>,
-    router: talos_agent::AgentRouter,
+    harnesses: crate::agent::InstanceHarnesses,
     stopped: CancellationToken,
     active: Arc<Mutex<HashSet<TurnKey>>>,
     cleanup_failure: Arc<Mutex<Option<TalosError>>>,
@@ -112,7 +114,8 @@ impl ExecutionEngine {
         for child in children {
             let session = agent_protocol::AgentSessionContext {
                 session_id: child.subagent.session_id.clone(),
-                agent_id: child.agent_id.clone(),
+                provider_kind: child.provider_kind,
+                bound_agent_id: child.bound_agent_id.clone(),
                 definition: None,
                 workspace: root.workspace.clone(),
             };
@@ -126,15 +129,18 @@ impl ExecutionEngine {
         })
     }
 
-    pub(crate) fn check_management_agent(&self, id: &str) -> TalosResult<()> {
+    pub(crate) fn check_management_target(
+        &self,
+        key: &talos_agent::ProviderInstanceKey,
+    ) -> TalosResult<()> {
         if self
-            .management_agents
+            .management_targets
             .as_ref()
-            .is_some_and(|agents| agents.contains(id))
+            .is_some_and(|targets| targets.contains(key))
         {
             return Ok(());
         }
-        self.harness(id).map(drop)
+        self.harness(key).map(drop)
     }
 
     pub(crate) fn authorize_queue(
@@ -142,7 +148,7 @@ impl ExecutionEngine {
         session: &agent_protocol::AgentSessionContext,
     ) -> TalosResult<()> {
         self.ensure_active()?;
-        self.check_management_agent(&session.agent_id)?;
+        self.check_management_target(&session_instance_key(session))?;
         self.session_gate.read(session)?;
         Ok(())
     }
@@ -172,7 +178,8 @@ impl ExecutionEngine {
         self.ensure_active()?;
         let trusted = &binding.context.session;
         if binding.owner.is_some()
-            || session.agent_id != trusted.agent_id
+            || session.provider_kind != trusted.provider_kind
+            || session.bound_agent_id != trusted.bound_agent_id
             || session.workspace.workspace_id != trusted.workspace.workspace_id
             || session.workspace.user_id != trusted.workspace.user_id
             || session.session_id != trusted.session_id
@@ -202,20 +209,26 @@ impl ExecutionEngine {
         session: &agent_protocol::AgentSessionContext,
     ) -> TalosResult<talos_config::EffectiveWorkspace> {
         let config = self.config.read().expect("Execution config lock");
-        let scope = config
-            .agent
-            .agents
-            .iter()
-            .find(|definition| definition.id.trim() == session.agent_id)
-            .map_or(talos_config::AgentWorkspaceScope::User, |definition| {
-                definition.workspace_scope
-            });
-        config.resolve_scoped_agent_workspace(
-            &session.workspace.workspace_id,
-            &session.workspace.user_id,
-            &session.agent_id,
-            scope,
-        )
+        match &session.bound_agent_id {
+            None => config
+                .resolve_workspace(&session.workspace.workspace_id, &session.workspace.user_id),
+            Some(agent_id) => {
+                let scope = config
+                    .agent
+                    .agents
+                    .iter()
+                    .find(|definition| definition.id.trim() == agent_id)
+                    .map_or(talos_config::AgentWorkspaceScope::User, |definition| {
+                        definition.workspace_scope
+                    });
+                config.resolve_scoped_agent_workspace(
+                    &session.workspace.workspace_id,
+                    &session.workspace.user_id,
+                    agent_id,
+                    scope,
+                )
+            }
+        }
     }
 
     /// Resolve trusted Session policy even when the Session has no Turn yet.
@@ -228,7 +241,7 @@ impl ExecutionEngine {
         if uuid::Uuid::parse_str(peer).is_err() || context.session.session_id.is_empty() {
             return Err(invalid_request());
         }
-        self.check_management_agent(&context.session.agent_id)?;
+        self.check_management_target(&session_instance_key(&context.session))?;
         context.session.workspace = self.resolve_session_workspace(&context.session)?;
         self.bind_resolved_session(context, peer)
     }
@@ -248,10 +261,34 @@ impl ExecutionEngine {
         })
     }
 
-    pub fn new(
+    pub fn with_provider_harnesses(
         node_id: String,
         config: Arc<std::sync::RwLock<Config>>,
-        harnesses: Vec<(String, Arc<dyn AgentHarness>)>,
+        harnesses: Vec<(
+            talos_types::AgentProviderKind,
+            Option<String>,
+            Arc<dyn AgentHarness>,
+        )>,
+    ) -> Self {
+        let entries = harnesses
+            .into_iter()
+            .map(|(provider_kind, bound_agent_id, harness)| {
+                (
+                    talos_agent::ProviderInstanceKey::for_session(
+                        provider_kind,
+                        bound_agent_id.as_deref(),
+                    ),
+                    harness,
+                )
+            })
+            .collect();
+        Self::new(node_id, config, entries)
+    }
+
+    pub(crate) fn new(
+        node_id: String,
+        config: Arc<std::sync::RwLock<Config>>,
+        harnesses: Vec<(talos_agent::ProviderInstanceKey, Arc<dyn AgentHarness>)>,
     ) -> Self {
         let data_dir = config
             .read()
@@ -270,7 +307,7 @@ impl ExecutionEngine {
             queue_delivery: None,
             #[cfg(test)]
             before_gate_release: None,
-            management_agents: None,
+            management_targets: None,
             message_queue: crate::agent::message_queue::SessionMessageQueueService::new(
                 queue_limit,
             )
@@ -289,7 +326,7 @@ impl ExecutionEngine {
             worktrees: None,
             environment: None,
             config,
-            router: talos_agent::AgentRouter::new(harnesses),
+            harnesses: crate::agent::InstanceHarnesses::new(harnesses),
             stopped: CancellationToken::new(),
             active: Arc::new(Mutex::new(HashSet::new())),
             cleanup_failure: Arc::new(Mutex::new(None)),
@@ -414,16 +451,19 @@ impl ExecutionEngine {
     #[must_use]
     pub(crate) fn with_runtime_routes(
         mut self,
-        router: talos_agent::AgentRouter,
+        harnesses: crate::agent::InstanceHarnesses,
         worktrees: Arc<crate::workspace::WorktreeService>,
     ) -> Self {
         self.worktrees = Some(worktrees);
-        self.router = router;
+        self.harnesses = harnesses;
         self
     }
 
-    pub(crate) fn harness(&self, agent_id: &str) -> TalosResult<Arc<dyn AgentHarness>> {
-        self.router.harness(agent_id)
+    pub(crate) fn harness(
+        &self,
+        key: &talos_agent::ProviderInstanceKey,
+    ) -> TalosResult<Arc<dyn AgentHarness>> {
+        self.harnesses.harness(key)
     }
 
     fn prepare_interrupt(
@@ -432,21 +472,28 @@ impl ExecutionEngine {
         peer: &str,
     ) -> TalosResult<Option<ActiveInterrupt>> {
         self.ensure_active()?;
+        let key = talos_agent::ProviderInstanceKey::for_session(
+            params.provider_kind,
+            params.bound_agent_id.as_deref(),
+        );
         let local = self
             .active
             .lock()
             .expect("Agent active lock poisoned")
             .contains(&(
-                params.agent_id.clone(),
+                key.clone(),
                 params.identity.session_id.clone(),
                 params.identity.turn_id.clone(),
             ));
         if local {
-            let cleanup_confirmed =
-                self.session_gate
-                    .authorize_active(&params.agent_id, &params.identity, peer)?;
+            let cleanup_confirmed = self.session_gate.authorize_active(
+                params.provider_kind,
+                params.bound_agent_id.as_deref(),
+                &params.identity,
+                peer,
+            )?;
             Ok(Some(ActiveInterrupt {
-                harness: self.harness(&params.agent_id)?,
+                harness: self.harness(&key)?,
                 cleanup_confirmed,
             }))
         } else {
@@ -521,14 +568,19 @@ impl ExecutionEngine {
         } else {
             let _ownership = self.session_owner.pin(&params.identity.session_id)?;
             self.session_gate.confirm_orphan_cleanup(
-                &params.agent_id,
+                params.provider_kind,
+                params.bound_agent_id.as_deref(),
                 &params.identity,
                 peer,
                 || !self.session_owner.holds_turn(&params.identity),
             )?;
             // The local journal owns waiting/restarted execution settlement.
+            let key = talos_agent::ProviderInstanceKey::for_session(
+                params.provider_kind,
+                params.bound_agent_id.as_deref(),
+            );
             let identity = params.identity.clone();
-            let outcome = self.harness(&params.agent_id)?.interrupt(params).await?;
+            let outcome = self.harness(&key)?.interrupt(params).await?;
             if outcome == talos_agent_api::AgentInterruptOutcome::Cancelled {
                 self.session_owner.release_turn(&identity);
             }
@@ -536,15 +588,16 @@ impl ExecutionEngine {
         }
     }
 
+    #[cfg(test)]
     async fn shutdown_harness(
         &self,
-        agent_id: &str,
+        key: &talos_agent::ProviderInstanceKey,
         harness: Arc<dyn AgentHarness>,
         timeout: Duration,
     ) -> TalosResult<()> {
         let result = harness.shutdown(timeout).await;
         if result.is_ok() {
-            self.router.remove_if_same(agent_id, &harness);
+            self.harnesses.remove_if_same(key, &harness);
         }
         result
     }
@@ -564,12 +617,20 @@ impl ExecutionEngine {
         match &self.environment {
             Some(environment) => environment.read_session_execution_state(session).await,
             None => {
-                self.harness(&session.agent_id)?
+                self.harness(&session_instance_key(&session))?
                     .read_session_execution_state(session)
                     .await
             }
         }
     }
+}
+pub(crate) fn session_instance_key(
+    session: &agent_protocol::AgentSessionContext,
+) -> talos_agent::ProviderInstanceKey {
+    talos_agent::ProviderInstanceKey::for_session(
+        session.provider_kind,
+        session.bound_agent_id.as_deref(),
+    )
 }
 fn invalid_request() -> TalosError {
     TalosError::new(ErrorCode::InvalidRequest, "Agent request is invalid")
@@ -582,12 +643,14 @@ fn service_unavailable() -> TalosError {
 }
 async fn interrupt_disconnected(
     harness: &Arc<dyn AgentHarness>,
-    agent_id: &str,
+    provider_kind: talos_types::AgentProviderKind,
+    bound_agent_id: Option<&str>,
     identity: &talos_agent_api::AgentTurnRef,
 ) -> TalosResult<()> {
     match harness
         .interrupt(AgentInterruptParams {
-            agent_id: agent_id.to_owned(),
+            provider_kind,
+            bound_agent_id: bound_agent_id.map(str::to_owned),
             identity: identity.clone(),
         })
         .await

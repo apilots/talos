@@ -10,12 +10,12 @@ pub struct DesktopComputerIdentityResponse {
     /// Static metadata collected by the local Computer at startup, independent of Server connectivity.
     pub system_info: crate::NodeSystemInfo,
     pub node_id: Option<String>,
-    pub control_plane_endpoint: Option<String>,
+    pub connections_endpoint: Option<String>,
     #[schemars(
-        description = "Public PEM roots for this control plane, when custom trust is configured."
+        description = "Public PEM roots for this Connections service, when custom trust is configured."
     )]
     #[ts(optional = nullable)]
-    pub control_plane_trusted_ca_pem: Option<String>,
+    pub connections_trusted_ca_pem: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]

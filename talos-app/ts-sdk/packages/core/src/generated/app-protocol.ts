@@ -72,7 +72,7 @@ export type ProfileDailyUsage = { date: string, usage: TokenUsage, usageAvailabl
 
 export type ProfileModelUsage = { modelRef: ModelRef, turnCount: number, usage: TokenUsage, usageAvailable: boolean, };
 
-export type SessionListRequest = { includeAgentIdentity?: boolean, agentId?: string | null,
+export type SessionListRequest = { providerKind?: AgentProviderKind | null, boundAgentId?: string | null,
 /**
  * Omitted or null preserves the existing target selection.
  */
@@ -83,7 +83,7 @@ export type SessionListEntry = {
  * Includes running, waiting-for-input and cancelling Turns.
  * False does not assert a successful terminal outcome.
  */
-hasActiveTurn: boolean, agentId?: string | null, nodeId: string, id: string, sessionKind: "standard", title: string, userId: string, sourceType: SessionSourceType, sourceProvider: SessionSourceProvider, modelSelection: ModelSelection, configuredDefaultMode?: UserPermissionMode | null, effectiveMode: UserPermissionMode | null, createdAt: number, lastActivity: number, messageCount: number, usage: SessionUsage, projectId: string | null, currentDirectory: string | null, pinned: boolean, };
+hasActiveTurn: boolean, providerKind: AgentProviderKind, boundAgentId?: string | null, nodeId: string, id: string, sessionKind: "standard", title: string, userId: string, sourceType: SessionSourceType, sourceProvider: SessionSourceProvider, modelSelection: ModelSelection, configuredDefaultMode?: UserPermissionMode | null, effectiveMode: UserPermissionMode | null, createdAt: number, lastActivity: number, messageCount: number, usage: SessionUsage, projectId: string | null, currentDirectory: string | null, pinned: boolean, };
 
 export type SessionListResponse = { sessions: Array<SessionListEntry>, };
 
@@ -91,7 +91,7 @@ export type SessionGetRequest = {
 /**
  * Background refreshes may only read an already running execution runtime.
  */
-passive?: boolean, sessionId: string, includeAgentIdentity?: boolean, };
+passive?: boolean, sessionId: string, };
 
 export type SessionGetResponse = { session: SessionInfo, };
 
@@ -131,7 +131,7 @@ export type SessionRebuildViewRequest = { sessionId: string, };
 
 export type SessionRebuildViewResponse = { session: SessionInfo, };
 
-export type SessionInfo = { agentId?: string | null, nodeId: string, id: string, sessionKind: "standard", title: string, userId: string, sourceType: SessionSourceType, sourceProvider: SessionSourceProvider, modelSelection: ModelSelection, configuredDefaultMode?: UserPermissionMode | null, effectiveMode: UserPermissionMode | null, createdAt: number, lastActivity: number, messageCount: number, usage: SessionUsage, projectId: string | null, currentDirectory: string | null, pinned: boolean, };
+export type SessionInfo = { providerKind: AgentProviderKind, boundAgentId?: string | null, nodeId: string, id: string, sessionKind: "standard", title: string, userId: string, sourceType: SessionSourceType, sourceProvider: SessionSourceProvider, modelSelection: ModelSelection, configuredDefaultMode?: UserPermissionMode | null, effectiveMode: UserPermissionMode | null, createdAt: number, lastActivity: number, messageCount: number, usage: SessionUsage, projectId: string | null, currentDirectory: string | null, pinned: boolean, };
 
 export type SessionUsage = { tokens: TokenUsage, context: ContextUsage | null, };
 
@@ -473,9 +473,9 @@ export type GitPlacement = { "kind": "checkoutBranch", name: string, } | { "kind
 
 export type StartTurnRequest = {
 /**
- * Explicit Agent on the selected Computer when creating a Session; immutable thereafter.
+ * Explicit execution Provider when creating an ordinary Session; omitted for dedicated Agent first Turn or continuation.
  */
-agentId?: string | null,
+providerKind?: AgentProviderKind | null,
 /**
  * Omitted or null preserves the existing target selection.
  */

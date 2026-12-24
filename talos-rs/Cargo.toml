@@ -54,7 +54,6 @@ members = [
     # Orchestration
     "crates/orchestration/store",
     "crates/orchestration/service",
-    "crates/orchestration/router",
     # Gateway
     "crates/gateway/core",
     "crates/gateway/sdk",

@@ -221,7 +221,7 @@ async fn deleted_agent_keeps_history_until_owner_deletes_the_session() {
             &actor,
             talos_types::talos::SessionSource::http(),
             StartTurnRequest {
-                agent_id: Some(target.agent_id.clone()),
+                provider_kind: None,
                 node_id: Some(target.node_id.clone()),
                 session_id: session_id.into(),
                 input: AgentUserInput {
@@ -266,7 +266,10 @@ async fn deleted_agent_keeps_history_until_owner_deletes_the_session() {
     .await
     .expect("Post-turn execution delivery did not settle");
     let scope = journal.session_scope(session_id).await.unwrap().unwrap();
-    assert_eq!(scope.agent_id, target.agent_id);
+    assert_eq!(
+        scope.bound_agent_id.as_deref(),
+        Some(target.agent_id.as_str())
+    );
     let history = || {
         runtime.service.recover_timeline(
             &actor,

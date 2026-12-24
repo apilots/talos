@@ -41,8 +41,8 @@ async fn default_launch_definitions_follow_provider_availability_without_rewriti
     assert_eq!(std::fs::read(&config_path).unwrap(), original);
     #[cfg(not(feature = "acp-codex"))]
     assert!(execution
-        .router
-        .harness("external")
+        .harnesses
+        .harness(&talos_agent::ProviderInstanceKey::Agent("external".into()))
         .err()
         .unwrap()
         .is_code(ErrorCode::ProviderUnavailable));
@@ -163,7 +163,7 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
             name: id.into(),
             workspace_scope: AgentWorkspaceScope::Agent,
             conversation_session_id: Some(uuid::Uuid::new_v4().to_string()),
-            provider: provider_config(kind),
+            provider: Some(provider_config(kind)),
             ..Default::default()
         };
         let mut launch = talos_config::ExternalAgentLaunchConfig {
@@ -263,7 +263,7 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
             AgentProviderKind::Kernel => unreachable!(),
         };
         assert_eq!(catalog.permission_modes, modes);
-        let mut params = run(&execution, id, "ignored-personal-session");
+        let mut params = run(&execution, Some(id), "ignored-personal-session");
         params.context.model = None;
         let mut selection = catalog.default_model_selection;
         if kind == AgentProviderKind::Codex {
@@ -341,7 +341,8 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
                     environment.session_activity(
                         context(),
                         talos_types::SessionActivityRequest {
-                            agent_id: id.into(),
+                            provider_kind: kind,
+                            bound_agent_id: Some(id.into()),
                             session_id: params.context.session.session_id.clone(),
                             action,
                         },
@@ -379,7 +380,8 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
                         AgentInputParams {
                             session_input: None,
                             command: None,
-                            agent_id: id.into(),
+                            provider_kind: kind,
+                            bound_agent_id: Some(id.into()),
                             identity: params.context.identity(),
                             input,
                         },
@@ -431,7 +433,8 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
             .session_activity(
                 context(),
                 talos_types::SessionActivityRequest {
-                    agent_id: id.into(),
+                    provider_kind: kind,
+                    bound_agent_id: Some(id.into()),
                     session_id: source.session_id.clone(),
                     action: talos_types::SessionActivityAction::NativeHistory,
                 }
@@ -454,7 +457,7 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
             )
             .await
             .unwrap_err()
-            .is_code(ErrorCode::SessionHeld));
+            .is_code(ErrorCode::InvalidRequest));
         drop(lease);
         let current = environment
             .list_models(
@@ -614,22 +617,9 @@ async fn agy_discovers_models_and_closes_the_probe_without_a_prompt() {
 #[cfg(feature = "acp-codex")]
 #[test]
 fn ordinary_session_provider_route_does_not_create_a_personal_conversation() {
-    let definitions = runtime_definitions_with(
-        &talos_config::Config::default(),
-        crate::runtime::definition_factory::default_provider_command,
-    )
-    .unwrap();
-    assert_eq!(definitions[0].id, "default");
-    let route = AgentProviderKind::Codex.session_agent_id().unwrap();
-    let definition = definitions
-        .iter()
-        .find(|definition| definition.id == route)
-        .unwrap();
-    let info = definition.info(true);
-    assert!(info.system && info.enabled);
-    assert_eq!(info.provider_kind, AgentProviderKind::Codex);
-    assert_eq!(info.conversation_session_id, None);
-    assert_eq!(definition.workspace_scope, AgentWorkspaceScope::User);
+    let definitions =
+        talos_agent::AgentDefinitionLoader::load(&talos_config::Config::default().agent).unwrap();
+    assert!(definitions.is_empty());
 }
 
 #[cfg(all(unix, feature = "acp"))]
@@ -762,8 +752,6 @@ for line in sys.stdin:
         std::fs::write(&path, script).unwrap();
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    let execution =
-        build_execution_runtime_with_path(home.path(), vec![bin.path().to_owned()]).await;
     let selected = bin.path().join("codex-acp.selected");
     for (provider, gateway, expected) in [
         (AgentProviderKind::Claude, false, AgentBillingMode::ApiKey),
@@ -784,6 +772,8 @@ for line in sys.stdin:
         } else if selected.exists() {
             std::fs::remove_file(&selected).unwrap();
         }
+        let execution =
+            build_execution_runtime_with_path(home.path(), vec![bin.path().to_owned()]).await;
         let catalog = execution
             .agents
             .provider_models(&context(), provider, true)
@@ -795,16 +785,18 @@ for line in sys.stdin:
             assert_eq!(status.quota, None);
         }
         assert!(!serde_json::to_string(&status).unwrap().contains("private"));
+        if provider == AgentProviderKind::Claude {
+            // A failed CLI must not fall back to the adapter's stale Max login.
+            std::fs::write(bin.path().join("claude.fail"), "").unwrap();
+            let error = execution
+                .agents
+                .provider_models(&context(), AgentProviderKind::Claude, true)
+                .await
+                .unwrap_err();
+            assert_eq!(error.error_code(), ErrorCode::ProviderUnavailable);
+        }
+        execution.shutdown().await.unwrap();
     }
-    // A failed CLI must not fall back to the adapter's stale Max login.
-    std::fs::write(bin.path().join("claude.fail"), "").unwrap();
-    let error = execution
-        .agents
-        .provider_models(&context(), AgentProviderKind::Claude, true)
-        .await
-        .unwrap_err();
-    assert_eq!(error.error_code(), ErrorCode::ProviderUnavailable);
-    execution.shutdown().await.unwrap();
 }
 
 #[cfg(all(unix, feature = "acp-pi"))]

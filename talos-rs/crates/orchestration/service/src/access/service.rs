@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::coordinator::{AgentCoordinator, AgentSelectionParams};
+use crate::coordinator::AgentCoordinator;
 use talos_error::{TalosError, TalosResult};
 use talos_store::project::ProjectRecord;
 use talos_store::session::{SessionQuery, SessionRecord};
@@ -52,7 +52,7 @@ impl DesktopMediaEnvironment {
 
 /// Request accepted by `TalosService` when a caller needs a session handle.
 pub(crate) struct CreateSessionRequest {
-    pub agent_id: Option<String>,
+    pub provider_kind: Option<talos_types::AgentProviderKind>,
     pub node_id: Option<String>,
     pub session_id: String,
     pub source: talos_types::talos::SessionSource,
@@ -120,6 +120,181 @@ impl ResourceAccessService {
         ))
     }
 
+    pub(crate) async fn resolve_new_session_ownership(
+        &self,
+        actor: &Actor,
+        session_id: &str,
+        requested_provider_kind: Option<talos_types::AgentProviderKind>,
+        node_id: Option<&str>,
+        project_id: Option<&str>,
+        current_directory: Option<&PathBuf>,
+    ) -> TalosResult<(talos_types::AgentProviderKind, Option<String>)> {
+        if let Some((agent_id, retired)) = self.sessions.find_agent_conversation(session_id).await?
+        {
+            return self
+                .validate_reserved_agent_creation(
+                    actor,
+                    &agent_id,
+                    retired,
+                    session_id,
+                    requested_provider_kind,
+                    node_id,
+                    project_id,
+                    current_directory,
+                )
+                .await;
+        }
+        if let Ok(environment) = self
+            .local_environment(actor, talos_types::LOCAL_COMPUTER_ID)
+            .await
+        {
+            match environment
+                .list_agent_definitions(crate::access::environment_context(actor))
+                .await
+            {
+                Ok(list) => {
+                    if let Some(definition) = list
+                        .data
+                        .into_iter()
+                        .find(|item| item.conversation_session_id.as_deref() == Some(session_id))
+                    {
+                        return self
+                            .validate_reserved_agent_creation(
+                                actor,
+                                &definition.agent_id,
+                                false,
+                                session_id,
+                                requested_provider_kind,
+                                node_id,
+                                project_id,
+                                current_directory,
+                            )
+                            .await;
+                    }
+                }
+                Err(error) if error.is_code(talos_error::ErrorCode::ServiceUnavailable) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        let Some(provider_kind) = requested_provider_kind else {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "Selecting a providerKind is required to create a Session.",
+            ));
+        };
+        Ok((provider_kind, None))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn validate_reserved_agent_creation(
+        &self,
+        actor: &Actor,
+        agent_id: &str,
+        retired: bool,
+        session_id: &str,
+        requested_provider_kind: Option<talos_types::AgentProviderKind>,
+        node_id: Option<&str>,
+        project_id: Option<&str>,
+        current_directory: Option<&PathBuf>,
+    ) -> TalosResult<(talos_types::AgentProviderKind, Option<String>)> {
+        if requested_provider_kind.is_some() {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "Session ID is reserved for a dedicated Agent conversation.",
+            ));
+        }
+        if retired {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::Conflict,
+                "This Agent has been retired and cannot start new conversations.",
+            ));
+        }
+        if project_id.is_some() || current_directory.is_some() {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "Agent requires its fixed conversation without a project binding.",
+            ));
+        }
+        if node_id.is_none() {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "An explicit Agent requires its Computer binding.",
+            ));
+        }
+        if self.nodes.is_some() {
+            self.ensure_local_access(actor, node_id.unwrap_or(talos_types::LOCAL_COMPUTER_ID))
+                .await?;
+        }
+        let environment = self
+            .local_environment(actor, talos_types::LOCAL_COMPUTER_ID)
+            .await?;
+        let definition = environment
+            .read_agent_definition(
+                crate::access::environment_context(actor),
+                agent_protocol::AgentDefinitionReadParams {
+                    agent_id: agent_id.to_owned(),
+                },
+            )
+            .await?;
+        if definition.conversation_session_id.as_deref() != Some(session_id) {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "Agent requires its fixed conversation.",
+            ));
+        }
+        if !definition.enabled {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::Conflict,
+                "This Agent is disabled for new conversations.",
+            ));
+        }
+        Ok((definition.provider_kind, Some(definition.agent_id)))
+    }
+
+    pub(crate) async fn ensure_active_agent_conversation(
+        &self,
+        actor: &Actor,
+        agent_id: &str,
+        session_id: &str,
+        provider_kind: talos_types::AgentProviderKind,
+    ) -> TalosResult<()> {
+        if let Some((owner_id, retired)) = self.sessions.find_agent_conversation(session_id).await?
+        {
+            if retired || owner_id != agent_id {
+                return Err(TalosError::new(
+                    talos_error::ErrorCode::Conflict,
+                    "This Agent is retired or unavailable for new Turns.",
+                ));
+            }
+        }
+        let environment = self
+            .local_environment(actor, talos_types::LOCAL_COMPUTER_ID)
+            .await?;
+        let definition = environment
+            .read_agent_definition(
+                crate::access::environment_context(actor),
+                agent_protocol::AgentDefinitionReadParams {
+                    agent_id: agent_id.to_owned(),
+                },
+            )
+            .await?;
+        if !definition.enabled {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::Conflict,
+                "This Agent is disabled for new conversations.",
+            ));
+        }
+        if definition.provider_kind != provider_kind
+            || definition.conversation_session_id.as_deref() != Some(session_id)
+        {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::Conflict,
+                "Agent conversation binding is no longer valid.",
+            ));
+        }
+        Ok(())
+    }
+
     pub(crate) async fn create_session(
         &self,
         actor: &Actor,
@@ -130,59 +305,32 @@ impl ResourceAccessService {
             None => None,
         };
         let preferred = params.node_id.as_deref();
-        if params.agent_id.is_some() && preferred.is_none() {
-            return Err(TalosError::new(
-                talos_error::ErrorCode::InvalidRequest,
-                "An explicit Agent requires its Computer binding.",
-            ));
-        }
-        let explicit_agent = params.agent_id.is_some();
-        let target_agent = match params.agent_id {
-            Some(agent_id) => agent_id,
-            None => {
-                self.resolve_target_agent(&params.source, &actor.user_id)
-                    .await?
-            }
-        };
         if self.nodes.is_some() {
             let node = preferred.unwrap_or(talos_types::LOCAL_COMPUTER_ID);
             self.ensure_local_access(actor, node).await?;
         }
-        self.coordinator
-            .ensure_new_session_eligible(&target_agent, &actor.user_id, preferred)
+        let (provider_kind, bound_agent_id) = self
+            .resolve_new_session_ownership(
+                actor,
+                &params.session_id,
+                params.provider_kind,
+                preferred,
+                params.project_id.as_deref(),
+                params.current_directory.as_ref(),
+            )
             .await?;
-        if explicit_agent {
-            let definition = self
-                .local_environment(actor, talos_types::LOCAL_COMPUTER_ID)
-                .await?
-                .read_agent_definition(
-                    crate::access::environment_context(actor),
-                    agent_protocol::AgentDefinitionReadParams {
-                        agent_id: target_agent.clone(),
-                    },
-                )
-                .await?;
-            if let Some(session_id) = &definition.conversation_session_id {
-                if session_id != &params.session_id
-                    || params.project_id.is_some()
-                    || params.current_directory.is_some()
-                {
-                    return Err(TalosError::new(
-                        talos_error::ErrorCode::InvalidRequest,
-                        "Agent requires its fixed conversation without a project binding.",
-                    ));
-                }
-            }
-            if !definition.enabled {
-                return Err(TalosError::new(
-                    talos_error::ErrorCode::Conflict,
-                    "This Agent is disabled for new conversations.",
-                ));
-            }
-        }
-        let workspace = self
+        self.coordinator
+            .ensure_new_session_eligible(
+                provider_kind,
+                bound_agent_id.as_deref(),
+                &actor.user_id,
+                preferred,
+            )
+            .await?;
+        let environment = self
             .local_environment(actor, talos_types::LOCAL_COMPUTER_ID)
-            .await?
+            .await?;
+        let workspace = environment
             .workspace_info(crate::access::environment_context(actor))
             .await?;
         self.sessions
@@ -190,7 +338,8 @@ impl ResourceAccessService {
                 session_id: Some(params.session_id),
                 source: params.source,
                 user_id: actor.user_id.clone(),
-                target_agent,
+                provider_kind,
+                bound_agent_id,
                 model_selection: params.model_selection,
                 conf: params
                     .user_permission_mode
@@ -220,7 +369,7 @@ impl ResourceAccessService {
                 "Node ID cannot be empty",
             ));
         }
-        if request.agent_id.is_some() && request.node_id.is_none() {
+        if request.bound_agent_id.is_some() && request.node_id.is_none() {
             return Err(TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
                 "Agent Session filtering requires its Computer binding.",
@@ -244,16 +393,14 @@ impl ResourceAccessService {
             exclude_read_only: actor.request_origin.is_remote(),
             tree_scope: talos_store::session::SessionTreeScope::Primary,
             user_id: Some(actor.user_id.clone()),
-            provider: None,
-            agent_id: request.agent_id,
+            provider_kind: request.provider_kind,
+            bound_agent_id: request.bound_agent_id,
             project_id: request.project_id,
             limit: request.limit,
             offset: request.offset,
             ..SessionQuery::default()
         };
-        self.sessions
-            .list_sessions(query, request.include_agent_identity)
-            .await
+        self.sessions.list_sessions(query).await
     }
 
     pub(crate) async fn load_session(
@@ -559,19 +706,6 @@ impl ResourceAccessService {
                 format!("Project {} was not found.", project_id),
             )
         })
-    }
-
-    async fn resolve_target_agent(
-        &self,
-        source: &talos_types::talos::SessionSource,
-        user_id: &str,
-    ) -> TalosResult<String> {
-        self.coordinator
-            .resolve_agent(AgentSelectionParams::for_session_source(
-                source.clone(),
-                user_id.to_string(),
-            ))
-            .await
     }
 }
 

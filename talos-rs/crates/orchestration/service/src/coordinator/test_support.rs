@@ -8,7 +8,7 @@ use agent_protocol::{
 use talos_agent_api::AgentInterruptOutcome;
 
 pub(crate) fn harness_factory(harness: Arc<dyn AgentHarness>) -> HarnessFactory {
-    Arc::new(move |_| Ok(harness.clone()))
+    Arc::new(move |_, _| Ok(harness.clone()))
 }
 
 pub(crate) struct TestHarness;

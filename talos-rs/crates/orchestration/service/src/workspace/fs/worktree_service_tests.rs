@@ -316,7 +316,8 @@ async fn competing_sessions_cannot_bind_an_idle_sessions_checkout_and_retirement
     let scope = agent_protocol::AgentSessionContext {
         definition: None,
         session_id: "first".into(),
-        agent_id: "default".into(),
+        provider_kind: talos_types::AgentProviderKind::Kernel,
+        bound_agent_id: None,
         workspace: talos_config::EffectiveWorkspace {
             workspace_id: "default".into(),
             user_id: "alice".into(),
@@ -363,7 +364,8 @@ async fn removal_checks_occupancy_and_dirty_state_and_preserves_the_branch() {
         .retire(&agent_protocol::AgentSessionContext {
             definition: None,
             session_id: "first".into(),
-            agent_id: "default".into(),
+            provider_kind: talos_types::AgentProviderKind::Kernel,
+            bound_agent_id: None,
             workspace: talos_config::EffectiveWorkspace {
                 workspace_id: "default".into(),
                 user_id: "alice".into(),
@@ -525,7 +527,8 @@ async fn current_checkout_inherits_the_missing_root_path_before_first_turn() {
         .await
         .unwrap();
     let root = agent_protocol::AgentSessionContext::from_saved_ids(
-        "agent".into(),
+        talos_types::AgentProviderKind::Kernel,
+        None,
         "first".into(),
         "workspace".into(),
         "alice".into(),
@@ -536,7 +539,8 @@ async fn current_checkout_inherits_the_missing_root_path_before_first_turn() {
             path: "/root/child".parse().unwrap(),
             parent: talos_agent_api::AgentTurnRef::new(&root.session_id, "turn"),
         },
-        agent_id: root.agent_id.clone(),
+        provider_kind: root.provider_kind,
+        bound_agent_id: root.bound_agent_id.clone(),
         model_selection: None,
         last_activity: 1,
         created_at: 1,

@@ -170,7 +170,8 @@ async fn system_prompt_preserves_delivered_instructions_revision_across_unapplie
             user_id: "user-1".into(),
             root: dir.clone(),
         },
-        agent_id: "agent-1".into(),
+        provider_kind: talos_types::AgentProviderKind::Codex,
+        bound_agent_id: Some("agent-1".into()),
         session_id: "session-1".into(),
         definition: None,
     };

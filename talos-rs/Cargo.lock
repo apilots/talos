@@ -5924,7 +5924,6 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "sqlx",
- "talos-agent",
  "talos-agent-api",
  "talos-app-protocol",
  "talos-app-server",
@@ -5943,7 +5942,6 @@ dependencies = [
  "talos-memory",
  "talos-plugin",
  "talos-relay-server",
- "talos-router",
  "talos-sdk",
  "talos-service",
  "talos-storage",
@@ -6187,7 +6185,6 @@ dependencies = [
  "talos-error",
  "talos-llm-provider",
  "talos-memory",
- "talos-router",
  "talos-service",
  "talos-storage",
  "talos-store",
@@ -6503,17 +6500,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "talos-router"
-version = "0.1.24-SNAPSHOT"
-dependencies = [
- "async-trait",
- "serde",
- "talos-error",
- "tokio",
- "tracing",
-]
-
-[[package]]
 name = "talos-run-control"
 version = "0.1.24-SNAPSHOT"
 dependencies = [
@@ -6636,7 +6622,6 @@ dependencies = [
  "talos-mcp",
  "talos-memory",
  "talos-plugin",
- "talos-router",
  "talos-run-control",
  "talos-skills",
  "talos-storage",

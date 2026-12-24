@@ -622,7 +622,6 @@ async fn desktop_relay_delegated_auth_works_end_to_end_with_real_host() {
         BrowserAction, BrowserBackend, BrowserDispatch, BrowserFuture, BrowserRuntime,
     };
     use talos_config::{AgentNodeRunnerConfig, AgentNodeTransport, Config, TalosPaths};
-    use talos_router::{Router as AgentRouter, RouterImpl};
     use talos_service::coordinator::Coordinator;
     use talos_service::{NodeAccess, TalosService, TimelineEventService};
     use talos_store::{
@@ -841,7 +840,6 @@ async fn desktop_relay_delegated_auth_works_end_to_end_with_real_host() {
     let projects_impl = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
     let session_store: Arc<dyn SessionStore> = sessions_impl.clone();
     let project_store: Arc<dyn ProjectStore> = projects_impl;
-    let agent_router: Arc<dyn AgentRouter> = Arc::new(RouterImpl::new());
 
     let media_stop = CancellationToken::new();
     let media = crate::desktop_relay::DesktopRelay::new(media_stop.clone());
@@ -864,7 +862,7 @@ async fn desktop_relay_delegated_auth_works_end_to_end_with_real_host() {
     let generation = browser.snapshot().unwrap().control.generation;
 
     let env: Arc<dyn NodeEnvironment> = Arc::new(DesktopNodeEnv(browser.clone()));
-    let dummy_factory: talos_service::coordinator::HarnessFactory = Arc::new(|_| {
+    let dummy_factory: talos_service::coordinator::HarnessFactory = Arc::new(|_, _| {
         Err(TalosError::new(
             ErrorCode::ServiceUnavailable,
             "Harness unused in desktop relay test.",
@@ -872,7 +870,6 @@ async fn desktop_relay_delegated_auth_works_end_to_end_with_real_host() {
     });
     let coordinator = Arc::new(
         Coordinator::with_local_execution(
-            agent_router,
             session_store.clone(),
             nodes_impl.clone(),
             talos_service::coordinator::LocalExecution::with_factory(

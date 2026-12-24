@@ -30,7 +30,7 @@ pub struct SessionResources {
 pub struct ExecutionRuntime {
     pub(crate) resource_bindings: crate::runtime::resource_binding::ResourceBindings,
     pub(crate) system_info: talos_types::NodeSystemInfo,
-    pub(crate) router: crate::agent::AgentRouter,
+    pub(crate) harnesses: crate::agent::InstanceHarnesses,
     pub(crate) agents: crate::manager::definitions::AgentDefinitions,
     config: Arc<RwLock<Config>>,
     #[cfg(any(test, feature = "test-support"))]
@@ -270,10 +270,10 @@ impl ExecutionRuntime {
             browser: browser.clone(),
         };
         let execution_host = Arc::new(std::sync::Mutex::new(None));
-        let router = crate::agent::AgentRouter::default();
+        let harnesses = crate::agent::InstanceHarnesses::default();
         let agents = crate::manager::definitions::AgentDefinitions::new(
             Arc::new(definition_factory),
-            router.clone(),
+            harnesses.clone(),
         )?;
 
         let background_tasks = Arc::new(talos_guard_task::GuardTasks::default());
@@ -318,7 +318,7 @@ impl ExecutionRuntime {
             background_tasks,
             system_info,
             resource_bindings,
-            router,
+            harnesses,
             agents,
             config: active_config,
             #[cfg(any(test, feature = "test-support"))]
@@ -393,7 +393,9 @@ impl ExecutionRuntime {
         self.browser.clone()
     }
 
-    pub(crate) fn harnesses(&self) -> Vec<(String, Arc<dyn AgentHarness>)> {
+    pub(crate) fn harnesses(
+        &self,
+    ) -> Vec<(talos_agent::ProviderInstanceKey, Arc<dyn AgentHarness>)> {
         self.agents.harnesses()
     }
 

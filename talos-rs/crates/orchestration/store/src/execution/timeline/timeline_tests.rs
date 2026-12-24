@@ -26,7 +26,8 @@ async fn fixture() -> (tempfile::TempDir, SqliteExecutionStore) {
 fn request() -> SessionTimelineRequest {
     SessionTimelineRequest {
         session_id: "session".into(),
-        agent_id: "agent".into(),
+        provider_kind: session().provider_kind,
+        bound_agent_id: session().bound_agent_id,
         ..Default::default()
     }
 }
@@ -59,7 +60,7 @@ async fn timeline_positions_are_owned_and_independent_of_journal_offsets() {
     }
     assert!(store.session_timeline("bob", request()).await.is_err());
     let mut wrong = request();
-    wrong.agent_id = "other".into();
+    wrong.bound_agent_id = Some("other".into());
     assert!(store.session_timeline("alice", wrong).await.is_err());
     let mut wrong = request();
     wrong.generation = 1;

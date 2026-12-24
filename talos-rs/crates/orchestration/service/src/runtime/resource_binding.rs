@@ -8,7 +8,7 @@ use std::{
 use talos_agent_provider_kernel::{KernelExecutionResources, KernelResourceResolver};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
-type Key = (String, String);
+type Key = (talos_agent::ProviderInstanceKey, String);
 #[derive(Clone)]
 struct BoundResources {
     invocation_id: String,
@@ -69,7 +69,10 @@ impl ResourceBindings {
         self.active
             .read()
             .expect("Execution resource lock poisoned")
-            .get(&(context.agent_id.clone(), context.session_id.clone()))
+            .get(&(
+                crate::execution::session_instance_key(context),
+                context.session_id.clone(),
+            ))
             .cloned()
             .ok_or_else(|| {
                 TalosError::new(
@@ -163,7 +166,10 @@ impl ResourceBindings {
         context: &AgentSessionContext,
         resources: SessionResources,
     ) -> TalosResult<Box<dyn Send>> {
-        let key = (context.agent_id.clone(), context.session_id.clone());
+        let key = (
+            crate::execution::session_instance_key(context),
+            context.session_id.clone(),
+        );
         let id = uuid::Uuid::new_v4().to_string();
         let mut active = self
             .active
@@ -514,7 +520,8 @@ mod tests {
         let caller = AgentCaller {
             session_id: root.session_id.clone(),
             turn_id: "turn-0".into(),
-            agent_id: root.agent_id.clone(),
+            provider_kind: root.provider_kind,
+            bound_agent_id: root.bound_agent_id.clone(),
         };
         let subagent = SubagentRef {
             path: "/root/child".parse().unwrap(),
@@ -527,7 +534,8 @@ mod tests {
                 None,
                 vec![agent_protocol::ChildSession {
                     subagent: subagent.clone(),
-                    agent_id: child.agent_id.clone(),
+                    provider_kind: child.provider_kind,
+                    bound_agent_id: child.bound_agent_id.clone(),
                     model_selection: None,
                     created_at: 1,
                     last_activity: 1,

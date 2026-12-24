@@ -166,15 +166,20 @@ impl ExecutionManagement {
                 .with_worktrees(worktrees),
         );
         execution = execution.with_environment(environment.clone());
-        execution.management_agents = Some(Arc::new(
-            crate::manager::definitions::runtime_definitions_with(
-                config,
-                crate::runtime::definition_factory::default_provider_command,
-            )?
-            .into_iter()
-            .map(|definition| definition.id)
-            .collect(),
-        ));
+        let mut targets: std::collections::HashSet<talos_agent::ProviderInstanceKey> =
+            talos_types::AgentProviderKind::ALL
+                .into_iter()
+                .filter(|kind| {
+                    *kind == talos_types::AgentProviderKind::Kernel
+                        || crate::runtime::definition_factory::default_provider_command(*kind)
+                            .is_some()
+                })
+                .map(talos_agent::ProviderInstanceKey::Shared)
+                .collect();
+        for definition in talos_agent::AgentDefinitionLoader::load(&config.agent)? {
+            targets.insert(talos_agent::ProviderInstanceKey::Agent(definition.id));
+        }
+        execution.management_targets = Some(Arc::new(targets));
         execution.automation_service()?;
         Ok(Some(Self {
             environment,

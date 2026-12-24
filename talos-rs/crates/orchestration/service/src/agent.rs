@@ -9,9 +9,74 @@ pub(crate) mod session_tool;
 pub(crate) mod subagent;
 pub use crate::manager::definitions::AgentDefinitions;
 use crate::runtime::ExecutionHost;
-use std::sync::Arc;
-pub use talos_agent::AgentRouter;
-use talos_error::TalosResult;
+use agent_protocol::AgentHarness;
+use std::collections::HashMap;
+use std::sync::{Arc, RwLock};
+use talos_agent::ProviderInstanceKey;
+use talos_error::{ErrorCode, TalosError, TalosResult};
+
+/// Exact lookup table mapping internal [`ProviderInstanceKey`] endpoints to local harnesses.
+#[derive(Clone, Default)]
+pub(crate) struct InstanceHarnesses {
+    harnesses: Arc<RwLock<HashMap<ProviderInstanceKey, Arc<dyn AgentHarness>>>>,
+}
+
+impl InstanceHarnesses {
+    pub(crate) fn new(
+        entries: impl IntoIterator<Item = (ProviderInstanceKey, Arc<dyn AgentHarness>)>,
+    ) -> Self {
+        Self {
+            harnesses: Arc::new(RwLock::new(entries.into_iter().collect())),
+        }
+    }
+
+    pub(crate) fn harness(&self, key: &ProviderInstanceKey) -> TalosResult<Arc<dyn AgentHarness>> {
+        let guard = self
+            .harnesses
+            .read()
+            .expect("InstanceHarnesses lock poisoned");
+        guard.get(key).cloned().ok_or_else(|| match key {
+            ProviderInstanceKey::Shared(provider) => TalosError::new(
+                ErrorCode::ProviderUnavailable,
+                format!("Provider '{provider}' is unavailable on this Computer."),
+            ),
+            ProviderInstanceKey::Agent(agent_id) => TalosError::new(
+                ErrorCode::ResourceNotFound,
+                format!("Agent '{agent_id}' is not registered"),
+            ),
+        })
+    }
+
+    pub(crate) fn replace(
+        &self,
+        entries: impl IntoIterator<Item = (ProviderInstanceKey, Arc<dyn AgentHarness>)>,
+    ) {
+        let mut guard = self
+            .harnesses
+            .write()
+            .expect("InstanceHarnesses lock poisoned");
+        *guard = entries.into_iter().collect();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn remove_if_same(
+        &self,
+        key: &ProviderInstanceKey,
+        expected: &Arc<dyn AgentHarness>,
+    ) -> bool {
+        let mut guard = self
+            .harnesses
+            .write()
+            .expect("InstanceHarnesses lock poisoned");
+        let matches = guard
+            .get(key)
+            .is_some_and(|current| Arc::ptr_eq(current, expected));
+        if matches {
+            guard.remove(key);
+        }
+        matches
+    }
+}
 
 impl crate::runtime::ExecutionRuntime {
     pub(crate) fn agent_definitions(&self) -> AgentDefinitions {

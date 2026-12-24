@@ -34,7 +34,7 @@ async fn open_runtime(
     let store = super::test_support::open_journal(directory.path()).await;
     let provider = FakeProvider::new(mode);
     let harness = Arc::new(DefaultAgentHarness::new(
-        "agent-1".into(),
+        talos_agent::ProviderInstanceKey::Agent("agent-1".into()),
         provider.clone(),
         store.clone(),
     ));
@@ -229,22 +229,26 @@ async fn runtime_schedules_title_after_commit_without_a_server_request() {
     let release = Arc::new(tokio::sync::Notify::new());
     let blocked = release.clone();
     drop(harness);
-    let harness = DefaultAgentHarness::new("agent-1".into(), provider.clone(), store.clone())
-        .with_services(AgentHarnessServices {
-            generate_title: Some(Arc::new(move |params| {
-                let store = store.clone();
-                let signal = signal.clone();
-                let blocked = blocked.clone();
-                Box::pin(async move {
-                    assert_eq!(params.identity.turn_id, "turn-title");
-                    assert!(store.settlement(&params.identity).await?.is_some());
-                    signal.notify_one();
-                    blocked.notified().await;
-                    Ok(None)
-                })
-            })),
-            ..Default::default()
-        });
+    let harness = DefaultAgentHarness::new(
+        talos_agent::ProviderInstanceKey::Agent("agent-1".into()),
+        provider.clone(),
+        store.clone(),
+    )
+    .with_services(AgentHarnessServices {
+        generate_title: Some(Arc::new(move |params| {
+            let store = store.clone();
+            let signal = signal.clone();
+            let blocked = blocked.clone();
+            Box::pin(async move {
+                assert_eq!(params.identity.turn_id, "turn-title");
+                assert!(store.settlement(&params.identity).await?.is_some());
+                signal.notify_one();
+                blocked.notified().await;
+                Ok(None)
+            })
+        })),
+        ..Default::default()
+    });
     let params = run_params(
         AgentTurnRef::new("session-1", "turn-title"),
         "message-title",
@@ -293,11 +297,15 @@ async fn local_memory_observer_usage_is_committed_with_the_original_terminal_fac
         })
     });
     drop(harness);
-    let harness = DefaultAgentHarness::new("agent-1".into(), provider.clone(), store.clone())
-        .with_services(AgentHarnessServices {
-            terminal_observer: Some(observer),
-            ..Default::default()
-        });
+    let harness = DefaultAgentHarness::new(
+        talos_agent::ProviderInstanceKey::Agent("agent-1".into()),
+        provider.clone(),
+        store.clone(),
+    )
+    .with_services(AgentHarnessServices {
+        terminal_observer: Some(observer),
+        ..Default::default()
+    });
     let params = run_params(
         AgentTurnRef::new("session-1", "turn-memory"),
         "message-memory",

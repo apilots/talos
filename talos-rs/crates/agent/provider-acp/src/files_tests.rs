@@ -138,7 +138,8 @@ fn test_harness(
             user_id: "user-1".into(),
             root: workspace_root,
         },
-        agent_id: "agent-1".into(),
+        provider_kind: talos_types::AgentProviderKind::Codex,
+        bound_agent_id: Some("agent-1".into()),
         session_id: "session-1".into(),
         definition: None,
     };

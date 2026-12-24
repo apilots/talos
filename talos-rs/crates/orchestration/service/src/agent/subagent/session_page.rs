@@ -16,7 +16,7 @@ impl ExecutionEngine {
         children: Vec<ChildSession>,
         register_child: bool,
     ) -> TalosResult<()> {
-        self.harness(&root.agent_id)?;
+        self.harness(&crate::execution::session_instance_key(&root))?;
         let store = self.subagent_store(&root, &children)?;
         store
             .import_subagents(&root, None, children, register_child)
@@ -27,7 +27,7 @@ impl ExecutionEngine {
         root: AgentSessionContext,
         child: SubagentRef,
     ) -> TalosResult<()> {
-        self.harness(&root.agent_id)?;
+        self.harness(&crate::execution::session_instance_key(&root))?;
         let store = self.subagent_store(&root, &[])?;
         store.check_tree_owner(&root, None).await?;
         store.discard_subagent(&root, &child).await

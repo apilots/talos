@@ -60,12 +60,14 @@ pub(super) fn event_journal(
 
 /// Compose one execution instance with its Provider, journal and host collaborators.
 pub fn create_agent_harness<P: AgentProvider>(
-    agent_id: String,
+    provider_kind: talos_types::AgentProviderKind,
+    bound_agent_id: Option<&str>,
     provider: P,
     execution_store: Arc<talos_store::SqliteExecutionStore>,
     services: AgentHarnessServices,
 ) -> Arc<dyn AgentHarness> {
-    Arc::new(DefaultAgentHarness::new(agent_id, provider, execution_store).with_services(services))
+    let key = talos_agent::ProviderInstanceKey::for_session(provider_kind, bound_agent_id);
+    Arc::new(DefaultAgentHarness::new(key, provider, execution_store).with_services(services))
 }
 
 const RUN_COMPLETION_TIMEOUT: Duration = Duration::from_secs(5);
@@ -139,7 +141,7 @@ impl<S> Clone for CachedSession<S> {
 }
 
 struct DefaultAgentHarnessInner<P: AgentProvider> {
-    agent_id: String,
+    key: talos_agent::ProviderInstanceKey,
     capabilities: AgentCapabilities,
     provider: P,
     provider_control: Arc<ActiveRunControl>,
@@ -166,16 +168,16 @@ impl<P> DefaultAgentHarness<P>
 where
     P: AgentProvider,
 {
-    /// Create one Harness host for an immutable Agent Definition binding.
+    /// Create one Harness host for an immutable runtime instance binding.
     pub(crate) fn new(
-        agent_id: String,
+        key: talos_agent::ProviderInstanceKey,
         provider: P,
         execution_store: Arc<talos_store::SqliteExecutionStore>,
     ) -> Self {
         let capabilities = provider.capabilities().clone();
         Self {
             inner: Arc::new(DefaultAgentHarnessInner {
-                agent_id,
+                key,
                 capabilities,
                 provider,
                 provider_control: Arc::new(ActiveRunControl::new(
@@ -202,14 +204,24 @@ where
         self
     }
 
-    fn validate_agent_id(&self, agent_id: &str) -> AgentResult<()> {
-        if agent_id == self.inner.agent_id {
+    fn validate_session_binding(
+        &self,
+        provider_kind: talos_types::AgentProviderKind,
+        bound_agent_id: Option<&str>,
+    ) -> AgentResult<()> {
+        let requested =
+            talos_agent::ProviderInstanceKey::for_session(provider_kind, bound_agent_id);
+        if requested == self.inner.key {
             return Ok(());
         }
         Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
             "AgentContext is bound to another Agent Harness",
         ))
+    }
+
+    fn validate_session_context(&self, session: &AgentSessionContext) -> AgentResult<()> {
+        self.validate_session_binding(session.provider_kind, session.bound_agent_id.as_deref())
     }
 
     fn reserve(&self, identity: &AgentTurnRef, control: Arc<ActiveRunControl>) -> AgentResult<()> {

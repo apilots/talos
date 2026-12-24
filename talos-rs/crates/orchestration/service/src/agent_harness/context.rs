@@ -7,21 +7,35 @@ use talos_agent::{
 };
 
 impl<P: AgentProvider> DefaultAgentHarness<P> {
+    pub(super) fn provider_kind(&self) -> Option<talos_types::AgentProviderKind> {
+        match &self.inner.key {
+            talos_agent::ProviderInstanceKey::Shared(provider) => Some(*provider),
+            talos_agent::ProviderInstanceKey::Agent(_) => Some(
+                self.inner
+                    .services
+                    .binding
+                    .as_ref()?
+                    .definition
+                    .as_ref()?
+                    .read()
+                    .expect("Agent definition lock")
+                    .provider_kind(),
+            ),
+        }
+    }
+
     pub(super) fn provider_defaults(&self) -> Option<talos_config::AgentProviderDefaults> {
         let binding = self.inner.services.binding.as_ref()?;
         let config = binding.config.read().expect("Execution config lock");
-        let definition = binding.definition.read().expect("Agent definition lock");
-        config
-            .agent
-            .providers
-            .get(&definition.provider_kind())
-            .cloned()
+        let provider_kind = self.provider_kind()?;
+        config.agent.providers.get(&provider_kind).cloned()
     }
 
     pub(super) async fn resolve_session(
         &self,
         session: AgentSessionContext,
     ) -> AgentResult<AgentSessionContext> {
+        self.validate_session_context(&session)?;
         if let Some(saved) = self.saved_session(&session).await? {
             return Ok(saved);
         }
@@ -29,27 +43,34 @@ impl<P: AgentProvider> DefaultAgentHarness<P> {
             return Ok(session);
         };
         let config = binding.config.read().expect("Execution config lock");
-        let definition = binding
-            .definition
-            .read()
-            .expect("Execution definition lock");
-        if !definition.enabled {
-            return Err(talos_error::TalosError::new(
-                talos_error::ErrorCode::Conflict,
-                "This Agent is disabled for new Sessions.",
-            ));
+        match &session.bound_agent_id {
+            None => bind_provider_session(session, &config),
+            Some(_) => {
+                let Some(definition_lock) = &binding.definition else {
+                    return Err(talos_error::TalosError::internal(
+                        "Agent Harness is missing definition binding",
+                    ));
+                };
+                let definition = definition_lock.read().expect("Execution definition lock");
+                if !definition.enabled {
+                    return Err(talos_error::TalosError::new(
+                        talos_error::ErrorCode::Conflict,
+                        "This Agent is disabled for new Sessions.",
+                    ));
+                }
+                if definition
+                    .conversation_session_id
+                    .as_deref()
+                    .is_some_and(|id| id != session.session_id)
+                {
+                    return Err(talos_error::TalosError::new(
+                        talos_error::ErrorCode::InvalidRequest,
+                        "Agent requires its fixed conversation.",
+                    ));
+                }
+                bind_agent_session(session, &config, &definition)
+            }
         }
-        if definition
-            .conversation_session_id
-            .as_deref()
-            .is_some_and(|id| id != session.session_id)
-        {
-            return Err(talos_error::TalosError::new(
-                talos_error::ErrorCode::InvalidRequest,
-                "Agent requires its fixed conversation.",
-            ));
-        }
-        bind_session(session, &config, &definition)
     }
 
     pub(super) async fn saved_session(
@@ -65,7 +86,7 @@ impl<P: AgentProvider> DefaultAgentHarness<P> {
         &self,
         session: AgentSessionContext,
     ) -> AgentResult<AgentSessionContext> {
-        self.validate_agent_id(&session.agent_id)?;
+        self.validate_session_context(&session)?;
         Ok(self.saved_session(&session).await?.unwrap_or(session))
     }
 
@@ -73,6 +94,7 @@ impl<P: AgentProvider> DefaultAgentHarness<P> {
         &self,
         session: AgentSessionContext,
     ) -> AgentResult<AgentSessionContext> {
+        self.validate_session_context(&session)?;
         if let Some(saved) = self.saved_session(&session).await? {
             return Ok(saved);
         }
@@ -81,11 +103,18 @@ impl<P: AgentProvider> DefaultAgentHarness<P> {
             return Ok(session);
         };
         let config = binding.config.read().expect("Execution config lock");
-        let definition = binding
-            .definition
-            .read()
-            .expect("Execution definition lock");
-        bind_session(session, &config, &definition)
+        match &session.bound_agent_id {
+            None => bind_provider_session(session, &config),
+            Some(_) => {
+                let Some(definition_lock) = &binding.definition else {
+                    return Err(talos_error::TalosError::internal(
+                        "Agent Harness is missing definition binding",
+                    ));
+                };
+                let definition = definition_lock.read().expect("Execution definition lock");
+                bind_agent_session(session, &config, &definition)
+            }
+        }
     }
 
     pub(super) async fn resolve_context(
@@ -93,12 +122,13 @@ impl<P: AgentProvider> DefaultAgentHarness<P> {
         context: &mut AgentContext,
     ) -> talos_error::TalosResult<()> {
         let bound_agent = self.inner.services.binding.as_ref().is_some_and(|binding| {
-            binding
-                .definition
-                .read()
-                .expect("Agent definition lock")
-                .conversation_session_id
-                .is_some()
+            binding.definition.as_ref().is_some_and(|definition| {
+                definition
+                    .read()
+                    .expect("Agent definition lock")
+                    .conversation_session_id
+                    .is_some()
+            })
         });
         context.session = match &context.tree_identity {
             talos_types::SessionTreeIdentity::Subagent {
@@ -168,13 +198,14 @@ impl<P: AgentProvider> DefaultAgentHarness<P> {
     }
     pub(super) fn unadmitted_agent_child(&self, session: &AgentSessionContext) -> bool {
         self.inner.services.binding.as_ref().is_some_and(|binding| {
-            binding
-                .definition
-                .read()
-                .expect("Agent definition lock")
-                .conversation_session_id
-                .as_deref()
-                .is_some_and(|root| root != session.session_id)
+            binding.definition.as_ref().is_some_and(|definition| {
+                definition
+                    .read()
+                    .expect("Agent definition lock")
+                    .conversation_session_id
+                    .as_deref()
+                    .is_some_and(|root| root != session.session_id)
+            })
         })
     }
 
@@ -202,7 +233,10 @@ impl<P: AgentProvider> DefaultAgentHarness<P> {
         let Some(binding) = &self.inner.services.binding else {
             return Ok(None);
         };
-        let definition = binding.definition.read().expect("Agent definition lock");
+        let Some(definition) = &binding.definition else {
+            return Ok(None);
+        };
+        let definition = definition.read().expect("Agent definition lock");
         if definition.conversation_session_id.is_some() && !definition.enabled {
             return Err(talos_error::TalosError::new(
                 talos_error::ErrorCode::Conflict,
@@ -275,18 +309,28 @@ pub(super) fn guard_admission(
     execution
 }
 
-fn bind_session(
+fn bind_provider_session(
+    mut session: AgentSessionContext,
+    config: &talos_config::Config,
+) -> AgentResult<AgentSessionContext> {
+    session.workspace =
+        config.resolve_workspace(&session.workspace.workspace_id, &session.workspace.user_id)?;
+    session.definition = None;
+    Ok(session)
+}
+
+fn bind_agent_session(
     mut session: AgentSessionContext,
     config: &talos_config::Config,
     definition: &AgentDefinition,
 ) -> AgentResult<AgentSessionContext> {
-    if definition.id != session.agent_id {
+    if session.bound_agent_id.as_deref() != Some(definition.id.as_str()) {
         return Err(talos_error::TalosError::authorization_denied());
     }
     session.workspace = config.resolve_scoped_agent_workspace(
         &session.workspace.workspace_id,
         &session.workspace.user_id,
-        &session.agent_id,
+        &definition.id,
         definition.workspace_scope,
     )?;
     session.definition = Some(definition.info(/* provider_available */ true));

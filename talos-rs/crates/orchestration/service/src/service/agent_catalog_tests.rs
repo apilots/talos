@@ -621,11 +621,10 @@ async fn open_agent_catalog_instance(
     let environment = runtime.environment();
     let coordinator = Arc::new(
         Coordinator::with_local_execution(
-            Arc::new(talos_router::RouterImpl::new()),
             session_store.clone(),
             node_store.clone(),
             LocalExecution::with_factory(
-                Arc::new(|_| Err(TalosError::internal("unused in catalog test"))),
+                Arc::new(|_, _| Err(TalosError::internal("unused in catalog test"))),
                 Some(environment.clone()),
                 runtime
                     .agent_inventory()

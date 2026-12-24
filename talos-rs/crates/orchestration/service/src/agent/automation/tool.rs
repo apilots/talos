@@ -17,7 +17,8 @@ impl AutomationControl for ModelControl {
                 .ok_or_else(TalosError::authorization_denied)?;
             let execution = &host.execution;
             let caller = &request.caller;
-            if self.session.agent_id != caller.agent_id
+            if self.session.provider_kind != caller.provider_kind
+                || self.session.bound_agent_id != caller.bound_agent_id
                 || self.session.session_id != caller.session_id
             {
                 return Err(TalosError::authorization_denied());

@@ -122,8 +122,8 @@ async fn retained_metadata_and_identity_do_not_wait_for_registration_retirement(
             .list_sessions(
                 &actor,
                 talos_types::SessionListRequest {
-                    include_agent_identity: false,
-                    agent_id: None,
+                    provider_kind: None,
+                    bound_agent_id: None,
                     node_id: Some(talos_types::LOCAL_COMPUTER_ID.into()),
                     limit: None,
                     offset: None,
@@ -454,7 +454,7 @@ async fn registration_removal_and_reregistration_preserve_sessions_projects_and_
         &actor,
         talos_types::talos::SessionSource::http(),
         talos_types::StartTurnRequest {
-            agent_id: None,
+            provider_kind: Some(talos_types::AgentProviderKind::Kernel),
             git_placement: None,
             node_id: Some(old_uuid.clone()),
             session_id: session_id.into(),
@@ -560,7 +560,7 @@ async fn registration_removal_and_reregistration_preserve_sessions_projects_and_
         &actor,
         talos_types::talos::SessionSource::http(),
         talos_types::StartTurnRequest {
-            agent_id: None,
+            provider_kind: Some(talos_types::AgentProviderKind::Kernel),
             git_placement: None,
             node_id: Some(new_uuid.clone()),
             session_id: session_id.into(),

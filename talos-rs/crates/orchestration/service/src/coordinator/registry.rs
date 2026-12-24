@@ -2,12 +2,15 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use agent_protocol::{AgentDefinitionObservation, AgentHarness, AgentResult};
+use talos_agent::ProviderInstanceKey;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_types::LOCAL_COMPUTER_ID;
+use talos_types::{AgentProviderKind, LOCAL_COMPUTER_ID};
 use tokio::sync::RwLock;
 
-/// Resolve one Agent endpoint owned by the local execution runtime.
-pub type HarnessFactory = Arc<dyn Fn(&str) -> AgentResult<Arc<dyn AgentHarness>> + Send + Sync>;
+/// Resolve one runtime harness owned by the local execution runtime.
+pub type HarnessFactory = Arc<
+    dyn Fn(AgentProviderKind, Option<&str>) -> AgentResult<Arc<dyn AgentHarness>> + Send + Sync,
+>;
 
 /// Local Agent inventory entry used for new-Session eligibility.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -172,12 +175,16 @@ impl AgentRegistry {
     }
 
     /// Resolve the local execution target (direct `ExecutionEngine` or mock `AgentHarness`).
-    pub(crate) fn target(&self, agent_id: &str) -> AgentResult<LocalTarget> {
+    pub(crate) fn target(
+        &self,
+        provider_kind: AgentProviderKind,
+        bound_agent_id: Option<&str>,
+    ) -> AgentResult<LocalTarget> {
         let local = self.local.as_ref().ok_or_else(execution_unavailable)?;
         match &local.backend {
             LocalExecutionBackend::Engine(engine) => Ok(LocalTarget::Engine(engine.clone())),
             LocalExecutionBackend::Factory(factory) => {
-                (factory)(agent_id).map(LocalTarget::Harness)
+                (factory)(provider_kind, bound_agent_id).map(LocalTarget::Harness)
             }
         }
     }
@@ -190,44 +197,67 @@ impl AgentRegistry {
     }
 
     /// Resolve a Harness through the local execution endpoint without consulting new-Session eligibility.
-    pub(crate) fn harness(&self, agent_id: &str) -> AgentResult<Arc<dyn AgentHarness>> {
+    pub(crate) fn harness(
+        &self,
+        provider_kind: AgentProviderKind,
+        bound_agent_id: Option<&str>,
+    ) -> AgentResult<Arc<dyn AgentHarness>> {
         let local = self.local.as_ref().ok_or_else(execution_unavailable)?;
         match &local.backend {
-            LocalExecutionBackend::Engine(engine) => engine.engine.harness(agent_id),
-            LocalExecutionBackend::Factory(factory) => (factory)(agent_id),
+            LocalExecutionBackend::Engine(engine) => engine.engine.harness(
+                &ProviderInstanceKey::for_session(provider_kind, bound_agent_id),
+            ),
+            LocalExecutionBackend::Factory(factory) => (factory)(provider_kind, bound_agent_id),
         }
     }
 
-    /// Verify that the local execution runtime is available and that `agent_id`
-    /// is enabled with an available Provider for starting a new conversation.
-    pub(crate) async fn ensure_new_session_eligible(&self, agent_id: &str) -> AgentResult<()> {
-        if agent_id.trim().is_empty() {
-            return Err(TalosError::new(
-                ErrorCode::InvalidRequest,
-                "Agent ID cannot be empty",
-            ));
-        }
+    /// Verify that the local execution runtime is available and that the requested
+    /// provider or bound Agent is enabled/available for starting a new conversation.
+    pub(crate) async fn ensure_new_session_eligible(
+        &self,
+        provider_kind: AgentProviderKind,
+        bound_agent_id: Option<&str>,
+    ) -> AgentResult<()> {
         let local = self.local.as_ref().ok_or_else(execution_unavailable)?;
-        let inventory = local.agent_inventory.read().await;
-        let entry = inventory.get(agent_id).ok_or_else(|| {
-            TalosError::new(
-                ErrorCode::ResourceNotFound,
-                format!("Agent '{agent_id}' is not available for new conversations"),
-            )
-        })?;
-        if !entry.enabled {
-            return Err(TalosError::new(
-                ErrorCode::Conflict,
-                "This Agent is disabled for new conversations.",
-            ));
+        match bound_agent_id {
+            None => match &local.backend {
+                LocalExecutionBackend::Engine(engine) => engine
+                    .engine
+                    .harness(&ProviderInstanceKey::Shared(provider_kind))
+                    .map(|_| ()),
+                LocalExecutionBackend::Factory(factory) => {
+                    (factory)(provider_kind, None).map(|_| ())
+                }
+            },
+            Some(agent_id) => {
+                if agent_id.trim().is_empty() {
+                    return Err(TalosError::new(
+                        ErrorCode::InvalidRequest,
+                        "Agent ID cannot be empty",
+                    ));
+                }
+                let inventory = local.agent_inventory.read().await;
+                let entry = inventory.get(agent_id).ok_or_else(|| {
+                    TalosError::new(
+                        ErrorCode::ResourceNotFound,
+                        format!("Agent '{agent_id}' is not available for new conversations"),
+                    )
+                })?;
+                if !entry.enabled {
+                    return Err(TalosError::new(
+                        ErrorCode::Conflict,
+                        "This Agent is disabled for new conversations.",
+                    ));
+                }
+                if !entry.provider_available {
+                    return Err(TalosError::new(
+                        ErrorCode::ProviderUnavailable,
+                        "Agent Provider is unavailable on this Computer.",
+                    ));
+                }
+                Ok(())
+            }
         }
-        if !entry.provider_available {
-            return Err(TalosError::new(
-                ErrorCode::ProviderUnavailable,
-                "Agent Provider is unavailable on this Computer.",
-            ));
-        }
-        Ok(())
     }
 }
 

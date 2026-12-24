@@ -3,7 +3,7 @@ use talos_config::{AgentConfig, AgentDefinitionConfig, AgentKernelConfig, AgentP
 use super::*;
 
 #[test]
-fn loader_builds_synthesized_default_definition() {
+fn loader_returns_empty_when_no_user_agents_are_configured() {
     let config = AgentConfig {
         name: "Talos".to_string(),
         ..Default::default()
@@ -11,10 +11,7 @@ fn loader_builds_synthesized_default_definition() {
 
     let definitions = AgentDefinitionLoader::load(&config).expect("definitions should load");
 
-    assert_eq!(definitions.len(), 1);
-    let definition = &definitions[0];
-    assert_eq!(definition.id, "default");
-    assert_eq!(definition.name, "Talos");
+    assert!(definitions.is_empty());
 }
 
 #[test]
@@ -80,7 +77,7 @@ fn loader_rejects_duplicate_agent_ids() {
 }
 
 #[test]
-fn managed_personal_definition_keeps_implicit_default_dynamic() {
+fn managed_personal_definition_does_not_synthesize_default_agent() {
     let mut config = AgentConfig {
         name: "Configured name".into(),
         ..Default::default()
@@ -95,18 +92,9 @@ fn managed_personal_definition_keeps_implicit_default_dynamic() {
     });
 
     let definitions = AgentDefinitionLoader::load(&config).unwrap();
-    let default = definitions
-        .iter()
-        .find(|definition| definition.id == "default")
-        .unwrap();
 
-    assert_eq!(definitions[0].id, "default");
-    assert_eq!(default.name, "Configured name");
-    assert!(matches!(
-        &default.provider,
-        AgentProviderConfig::Kernel { kernel }
-            if kernel.prompt.agent_name == config.kernel.prompt.agent_name
-    ));
+    assert_eq!(definitions.len(), 1);
+    assert_eq!(definitions[0].id, "personal");
 }
 
 #[test]

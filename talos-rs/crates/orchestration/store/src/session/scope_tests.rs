@@ -17,7 +17,8 @@ fn record(
     current_directory: Option<PathBuf>,
 ) -> SessionRecord {
     SessionRecord {
-        agent_id: "agent-a".to_string(),
+        provider_kind: talos_types::AgentProviderKind::Kernel,
+        bound_agent_id: None,
         user_id: user_id.to_string(),
         source_type: SessionSourceType::Im,
         source_provider: SessionSourceProvider::Telegram,
@@ -338,7 +339,8 @@ async fn session_kind_is_derived_as_standard_across_create_list_restart_and_fork
 
     let store = SqliteSessionStore::new(storage.clone()).await.unwrap();
     let mut source = record("source-session", "alice", None, None);
-    source.agent_id = "agent".into();
+    source.provider_kind = crate::execution::test_fixtures::session().provider_kind;
+    source.bound_agent_id = crate::execution::test_fixtures::session().bound_agent_id;
     source.workspace_id = "workspace".into();
     let default_selection = ModelSelection {
         agent_options: None,
@@ -471,7 +473,8 @@ async fn session_kind_is_derived_as_standard_across_create_list_restart_and_fork
     for (item, _) in &final_hydrated {
         assert_eq!(item.session_kind, talos_types::SessionKind::Standard);
         let wire = serde_json::to_value(talos_types::SessionInfo {
-            agent_id: Some(item.agent_id.clone()),
+            provider_kind: item.provider_kind,
+            bound_agent_id: item.bound_agent_id.clone(),
             node_id: talos_types::LOCAL_COMPUTER_ID.into(),
             id: item.id.clone(),
             session_kind: item.session_kind,

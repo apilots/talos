@@ -8,7 +8,8 @@ use talos_agent_api::{AgentEventPayload, AgentRunMetrics, AgentStopReason, Agent
 fn request() -> SessionTimelineRequest {
     SessionTimelineRequest {
         session_id: "session".into(),
-        agent_id: "agent".into(),
+        provider_kind: session().provider_kind,
+        bound_agent_id: session().bound_agent_id,
         delivery: true,
         ..Default::default()
     }
@@ -70,7 +71,8 @@ async fn fixture(compaction: bool) -> (tempfile::TempDir, SqliteExecutionStore) 
         .await
         .unwrap();
     let mut record = crate::test_support::test_session_record("session");
-    record.agent_id = "agent".into();
+    record.provider_kind = session().provider_kind;
+    record.bound_agent_id = session().bound_agent_id;
     record.user_id = "alice".into();
     record.workspace_id = "workspace".into();
     sessions.insert_session_record(&record).await.unwrap();
@@ -325,16 +327,17 @@ async fn failed_turn_does_not_count_messages_or_leave_turn_usage() {
 async fn foreign_account_agent_and_generation_cannot_acknowledge_another_journal() {
     let (_dir, store) = fixture(false).await;
     let offset = finish(&store, 3, false).await;
-    for (user, agent, generation) in [
-        ("bob", "agent", 0),
-        ("alice", "other", 0),
-        ("alice", "agent", 1),
+    for (user, bound_agent_id, generation) in [
+        ("bob", session().bound_agent_id, 0),
+        ("alice", Some("other".into()), 0),
+        ("alice", session().bound_agent_id, 1),
     ] {
         assert!(store
             .session_timeline(
                 user,
                 SessionTimelineRequest {
-                    agent_id: agent.into(),
+                    provider_kind: session().provider_kind,
+                    bound_agent_id,
                     generation,
                     acknowledge_offset: Some(offset),
                     ..request()
@@ -464,7 +467,8 @@ async fn normal_and_compaction_usage_replay_after_restart_is_counted_once() {
             .await
             .unwrap();
         let mut record = crate::test_support::test_session_record("session");
-        record.agent_id = "agent".into();
+        record.provider_kind = session().provider_kind;
+        record.bound_agent_id = session().bound_agent_id;
         record.user_id = "alice".into();
         record.workspace_id = "workspace".into();
         sessions.insert_session_record(&record).await.unwrap();

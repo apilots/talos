@@ -125,7 +125,14 @@ async fn cleared_input_key_does_not_cancel_the_next_turn() {
             .history_cursor,
     );
     let provider = FakeProvider::new(FakeMode::Release);
-    let harness = DefaultAgentHarness::new(scope.agent_id, provider.clone(), store.clone());
+    let harness = DefaultAgentHarness::new(
+        talos_agent::ProviderInstanceKey::for_session(
+            scope.provider_kind,
+            scope.bound_agent_id.as_deref(),
+        ),
+        provider.clone(),
+        store.clone(),
+    );
     let run = harness.start(params).await.unwrap();
     run.admission.permit.consume().await.unwrap();
     provider.wait_started().await;

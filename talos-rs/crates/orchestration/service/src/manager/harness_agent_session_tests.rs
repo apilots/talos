@@ -10,8 +10,13 @@ async fn personal_subagents_inherit_the_admitted_parent_scope_and_resume() {
         .create(context(), create())
         .await
         .unwrap();
-    let harness = execution.router.harness(&definition.agent_id).unwrap();
-    let root = run(&execution, &definition.agent_id, "ignored");
+    let harness = execution
+        .harnesses
+        .harness(&talos_agent::ProviderInstanceKey::Agent(
+            definition.agent_id.clone(),
+        ))
+        .unwrap();
+    let root = run(&execution, Some(&definition.agent_id), "ignored");
     let root_id = root.context.session.session_id.clone();
     admit(harness.as_ref(), root.clone()).await;
     let parent = execution
@@ -91,8 +96,13 @@ async fn personal_subagent_admission_keeps_the_fixed_root_and_owner_boundary() {
         .create(context(), create())
         .await
         .unwrap();
-    let harness = execution.router.harness(&definition.agent_id).unwrap();
-    let root = run(&execution, &definition.agent_id, "ignored");
+    let harness = execution
+        .harnesses
+        .harness(&talos_agent::ProviderInstanceKey::Agent(
+            definition.agent_id.clone(),
+        ))
+        .unwrap();
+    let root = run(&execution, Some(&definition.agent_id), "ignored");
     admit(harness.as_ref(), root.clone()).await;
     let mut child = root.clone();
     child.context.session.session_id = "child-session".into();
@@ -149,8 +159,13 @@ async fn personal_subagent_admission_keeps_the_fixed_root_and_owner_boundary() {
 async fn personal_subagent_fix_preserves_ordinary_admission_without_a_saved_parent() {
     let home = tempfile::tempdir().unwrap();
     let execution = build_execution_runtime(home.path()).await;
-    let harness = execution.router.harness("default").unwrap();
-    let mut child = run(&execution, "default", "ordinary-child");
+    let harness = execution
+        .harnesses
+        .harness(&talos_agent::ProviderInstanceKey::Shared(
+            AgentProviderKind::Kernel,
+        ))
+        .unwrap();
+    let mut child = run(&execution, None, "ordinary-child");
     child.context.working_directory = None;
     child.context.tree_identity = SessionTreeIdentity::Subagent {
         parent: AgentTurnRef::new("ordinary-root", "turn-parent"),
@@ -181,7 +196,7 @@ async fn personal_subagent_fix_preserves_ordinary_admission_without_a_saved_pare
 
     // A legacy directory may contain an ordinary parent without a journal.
     // Import that topology under an admitted root, retaining the absent parent scope.
-    let mut root = run(&execution, "default", "root");
+    let mut root = run(&execution, None, "root");
     root.context.working_directory = None;
     admit(harness.as_ref(), root.clone()).await;
     let path = AgentPath::root().join("parent").unwrap();
@@ -193,7 +208,8 @@ async fn personal_subagent_fix_preserves_ordinary_admission_without_a_saved_pare
             path,
             parent,
         },
-        agent_id: "default".into(),
+        provider_kind: AgentProviderKind::Kernel,
+        bound_agent_id: None,
         model_selection: None,
         created_at: 1,
         last_activity: 1,

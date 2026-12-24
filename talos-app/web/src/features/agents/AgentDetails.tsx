@@ -21,9 +21,9 @@ export function AgentDetails({ agent, active, computer }: { active: boolean; age
   const identity = useWorkspaceDoc("identity", agent.agentRef, active && reachable);
   const memory = useWorkspaceDoc("memory", agent.agentRef, active && reachable && memoryOpen);
   const native = agent.providerKind !== "kernel";
-  const session = useSessionQuery(agent.conversationSessionId ?? "", active && Boolean(agent.conversationSessionId), { includeAgentIdentity: true });
+  const session = useSessionQuery(agent.conversationSessionId ?? "", active && Boolean(agent.conversationSessionId));
   const boundSession = session.data && session.data.id === agent.conversationSessionId &&
-    session.data.agentId === agent.agentRef.agentId && session.data.nodeId === agent.agentRef.nodeId
+    session.data.boundAgentId === agent.agentRef.agentId && session.data.nodeId === agent.agentRef.nodeId
     ? session.data : undefined;
   const activeTurn = useActiveTurnQuery(agent.conversationSessionId ?? "", active && tab === "activity" && Boolean(boundSession));
   const running = boundSession && activeTurn.data?.activeTurn;

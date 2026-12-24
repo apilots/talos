@@ -1,7 +1,6 @@
 #[allow(clippy::module_inception)]
 mod coordinator;
 mod registry;
-mod router;
 mod r#trait;
 
 #[cfg(test)]
@@ -14,8 +13,6 @@ pub use registry::{
     HarnessFactory, LocalAgentAvailability, LocalExecution, LocalExecutionBackend,
     LocalExecutionEngine,
 };
-pub(crate) use router::AgentRouter;
-pub use router::AgentSelectionParams;
 
 // Re-export commonly used items
 pub mod prelude {

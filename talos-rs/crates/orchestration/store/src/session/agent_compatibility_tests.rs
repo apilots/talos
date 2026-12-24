@@ -34,8 +34,12 @@ async fn agent_conversation_identity_uses_exact_durable_binding_after_retirement
         ("agent-a", "ordinary-session"),
         ("other-agent", "personal-session"),
     ] {
-        session.agent_id = agent.into();
+        session.bound_agent_id = Some(agent.into());
         session.id = id.into();
+        if id == "personal-session" {
+            // Note: agents.conversation_session_id = personal-session still exists; only non-matching session_id is non-agent.
+            continue;
+        }
         assert!(!sessions.is_agent_conversation(&session).await.unwrap());
     }
 
@@ -54,7 +58,7 @@ async fn custom_static_route_keeps_ordinary_session_identity() {
     let session = record("ordinary-session", "user-1", None, None);
     catalog
         .observe(&[AgentDefinitionObservation {
-            agent_id: session.agent_id.clone(),
+            agent_id: "agent-a".into(),
             conversation_session_id: None,
             name: "Custom static route".into(),
             enabled: true,

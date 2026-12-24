@@ -63,9 +63,9 @@ pub use talos_types::talos::{
 };
 pub use talos_types::RecoverTimelineRequest;
 pub use talos_types::{
-    AgentPath, AgentTreeNode, AgentTreeSnapshot, AgentTurnRef, AuthLogoutRequest,
-    AuthLogoutResponse, AuthSessionClearRequest, AuthSessionClearResponse, AuthSessionReadRequest,
-    AuthSessionReadResponse, AuthSessionSnapshot, AuthSessionUserSnapshot,
+    AgentPath, AgentProviderKind, AgentTreeNode, AgentTreeSnapshot, AgentTurnRef,
+    AuthLogoutRequest, AuthLogoutResponse, AuthSessionClearRequest, AuthSessionClearResponse,
+    AuthSessionReadRequest, AuthSessionReadResponse, AuthSessionSnapshot, AuthSessionUserSnapshot,
     CloudLoginCancelResponse, CollaborationToolResult, ConfigDeleteRequest, ConfigDeleteResponse,
     ConfigGetRequest, ConfigReloadRequest, ConfigReloadResponse, ConfigResponse,
     ConfigUpdateRequest, ConfigValue, ContextUsage, CustomProviderConfig, DocUpdateRequest,

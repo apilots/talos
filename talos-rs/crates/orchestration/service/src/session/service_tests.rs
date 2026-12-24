@@ -77,11 +77,14 @@ pub(super) fn create_session_params(
     target_agent: &str,
     model_selection: Option<ModelSelection>,
 ) -> CreateSessionParams {
+    let bound_agent_id = (target_agent != "default" && target_agent != "custom-route")
+        .then(|| target_agent.to_owned());
     CreateSessionParams {
         session_id: None,
         source,
         user_id: "user-1".to_string(),
-        target_agent: target_agent.to_string(),
+        provider_kind: talos_types::AgentProviderKind::Kernel,
+        bound_agent_id,
         model_selection,
         conf: None,
         workspace_id: "default".to_string(),
@@ -118,7 +121,8 @@ async fn agent_context_is_built_once_from_session_authorities() {
         }),
         session: AgentSessionContext {
             definition: None,
-            agent_id: "agent-1".to_string(),
+            provider_kind: talos_types::AgentProviderKind::Kernel,
+            bound_agent_id: Some("agent-1".into()),
             session_id: identity.session_id.clone(),
             workspace: expected_workspace.clone(),
         },
@@ -142,7 +146,8 @@ async fn agent_context_is_built_once_from_session_authorities() {
         service.build_agent_session_context(&session).await.unwrap(),
         AgentSessionContext {
             definition: None,
-            agent_id: session.agent_id.clone(),
+            provider_kind: session.provider_kind,
+            bound_agent_id: session.bound_agent_id.clone(),
             session_id: session.id.clone(),
             workspace: expected_workspace,
         }
@@ -385,7 +390,8 @@ async fn create_session_persists_one_model_selection_in_conf() {
         .unwrap()
         .unwrap();
     assert_eq!(saved.id, session.id);
-    assert_eq!(saved.agent_id, session.agent_id);
+    assert_eq!(saved.provider_kind, session.provider_kind);
+    assert_eq!(saved.bound_agent_id, session.bound_agent_id);
     assert_eq!(
         service
             .load_record(&session.id)
@@ -463,7 +469,7 @@ async fn session_without_explicit_model_selection_is_rejected_without_writing() 
         .unwrap()
         .unwrap();
     let error = service
-        .list_sessions(SessionQuery::default(), false)
+        .list_sessions(SessionQuery::default())
         .await
         .expect_err("persisted session without model selection must fail");
 
@@ -787,7 +793,7 @@ async fn list_sessions_and_load_record_hydrate_unified_columns_without_execution
     storage
         .execute(
             "UPDATE sessions SET active_turn_id = 'turn-live',
-                binding_json = json_object('session_id', 's-first', 'agent_id', agent_id,
+                binding_json = json_object('session_id', 's-first', 'provider_kind', provider_kind,
                     'workspace', json_object('workspace_id', workspace_id, 'user_id', user_id, 'root', ''),
                     '_execution_scope', json_object('tree_identity', json_object('type', 'primary'), 'last_activity', 300),
                     '_cleared_context', json_object('tree_identity', json_object('type', 'primary'), 'project_id', NULL, 'working_directory', NULL, 'environment', NULL, 'model_selection', NULL, 'permission_mode', NULL))
@@ -837,7 +843,7 @@ async fn list_sessions_and_load_record_hydrate_unified_columns_without_execution
         .unwrap();
 
     let entries = service
-        .list_sessions(SessionQuery::default(), false)
+        .list_sessions(SessionQuery::default())
         .await
         .unwrap();
     assert_eq!(entries.len(), 2);
@@ -853,17 +859,14 @@ async fn list_sessions_and_load_record_hydrate_unified_columns_without_execution
     assert!(!entries[1].has_active_turn);
 
     let paged = service
-        .list_sessions(
-            SessionQuery {
-                after: Some(SessionPageCursor {
-                    timestamp: 300_000,
-                    session_id: "s-first".to_string(),
-                }),
-                limit: Some(1),
-                ..Default::default()
-            },
-            false,
-        )
+        .list_sessions(SessionQuery {
+            after: Some(SessionPageCursor {
+                timestamp: 300_000,
+                session_id: "s-first".to_string(),
+            }),
+            limit: Some(1),
+            ..Default::default()
+        })
         .await
         .unwrap();
     assert_eq!(paged.len(), 1);

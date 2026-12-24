@@ -60,11 +60,13 @@ pub struct FakeProvider {
     close_fails: bool,
     pub shutdown_called: Arc<AtomicBool>,
     pub(super) shutdown_count: Arc<AtomicUsize>,
+    waiting_session: Option<String>,
 }
 
 #[derive(Clone)]
 pub struct FakeSession {
     provider: FakeProvider,
+    session_id: String,
 }
 
 impl FakeProvider {
@@ -105,7 +107,18 @@ impl FakeProvider {
             close_fails: false,
             shutdown_called: Arc::new(AtomicBool::new(false)),
             shutdown_count: Default::default(),
+            waiting_session: None,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_waiting_session(mut self, session_id: impl Into<String>) -> Self {
+        self.waiting_session = Some(session_id.into());
+        self.capabilities.user_actions = vec![
+            AgentUserActionKind::Question,
+            AgentUserActionKind::SandboxApproval,
+        ];
+        self
     }
 
     #[cfg(test)]
@@ -154,7 +167,7 @@ impl AgentProvider for FakeProvider {
 
     async fn session(
         &self,
-        _context: AgentSessionContext,
+        context: AgentSessionContext,
         control: AgentOperationControl,
     ) -> AgentResult<Self::Session> {
         self.session_requested.store(true, Ordering::Release);
@@ -186,6 +199,7 @@ impl AgentProvider for FakeProvider {
         }
         Ok(FakeSession {
             provider: self.clone(),
+            session_id: context.session_id,
         })
     }
 
@@ -205,7 +219,12 @@ impl AgentSession for FakeSession {
             .push(turn.continuation.clone());
         self.provider.started.store(true, Ordering::Release);
         self.provider.started_notify.notify_waiters();
-        match self.provider.mode {
+        let mode = if self.provider.waiting_session.as_deref() == Some(self.session_id.as_str()) {
+            FakeMode::Waiting
+        } else {
+            self.provider.mode
+        };
+        match mode {
             FakeMode::Release => {
                 tokio::select! {
                     () = self.provider.release.notified() => completed(),
@@ -443,7 +462,8 @@ pub fn context(identity: AgentTurnRef) -> AgentContext {
         history_cursor: None,
         session: AgentSessionContext {
             definition: None,
-            agent_id: "agent-1".to_string(),
+            provider_kind: talos_types::AgentProviderKind::Kernel,
+            bound_agent_id: Some("agent-1".into()),
             session_id: identity.session_id,
             workspace: workspace(),
         },
@@ -463,7 +483,8 @@ pub fn context(identity: AgentTurnRef) -> AgentContext {
 pub fn session_params() -> AgentSessionContext {
     AgentSessionContext {
         definition: None,
-        agent_id: "agent-1".to_string(),
+        provider_kind: talos_types::AgentProviderKind::Kernel,
+        bound_agent_id: Some("agent-1".into()),
         session_id: "session-1".to_string(),
         workspace: workspace(),
     }
@@ -511,6 +532,10 @@ pub(super) async fn harness_fixture(
     provider: FakeProvider,
 ) -> (tempfile::TempDir, super::DefaultAgentHarness<FakeProvider>) {
     let (directory, journal) = execution_store().await;
-    let harness = super::DefaultAgentHarness::new(TEST_AGENT_ID.to_string(), provider, journal);
+    let harness = super::DefaultAgentHarness::new(
+        talos_agent::ProviderInstanceKey::Agent(TEST_AGENT_ID.into()),
+        provider,
+        journal,
+    );
     (directory, harness)
 }

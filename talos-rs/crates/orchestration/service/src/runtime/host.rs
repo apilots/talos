@@ -99,7 +99,7 @@ impl crate::runtime::ExecutionRuntime {
         let manager = self.build_manager(Some(execution.session_owner()));
         let execution = execution
             .with_environment(Arc::new(manager))
-            .with_runtime_routes(self.router.clone(), self.worktrees.clone())
+            .with_runtime_routes(self.harnesses.clone(), self.worktrees.clone())
             .with_execution_store(self.execution_store.clone());
         let finished = execution.stopped_token();
         let host = Arc::new(ExecutionHost {

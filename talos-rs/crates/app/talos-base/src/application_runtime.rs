@@ -5,7 +5,6 @@ use talos_auth::{AuthService, CloudAuthService, OpenModeUserService, UserService
 use talos_config::Config;
 use talos_error::TalosResult;
 use talos_gateway::{Gateway, ServiceGateway};
-use talos_router::{Binding, MatchRule, Router, RouterImpl};
 use talos_service::coordinator::Coordinator;
 use talos_service::manager::files::FileService;
 use talos_service::{TalosService, TimelineEventService};
@@ -88,23 +87,6 @@ pub(crate) async fn build_application_runtime_with_policy(
     } else {
         None
     };
-    let router: Arc<dyn Router> = Arc::new(RouterImpl::new());
-    // A missing Provider must never redirect a default binding to a different Agent.
-    let default_agent_id = talos_agent::AgentDefinitionLoader::load(&config.agent)?
-        .into_iter()
-        .min_by_key(|definition| !definition.enabled)
-        .ok_or_else(|| {
-            talos_error::TalosError::internal("Product routing has no Agent definition.")
-        })?
-        .id;
-    router
-        .add_binding(Binding {
-            id: "default_binding".to_string(),
-            agent_id: default_agent_id,
-            rule: MatchRule::Default,
-            priority: 1,
-        })
-        .await?;
     use talos_service::coordinator::{LocalAgentAvailability, LocalExecution};
     use talos_store::node::NodeStore;
     let (execution_host, local_execution, embedded) = if let Some(execution) = &execution {
@@ -145,12 +127,11 @@ pub(crate) async fn build_application_runtime_with_policy(
     };
     let coordinator = Arc::new(match local_execution {
         Some(local_execution) => Coordinator::with_local_execution(
-            router,
             session_store.clone(),
             node_store.clone(),
             local_execution,
         )?,
-        None => Coordinator::new(router, session_store.clone(), node_store.clone()),
+        None => Coordinator::new(session_store.clone(), node_store.clone()),
     });
     let agent_catalog = Arc::new(talos_store::agent::SqliteAgentStore::new(storage.clone()));
     let product_nodes = if runtime_policy == talos_types::RuntimePolicy::SharedServer {
@@ -526,7 +507,7 @@ pub(crate) async fn build_product_runtime(
             Vec::new(),
         ),
         None => talos_service::coordinator::LocalExecution::with_factory(
-            Arc::new(|_| {
+            Arc::new(|_, _| {
                 Err(talos_error::TalosError::new(
                     talos_error::ErrorCode::ServiceUnavailable,
                     "No existing execution journal.",
@@ -537,7 +518,6 @@ pub(crate) async fn build_product_runtime(
         ),
     };
     let coordinator = Arc::new(Coordinator::with_local_execution(
-        Arc::new(RouterImpl::new()),
         stores.session_store_impl.clone(),
         stores.node_store,
         local_execution,

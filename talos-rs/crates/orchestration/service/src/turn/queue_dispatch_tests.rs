@@ -529,7 +529,8 @@ async fn automation_settlement_warning_preserves_usage_cleanup_and_queued_work()
             caller: talos_types::AgentCaller {
                 session_id: session.id,
                 turn_id: identity.turn_id.clone(),
-                agent_id: session.agent_id,
+                provider_kind: session.provider_kind,
+                bound_agent_id: session.bound_agent_id,
             },
             call_id: "create".into(),
             action: talos_types::AutomationAction::Goal {
@@ -721,7 +722,7 @@ async fn failed_projection_and_settlement_retry_without_another_submission() {
     sqlx::query("CREATE TRIGGER reject_projection BEFORE UPDATE OF delivered_offset ON sessions BEGIN SELECT RAISE(FAIL,'projection-unavailable'); END").execute(talos_store::test_fixtures::pool(&execution_journal(&execution))).await.unwrap();
     *execution.hold_running_turn.lock().unwrap() = true;
     let request = StartTurnRequest {
-        agent_id: None,
+        provider_kind: Some(talos_types::AgentProviderKind::Kernel),
         git_placement: None,
         node_id: None,
         session_id: "s1".into(),
@@ -944,7 +945,7 @@ async fn unknown_command_replays_execution_admission_before_rebuilding_input() {
     *execution.admission_fault.lock().unwrap() = crate::test_runtime::AdmissionFault::AfterCommit;
     create_test_session_record(&service, store.clone()).await;
     let request = StartTurnRequest {
-        agent_id: None,
+        provider_kind: Some(talos_types::AgentProviderKind::Kernel),
         git_placement: None,
         node_id: None,
         session_id: "s1".into(),

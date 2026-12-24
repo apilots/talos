@@ -7,7 +7,7 @@ pub(crate) use talos_store::test_support::{
     TestExecutionEvents,
 };
 
-use crate::coordinator::{AgentCoordinator, AgentSelectionParams};
+use crate::coordinator::AgentCoordinator;
 use agent_protocol::{
     AgentAdmission, AgentContext, AgentInputParams, AgentInterruptParams, AgentRunExecution,
     AgentRunParams, AgentSessionContext,
@@ -32,7 +32,7 @@ pub(crate) async fn run_test_migrations(pool: &SqlitePool) {
 
 pub(crate) fn start_turn_request(session_id: &str, text: &str) -> talos_types::StartTurnRequest {
     talos_types::StartTurnRequest {
-        agent_id: None,
+        provider_kind: Some(talos_types::AgentProviderKind::Kernel),
         git_placement: None,
         node_id: None,
         session_id: session_id.to_string(),
@@ -228,17 +228,15 @@ macro_rules! impl_delegate_agent_coordinator {
             fn session_gate(&self) -> Option<crate::turn::session_gate::SessionGate> {
                 self.delegate.session_gate()
             }
-            async fn resolve_agent(&self, params: AgentSelectionParams) -> TalosResult<String> {
-                self.delegate.resolve_agent(params).await
-            }
             async fn ensure_new_session_eligible(
                 &self,
-                agent_id: &str,
+                provider_kind: talos_types::AgentProviderKind,
+                bound_agent_id: Option<&str>,
                 user_id: &str,
                 target_node_id: Option<&str>,
             ) -> TalosResult<()> {
                 self.delegate
-                    .ensure_new_session_eligible(agent_id, user_id, target_node_id)
+                    .ensure_new_session_eligible(provider_kind, bound_agent_id, user_id, target_node_id)
                     .await
             }
             async fn interrupt(
@@ -331,7 +329,8 @@ macro_rules! impl_noop_agent_coordinator {
         impl AgentCoordinator for $ty {
             async fn ensure_new_session_eligible(
                 &self,
-                _agent_id: &str,
+                _provider_kind: talos_types::AgentProviderKind,
+                _bound_agent_id: Option<&str>,
                 _user_id: &str,
                 target_node_id: Option<&str>,
             ) -> TalosResult<()> {
@@ -382,11 +381,6 @@ pub(crate) use impl_noop_agent_coordinator;
 pub(crate) struct NoopAgentCoordinator;
 
 impl_noop_agent_coordinator!(NoopAgentCoordinator {
-    async fn resolve_agent(&self, _params: AgentSelectionParams) -> TalosResult<String> {
-        Ok("default".to_string())
-    }
-
-
     async fn interrupt(&self, _params: AgentInterruptParams) -> TalosResult<AgentInterruptOutcome> {
         Ok(AgentInterruptOutcome::Cancelled)
     }

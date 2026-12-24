@@ -154,7 +154,8 @@ async fn child_record(store: &SqliteExecutionStore) -> crate::session::SessionRe
         .is_none()
     {
         let mut record = crate::test_support::test_session_record("child");
-        record.agent_id = "agent".into();
+        record.provider_kind = session().provider_kind;
+        record.bound_agent_id = session().bound_agent_id;
         record.user_id = "alice".into();
         record.workspace_id = "workspace".into();
         sessions.insert_session_record(&record).await.unwrap();

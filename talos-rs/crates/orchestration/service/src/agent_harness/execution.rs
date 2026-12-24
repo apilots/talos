@@ -65,7 +65,7 @@ where
     /// Admit one logical Turn and return its paused execution delivery.
     pub async fn start(&self, mut params: AgentRunParams) -> AgentResult<AgentRunExecution> {
         params.validate()?;
-        self.validate_agent_id(&params.context.session.agent_id)?;
+        self.validate_session_context(&params.context.session)?;
         if let Some(events) = self.admitted_run(&params).await? {
             return self.replay(params.context.session, events).await;
         }
@@ -193,7 +193,7 @@ where
         params: AgentInterruptParams,
     ) -> AgentResult<AgentInterruptOutcome> {
         let _admission = self.inner.admission_gate.lock().await;
-        self.validate_agent_id(&params.agent_id)?;
+        self.validate_session_binding(params.provider_kind, params.bound_agent_id.as_deref())?;
         let identity = params.identity;
         if !self.inner.active.contains_key(&identity.session_id) {
             if let Some(session) = self
@@ -202,7 +202,7 @@ where
                 .session_scope(&identity.session_id)
                 .await?
             {
-                self.validate_agent_id(&session.agent_id)?;
+                self.validate_session_context(&session)?;
                 if let Some((
                     event,
                     agent_protocol::AgentExecutionSettlement::WaitingForInput { .. },

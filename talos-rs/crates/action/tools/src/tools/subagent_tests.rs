@@ -242,7 +242,8 @@ async fn all_tools_delegate_with_trusted_parent_identity() {
         Call::Spawn(request)
             if request.caller.session_id == "parent-1"
                 && request.caller.turn_id == "parent-turn"
-                && request.caller.agent_id == "default"
+                && request.caller.provider_kind == talos_types::AgentProviderKind::Kernel
+                && request.caller.bound_agent_id.as_deref() == Some("default")
     ));
     assert!(matches!(
         &calls[1],

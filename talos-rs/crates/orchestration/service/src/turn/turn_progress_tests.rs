@@ -24,8 +24,11 @@ async fn submit_start_turn_records_completed_turn_progress() {
             .lock()
             .unwrap()
             .last()
-            .map(|request| request.context.session.agent_id.as_str()),
-        Some("default")
+            .map(|request| (
+                request.context.session.provider_kind,
+                request.context.session.bound_agent_id.clone()
+            )),
+        Some((talos_types::AgentProviderKind::Kernel, None))
     ));
     assert_eq!(progress(&service, &store).await, 2);
     let binding = store.get_session_record("s1").await.unwrap().unwrap();

@@ -12,6 +12,7 @@ fn test_tool_execution_context(workspace_dir: &Path) -> ToolExecutionContext {
         session_id: "agent-a1".to_string(),
         turn_id: "turn-1".to_string(),
         agent_id: "agent-a1".to_string(),
+        bound_agent_id: None,
         workspace_id: "default".to_string(),
         user_id: "talos".to_string(),
         project_root: None,

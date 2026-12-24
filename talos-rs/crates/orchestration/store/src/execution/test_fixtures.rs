@@ -9,7 +9,8 @@ use talos_agent_api::{
 pub fn session() -> AgentSessionContext {
     AgentSessionContext {
         definition: None,
-        agent_id: "agent".into(),
+        provider_kind: talos_types::AgentProviderKind::Kernel,
+        bound_agent_id: None,
         session_id: "session".into(),
         workspace: talos_config::EffectiveWorkspace {
             workspace_id: "workspace".into(),
@@ -33,7 +34,8 @@ pub fn command() -> AgentExecutionCommand {
         params: Box::new(AgentInputParams {
             session_input: None,
             command: None,
-            agent_id: "agent".into(),
+            provider_kind: talos_types::AgentProviderKind::Kernel,
+            bound_agent_id: None,
             identity: AgentTurnRef::new("session", "turn"),
             input: AgentMessage {
                 message_id: "message".into(),
@@ -146,7 +148,7 @@ pub async fn seed_events(
         ..session()
     };
     let lease = std::sync::Arc::new(store.session_gate(session_id)?.write_owned().await);
-    sqlx::query("INSERT INTO sessions(session_key,user_id,agent_id,workspace_id,binding_json,generation) VALUES(?,?,?,?,?,?)
+    sqlx::query("INSERT INTO sessions(session_key,user_id,provider_kind,workspace_id,binding_json,generation) VALUES(?,?,?,?,?,?)
         ON CONFLICT(session_key) DO UPDATE SET
             binding_json=excluded.binding_json,
             workspace_id=CASE WHEN sessions.settings IS NULL THEN excluded.workspace_id ELSE sessions.workspace_id END,
@@ -156,7 +158,7 @@ pub async fn seed_events(
         WHERE sessions.binding_json IS NULL OR sessions.generation<excluded.generation")
         .bind(session_id)
         .bind(&binding.workspace.user_id)
-        .bind(&binding.agent_id)
+        .bind(binding.provider_kind.as_str())
         .bind(&binding.workspace.workspace_id)
         .bind(encode(&binding)?)
         .bind(generation as i64)
@@ -354,7 +356,8 @@ pub async fn acknowledge(
             &scope.workspace.user_id,
             agent_protocol::SessionTimelineRequest {
                 session_id: cursor.session_id.clone(),
-                agent_id: scope.agent_id,
+                provider_kind: scope.provider_kind,
+                bound_agent_id: scope.bound_agent_id,
                 generation: cursor.generation,
                 delivery: true,
                 acknowledge_offset: Some(cursor.offset),

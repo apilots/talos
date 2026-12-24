@@ -88,7 +88,7 @@ async fn memory_formation_retains_usage_and_replays_without_another_provider_cal
         let inner = FakeProvider::new(FakeMode::Release);
         let calls = Arc::new(AtomicUsize::new(0));
         let harness = DefaultAgentHarness::new(
-            TEST_AGENT_ID.into(),
+            talos_agent::ProviderInstanceKey::Agent(TEST_AGENT_ID.into()),
             MemoryProvider {
                 inner: inner.clone(),
                 calls: calls.clone(),
@@ -142,7 +142,7 @@ async fn memory_cancellation_keeps_usage_and_excludes_session_maintenance() {
         let inner = FakeProvider::new(FakeMode::Release);
         let started = Arc::new(tokio::sync::Notify::new());
         let raw = DefaultAgentHarness::new(
-            TEST_AGENT_ID.into(),
+            talos_agent::ProviderInstanceKey::Agent(TEST_AGENT_ID.into()),
             MemoryProvider {
                 inner: inner.clone(),
                 calls: Default::default(),

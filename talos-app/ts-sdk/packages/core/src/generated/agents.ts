@@ -120,9 +120,13 @@ export type ModelListRequest = {
  */
 nodeId?: string,
 /**
- * Query a bound Agent by ID or discover a Provider by kind before creation. Supply at most one.
+ * Provider to inspect; mutually exclusive with `agent_id`. Omitted defaults to the Kernel Provider.
  */
-agentId?: string, providerKind?: AgentProviderKind,
+providerKind?: AgentProviderKind | null,
+/**
+ * Bound Agent to inspect; mutually exclusive with `provider_kind`.
+ */
+agentId?: string | null,
 /**
  * Force a fresh Provider probe and rewrite the persisted observation snapshot.
  */

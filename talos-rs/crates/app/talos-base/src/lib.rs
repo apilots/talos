@@ -140,6 +140,10 @@ pub struct TalosApplicationRuntime {
     pub gateway: Arc<dyn Gateway>,
     pub coordinator: Arc<Coordinator>,
     #[cfg(test)]
+    #[cfg_attr(
+        not(any(feature = "server", feature = "relay-client")),
+        expect(dead_code)
+    )]
     pub(crate) session_store: Arc<dyn talos_store::session::SessionStore>,
     automation: Automation,
     _native_job_host: Arc<dyn talos_service::NativeJobHost>,

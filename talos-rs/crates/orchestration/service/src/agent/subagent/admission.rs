@@ -46,7 +46,8 @@ impl SubagentService {
             .ok_or_else(TalosError::authorization_denied)?;
         let created_at = chrono::Utc::now().timestamp_millis() as u64;
         let child = ChildSession {
-            agent_id: self.session.agent_id.clone(),
+            provider_kind: self.session.provider_kind,
+            bound_agent_id: self.session.bound_agent_id.clone(),
             subagent: SubagentRef {
                 path,
                 session_id: Uuid::now_v7().to_string(),
@@ -73,7 +74,10 @@ impl SubagentService {
         };
         Ok(SubagentSpawnResult {
             subagent: child.subagent,
-            agent_id: child.agent_id,
+            agent_id: child
+                .bound_agent_id
+                .clone()
+                .unwrap_or_else(|| child.provider_kind.as_str().to_owned()),
             turn,
         })
     }
@@ -89,9 +93,9 @@ impl SubagentService {
             model_selection: Some(selection.clone()),
             user_permission_mode: parent.permission_mode,
         })?;
-        let agent_id = &parent.session.agent_id;
+        let key = crate::execution::session_instance_key(&parent.session);
         let Some(catalog) = execution
-            .harness(agent_id)?
+            .harness(&key)?
             .model_catalog(parent.session.workspace.clone(), false)
             .await?
         else {
@@ -103,16 +107,17 @@ impl SubagentService {
             }
             return Ok(selection);
         };
-        Self::resolve_child_model(agent_id, catalog, selection, explicit)
+        Self::resolve_child_model(parent.session.provider_kind, catalog, selection, explicit)
     }
 
     fn resolve_child_model(
-        agent_id: &str,
+        provider_kind: talos_types::AgentProviderKind,
         catalog: ModelListResponse,
         mut selection: ModelSelection,
         explicit: bool,
     ) -> TalosResult<ModelSelection> {
-        let model = ModelListResponse::resolve_catalog_selection(agent_id, catalog, &selection)?;
+        let model =
+            ModelListResponse::resolve_catalog_selection(provider_kind, catalog, &selection)?;
         // Explicit Kernel selection inherits the selected model's default effort.
         if explicit && selection.reasoning_effort.is_none() {
             if let Some(model) = model {
@@ -172,7 +177,8 @@ impl SubagentService {
         let parent = execution.child_parent(&self.session, &peer)?;
         let mut context = parent.context().clone();
         context.session.session_id = child.subagent.session_id.clone();
-        context.session.agent_id = child.agent_id.clone();
+        context.session.provider_kind = child.provider_kind;
+        context.session.bound_agent_id = child.bound_agent_id.clone();
         context.model_selection = child
             .model_selection
             .clone()
@@ -252,11 +258,21 @@ fn child_spawn_selects_model_defaults_without_falling_back() {
         provider: "anthropic".into(),
         id: "alternate-model".into(),
     });
-    let selected =
-        SubagentService::resolve_child_model("default", catalog.clone(), selection.clone(), true)
-            .unwrap();
+    let selected = SubagentService::resolve_child_model(
+        talos_types::AgentProviderKind::Kernel,
+        catalog.clone(),
+        selection.clone(),
+        true,
+    )
+    .unwrap();
     assert_eq!(selected.reasoning_effort, Some(ReasoningEffort::Medium));
     assert_eq!(selected.model_ref, selection.model_ref);
     selection.model_ref.id = "unknown".into();
-    assert!(SubagentService::resolve_child_model("default", catalog, selection, true).is_err());
+    assert!(SubagentService::resolve_child_model(
+        talos_types::AgentProviderKind::Kernel,
+        catalog,
+        selection,
+        true
+    )
+    .is_err());
 }

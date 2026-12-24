@@ -1,6 +1,6 @@
 //! Execution idleness controls manager transfer independently of product copies and Sync.
 use super::*;
-use crate::coordinator::{AgentCoordinator, AgentSelectionParams};
+use crate::coordinator::AgentCoordinator;
 use crate::test_support::{
     admit_empty_user_turn, canonical_event, complete_test_turn, ProjectTestEvents,
     TestExecutionEvents,
@@ -172,13 +172,6 @@ crate::test_support::impl_noop_agent_coordinator!(BoundaryCoordinator {
     ) -> TalosResult<Option<SessionExecutionState>> {
         Ok(Some(self.state.lock().unwrap().clone()))
     }
-
-    async fn resolve_agent(&self, _params: AgentSelectionParams) -> TalosResult<String> {
-        Ok("default".to_string())
-    }
-
-
-
 
     async fn interrupt(&self, _params: AgentInterruptParams) -> TalosResult<AgentInterruptOutcome> {
         Ok(AgentInterruptOutcome::Cancelled)

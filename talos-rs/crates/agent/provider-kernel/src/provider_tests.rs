@@ -260,7 +260,7 @@ fn provider_params(
     session_artifact_store: Arc<dyn KernelSessionArtifactStore>,
 ) -> KernelAgentProviderParams {
     KernelAgentProviderParams {
-        agent_id: "agent-1".to_string(),
+        key: talos_agent::ProviderInstanceKey::Agent("agent-1".into()),
         name: "Test Agent".to_string(),
         description: "Kernel Provider contract test".to_string(),
         llm_provider_router: Arc::new(StaticRouter(Arc::new(TextProvider))),
@@ -305,7 +305,8 @@ fn context(identity: AgentTurnRef, workspace_root: &Path) -> AgentContext {
         history_cursor: None,
         session: AgentSessionContext {
             definition: None,
-            agent_id: "agent-1".to_string(),
+            provider_kind: talos_types::AgentProviderKind::Kernel,
+            bound_agent_id: Some("agent-1".into()),
             session_id: identity.session_id,
             workspace: workspace(workspace_root),
         },

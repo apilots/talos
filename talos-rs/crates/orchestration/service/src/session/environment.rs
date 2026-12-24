@@ -29,17 +29,22 @@ impl SessionService {
             .unwrap_or_else(|| record.user_id.clone()))
     }
 
-    /// Forward saved IDs only. History may outlive the Agent and its Workspace.
+    /// Forward saved ownership IDs only. History may outlive the Agent and its Workspace.
     pub(crate) async fn build_agent_session_context(
         &self,
         record: &SessionRecord,
     ) -> TalosResult<AgentSessionContext> {
-        if record.agent_id.trim().is_empty() {
+        if record
+            .bound_agent_id
+            .as_deref()
+            .is_some_and(|agent_id| agent_id.trim().is_empty())
+        {
             return Err(TalosError::internal("Session is missing its Agent binding"));
         }
         let namespace = self.workspace_user_id(record).await?;
         Ok(AgentSessionContext::from_saved_ids(
-            record.agent_id.clone(),
+            record.provider_kind,
+            record.bound_agent_id.clone(),
             record.id.clone(),
             record.workspace_id.clone(),
             namespace,

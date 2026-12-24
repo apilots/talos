@@ -369,6 +369,7 @@ pub(super) fn test_execution_context() -> ToolExecutionContext {
         session_id: "s1".to_string(),
         turn_id: "turn-1".to_string(),
         agent_id: "agent-1".to_string(),
+        bound_agent_id: None,
         workspace_id: "default".to_string(),
         user_id: "u1".to_string(),
         project_root: None,

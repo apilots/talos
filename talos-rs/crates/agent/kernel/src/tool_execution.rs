@@ -30,6 +30,7 @@ pub struct ToolExecutionContext {
     pub session_id: String,
     pub turn_id: String,
     pub agent_id: String,
+    pub bound_agent_id: Option<String>,
     pub workspace_id: String,
     pub user_id: String,
     pub project_root: Option<PathBuf>,
@@ -190,11 +191,15 @@ async fn build_tool_context(
             )
         })?
         .with_readable_roots(readable_roots);
-    let ctx = initial
+    let mut ctx = initial
         .with_browser_uploads(execution_context.browser_uploads.clone())
         .with_turn_id(execution_context.turn_id.clone())
         .with_agent_id(execution_context.agent_id.clone())
+        .with_provider_kind(talos_types::AgentProviderKind::Kernel)
         .with_sandbox_environment(sandbox_environment);
+    if let Some(bound_agent_id) = &execution_context.bound_agent_id {
+        ctx = ctx.with_bound_agent_id(bound_agent_id.clone());
+    }
     let ctx = if let Some(project_root) = execution_context.project_root.clone() {
         ctx.with_project_root(project_root)
     } else {

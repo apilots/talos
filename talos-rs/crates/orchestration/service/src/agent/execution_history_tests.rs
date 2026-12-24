@@ -97,7 +97,8 @@ pub(crate) async fn admit_turn_with_input(
     let command = AgentExecutionCommand::Input {
         params: Box::new(AgentInputParams {
             session_input: None,
-            agent_id: scope.agent_id.clone(),
+            provider_kind: scope.provider_kind,
+            bound_agent_id: scope.bound_agent_id.clone(),
             identity: identity.clone(),
             input: message.clone(),
             command: None,
@@ -180,7 +181,8 @@ pub(crate) async fn admit_turn_with_input(
 pub(crate) fn scope() -> AgentSessionContext {
     AgentSessionContext {
         definition: None,
-        agent_id: "agent-1".into(),
+        provider_kind: talos_types::AgentProviderKind::Kernel,
+        bound_agent_id: Some("agent-1".into()),
         session_id: "session-1".into(),
         workspace: talos_config::EffectiveWorkspace {
             workspace_id: "default".into(),

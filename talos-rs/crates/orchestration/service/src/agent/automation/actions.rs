@@ -27,7 +27,8 @@ impl SessionAutomationService {
         }
         if let Some(caller) = caller {
             if caller.session_id != session.session.session_id
-                || caller.agent_id != session.session.agent_id
+                || caller.provider_kind != session.session.provider_kind
+                || caller.bound_agent_id != session.session.bound_agent_id
             {
                 return Err(conflict());
             }

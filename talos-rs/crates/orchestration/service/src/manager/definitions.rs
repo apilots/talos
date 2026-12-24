@@ -4,7 +4,7 @@ use crate::manager::plugins::PluginManagerService;
 use agent_protocol::*;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, RwLock};
-use talos_agent::{AgentDefinition, AgentDefinitionLoader};
+use talos_agent::{AgentDefinition, AgentDefinitionLoader, ProviderInstanceKey};
 use talos_config::{
     AgentDefinitionConfig, AgentProviderConfig, AgentWorkspaceScope, ExternalAgentLaunchConfig,
     YamlConfigStore,
@@ -17,6 +17,9 @@ use talos_types::{
 pub(crate) type ProviderConfigPrepare =
     dyn Fn(&talos_config::Config, &AgentDefinition) -> TalosResult<ConfigReloadPlan> + Send + Sync;
 
+pub(crate) type ProviderOnlyConfigPrepare =
+    dyn Fn(&talos_config::Config) -> TalosResult<ConfigReloadPlan> + Send + Sync;
+
 pub(crate) trait RuntimeAgentFactory: Send + Sync {
     fn config(&self) -> &Arc<RwLock<talos_config::Config>>;
     fn execution_store(&self) -> &Arc<talos_store::SqliteExecutionStore>;
@@ -28,7 +31,11 @@ pub(crate) trait RuntimeAgentFactory: Send + Sync {
         definition: AgentDefinition,
         config: &talos_config::Config,
     ) -> TalosResult<AgentRuntime>;
-    fn default_provider_command(&self, kind: AgentProviderKind) -> Option<&'static str>;
+    fn prepare_provider(
+        &self,
+        kind: AgentProviderKind,
+        config: &talos_config::Config,
+    ) -> TalosResult<ProviderRuntime>;
     fn check_provider(
         &self,
         kind: AgentProviderKind,
@@ -36,6 +43,13 @@ pub(crate) trait RuntimeAgentFactory: Send + Sync {
     ) -> Option<Reason>;
     #[cfg(feature = "acp-provisioning")]
     fn start_provisioning(&self, tasks: &talos_guard_task::GuardTasks);
+}
+
+#[derive(Clone)]
+pub(crate) struct ProviderRuntime {
+    pub(crate) kind: AgentProviderKind,
+    pub(crate) harness: Option<Arc<dyn AgentHarness>>,
+    pub(crate) prepare_config: Arc<ProviderOnlyConfigPrepare>,
 }
 
 #[derive(Clone)]
@@ -50,8 +64,9 @@ pub(crate) struct AgentRuntime {
 #[derive(Clone)]
 pub struct AgentDefinitions {
     pub(crate) factory: Arc<dyn RuntimeAgentFactory>,
+    providers: Arc<RwLock<Vec<ProviderRuntime>>>,
     definitions: Arc<RwLock<Vec<AgentRuntime>>>,
-    router: talos_agent::AgentRouter,
+    target_harnesses: crate::agent::InstanceHarnesses,
     inventory_changes: tokio::sync::watch::Sender<()>,
 }
 
@@ -80,24 +95,28 @@ impl AgentRuntime {
 impl AgentDefinitions {
     pub(crate) fn new(
         factory: Arc<dyn RuntimeAgentFactory>,
-        router: talos_agent::AgentRouter,
+        target_harnesses: crate::agent::InstanceHarnesses,
     ) -> TalosResult<Self> {
         let config = factory
             .config()
             .read()
             .expect("Execution config lock")
             .clone();
-        let definitions =
-            runtime_definitions_with(&config, |kind| factory.default_provider_command(kind))?
-                .into_iter()
-                .map(|definition| factory.prepare(definition, &config))
-                .collect::<TalosResult<Vec<_>>>()?;
-        router.replace(routes(&definitions));
+        let providers = AgentProviderKind::ALL
+            .into_iter()
+            .map(|kind| factory.prepare_provider(kind, &config))
+            .collect::<TalosResult<Vec<_>>>()?;
+        let definitions = AgentDefinitionLoader::load(&config.agent)?
+            .into_iter()
+            .map(|definition| factory.prepare(definition, &config))
+            .collect::<TalosResult<Vec<_>>>()?;
+        target_harnesses.replace(routes(&providers, &definitions));
         let (inventory_changes, _) = tokio::sync::watch::channel(());
         Ok(Self {
             factory,
+            providers: Arc::new(RwLock::new(providers)),
             definitions: Arc::new(RwLock::new(definitions)),
-            router,
+            target_harnesses,
             inventory_changes,
         })
     }
@@ -106,11 +125,15 @@ impl AgentDefinitions {
         self.inventory_changes.subscribe()
     }
 
-    pub(crate) fn harnesses(&self) -> Vec<(String, Arc<dyn AgentHarness>)> {
-        routes(&self.definitions.read().expect("Execution definitions lock"))
-            .into_iter()
-            .filter_map(|(id, harness)| harness.map(|harness| (id, harness)))
-            .collect()
+    pub(crate) fn harnesses(&self) -> Vec<(ProviderInstanceKey, Arc<dyn AgentHarness>)> {
+        routes(
+            &self.providers.read().expect("Execution providers lock"),
+            &self.definitions.read().expect("Execution definitions lock"),
+        )
+    }
+
+    pub(crate) fn target_harnesses(&self) -> &crate::agent::InstanceHarnesses {
+        &self.target_harnesses
     }
 
     pub(crate) fn definition_observations(&self) -> Vec<AgentDefinitionObservation> {
@@ -151,34 +174,38 @@ impl AgentDefinitions {
             .cloned()
     }
 
-    pub(crate) fn router(&self) -> &talos_agent::AgentRouter {
-        &self.router
-    }
-
     pub(crate) fn workspace(
         &self,
         context: &EnvironmentContext,
-        agent_id: &str,
+        key: &ProviderInstanceKey,
     ) -> TalosResult<talos_config::EffectiveWorkspace> {
-        let runtime = self.runtime(agent_id).ok_or_else(not_found)?;
-        let scope = runtime
-            .definition
-            .read()
-            .expect("Execution definition lock")
-            .workspace_scope;
         let config = self.factory.config().read().expect("Execution config lock");
-        config.resolve_scoped_agent_workspace(
-            context
-                .workspace_id
-                .as_deref()
-                .unwrap_or(config.default_workspace_id()),
-            &context.user_id,
-            agent_id,
-            scope,
-        )
+        let workspace_id = context
+            .workspace_id
+            .as_deref()
+            .unwrap_or(config.default_workspace_id());
+        match key {
+            ProviderInstanceKey::Shared(_) => {
+                config.resolve_workspace(workspace_id, &context.user_id)
+            }
+            ProviderInstanceKey::Agent(agent_id) => {
+                let runtime = self.runtime(agent_id).ok_or_else(not_found)?;
+                let scope = runtime
+                    .definition
+                    .read()
+                    .expect("Execution definition lock")
+                    .workspace_scope;
+                config.resolve_scoped_agent_workspace(
+                    workspace_id,
+                    &context.user_id,
+                    agent_id,
+                    scope,
+                )
+            }
+        }
     }
 
-    /// Discover a Provider before an Agent exists. Never publish a route or write a definition.
+    /// Discover a Provider's model catalog using the ordinary `Provider` harness.
     pub(crate) async fn provider_models(
         &self,
         context: &EnvironmentContext,
@@ -199,36 +226,35 @@ impl AgentDefinitions {
                 .unwrap_or(config.default_workspace_id()),
             &context.user_id,
         )?;
-        let definition = AgentDefinition {
-            id: "catalog".into(),
-            name: String::new(),
-            enabled: true,
-            description: String::new(),
-            conversation_session_id: None,
-            revision: 1,
-            workspace_scope: AgentWorkspaceScope::User,
-            provider: provider_config(kind).ok_or_else(not_found)?,
-        };
-        let harness = self
-            .factory
-            .prepare(definition, &config)?
-            .harness
-            .ok_or_else(not_found)?;
-        let result = harness.model_catalog(workspace, refresh).await;
-        harness.shutdown(std::time::Duration::from_secs(5)).await?;
-        result?.ok_or_else(not_found)
+        let key = ProviderInstanceKey::Shared(kind);
+        let harness = self.target_harnesses.harness(&key)?;
+        harness
+            .model_catalog(workspace, refresh)
+            .await?
+            .ok_or_else(not_found)
     }
 
-    pub(crate) fn catalog_harness(&self, id: &str) -> TalosResult<Arc<dyn AgentHarness>> {
-        let runtime = self.runtime(id).ok_or_else(not_found)?;
-        let definition = runtime
-            .definition
-            .read()
-            .expect("Execution definition lock");
-        runtime
-            .available_harness(self, &definition)
-            .cloned()
-            .ok_or_else(provider_unavailable)
+    pub(crate) fn catalog_harness(
+        &self,
+        key: &ProviderInstanceKey,
+    ) -> TalosResult<Arc<dyn AgentHarness>> {
+        match key {
+            ProviderInstanceKey::Shared(provider) => {
+                self.require_default_provider(*provider)?;
+                self.target_harnesses.harness(key)
+            }
+            ProviderInstanceKey::Agent(agent_id) => {
+                let runtime = self.runtime(agent_id).ok_or_else(not_found)?;
+                let definition = runtime
+                    .definition
+                    .read()
+                    .expect("Execution definition lock");
+                runtime
+                    .available_harness(self, &definition)
+                    .cloned()
+                    .ok_or_else(provider_unavailable)
+            }
+        }
     }
 
     fn read_definition(&self, id: &str) -> TalosResult<AgentDefinitionInfo> {
@@ -289,9 +315,7 @@ impl AgentDefinitions {
         candidate: talos_config::Config,
     ) -> TalosResult<ConfigReloadPlan> {
         let config = self.factory.config().clone();
-        let definitions = runtime_definitions_with(&candidate, |kind| {
-            self.factory.default_provider_command(kind)
-        })?;
+        let definitions = AgentDefinitionLoader::load(&candidate.agent)?;
         let mut current = self
             .definitions
             .read()
@@ -313,23 +337,34 @@ impl AgentDefinitions {
             };
             prepared.push(runtime);
         }
+        let provider_reloads = self
+            .providers
+            .read()
+            .expect("Execution providers lock")
+            .iter()
+            .map(|runtime| (runtime.prepare_config)(&candidate))
+            .collect::<TalosResult<Vec<_>>>()?;
         let manager = self.clone();
         Ok(ConfigReloadPlan::new(move || {
             let harnesses = {
                 let mut config = config.write().expect("Execution config lock");
+                let providers = manager.providers.read().expect("Execution providers lock");
                 let mut runtimes = manager
                     .definitions
                     .write()
                     .expect("Execution definitions lock");
+                for update in provider_reloads {
+                    update.publish();
+                }
                 for (binding, update, definition) in provider_updates {
                     update.publish();
                     *binding.write().expect("Execution definition lock") = definition;
                 }
                 *config = candidate;
                 *runtimes = prepared;
-                routes(&runtimes)
+                routes(&providers, &runtimes)
             };
-            manager.router.replace(harnesses);
+            manager.target_harnesses.replace(harnesses);
             manager.inventory_changes.send_replace(());
         }))
     }
@@ -400,7 +435,8 @@ impl AgentDefinitions {
                 revision: 0,
                 workspace_scope: AgentWorkspaceScope::Agent,
                 conversation_session_id: Some(uuid::Uuid::new_v4().to_string()),
-                provider: provider_config(params.provider_kind),
+                provider: (params.provider_kind != AgentProviderKind::Kernel)
+                    .then(|| provider_config(params.provider_kind)),
             };
             next.push(definition);
             let plan = self.prepare_definitions(&next)?;
@@ -535,71 +571,56 @@ pub(crate) fn external_launch(
     }
 }
 
-pub(crate) fn runtime_definitions_with(
-    config: &talos_config::Config,
-    default_command: impl Fn(AgentProviderKind) -> Option<&'static str>,
-) -> TalosResult<Vec<AgentDefinition>> {
-    let mut definitions = AgentDefinitionLoader::load(&config.agent)?;
-    for kind in [
-        AgentProviderKind::Codex,
-        AgentProviderKind::Antigravity,
-        AgentProviderKind::Pi,
-        AgentProviderKind::Claude,
-    ] {
-        if let (Some(_), Some(id), Some(provider)) = (
-            default_command(kind),
-            kind.session_agent_id(),
-            provider_config(kind),
-        ) {
-            definitions.push(AgentDefinition {
-                id: id.into(),
-                name: id.into(),
-                enabled: true,
-                description: String::new(),
-                conversation_session_id: None,
-                revision: 1,
-                workspace_scope: AgentWorkspaceScope::User,
-                provider,
-            });
+pub(crate) fn routes(
+    providers: &[ProviderRuntime],
+    runtimes: &[AgentRuntime],
+) -> Vec<(ProviderInstanceKey, Arc<dyn AgentHarness>)> {
+    let mut routes = Vec::new();
+    for provider in providers {
+        if let Some(harness) = &provider.harness {
+            routes.push((ProviderInstanceKey::Shared(provider.kind), harness.clone()));
         }
     }
-    Ok(definitions)
-}
-
-fn routes(runtimes: &[AgentRuntime]) -> Vec<(String, Option<Arc<dyn AgentHarness>>)> {
-    let mut routes = runtimes
+    let mut agent_routes = runtimes
         .iter()
-        .map(|runtime| {
+        .filter_map(|runtime| {
+            let harness = runtime.harness.clone()?;
             let disabled = !runtime
                 .definition
                 .read()
                 .expect("Execution definition lock")
                 .enabled;
-            (
+            Some((
                 disabled,
-                (runtime.agent_id.clone(), runtime.harness.clone()),
-            )
+                (
+                    ProviderInstanceKey::Agent(runtime.agent_id.clone()),
+                    harness,
+                ),
+            ))
         })
         .collect::<Vec<_>>();
-    routes.sort_by_key(|(disabled, _)| *disabled);
-    routes.into_iter().map(|(_, route)| route).collect()
+    agent_routes.sort_by_key(|(disabled, _)| *disabled);
+    routes.extend(agent_routes.into_iter().map(|(_, route)| route));
+    routes
 }
 
-fn provider_config(kind: AgentProviderKind) -> Option<AgentProviderConfig> {
+fn provider_config(kind: AgentProviderKind) -> AgentProviderConfig {
     match kind {
-        AgentProviderKind::Kernel => None,
-        AgentProviderKind::Codex => Some(AgentProviderConfig::Codex {
+        AgentProviderKind::Kernel => AgentProviderConfig::Kernel {
+            kernel: Default::default(),
+        },
+        AgentProviderKind::Codex => AgentProviderConfig::Codex {
             launch: Default::default(),
-        }),
-        AgentProviderKind::Antigravity => Some(AgentProviderConfig::Antigravity {
+        },
+        AgentProviderKind::Antigravity => AgentProviderConfig::Antigravity {
             launch: Default::default(),
-        }),
-        AgentProviderKind::Claude => Some(AgentProviderConfig::Claude {
+        },
+        AgentProviderKind::Claude => AgentProviderConfig::Claude {
             launch: Default::default(),
-        }),
-        AgentProviderKind::Pi => Some(AgentProviderConfig::Pi {
+        },
+        AgentProviderKind::Pi => AgentProviderConfig::Pi {
             launch: Default::default(),
-        }),
+        },
     }
 }
 
@@ -641,7 +662,7 @@ fn provider_unavailable() -> TalosError {
 }
 
 fn is_system_agent(id: &str) -> bool {
-    matches!(id, "default" | "system") || AgentProviderKind::is_session_agent_id(id)
+    matches!(id, "default" | "system")
 }
 fn validate_fields(name: &str) -> TalosResult<()> {
     if name.trim().is_empty() || name.chars().count() > 256 {

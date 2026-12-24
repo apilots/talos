@@ -160,7 +160,8 @@ async fn disabled_reflection_does_not_call_the_model() {
     );
     let scope = agent_protocol::AgentSessionContext {
         definition: None,
-        agent_id: "agent-1".into(),
+        provider_kind: talos_types::AgentProviderKind::Kernel,
+        bound_agent_id: Some("agent-1".into()),
         session_id: "local-session".into(),
         workspace: talos_config::EffectiveWorkspace {
             workspace_id: "default".into(),
@@ -222,7 +223,8 @@ async fn reflect_large_local_turn(successful_memory_tool: bool) {
     );
     let scope = agent_protocol::AgentSessionContext {
         definition: None,
-        agent_id: "agent-1".into(),
+        provider_kind: talos_types::AgentProviderKind::Kernel,
+        bound_agent_id: Some("agent-1".into()),
         session_id: "local-session".into(),
         workspace: talos_config::EffectiveWorkspace {
             workspace_id: "default".into(),
@@ -298,7 +300,8 @@ async fn reflect_large_local_turn(successful_memory_tool: bool) {
             &agent_protocol::AgentExecutionCommand::Input {
                 params: Box::new(agent_protocol::AgentInputParams {
                     session_input: None,
-                    agent_id: scope.agent_id.clone(),
+                    provider_kind: scope.provider_kind,
+                    bound_agent_id: scope.bound_agent_id.clone(),
                     identity: identity.clone(),
                     input,
                     command: None,

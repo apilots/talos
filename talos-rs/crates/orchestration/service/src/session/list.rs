@@ -4,7 +4,6 @@ impl SessionService {
     pub(crate) async fn list_sessions(
         &self,
         mut query: SessionQuery,
-        include_agent_identity: bool,
     ) -> TalosResult<Vec<talos_types::SessionListEntry>> {
         let limit = query.limit.take().unwrap_or(usize::MAX);
         let offset = query.offset.take().unwrap_or_default();
@@ -24,10 +23,7 @@ impl SessionService {
         let mut sessions = Vec::new();
         for (record, has_active_turn) in rows.into_iter().take(limit.saturating_add(offset)) {
             SessionConfigOverridePolicy::validate_conf(&record.conf)?;
-            let mut info = self.session_info(&record).await?;
-            if include_agent_identity {
-                info.agent_id = Some(record.agent_id.clone());
-            }
+            let info = self.session_info(&record).await?;
             sessions.push(talos_types::SessionListEntry {
                 session: info,
                 has_active_turn,

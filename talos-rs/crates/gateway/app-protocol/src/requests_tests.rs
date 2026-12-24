@@ -335,7 +335,6 @@ fn product_scope_never_rebinds_session_identity() {
     let mut request = ClientRequestParams::SessionGet(SessionGetRequest {
         passive: false,
         session_id: "saved-session".into(),
-        include_agent_identity: false,
     });
     let before = request.clone();
     request.bind_computer_target("computer-a").unwrap();

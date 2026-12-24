@@ -88,7 +88,8 @@ impl TalosService {
                             "Dream Memory Session no longer exists.",
                         )
                     })?;
-                if current.agent_id != session.agent_id
+                if current.provider_kind != session.provider_kind
+                    || current.bound_agent_id != session.bound_agent_id
                     || current.user_id != session.user_id
                     || current.workspace_id != session.workspace_id
                 {

@@ -144,7 +144,8 @@ async fn admit_child(
             None,
             vec![agent_protocol::ChildSession {
                 subagent: child.clone(),
-                agent_id: context.session.agent_id.clone(),
+                provider_kind: context.session.provider_kind,
+                bound_agent_id: context.session.bound_agent_id.clone(),
                 model_selection: Some(context.model_selection.clone()),
                 created_at: 1000,
                 last_activity: 1000,
@@ -278,7 +279,8 @@ async fn execution_directory_preserves_children_without_a_turn() {
             None,
             vec![agent_protocol::ChildSession {
                 subagent: child.clone(),
-                agent_id: "reviewer".into(),
+                provider_kind: scope.provider_kind,
+                bound_agent_id: scope.bound_agent_id.clone(),
                 model_selection: None,
                 created_at: 1,
                 last_activity: 1,
@@ -384,7 +386,8 @@ async fn replayed_spawn_projects_child_history_before_the_first_page_request() {
     let turns = crate::turn::TurnService::new(driver.clone(), Default::default()).shared();
     driver.deliver_events(&scope).await.unwrap();
     let row = services.record(&child.session_id).await;
-    assert_eq!(row.agent_id, scope.agent_id);
+    assert_eq!(row.provider_kind, scope.provider_kind);
+    assert_eq!(row.bound_agent_id, scope.bound_agent_id);
     tokio::time::timeout(
         std::time::Duration::from_secs(3),
         turns.drain_execution_delivery(),

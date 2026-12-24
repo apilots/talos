@@ -50,6 +50,24 @@ impl TalosService {
                         "Fork is available for standard Sessions only.",
                     ));
                 }
+                if binding.tree_root_session_id.is_some() {
+                    return Err(TalosError::new(
+                        ErrorCode::InvalidRequest,
+                        "Fork is available for primary Sessions only.",
+                    ));
+                }
+                if binding.bound_agent_id.is_some()
+                    || self
+                        .sessions
+                        .find_agent_conversation(&binding.id)
+                        .await?
+                        .is_some()
+                {
+                    return Err(TalosError::new(
+                        ErrorCode::InvalidRequest,
+                        "Fork is available for ordinary Provider Sessions only.",
+                    ));
+                }
                 self.sessions
                     .ensure_execution_supported(&binding.id)
                     .await?;

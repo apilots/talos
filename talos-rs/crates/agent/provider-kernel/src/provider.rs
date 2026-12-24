@@ -23,8 +23,8 @@ use crate::{
 
 /// Construction inputs for one configured built-in Kernel Agent Provider.
 pub struct KernelAgentProviderParams {
-    /// Stable Agent Definition identity bound to every accepted Context.
-    pub agent_id: String,
+    /// Internal instance key bound to every accepted Context.
+    pub key: talos_agent::ProviderInstanceKey,
     /// Agent display name injected into Kernel prompts.
     pub name: String,
     /// Agent purpose injected into Kernel prompts.
@@ -70,7 +70,7 @@ pub type KernelResourceResolver =
 /// Built-in Provider adapter that exclusively owns Agent API/Kernel mapping.
 #[derive(Clone)]
 pub struct KernelAgentProvider {
-    pub(crate) agent_id: String,
+    pub(crate) key: talos_agent::ProviderInstanceKey,
     pub(crate) name: String,
     pub(crate) description: String,
     pub(crate) llm_provider_router: Arc<dyn LlmProviderRouter>,
@@ -107,7 +107,7 @@ impl KernelAgentProvider {
             native_sessions: false,
         };
         Ok(Self {
-            agent_id: params.agent_id,
+            key: params.key,
             name: params.name,
             description: params.description,
             llm_provider_router: params.llm_provider_router,
@@ -220,13 +220,17 @@ impl KernelAgentProvider {
         })
     }
 
-    pub(crate) fn validate_agent_id(&self, agent_id: &str) -> AgentResult<()> {
-        if agent_id == self.agent_id {
+    pub(crate) fn validate_session(&self, session: &AgentSessionContext) -> AgentResult<()> {
+        let key = talos_agent::ProviderInstanceKey::for_session(
+            session.provider_kind,
+            session.bound_agent_id.as_deref(),
+        );
+        if key == self.key {
             return Ok(());
         }
         Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            "Kernel Provider received another Agent identity",
+            "Kernel Provider received another Session instance key",
         ))
     }
 
@@ -302,7 +306,7 @@ impl AgentProvider for KernelAgentProvider {
         context: AgentSessionContext,
         _control: AgentOperationControl,
     ) -> AgentResult<Self::Session> {
-        self.validate_agent_id(&context.agent_id)?;
+        self.validate_session(&context)?;
         Ok(KernelAgentSession {
             provider: self.clone(),
             context,
@@ -321,7 +325,7 @@ impl AgentProvider for KernelAgentProvider {
                 "Dream Memory model is not configured for this Provider.",
             )
         })?;
-        self.validate_agent_id(&session.agent_id)?;
+        self.validate_session(&session)?;
         self.resources_for(&session)?
             .form_session_memory(session, move |messages| async move {
                 let (response, usage) = model(messages).await?;

@@ -7967,14 +7967,14 @@
     },
     "DesktopComputerIdentityResponse": {
       "properties": {
-        "controlPlaneEndpoint": {
+        "connectionsEndpoint": {
           "type": [
             "string",
             "null"
           ]
         },
-        "controlPlaneTrustedCaPem": {
-          "description": "Public PEM roots for this control plane, when custom trust is configured.",
+        "connectionsTrustedCaPem": {
+          "description": "Public PEM roots for this Connections service, when custom trust is configured.",
           "type": [
             "string",
             "null"
@@ -12970,9 +12970,10 @@
       "type": "string"
     },
     "ModelListRequest": {
+      "additionalProperties": false,
       "properties": {
         "agentId": {
-          "description": "Query a bound Agent by ID or discover a Provider by kind before creation. Supply at most one.",
+          "description": "Bound Agent to inspect; mutually exclusive with `provider_kind`.",
           "type": [
             "string",
             "null"
@@ -12994,7 +12995,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Provider to inspect; mutually exclusive with `agent_id`. Omitted defaults to the Kernel Provider."
         },
         "refresh": {
           "description": "Force a fresh Provider probe and rewrite the persisted observation snapshot.",
@@ -17023,9 +17025,6 @@
     "SessionGetRequest": {
       "additionalProperties": false,
       "properties": {
-        "includeAgentIdentity": {
-          "type": "boolean"
-        },
         "passive": {
           "description": "Background refreshes may only read an already running execution runtime.",
           "type": "boolean"
@@ -17302,7 +17301,7 @@
     "SessionInfo": {
       "additionalProperties": false,
       "properties": {
-        "agentId": {
+        "boundAgentId": {
           "type": [
             "string",
             "null"
@@ -17370,6 +17369,9 @@
             "null"
           ]
         },
+        "providerKind": {
+          "$ref": "#/definitions/AgentProviderKind"
+        },
         "sessionKind": {
           "$ref": "#/definitions/SessionKind"
         },
@@ -17411,6 +17413,7 @@
         "messageCount",
         "modelSelection",
         "nodeId",
+        "providerKind",
         "sessionKind",
         "sourceProvider",
         "sourceType",
@@ -17429,7 +17432,7 @@
     "SessionListEntry": {
       "description": "A live Session list row. Activity is derived from existing Turn facts; immutable SessionInfo and synchronized metadata remain unchanged.",
       "properties": {
-        "agentId": {
+        "boundAgentId": {
           "type": [
             "string",
             "null"
@@ -17501,6 +17504,9 @@
             "null"
           ]
         },
+        "providerKind": {
+          "$ref": "#/definitions/AgentProviderKind"
+        },
         "sessionKind": {
           "$ref": "#/definitions/SessionKind"
         },
@@ -17543,6 +17549,7 @@
         "messageCount",
         "modelSelection",
         "nodeId",
+        "providerKind",
         "sessionKind",
         "sourceProvider",
         "sourceType",
@@ -17554,14 +17561,11 @@
     "SessionListRequest": {
       "additionalProperties": false,
       "properties": {
-        "agentId": {
+        "boundAgentId": {
           "type": [
             "string",
             "null"
           ]
-        },
-        "includeAgentIdentity": {
-          "type": "boolean"
         },
         "limit": {
           "default": null,
@@ -17594,6 +17598,16 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "providerKind": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AgentProviderKind"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -18870,13 +18884,6 @@
       "additionalProperties": false,
       "description": "Request payload used by clients to start a turn in a session.",
       "properties": {
-        "agentId": {
-          "description": "Explicit Agent on the selected Computer when creating a Session; immutable thereafter.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "clientRequestId": {
           "default": null,
           "type": [
@@ -18932,6 +18939,17 @@
             "string",
             "null"
           ]
+        },
+        "providerKind": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AgentProviderKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Explicit execution Provider when creating an ordinary Session; omitted for dedicated Agent first Turn or continuation."
         },
         "sessionId": {
           "type": "string"

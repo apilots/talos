@@ -69,14 +69,18 @@ pub async fn run_general_turn_with_resume(
     if let Some(guard) = &registration {
         // Request metadata uses the same trusted port and cached classification
         // as actual dispatch; this read creates no model Tool call or ledger row.
-        let context = tool_executor_port
+        let mut context = tool_executor_port
             .build_context(
                 ctx.session_id.clone(),
                 ctx.user_id.clone(),
                 Some(Arc::new(kernel_config.clone())),
             )
             .with_turn_id(ctx.invocation_id.clone())
-            .with_agent_id(ctx.agent_id.clone());
+            .with_agent_id(ctx.agent_id.clone())
+            .with_provider_kind(talos_types::AgentProviderKind::Kernel);
+        if let Some(bound_agent_id) = &ctx.bound_agent_id {
+            context = context.with_bound_agent_id(bound_agent_id.clone());
+        }
         guard.resolve(&context, &ctx.invocation_id).await?;
     }
     let mut prepared = prepare_general_turn(

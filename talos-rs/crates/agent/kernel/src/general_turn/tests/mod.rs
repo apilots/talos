@@ -637,6 +637,7 @@ fn prepared_general_turn(
         user_id: "u1".to_string(),
         invocation_id: invocation_id.to_string(),
         agent_id: "a1".to_string(),
+        bound_agent_id: None,
         workspace_id: "default".to_string(),
         project_root: None,
         selected_model: "mock-model".to_string(),
@@ -946,6 +947,7 @@ fn build_ctx_with_stream_for_session(
         user_id: "u1".to_string(),
         invocation_id: "i1".to_string(),
         agent_id: "a1".to_string(),
+        bound_agent_id: None,
         workspace_id: "w1".to_string(),
         project_root: None,
         input: UserInput {

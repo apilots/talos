@@ -13,7 +13,8 @@ async fn local_resource_scope_is_bound_to_the_persisted_session() {
     sessions.insert_session_record(&record).await.unwrap();
     let context = agent_protocol::AgentSessionContext {
         definition: None,
-        agent_id: record.agent_id.clone(),
+        provider_kind: record.provider_kind,
+        bound_agent_id: record.bound_agent_id.clone(),
         session_id: record.id.clone(),
         workspace: talos_config::Config::default()
             .resolve_workspace("default", "user-1")
@@ -37,7 +38,8 @@ pub(crate) fn session_record() -> SessionRecord {
     SessionRecord {
         session_kind: talos_types::SessionKind::Standard,
         id: "session-1".into(),
-        agent_id: "talos".into(),
+        provider_kind: talos_types::AgentProviderKind::Kernel,
+        bound_agent_id: None,
         tree_root_session_id: None,
         workspace_id: "default".into(),
         title: "Session".into(),

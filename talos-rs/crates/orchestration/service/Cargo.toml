@@ -40,7 +40,6 @@ talos-config = { workspace = true }
 talos-error = { workspace = true }
 talos-mcp = { workspace = true }
 talos-plugin = { workspace = true }
-talos-router = { path = "../router" }
 talos-store = { workspace = true }
 talos-types = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "signal"] }

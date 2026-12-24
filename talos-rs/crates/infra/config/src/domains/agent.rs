@@ -81,6 +81,7 @@ impl Default for MessageQueueConfig {
     Eq,
     PartialOrd,
     Ord,
+    Hash,
 )]
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
@@ -93,21 +94,50 @@ pub enum AgentProviderKind {
 }
 
 impl AgentProviderKind {
-    /// Stable route for ordinary Sessions using an external Provider.
-    pub fn session_agent_id(self) -> Option<&'static str> {
+    pub const ALL: [Self; 5] = [
+        Self::Kernel,
+        Self::Codex,
+        Self::Antigravity,
+        Self::Pi,
+        Self::Claude,
+    ];
+
+    pub fn as_str(self) -> &'static str {
         match self {
-            Self::Kernel => None,
-            Self::Codex => Some("session-provider-codex"),
-            Self::Antigravity => Some("session-provider-antigravity"),
-            Self::Pi => Some("session-provider-pi"),
-            Self::Claude => Some("session-provider-claude"),
+            Self::Kernel => "kernel",
+            Self::Codex => "codex",
+            Self::Antigravity => "antigravity",
+            Self::Pi => "pi",
+            Self::Claude => "claude",
         }
     }
 
-    pub fn is_session_agent_id(id: &str) -> bool {
-        [Self::Codex, Self::Antigravity, Self::Pi, Self::Claude]
-            .into_iter()
-            .any(|kind| kind.session_agent_id() == Some(id))
+    pub fn parse(value: &str) -> TalosResult<Self> {
+        match value.trim() {
+            "kernel" => Ok(Self::Kernel),
+            "codex" => Ok(Self::Codex),
+            "antigravity" => Ok(Self::Antigravity),
+            "pi" => Ok(Self::Pi),
+            "claude" => Ok(Self::Claude),
+            other => Err(TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                format!("unsupported AgentProviderKind: {other}"),
+            )),
+        }
+    }
+}
+
+impl std::fmt::Display for AgentProviderKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for AgentProviderKind {
+    type Err = TalosError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::parse(s)
     }
 }
 

@@ -6,11 +6,10 @@ use talos_agent::AgentRunSettlement;
 use talos_agent_api::AgentInterruptOutcome;
 use talos_config::{Config, TalosPaths};
 use talos_error::ErrorCode;
-use talos_router::{Binding, MatchRule, Router, RouterImpl};
 use talos_storage::SqliteStorage;
+use talos_store::agent::{AgentStore, SqliteAgentStore};
 use talos_store::node::SqliteNodeStore;
 use talos_store::session::SqliteSessionStore;
-use talos_types::talos::SessionSource;
 
 use super::super::test_support::{harness_factory, TestHarness};
 use super::*;
@@ -19,11 +18,16 @@ use crate::turn_test_support::{
     input_params, interrupt_params, open_journal, run_params, FakeMode, FakeProvider,
 };
 
-fn session_record(id: &str, agent_id: &str) -> talos_store::session::SessionRecord {
+fn session_record(
+    id: &str,
+    provider_kind: talos_types::AgentProviderKind,
+    bound_agent_id: Option<&str>,
+) -> talos_store::session::SessionRecord {
     talos_store::session::SessionRecord {
         session_kind: talos_types::SessionKind::Standard,
         id: id.into(),
-        agent_id: agent_id.into(),
+        provider_kind,
+        bound_agent_id: bound_agent_id.map(str::to_owned),
         tree_root_session_id: None,
         title: talos_types::DEFAULT_SESSION_TITLE.into(),
         user_id: "user-1".into(),
@@ -43,7 +47,12 @@ fn session_record(id: &str, agent_id: &str) -> talos_store::session::SessionReco
     }
 }
 
-async fn test_stores() -> (Arc<SqliteSessionStore>, Arc<SqliteNodeStore>, i64) {
+async fn test_stores() -> (
+    Arc<SqliteStorage>,
+    Arc<SqliteSessionStore>,
+    Arc<SqliteNodeStore>,
+    i64,
+) {
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     talos_store::migration::run_migrations(
         storage.pool(),
@@ -57,22 +66,25 @@ async fn test_stores() -> (Arc<SqliteSessionStore>, Arc<SqliteNodeStore>, i64) {
         .upsert_local(NodeStatus::Enabled, now)
         .await
         .unwrap();
-    let store = Arc::new(SqliteSessionStore::new(storage).await.unwrap());
+    let store = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
     store
-        .insert_session_record(&session_record("session-local", "default"))
+        .insert_session_record(&session_record(
+            "session-local",
+            talos_types::AgentProviderKind::Kernel,
+            None,
+        ))
         .await
         .unwrap();
-    (store, node_store, now)
+    (storage, store, node_store, now)
 }
 
 #[tokio::test]
 async fn unavailable_local_execution_fails_explicitly() {
-    let (store, node_store, _) = test_stores().await;
-    let coordinator =
-        Coordinator::new(Arc::new(talos_router::RouterImpl::new()), store, node_store);
+    let (_storage, store, node_store, _) = test_stores().await;
+    let coordinator = Coordinator::new(store, node_store);
 
     assert!(coordinator
-        .ensure_new_session_eligible("default", "user-1", None)
+        .ensure_new_session_eligible(talos_types::AgentProviderKind::Kernel, None, "user-1", None)
         .await
         .unwrap_err()
         .is_code(ErrorCode::ServiceUnavailable));
@@ -88,7 +100,12 @@ async fn unavailable_local_execution_fails_explicitly() {
         .unwrap_err()
         .is_code(ErrorCode::ServiceUnavailable));
     assert!(coordinator
-        .harness("default", "session-local", Some("user-1"))
+        .harness(
+            talos_types::AgentProviderKind::Kernel,
+            None,
+            "session-local",
+            Some("user-1"),
+        )
         .await
         .err()
         .unwrap()
@@ -97,14 +114,13 @@ async fn unavailable_local_execution_fails_explicitly() {
 
 #[tokio::test]
 async fn local_eligibility_validates_agent_computer_and_session_bindings() {
-    let (store, node_store, now) = test_stores().await;
+    let (_storage, store, node_store, now) = test_stores().await;
     let local: Arc<dyn AgentHarness> = Arc::new(TestHarness);
     let environment = Arc::new(crate::manager::Manager::new(
         Arc::new(std::sync::RwLock::new(talos_config::Config::default())),
         None,
     ));
     let coordinator = Coordinator::with_local_execution(
-        Arc::new(talos_router::RouterImpl::new()),
         store,
         node_store.clone(),
         LocalExecution::with_factory(
@@ -128,40 +144,80 @@ async fn local_eligibility_validates_agent_computer_and_session_bindings() {
     .unwrap();
 
     coordinator
-        .ensure_new_session_eligible("default", "user-1", None)
+        .ensure_new_session_eligible(
+            talos_types::AgentProviderKind::Kernel,
+            Some("default"),
+            "user-1",
+            None,
+        )
         .await
         .unwrap();
     coordinator
-        .ensure_new_session_eligible("default", "user-1", Some(LOCAL_COMPUTER_ID))
+        .ensure_new_session_eligible(
+            talos_types::AgentProviderKind::Kernel,
+            Some("default"),
+            "user-1",
+            Some(LOCAL_COMPUTER_ID),
+        )
         .await
         .unwrap();
     assert!(coordinator
-        .ensure_new_session_eligible("disabled", "user-1", Some(LOCAL_COMPUTER_ID))
+        .ensure_new_session_eligible(
+            talos_types::AgentProviderKind::Kernel,
+            Some("disabled"),
+            "user-1",
+            Some(LOCAL_COMPUTER_ID),
+        )
         .await
         .unwrap_err()
         .is_code(ErrorCode::Conflict));
     assert!(coordinator
-        .ensure_new_session_eligible("no-provider", "user-1", None)
+        .ensure_new_session_eligible(
+            talos_types::AgentProviderKind::Kernel,
+            Some("no-provider"),
+            "user-1",
+            None,
+        )
         .await
         .unwrap_err()
         .is_code(ErrorCode::ProviderUnavailable));
     assert!(coordinator
-        .ensure_new_session_eligible("only-local", "user-1", Some(LOCAL_COMPUTER_ID))
+        .ensure_new_session_eligible(
+            talos_types::AgentProviderKind::Kernel,
+            Some("only-local"),
+            "user-1",
+            Some(LOCAL_COMPUTER_ID),
+        )
         .await
         .unwrap_err()
         .is_code(ErrorCode::ResourceNotFound));
     assert!(coordinator
-        .ensure_new_session_eligible("only-local", "user-1", None)
+        .ensure_new_session_eligible(
+            talos_types::AgentProviderKind::Kernel,
+            Some("only-local"),
+            "user-1",
+            None,
+        )
         .await
         .unwrap_err()
         .is_code(ErrorCode::ResourceNotFound));
     assert!(coordinator
-        .ensure_new_session_eligible("default", "user-1", Some("z-laptop"))
+        .ensure_new_session_eligible(
+            talos_types::AgentProviderKind::Kernel,
+            Some("default"),
+            "user-1",
+            Some("z-laptop"),
+        )
         .await
         .unwrap_err()
         .is_code(ErrorCode::ResourceNotFound));
     assert!(coordinator
-        .ensure_new_session_eligible("default", "user-1", Some(" "))
+        .ensure_new_session_eligible(
+            talos_types::AgentProviderKind::Kernel,
+            Some("default"),
+            "user-1",
+            Some(" "),
+        )
         .await
         .unwrap_err()
         .is_code(ErrorCode::InvalidRequest));
@@ -178,19 +234,34 @@ async fn local_eligibility_validates_agent_computer_and_session_bindings() {
 
     assert!(Arc::ptr_eq(
         &coordinator
-            .harness("default", "session-local", Some("user-1"))
+            .harness(
+                talos_types::AgentProviderKind::Kernel,
+                None,
+                "session-local",
+                Some("user-1"),
+            )
             .await
             .unwrap(),
         &local
     ));
     assert!(coordinator
-        .harness("other-agent", "session-local", Some("user-1"))
+        .harness(
+            talos_types::AgentProviderKind::Kernel,
+            Some("other-agent"),
+            "session-local",
+            Some("user-1"),
+        )
         .await
         .err()
         .unwrap()
         .is_code(ErrorCode::PermissionDenied));
     assert!(coordinator
-        .harness("default", "session-local", Some("user-2"))
+        .harness(
+            talos_types::AgentProviderKind::Kernel,
+            None,
+            "session-local",
+            Some("user-2"),
+        )
         .await
         .err()
         .unwrap()
@@ -201,12 +272,22 @@ async fn local_eligibility_validates_agent_computer_and_session_bindings() {
         .await
         .unwrap();
     assert!(coordinator
-        .ensure_new_session_eligible("default", "user-1", None)
+        .ensure_new_session_eligible(
+            talos_types::AgentProviderKind::Kernel,
+            Some("default"),
+            "user-1",
+            None,
+        )
         .await
         .unwrap_err()
         .is_code(ErrorCode::ServiceUnavailable));
     assert!(coordinator
-        .ensure_new_session_eligible("default", "user-1", Some(LOCAL_COMPUTER_ID))
+        .ensure_new_session_eligible(
+            talos_types::AgentProviderKind::Kernel,
+            Some("default"),
+            "user-1",
+            Some(LOCAL_COMPUTER_ID),
+        )
         .await
         .unwrap_err()
         .is_code(ErrorCode::ServiceUnavailable));
@@ -229,29 +310,67 @@ async fn changing_default_binding_keeps_saved_binding_and_historical_reads_survi
         journal.clone(),
         home.path().to_owned(),
     ));
-    let (store, node_store, _) = test_stores().await;
+    let (storage, store, node_store, _) = test_stores().await;
+    let agents = SqliteAgentStore::new(storage);
+    agents
+        .observe(&[
+            agent_protocol::AgentDefinitionObservation {
+                agent_id: "alpha".into(),
+                conversation_session_id: Some("saved-session".into()),
+                name: "Alpha".into(),
+                enabled: true,
+                provider_kind: AgentProviderKind::Kernel,
+                provider_available: true,
+                definition_revision: 1,
+                system: false,
+            },
+            agent_protocol::AgentDefinitionObservation {
+                agent_id: "beta".into(),
+                conversation_session_id: Some("beta-session".into()),
+                name: "Beta".into(),
+                enabled: true,
+                provider_kind: AgentProviderKind::Kernel,
+                provider_available: true,
+                definition_revision: 1,
+                system: false,
+            },
+        ])
+        .await
+        .unwrap();
     store
-        .insert_session_record(&session_record("saved-session", "alpha"))
+        .insert_session_record(&session_record(
+            "saved-session",
+            AgentProviderKind::Kernel,
+            Some("alpha"),
+        ))
         .await
         .unwrap();
 
     let alpha_provider = FakeProvider::new(FakeMode::Input);
     let beta_provider = FakeProvider::new(FakeMode::Release);
     let alpha_harness = crate::create_agent_harness(
-        "alpha".into(),
+        AgentProviderKind::Kernel,
+        Some("alpha"),
         alpha_provider.clone(),
         journal.clone(),
         Default::default(),
     );
     let beta_harness = crate::create_agent_harness(
-        "beta".into(),
+        AgentProviderKind::Kernel,
+        Some("beta"),
         beta_provider.clone(),
         journal.clone(),
         Default::default(),
     );
-    let router_routes = talos_agent::AgentRouter::new(vec![
-        ("alpha".into(), alpha_harness),
-        ("beta".into(), beta_harness),
+    let router_routes = crate::agent::InstanceHarnesses::new(vec![
+        (
+            talos_agent::ProviderInstanceKey::Agent("alpha".into()),
+            alpha_harness,
+        ),
+        (
+            talos_agent::ProviderInstanceKey::Agent("beta".into()),
+            beta_harness,
+        ),
     ]);
     let environment: Arc<dyn agent_protocol::NodeEnvironment> = Arc::new(
         crate::manager::Manager::new(config_lock.clone(), Some(home.path().to_owned()))
@@ -267,19 +386,7 @@ async fn changing_default_binding_keeps_saved_binding_and_historical_reads_survi
     let bind: crate::execution::LocalResourceBinder =
         Arc::new(|_| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) }));
 
-    let policy = Arc::new(RouterImpl::new());
-    policy
-        .add_binding(Binding {
-            id: "default_binding".into(),
-            agent_id: "alpha".into(),
-            rule: MatchRule::Default,
-            priority: 1,
-        })
-        .await
-        .unwrap();
-
     let coordinator = Coordinator::with_local_execution(
-        policy.clone(),
         store,
         node_store,
         LocalExecution::with_engine(
@@ -297,44 +404,12 @@ async fn changing_default_binding_keeps_saved_binding_and_historical_reads_survi
     )
     .unwrap();
 
-    assert_eq!(
-        coordinator
-            .resolve_agent(AgentSelectionParams::for_session_source(
-                SessionSource::http(),
-                "user-1".into(),
-            ))
-            .await
-            .unwrap(),
-        "alpha"
-    );
-
-    // Change the default binding after Session creation; saved Session keeps `alpha`.
-    policy.remove_binding("default_binding").await.unwrap();
-    policy
-        .add_binding(Binding {
-            id: "default_binding".into(),
-            agent_id: "beta".into(),
-            rule: MatchRule::Default,
-            priority: 1,
-        })
-        .await
-        .unwrap();
-    assert_eq!(
-        coordinator
-            .resolve_agent(AgentSelectionParams::for_session_source(
-                SessionSource::http(),
-                "user-1".into(),
-            ))
-            .await
-            .unwrap(),
-        "beta"
-    );
-
     let mut params = run_params(
         talos_types::AgentTurnRef::new("saved-session", "turn-1"),
         "msg-1",
     );
-    params.context.session.agent_id = "alpha".into();
+    params.context.session.provider_kind = AgentProviderKind::Kernel;
+    params.context.session.bound_agent_id = Some("alpha".into());
     params.context.session.workspace = config
         .workspaces
         .resolve(&config.talos_paths(), "default", "user-1")
@@ -342,7 +417,7 @@ async fn changing_default_binding_keeps_saved_binding_and_historical_reads_survi
 
     // Mismatched Agent or Workspace user is rejected.
     let mut wrong_agent = params.clone();
-    wrong_agent.context.session.agent_id = "beta".into();
+    wrong_agent.context.session.bound_agent_id = Some("beta".into());
     assert!(coordinator
         .start(wrong_agent)
         .await
@@ -364,7 +439,7 @@ async fn changing_default_binding_keeps_saved_binding_and_historical_reads_survi
 
     // Input and interruption target the saved `alpha` binding, never `beta`.
     let mut wrong_input = input_params(&params.context.identity(), "msg-wrong");
-    wrong_input.agent_id = "beta".into();
+    wrong_input.bound_agent_id = Some("beta".into());
     assert!(coordinator
         .submit_input(wrong_input)
         .await
@@ -372,7 +447,7 @@ async fn changing_default_binding_keeps_saved_binding_and_historical_reads_survi
         .unwrap()
         .is_code(ErrorCode::PermissionDenied));
     let mut input = input_params(&params.context.identity(), "msg-2");
-    input.agent_id = "alpha".into();
+    input.bound_agent_id = Some("alpha".into());
     coordinator
         .submit_input(input)
         .await
@@ -404,14 +479,14 @@ async fn changing_default_binding_keeps_saved_binding_and_historical_reads_survi
     execution2.admission.permit.consume().await.unwrap();
     alpha_provider.wait_started().await;
     let mut bad_interrupt = interrupt_params(turn2.context.identity());
-    bad_interrupt.agent_id = "beta".into();
+    bad_interrupt.bound_agent_id = Some("beta".into());
     assert!(coordinator
         .interrupt(bad_interrupt)
         .await
         .unwrap_err()
         .is_code(ErrorCode::PermissionDenied));
     let mut interrupt = interrupt_params(turn2.context.identity());
-    interrupt.agent_id = "alpha".into();
+    interrupt.bound_agent_id = Some("alpha".into());
     assert_eq!(
         coordinator.interrupt(interrupt).await.unwrap(),
         AgentInterruptOutcome::Cancelled
@@ -442,10 +517,17 @@ async fn changing_default_binding_keeps_saved_binding_and_historical_reads_survi
         .await
         .unwrap();
 
-    // Retire the Agent definition route (`alpha` removed from live router); authorized historical reads and session retirement still succeed.
-    let beta_only = router_routes.harness("beta").unwrap();
-    router_routes.replace(vec![("beta".into(), Some(beta_only))]);
-    assert!(engine.harness("alpha").is_err());
+    // Retire the Agent definition route (`alpha` removed from live harnesses); authorized historical reads and session retirement still succeed.
+    let beta_only = router_routes
+        .harness(&talos_agent::ProviderInstanceKey::Agent("beta".into()))
+        .unwrap();
+    router_routes.replace(vec![(
+        talos_agent::ProviderInstanceKey::Agent("beta".into()),
+        beta_only,
+    )]);
+    assert!(engine
+        .harness(&talos_agent::ProviderInstanceKey::Agent("alpha".into()))
+        .is_err());
 
     let events = coordinator
         .read_session_events(AgentSessionEventsParams {
@@ -481,20 +563,28 @@ async fn fork_session_history_replays_when_target_is_bound_after_source_deletion
         journal.clone(),
         home.path().to_owned(),
     ));
-    let (store, node_store, _) = test_stores().await;
+    let (_storage, store, node_store, _) = test_stores().await;
     store
-        .insert_session_record(&session_record("source-session", "alpha"))
+        .insert_session_record(&session_record(
+            "source-session",
+            AgentProviderKind::Kernel,
+            None,
+        ))
         .await
         .unwrap();
 
     let alpha_provider = FakeProvider::new(FakeMode::Release);
     let alpha_harness = crate::create_agent_harness(
-        "alpha".into(),
+        AgentProviderKind::Kernel,
+        None,
         alpha_provider.clone(),
         journal.clone(),
         Default::default(),
     );
-    let router_routes = talos_agent::AgentRouter::new(vec![("alpha".into(), alpha_harness)]);
+    let router_routes = crate::agent::InstanceHarnesses::new(vec![(
+        talos_agent::ProviderInstanceKey::Shared(AgentProviderKind::Kernel),
+        alpha_harness,
+    )]);
     let environment: Arc<dyn agent_protocol::NodeEnvironment> = Arc::new(
         crate::manager::Manager::new(config_lock.clone(), Some(home.path().to_owned()))
             .with_execution_history(journal.clone())
@@ -510,7 +600,6 @@ async fn fork_session_history_replays_when_target_is_bound_after_source_deletion
         Arc::new(|_| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) }));
 
     let coordinator = Coordinator::with_local_execution(
-        Arc::new(RouterImpl::new()),
         store.clone(),
         node_store,
         LocalExecution::with_engine(
@@ -520,7 +609,7 @@ async fn fork_session_history_replays_when_target_is_bound_after_source_deletion
                 bind,
             },
             Some(environment),
-            vec![LocalAgentAvailability::eligible("alpha")],
+            Vec::new(),
         ),
     )
     .unwrap();
@@ -533,7 +622,8 @@ async fn fork_session_history_replays_when_target_is_bound_after_source_deletion
         talos_types::AgentTurnRef::new("source-session", "turn-1"),
         "msg-1",
     );
-    start_params.context.session.agent_id = "alpha".into();
+    start_params.context.session.provider_kind = AgentProviderKind::Kernel;
+    start_params.context.session.bound_agent_id = None;
     start_params.context.session.workspace = workspace.clone();
     let execution = coordinator.start(start_params.clone()).await.unwrap();
     execution.admission.permit.consume().await.unwrap();
@@ -564,16 +654,20 @@ async fn fork_session_history_replays_when_target_is_bound_after_source_deletion
 
     // Persist target binding, then delete source from session_store.
     store
-        .insert_session_record(&session_record("target-session", "alpha"))
+        .insert_session_record(&session_record(
+            "target-session",
+            AgentProviderKind::Kernel,
+            None,
+        ))
         .await
         .unwrap();
     assert!(store.delete_session_record("source-session").await.unwrap());
 
-    // Mismatched agent_id or workspace.user_id is still rejected.
-    let mut mismatched_agent = fork_params.clone();
-    mismatched_agent.target.agent_id = "beta".into();
+    // Mismatched provider_kind or workspace.user_id is still rejected.
+    let mut mismatched_provider = fork_params.clone();
+    mismatched_provider.target.provider_kind = AgentProviderKind::Codex;
     assert!(coordinator
-        .fork_session_history(mismatched_agent)
+        .fork_session_history(mismatched_provider)
         .await
         .unwrap_err()
         .is_code(ErrorCode::PermissionDenied));
@@ -586,11 +680,11 @@ async fn fork_session_history_replays_when_target_is_bound_after_source_deletion
         .unwrap_err()
         .is_code(ErrorCode::PermissionDenied));
 
-    let mut wrong_bound_agent = fork_params.clone();
-    wrong_bound_agent.source.agent_id = "beta".into();
-    wrong_bound_agent.target.agent_id = "beta".into();
+    let mut wrong_bound_provider = fork_params.clone();
+    wrong_bound_provider.source.provider_kind = AgentProviderKind::Codex;
+    wrong_bound_provider.target.provider_kind = AgentProviderKind::Codex;
     assert!(coordinator
-        .fork_session_history(wrong_bound_agent)
+        .fork_session_history(wrong_bound_provider)
         .await
         .unwrap_err()
         .is_code(ErrorCode::PermissionDenied));

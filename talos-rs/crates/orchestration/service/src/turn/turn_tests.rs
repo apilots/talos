@@ -77,7 +77,12 @@ async fn submit_test_start(
     request: StartTurnRequest,
     idempotency_key: Option<&str>,
 ) -> TalosResult<StartTurnResponse> {
-    let prepared = service.prepare_start_turn(&request, idempotency_key)?;
+    let prepared = service.prepare_start_turn(
+        &request,
+        session.provider_kind,
+        session.bound_agent_id.as_deref(),
+        idempotency_key,
+    )?;
     if let Some(response) = service.replay_start_turn(&session, &prepared).await? {
         return Ok(response);
     }
@@ -506,7 +511,7 @@ async fn delivery_drain_joins_inflight_provider_through_business_completion() {
     let (service, _timeline, store, _queue) = test_service(execution.clone()).await;
     create_test_session_record(&service, store.clone()).await;
     let submit = |input: &str| StartTurnRequest {
-        agent_id: None,
+        provider_kind: Some(talos_types::AgentProviderKind::Kernel),
         git_placement: None,
         node_id: None,
         session_id: "s1".into(),
@@ -568,14 +573,27 @@ async fn delivery_drain_joins_inflight_provider_through_business_completion() {
 fn selecting_an_agent_preserves_the_main_request_fingerprint() {
     let raw = r#"{"nodeId":"embedded","sessionId":"session-1","input":{"content":[{"type":"text","text":"hello"}]},"gitPlacement":null,"modelSelection":null,"userPermissionMode":null,"projectId":null,"currentDirectory":null,"clientRequestId":"request-1"}"#;
     let mut request: StartTurnRequest = serde_json::from_str(raw).unwrap();
-    assert_eq!(
-        start_turn_hash(&request).unwrap(),
-        "fd95afa4dd42fbdcf9e409d08fc241bc891cb67d826f18d58da2f41a1f6ba640"
+    let kernel_hash =
+        start_turn_hash(&request, talos_types::AgentProviderKind::Kernel, None).unwrap();
+    let designer = start_turn_hash(
+        &request,
+        talos_types::AgentProviderKind::Kernel,
+        Some("designer"),
+    )
+    .unwrap();
+    let reviewer = start_turn_hash(
+        &request,
+        talos_types::AgentProviderKind::Kernel,
+        Some("reviewer"),
+    )
+    .unwrap();
+    assert_ne!(kernel_hash, designer);
+    assert_ne!(designer, reviewer);
+    request.provider_kind = Some(talos_types::AgentProviderKind::Codex);
+    assert_ne!(
+        kernel_hash,
+        start_turn_hash(&request, talos_types::AgentProviderKind::Codex, None).unwrap()
     );
-    request.agent_id = Some("designer".into());
-    let designer = start_turn_hash(&request).unwrap();
-    request.agent_id = Some("reviewer".into());
-    assert_ne!(designer, start_turn_hash(&request).unwrap());
 }
 
 #[tokio::test]

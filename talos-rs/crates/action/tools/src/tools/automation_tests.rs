@@ -72,7 +72,8 @@ async fn forwards_only_runtime_caller_and_preserves_pending_settlement() {
             caller: AgentCaller {
                 session_id: "session".into(),
                 turn_id: "turn".into(),
-                agent_id: "agent".into(),
+                provider_kind: talos_types::AgentProviderKind::Kernel,
+                bound_agent_id: Some("agent".into()),
             },
             call_id: "runtime-call".into(),
             action,
