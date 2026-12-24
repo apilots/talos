@@ -144,7 +144,7 @@ def proof(case, node=None):
 
 
 def run(cluster):
-    cluster.start_control_plane()
+    cluster.start_connections()
     start_ingress(cluster)
     home = configure_desktop(cluster, 'desktop-a')
     first = Desktop(cluster, home, 'desktop-a')
@@ -159,7 +159,7 @@ def run(cluster):
         first.login('alice')
         identity = first.enrolled_identity()
         node_id = identity['nodeId']
-        require(str(uuid.UUID(node_id)) == node_id, 'Control plane did not create UUID')
+        require(str(uuid.UUID(node_id)) == node_id, 'Connections did not create UUID')
         node = registered(cluster, node_id)
         require(node['ownerUserId'] == cluster.users['alice']['user']['user_id'], 'Node owner mismatch')
         require(node['mode'] == 'remote' and 'endpoint' not in node, 'Desktop exposed a direct listener')
@@ -167,7 +167,7 @@ def run(cluster):
         config = yaml.safe_load((home / 'conf/talos.yaml').read_text())
         runner = config['agent_node']['runner']
         credential = Path(runner['credential_file'])
-        require(runner['node_id'] == node_id and runner['control_plane_endpoint'] == cluster.ingress, 'Saved identity mismatch')
+        require(runner['node_id'] == node_id and runner['connections_endpoint'] == cluster.ingress, 'Saved identity mismatch')
         require(credential.parent == home / 'conf' and credential.stat().st_mode & 0o777 == 0o600, 'Computer credential location/permissions')
         require((home / 'data/talos.db').exists(), 'Desktop management runtime did not create its product DB')
         secrets = [credential.read_text(), json.loads((home / 'auth/cloud-session.json').read_text())['access_token']]
@@ -205,7 +205,7 @@ def run(cluster):
         first.close()
         require(info(cluster, node_id)['leaseExpiresAt'] is None, 'Desktop exit did not unregister lease')
         first = Desktop(cluster, home, 'desktop-a-renamed-host')
-        require(first.call('desktop/computerIdentity') == identity, 'Restart changed identity or control plane')
+        require(first.call('desktop/computerIdentity') == identity, 'Restart changed identity or Connections')
         restarted = registered(cluster, node_id)
         require(restarted['displayName'] == 'Renamed personal computer', 'Restart overwrote display name')
         require(credential.read_text() == secrets[0], 'Normal restart rotated registration credential')
@@ -214,15 +214,15 @@ def run(cluster):
         proof('desktop_restart_reuses_uuid_and_credential', restarted)
 
         Cluster.stop(cluster.connections)
-        cluster.start_connections()
+        cluster.start_connections_server()
         data(public(cluster, '/v1/user'))
         recovered = wait_for(lambda: next((n for n in [info(cluster, node_id)] if n['available']
                              and n['leaseExpiresAt'] is not None
                              and n['leaseExpiresAt'] > time.time() and n['health'] == 'healthy'), None),
-                             'Control-plane restart recovery', seconds=45)
+                             'Connections restart recovery', seconds=45)
         require(len([n for n in data(public(cluster, '/v1/computers'))['data'] if n['mode'] == 'remote']) == 1,
-                'Control-plane restart duplicated or dropped node')
-        proof('control_plane_restart_keeps_node', recovered)
+                'Connections restart duplicated or dropped node')
+        proof('connections_restart_keeps_node', recovered)
 
         data(public(cluster, f'/v1/computers/{node_id}/status', method='PUT',
                     body={'nodeId': node_id, 'status': 'disabled'}))

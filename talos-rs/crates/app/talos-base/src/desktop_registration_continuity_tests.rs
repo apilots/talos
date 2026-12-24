@@ -216,7 +216,7 @@ async fn signed_in_desktop_routes_local_and_remote_agent_management_through_comp
     remote_config.agent_node.runner = Some(talos_config::AgentNodeRunnerConfig {
         transport: None,
         node_id: credential.node_id.clone(),
-        control_plane_endpoint: fixture.config.cloud.agent_base_url.clone(),
+        connections_endpoint: fixture.config.cloud.agent_base_url.clone(),
         credential_file: remote_cred_file,
         trusted_ca_file: fixture.config.cloud.agent_trusted_ca_file.clone(),
     });

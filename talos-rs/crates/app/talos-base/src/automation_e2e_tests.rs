@@ -147,7 +147,7 @@ async fn run(finish: Finish) {
     exec_config.agent_node.runner = Some(AgentNodeRunnerConfig {
         transport: Some(AgentNodeTransport::Outbound),
         node_id: node_id.clone(),
-        control_plane_endpoint: endpoint.clone(),
+        connections_endpoint: endpoint.clone(),
         credential_file: credential,
         trusted_ca_file: None,
     });
@@ -160,7 +160,7 @@ async fn run(finish: Finish) {
     .await
     .unwrap();
 
-    let mut client = talos_sdk::AppServerClient::connect_product_http(
+    let mut client = talos_sdk::AppServerClient::connect_computer_http(
         &endpoint,
         "user-1".into(),
         node_id.clone(),

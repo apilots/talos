@@ -30,7 +30,7 @@ may also use the configured inner/vision models; their credentials must work.
 Desktop controllers/SDK/app-server hosts. Device approval uses the real Auth API;
 HTTP Computer APIs and connection/relay routes share the same origin. No fabricated AuthService,
 cached token injection or database mutation is used. Desktop retains a management DB and an embedded runtime.
-Independent control planes share business metadata through Sync, covered by group 19.
+Independent Connections servers share business metadata through Sync, covered by group 19.
 Outbound execution becomes available only after Connect
 publication and a healthy heartbeat.
 

@@ -7828,7 +7828,7 @@
     },
     "CreateNodeRequest": {
       "additionalProperties": false,
-      "description": "Creates a node with a control-plane-generated, immutable UUID.",
+      "description": "Creates a node with a Connections-generated, immutable UUID.",
       "properties": {
         "credentialExpiresAt": {
           "format": "int64",

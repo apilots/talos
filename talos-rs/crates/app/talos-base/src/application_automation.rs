@@ -59,7 +59,7 @@ impl TalosApplicationRuntime {
         };
         // Cursor recovery still needs the registered Harness until delivery finishes.
         let delivery_result =
-            drain_product_delivery(&self.service, BACKGROUND_TASK_DRAIN_TIMEOUT).await;
+            drain_execution_delivery(&self.service, BACKGROUND_TASK_DRAIN_TIMEOUT).await;
         let registration_result = match self.connections_session.lock().await.take() {
             Some(registration) => registration.shutdown().await,
             None => Ok(()),
@@ -191,7 +191,7 @@ where
     result
 }
 
-pub(super) async fn drain_product_delivery(
+pub(super) async fn drain_execution_delivery(
     service: &talos_service::TalosService,
     timeout: Duration,
 ) -> TalosResult<()> {
@@ -251,7 +251,7 @@ pub(super) async fn shutdown_server(
     };
     let result = combine(
         result,
-        drain_product_delivery(service, BACKGROUND_TASK_DRAIN_TIMEOUT).await,
+        drain_execution_delivery(service, BACKGROUND_TASK_DRAIN_TIMEOUT).await,
     );
     if let Some(execution) = execution {
         if let Err(err) = execution

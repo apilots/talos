@@ -155,13 +155,13 @@ impl EmbeddedServerClient {
         })
     }
 
-    fn control_plane_client(&self) -> TalosResult<Option<talos_sdk::AppServerClient>> {
+    fn connections_client(&self) -> TalosResult<Option<talos_sdk::AppServerClient>> {
         let Some(token) = self.actor.access_token.clone() else {
             return Ok(None);
         };
         let config = self.runtime.config.reload()?;
         let ca = talos_service::read_trusted_ca(config.cloud.agent_trusted_ca_file.as_deref())?;
-        talos_sdk::AppServerClient::connect_product_http(
+        talos_sdk::AppServerClient::connect_computer_http(
             &config.cloud.agent_base_url,
             token,
             talos_types::LOCAL_COMPUTER_ID.into(),
@@ -195,7 +195,7 @@ impl EmbeddedServerClient {
             )
         })?;
         let ca = talos_service::read_trusted_ca(config.cloud.agent_trusted_ca_file.as_deref())?;
-        let client = talos_sdk::AppServerClient::connect_product_http(
+        let client = talos_sdk::AppServerClient::connect_computer_http(
             &config.cloud.agent_base_url,
             token,
             computer_id.into(),

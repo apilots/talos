@@ -10,7 +10,7 @@ import "@/shared/i18n/setup";
 import { FilesPage } from "./FilesPage";
 import { useAppStore } from "@/shared/store/app-store";
 import { connectionScope } from "@/shared/store/connection-scope";
-import { productQueries } from "@/shared/api/product-queries";
+import { productQueries } from "@/shared/api/computer-queries";
 
 afterEach(() => {
   cleanup();

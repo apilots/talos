@@ -132,11 +132,11 @@ def environment(cluster):
     passed('real_harness_consumes_selected_node_documents')
     server_after = {str(path.relative_to(server_workspace)): path.read_bytes() for path in server_workspace.rglob('*') if path.is_file()}
     changed = sorted(path for path in server_baseline.keys() | server_after.keys() if server_baseline.get(path) != server_after.get(path))
-    require(not changed, f'Remote operations changed control-plane Computer files: {changed[:20]}')
+    require(not changed, f'Remote operations changed Connections Computer files: {changed[:20]}')
     bob_node_id = cluster.nodes['bob-a']['node_id']
     bob_query = urlencode({'nodeId': bob_node_id})
     data(http(f'{cluster.url}/v1/workspace/docs?{bob_query}', token=cluster.users['bob']['access_token'], computer_id=bob_node_id))
-    passed('control_plane_routes_each_owners_node_documents')
+    passed('connections_routes_each_owners_node_documents')
 
     node = nodes[0]
     node_id = node['node_id']
@@ -144,7 +144,7 @@ def environment(cluster):
     query, root, _, saved = documents[0]
     for path in ('workspace/docs/soul', 'memory/files', 'skills'):
         failed = http(f'{cluster.url}/v1/{path}?{query}', token=token, computer_id=node_id)
-        require(failed.get('error', {}).get('code') == 'serviceUnavailable', 'Offline node used control-plane environment')
+        require(failed.get('error', {}).get('code') == 'serviceUnavailable', 'Offline node used Connections environment')
     require((root / 'SOUL.md').read_text() == saved['content'], 'Offline read modified node data')
     cluster.start_node('alice-a')
     wait_for(lambda: cluster.info('alice-a').get('available'), 'same UUID environment restart')

@@ -84,7 +84,7 @@ impl AppServerClientConfig {
 }
 
 pub struct AppServerClient {
-    product_http: Option<ProductHttpTransport>,
+    computer_http: Option<ComputerHttpTransport>,
     computer_id: Option<String>,
     ownership: AppServerOwnership,
     child: Option<Child>,
@@ -99,7 +99,7 @@ pub struct AppServerClient {
 }
 
 #[derive(Clone)]
-struct ProductHttpTransport {
+struct ComputerHttpTransport {
     client: reqwest::Client,
     origin: reqwest::Url,
     computer_id: String,
@@ -107,7 +107,7 @@ struct ProductHttpTransport {
     tasks: Arc<std::sync::Mutex<HashMap<String, tokio::task::JoinHandle<()>>>>,
 }
 
-impl Drop for ProductHttpTransport {
+impl Drop for ComputerHttpTransport {
     fn drop(&mut self) {
         if Arc::strong_count(&self.tasks) == 1 {
             for task in self
@@ -186,7 +186,7 @@ impl AppServerClient {
             notifications_tx,
         );
         Ok(Self {
-            product_http: None,
+            computer_http: None,
             computer_id: None,
             ownership: AppServerOwnership::OwnedChild,
             child: Some(child),
@@ -264,7 +264,7 @@ impl AppServerClient {
     }
 
     pub(crate) async fn shutdown(&mut self) -> TalosResult<()> {
-        if let Some(http) = self.product_http.take() {
+        if let Some(http) = self.computer_http.take() {
             for task in http
                 .tasks
                 .lock()

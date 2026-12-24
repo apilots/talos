@@ -14,7 +14,7 @@ pub struct RelayLeasePrincipal {
     pub deadline: watch::Receiver<tokio::time::Instant>,
 }
 
-/// Dependency-inverted control-plane boundary for `RelayServer`.
+/// Dependency-inverted Connections authority boundary for `RelayServer`.
 #[async_trait::async_trait]
 pub trait RelayAuthority: Send + Sync {
     /// Read-only authentication of a Computer's active lease.

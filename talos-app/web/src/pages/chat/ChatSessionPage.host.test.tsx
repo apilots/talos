@@ -7,7 +7,7 @@ import { HashRouter, Route, Routes } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { useAppStore } from "@/shared/store/app-store";
 import { connectionScope } from "@/shared/store/connection-scope";
-import { productQueries, sessionDetailKey } from "@/shared/api/product-queries";
+import { productQueries, sessionDetailKey } from "@/shared/api/computer-queries";
 import { sessionPath } from "@/shared/api/session-route";
 import { ChatSessionPage } from "./ChatSessionPage";
 import { getChatSessionPageMocks, resetChatSessionPageMocks } from "./ChatSessionPage.test-support";

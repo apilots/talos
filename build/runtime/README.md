@@ -14,7 +14,7 @@ isolated, writable home with `conf/talos.yaml`, `conf/node.credential` (mode
 
 Create the user-owned Computer through `talos-connections` (`POST /v1/computers`)
 and configure `agent_node.runner` with the issued UUID,
-`control_plane_endpoint` (default `https://connections.talos.love`), and
+`connections_endpoint` (default `https://connections.talos.love`), and
 `credential_file` (see `build/runtime/runner.yaml`). Local TLS tests can also
 set `trusted_ca_file`.
 

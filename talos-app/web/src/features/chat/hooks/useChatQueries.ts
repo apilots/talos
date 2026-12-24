@@ -10,7 +10,7 @@ import {
   createProject, deleteProject, listProjects, updateProjectName,
   listModels, updateSessionModel, updateSessionPermissionMode,
 } from "../api";
-import { type SessionDetail } from "@/shared/api/product-queries";
+import { type SessionDetail } from "@/shared/api/computer-queries";
 import { chatKeys, invalidateSessionsQueries, useConnectionKey } from "./chat-query-keys";
 export { chatKeys, useConnectionKey } from "./chat-query-keys";
 export { useSessionHistoryQuery } from "./useSessionHistoryQuery";

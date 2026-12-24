@@ -17,6 +17,6 @@
 负责权威 Computer 注册与目录、租约权威、Preview 子域路由、内存 OAuth state-hash 回调路由与
 基于 Relay Media Stream 的远程桌面 WS ticket 路由；`gateway/relay-server` 通过
 `RelayAuthority` trait 解耦，提供 HTTP/SSE 转发与双向 `RelayLane::Media` 流，零依赖
-`control-plane`/`agent-pb`/`store`。`app/talos-base` 按 feature 组合运行时（`server` 装配通道与 HTTP 服务，`relay-client` 装配主动 WSS 上行）。`app/talos-files`（原 `talos-worker-files`）保留本地
+`talos-connections`/`agent-pb`/`store`。`app/talos-base` 按 feature 组合运行时（`server` 装配通道与 HTTP 服务，`relay-client` 装配主动 WSS 上行）。`app/talos-files`（原 `talos-worker-files`）保留本地
 `data/uploads/` 与 S3 对象存储后端。产品入口位于 `apps/` 与 `bin/`（`talos` TUI、
 `app-server`、`talos-server`、`talos-connections`）。

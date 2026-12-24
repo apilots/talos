@@ -152,7 +152,7 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
         .await
         .unwrap();
     let relay = connections.relay().clone();
-    let product = Arc::new(crate::server_product_routing::ServerProductRouter::new(
+    let product = Arc::new(crate::server_routing::ServerComputerRouter::new(
         server.host.clone(),
     ));
     let shutdown = CancellationToken::new();
@@ -243,7 +243,7 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
     )
     .await;
     use talos_sdk::GatewayClient;
-    let mut selected = talos_sdk::AppServerClient::connect_product_http(
+    let mut selected = talos_sdk::AppServerClient::connect_computer_http(
         &endpoint,
         "server-token".into(),
         credential.node_id.clone(),
@@ -356,7 +356,7 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
         })
         .await
         .is_err());
-    let mut foreign_client = talos_sdk::AppServerClient::connect_product_http(
+    let mut foreign_client = talos_sdk::AppServerClient::connect_computer_http(
         &endpoint,
         "foreign-token".into(),
         credential.node_id.clone(),

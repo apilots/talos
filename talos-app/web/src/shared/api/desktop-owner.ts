@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { AppProtocol, TalosApiError } from "@talos/sdk-browser";
 import type { TalosWebClient } from "./client";
-import { sessionComputer, type SessionDetail } from "./product-queries";
+import { sessionComputer, type SessionDetail } from "./computer-queries";
 import { sessionRouteComputer } from "./session-route";
 import { productComputerRecord } from "./computer-target";
 

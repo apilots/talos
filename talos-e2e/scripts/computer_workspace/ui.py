@@ -1,4 +1,4 @@
-"""Real central Computer product UI; multi-control-plane data sharing belongs to group 19."""
+"""Real central Computer product UI; multi-Connections data sharing belongs to group 19."""
 import json
 import os
 from pathlib import Path
@@ -141,7 +141,7 @@ def run(cluster):
         finish_ui_turn(cluster, local_session, 'WEB_CONTINUED_OK', expected_turns=2, node_id=local_id)
         driver.wait_final('web', 'WEB_CONTINUED_OK')
         require('WEB_CONTINUED_OK' in local_file.read_text(), 'Continuation ran on another Computer')
-        passed('two_clients_continue_same_computer_session_through_one_control_plane')
+        passed('two_clients_continue_same_computer_session_through_one_connections')
 
         driver.call('a', 'select', nodeId=remote_id)
         remote_workspace = data(public(cluster, f'/v1/workspace/info?nodeId={remote_id}', computer_id=remote_id))

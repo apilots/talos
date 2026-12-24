@@ -17,13 +17,13 @@ use talos_store::session::{SessionRecord, SessionStore, SqliteSessionStore};
 use talos_types::talos::{SessionSourceProvider, SessionSourceType, TalosToolProgressKind};
 
 pub(super) fn test_router(state: Arc<HttpApiState>) -> Router {
-    HttpServer::product_routes()
+    HttpServer::computer_routes()
         .layer(axum::Extension(test_auth()))
         .with_state(state)
 }
 
 pub(super) fn auth_router(state: Arc<HttpApiState>) -> Router {
-    HttpServer::product_routes()
+    HttpServer::computer_routes()
         .with_state(state.clone())
         .layer(middleware::from_fn_with_state(state, auth_middleware))
 }

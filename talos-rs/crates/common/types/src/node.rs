@@ -113,7 +113,7 @@ pub struct CreatedNode {
     pub credential: NodeCredential,
 }
 
-/// Creates a node with a control-plane-generated, immutable UUID.
+/// Creates a node with a Connections-generated, immutable UUID.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]

@@ -4,9 +4,9 @@ use serde::{Deserialize, Serialize};
 #[serde(default, deny_unknown_fields)]
 pub struct CloudConfig {
     pub api_base_url: String,
-    /// Product and Agent control-plane origin, independent of Cloud Auth.
+    /// Product and Agent Connections origin, independent of Cloud Auth.
     pub agent_base_url: String,
-    /// Optional private CA for the Agent control plane; system roots are the default.
+    /// Optional private CA for Connections; system roots are the default.
     pub agent_trusted_ca_file: Option<std::path::PathBuf>,
     pub web_base_url: String,
     pub auth: CloudAuthConfig,

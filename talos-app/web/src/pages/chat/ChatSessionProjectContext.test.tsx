@@ -7,7 +7,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 import "@/shared/i18n/setup";
 import { AppSessionContext } from "@/app/layouts/AppTopBar";
-import { sessionCheckoutKey } from "@/shared/api/product-queries";
+import { sessionCheckoutKey } from "@/shared/api/computer-queries";
 import { chatKeys } from "@/features/chat";
 import { ChatSessionPage } from "./ChatSessionPage";
 import { getChatSessionPageMocks, resetChatSessionPageMocks } from "./ChatSessionPage.test-support";

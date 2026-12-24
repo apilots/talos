@@ -95,7 +95,7 @@ fn test_http_router(runtime: &crate::TalosApplicationRuntime) -> Router {
         0,
     )
     .with_auth_disabled(false);
-    server = ServerProductRouter::assemble(server, runtime.host.clone(), CancellationToken::new());
+    server = ServerComputerRouter::assemble(server, runtime.host.clone(), CancellationToken::new());
     server.router()
 }
 
@@ -285,7 +285,7 @@ async fn server_routes_own_cloud_uuid_locally_and_proxies_remote_http_and_sse() 
     config.agent_node.runner = Some(AgentNodeRunnerConfig {
         transport: Some(AgentNodeTransport::Outbound),
         node_id: local_id.to_owned(),
-        control_plane_endpoint: base_url,
+        connections_endpoint: base_url,
         credential_file: cred_file,
         trusted_ca_file: None,
     });

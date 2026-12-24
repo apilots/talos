@@ -400,7 +400,7 @@ impl AppServerApplication for DesktopApplication {
         })?;
         let ca = talos_service::read_trusted_ca(self.config.cloud.agent_trusted_ca_file.as_deref())
             .map_err(project_error)?;
-        let mut client = talos_sdk::AppServerClient::connect_product_http(
+        let mut client = talos_sdk::AppServerClient::connect_computer_http(
             &self.config.cloud.agent_base_url,
             token,
             target,

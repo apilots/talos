@@ -18,7 +18,7 @@ def proof(case):
 
 
 def run(cluster):
-    cluster.start_control_plane()
+    cluster.start_connections()
     token = cluster.users['alice']['access_token']
     require(http(cluster.cloud_url + '/v1/auth/introspect', {'token': token})['active'], 'Real token was not active')
     require(http(cluster.url + '/health')['cloud_auth_url'] == cluster.cloud_url, 'Health advertised another Auth service')

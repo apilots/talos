@@ -1,4 +1,4 @@
-"""Unregistered DEV host remains a complete local product without Cloud Auth or a remote control plane."""
+"""Unregistered DEV host remains a complete local product without Cloud Auth or a remote Connections service."""
 import json
 import os
 from pathlib import Path

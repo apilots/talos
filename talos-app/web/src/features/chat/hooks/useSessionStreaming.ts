@@ -1,4 +1,4 @@
-import { sessionCheckoutKey } from "@/shared/api/product-queries";
+import { sessionCheckoutKey } from "@/shared/api/computer-queries";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { cancelActiveTurn, isActiveTurnRunningError, retryTimelineTurn, startTimelineTurn } from "../api";

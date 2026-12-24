@@ -5,8 +5,8 @@ import { AppProtocol, TalosApiError } from "@talos/sdk-browser";
 import { useAppStore } from "@/shared/store/app-store";
 import { connectionScope } from "@/shared/store/connection-scope";
 import { getTalosClient, type TalosWebClient } from "./client";
-import { MANAGEMENT_LOOKUP_TIMEOUT_MS } from "./desktop-product-owner";
-import { productQueries, sessionDetailKey } from "./product-queries";
+import { MANAGEMENT_LOOKUP_TIMEOUT_MS } from "./desktop-owner";
+import { productQueries, sessionDetailKey } from "./computer-queries";
 
 afterEach(() => {
   productQueries.clear();

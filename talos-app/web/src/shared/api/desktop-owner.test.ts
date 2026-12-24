@@ -2,8 +2,8 @@ import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import { AppProtocol } from "@talos/sdk-browser";
 import type { TalosWebClient } from "./client";
-import { desktopProductOwner, withManagementTimeout } from "./desktop-product-owner";
-import { sessionDetailKey } from "./product-queries";
+import { desktopProductOwner, withManagementTimeout } from "./desktop-owner";
+import { sessionDetailKey } from "./computer-queries";
 
 function fixture(selected?:string,signedIn=true){
  const local={sessions:{get:vi.fn().mockResolvedValue({session:{id:"session",nodeId:"local"}})}};

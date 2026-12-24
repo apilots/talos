@@ -205,7 +205,7 @@ async fn serve(
             computer_id: talos_types::LOCAL_COMPUTER_ID.into(),
             requested_alias: Some(connection.node_id.clone()),
         });
-    identity.0.request_origin = talos_auth::ProductRequestOrigin::RemoteProduct;
+    identity.0.request_origin = talos_auth::RequestOrigin::Remote;
     request.extensions_mut().insert(identity);
     if let Some(origin) = head.callback_origin {
         request

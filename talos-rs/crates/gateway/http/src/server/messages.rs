@@ -1,4 +1,4 @@
-use super::product_scope::ProductJson;
+use super::request_scope::ProductJson;
 use std::sync::Arc;
 
 use axum::extract::State;

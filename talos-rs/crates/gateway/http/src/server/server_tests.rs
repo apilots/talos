@@ -435,6 +435,26 @@ impl AgentCoordinator for TestAgentCoordinator {
             .await
     }
 
+    async fn session_subagents(
+        &self,
+        root: agent_protocol::AgentSessionContext,
+        page: talos_types::SessionSubagentsRequest,
+    ) -> TalosResult<agent_protocol::ChildPage> {
+        self.queue_engine.session_subagents_typed(root, page).await
+    }
+
+    async fn automation(
+        &self,
+        context: AgentContext,
+        command: agent_protocol::AutomationCommand,
+    ) -> TalosResult<agent_protocol::AutomationReply> {
+        let bind: talos_service::execution::LocalResourceBinder =
+            Arc::new(|_| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) }));
+        self.queue_engine
+            .automation_typed(context, &self.queue_coordinator_id, &bind, command)
+            .await
+    }
+
     async fn local_environment(
         &self,
         _node_id: &str,
@@ -652,8 +672,8 @@ mod messages;
 #[path = "tests/automation.rs"]
 mod automation;
 
-#[path = "tests/product_routing.rs"]
-mod product_routing_tests;
+#[path = "tests/computer_routing.rs"]
+mod computer_routing_tests;
 
 #[derive(Clone)]
 struct HttpFixtureProvider {
@@ -957,7 +977,7 @@ async fn seed_execution_fixture(
 }
 
 #[tokio::test]
-async fn generated_sdk_http_routes_match_axum_product_router() {
+async fn generated_sdk_http_routes_match_axum_computer_router() {
     use axum::extract::{MatchedPath, Request as AxumRequest};
     use std::collections::BTreeSet;
 
@@ -997,7 +1017,7 @@ async fn generated_sdk_http_routes_match_axum_product_router() {
         response
     }
 
-    let app = HttpServer::product_routes()
+    let app = HttpServer::computer_routes()
         .route_layer(middleware::from_fn(probe_matched_route))
         .with_state(test_state(true).await);
 

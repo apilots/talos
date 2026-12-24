@@ -120,10 +120,7 @@ fn delegated_identity_excludes_credentials_and_always_restores_remote_provenance
     assert!(decoded.0.selected_computer.is_none());
     assert!(decoded.0.access_token.is_none());
     assert!(!decoded.0.auth_disabled);
-    assert_eq!(
-        decoded.0.request_origin,
-        talos_auth::ProductRequestOrigin::RemoteProduct
-    );
+    assert_eq!(decoded.0.request_origin, talos_auth::RequestOrigin::Remote);
     assert!(serde_json::from_str::<RelayRequestIdentity>(r#"{"userId":"owner","username":null,"role":"user","userType":"free","requestOrigin":"LocalProduct"}"#).is_err());
 }
 

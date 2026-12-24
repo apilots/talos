@@ -63,7 +63,7 @@ async fn account_maintenance_reuses_auth_context_and_records_owned_lifetime() {
     let foreign_runner = talos_config::AgentNodeRunnerConfig {
         transport: None,
         node_id: "foreign-node".into(),
-        control_plane_endpoint: runtime.config.cloud.agent_base_url.clone(),
+        connections_endpoint: runtime.config.cloud.agent_base_url.clone(),
         credential_file: home.path().join("foreign.cred"),
         trusted_ca_file: None,
     };

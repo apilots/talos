@@ -310,7 +310,7 @@ pub(crate) fn runner_connections_client(
     config: &Config,
     runner: &AgentNodeRunnerConfig,
 ) -> TalosResult<ConnectionsClient> {
-    if runner.control_plane_endpoint != config.cloud.agent_base_url {
+    if runner.connections_endpoint != config.cloud.agent_base_url {
         return Err(TalosError::new(
             ErrorCode::Conflict,
             "Saved computer registration belongs to another control plane",
@@ -320,7 +320,7 @@ pub(crate) fn runner_connections_client(
         .trusted_ca_file
         .as_deref()
         .or(config.cloud.agent_trusted_ca_file.as_deref());
-    ConnectionsClient::from_ca_file(&runner.control_plane_endpoint, ca_file)
+    ConnectionsClient::from_ca_file(&runner.connections_endpoint, ca_file)
 }
 
 pub(crate) fn read_runner_credential(

@@ -1,5 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { sessionDetailKey } from "@/shared/api/product-queries";
+import { sessionDetailKey } from "@/shared/api/computer-queries";
 import { sessionRouteComputer } from "@/shared/api/session-route";
 import { useAppStore } from "@/shared/store/app-store";
 import { connectionScope } from "@/shared/store/connection-scope";

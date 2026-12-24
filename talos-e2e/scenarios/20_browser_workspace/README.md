@@ -36,5 +36,5 @@ The controlled-model MCP journey proves integration and lifecycle, not external
 provider reasoning quality. Final provider-backed acceptance uses the configured
 visual model to browse `https://talos.love`, return source-backed findings and
 valid screenshots. Keep that local acceptance separate from public secretless
-CI results. Windows, deployed proxy/NAT/TLS and multi-control-plane Sync require
+CI results. Windows, deployed proxy/NAT/TLS and multi-Connections Sync require
 their owning environment acceptance.

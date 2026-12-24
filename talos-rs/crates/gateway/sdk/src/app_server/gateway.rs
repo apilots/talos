@@ -62,8 +62,8 @@ macro_rules! impl_app_server_gateway_client {
                 &mut self,
                 request: SubscribeTimelineRequest,
             ) -> TalosResult<TimelineStreamSubscription> {
-                if self.product_http.is_some() {
-                    return self.open_product_timeline(request).await;
+                if self.computer_http.is_some() {
+                    return self.open_remote_timeline(request).await;
                 }
                 let session_id = request.session_id.clone();
                 let (tx, rx) = mpsc::channel(256);
@@ -96,7 +96,7 @@ macro_rules! impl_app_server_gateway_client {
                 &mut self,
                 request: EventUnsubscribeRequest,
             ) -> TalosResult<EventUnsubscribeResponse> {
-                if let Some(http) = &self.product_http {
+                if let Some(http) = &self.computer_http {
                     let task = http
                         .tasks
                         .lock()

@@ -60,7 +60,7 @@ pub trait ProductRequestRouter: Send + Sync {
     ) -> ProductRouteFuture<'a>;
 }
 
-pub(super) async fn route_product_request(
+pub(super) async fn route_computer_request(
     State(state): State<Arc<HttpApiState>>,
     mut request: Request,
     next: Next,
@@ -96,7 +96,7 @@ pub(super) async fn route_product_request(
     if target == talos_types::LOCAL_COMPUTER_ID {
         return next.run(request).await;
     }
-    let Some(router) = &state.product_router else {
+    let Some(router) = &state.computer_router else {
         return ApiError::from_talos_error(TalosError::new(
             ErrorCode::ServiceUnavailable,
             "Remote product routing is not assembled in this product",

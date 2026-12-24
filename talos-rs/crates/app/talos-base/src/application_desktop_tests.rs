@@ -1,6 +1,6 @@
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
-use talos_auth::{ProductRequestOrigin, RequestIdentity, UserRole};
+use talos_auth::{RequestIdentity, RequestOrigin, UserRole};
 use talos_types::{BrowserInputMode, DesktopSessionOpen};
 use tokio_util::sync::CancellationToken;
 
@@ -136,7 +136,7 @@ async fn authenticated_local_media_uses_cached_identity_and_closes_on_logout() {
 #[tokio::test]
 async fn relay_delegated_media_succeeds_without_access_token() {
     let ingress = ingress(Arc::new(LocalAuth(AtomicBool::new(false)))).await;
-    let actor = Actor::regular("alice").with_request_origin(ProductRequestOrigin::RelayDelegated);
+    let actor = Actor::regular("alice").with_request_origin(RequestOrigin::RelayDelegated);
     let (execution, mut viewer) = pair(&ingress, &actor).await;
     execution
         .outgoing
@@ -181,7 +181,7 @@ async fn relay_delegated_rejects_credentialed_or_blank_identity_and_direct_requi
 
     let with_token = Actor::regular("alice")
         .with_access_token("verified-local-session")
-        .with_request_origin(ProductRequestOrigin::RelayDelegated);
+        .with_request_origin(RequestOrigin::RelayDelegated);
     assert!(ingress
         .reserve(
             &with_token,
@@ -192,8 +192,7 @@ async fn relay_delegated_rejects_credentialed_or_blank_identity_and_direct_requi
         .unwrap_err()
         .is_code(ErrorCode::PermissionDenied));
 
-    let blank_user =
-        Actor::regular("   ").with_request_origin(ProductRequestOrigin::RelayDelegated);
+    let blank_user = Actor::regular("   ").with_request_origin(RequestOrigin::RelayDelegated);
     assert!(ingress
         .reserve(
             &blank_user,
@@ -204,8 +203,7 @@ async fn relay_delegated_rejects_credentialed_or_blank_identity_and_direct_requi
         .unwrap_err()
         .is_code(ErrorCode::PermissionDenied));
 
-    let direct_no_token =
-        Actor::regular("alice").with_request_origin(ProductRequestOrigin::RemoteProduct);
+    let direct_no_token = Actor::regular("alice").with_request_origin(RequestOrigin::Remote);
     assert!(ingress
         .reserve(
             &direct_no_token,

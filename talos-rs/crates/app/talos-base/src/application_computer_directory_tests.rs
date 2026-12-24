@@ -2,7 +2,7 @@ use super::*;
 use std::sync::atomic::Ordering;
 
 #[tokio::test]
-async fn directory_reads_remain_local_while_control_plane_observations_are_blocked() {
+async fn directory_reads_remain_local_while_connections_observations_are_blocked() {
     let mut fixture = Fixture::start().await;
     fixture.block_directory.store(true, Ordering::SeqCst);
     let actor = actor();
@@ -702,7 +702,7 @@ async fn directory_refresh_retires_own_deleted_registration_without_ui_polling()
             &talos_config::AgentNodeRunnerConfig {
                 transport: Some(talos_config::AgentNodeTransport::Outbound),
                 node_id: "slow".into(),
-                control_plane_endpoint: fixture.runtime.config.cloud.agent_base_url.clone(),
+                connections_endpoint: fixture.runtime.config.cloud.agent_base_url.clone(),
                 credential_file: fixture
                     .runtime
                     .config

@@ -8,7 +8,7 @@ export function defaultProductEndpoint() {
 function normalizeEndpoint(endpoint: string) {
   return new URL(endpoint).href.replace(/\/$/, "");
 }
-/** Actor and control-plane identity, excluding rotating credentials. */
+/** Actor and Connections identity, excluding rotating credentials. */
 export function connectionScope(connection: ConnectionState) {
   const endpoint = getDesktopBridge() ? "desktop-host"
     : normalizeEndpoint(connection.controlPlaneEndpoint || defaultProductEndpoint());

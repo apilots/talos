@@ -174,7 +174,7 @@ walk(root)
         node['llm']['custom_providers'][base.MODEL_PROVIDER]['base_url'] = f'http://host.docker.internal:{self.mock.server_port}/v1'
         node['agent']['kernel']['tools']['bash']['output_log']['cleanup_interval_secs'] = 1
         node['agent_node'] = {'runner': {'transport': 'outbound', 'node_id': self.node,
-            'control_plane_endpoint': f'https://host.docker.internal:{self.tls_proxy.port}',
+            'connections_endpoint': f'https://host.docker.internal:{self.tls_proxy.port}',
             'credential_file': '/home/talos/.talos/conf/node.credential', 'trusted_ca_file': '/home/talos/.talos/conf/tls.crt'}}
         (fixture / 'talos.yaml').write_text(yaml.safe_dump(node, sort_keys=False))
         (fixture / 'node.credential').write_text(created['credential']['token'])

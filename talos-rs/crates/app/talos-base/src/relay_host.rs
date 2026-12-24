@@ -85,7 +85,7 @@ pub fn desktop_media_handler(service: Arc<talos_service::TalosService>) -> Relay
                 .with_username(identity.username)
                 .with_role(identity.role)
                 .with_user_type(identity.user_type)
-                .with_request_origin(talos_auth::ProductRequestOrigin::RelayDelegated);
+                .with_request_origin(talos_auth::RequestOrigin::RelayDelegated);
             let mut transport = service
                 .consume_desktop_ticket(&actor, open.ticket, Some(open.media_stream_id.as_str()))
                 .await?;

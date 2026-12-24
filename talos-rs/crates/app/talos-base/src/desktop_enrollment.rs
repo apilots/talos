@@ -181,7 +181,7 @@ impl ComputerEnrollment<'_> {
         Ok(DesktopComputerIdentityResponse {
             system_info: self.execution.system_info().clone(),
             node_id: Some(runner.node_id),
-            control_plane_endpoint: Some(runner.control_plane_endpoint),
+            control_plane_endpoint: Some(runner.connections_endpoint),
             control_plane_trusted_ca_pem: control_plane_trusted_ca_pem(&config.cloud)?,
         })
     }
@@ -382,7 +382,7 @@ impl ComputerEnrollment<'_> {
         let runner = existing.unwrap_or_else(|| AgentNodeRunnerConfig {
             transport: Some(AgentNodeTransport::Outbound),
             node_id: node.node_id.clone(),
-            control_plane_endpoint: endpoint,
+            connections_endpoint: endpoint,
             credential_file: config
                 .talos_paths()
                 .conf_dir

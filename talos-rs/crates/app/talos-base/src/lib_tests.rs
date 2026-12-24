@@ -753,8 +753,8 @@ mod mcp_credentials_tests;
 mod mcp_oauth_tests;
 
 #[cfg(all(feature = "server", feature = "relay-client"))]
-#[path = "product_relay_tests.rs"]
-mod product_relay_tests;
+#[path = "relay_tests.rs"]
+mod relay_tests;
 
 #[cfg(all(feature = "server", feature = "relay-client"))]
 #[path = "relay_routing_tests.rs"]
@@ -836,7 +836,7 @@ async fn product_management_assembly_does_not_open_the_live_execution_namespace(
 #[tokio::test]
 async fn personal_product_assembly_has_no_registration_authority() {
     let mut config = Config::default();
-    let workspace = isolate_runtime_workspace(&mut config, "personal-no-control-plane");
+    let workspace = isolate_runtime_workspace(&mut config, "personal-no-connections");
     config.gateway.auth = false;
     config.storage.connection_string = workspace.join("personal.sqlite").to_string_lossy().into();
     config.llm.anthropic.models = vec![provider_model(&config.llm.model)];
@@ -880,9 +880,9 @@ async fn personal_product_assembly_has_no_registration_authority() {
 
 #[cfg(feature = "server")]
 #[tokio::test]
-async fn server_product_assembly_shares_control_plane_admission_with_product_operations() {
+async fn server_product_assembly_shares_connections_admission_with_product_operations() {
     let mut config = Config::default();
-    let workspace = isolate_runtime_workspace(&mut config, "server-control-plane-gates");
+    let workspace = isolate_runtime_workspace(&mut config, "server-connections-gates");
     config.gateway.auth = false;
     config.storage.connection_string = workspace.join("server.sqlite").to_string_lossy().into();
     config.llm.anthropic.models = vec![provider_model(&config.llm.model)];

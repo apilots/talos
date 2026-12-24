@@ -576,7 +576,7 @@ fn test_app_server_client(use_cloud_session_cache: bool) -> AppServerClient {
     let (_events_tx, events) = mpsc::channel(1);
     let (_notifications_tx, notifications) = mpsc::channel(1);
     AppServerClient {
-        product_http: None,
+        computer_http: None,
         computer_id: None,
         ownership: AppServerOwnership::BorrowedProcess,
         child: None,
@@ -688,7 +688,7 @@ async fn product_http_preserves_typed_request_and_authenticated_computer_scope()
         ),
     );
     let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let mut client = AppServerClient::connect_product_http(
+    let mut client = AppServerClient::connect_computer_http(
         &endpoint,
         "private-token".into(),
         "computer-a".into(),
@@ -724,9 +724,13 @@ async fn product_http_streams_timeline_without_importing_remote_session_state() 
         }),
     );
     let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let mut client =
-        AppServerClient::connect_product_http(&endpoint, "token".into(), "computer-a".into(), None)
-            .unwrap();
+    let mut client = AppServerClient::connect_computer_http(
+        &endpoint,
+        "token".into(),
+        "computer-a".into(),
+        None,
+    )
+    .unwrap();
     let mut stream = client
         .open_timeline_stream(SubscribeTimelineRequest {
             session_id: "session-1".into(),
@@ -760,7 +764,7 @@ async fn desktop_grant_uses_central_media_api_with_the_selected_computer() {
         ),
     );
     let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let mut client = AppServerClient::connect_product_http(
+    let mut client = AppServerClient::connect_computer_http(
         &endpoint,
         "private-token".into(),
         "personal-computer".into(),
@@ -853,7 +857,7 @@ async fn fresh_product_server(
 #[tokio::test]
 async fn fresh_product_request_bootstraps_central_account_then_replays_the_same_scope() {
     let (endpoint, gate, task) = fresh_product_server(false, false).await;
-    let mut client = AppServerClient::connect_product_http(
+    let mut client = AppServerClient::connect_computer_http(
         &endpoint,
         "private-token".into(),
         "computer-a".into(),
@@ -873,7 +877,7 @@ async fn fresh_product_request_bootstraps_central_account_then_replays_the_same_
 #[tokio::test]
 async fn fresh_timeline_bootstraps_without_losing_subscription_scope_or_events() {
     let (endpoint, gate, task) = fresh_product_server(false, false).await;
-    let mut client = AppServerClient::connect_product_http(
+    let mut client = AppServerClient::connect_computer_http(
         &endpoint,
         "private-token".into(),
         "computer-a".into(),
@@ -904,7 +908,7 @@ async fn fresh_timeline_bootstraps_without_losing_subscription_scope_or_events()
 async fn account_bootstrap_failure_or_second_unauthorized_response_never_loops() {
     for reject_bootstrap in [false, true] {
         let (endpoint, gate, task) = fresh_product_server(reject_bootstrap, true).await;
-        let mut client = AppServerClient::connect_product_http(
+        let mut client = AppServerClient::connect_computer_http(
             &endpoint,
             "private-token".into(),
             "computer-a".into(),
@@ -939,7 +943,7 @@ async fn product_http_agent_management_uses_selected_product_scope_and_rejects_m
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let mut client = AppServerClient::connect_product_http(
+    let mut client = AppServerClient::connect_computer_http(
         &endpoint,
         "private-token".into(),
         "personal-computer".into(),
@@ -1002,7 +1006,7 @@ async fn product_http_agent_management_uses_selected_product_scope_and_rejects_m
     );
 
     // Explicit target mismatch against the selected product scope is rejected.
-    let mut mismatched = AppServerClient::connect_product_http(
+    let mut mismatched = AppServerClient::connect_computer_http(
         &endpoint,
         "private-token".into(),
         "different-selected-product".into(),

@@ -22,9 +22,9 @@ pub struct AgentNodeRunnerConfig {
     #[serde(default)]
     pub transport: Option<AgentNodeTransport>,
     pub node_id: String,
-    pub control_plane_endpoint: String,
+    pub connections_endpoint: String,
     pub credential_file: PathBuf,
-    /// Optional private CA for the control plane; omitted uses system roots.
+    /// Optional private CA for Connections; omitted uses system roots.
     #[serde(default)]
     pub trusted_ca_file: Option<PathBuf>,
 }
@@ -48,7 +48,7 @@ impl AgentNodeConfig {
         if let Some(runner) = &self.runner {
             if runner.node_id.trim().is_empty()
                 || runner.node_id == "local"
-                || !runner.control_plane_endpoint.starts_with("https://")
+                || !runner.connections_endpoint.starts_with("https://")
                 || runner.credential_file.as_os_str().is_empty()
                 || runner
                     .trusted_ca_file

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { DESKTOP_CLOUD_ORIGIN } from "@talos/sdk-app-server/desktop";
 import { connectionScope } from "@/shared/store/connection-scope";
 import { useAppStore } from "@/shared/store/app-store";
-import { productQueries, sessionDetailKey } from "@/shared/api/product-queries";
+import { productQueries, sessionDetailKey } from "@/shared/api/computer-queries";
 import { getSession, updateSessionPermissionMode } from "./api";
 
 describe("Desktop session routing", () => {

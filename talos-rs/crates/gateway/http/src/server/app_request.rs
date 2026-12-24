@@ -20,7 +20,7 @@ pub(super) struct DispatchContext {
     delegated: Option<RelayDelegatedAuth>,
     callback_origin: Option<talos_app_protocol::relay::RelayCallbackOrigin>,
     preview_origin: Option<talos_app_protocol::relay::RelayPreviewOrigin>,
-    scope: Option<super::product_routing::SelectedComputer>,
+    scope: Option<super::computer_routing::SelectedComputer>,
 }
 
 #[async_trait]
@@ -46,7 +46,7 @@ impl<S: Send + Sync> FromRequestParts<S> for DispatchContext {
                 .cloned(),
             scope: parts
                 .extensions
-                .get::<super::product_routing::SelectedComputer>()
+                .get::<super::computer_routing::SelectedComputer>()
                 .cloned(),
         })
     }

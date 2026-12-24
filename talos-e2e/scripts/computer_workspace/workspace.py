@@ -52,10 +52,10 @@ def workspace(cluster):
     node_id = selected['node_id']
     query = urlencode({'nodeId': node_id})
     info = data(http(f'{cluster.url}/v1/workspace/info?{query}', token=token, computer_id=node_id))
-    require(info['workspaceId'] == f'pc-{selected["home"].name}', 'Control-plane Workspace default leaked into Computer')
+    require(info['workspaceId'] == f'pc-{selected["home"].name}', 'Connections Workspace default leaked into Computer')
     require(Path(info['userWorkspaceDir']).is_relative_to(selected['home']), 'Workspace root is not on selected Computer')
     directory = data(http(f'{cluster.url}/v1/fs/directory?{query}', token=token, computer_id=node_id))['directory']
-    require(Path(directory['path']) == selected['home'], 'Directory picker ran on control plane')
+    require(Path(directory['path']) == selected['home'], 'Directory picker ran on Connections')
     require(data(http(f'{cluster.url}/v1/models?{query}', token=token, computer_id=node_id))['models'], 'Selected Computer model catalog missing')
     bob_node_id = cluster.nodes['bob-a']['node_id']
     bob_query = urlencode({'nodeId': bob_node_id})
@@ -67,7 +67,7 @@ def workspace(cluster):
     created = data(http(f'{cluster.url}/v1/fs/directory', {'nodeId': node_id, 'parent': str(selected['home']), 'name': name}, token, computer_id=node_id))
     project = data(http(f'{cluster.url}/v1/projects', {'nodeId': node_id, 'name': 'Remote project', 'directory': created['path']}, token, computer_id=node_id))['project']
     require(project['nodeId'] == node_id and project['status']['state'] == 'available', 'Project affinity/status missing')
-    require(not (cluster.server_home / name).exists(), 'Directory was created on control plane')
+    require(not (cluster.server_home / name).exists(), 'Directory was created on Connections')
     listed = data(http(f'{cluster.url}/v1/projects?{query}', token=token, computer_id=node_id))['projects']
     require([item['project_id'] for item in listed] == [project['project_id']], 'Project list ignored Computer filter')
     passed('computer_directory_creates_node_owned_project')

@@ -68,8 +68,8 @@ pub struct RelayRequestIdentity(#[serde(with = "RelayActorWire")] pub talos_auth
 struct RelayActorWire {
     #[serde(skip)]
     selected_computer: Option<String>,
-    #[serde(skip, default = "remote_product_origin")]
-    request_origin: talos_auth::ProductRequestOrigin,
+    #[serde(skip, default = "remote_origin")]
+    request_origin: talos_auth::RequestOrigin,
     user_id: String,
     username: Option<String>,
     role: talos_auth::UserRole,
@@ -80,8 +80,8 @@ struct RelayActorWire {
     auth_disabled: bool,
 }
 
-fn remote_product_origin() -> talos_auth::ProductRequestOrigin {
-    talos_auth::ProductRequestOrigin::RemoteProduct
+fn remote_origin() -> talos_auth::RequestOrigin {
+    talos_auth::RequestOrigin::Remote
 }
 
 #[derive(Clone, Serialize, Deserialize)]

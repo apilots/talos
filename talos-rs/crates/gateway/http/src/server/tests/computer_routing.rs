@@ -22,7 +22,7 @@ impl ProductRequestRouter for Routes {
 }
 async fn routing_app(router: Option<Arc<Routes>>) -> Router {
     let mut state = (*test_state(false).await).clone();
-    state.product_router = router.map(|router| router as Arc<dyn ProductRequestRouter>);
+    state.computer_router = router.map(|router| router as Arc<dyn ProductRequestRouter>);
     let state = Arc::new(state);
     Router::new()
         .route("/v1/sessions", get(|| async { "local product" }))
@@ -41,7 +41,7 @@ async fn routing_app(router: Option<Arc<Routes>>) -> Router {
         )
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
-            super::super::product_routing::route_product_request,
+            super::super::computer_routing::route_computer_request,
         ))
         .layer(axum::middleware::from_fn_with_state(state, auth_middleware))
 }

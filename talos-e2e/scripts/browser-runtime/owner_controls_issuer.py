@@ -107,7 +107,7 @@ if __name__ == '__main__':
             'runner': {
                 'transport': 'outbound',
                 'node_id': created['node']['nodeId'],
-                'control_plane_endpoint': f'https://127.0.0.1:{tls_proxy.port}',
+                'connections_endpoint': f'https://127.0.0.1:{tls_proxy.port}',
                 'credential_file': str(cred_file),
                 'trusted_ca_file': '/fixture/tls.crt',
             }

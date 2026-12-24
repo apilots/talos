@@ -155,7 +155,7 @@ def verify_workspace_exit(page, panel, prefix):
 
 
 def run(cluster):
-    cluster.start_control_plane()
+    cluster.start_connections()
     # Start a real managed Computer for the Computer selected by the Web UI.
     node_id, token, _ = cluster.enroll_node('alice', 'Workspace test Computer')
     cluster.start_node('workspace-computer', owner='alice', node_id=node_id, credential_token=token)

@@ -323,7 +323,7 @@ def exercise_computer_directory(page, token, node_id, disconnect_directory):
 
 
 def run(cluster, exercise_resources=None, user='alice'):
-    cluster.start_control_plane()
+    cluster.start_connections()
     cluster.ingress = cluster.connections_url
     ingress = cluster.processes[-1]
     if exercise_resources is None:

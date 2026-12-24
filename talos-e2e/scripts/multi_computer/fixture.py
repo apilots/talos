@@ -251,11 +251,11 @@ class Cluster:
                 else:
                     document[key] = deepcopy(value)
         if self.dream_maintenance:
-            is_control_plane = home == self.connections_home
-            timezone = "Pacific/Honolulu" if is_control_plane else "Pacific/Kiritimati"
+            is_connections = home == self.connections_home
+            timezone = "Pacific/Honolulu" if is_connections else "Pacific/Kiritimati"
             document["timezone"] = timezone
             document["agent"]["kernel"]["timezone"] = timezone
-            if not is_control_plane:
+            if not is_connections:
                 document["workspaces"] = {
                     "default_workspace_id": "remote-team",
                     "definitions": [{"workspace_id": "remote-team", "root_prefix": "computer-workspaces"}],
@@ -314,7 +314,7 @@ class Cluster:
             )
             require("access_token" in self.users[user], "Cloud login failed; inspect Cloud log")
 
-    def start_connections(self):
+    def start_connections_server(self):
         self.connections_env = self.config(
             self.connections_home,
             {"agent_node": {"runner": None}},
@@ -367,12 +367,12 @@ class Cluster:
         return self.connections
 
     def start_server(self):
-        return self.start_connections()
+        return self.start_connections_server()
 
-    def start_control_plane(self):
+    def start_connections(self):
         """Start real Cloud Auth and standalone talos-connections."""
         self.start_cloud()
-        self.start_connections()
+        self.start_connections_server()
 
     def enroll_node(self, user, display_name, credential_expires_at=None):
         expires_at = int(time.time()) + 3600 if credential_expires_at is None else int(credential_expires_at)
@@ -423,7 +423,7 @@ class Cluster:
                 "runner": {
                     "transport": "outbound",
                     "node_id": node_id,
-                    "control_plane_endpoint": self.connections_url,
+                    "connections_endpoint": self.connections_url,
                     "credential_file": str(cred_file),
                     "trusted_ca_file": str(self.cert),
                 }
@@ -459,7 +459,7 @@ class Cluster:
         return record
 
     def start(self, require_model=True):
-        self.start_control_plane()
+        self.start_connections()
         for user in ("alice", "bob"):
             (self.connections_home / "workspace-talos" / self.users[user]["user"]["user_id"]).mkdir(
                 parents=True, exist_ok=True

@@ -5,7 +5,7 @@ import { createElectronAppServerClient } from "@talos/sdk-app-server/desktop";
 import { TalosApiError, AppProtocol } from "@talos/sdk-core";
 import { getTalosClient } from "@/shared/api/client";
 import { getDesktopBridge } from "@/shared/api/desktop-client";
-import { withManagementTimeout } from "@/shared/api/desktop-product-owner";
+import { withManagementTimeout } from "@/shared/api/desktop-owner";
 import { useAppStore } from "@/shared/store/app-store";
 import { connectionScope } from "@/shared/store/connection-scope";
 import { mergeLocalComputer } from "./computer-model";

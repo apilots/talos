@@ -78,7 +78,7 @@ async fn test_host(
 }
 
 #[tokio::test]
-async fn non_owner_stop_account_preserves_managed_server_product_relay() {
+async fn non_owner_stop_account_preserves_shared_server_product_relay() {
     let (host, stop) = test_host(RuntimePolicy::SharedServer, Some("alice")).await;
 
     host.stop_account("bob").await.unwrap();
@@ -97,7 +97,7 @@ async fn non_owner_stop_account_preserves_managed_server_product_relay() {
 }
 
 #[tokio::test]
-async fn personal_node_stop_account_stops_product_relay_for_any_account() {
+async fn personal_desktop_stop_account_stops_product_relay_for_any_account() {
     let (host, stop) = test_host(RuntimePolicy::PersonalDesktop, Some("alice")).await;
 
     host.stop_account("bob").await.unwrap();

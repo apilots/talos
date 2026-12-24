@@ -118,7 +118,7 @@ impl ApplicationHost {
         )?;
         let stop = tokio_util::sync::CancellationToken::new();
         let handle = crate::relay_host::spawn_with_policy(
-            runner.control_plane_endpoint,
+            runner.connections_endpoint,
             tls,
             leases,
             self.product_router.clone(),

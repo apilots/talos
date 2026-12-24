@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import type { AppProtocol } from "@talos/sdk-browser";
-import { sessionDetailKey } from "@/shared/api/product-queries";
+import { sessionDetailKey } from "@/shared/api/computer-queries";
 import { getTalosClient } from "@/shared/api/client";
 import { useProductScope } from "@/features/computers";
 import { apiErrorMessage, userVisibleError, userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";

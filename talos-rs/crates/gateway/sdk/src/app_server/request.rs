@@ -46,7 +46,7 @@ impl AppServerClient {
     where
         P: serde::Serialize,
     {
-        if let Some(http) = &self.product_http {
+        if let Some(http) = &self.computer_http {
             return http.request(method, params).await;
         }
         self.request_stdio(method, params, None).await
@@ -165,7 +165,7 @@ impl AppServerClient {
     /// Connect to one product through the account's Talos Server. The Server
     /// authenticates the target and routes personal products through its Relay.
     /// Local products continue to use the embedded execution runtime without network I/O.
-    pub fn connect_product_http(
+    pub fn connect_computer_http(
         endpoint: &str,
         access_token: String,
         computer_id: String,
@@ -200,7 +200,7 @@ impl AppServerClient {
         let (_events_tx, events) = tokio::sync::mpsc::channel(1);
         let (_notifications_tx, notifications) = tokio::sync::mpsc::channel(1);
         Ok(Self {
-            product_http: Some(super::ProductHttpTransport {
+            computer_http: Some(super::ComputerHttpTransport {
                 client: client.build().map_err(http_error)?,
                 origin,
                 computer_id,
@@ -222,7 +222,7 @@ impl AppServerClient {
     }
 }
 
-impl super::ProductHttpTransport {
+impl super::ComputerHttpTransport {
     pub(super) fn authorized(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
         let request = request.bearer_auth(&self.access_token);
         request.header("x-talos-computer", &self.computer_id)

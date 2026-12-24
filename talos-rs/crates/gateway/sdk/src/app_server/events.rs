@@ -41,11 +41,14 @@ pub(super) async fn dispatch_automation_change(
 }
 
 impl AppServerClient {
-    pub(super) async fn open_product_timeline(
+    pub(super) async fn open_remote_timeline(
         &mut self,
         request: SubscribeTimelineRequest,
     ) -> TalosResult<TimelineStreamSubscription> {
-        let http = self.product_http.as_ref().expect("Product HTTP transport");
+        let http = self
+            .computer_http
+            .as_ref()
+            .expect("Computer HTTP transport");
         let mut url = http
             .origin
             .join("v1/sessions/")
@@ -93,7 +96,7 @@ impl AppServerClient {
         let (queue_tx, queue_rx) = mpsc::channel(256);
         let (automation_tx, automation_rx) = mpsc::channel(256);
         let task = tokio::spawn(async move {
-            let result = read_product_events(response, tx, queue_tx, automation_tx, close_tx).await;
+            let result = read_remote_events(response, tx, queue_tx, automation_tx, close_tx).await;
             if let Err(error) = result {
                 talos_logging::report_error(&error);
             }
@@ -115,7 +118,7 @@ impl AppServerClient {
     }
 }
 
-async fn read_product_events(
+async fn read_remote_events(
     response: reqwest::Response,
     events: mpsc::Sender<TimelineEvent>,
     queues: mpsc::Sender<talos_types::MessageQueueChangedNotification>,

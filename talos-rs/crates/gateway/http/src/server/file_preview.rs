@@ -2,7 +2,7 @@
 use super::{
     access::SelectedActor,
     errors::{api_success, ApiError},
-    product_scope::ProductJson,
+    request_scope::ProductJson,
     state::HttpApiState,
 };
 use axum::body::Body;
@@ -21,7 +21,7 @@ pub(super) async fn prepare_file_preview_response(
     actor: &talos_auth::Actor,
     delegated: bool,
     preview_origin: Option<&talos_app_protocol::relay::RelayPreviewOrigin>,
-    scope: Option<&super::product_routing::SelectedComputer>,
+    scope: Option<&super::computer_routing::SelectedComputer>,
     request: FilePreviewPrepareRequest,
 ) -> Result<Response, ApiError> {
     let mut descriptor = state
@@ -53,7 +53,7 @@ pub(super) async fn prepare(
     SelectedActor(actor): SelectedActor,
     delegated: Option<axum::extract::Extension<super::auth::RelayDelegatedAuth>>,
     preview_origin: Option<axum::extract::Extension<talos_app_protocol::relay::RelayPreviewOrigin>>,
-    scope: Option<axum::extract::Extension<super::product_routing::SelectedComputer>>,
+    scope: Option<axum::extract::Extension<super::computer_routing::SelectedComputer>>,
     ProductJson(request): ProductJson<FilePreviewPrepareRequest>,
 ) -> Result<Response, ApiError> {
     prepare_file_preview_response(
@@ -89,7 +89,7 @@ pub(super) async fn resource_delivery(
                 Err(error) => return ApiError::from_talos_error(error).into_response(),
             };
             if let Some(route) = route {
-                let Some(router) = &state.product_router else {
+                let Some(router) = &state.computer_router else {
                     return ApiError::new(ErrorCode::ServiceUnavailable).into_response();
                 };
                 let mut request = request;
@@ -100,8 +100,8 @@ pub(super) async fn resource_delivery(
                 };
                 *request.uri_mut() = target;
                 return match router.preview(route.computer_id(), request).await {
-                    Ok(super::product_routing::ProductRoute::Remote(response)) => response,
-                    Ok(super::product_routing::ProductRoute::Local(_)) => {
+                    Ok(super::computer_routing::ProductRoute::Remote(response)) => response,
+                    Ok(super::computer_routing::ProductRoute::Local(_)) => {
                         ApiError::new(ErrorCode::InvalidRequest).into_response()
                     }
                     Err(error) => ApiError::from_talos_error(error).into_response(),

@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getTalosClient } from "@/shared/api/client";
-import { sessionCheckoutKey } from "@/shared/api/product-queries";
+import { sessionCheckoutKey } from "@/shared/api/computer-queries";
 
 export function useSessionWorktree(scope: string, sessionId: string, enabled: boolean) {
   const queries = useQueryClient();

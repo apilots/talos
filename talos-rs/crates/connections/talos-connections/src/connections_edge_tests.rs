@@ -1,7 +1,7 @@
 use super::*;
 
 #[tokio::test]
-async fn health_and_capabilities_match_frontend_control_plane_contract() {
+async fn health_and_capabilities_match_frontend_connections_contract() {
     let h = TestHarness::start(ConnectionsConfig {
         preview_base_url: None,
         callback_origin: None,
@@ -586,12 +586,12 @@ async fn connections_persists_fresh_null_and_current_system_info_across_restart(
 }
 
 #[tokio::test]
-async fn preview_subdomain_origin_isolation_blocks_control_plane_and_webui_and_rejects_malformed_hosts(
+async fn preview_subdomain_origin_isolation_blocks_connections_and_webui_and_rejects_malformed_hosts(
 ) {
     let webui = tempfile::tempdir().unwrap();
     std::fs::write(
         webui.path().join("index.html"),
-        "<html>control-plane-webui</html>",
+        "<html>connections-webui</html>",
     )
     .unwrap();
 
@@ -863,7 +863,7 @@ async fn logout_revokes_pending_oauth_callbacks_and_desktop_tickets_for_actor_on
 }
 
 #[tokio::test]
-async fn cors_allows_cross_origin_control_plane_requests_while_preserving_preview_isolation() {
+async fn cors_allows_cross_origin_connections_requests_while_preserving_preview_isolation() {
     let h = TestHarness::start(ConnectionsConfig {
         preview_base_url: Some("https://preview.example.test/".into()),
         callback_origin: None,

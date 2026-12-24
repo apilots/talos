@@ -510,7 +510,7 @@ async fn server_product_outbound_relay_serves_models_and_sessions_end_to_end() {
     config.agent_node.runner = Some(AgentNodeRunnerConfig {
         transport: Some(AgentNodeTransport::Outbound),
         node_id: node_id.clone(),
-        control_plane_endpoint: base_url.clone(),
+        connections_endpoint: base_url.clone(),
         credential_file,
         trusted_ca_file: None,
     });
@@ -821,7 +821,7 @@ async fn desktop_relay_delegated_auth_works_end_to_end_with_real_host() {
     config.agent_node.runner = Some(AgentNodeRunnerConfig {
         transport: Some(AgentNodeTransport::Outbound),
         node_id: node_id.clone(),
-        control_plane_endpoint: base_url.clone(),
+        connections_endpoint: base_url.clone(),
         credential_file,
         trusted_ca_file: None,
     });

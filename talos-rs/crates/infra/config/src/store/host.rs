@@ -160,7 +160,7 @@ impl YamlConfigStore {
         let mut nodes: AgentNodeConfig = decode_section(&root, "agent_node")?;
         if nodes.runner.as_ref().is_some_and(|saved| {
             saved.node_id != runner.node_id
-                || saved.control_plane_endpoint != runner.control_plane_endpoint
+                || saved.connections_endpoint != runner.connections_endpoint
         }) {
             return Err(TalosError::new(
                 ErrorCode::Conflict,

@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { useSessionQuery } from "@/features/chat/hooks/useChatQueries";
 import { useAppStore } from "@/shared/store/app-store";
 import { connectionScope } from "@/shared/store/connection-scope";
-import { productQueries, sessionDetailKey } from "./product-queries";
+import { productQueries, sessionDetailKey } from "./computer-queries";
 
 function requestUrl(url: Parameters<typeof fetch>[0]): string {
   return typeof url === "string" ? url : url instanceof URL ? url.href : url.url;

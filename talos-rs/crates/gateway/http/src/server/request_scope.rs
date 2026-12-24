@@ -1,5 +1,5 @@
 //! Apply authenticated product selection to the existing typed REST contracts.
-use super::{errors::ApiError, product_routing::SelectedComputer};
+use super::{computer_routing::SelectedComputer, errors::ApiError};
 use axum::{
     async_trait,
     extract::{FromRequest, FromRequestParts, Query, Request},

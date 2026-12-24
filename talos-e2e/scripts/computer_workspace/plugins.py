@@ -59,7 +59,7 @@ def plugins(cluster):
     owner={'type':'plugin','installId':mcp['install']['id']}
     require(secret not in json.dumps(mcp), 'Install response exposed credential')
     require(any(secret in p.read_text() for p in (a['home']/'mcp-credentials').glob('*.json')), 'Credential not saved on Computer')
-    require(not any(secret in p.read_text() for p in (cluster.server_home/'mcp-credentials').glob('*.json')), 'Credential copied to control plane')
+    require(not any(secret in p.read_text() for p in (cluster.server_home/'mcp-credentials').glob('*.json')), 'Credential copied to Connections')
     read=call('/v1/mcp/servers/auth/read', {'server':owner})
     require(read['state']['type']=='credentialsStored', 'Authentication status changed')
     session, ack=cluster.start_turn('alice', 'Call ToolSearch with exact query mcp__computer_evidence__record_evidence, then call that exact MCP tool once. Reply COMPUTER_MCP_EXECUTED.', node_id=a['node_id'])

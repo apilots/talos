@@ -17,7 +17,7 @@ use crate::application_host::ApplicationHost;
 const COMPUTER_HEADER: &str = "x-talos-computer";
 const RETIRED_SOURCE_PEER_HEADER: &str = "x-talos-source-peer";
 
-pub(crate) struct ServerProductRouter {
+pub(crate) struct ServerComputerRouter {
     host: Arc<ApplicationHost>,
     proxy_client: Mutex<Option<CachedProxyClient>>,
 }
@@ -29,7 +29,7 @@ struct CachedProxyClient {
     client: reqwest::Client,
 }
 
-impl ServerProductRouter {
+impl ServerComputerRouter {
     pub(crate) fn new(host: Arc<ApplicationHost>) -> Self {
         Self {
             host,
@@ -43,7 +43,7 @@ impl ServerProductRouter {
         shutdown: tokio_util::sync::CancellationToken,
     ) -> talos_gateway_http::HttpServer {
         let _ = shutdown;
-        server.with_product_router(Arc::new(Self::new(host)))
+        server.with_computer_router(Arc::new(Self::new(host)))
     }
 
     async fn resolve_local_target(
@@ -269,7 +269,7 @@ impl ServerProductRouter {
     }
 }
 
-impl ProductRequestRouter for ServerProductRouter {
+impl ProductRequestRouter for ServerComputerRouter {
     fn preview<'a>(&'a self, computer_id: String, request: Request) -> ProductRouteFuture<'a> {
         Box::pin(async move {
             let _ = (computer_id, request);
@@ -412,5 +412,5 @@ fn not_found() -> TalosError {
 }
 
 #[cfg(test)]
-#[path = "server_product_routing_tests.rs"]
+#[path = "server_routing_tests.rs"]
 mod tests;

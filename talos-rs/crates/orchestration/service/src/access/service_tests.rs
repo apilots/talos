@@ -207,7 +207,7 @@ async fn read_only_history_is_local_only_even_for_the_same_authenticated_owner()
         .unwrap();
     let local = Actor::regular("owner");
     assert_eq!(access.load_session(&local, "old").await.unwrap().id, "old");
-    let remote = local.with_request_origin(talos_auth::ProductRequestOrigin::RemoteProduct);
+    let remote = local.with_request_origin(talos_auth::RequestOrigin::Remote);
     assert!(access
         .load_session(&remote, "old")
         .await
@@ -262,7 +262,7 @@ async fn read_only_local_session_hydrates_persisted_display_and_falls_back_clean
         })
     );
 
-    let remote = local.with_request_origin(talos_auth::ProductRequestOrigin::RemoteProduct);
+    let remote = local.with_request_origin(talos_auth::RequestOrigin::Remote);
     for id in ["persisted-read-only", "legacy-read-only"] {
         assert!(access
             .load_session(&remote, id)

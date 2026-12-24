@@ -21,8 +21,8 @@ class OAuthCluster(EnvironmentCluster):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.ingress=f'https://127.0.0.1:{free_port()}'
-    def start_control_plane(self):
-        super().start_control_plane()
+    def start_connections(self):
+        super().start_connections()
         start_ingress(self)
 
     def config(self, home, node_config=None, *, port=None, copy_env=True):
@@ -31,7 +31,7 @@ class OAuthCluster(EnvironmentCluster):
         config=yaml.safe_load(path.read_text())
         config['cloud']['agent_base_url']=self.ingress
         if isinstance(config.get('agent_node'), dict) and isinstance(config['agent_node'].get('runner'), dict):
-            config['agent_node']['runner']['control_plane_endpoint']=self.ingress
+            config['agent_node']['runner']['connections_endpoint']=self.ingress
         path.write_text(yaml.safe_dump(config,sort_keys=False))
         return env
 
@@ -56,7 +56,7 @@ def oauth(cluster):
     owner={'type':'plugin','installId':installed['install']['id']}
     started=api('/v1/mcp/servers/auth/start',{'server':owner,'config':{'scopes':['read']}})
     params=parse_qs(urlparse(started['authorizationUrl']).query)
-    require(params['redirect_uri']==[cluster.ingress+'/v1/mcp/oauth/callback'],'Grant points at Computer loopback instead of public control plane')
+    require(params['redirect_uri']==[cluster.ingress+'/v1/mcp/oauth/callback'],'Grant points at Computer loopback instead of public Connections')
     require_loopback_listeners(a['process'].pid)
     require(not list((a['home']/'mcp-credentials').glob('*.json')), 'Starting authorization persisted tokens before callback')
     passed('remote_grant_uses_public_relay_without_node_listener')
@@ -83,7 +83,7 @@ def oauth(cluster):
     require(deliver(callback_params)[0]==404,'Repeated callback exchanged code again')
     bundles=list((a['home']/'mcp-credentials').glob('*.json'))
     require(any('private-refresh' in path.read_text() for path in bundles),'OAuth bundle not saved on target Computer')
-    require(not any('private-refresh' in path.read_text() for path in (cluster.server_home/'mcp-credentials').glob('*.json')),'OAuth token copied to control plane')
+    require(not any('private-refresh' in path.read_text() for path in (cluster.server_home/'mcp-credentials').glob('*.json')),'OAuth token copied to Connections')
     require(not any('private-refresh' in path.read_text() for path in (cluster.nodes['alice-b']['home']/'mcp-credentials').glob('*.json')),'OAuth token copied to another Computer')
     passed('public_callback_commits_once_and_secrets_remain_on_original_computer')
 
@@ -149,7 +149,7 @@ def oauth(cluster):
     require(deliver({'state':expiry_state,'code':'unused','iss':issuer})[0]==404,'Expired routing forwarded code')
     require(not list((b['home']/'mcp-credentials').glob('*.json')),'Expired attempt persisted secrets')
     require(cluster.info('alice-b').get('available'),'Waiting OAuth attempt broke registration or renewal')
-    passed('original_ten_minute_deadline_expires_node_attempt_and_control_plane_route')
+    passed('original_ten_minute_deadline_expires_node_attempt_and_connections_route')
 
     pending=api('/v1/mcp/servers/auth/start',{'server':owner,'config':{'scopes':['read']}})
     pending_state=parse_qs(urlparse(pending['authorizationUrl']).query)['state'][0]

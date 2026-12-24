@@ -9,7 +9,7 @@ import { getSession, listModels, listProjects, listSessions, retryTimelineTurn, 
 import { useAppStore } from "@/shared/store/app-store";
 import { connectionScope } from "@/shared/store/connection-scope";
 import { getTalosClient } from "./client";
-import { productQueries, sessionDetailKey } from "./product-queries";
+import { productQueries, sessionDetailKey } from "./computer-queries";
 import { sessionPath, sessionRouteComputer } from "./session-route";
 
 function requestUrl(url: Parameters<typeof fetch>[0] | undefined): string {

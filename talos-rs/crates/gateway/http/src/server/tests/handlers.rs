@@ -164,7 +164,7 @@ async fn test_get_and_put_web_search_config_handlers() {
     let update_response = put_config_handler(
         State(state.clone()),
         Some(axum::extract::Extension(admin_auth())),
-        super::super::product_scope::ProductQuery(talos_types::WorkspaceInfoRequest::default()),
+        super::super::request_scope::ProductQuery(talos_types::WorkspaceInfoRequest::default()),
         Json(talos_types::ConfigValue::WebSearch(Box::new(
             web_search.clone(),
         ))),
@@ -182,7 +182,7 @@ async fn test_get_and_put_web_search_config_handlers() {
     let get_response = get_config_handler(
         State(state),
         Some(axum::extract::Extension(admin_auth())),
-        super::super::product_scope::ProductQuery(talos_types::WorkspaceInfoRequest::default()),
+        super::super::request_scope::ProductQuery(talos_types::WorkspaceInfoRequest::default()),
         Path("webSearch".to_string()),
     )
     .await
@@ -204,7 +204,7 @@ async fn test_config_handler_allows_authorized_regular_user() {
     let response = put_config_handler(
         State(state),
         Some(axum::extract::Extension(test_auth())),
-        super::super::product_scope::ProductQuery(talos_types::WorkspaceInfoRequest::default()),
+        super::super::request_scope::ProductQuery(talos_types::WorkspaceInfoRequest::default()),
         Json(talos_types::ConfigValue::WebSearch(Box::default())),
     )
     .await
@@ -441,7 +441,7 @@ async fn test_put_and_get_memory_file_handlers_roundtrip() {
         State(state.clone()),
         test_actor(),
         Path("2026-04-04".to_string()),
-        super::super::product_scope::ProductJson(talos_types::MemoryFileWriteRequest {
+        super::super::request_scope::ProductJson(talos_types::MemoryFileWriteRequest {
             node_id: None,
             date: "2026-04-04".to_string(),
             content: canonical_memory("stable fact"),
@@ -485,7 +485,7 @@ async fn test_put_and_get_memory_file_handlers_roundtrip() {
 
 #[tokio::test]
 async fn test_http_and_app_server_adapters_share_service_contract() {
-    use super::super::product_scope::ProductQuery;
+    use super::super::request_scope::ProductQuery;
     use talos_app_protocol::errors::INVALID_PARAMS;
 
     let (config, workspace_dir) = isolated_test_config();
@@ -574,7 +574,7 @@ Use this skill for protocol contract verification.
     let added = add_plugin_source_handler(
         State(state.clone()),
         test_actor(),
-        super::super::product_scope::ProductJson(PluginSourceAddRequest {
+        super::super::request_scope::ProductJson(PluginSourceAddRequest {
             node_id: None,
             source: MarketplaceSourceInput::LocalFolder {
                 path: repo,
@@ -715,7 +715,7 @@ Use this skill for protocol contract verification.
         list_mcp_servers_handler(
             State(state.clone()),
             test_actor(),
-            super::super::product_scope::ProductQuery(talos_types::McpServerListRequest {
+            super::super::request_scope::ProductQuery(talos_types::McpServerListRequest {
                 node_id: None,
                 cursor: None,
                 limit: Some(1),
@@ -748,7 +748,7 @@ Use this skill for protocol contract verification.
     assert!(list_mcp_servers_handler(
         State(state),
         test_actor(),
-        super::super::product_scope::ProductQuery(talos_types::McpServerListRequest {
+        super::super::request_scope::ProductQuery(talos_types::McpServerListRequest {
             node_id: None,
             cursor: None,
             limit: Some(0)
@@ -844,7 +844,7 @@ async fn project_list_http_and_rpc_filter_retained_projects_by_actor_and_compute
         ..Default::default()
     })
     .await;
-    let app = HttpServer::product_routes().with_state(state.clone());
+    let app = HttpServer::computer_routes().with_state(state.clone());
     let adapter = TalosApplicationAdapter::new(state.app.clone(), 32);
 
     let public_id = "ad2353e8-d6b5-4347-a925-a962934228b5";

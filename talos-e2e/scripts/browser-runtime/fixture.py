@@ -443,7 +443,7 @@ def run(plugin_packages_only=False, desktop_failure=False):
             agent_base_url=f'https://host.docker.internal:{tls_proxy.port}', agent_trusted_ca_file='/home/talos/.talos/conf/tls.crt')
         node_cfg['llm']['custom_providers'][MODEL_PROVIDER]['base_url'] = f'http://host.docker.internal:{mock.server_port}/v1'
         node_cfg['agent_node'] = {'runner': {'transport': 'outbound', 'node_id': node,
-            'control_plane_endpoint': f'https://host.docker.internal:{tls_proxy.port}',
+            'connections_endpoint': f'https://host.docker.internal:{tls_proxy.port}',
             'credential_file': '/home/talos/.talos/conf/node.credential', 'trusted_ca_file': '/home/talos/.talos/conf/tls.crt'}}
         fixture = RUN / 'computer-fixture'
         (fixture / 'talos.yaml').write_text(yaml.safe_dump(node_cfg, sort_keys=False))
@@ -570,7 +570,7 @@ print(json.dumps({'lockSha256':metadata['lockSha256'],'browserUseVersion':versio
         browser_task(url,node,attachment,'repaired-task',verify_cookie=True)
         (REPORT/'online-browser-repair.json').write_text(json.dumps(repair,indent=2))
         print('PASS online exact-version/hash repair and real Browser task using the prepared environment',flush=True)
-        # Keep the control plane reachable through its hosts entry, but make package DNS unavailable.
+        # Keep Talos Connections reachable through its hosts entry, but make package DNS unavailable.
         cached_generation=data(http(url+'/v1/browser',{'nodeId':node,'operation':{'kind':'read'}},computer_id=node))['control']['generation']
         subprocess.run(['docker','stop','--time','15',name],check=True,capture_output=True)
         subprocess.run(['docker','rm',name],check=True,capture_output=True)

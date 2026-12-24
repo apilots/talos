@@ -1,7 +1,7 @@
 #[cfg(feature = "server")]
 pub mod channel_server;
 #[cfg(feature = "server")]
-mod server_product_routing;
+mod server_routing;
 #[cfg(feature = "server")]
 mod server_runtime;
 #[cfg(feature = "server")]
@@ -264,7 +264,7 @@ impl BackgroundTaskDrain for ProductDeliveryDrain {
             application_automation::combine(result, self.execution.stop_execution(timeout).await);
         application_automation::combine(
             result,
-            application_automation::drain_product_delivery(&self.service, timeout).await,
+            application_automation::drain_execution_delivery(&self.service, timeout).await,
         )
     }
 }

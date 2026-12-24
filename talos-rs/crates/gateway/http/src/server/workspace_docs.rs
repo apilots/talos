@@ -1,4 +1,4 @@
-use super::product_scope::ProductQuery;
+use super::request_scope::ProductQuery;
 use std::sync::Arc;
 
 use axum::extract::{Path, State};

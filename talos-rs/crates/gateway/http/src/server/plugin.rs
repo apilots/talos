@@ -1,4 +1,4 @@
-use super::product_scope::ProductJson;
+use super::request_scope::ProductJson;
 use std::sync::Arc;
 
 use axum::extract::State;
@@ -62,7 +62,7 @@ pub(super) async fn start_mcp_authentication_handler(
     auth: axum::extract::Extension<RequestIdentity>,
     delegated: Option<axum::extract::Extension<super::auth::RelayDelegatedAuth>>,
     origin: Option<axum::extract::Extension<talos_app_protocol::relay::RelayCallbackOrigin>>,
-    scope: Option<axum::extract::Extension<super::product_routing::SelectedComputer>>,
+    scope: Option<axum::extract::Extension<super::computer_routing::SelectedComputer>>,
     ProductJson(request): ProductJson<talos_types::McpAuthenticationStartRequest>,
 ) -> Result<axum::response::Response, ApiError> {
     let actor = super::access::selected_delegated_actor(

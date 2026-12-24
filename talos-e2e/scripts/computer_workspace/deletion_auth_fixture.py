@@ -41,11 +41,11 @@ class Handler(JsonFixtureHandler):
 
 
 class ContractAuthCluster(Cluster):
-    def start_control_plane(self):
+    def start_connections(self):
         self.users = {name: {'access_token': 'e2e-' + name, 'user': user} for name, user in USERS.items()}
         self.start_process('contract-auth', [sys.executable, str(Path(__file__).resolve()), str(self.cloud_port)])
         wait_for(lambda: http(self.cloud_url + '/v1/auth/config'), 'Auth contract fixture')
-        self.start_connections()
+        self.start_connections_server()
         # Match the product login/bootstrap boundary. Tokens alone are not a
         # verified local context, and data APIs must never introspect on demand.
         for login in self.users.values():

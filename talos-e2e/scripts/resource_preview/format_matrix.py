@@ -24,7 +24,7 @@ for case in CASES:
 
 def verify_default_admission(cluster):
     """Exercise the real default FileService policy separately from opt-in UI tests."""
-    cluster.start_control_plane()
+    cluster.start_connections()
     cluster.start_preview_node()
     node = cluster.nodes['preview']['node_id']
     results = []

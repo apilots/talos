@@ -27,7 +27,7 @@ def public(cluster, path, method='GET', body=None, user='alice', computer_id=Non
 
 
 def run(cluster):
-    cluster.start_control_plane()
+    cluster.start_connections()
     records = []
     for name in ('开发笔记本', '旧测试工作站'):
         records.append(data(public(cluster, '/v1/computers', 'POST', {'displayName': name, 'credentialExpiresAt': 2_000_000_000})))
@@ -81,24 +81,24 @@ def run(cluster):
         topology = page.get_by_role('region', name='连接拓扑', exact=True)
         personal = topology.get_by_role('button', name=re.compile('开发笔记本'))
         personal_heading = topology.get_by_role('heading', name='个人电脑', exact=True)
-        control_plane = topology.get_by_role('button', name='查看 Talos 连接 的详情')
+        connections = topology.get_by_role('button', name='查看 Talos 连接 的详情')
         expect(personal).to_be_visible()
         expect(personal_heading).to_be_visible()
         expect(topology.get_by_role('heading', name='云电脑 Worker', exact=True)).to_have_count(0)
-        expect(control_plane).to_be_visible()
-        require(personal.bounding_box()['x'] < control_plane.bounding_box()['x'],
+        expect(connections).to_be_visible()
+        require(personal.bounding_box()['x'] < connections.bounding_box()['x'],
                 'Wide topology does not place personal computers left of Talos Connections')
         curve = topology.get_by_test_id(f'rf__edge-computer:{nodes[0]}').locator('.react-flow__edge-path')
         expect(curve).to_have_attribute('d', re.compile(r'C'))
-        control_plane.click()
+        connections.click()
         inspector = page.get_by_role('complementary', name='管理 Computer')
-        expect(control_plane.get_by_text('在线', exact=True)).to_be_visible()
+        expect(connections.get_by_text('在线', exact=True)).to_be_visible()
         expect(inspector.get_by_role('status')).to_have_text('在线')
         expect(inspector.get_by_text('talos-connections', exact=True)).to_be_visible()
         expect(inspector.get_by_text('已启用', exact=True)).to_be_visible()
         expect(inspector.get_by_text('服务端时间', exact=True)).to_be_visible()
         expect(personal.get_by_text('离线', exact=True)).to_be_visible()
-        inspector.screenshot(path=str(REPORT / 'control-plane-online.png'))
+        inspector.screenshot(path=str(REPORT / 'connections-online.png'))
         before = personal.bounding_box()
         before_curve = curve.get_attribute('d')
         page.mouse.move(before['x'] + before['width'] / 2, before['y'] + before['height'] / 2)
@@ -125,12 +125,12 @@ def run(cluster):
         expect(topology.locator('.react-flow__handle-bottom')).to_have_count(1)
         expect(topology.locator('.react-flow__handle-top')).to_have_count(len(nodes))
         expect(personal).to_be_visible()
-        expect(control_plane).to_be_visible()
-        require(control_plane.bounding_box()['y'] < personal.bounding_box()['y'],
+        expect(connections).to_be_visible()
+        require(connections.bounding_box()['y'] < personal.bounding_box()['y'],
                 'Narrow topology does not show Talos Connections above its Computers')
         page.screenshot(path=str(REPORT / 'computers-topology-narrow.png'), full_page=True)
         page.set_viewport_size({'width': 1560, 'height': 1050})
-        print('CASE control_plane_centered_computer_topology PASS', flush=True)
+        print('CASE connections_centered_computer_topology PASS', flush=True)
 
         page.locator('.cmp-content').get_by_role('button', name=re.compile('旧测试工作站')).first.click()
         expect(page.locator('.cmp-inspector h2')).to_have_text('旧测试工作站')

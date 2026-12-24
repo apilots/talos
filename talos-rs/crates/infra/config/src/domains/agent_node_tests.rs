@@ -6,19 +6,19 @@ fn node_network_configuration_requires_https_endpoint_and_credential() {
     assert!(config.validate().is_ok());
 
     let runner: AgentNodeRunnerConfig = serde_yaml::from_str(
-        "transport: outbound\nnode_id: laptop-1\ncontrol_plane_endpoint: http://localhost:18800\ncredential_file: /tmp/node.credential\ntrusted_ca_file: ca.crt\n",
+        "transport: outbound\nnode_id: laptop-1\nconnections_endpoint: http://localhost:18800\ncredential_file: /tmp/node.credential\ntrusted_ca_file: ca.crt\n",
     )
     .unwrap();
     config.runner = Some(runner);
     assert!(config.validate().is_err());
 
-    config.runner.as_mut().unwrap().control_plane_endpoint = "https://localhost:18800".to_string();
+    config.runner.as_mut().unwrap().connections_endpoint = "https://localhost:18800".to_string();
     assert!(config.validate().is_ok());
     config.runner.as_mut().unwrap().trusted_ca_file = None;
     assert!(config.validate().is_ok());
 
     let registration_only: AgentNodeRunnerConfig = serde_yaml::from_str(
-        "node_id: laptop-1\ncontrol_plane_endpoint: https://localhost:18800\ncredential_file: /tmp/node.credential\ntrusted_ca_file: ca.crt\n",
+        "node_id: laptop-1\nconnections_endpoint: https://localhost:18800\ncredential_file: /tmp/node.credential\ntrusted_ca_file: ca.crt\n",
     )
     .unwrap();
     config.runner = Some(registration_only);
@@ -28,7 +28,7 @@ fn node_network_configuration_requires_https_endpoint_and_credential() {
 #[test]
 fn runner_transport_defaults_to_wss_and_round_trips_outbound() {
     let mut runner: AgentNodeRunnerConfig = serde_yaml::from_str(
-        "node_id: laptop-1\ncontrol_plane_endpoint: https://localhost:18800\ncredential_file: /tmp/node.credential\n"
+        "node_id: laptop-1\nconnections_endpoint: https://localhost:18800\ncredential_file: /tmp/node.credential\n"
     ).unwrap();
     assert_eq!(runner.transport(), AgentNodeTransport::Outbound);
     runner.transport = Some(AgentNodeTransport::Outbound);
@@ -40,7 +40,7 @@ fn runner_transport_defaults_to_wss_and_round_trips_outbound() {
         AgentNodeTransport::Outbound
     );
     assert!(serde_yaml::from_str::<AgentNodeRunnerConfig>(
-        "transport: direct\nnode_id: laptop-1\ncontrol_plane_endpoint: https://localhost:18800\ncredential_file: /tmp/node.credential\n"
+        "transport: direct\nnode_id: laptop-1\nconnections_endpoint: https://localhost:18800\ncredential_file: /tmp/node.credential\n"
     )
     .is_err());
 }

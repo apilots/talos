@@ -516,7 +516,7 @@ availability independently of these historical observations.
 Computer management controls stay on the dedicated right-hand
 page; the business sidebar only shows the selected Computer and its resources.
 
-The topology and Control Plane inspector share a read-only probe of the
+The topology and Talos Connections inspector share a read-only probe of the
 configured Server's public `GET /health`. Desktop sends it through its native
 Server transport and uses the configured trust settings. The inspector keeps
 the last successful observation when the endpoint becomes unavailable. Computer

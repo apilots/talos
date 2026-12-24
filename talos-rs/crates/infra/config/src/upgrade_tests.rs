@@ -121,7 +121,7 @@ fn upgrade_removes_retired_config_without_changing_worker_identity() {
             &["desktop"],
             yaml_parse("connection_mode: local\nenrollment_pending: true\n"),
         );
-        let mut runner = yaml_parse("node_id: a03f484f-dfb3-4bf8-8796-35c6ce239d31\ncontrol_plane_endpoint: https://connections.example\ncredential_file: /private/node.credential\ntransport: outbound\ntrusted_ca_file: /private/ca.crt\n");
+        let mut runner = yaml_parse("node_id: a03f484f-dfb3-4bf8-8796-35c6ce239d31\nconnections_endpoint: https://connections.example\ncredential_file: /private/node.credential\ntransport: outbound\ntrusted_ca_file: /private/ca.crt\n");
         let credential = paths.conf_dir.join("node.credential");
         set_path_for_test(
             &mut runner,
@@ -201,7 +201,7 @@ fn upgrade_removes_retired_config_without_changing_worker_identity() {
 
 #[test]
 fn packaged_worker_transport_default_upgrades_existing_identity() {
-    let packaged_runner = yaml_parse("transport: outbound\nnode_id: ${TALOS_WORKER_NODE_ID}\ncontrol_plane_endpoint: https://connections.talos.love\ncredential_file: /home/talos/.talos/conf/node.credential\ntrusted_ca_file: null\n");
+    let packaged_runner = yaml_parse("transport: outbound\nnode_id: ${TALOS_WORKER_NODE_ID}\nconnections_endpoint: https://connections.talos.love\ncredential_file: /home/talos/.talos/conf/node.credential\ntrusted_ca_file: null\n");
     for packaged in [false, true] {
         for saved_transport in [None, Some("null"), Some("outbound")] {
             let dir = tempfile::tempdir().unwrap();
@@ -225,7 +225,7 @@ fn packaged_worker_transport_default_upgrades_existing_identity() {
                 );
             }
             let mut original = template_yaml();
-            let mut runner = yaml_parse("node_id: a03f484f-dfb3-4bf8-8796-35c6ce239d31\ncontrol_plane_endpoint: https://private-server.example\ncredential_file: /private/worker.credential\ntrusted_ca_file: /private/server-ca.crt\n");
+            let mut runner = yaml_parse("node_id: a03f484f-dfb3-4bf8-8796-35c6ce239d31\nconnections_endpoint: https://private-server.example\ncredential_file: /private/worker.credential\ntrusted_ca_file: /private/server-ca.crt\n");
             if let Some(transport) = saved_transport {
                 set_path_for_test(&mut runner, &["transport"], yaml_parse(transport));
             }
@@ -552,7 +552,7 @@ fn upgrade_refuses_to_erase_worker_identity_when_control_endpoint_is_insecure() 
     set_path_for_test(
         &mut old,
         &["agent_node", "runner"],
-        yaml_parse("node_id: a03f484f-dfb3-4bf8-8796-35c6ce239d31\ncontrol_plane_endpoint: http://connections.example\ncredential_file: /private/node.credential\ntransport: outbound\n"),
+        yaml_parse("node_id: a03f484f-dfb3-4bf8-8796-35c6ce239d31\nconnections_endpoint: http://connections.example\ncredential_file: /private/node.credential\ntransport: outbound\n"),
     );
     write_existing(&paths, &old);
     let original = std::fs::read(&paths.config_file).unwrap();

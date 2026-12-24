@@ -513,7 +513,7 @@ async fn generic_file_hint_uses_file_lane_without_forwarding_account_credentials
         assert!(!head.identity.0.auth_disabled);
         assert_eq!(
             head.identity.0.request_origin,
-            talos_auth::ProductRequestOrigin::RemoteProduct
+            talos_auth::RequestOrigin::Remote
         );
         reply(&mut host, head.stream_id, b"done").await;
         let response = pending.await.unwrap().unwrap();

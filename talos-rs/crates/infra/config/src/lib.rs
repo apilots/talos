@@ -146,7 +146,7 @@ pub struct Config {
     #[serde(default)]
     pub gateway: GatewayConfig,
 
-    /// Cloud control-plane configuration.
+    /// Cloud Connections configuration.
     #[serde(default)]
     pub cloud: CloudConfig,
 

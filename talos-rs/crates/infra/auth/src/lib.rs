@@ -1,5 +1,5 @@
 mod actor;
-pub use actor::{Actor, ProductRequestOrigin};
+pub use actor::{Actor, RequestOrigin};
 mod cloud;
 mod context;
 mod service;

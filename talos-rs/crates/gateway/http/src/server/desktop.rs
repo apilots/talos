@@ -1,5 +1,5 @@
 //! Same-origin viewer endpoint. Browser credentials appear only in the first message.
-use super::product_scope::ProductJson;
+use super::request_scope::ProductJson;
 use super::{
     access::{delegated_actor, shared_actor},
     auth::RelayDelegatedAuth,

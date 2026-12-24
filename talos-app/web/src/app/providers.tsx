@@ -8,7 +8,7 @@ import { getDesktopBridge } from "@/shared/api/desktop-client";
 import { isServiceUnavailable } from "@/shared/api/is-service-unavailable";
 import { connectionScope } from "@/shared/store/connection-scope";
 import { useAuthBootstrap } from "@/features/auth";
-import { productQueries as queryClient } from "@/shared/api/product-queries";
+import { productQueries as queryClient } from "@/shared/api/computer-queries";
 import { router } from "@/app/router";
 import { useAppStore } from "@/shared/store/app-store";
 import { i18n } from "@/shared/i18n/setup";

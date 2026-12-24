@@ -2,6 +2,6 @@
 # Enrollment supplies the real UUID and credential; no identity is generated here.
   runner:
     node_id: ${TALOS_NODE_ID}
-    control_plane_endpoint: https://connections.talos.love
+    connections_endpoint: https://connections.talos.love
     credential_file: /home/talos/.talos/conf/node.credential
     trusted_ca_file: null

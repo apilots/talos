@@ -22,8 +22,7 @@ use talos_app_protocol::requests::ServerCapabilities;
 use talos_auth::{
     Actor, AuthService, CloudLoginCancelRequest, CloudLoginPersistence, CloudLoginService,
     CloudLoginStartRequest, CloudLoginStartResponse, CloudLoginStatusRequest,
-    CloudLoginStatusResponse, OpenModeUserService, ProductRequestOrigin, RequestIdentity,
-    UserService,
+    CloudLoginStatusResponse, OpenModeUserService, RequestIdentity, RequestOrigin, UserService,
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_relay_server::{RelayPresence, RelayServer};
@@ -439,7 +438,7 @@ fn actor_from_identity(identity: &RequestIdentity) -> Actor {
         .with_role(identity.role)
         .with_user_type(identity.user_type)
         .with_auth_disabled(identity.auth_disabled)
-        .with_request_origin(ProductRequestOrigin::RemoteProduct);
+        .with_request_origin(RequestOrigin::Remote);
     match identity.access_token.clone() {
         Some(token) => actor.with_access_token(token),
         None => actor,

@@ -30,7 +30,7 @@ async fn offline_desktop_reads_its_own_session_without_falling_back_for_remote_p
         .with_user_type(UserType::Max)
         .with_access_token("offline");
     let mut host = fixture.host("Offline Desktop");
-    host.config.cloud.agent_base_url = "file:///unavailable-control-plane".into();
+    host.config.cloud.agent_base_url = "file:///unavailable-connections".into();
 
     let request =
         ClientRequest::decode("session/get", Some(json!({"sessionId":record.id}))).unwrap();

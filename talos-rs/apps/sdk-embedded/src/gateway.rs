@@ -12,7 +12,7 @@ talos_app_protocol::gateway_method_policy! {
         FilePreviewPrepare, FilePreviewRead, FilePreviewClose, ComputerLocal,
         TrajectoryCapabilities, TurnStart, EventUnsubscribe, FileUpload, FileContent,
         AuthLogout, AuthLoginStart, AuthLoginStatus, AuthSessionClear, UserCurrent;
-    control_plane:
+    connections:
         ComputerList, ComputerRead, ComputerCreate, ComputerRename, ComputerDelete,
         ComputerSetStatus, ComputerRotateCredential;
 }
@@ -228,11 +228,11 @@ macro_rules! impl_embedded_gateway_client {
             }
         ] $($rest)*);
     };
-    (@policy control_plane [$($items:tt)*] $target:ident $fn:ident $req:ty => $resp:ty; $($rest:tt)*) => {
+    (@policy connections [$($items:tt)*] $target:ident $fn:ident $req:ty => $resp:ty; $($rest:tt)*) => {
         impl_embedded_gateway_client!(@accum [
             $($items)*
             async fn $fn(&mut self, request: $req) -> TalosResult<$resp> {
-                if let Some(mut remote) = self.control_plane_client()? {
+                if let Some(mut remote) = self.connections_client()? {
                     return remote.$fn(request).await;
                 }
                 self.gateway().$fn(&self.actor, request).await

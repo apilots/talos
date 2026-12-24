@@ -42,7 +42,7 @@ def start_web_ui(cluster):
 
 
 def run(cluster):
-    cluster.start_control_plane()
+    cluster.start_connections()
     cluster.start_preview_node()
     url = start_web_ui(cluster)
     with sync_playwright() as playwright:
