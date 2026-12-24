@@ -578,23 +578,38 @@ async fn maintenance_clear_delete_settings_and_fork_reserve_before_preparation_a
         async move { service.fork_session(&actor, fork_request).await }
     });
     harness.barriers.fork_entered.notified().await;
-    // Competing fork with same request_id fails on SessionGate without entering fork execution.
+    // Target SessionGate is reserved while fork execution is in flight.
     assert!(harness
         .service
-        .fork_session(
-            &harness.actor,
-            SessionForkRequest {
-                session_id: "s1".into(),
-                at_turn_id: first.turn_id.clone(),
-                request_id: "fork-req-1".into(),
-            },
-        )
-        .await
+        .turns()
+        .session_gate()
+        .reserve_maintenance_ingress(&fork_target_id)
         .unwrap_err()
         .is_code(ErrorCode::ActiveTurnRunning));
+    // Competing fork with same request_id serializes on fork key and replays the same child.
+    let replay_task = tokio::spawn({
+        let service = harness.service.clone();
+        let actor = harness.actor.clone();
+        let turn_id = first.turn_id.clone();
+        async move {
+            service
+                .fork_session(
+                    &actor,
+                    SessionForkRequest {
+                        session_id: "s1".into(),
+                        at_turn_id: turn_id,
+                        request_id: "fork-req-1".into(),
+                    },
+                )
+                .await
+        }
+    });
+    *harness.barriers.pause_fork_for_target.lock().unwrap() = None;
     harness.barriers.fork_release.notify_one();
     let forked = fork_task.await.unwrap().unwrap();
+    let replayed = replay_task.await.unwrap().unwrap();
     assert_eq!(forked.id, fork_target_id);
+    assert_eq!(replayed.id, fork_target_id);
 
     // 4. Delete holds SessionGate before preparation and excludes start.
     *harness

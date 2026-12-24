@@ -28,14 +28,16 @@ impl TalosService {
         let id = uuid::Builder::from_custom_bytes(hash[..16].try_into().expect("SHA-256 prefix"))
             .into_uuid()
             .to_string();
+        // Serialize identical concurrent fork requests before reserving SessionGate
+        // so idempotent retries wait for the in-flight fork and return the same child.
+        let _fork = self
+            .execution_gate
+            .for_key(&format!("fork:{id}"))
+            .write_owned()
+            .await;
         let _child = self.turns.pin_session(&id)?;
         self.turns
             .run_session_maintenance(&id, || async {
-                let _fork = self
-                    .execution_gate
-                    .for_key(&format!("fork:{id}"))
-                    .write_owned()
-                    .await;
                 let child_exists = self.sessions.load_binding(&id).await?.is_some();
                 let binding_id = if child_exists {
                     &id
