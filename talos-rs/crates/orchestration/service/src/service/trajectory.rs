@@ -84,18 +84,13 @@ impl TalosService {
         let found = self
             .events
             .event_service()
-            .scan_history(
-                (self.sessions.coordinator.as_ref(), &scope),
-                identity,
-                1,
-                |fact| {
-                    if fact.event.identity != *identity || !fact.event.payload.is_terminal() {
-                        return Ok(false);
-                    }
-                    supplement = fact.history_supplement;
-                    Ok(true)
-                },
-            )
+            .scan_history(&scope, identity, 1, |fact| {
+                if fact.event.identity != *identity || !fact.event.payload.is_terminal() {
+                    return Ok(false);
+                }
+                supplement = fact.history_supplement;
+                Ok(true)
+            })
             .await?;
         if !found {
             return Err(not_found());
@@ -218,7 +213,6 @@ impl TalosService {
         let scope = self.sessions.build_agent_session_context(&session).await?;
         let chunk = self
             .sessions
-            .coordinator
             .read_execution_payload(agent_protocol::AgentExecutionPayloadParams {
                 session: scope,
                 identity: request.identity.clone(),

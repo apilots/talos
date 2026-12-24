@@ -1,7 +1,5 @@
 use super::{Actor, CreateSessionRequest, ResourceAccessService};
-use crate::test_support::{
-    counting_storage::CountingStorage, test_session_record, NoopAgentCoordinator,
-};
+use crate::test_support::{counting_storage::CountingStorage, test_session_record};
 use std::sync::Arc;
 use talos_storage::Storage;
 use talos_store::project::SqliteProjectStore;
@@ -33,19 +31,20 @@ async fn access_service_with_store(
         ..talos_config::ProviderModelConfig::new("default")
     }];
     let project_store = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
-    let coordinator =
-        crate::test_support::with_environment(Arc::new(NoopAgentCoordinator), config.clone()).await;
+    let (capabilities, _dir, _) =
+        crate::test_support::test_environment_capabilities(config.clone()).await;
     let sessions = Arc::new(crate::session::SessionService::new(
         store.clone(),
         project_store.clone(),
-        coordinator.clone(),
+        None,
+        &capabilities,
     ));
     for record in records {
         store.insert_session_record(&record).await.unwrap();
     }
     let projects = Arc::new(crate::project::ProjectService::new(project_store));
     (
-        ResourceAccessService::with_services(coordinator, sessions, projects, None),
+        ResourceAccessService::with_services(sessions, projects, None, &capabilities),
         storage,
         store,
     )

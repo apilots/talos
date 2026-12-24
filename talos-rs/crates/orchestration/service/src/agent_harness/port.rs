@@ -5,8 +5,8 @@ use std::time::Duration;
 use talos_agent::{AgentProvider, AgentSession};
 use talos_error::{ErrorCode, TalosError};
 impl<P: AgentProvider> AgentHarness for DefaultAgentHarness<P> {
-    fn capabilities(&self) -> Option<&AgentCapabilities> {
-        Some(&self.inner.capabilities)
+    fn capabilities(&self) -> &AgentCapabilities {
+        &self.inner.capabilities
     }
 
     fn session_activity(
@@ -120,24 +120,6 @@ impl<P: AgentProvider> AgentHarness for DefaultAgentHarness<P> {
         })
     }
 
-    fn read_execution_payload(
-        &self,
-        mut params: AgentExecutionPayloadParams,
-    ) -> AgentFuture<'_, AgentResult<AgentExecutionPayloadResult>> {
-        Box::pin(async move {
-            params.session = self.read_scope(params.session).await?;
-            self.inner.execution_store.read_payload(params).await
-        })
-    }
-    fn read_session_events(
-        &self,
-        mut params: AgentSessionEventsParams,
-    ) -> AgentFuture<'_, AgentResult<AgentSessionEventsResult>> {
-        Box::pin(async move {
-            params.session = self.read_scope(params.session).await?;
-            self.inner.execution_store.read_events(params).await
-        })
-    }
     fn replay_admitted_run(
         &self,
         mut params: AgentRunParams,
@@ -313,66 +295,6 @@ impl<P: AgentProvider> AgentHarness for DefaultAgentHarness<P> {
         })
     }
 
-    fn read_workspace_memory(
-        &self,
-        context: AgentSessionContext,
-    ) -> AgentFuture<'_, AgentResult<talos_memory::UserWorkspaceMemorySnapshot>> {
-        Box::pin(async move {
-            self.inner
-                .services
-                .workspace_memory_reader
-                .as_ref()
-                .ok_or_else(|| {
-                    TalosError::new(
-                        ErrorCode::InvalidRequest,
-                        "Workspace Memory is unavailable.",
-                    )
-                })?
-                .read(&scope(self.resolve_session(context).await?))
-                .await
-        })
-    }
-    fn update_workspace_memory(
-        &self,
-        context: AgentSessionContext,
-        update: talos_memory::UserWorkspaceMemoryUpdate,
-    ) -> AgentFuture<'_, AgentResult<talos_memory::UserWorkspaceMemorySnapshot>> {
-        Box::pin(async move {
-            let memory = self
-                .inner
-                .services
-                .workspace_memory_writer
-                .as_ref()
-                .ok_or_else(|| {
-                    TalosError::new(
-                        ErrorCode::InvalidRequest,
-                        "Workspace Memory is unavailable.",
-                    )
-                })?;
-            let scope = scope(self.resolve_session(context).await?);
-            match update {
-                talos_memory::UserWorkspaceMemoryUpdate::CreateEntry { entry } => {
-                    memory.create_entry(&scope, entry).await
-                }
-                talos_memory::UserWorkspaceMemoryUpdate::UpdateEntry { key, update } => {
-                    memory.update_entry(&scope, &key, update).await
-                }
-                talos_memory::UserWorkspaceMemoryUpdate::UpsertEntry { entry } => {
-                    memory.upsert_entry(&scope, entry).await
-                }
-                talos_memory::UserWorkspaceMemoryUpdate::ReplaceEntry { entry } => {
-                    memory.replace_entry(&scope, entry).await
-                }
-                talos_memory::UserWorkspaceMemoryUpdate::RemoveEntry { key } => {
-                    memory.remove_entry(&scope, &key).await
-                }
-                talos_memory::UserWorkspaceMemoryUpdate::ReplaceDocument {
-                    content,
-                    base_version,
-                } => memory.replace_document(&scope, content, base_version).await,
-            }
-        })
-    }
     fn generate_session_title(
         &self,
         mut params: AgentSessionTitleParams,
@@ -385,13 +307,5 @@ impl<P: AgentProvider> AgentHarness for DefaultAgentHarness<P> {
                 None => Ok(None),
             }
         })
-    }
-}
-
-fn scope(context: AgentSessionContext) -> talos_memory::MemoryScope {
-    talos_memory::MemoryScope {
-        workspace_id: context.workspace.workspace_id,
-        user_id: context.workspace.user_id,
-        workspace_root: context.workspace.root,
     }
 }

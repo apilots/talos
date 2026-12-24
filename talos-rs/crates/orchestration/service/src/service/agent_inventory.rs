@@ -26,8 +26,7 @@ impl TalosService {
             ));
         }
         let environment = self
-            .access
-            .coordinator()
+            .sessions
             .local_environment(node_id, &Actor::auth_disabled().user_id)
             .await?;
         let inventory = environment
@@ -46,11 +45,7 @@ impl TalosService {
         node_id: &str,
     ) -> TalosResult<(OwnedRwLockWriteGuard<()>, Arc<dyn NodeEnvironment>)> {
         let inventory = self.lock_agent_inventory(node_id).await;
-        let environment = self
-            .access
-            .coordinator()
-            .local_environment(node_id, &actor.user_id)
-            .await?;
+        let environment = self.access.local_environment(actor, node_id).await?;
         Ok((inventory, environment))
     }
 }

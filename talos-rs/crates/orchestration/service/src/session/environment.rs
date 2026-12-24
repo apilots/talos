@@ -13,12 +13,41 @@ impl SessionService {
             workspace_id,
         }
     }
+    pub(crate) async fn ensure_local_environment_available(
+        &self,
+        node_id: &str,
+        _user_id: &str,
+    ) -> TalosResult<()> {
+        if let Some(nodes) = &self.nodes {
+            nodes.validate_environment_node(node_id).await?;
+        } else if node_id != talos_types::LOCAL_COMPUTER_ID {
+            return Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::ResourceNotFound,
+                "Computer node was not found",
+            ));
+        }
+        if self.environment.is_none() {
+            return Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::ServiceUnavailable,
+                "Execution runtime is unavailable",
+            ));
+        }
+        Ok(())
+    }
+
     pub(crate) async fn local_environment(
         &self,
         node_id: &str,
         user_id: &str,
     ) -> TalosResult<Arc<dyn NodeEnvironment>> {
-        self.coordinator.local_environment(node_id, user_id).await
+        self.ensure_local_environment_available(node_id, user_id)
+            .await?;
+        self.environment.clone().ok_or_else(|| {
+            talos_error::TalosError::new(
+                talos_error::ErrorCode::ServiceUnavailable,
+                "Execution runtime is unavailable",
+            )
+        })
     }
     /// A claimed Session keeps its original filesystem namespace independently of its owner.
     pub(crate) async fn workspace_user_id(&self, record: &SessionRecord) -> TalosResult<String> {

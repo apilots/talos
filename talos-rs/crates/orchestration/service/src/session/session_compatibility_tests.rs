@@ -6,7 +6,7 @@ use talos_types::{AgentProviderKind, AgentRef, LOCAL_COMPUTER_ID};
 #[tokio::test]
 async fn session_projection_preserves_ordinary_wire_and_retired_personal_identity() {
     let storage = talos_store::in_memory_storage().await.unwrap();
-    let service = crate::test_support::session_service(
+    let (service, _dir) = crate::test_support::session_service(
         Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap()),
         Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap()),
         config_with_model("anthropic", "default-model"),

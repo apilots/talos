@@ -1,20 +1,15 @@
 use super::*;
-use crate::coordinator::AgentCoordinator;
 use crate::test_support::recording_provider::{
-    wait_for_stream_requests, RecordingAgentCoordinator, RecordingAgentExecution, RecordingProvider,
+    wait_for_stream_requests, RecordingAgentExecution, RecordingProvider,
 };
 use crate::test_support::{run_test_migrations, start_turn_request, test_user_input};
 use crate::{Actor, SessionMessageQueueService, TalosService, TimelineEventService};
-use agent_protocol::{
-    AgentAdmission, AgentContext, AgentInputParams, AgentInterruptParams, AgentRunExecution,
-    AgentRunParams, AgentSessionContext, AgentSessionEventsParams, AgentSessionEventsResult,
-    AgentSessionForkParams, SessionExecutionState,
-};
+use agent_protocol::{AgentRunParams, AgentSessionContext, AgentSessionEventsResult};
 use async_trait::async_trait;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use talos_agent_api::{AgentInterruptOutcome, AgentTurnRef};
+use talos_agent_api::AgentTurnRef;
 use talos_auth::{AuthService, RequestIdentity, UserDto, UserService};
 use talos_error::{ErrorCode, SessionOwnerKind, TalosError, TalosResult};
 use talos_run_control::SessionOwner;
@@ -80,191 +75,6 @@ struct CoordinatorBarriers {
     delivery_release: Notify,
 }
 
-struct BarrierCoordinator {
-    delegate: Arc<dyn AgentCoordinator>,
-    barriers: Arc<CoordinatorBarriers>,
-}
-
-#[async_trait]
-impl AgentCoordinator for BarrierCoordinator {
-    fn session_gate(&self) -> Option<crate::turn::session_gate::SessionGate> {
-        self.delegate.session_gate()
-    }
-
-    async fn ensure_new_session_eligible(
-        &self,
-        provider_kind: talos_types::AgentProviderKind,
-        bound_agent_id: Option<&str>,
-        user_id: &str,
-        target_node_id: Option<&str>,
-    ) -> TalosResult<()> {
-        self.delegate
-            .ensure_new_session_eligible(provider_kind, bound_agent_id, user_id, target_node_id)
-            .await
-    }
-
-    async fn local_environment(
-        &self,
-        node_id: &str,
-        user_id: &str,
-    ) -> TalosResult<Arc<dyn agent_protocol::NodeEnvironment>> {
-        self.delegate.local_environment(node_id, user_id).await
-    }
-
-    async fn session_harness(
-        &self,
-        context: &AgentSessionContext,
-    ) -> TalosResult<Arc<dyn agent_protocol::AgentHarness>> {
-        self.delegate.session_harness(context).await
-    }
-
-    async fn read_session_execution_state(
-        &self,
-        session: AgentSessionContext,
-    ) -> TalosResult<Option<SessionExecutionState>> {
-        let should_pause = self
-            .barriers
-            .pause_read_state_for_session
-            .lock()
-            .unwrap()
-            .as_deref()
-            == Some(session.session_id.as_str());
-        if should_pause {
-            *self.barriers.pause_read_state_for_session.lock().unwrap() = None;
-            self.barriers.read_state_entered.notify_one();
-            self.barriers.read_state_release.notified().await;
-        }
-        self.delegate.read_session_execution_state(session).await
-    }
-
-    async fn read_session_events(
-        &self,
-        params: AgentSessionEventsParams,
-    ) -> TalosResult<AgentSessionEventsResult> {
-        let page = self.delegate.read_session_events(params).await?;
-        let target_turn = self
-            .barriers
-            .pause_delivery_for_turn
-            .lock()
-            .unwrap()
-            .clone();
-        if let Some(turn_id) = target_turn {
-            let has_terminal = page.events.iter().any(|fact| {
-                fact.event.identity.turn_id == turn_id && fact.event.payload.is_terminal()
-            });
-            if has_terminal {
-                *self.barriers.pause_delivery_for_turn.lock().unwrap() = None;
-                self.barriers.delivery_entered.notify_one();
-                self.barriers.delivery_release.notified().await;
-            }
-        }
-        Ok(page)
-    }
-
-    async fn start(&self, params: AgentRunParams) -> TalosResult<AgentRunExecution> {
-        self.delegate.start(params).await
-    }
-
-    async fn submit_input(&self, params: AgentInputParams) -> TalosResult<AgentAdmission> {
-        self.delegate.submit_input(params).await
-    }
-
-    async fn interrupt(&self, params: AgentInterruptParams) -> TalosResult<AgentInterruptOutcome> {
-        self.delegate.interrupt(params).await
-    }
-
-    async fn compact_session(&self, context: AgentContext) -> TalosResult<AgentRunExecution> {
-        self.delegate.compact_session(context).await
-    }
-
-    async fn clear_session(
-        &self,
-        params: AgentSessionContext,
-        expected: talos_types::SessionHistoryCursor,
-    ) -> TalosResult<()> {
-        self.delegate.clear_session(params, expected).await
-    }
-
-    async fn retire_session(
-        &self,
-        params: AgentSessionContext,
-        expected: talos_types::SessionHistoryCursor,
-    ) -> TalosResult<()> {
-        self.delegate.retire_session(params, expected).await
-    }
-
-    async fn close_session(
-        &self,
-        params: AgentSessionContext,
-        expected: talos_types::SessionHistoryCursor,
-    ) -> TalosResult<()> {
-        self.delegate.close_session(params, expected).await
-    }
-
-    async fn fork_session_history(&self, params: AgentSessionForkParams) -> TalosResult<i64> {
-        let should_pause = self
-            .barriers
-            .pause_fork_for_target
-            .lock()
-            .unwrap()
-            .as_deref()
-            == Some(params.target.session_id.as_str());
-        if should_pause {
-            *self.barriers.pause_fork_for_target.lock().unwrap() = None;
-            self.barriers.fork_entered.notify_one();
-            self.barriers.fork_release.notified().await;
-        }
-        self.delegate.fork_session_history(params).await
-    }
-
-    async fn session_subagents(
-        &self,
-        root: AgentSessionContext,
-        page: talos_types::SessionSubagentsRequest,
-    ) -> TalosResult<agent_protocol::ChildPage> {
-        self.delegate.session_subagents(root, page).await
-    }
-
-    async fn automation(
-        &self,
-        context: AgentContext,
-        command: agent_protocol::AutomationCommand,
-    ) -> TalosResult<agent_protocol::AutomationReply> {
-        self.delegate.automation(context, command).await
-    }
-
-    async fn session_send(
-        &self,
-        context: AgentContext,
-        owner: String,
-        request: talos_types::SessionSendRequest,
-    ) -> TalosResult<talos_types::SessionSendResponse> {
-        self.delegate.session_send(context, owner, request).await
-    }
-
-    async fn message_queue(
-        &self,
-        context: AgentContext,
-        command: agent_protocol::QueueCommand,
-    ) -> TalosResult<agent_protocol::QueueReply> {
-        self.delegate.message_queue(context, command).await
-    }
-
-    async fn generate_session_title(
-        &self,
-        params: agent_protocol::AgentSessionTitleParams,
-    ) -> TalosResult<Option<agent_protocol::AgentSessionTitleResult>> {
-        self.delegate.generate_session_title(params).await
-    }
-
-    async fn form_dream_memory(
-        &self,
-        params: agent_protocol::DreamMemoryParams,
-    ) -> TalosResult<agent_protocol::DreamMemoryResult> {
-        self.delegate.form_dream_memory(params).await
-    }
-}
-
 struct ContentionHarness {
     service: Arc<TalosService>,
     execution: Arc<RecordingAgentExecution>,
@@ -275,7 +85,7 @@ struct ContentionHarness {
 }
 
 async fn build_contention_harness(
-    before_gate_release: Option<crate::execution::BeforeGateReleaseHook>,
+    before_gate_release: Option<crate::turn::BeforeGateReleaseHook>,
 ) -> ContentionHarness {
     let storage = Arc::new(
         SqliteStorage::new_with_max_connections(":memory:", 1)
@@ -305,43 +115,81 @@ async fn build_contention_harness(
 
     let execution = Arc::new(RecordingAgentExecution::default());
     let queue = SessionMessageQueueService::new(10).unwrap();
-    let runtime = crate::test_runtime::TestRuntimeSlot::default();
-    let (durable, journal) = crate::test_runtime::durable_with_provider_and_gate_hook(
-        storage.pool().clone(),
-        Arc::new(RecordingAgentCoordinator),
-        RecordingProvider::new(execution.clone()),
-        execution.admission_fault.clone(),
-        queue,
-        config.clone(),
-        runtime.clone(),
-        before_gate_release,
-        None,
-    )
-    .await;
-    let coordinator = crate::test_support::with_local_environment(
-        durable,
-        Arc::new(
-            crate::manager::Manager::new(
-                Arc::new(std::sync::RwLock::new(config.clone())),
-                Some(std::env::temp_dir()),
-            )
-            .with_execution_history(journal.clone())
-            .with_worktrees(Arc::new(crate::workspace::WorktreeService::new(
-                journal.clone(),
-                config.talos_paths().talos_home.clone(),
-            ))),
-        ),
-    );
+    let (mut capabilities, journal, base_faults) =
+        crate::test_runtime::execution_capabilities_with_provider(
+            storage.pool().clone(),
+            RecordingProvider::new(execution.clone()),
+            execution.admission_fault.clone(),
+            queue,
+            config.clone(),
+            None,
+            before_gate_release,
+            None,
+        )
+        .await;
+    let peer = capabilities.peer_id.clone().unwrap();
     let barriers = Arc::new(CoordinatorBarriers::default());
-    let coordinator: Arc<dyn AgentCoordinator> = Arc::new(BarrierCoordinator {
-        delegate: coordinator,
-        barriers: barriers.clone(),
-    });
-    let coordinator_gate = coordinator.session_gate().expect("shared SessionGate");
+    let mut faults = crate::test_runtime::TestExecutionFaults {
+        admission_fault: base_faults.admission_fault.clone(),
+        queue_delivery: base_faults.queue_delivery.clone(),
+        before_gate_release: base_faults.before_gate_release.clone(),
+        _directory: base_faults._directory.clone(),
+        ..Default::default()
+    };
+    let read_barriers = barriers.clone();
+    faults.pause_read_state = Some(Arc::new(move |session: &AgentSessionContext| {
+        let barriers = read_barriers.clone();
+        let session_id = session.session_id.clone();
+        Box::pin(async move {
+            let should_pause = barriers
+                .pause_read_state_for_session
+                .lock()
+                .unwrap()
+                .as_deref()
+                == Some(session_id.as_str());
+            if should_pause {
+                *barriers.pause_read_state_for_session.lock().unwrap() = None;
+                barriers.read_state_entered.notify_one();
+                barriers.read_state_release.notified().await;
+            }
+        })
+    }));
+    let fork_barriers = barriers.clone();
+    faults.pause_fork = Some(Arc::new(move |target_id: &str| {
+        let barriers = fork_barriers.clone();
+        let target_id = target_id.to_owned();
+        Box::pin(async move {
+            let should_pause = barriers.pause_fork_for_target.lock().unwrap().as_deref()
+                == Some(target_id.as_str());
+            if should_pause {
+                *barriers.pause_fork_for_target.lock().unwrap() = None;
+                barriers.fork_entered.notify_one();
+                barriers.fork_release.notified().await;
+            }
+        })
+    }));
+    let delivery_barriers = barriers.clone();
+    faults.pause_delivery = Some(Arc::new(move |page: &AgentSessionEventsResult| {
+        let barriers = delivery_barriers.clone();
+        let target_turn = barriers.pause_delivery_for_turn.lock().unwrap().clone();
+        let has_terminal = target_turn.is_some_and(|turn_id| {
+            page.events.iter().any(|fact| {
+                fact.event.identity.turn_id == turn_id && fact.event.payload.is_terminal()
+            })
+        });
+        Box::pin(async move {
+            if has_terminal {
+                *barriers.pause_delivery_for_turn.lock().unwrap() = None;
+                barriers.delivery_entered.notify_one();
+                barriers.delivery_release.notified().await;
+            }
+        })
+    }));
+    capabilities.test_faults = Some(Arc::new(faults));
+    let expected_gate = capabilities.session_gate.clone().unwrap();
     let event_service = Arc::new(TimelineEventService::new(store.clone()));
     let auth = Arc::new(TestAuthService);
-    let service = Arc::new(TalosService::new(
-        coordinator,
+    let service = Arc::new(TalosService::with_execution_capabilities(
         nodes,
         store.clone(),
         project_store,
@@ -349,11 +197,9 @@ async fn build_contention_harness(
         config,
         auth.clone(),
         auth,
+        capabilities,
     ));
-    assert!(service
-        .turns()
-        .session_gate()
-        .shares_state(&coordinator_gate));
+    assert!(service.turns().session_gate().shares_state(&expected_gate));
     let locks_dir = tempfile::tempdir().unwrap();
     service.set_session_owner(SessionOwner::new(
         locks_dir.path(),
@@ -364,18 +210,13 @@ async fn build_contention_harness(
     let mut record = test_session();
     record.user_id = actor.user_id.clone();
     store.insert_session_record(&record).await.unwrap();
-    let scope = service
-        .sessions()
-        .build_agent_session_context(&record)
-        .await
-        .unwrap();
-    service
-        .sessions()
-        .coordinator
-        .session_harness(&scope)
-        .await
-        .unwrap();
-    service.set_coordinator_id(runtime.get().unwrap().coordinator_id().to_owned());
+    service.set_coordinator_id(peer.clone());
+    let runtime_handle = crate::agent::automation::test_support::AutomationHarness::new(
+        service.turns().execution.clone(),
+        peer,
+    );
+    let runtime: crate::test_runtime::TestRuntimeSlot = Default::default();
+    let _ = runtime.set(runtime_handle);
     *execution.execution_store.lock().unwrap() = Some(journal.clone());
     *execution.runtime.lock().unwrap() = Arc::downgrade(&runtime);
 
@@ -847,7 +688,7 @@ async fn pause_after_terminal_commit_blocks_start_until_gate_release_then_allows
         .expect_err("start must fail before SessionGate cleanup and release");
     assert!(blocked_err.is_code(ErrorCode::ActiveTurnRunning));
 
-    // Phase B: Release SessionGate hook -> ExecutionEngine cleans & releases SessionGate ->
+    // Phase B: Release SessionGate hook -> driver cleans & releases SessionGate ->
     // Turn 1 enters deliver_final_events and pauses at delivery barrier.
     gate_hook_release.notify_one();
     tokio::time::timeout(

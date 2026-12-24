@@ -221,7 +221,7 @@ impl SessionAutomationService {
 
     pub(crate) async fn scan(
         &self,
-        execution: &ExecutionEngine,
+        execution: &AgentExecutionDriver,
         session: &AgentContext,
         now: i64,
         ownership: Option<&talos_run_control::SessionLease>,

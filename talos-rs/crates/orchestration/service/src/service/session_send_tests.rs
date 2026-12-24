@@ -168,31 +168,14 @@ async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_
     let project_store = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
     let event_service = Arc::new(TimelineEventService::new(session_store.clone()));
     let coordinator_id = uuid::Uuid::new_v4().to_string();
-    let engine = runtime
-        .local_execution_engine(&host, &coordinator_id)
+    let capabilities = runtime
+        .execution_capabilities(&host, &coordinator_id)
         .unwrap();
-    let coordinator = Arc::new(
-        crate::coordinator::Coordinator::with_local_execution(
-            session_store.clone(),
-            node_store.clone(),
-            crate::coordinator::LocalExecution::with_engine(
-                engine.clone(),
-                Some(runtime.local_environment(&host).unwrap()),
-                runtime
-                    .agent_inventory()
-                    .iter()
-                    .map(crate::coordinator::LocalAgentAvailability::from)
-                    .collect(),
-            ),
-        )
-        .unwrap(),
-    );
 
     let auth = Arc::new(TestAuthService);
     let auth_service: Arc<dyn AuthService> = auth.clone();
     let user_service: Arc<dyn UserService> = auth;
-    let service = TalosService::new(
-        coordinator.clone(),
+    let service = TalosService::with_execution_capabilities(
         crate::NodeAccess::local(node_store, Default::default()),
         session_store,
         project_store,
@@ -200,6 +183,7 @@ async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_
         config.clone(),
         auth_service,
         user_service,
+        capabilities,
     )
     .with_runtime_policy(RuntimePolicy::SharedServer)
     .with_agent_management(Arc::new(talos_store::agent::SqliteAgentStore::new(storage)));
@@ -323,12 +307,11 @@ async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_
             permission_mode: None,
         };
         wrong_context.session.workspace.root = expected_workspace.root.clone();
-        let error = engine
-            .engine
-            .session_send_typed(
+        let error = service
+            .turns()
+            .execution
+            .session_send_command(
                 wrong_context,
-                &engine.coordinator_id,
-                &engine.bind,
                 owner.into(),
                 SessionSendRequest {
                     client_request_id: format!("bad-{owner}-{workspace_id}-{workspace_user_id}"),

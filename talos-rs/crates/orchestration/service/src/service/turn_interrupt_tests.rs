@@ -2,9 +2,8 @@ use super::*;
 
 #[tokio::test]
 async fn interrupt_turn_without_matching_active_turn_returns_not_found() {
-    let (service, _store) = test_application_with_coordinator(
+    let (service, _store) = test_application(
         TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
-        Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
     )
     .await;
@@ -32,9 +31,8 @@ async fn interrupt_turn_without_matching_active_turn_returns_not_found() {
 
 #[tokio::test]
 async fn interrupt_turn_unknown_session_returns_not_found() {
-    let (service, _store) = test_application_with_coordinator(
+    let (service, _store) = test_application(
         TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
-        Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
     )
     .await;

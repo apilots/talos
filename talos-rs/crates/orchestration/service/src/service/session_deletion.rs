@@ -59,7 +59,7 @@ impl TalosService {
                         prepared.push((record, cursor));
                     }
                     for (record, cursor) in prepared {
-                        self.access.retire_session(record, cursor).await?;
+                        self.turns.retire_session(record, cursor).await?;
                     }
                     Ok::<_, TalosError>((session, (guard, leases)))
                 })

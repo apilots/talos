@@ -102,7 +102,6 @@ async fn profile_retention_runs_only_when_local_computer_is_enabled() {
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     let (service, _) = test_application_with_storage(
         TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
-        Arc::new(TestAgentCoordinator {}),
         config,
         None,
         storage.clone(),

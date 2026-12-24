@@ -37,9 +37,8 @@ impl SessionService {
         let mut cursor = None;
         loop {
             let page = self
-                .coordinator
-                .session_subagents(
-                    scope.clone(),
+                .subagent_page(
+                    &scope,
                     talos_types::SessionSubagentsRequest {
                         session_id: root.id.clone(),
                         cursor,
@@ -85,6 +84,22 @@ impl SessionService {
             .map(|(page, _)| page)
     }
 
+    async fn subagent_page(
+        &self,
+        scope: &AgentSessionContext,
+        request: talos_types::SessionSubagentsRequest,
+    ) -> TalosResult<agent_protocol::ChildPage> {
+        self.session_gate.check_owner(scope, None)?;
+        let store = self.execution_store.as_ref().ok_or_else(|| {
+            TalosError::new(
+                talos_error::ErrorCode::ServiceUnavailable,
+                "Execution runtime is unavailable",
+            )
+        })?;
+        store.check_tree_owner(scope, None).await?;
+        crate::agent::subagent::session_page(store, scope, request).await
+    }
+
     async fn child_page(
         &self,
         root: &SessionRecord,
@@ -94,10 +109,8 @@ impl SessionService {
         talos_types::SessionSubagentsResponse,
         Vec<(SessionRecord, usize)>,
     )> {
-        let agent_protocol::ChildPage { page, children } = self
-            .coordinator
-            .session_subagents(scope.clone(), request)
-            .await?;
+        let agent_protocol::ChildPage { page, children } =
+            self.subagent_page(scope, request).await?;
         if !page
             .data
             .iter()

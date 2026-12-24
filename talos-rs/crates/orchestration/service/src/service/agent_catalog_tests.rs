@@ -370,7 +370,7 @@ async fn catalog_runtime() -> (
 }
 
 async fn catalog_runtime_with(
-    separate_embedded_files: bool,
+    _separate_embedded_files: bool,
 ) -> (
     tempfile::TempDir,
     crate::runtime::ExecutionRuntime,
@@ -407,23 +407,9 @@ async fn catalog_runtime_with(
     .with_files(files.clone())
     .unwrap();
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
-    let (coordinator, environment) = if separate_embedded_files {
-        (
-            crate::test_support::with_local_environment(
-                Arc::new(TestAgentCoordinator {}),
-                runtime.environment(),
-            ),
-            None,
-        )
-    } else {
-        (
-            Arc::new(TestAgentCoordinator {}) as Arc<dyn AgentCoordinator>,
-            Some(runtime.environment()),
-        )
-    };
+    let environment = Some(runtime.environment());
     let (service, _) = test_application_with_storage(
         TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
-        coordinator,
         config,
         environment,
         storage.clone(),
@@ -572,7 +558,6 @@ async fn open_agent_catalog_instance(
     Arc<SqliteAgentStore>,
     Arc<SqliteStorage>,
 ) {
-    use crate::coordinator::{Coordinator, LocalAgentAvailability, LocalExecution};
     use crate::manager::files::{FileService, InvocationFiles};
     use crate::runtime::{ExecutionRuntime, SessionResources};
     use talos_store::node::NodeStore;
@@ -619,29 +604,12 @@ async fn open_agent_catalog_instance(
         .await
         .unwrap();
     let environment = runtime.environment();
-    let coordinator = Arc::new(
-        Coordinator::with_local_execution(
-            session_store.clone(),
-            node_store.clone(),
-            LocalExecution::with_factory(
-                Arc::new(|_, _| Err(TalosError::internal("unused in catalog test"))),
-                Some(environment.clone()),
-                runtime
-                    .agent_inventory()
-                    .iter()
-                    .map(LocalAgentAvailability::from)
-                    .collect(),
-            ),
-        )
-        .unwrap(),
-    );
     let project_store = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
     let event_service = Arc::new(TimelineEventService::new(session_store.clone()));
     let auth = Arc::new(TestAuthService);
     let catalog = Arc::new(SqliteAgentStore::new(storage.clone()));
     let nodes = crate::NodeAccess::local(node_store, Default::default());
-    let service = TalosService::new(
-        coordinator,
+    let service = TalosService::with_execution_capabilities(
         nodes,
         session_store,
         project_store,
@@ -649,6 +617,7 @@ async fn open_agent_catalog_instance(
         config,
         auth.clone(),
         auth,
+        crate::ExecutionCapabilities::with_environment(environment),
     )
     .with_runtime_policy(RuntimePolicy::SharedServer)
     .with_agent_management(catalog.clone());

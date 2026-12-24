@@ -4,12 +4,8 @@ use super::*;
 async fn waiting_interrupt_discards_usage_without_dispatching_the_queue() {
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     let execution = Arc::new(RecordingAgentExecution::default());
-    let (service, _, store, queue) = test_service_with_storage(
-        execution.clone(),
-        Arc::new(RecordingAgentCoordinator),
-        storage.clone(),
-    )
-    .await;
+    let (service, _, store, queue) =
+        test_service_with_storage(execution.clone(), storage.clone()).await;
     create_test_session_record(&service, store.clone()).await;
     seed_execution_fixture(
         &service,

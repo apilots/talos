@@ -622,8 +622,7 @@ async fn desktop_relay_delegated_auth_works_end_to_end_with_real_host() {
         BrowserAction, BrowserBackend, BrowserDispatch, BrowserFuture, BrowserRuntime,
     };
     use talos_config::{AgentNodeRunnerConfig, AgentNodeTransport, Config, TalosPaths};
-    use talos_service::coordinator::Coordinator;
-    use talos_service::{NodeAccess, TalosService, TimelineEventService};
+    use talos_service::{ExecutionCapabilities, NodeAccess, TalosService, TimelineEventService};
     use talos_store::{
         node::SqliteNodeStore,
         project::{ProjectStore, SqliteProjectStore},
@@ -862,30 +861,10 @@ async fn desktop_relay_delegated_auth_works_end_to_end_with_real_host() {
     let generation = browser.snapshot().unwrap().control.generation;
 
     let env: Arc<dyn NodeEnvironment> = Arc::new(DesktopNodeEnv(browser.clone()));
-    let dummy_factory: talos_service::coordinator::HarnessFactory = Arc::new(|_, _| {
-        Err(TalosError::new(
-            ErrorCode::ServiceUnavailable,
-            "Harness unused in desktop relay test.",
-        ))
-    });
-    let coordinator = Arc::new(
-        Coordinator::with_local_execution(
-            session_store.clone(),
-            nodes_impl.clone(),
-            talos_service::coordinator::LocalExecution::with_factory(
-                dummy_factory,
-                Some(env),
-                Vec::new(),
-            ),
-        )
-        .unwrap(),
-    );
-
     let auth_service: Arc<dyn AuthService> = Arc::new(TestAuthService);
     let event_service = Arc::new(TimelineEventService::new());
     let service = Arc::new(
-        TalosService::new(
-            coordinator,
+        TalosService::with_execution_capabilities(
             NodeAccess::local(nodes_impl.clone(), Default::default()),
             session_store,
             project_store,
@@ -893,6 +872,7 @@ async fn desktop_relay_delegated_auth_works_end_to_end_with_real_host() {
             config.clone(),
             auth_service.clone(),
             Arc::new(OpenModeUserService),
+            ExecutionCapabilities::with_environment(env),
         )
         .with_runtime_policy(RuntimePolicy::SharedServer),
     );

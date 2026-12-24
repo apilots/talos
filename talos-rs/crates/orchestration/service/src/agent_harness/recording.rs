@@ -231,7 +231,6 @@ impl<P: AgentProvider> DefaultAgentHarness<P> {
         &self,
         pipeline: &AgentEventPipeline,
         admitted_control: &std::sync::Arc<talos_run_control::ActiveRunControl>,
-        context: Option<AgentContext>,
         session: &AgentSessionContext,
         command: &AgentExecutionCommand,
         events: Vec<AgentEvent>,
@@ -278,8 +277,6 @@ impl<P: AgentProvider> DefaultAgentHarness<P> {
                 session.clone(),
                 command,
                 events,
-                context,
-                self.inner.services.terminal_observer.clone(),
             )
             .await?;
         self.inner

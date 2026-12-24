@@ -61,7 +61,7 @@ impl TalosService {
         let session = self.access.load_history_session(actor, session_id).await?;
         self.sessions.ensure_execution_supported(session_id).await?;
         let scope = self.sessions.build_agent_session_context(&session).await?;
-        Ok(self.events.for_session(&self.sessions.coordinator, scope))
+        Ok(self.events.for_session(scope))
     }
 
     async fn prepare_timeline_observation(
@@ -83,10 +83,7 @@ impl TalosService {
                 session
             };
         let scope = self.prepare_execution_timeline_read(&session).await?;
-        Ok((
-            session,
-            self.events.for_session(&self.sessions.coordinator, scope),
-        ))
+        Ok((session, self.events.for_session(scope)))
     }
 
     async fn prepare_execution_timeline_read(

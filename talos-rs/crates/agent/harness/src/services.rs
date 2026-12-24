@@ -37,6 +37,4 @@ pub struct AgentHarnessServices {
     pub finish_turn: Option<Arc<AgentTurnFinalizer>>,
     pub terminal_observer: Option<Arc<LocalTerminalObserver>>,
     pub generate_title: Option<Arc<AgentTitleGenerator>>,
-    pub workspace_memory_reader: Option<Arc<dyn talos_memory::UserWorkspaceMemoryReader>>,
-    pub workspace_memory_writer: Option<Arc<dyn talos_memory::UserWorkspaceMemoryWriter>>,
 }

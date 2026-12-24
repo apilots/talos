@@ -37,7 +37,7 @@ pub(crate) use git_placement::PlacementAccepted;
 
 #[derive(Clone)]
 pub(crate) struct TurnService {
-    pub(super) execution: AgentExecutionDriver,
+    pub(crate) execution: AgentExecutionDriver,
     pub(crate) automation: Arc<std::sync::OnceLock<AutomationRoute>>,
 
     pub(crate) message_queue: QueueRoute,
@@ -87,6 +87,104 @@ impl TurnService {
         self.execution.deliver_through(&context, Some(cutoff)).await
     }
 
+    pub(crate) async fn clear_session(
+        &self,
+        session: SessionRecord,
+        expected: talos_types::SessionHistoryCursor,
+    ) -> TalosResult<SessionInfo> {
+        let context = self
+            .execution
+            .sessions
+            .build_agent_session_context(&session)
+            .await?;
+        self.execution
+            .maintain_session(
+                context,
+                expected,
+                crate::turn::agent_execution::SessionMaintenance::Clear,
+            )
+            .await?;
+        let record = self.execution.sessions.resolve_settings(session).await?;
+        self.execution.sessions.session_info(&record).await
+    }
+
+    pub(crate) async fn retire_session(
+        &self,
+        session: &SessionRecord,
+        expected: talos_types::SessionHistoryCursor,
+    ) -> TalosResult<()> {
+        let context = self
+            .execution
+            .sessions
+            .build_agent_session_context(session)
+            .await?;
+        self.execution
+            .maintain_session(
+                context,
+                expected,
+                crate::turn::agent_execution::SessionMaintenance::Retire,
+            )
+            .await
+    }
+
+    pub(crate) async fn form_dream_memory(
+        &self,
+        params: agent_protocol::DreamMemoryParams,
+    ) -> TalosResult<agent_protocol::DreamMemoryResult> {
+        self.execution.form_dream_memory(params).await
+    }
+
+    pub(crate) async fn fork_session_history(
+        &self,
+        binding: &SessionRecord,
+        source_session_id: &str,
+        child_exists: bool,
+        child_id: &str,
+        at_turn_id: String,
+    ) -> TalosResult<(SessionRecord, i64)> {
+        let context = self
+            .execution
+            .sessions
+            .build_agent_session_context(binding)
+            .await?;
+        let source = agent_protocol::AgentSessionContext {
+            session_id: source_session_id.to_owned(),
+            ..context.clone()
+        };
+        let target = agent_protocol::AgentSessionContext {
+            session_id: child_id.to_owned(),
+            ..context
+        };
+        let copied_through = self
+            .execution
+            .fork_session_history(agent_protocol::AgentSessionForkParams {
+                source: source.clone(),
+                target,
+                at_turn_id,
+            })
+            .await?;
+        self.execution
+            .sessions
+            .insert_forked_session(binding, &source, child_exists, child_id, copied_through)
+            .await
+    }
+
+    pub(crate) async fn session_send(
+        &self,
+        session: &SessionRecord,
+        request: talos_types::SessionSendRequest,
+    ) -> TalosResult<talos_types::SessionSendResponse> {
+        let context = self
+            .execution
+            .sessions
+            .build_prepared_agent_context(session, AgentTurnRef::new(&session.id, ""), None)
+            .await?;
+        let owner = self.execution.sessions.workspace_user_id(session).await?;
+        self.execution
+            .session_send_command(context, owner, request)
+            .await
+    }
+
     /// The journal reader may discover subagent children. Keep the link
     /// weak so background delivery cannot retain a stopped product runtime.
     pub(crate) fn shared(self) -> Arc<Self> {
@@ -121,7 +219,8 @@ impl TurnService {
     }
 
     pub(crate) fn set_session_owner(&self, owner: talos_run_control::SessionOwner) {
-        *self.session_owner.write().expect("session owner lock") = Some(owner);
+        *self.session_owner.write().expect("session owner lock") = Some(owner.clone());
+        self.execution.set_session_owner(owner);
     }
 
     pub(crate) fn session_owner(&self) -> Option<talos_run_control::SessionOwner> {

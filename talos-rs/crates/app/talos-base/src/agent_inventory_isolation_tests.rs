@@ -3,7 +3,6 @@ use std::path::{Path, PathBuf};
 use agent_protocol::{AgentDefinitionCreateParams, AgentDefinitionUpdateParams};
 use talos_config::{Config, ProviderModelConfig, TalosPaths};
 use talos_error::{ErrorCode, SessionOwnerKind};
-use talos_service::coordinator::AgentCoordinator;
 use talos_service::Actor;
 use talos_store::agent::{AgentStore, SqliteAgentStore};
 use talos_types::{
@@ -133,7 +132,7 @@ async fn tui_startup_and_refresh_preserve_desktop_name_reservations_and_reject_c
         .as_ref()
         .unwrap()
         .environment()
-        .list_agent_definitions(talos_service::coordinator::EnvironmentContext {
+        .list_agent_definitions(agent_protocol::EnvironmentContext {
             user_id: alice.user_id.clone(),
             username: None,
             workspace_id: None,
@@ -280,7 +279,7 @@ async fn stale_tui_snapshot_never_hides_or_overwrites_newly_published_desktop_ag
         .as_ref()
         .unwrap()
         .environment()
-        .list_agent_definitions(talos_service::coordinator::EnvironmentContext {
+        .list_agent_definitions(agent_protocol::EnvironmentContext {
             user_id: alice.user_id.clone(),
             username: None,
             workspace_id: None,
@@ -299,7 +298,7 @@ async fn stale_tui_snapshot_never_hides_or_overwrites_newly_published_desktop_ag
         .as_ref()
         .unwrap()
         .environment()
-        .list_agent_definitions(talos_service::coordinator::EnvironmentContext {
+        .list_agent_definitions(agent_protocol::EnvironmentContext {
             user_id: alice.user_id.clone(),
             username: None,
             workspace_id: None,
@@ -491,8 +490,8 @@ async fn interrupted_management_writes_recover_across_restart_preserving_deletio
 
         let catalog = SqliteAgentStore::new(desktop.host.stores.storage.clone());
         let environment = desktop
-            .coordinator
-            .local_environment(LOCAL_COMPUTER_ID, &alice.user_id)
+            .service
+            .local_execution_environment(&alice, LOCAL_COMPUTER_ID)
             .await
             .unwrap();
         let ctx = agent_protocol::EnvironmentContext {

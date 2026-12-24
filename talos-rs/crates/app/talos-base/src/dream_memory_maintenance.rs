@@ -17,7 +17,6 @@ pub(super) struct DreamMemoryMaintenanceReport {
 pub(super) struct DreamMemoryMaintenance {
     session_store: Arc<dyn SessionStore>,
     service: Arc<TalosService>,
-    coordinator: Arc<dyn talos_service::coordinator::AgentCoordinator>,
     config: DreamMemoryMaintenanceConfig,
     // Resume bounded scans across scheduler invocations. Dream progress lives in the execution store.
     after: Arc<Mutex<Option<SessionPageCursor>>>,
@@ -27,13 +26,11 @@ impl DreamMemoryMaintenance {
     pub(super) fn new(
         session_store: Arc<dyn SessionStore>,
         service: Arc<TalosService>,
-        coordinator: Arc<dyn talos_service::coordinator::AgentCoordinator>,
         config: DreamMemoryMaintenanceConfig,
     ) -> Self {
         Self {
             session_store,
             service,
-            coordinator,
             config,
             after: Arc::default(),
         }
@@ -108,7 +105,7 @@ impl DreamMemoryMaintenance {
                     .ensure_execution_session(&record.id)
                     .await?;
                 let result = self
-                    .coordinator
+                    .service
                     .form_dream_memory(agent_protocol::DreamMemoryParams {
                         session: context.clone(),
                         after_cursor: None,
@@ -120,7 +117,7 @@ impl DreamMemoryMaintenance {
                     // No retained receipt remains after this cursor, so observing progress
                     // cannot hide paid usage from an interrupted formation.
                     if result.processed_until_seq > 0 {
-                        self.coordinator
+                        self.service
                             .form_dream_memory(agent_protocol::DreamMemoryParams {
                                 session: context,
                                 after_cursor: Some(result.next_cursor),
@@ -131,7 +128,7 @@ impl DreamMemoryMaintenance {
                     }
                     return Ok(false);
                 };
-                self.coordinator
+                self.service
                     .form_dream_memory(agent_protocol::DreamMemoryParams {
                         session: context,
                         after_cursor: Some(result.next_cursor),

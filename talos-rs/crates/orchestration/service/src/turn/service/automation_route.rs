@@ -24,8 +24,7 @@ impl Target {
     async fn send(&self, action: Action) -> TalosResult<AutomationReply> {
         let reply = self
             .execution
-            .coordinator
-            .automation(
+            .automation_command(
                 self.context.clone(),
                 AutomationCommand {
                     owner: self.owner.clone(),

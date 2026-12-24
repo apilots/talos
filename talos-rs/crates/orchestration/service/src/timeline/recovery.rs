@@ -7,10 +7,7 @@ impl super::TimelineEventService {
     /// Keep public event IDs and notices. Replay canonical bodies from the local execution runtime.
     pub(super) async fn read_replay_bodies(
         &self,
-        source: (
-            &dyn crate::coordinator::AgentCoordinator,
-            &agent_protocol::AgentSessionContext,
-        ),
+        scope: &agent_protocol::AgentSessionContext,
         rows: Vec<talos_store::session::agent_execution::TimelinePosition>,
     ) -> TalosResult<Vec<talos_agent_api::TimelineEvent>> {
         use super::mapping::map_timeline_record;
@@ -31,7 +28,7 @@ impl super::TimelineEventService {
                 .sequence
                 .ok_or_else(super::event_log::expired_cursor_error)?;
             let complete = self
-                .scan_history(source, &identity, sequence, |fact| {
+                .scan_history(scope, &identity, sequence, |fact| {
                     let row = next
                         .take()
                         .ok_or_else(super::event_log::expired_cursor_error)?;

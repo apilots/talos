@@ -26,13 +26,9 @@ impl TimelineSubscriptionService {
         }
     }
 
-    pub(crate) fn for_session(
-        &self,
-        coordinator: &Arc<dyn crate::coordinator::AgentCoordinator>,
-        scope: agent_protocol::AgentSessionContext,
-    ) -> Self {
+    pub(crate) fn for_session(&self, scope: agent_protocol::AgentSessionContext) -> Self {
         let mut events = self.clone();
-        Arc::make_mut(&mut events.inner).source = Some((coordinator.clone(), scope));
+        Arc::make_mut(&mut events.inner).source = Some(scope);
         events
     }
 

@@ -1,7 +1,6 @@
 use super::*;
-use crate::coordinator::AgentCoordinator;
 use crate::test_support::recording_provider::{
-    wait_for_stream_requests, RecordingAgentCoordinator, RecordingAgentExecution, RecordingProvider,
+    wait_for_stream_requests, RecordingAgentExecution, RecordingProvider,
 };
 use crate::test_support::{canonical_user_admission, run_test_migrations, test_user_input};
 use crate::{SessionMessageQueueService, TimelineEventService};
@@ -125,29 +124,16 @@ async fn test_service(
     Arc<SqliteSessionStore>,
     SessionMessageQueueService,
 ) {
-    test_service_with_coordinator(agent_execution, Arc::new(RecordingAgentCoordinator)).await
-}
-
-async fn test_service_with_coordinator(
-    agent_execution: Arc<RecordingAgentExecution>,
-    coordinator: Arc<dyn AgentCoordinator>,
-) -> (
-    TurnService,
-    Arc<TimelineEventService>,
-    Arc<SqliteSessionStore>,
-    SessionMessageQueueService,
-) {
     let storage = Arc::new(
         SqliteStorage::new_with_max_connections(":memory:", 1)
             .await
             .unwrap(),
     );
-    test_service_with_storage(agent_execution, coordinator, storage).await
+    test_service_with_storage(agent_execution, storage).await
 }
 
 async fn test_service_with_storage(
     agent_execution: Arc<RecordingAgentExecution>,
-    coordinator: Arc<dyn AgentCoordinator>,
     storage: Arc<SqliteStorage>,
 ) -> (
     TurnService,
@@ -160,57 +146,44 @@ async fn test_service_with_storage(
     let config = test_config();
     let message_queue =
         SessionMessageQueueService::new(10).expect("queue service should initialize");
-    let runtime = crate::test_runtime::TestRuntimeSlot::default();
-    let (coordinator, journal) = crate::test_runtime::durable_with_provider_and_fault_and_queue(
-        storage.pool().clone(),
-        coordinator,
-        RecordingProvider::new(agent_execution.clone()),
-        agent_execution.admission_fault.clone(),
-        message_queue.clone(),
-        config.clone(),
-        runtime.clone(),
-    )
-    .await;
-    let coordinator = crate::test_support::with_local_environment(
-        coordinator,
-        Arc::new(
-            crate::manager::Manager::new(
-                Arc::new(std::sync::RwLock::new(config.clone())),
-                Some(std::env::temp_dir()),
-            )
-            .with_execution_history(journal.clone())
-            .with_worktrees(Arc::new(crate::workspace::WorktreeService::new(
-                journal.clone(),
-                config.talos_paths().talos_home.clone(),
-            ))),
-        ),
-    );
+    let (capabilities, journal, faults) =
+        crate::test_runtime::execution_capabilities_with_provider(
+            storage.pool().clone(),
+            RecordingProvider::new(agent_execution.clone()),
+            agent_execution.admission_fault.clone(),
+            message_queue.clone(),
+            config.clone(),
+            None,
+            None,
+            None,
+        )
+        .await;
+    let peer = capabilities.peer_id.clone().unwrap();
     let sessions = Arc::new(crate::session::SessionService::new(
         store.clone(),
         Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap()),
-        coordinator.clone(),
+        None,
+        &capabilities,
     ));
     let scope = sessions
         .build_agent_session_context(&test_session())
         .await
         .unwrap();
-    coordinator.session_harness(&scope).await.unwrap();
     let mut events = TimelineEventService::new(store.clone());
     events.sessions = Some(sessions.clone());
-    sessions.set_coordinator_id(runtime.get().unwrap().coordinator_id().to_owned());
+    sessions.set_coordinator_id(peer.clone());
     let event_service = Arc::new(events);
-    runtime
-        .get()
-        .unwrap()
-        .install(Arc::new(queue_dispatch_tests::TestAutomationSkills));
+    let execution = AgentExecutionDriver::new(capabilities, event_service.clone(), sessions);
+    let runtime_handle =
+        crate::agent::automation::test_support::AutomationHarness::new(execution.clone(), peer);
+    runtime_handle.install(Arc::new(queue_dispatch_tests::TestAutomationSkills));
+    let runtime: crate::test_runtime::TestRuntimeSlot = Default::default();
+    let _ = runtime.set(runtime_handle);
     *agent_execution.execution_store.lock().unwrap() = Some(journal);
     *agent_execution.runtime.lock().unwrap() = Arc::downgrade(&runtime);
-    let service = TurnService::new(
-        AgentExecutionDriver::new(coordinator, event_service.clone(), sessions),
-        Arc::new(agent_protocol::KeyedLocks::default()),
-    );
-    let timeline = crate::TimelineSubscriptionService::new(event_service)
-        .for_session(&service.execution.coordinator, scope);
+    let _ = faults._runtime.set(runtime);
+    let service = TurnService::new(execution, Arc::new(agent_protocol::KeyedLocks::default()));
+    let timeline = crate::TimelineSubscriptionService::new(event_service).for_session(scope);
     (
         service,
         timeline.event_service().clone(),
@@ -399,10 +372,8 @@ async fn seed_execution_fixture(
     events: Vec<CanonicalAgentEvent>,
 ) {
     let journal = execution.execution_store.lock().unwrap().clone().unwrap();
-    let runtime = execution.runtime.lock().unwrap().upgrade().unwrap();
     crate::test_runtime::seed_execution_events(
-        (service.execution.coordinator.as_ref(), &runtime),
-        service.execution.sessions.as_ref(),
+        &service.execution,
         product,
         journal.as_ref(),
         events,

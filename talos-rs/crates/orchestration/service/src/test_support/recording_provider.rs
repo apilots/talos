@@ -1,5 +1,6 @@
 //! Scripted Provider for Turn tests. The real Harness owns admission and settlement.
 use super::*;
+use agent_protocol::{AgentInputParams, AgentRunParams, AgentSessionContext};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -9,7 +10,7 @@ use talos_agent::{
 use talos_agent_api::{
     AgentMessageBlockContent, AgentMessageRole, AgentStopReason, AgentToolResult,
 };
-use talos_error::TalosError;
+use talos_error::{TalosError, TalosResult};
 use talos_types::talos::StopReason;
 use tokio::sync::Notify;
 
@@ -61,61 +62,6 @@ pub(crate) async fn wait_for_stream_requests(execution: &RecordingAgentExecution
         Duration::from_secs(10),
     )
     .await;
-}
-
-pub(crate) struct RecordingAgentCoordinator;
-
-#[async_trait]
-impl AgentCoordinator for RecordingAgentCoordinator {
-    async fn ensure_new_session_eligible(
-        &self,
-        _provider_kind: talos_types::AgentProviderKind,
-        _bound_agent_id: Option<&str>,
-        _user_id: &str,
-        target_node_id: Option<&str>,
-    ) -> TalosResult<()> {
-        if let Some(node_id) = target_node_id {
-            if node_id.trim().is_empty() {
-                return Err(TalosError::new(
-                    talos_error::ErrorCode::InvalidRequest,
-                    "Node ID cannot be empty",
-                ));
-            }
-            if node_id != talos_types::LOCAL_COMPUTER_ID {
-                return Err(TalosError::new(
-                    talos_error::ErrorCode::ResourceNotFound,
-                    "Computer node was not found",
-                ));
-            }
-        }
-        Ok(())
-    }
-    async fn start(&self, _params: AgentRunParams) -> TalosResult<AgentRunExecution> {
-        unreachable!("Harness owns execution")
-    }
-    async fn submit_input(&self, _params: AgentInputParams) -> TalosResult<AgentAdmission> {
-        unreachable!("Harness owns input")
-    }
-    async fn interrupt(&self, _params: AgentInterruptParams) -> TalosResult<AgentInterruptOutcome> {
-        unreachable!("Harness owns cancellation")
-    }
-    async fn compact_session(&self, _params: AgentContext) -> TalosResult<AgentRunExecution> {
-        unreachable!("Harness owns compaction")
-    }
-    async fn clear_session(
-        &self,
-        _params: AgentSessionContext,
-        _expected: talos_types::SessionHistoryCursor,
-    ) -> TalosResult<()> {
-        unreachable!("Harness owns clearing")
-    }
-    async fn close_session(
-        &self,
-        _params: AgentSessionContext,
-        _expected: talos_types::SessionHistoryCursor,
-    ) -> TalosResult<()> {
-        unreachable!("Harness owns closing")
-    }
 }
 
 #[derive(Clone)]

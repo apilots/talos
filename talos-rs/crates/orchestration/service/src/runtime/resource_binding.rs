@@ -70,7 +70,7 @@ impl ResourceBindings {
             .read()
             .expect("Execution resource lock poisoned")
             .get(&(
-                crate::execution::session_instance_key(context),
+                crate::turn::session_instance_key(context),
                 context.session_id.clone(),
             ))
             .cloned()
@@ -121,7 +121,7 @@ impl ResourceBindings {
         context: &AgentSessionContext,
     ) -> TalosResult<Box<dyn Send>> {
         if let Some(host) = self.host.get().and_then(std::sync::Weak::upgrade) {
-            host.execution.ensure_active()?;
+            host.execution()?.ensure_active()?;
         }
         let local = self
             .local
@@ -167,7 +167,7 @@ impl ResourceBindings {
         resources: SessionResources,
     ) -> TalosResult<Box<dyn Send>> {
         let key = (
-            crate::execution::session_instance_key(context),
+            crate::turn::session_instance_key(context),
             context.session_id.clone(),
         );
         let id = uuid::Uuid::new_v4().to_string();
@@ -267,7 +267,7 @@ impl ExecutionRuntime {
     pub(crate) fn resource_binder(
         &self,
         node_id: impl Into<String>,
-    ) -> crate::execution::LocalResourceBinder {
+    ) -> crate::turn::LocalResourceBinder {
         let resources = self.resource_bindings.clone();
         let namespace = self.execution_namespace.clone();
         let node_id = node_id.into();

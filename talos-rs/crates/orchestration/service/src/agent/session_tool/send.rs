@@ -1,6 +1,6 @@
 //! Direct admission for both trusted Kernel calls and authenticated client requests.
 use crate::agent::message_queue::LocalInputSource;
-use crate::execution::{ExecutionEngine, QueueResourceBinder};
+use crate::turn::{AgentExecutionDriver, QueueResourceBinder};
 use agent_protocol::{AgentContext, AgentInputParams, SessionInputOrigin};
 use sha2::{Digest, Sha256};
 use std::{sync::Arc, time::Duration};
@@ -220,18 +220,32 @@ impl super::SessionToolControl {
             .filter(|host| !host.is_finished())
             .ok_or_else(TalosError::authorization_denied)?;
         let caller = caller.binding;
-        let peer = host
-            .execution
-            .active_caller_peer(&caller, &request.caller)?;
+        let execution = host.execution()?;
+        let peer = execution.active_caller_peer(&caller, &request.caller)?;
         let bind = host.local_resources();
-        host.execution
+        execution
             .send_direct(None, &peer, send, Arc::new(move |session, _| bind(session)))
             .await
             .map(SessionToolSendResult::Sent)
     }
 }
 
-impl ExecutionEngine {
+impl AgentExecutionDriver {
+    pub(crate) async fn session_send_command(
+        &self,
+        mut context: AgentContext,
+        owner: String,
+        request: SessionSendRequest,
+    ) -> TalosResult<SessionSendResponse> {
+        let peer = self.require_peer_id()?;
+        Self::validate_coordinator_id(&peer)?;
+        context.session = self.validate_local_session(context.session, true)?;
+        let binder = self.default_binder();
+        let bind: QueueResourceBinder = Arc::new(move |session, _| binder(session));
+        self.session_send(context, &peer, owner, request, bind)
+            .await
+    }
+
     pub(crate) async fn session_send(
         &self,
         context: AgentContext,
@@ -293,7 +307,10 @@ impl ExecutionEngine {
             if let Some(turn) = store.accepted_session_input(&send.origin).await? {
                 return Ok(response(turn));
             }
-            let ownership = self.session_owner().pin(id)?;
+            let ownership = self
+                .session_owner_opt()
+                .map(|owner| owner.pin(id))
+                .transpose()?;
             let context = if let Some(client) = &context {
                 client.clone()
             } else if let Some((owner, saved, remote, _)) =

@@ -610,23 +610,58 @@ async fn definition_publication_updates_an_existing_execution_entry() {
         .start(talos_error::SessionOwnerKind::Server)
         .await
         .unwrap();
-    let coordinator = uuid::Uuid::new_v4().to_string();
+    let capabilities = execution
+        .execution_capabilities(&host, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let storage = talos_store::in_memory_storage().await.unwrap();
+    let session_store = Arc::new(
+        talos_store::session::SqliteSessionStore::new(storage.clone())
+            .await
+            .unwrap(),
+    );
+    let project_store = Arc::new(
+        talos_store::project::SqliteProjectStore::new(storage)
+            .await
+            .unwrap(),
+    );
+    let sessions = Arc::new(crate::session::SessionService::new(
+        session_store.clone(),
+        project_store,
+        None,
+        &capabilities,
+    ));
+    let events = Arc::new(crate::TimelineEventService::new(session_store));
+    host.install_driver(crate::turn::AgentExecutionDriver::new(
+        capabilities,
+        events,
+        sessions,
+    ));
     let mut session = run(&execution, None, "publication-check").context.session;
     session.bound_agent_id = Some("agent-id".into());
     assert!(execution
         .start(talos_error::SessionOwnerKind::Server)
         .await
         .unwrap()
-        .execution
-        .close_session_resources(session.clone(), Default::default(), &coordinator)
+        .execution()
+        .unwrap()
+        .maintain_session(
+            session.clone(),
+            Default::default(),
+            crate::turn::agent_execution::SessionMaintenance::Close,
+        )
         .await
         .err()
         .unwrap()
         .is_code(ErrorCode::ResourceNotFound));
     let definitions = execution.agent_definitions();
     let created = definitions.create(context(), create()).await.unwrap();
-    host.execution
-        .close_session_resources(session.clone(), Default::default(), &coordinator)
+    host.execution()
+        .unwrap()
+        .maintain_session(
+            session.clone(),
+            Default::default(),
+            crate::turn::agent_execution::SessionMaintenance::Close,
+        )
         .await
         .unwrap();
     definitions
@@ -640,8 +675,13 @@ async fn definition_publication_updates_an_existing_execution_entry() {
         .await
         .unwrap();
     assert!(host
-        .execution
-        .close_session_resources(session, Default::default(), &coordinator)
+        .execution()
+        .unwrap()
+        .maintain_session(
+            session,
+            Default::default(),
+            crate::turn::agent_execution::SessionMaintenance::Close,
+        )
         .await
         .err()
         .unwrap()

@@ -24,12 +24,11 @@ impl TimelineEventService {
         if self
             .source
             .as_ref()
-            .is_some_and(|(_, expected)| expected != &scope)
+            .is_some_and(|expected| expected != &scope)
         {
             return Err(TalosError::authorization_denied());
         }
         let environment = sessions
-            .coordinator
             .local_environment(talos_types::LOCAL_COMPUTER_ID, &binding.user_id)
             .await?;
         Ok((environment, binding, scope))

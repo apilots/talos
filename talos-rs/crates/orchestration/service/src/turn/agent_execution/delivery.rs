@@ -69,13 +69,6 @@ impl AgentExecutionDriver {
             active.terminal_commit_tx.send_replace(true);
         }
         self.remove_stream(active);
-        drop(
-            active
-                .mock_ingress
-                .lock()
-                .expect("mock ingress lock")
-                .take(),
-        );
     }
 
     async fn deliver_with_mode(
@@ -83,6 +76,12 @@ impl AgentExecutionDriver {
         session: &AgentSessionContext,
         mode: DeliverySettlementMode<'_>,
     ) -> TalosResult<()> {
+        if !self
+            .product_attached
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Ok(());
+        }
         let cutoff = match mode {
             DeliverySettlementMode::Through(cutoff) => cutoff,
             DeliverySettlementMode::Progress { .. } | DeliverySettlementMode::Final { .. } => None,
@@ -105,7 +104,6 @@ impl AgentExecutionDriver {
             }
             let requested = after.as_ref().map_or(0, |cursor| cursor.offset);
             let mut page = self
-                .coordinator
                 .read_session_events(AgentSessionEventsParams {
                     session: session.clone(),
                     after_cursor: after.clone(),

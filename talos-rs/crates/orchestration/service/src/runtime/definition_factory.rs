@@ -416,8 +416,6 @@ impl DefinitionFactory {
                 self.execution_store.clone(),
                 generate_title,
             )),
-            workspace_memory_reader: Some(self.user_workspace_memory.clone()),
-            workspace_memory_writer: Some(self.user_workspace_memory.clone()),
             ..Default::default()
         };
         // Never send a native Agent's transcript to the built-in LLM.

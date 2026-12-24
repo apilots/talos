@@ -41,10 +41,7 @@ impl TalosService {
         node: &str,
     ) -> TalosResult<Arc<dyn agent_protocol::NodeEnvironment>> {
         let node_id = self.agent_management_node(actor, node).await?;
-        self.access
-            .coordinator()
-            .local_environment(&node_id, &actor.user_id)
-            .await
+        self.access.local_environment(actor, &node_id).await
     }
 
     pub(super) async fn agent_management_node(
@@ -158,11 +155,7 @@ impl TalosService {
         self.ensure_agent_definition_management(actor, &local.node_id)
             .await?;
         let catalog = self.agent_metadata_store()?;
-        let environment = self
-            .access
-            .coordinator()
-            .local_environment(&local.node_id, &actor.user_id)
-            .await?;
+        let environment = self.access.local_environment(actor, &local.node_id).await?;
         let definition = environment
             .read_agent_definition(
                 crate::access::environment_context(actor),

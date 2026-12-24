@@ -75,8 +75,8 @@ impl TalosService {
                     .await?;
                 let binding = self.sessions.resolve_settings(binding).await?;
                 let (child, cutoff) = self
-                    .sessions
-                    .publish_fork_execution_copy(
+                    .turns
+                    .fork_session_history(
                         &binding,
                         &request.session_id,
                         child_exists,

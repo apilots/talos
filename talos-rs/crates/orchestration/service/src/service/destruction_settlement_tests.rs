@@ -1,6 +1,8 @@
 //! Committed execution settlements survive Timeline reads and protect destruction.
 use super::*;
-use agent_protocol::{AgentExecutionCommand, AgentExecutionSettlement, AgentSessionEventsParams};
+use agent_protocol::{
+    AgentExecutionCommand, AgentExecutionSettlement, AgentRunParams, AgentSessionEventsParams,
+};
 use talos_store::SqliteExecutionStore;
 
 #[path = "foreign_ownership_tests.rs"]
@@ -23,35 +25,26 @@ struct Source {
     command: AgentExecutionCommand,
 }
 
-fn coordinator() -> Arc<TestAgentCoordinator> {
-    Arc::new(TestAgentCoordinator {})
-}
-
 impl Fixture {
-    async fn new(coordinator: Arc<dyn AgentCoordinator>) -> Self {
+    async fn new() -> Self {
         let storage = Arc::new(
             SqliteStorage::new_with_max_connections(":memory:", 1)
                 .await
                 .unwrap(),
         );
-        Self::with_storage(coordinator, storage).await
+        Self::with_storage(storage).await
     }
 
-    async fn with_storage(
-        coordinator: Arc<dyn AgentCoordinator>,
-        storage: Arc<SqliteStorage>,
-    ) -> Self {
-        Self::with_storage_and_mode(coordinator, storage, TestAgentExecutionMode::Accepted).await
+    async fn with_storage(storage: Arc<SqliteStorage>) -> Self {
+        Self::with_storage_and_mode(storage, TestAgentExecutionMode::Accepted).await
     }
 
     async fn with_storage_and_mode(
-        coordinator: Arc<dyn AgentCoordinator>,
         storage: Arc<SqliteStorage>,
         mode: TestAgentExecutionMode,
     ) -> Self {
         let (service, product, journal) = test_application_with_execution_storage(
             Arc::new(TestAgentExecution { mode }),
-            coordinator,
             configured_test_config(),
             None,
             storage.clone(),
@@ -303,7 +296,7 @@ impl Fixture {
 #[tokio::test]
 async fn owned_destruction_refreshes_a_stale_active_projection_before_rejecting() {
     for delete in [false, true] {
-        let fixture = Fixture::new(coordinator()).await;
+        let fixture = Fixture::new().await;
         let id = "stale-active";
         let source = fixture.finished_source(id).await;
         let page = fixture
@@ -355,7 +348,7 @@ async fn timeline_reads_do_not_wait_for_pending_settlement_writes() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("product.db");
         let storage = Arc::new(SqliteStorage::new(path.to_str().unwrap()).await.unwrap());
-        let fixture = Fixture::with_storage(coordinator(), storage.clone()).await;
+        let fixture = Fixture::with_storage(storage.clone()).await;
         let source = fixture.finished_source("pending-timeline-settlement").await;
         fixture.project(&source).await;
         if with_active_turn {
@@ -467,7 +460,7 @@ async fn timeline_reads_do_not_wait_for_pending_settlement_writes() {
 }
 
 async fn profile_failure_blocks_destruction(delete: bool) {
-    let fixture = Fixture::new(coordinator()).await;
+    let fixture = Fixture::new().await;
     let source = fixture.finished_source("pending-billing").await;
     fixture.project(&source).await;
     let cursor = fixture
@@ -589,7 +582,7 @@ async fn delete_preserves_source_and_projection_until_profile_settlement_recover
 #[tokio::test]
 async fn destruction_ingests_unseen_execution_terminal_before_clearing_or_deleting() {
     for delete in [false, true] {
-        let fixture = Fixture::new(coordinator()).await;
+        let fixture = Fixture::new().await;
         let source = fixture.finished_source("unseen-terminal").await;
         assert!(fixture
             .service
@@ -617,7 +610,7 @@ async fn destruction_ingests_unseen_execution_terminal_before_clearing_or_deleti
 
 #[tokio::test]
 async fn policy_changes_do_not_write_server_settings() {
-    let fixture = Fixture::new(coordinator()).await;
+    let fixture = Fixture::new().await;
     let id = "binding-update";
     let source = fixture.finished_source(id).await;
     fixture.project(&source).await;
@@ -660,7 +653,7 @@ async fn policy_changes_do_not_write_server_settings() {
 
 #[tokio::test]
 async fn history_pages_replay_execution_messages_at_the_original_product_cursor() {
-    let f = Fixture::new(coordinator()).await;
+    let f = Fixture::new().await;
     let id = "history-source";
     f.finished_turn(id, "first", "one").await;
     f.finished_turn(id, "second", "two").await;
@@ -725,7 +718,7 @@ async fn history_pages_replay_execution_messages_at_the_original_product_cursor(
 
 #[tokio::test]
 async fn first_history_page_observes_execution_clear_before_server_acknowledgement() {
-    let f = Fixture::new(coordinator()).await;
+    let f = Fixture::new().await;
     let id = "clear-before-ack";
     f.finished_turn(id, "first", "one").await;
     let source = f.finished_turn(id, "second", "two").await;

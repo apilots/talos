@@ -433,8 +433,7 @@ async fn exercise_desktop_open_for_policy(label: &str, policy: RuntimePolicy) {
     use talos_browser::{
         BrowserAction, BrowserBackend, BrowserDispatch, BrowserFuture, BrowserRuntime,
     };
-    use talos_service::coordinator::{Coordinator, LocalExecution};
-    use talos_service::{NodeAccess, TalosService, TimelineEventService};
+    use talos_service::{ExecutionCapabilities, NodeAccess, TalosService, TimelineEventService};
     use talos_store::{
         node::{NodeStore, SqliteNodeStore},
         project::{ProjectStore, SqliteProjectStore},
@@ -627,23 +626,10 @@ async fn exercise_desktop_open_for_policy(label: &str, policy: RuntimePolicy) {
         .expect("browser snapshot")
         .control
         .generation;
-    let coordinator = Arc::new(
-        Coordinator::with_local_execution(
-            session_store.clone(),
-            nodes_impl.clone(),
-            LocalExecution::with_factory(
-                Arc::new(|_, _| Err(talos_error::TalosError::internal("unused"))),
-                Some(Arc::new(DesktopEnv(browser))),
-                vec![],
-            ),
-        )
-        .unwrap(),
-    );
     let event_service = Arc::new(TimelineEventService::new());
     let auth_service: Arc<dyn talos_auth::AuthService> = Arc::new(Phase2Auth);
     let service = Arc::new(
-        TalosService::new(
-            coordinator,
+        TalosService::with_execution_capabilities(
             NodeAccess::local(nodes_impl, Default::default()),
             session_store,
             project_store,
@@ -651,6 +637,7 @@ async fn exercise_desktop_open_for_policy(label: &str, policy: RuntimePolicy) {
             config.clone(),
             auth_service.clone(),
             Arc::new(talos_auth::OpenModeUserService),
+            ExecutionCapabilities::with_environment(Arc::new(DesktopEnv(browser))),
         )
         .with_runtime_policy(policy),
     );

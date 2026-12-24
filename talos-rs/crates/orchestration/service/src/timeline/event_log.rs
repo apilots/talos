@@ -15,10 +15,7 @@ const MAX_TIMELINE_READ_LIMIT: usize = 10_000;
 #[derive(Clone)]
 pub struct TimelineEventService {
     pub(crate) sessions: Option<Arc<crate::session::SessionService>>,
-    pub(crate) source: Option<(
-        Arc<dyn crate::coordinator::AgentCoordinator>,
-        agent_protocol::AgentSessionContext,
-    )>,
+    pub(crate) source: Option<agent_protocol::AgentSessionContext>,
     #[cfg(test)]
     pub(super) execution_store: Arc<talos_store::session::SqliteSessionStore>,
     #[cfg(test)]
@@ -36,11 +33,18 @@ impl TimelineEventService {
                 .await?
                 .map(|state| state.history_cursor.history_generation));
         }
-        let (environment, scope) = self.history_source(session_id).await?;
-        Ok(environment
-            .read_session_execution_state(scope)
-            .await?
-            .map(|state| state.history_cursor.history_generation))
+        #[cfg(test)]
+        {
+            let scope = self.history_source(session_id).await?;
+            let journal = self.execution_store.test_journal().await;
+            return Ok(journal
+                .execution
+                .execution_state(&scope)
+                .await?
+                .map(|state| state.history_cursor.history_generation));
+        }
+        #[cfg(not(test))]
+        Err(expired_cursor_error())
     }
 
     pub fn new(
@@ -85,7 +89,7 @@ impl TimelineEventService {
         limit: usize,
     ) -> TalosResult<Vec<TimelineEvent>> {
         let limit = limit.clamp(1, MAX_TIMELINE_READ_LIMIT);
-        let (coordinator, scope) = self.history_source(session_id).await?;
+        let scope = self.history_source(session_id).await?;
         let positions = self
             .positions(
                 session_id,
@@ -96,45 +100,50 @@ impl TimelineEventService {
                 },
             )
             .await?;
-        self.read_replay_bodies((coordinator.as_ref(), &scope), positions)
-            .await
+        self.read_replay_bodies(&scope, positions).await
+    }
+
+    pub(crate) async fn read_session_events(
+        &self,
+        params: agent_protocol::AgentSessionEventsParams,
+    ) -> TalosResult<agent_protocol::AgentSessionEventsResult> {
+        if let Some(sessions) = &self.sessions {
+            return sessions.read_session_events(params).await;
+        }
+        #[cfg(test)]
+        {
+            let journal = self.execution_store.test_journal().await;
+            let page = journal.execution.read_events(params).await?;
+            self.probe.read_events(page.events.len());
+            Ok(page)
+        }
+        #[cfg(not(test))]
+        Err(expired_cursor_error())
     }
 
     pub(crate) async fn history_source(
         &self,
         id: &str,
-    ) -> TalosResult<(
-        Arc<dyn crate::coordinator::AgentCoordinator>,
-        agent_protocol::AgentSessionContext,
-    )> {
-        if let Some(source) = &self.source {
-            if source.1.session_id != id {
+    ) -> TalosResult<agent_protocol::AgentSessionContext> {
+        if let Some(scope) = &self.source {
+            if scope.session_id != id {
                 return Err(TalosError::authorization_denied());
             }
-            return Ok(source.clone());
+            return Ok(scope.clone());
         }
         if let Some(sessions) = &self.sessions {
             let binding = sessions
                 .load_binding(id)
                 .await?
                 .ok_or_else(expired_cursor_error)?;
-            let scope = sessions.build_agent_session_context(&binding).await?;
-            return Ok((sessions.coordinator.clone(), scope));
+            return sessions.build_agent_session_context(&binding).await;
         }
         #[cfg(test)]
         if self.sessions.is_none() {
-            let journal = self.execution_store.test_journal().await;
-            return Ok((
-                Arc::new(crate::test_support::JournalCoordinator {
-                    delegate: crate::test_support::NoopAgentCoordinator,
-                    execution: journal.execution.clone(),
-                    probe: self.probe.clone(),
-                }),
-                agent_protocol::AgentSessionContext {
-                    session_id: id.into(),
-                    ..talos_store::test_fixtures::session()
-                },
-            ));
+            return Ok(agent_protocol::AgentSessionContext {
+                session_id: id.into(),
+                ..talos_store::test_fixtures::session()
+            });
         }
         Err(expired_cursor_error())
     }
@@ -167,7 +176,7 @@ impl TimelineEventService {
             }
             reducer.apply(event)
         };
-        let (coordinator, scope) = self.history_source(&identity.session_id).await?;
+        let scope = self.history_source(&identity.session_id).await?;
         let sequence = self
             .get_event(&identity.session_id, through_event_seq)
             .await?
@@ -175,7 +184,7 @@ impl TimelineEventService {
             .and_then(|row| row.sequence)
             .ok_or_else(|| TalosError::internal("Active Turn position is missing."))?;
         let complete = self
-            .scan_history((coordinator.as_ref(), &scope), identity, 1, |fact| {
+            .scan_history(&scope, identity, 1, |fact| {
                 if fact.event.identity != *identity {
                     return Ok(false);
                 }

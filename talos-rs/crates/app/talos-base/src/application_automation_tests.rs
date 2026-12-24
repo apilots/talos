@@ -6,7 +6,6 @@ use std::sync::Arc;
 use talos_auth::{AuthService, OpenModeUserService, RequestIdentity};
 use talos_config::{Config, TalosPaths};
 use talos_fs::FileSystem;
-use talos_service::coordinator::Coordinator;
 use talos_service::{NodeAccess, TalosService, TimelineEventService};
 use talos_storage::SqliteStorage;
 use talos_store::node::{
@@ -97,13 +96,11 @@ async fn maintenance_fixture(
     });
     let sessions = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
     let projects = Arc::new(SqliteProjectStore::new(storage).await.unwrap());
-    let coordinator = Arc::new(Coordinator::new(sessions.clone(), sqlite_nodes));
     let node_access = NodeAccess::local(
         counting_nodes.clone(),
         Arc::new(agent_protocol::KeyedLocks::default()),
     );
     let service = Arc::new(TalosService::new(
-        coordinator.clone(),
         node_access,
         sessions.clone(),
         projects,
@@ -115,7 +112,6 @@ async fn maintenance_fixture(
     let memory = DreamMemoryMaintenance::new(
         sessions,
         service.clone(),
-        coordinator,
         config.automation.dream_memory_maintenance.clone(),
     );
     (config, counting_nodes, service, memory)

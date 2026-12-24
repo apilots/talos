@@ -213,7 +213,6 @@ async fn open_test_application(database: &std::path::Path) -> TalosService {
     );
     let (service, _) = test_application_with_storage(
         TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
-        Arc::new(TestAgentCoordinator {}),
         config,
         Some(environment),
         storage,
@@ -297,7 +296,7 @@ async fn execution_worktree_binding_survives_reopen_and_scopes_preview() {
         .await
         .unwrap();
 
-    service
+    let started = service
         .start_turn(
             &actor,
             request_source(),
@@ -325,7 +324,17 @@ async fn execution_worktree_binding_survives_reopen_and_scopes_preview() {
         .unwrap_err();
     assert!(old_read.is_code(talos_error::ErrorCode::PermissionDenied));
 
+    service
+        .interrupt_turn(
+            &actor,
+            talos_agent_api::InterruptTurnRequest {
+                identity: AgentTurnRef::new(session_id, &started.turn_id),
+            },
+        )
+        .await
+        .unwrap();
     // Open a new Service with a separate connection to the same on-disk Session store.
+    service.drain_execution_delivery().await;
     drop(service);
     let reopened = open_test_application(&database).await;
     let record = reopened

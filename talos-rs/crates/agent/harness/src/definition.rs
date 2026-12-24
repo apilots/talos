@@ -10,7 +10,7 @@ use talos_types::AgentDefinitionInfo;
 /// carry store records, Gateway DTOs, or concrete Provider clients.
 #[derive(Debug, Clone)]
 pub struct AgentDefinition {
-    /// Stable Agent identity used by Coordinator routing.
+    /// Stable Agent identity used by instance harness routing.
     pub id: String,
     /// Human-readable display name.
     pub name: String,

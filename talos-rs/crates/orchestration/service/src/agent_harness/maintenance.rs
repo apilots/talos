@@ -447,6 +447,7 @@ where
                         talos_error::ErrorCode::Cancelled,
                         "Agent compaction was interrupted",
                     ),
+                    None,
                 )
                 .await
             }
@@ -454,11 +455,11 @@ where
                 let mut metrics = pipeline.checkpoint().await.metrics;
                 metrics.usage = compaction.usage;
                 match provider_sink.update_metrics(metrics).await {
-                    Ok(()) => settle_completed(&pipeline, AgentStopReason::EndTurn).await,
-                    Err(error) => settle_failure(&pipeline, error).await,
+                    Ok(()) => settle_completed(&pipeline, AgentStopReason::EndTurn, None).await,
+                    Err(error) => settle_failure(&pipeline, error, None).await,
                 }
             }
-            Err(error) => settle_failure(&pipeline, error).await,
+            Err(error) => settle_failure(&pipeline, error, None).await,
         };
         let _ = settlement_tx.send(result);
         self.remove_exact(&cache_key, &identity);

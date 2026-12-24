@@ -13,12 +13,14 @@ impl TurnService {
         let terminal_waiter = self.execution.terminal_commit_waiter(&identity);
         let cleanup = match self
             .execution
-            .coordinator
-            .interrupt(AgentInterruptParams {
-                provider_kind: session.provider_kind,
-                bound_agent_id: session.bound_agent_id.clone(),
-                identity: identity.clone(),
-            })
+            .interrupt_turn(
+                AgentInterruptParams {
+                    provider_kind: session.provider_kind,
+                    bound_agent_id: session.bound_agent_id.clone(),
+                    identity: identity.clone(),
+                },
+                &self.execution.require_peer_id()?,
+            )
             .await
         {
             Ok(outcome) => outcome,
@@ -36,12 +38,7 @@ impl TurnService {
                     .sessions
                     .build_agent_session_context(session)
                     .await?;
-                if let Some(state) = self
-                    .execution
-                    .coordinator
-                    .read_session_execution_state(scope)
-                    .await?
-                {
+                if let Some(state) = self.execution.read_session_execution_state(scope).await? {
                     if state.active_turn.as_ref() == Some(&identity) {
                         return Err(error);
                     }

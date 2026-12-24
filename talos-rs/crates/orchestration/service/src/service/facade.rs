@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use crate::coordinator::AgentCoordinator;
 use talos_agent_api::{SubmitTurnInputRequest, SubmitTurnInputResponse};
 use talos_auth::{AuthService, UserService};
 use talos_error::TalosError;
@@ -121,12 +120,14 @@ impl TalosService {
     }
 
     pub fn set_coordinator_id(&self, peer_id: String) {
-        self.sessions.set_coordinator_id(peer_id);
+        self.sessions.set_coordinator_id(peer_id.clone());
+        self.turns.execution.set_peer_id(peer_id);
     }
 
     /// Share the local runtime fence with the cohosted execution runtime through composition.
     pub fn set_session_owner(&self, owner: talos_run_control::SessionOwner) {
-        self.turns.set_session_owner(owner);
+        self.turns.set_session_owner(owner.clone());
+        self.sessions.set_session_owner(owner);
     }
 
     /// Configure product scheduling independently of the local runtime fence.
@@ -136,6 +137,18 @@ impl TalosService {
 
     pub fn background_scan_enabled(&self) -> bool {
         self.turns.background_scan_enabled()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn seed_waiting_marker(
+        &self,
+        identity: &talos_agent_api::AgentTurnRef,
+        peer: &str,
+    ) -> ServiceResult<()> {
+        self.turns
+            .execution
+            .seed_waiting_marker(identity, peer)
+            .await
     }
 
     #[cfg(test)]
@@ -150,7 +163,6 @@ impl TalosService {
 
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        coordinator: Arc<dyn AgentCoordinator>,
         nodes: impl Into<crate::NodeAccess>,
         session_store: Arc<dyn SessionStore>,
         project_store: Arc<dyn ProjectStore>,
@@ -160,7 +172,6 @@ impl TalosService {
         user_service: Arc<dyn UserService>,
     ) -> Self {
         Self::assemble(
-            coordinator,
             nodes,
             session_store,
             project_store,
@@ -168,12 +179,12 @@ impl TalosService {
             base_config,
             auth_service,
             user_service,
+            crate::turn::ExecutionCapabilities::default(),
         )
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn assemble(
-        coordinator: Arc<dyn AgentCoordinator>,
+    pub fn with_execution_capabilities(
         nodes: impl Into<crate::NodeAccess>,
         session_store: Arc<dyn SessionStore>,
         project_store: Arc<dyn ProjectStore>,
@@ -181,32 +192,62 @@ impl TalosService {
         base_config: TalosConfig,
         auth_service: Arc<dyn AuthService>,
         user_service: Arc<dyn UserService>,
+        capabilities: crate::turn::ExecutionCapabilities,
     ) -> Self {
+        Self::assemble(
+            nodes,
+            session_store,
+            project_store,
+            event_service,
+            base_config,
+            auth_service,
+            user_service,
+            capabilities,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn assemble(
+        nodes: impl Into<crate::NodeAccess>,
+        session_store: Arc<dyn SessionStore>,
+        project_store: Arc<dyn ProjectStore>,
+        event_service: Arc<TimelineEventService>,
+        base_config: TalosConfig,
+        auth_service: Arc<dyn AuthService>,
+        user_service: Arc<dyn UserService>,
+        mut capabilities: crate::turn::ExecutionCapabilities,
+    ) -> Self {
+        if capabilities.session_gate.is_none() {
+            capabilities.session_gate = Some(crate::turn::SessionGate::ephemeral());
+        }
         let nodes = nodes.into();
         let sessions = Arc::new(SessionService::new(
             session_store.clone(),
             project_store.clone(),
-            coordinator.clone(),
+            Some(nodes.clone()),
+            &capabilities,
         ));
         let mut event_service = event_service;
         Arc::make_mut(&mut event_service).sessions = Some(sessions.clone());
         let execution_gate = nodes.admission_gates();
         let projects = Arc::new(ProjectService::new(project_store.clone()));
-        let turns = TurnService::new(
-            crate::turn::AgentExecutionDriver::new(
-                coordinator.clone(),
-                event_service.clone(),
-                sessions.clone(),
-            ),
-            execution_gate.clone(),
-        )
-        .shared();
         let access = ResourceAccessService::with_services(
-            coordinator.clone(),
             sessions.clone(),
             projects,
             Some(nodes.clone()),
+            &capabilities,
         );
+        let execution_host = capabilities.host.clone();
+        let execution = crate::turn::AgentExecutionDriver::new(
+            capabilities,
+            event_service.clone(),
+            sessions.clone(),
+        );
+        if let Some(host) = execution_host {
+            host.install_driver(execution.clone());
+        }
+        let turns = TurnService::new(execution, execution_gate.clone()).shared();
+        let _ = sessions.turns.set(Arc::downgrade(&turns));
         let files = Arc::new(FileGateway {
             limits: base_config.storage.files.limits.clone(),
             access: access.clone(),
@@ -747,7 +788,7 @@ impl TalosService {
                     .write_owned()
                     .await;
                 let cursor = self.turns.prepare_session_destruction(&session).await?;
-                self.access.clear_session(session, cursor).await
+                self.turns.clear_session(session, cursor).await
             })
             .await
     }
@@ -762,7 +803,7 @@ impl TalosService {
                     .for_key(talos_types::LOCAL_COMPUTER_ID)
                     .write_owned()
                     .await;
-                self.access.close_session(session).await
+                self.sessions.ensure_execution_supported(&session.id).await
             })
             .await
     }

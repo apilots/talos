@@ -216,6 +216,30 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
         .await
         .unwrap();
     let coordinator = uuid::Uuid::new_v4().to_string();
+    let capabilities = execution
+        .execution_capabilities(&host, &coordinator)
+        .unwrap();
+    let storage = talos_store::in_memory_storage().await.unwrap();
+    let session_store = Arc::new(
+        talos_store::session::SqliteSessionStore::new(storage.clone())
+            .await
+            .unwrap(),
+    );
+    let project_store = Arc::new(
+        talos_store::project::SqliteProjectStore::new(storage)
+            .await
+            .unwrap(),
+    );
+    let sessions = Arc::new(crate::session::SessionService::new(
+        session_store.clone(),
+        project_store,
+        None,
+        &capabilities,
+    ));
+    let events = Arc::new(crate::TimelineEventService::new(session_store));
+    let driver = crate::turn::AgentExecutionDriver::new(capabilities, events, sessions);
+    host.install_driver(driver);
+    let driver = host.execution().unwrap();
     for (id, kind) in providers {
         if default_provider_command(kind).is_none() {
             continue;
@@ -227,9 +251,6 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
                 .unwrap()
                 .provider_available
         );
-        let local = execution
-            .local_execution_engine(&host, &coordinator)
-            .unwrap();
         use talos_types::AgentConfigValue;
         let environment = execution.local_environment(&host).unwrap();
         let catalog = environment
@@ -321,19 +342,27 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
             if index == 1 {
                 initial.input.blocks.push(file.clone());
             }
-            let mut execution = local
-                .engine
-                .start_turn(initial, &local.coordinator_id, &local.bind)
+            let settlement = driver
+                .start(initial.context.identity(), async { Ok(initial) })
                 .await
                 .unwrap();
-            execution.admission.permit.consume().await.unwrap();
             if index == 2 {
+                let identity = params.context.identity();
                 // The fixture keeps this prompt running until another input arrives.
                 tokio::time::timeout(std::time::Duration::from_secs(20), async {
-                    while !matches!(
-                        execution.events.recv().await.unwrap().payload,
-                        AgentEventPayload::MessageBlockStarted(_)
-                    ) {}
+                    loop {
+                        let events = execution
+                            .execution_store
+                            .turn_events(&identity)
+                            .await
+                            .unwrap();
+                        if events.iter().any(|event| {
+                            matches!(event.payload, AgentEventPayload::MessageBlockStarted(_))
+                        }) {
+                            break;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                    }
                 })
                 .await
                 .expect("native prompt must start before additional input");
@@ -374,34 +403,27 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
                 let mut input = params.input.clone();
                 input.message_id = "additional".into();
                 input.blocks = vec![file];
-                let admission = local
-                    .engine
-                    .submit_turn_input(
-                        AgentInputParams {
-                            session_input: None,
-                            command: None,
-                            provider_kind: kind,
-                            bound_agent_id: Some(id.into()),
-                            identity: params.context.identity(),
-                            input,
-                        },
-                        &local.coordinator_id,
-                    )
+                let admission = driver
+                    .submit_input(AgentInputParams {
+                        session_input: None,
+                        command: None,
+                        provider_kind: kind,
+                        bound_agent_id: Some(id.into()),
+                        identity: params.context.identity(),
+                        input,
+                    })
                     .await
                     .unwrap();
                 admission.permit.consume().await.unwrap();
             }
-            while execution.events.recv().await.is_some() {}
-            let AgentRunSettlement::Finished { result, .. } =
-                execution.settlement.recv().await.unwrap()
+            let AgentRunSettlement::Finished { result, .. } = settlement.await.unwrap().unwrap()
             else {
                 panic!("expected completed Turn");
             };
             result.unwrap();
             if index == 1 {
-                let title = local
-                    .engine
-                    .generate_session_title_typed(AgentSessionTitleParams {
+                let title = driver
+                    .generate_session_title(AgentSessionTitleParams {
                         session: params.context.session.clone(),
                         identity: params.context.identity(),
                         mode: AgentSessionTitleMode::Generate,
@@ -442,19 +464,15 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
             .await
             .unwrap_err()
             .is_code(ErrorCode::SessionHeld));
-        assert!(local
-            .engine
-            .fork_session_history_typed(
-                agent_protocol::AgentSessionForkParams {
-                    target: agent_protocol::AgentSessionContext {
-                        session_id: format!("{id}-fork"),
-                        ..source.clone()
-                    },
-                    source,
-                    at_turn_id: params.context.turn_id.clone(),
+        assert!(driver
+            .fork_session_history(agent_protocol::AgentSessionForkParams {
+                target: agent_protocol::AgentSessionContext {
+                    session_id: format!("{id}-fork"),
+                    ..source.clone()
                 },
-                &local.coordinator_id,
-            )
+                source,
+                at_turn_id: params.context.turn_id.clone(),
+            })
             .await
             .unwrap_err()
             .is_code(ErrorCode::InvalidRequest));

@@ -90,7 +90,6 @@ async fn stale_parent_or_child_activity_cannot_substitute_for_execution_verifica
     for active_child in [false, true] {
         let (service, store, journal) = test_application_with_execution(
             TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionStateUnavailable),
-            Arc::new(TestAgentCoordinator {}),
             configured_test_config(),
         )
         .await;

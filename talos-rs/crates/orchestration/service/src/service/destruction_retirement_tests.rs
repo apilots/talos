@@ -106,7 +106,7 @@ async fn assert_tree_removed(fixture: &Fixture, sources: &[Source]) {
 
 #[tokio::test]
 async fn deleting_root_retires_parent_child_and_grandchild_payloads_and_checkpoints() {
-    let fixture = Fixture::new(coordinator()).await;
+    let fixture = Fixture::new().await;
     let sources = tree(&fixture).await;
     assert!(fixture
         .service
@@ -129,7 +129,6 @@ async fn deleting_root_retires_parent_child_and_grandchild_payloads_and_checkpoi
 async fn partial_retirement_keeps_product_tree_and_retries_already_retired_sibling() {
     let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let fixture = Fixture::with_storage_and_mode(
-        coordinator(),
         Arc::new(SqliteStorage::new(":memory:").await.unwrap()),
         TestAgentExecutionMode::ClearFailsOnSecondCall(calls.clone()),
     )
@@ -188,7 +187,7 @@ async fn partial_retirement_keeps_product_tree_and_retries_already_retired_sibli
 
 #[tokio::test]
 async fn clear_retries_failed_execution_transaction_without_rebilling() {
-    let fixture = Fixture::new(coordinator()).await;
+    let fixture = Fixture::new().await;
     let source = fixture.finished_source("clear-commit-failure").await;
     fixture.project(&source).await;
     let projected = fixture
@@ -290,7 +289,7 @@ async fn clear_retries_failed_execution_transaction_without_rebilling() {
 
 #[tokio::test]
 async fn failed_clear_then_failed_delete_can_retry_without_exhausting_source_generation() {
-    let fixture = Fixture::new(coordinator()).await;
+    let fixture = Fixture::new().await;
     let source = fixture.finished_source("changed-destruction").await;
     fixture.project(&source).await;
     sqlx::query("CREATE TRIGGER reject_changed_clear BEFORE UPDATE OF generation ON sessions WHEN OLD.session_key='changed-destruction' AND NEW.generation<>OLD.generation BEGIN SELECT RAISE(FAIL,'clear-product-unavailable'); END")
@@ -356,7 +355,7 @@ async fn failed_clear_then_failed_delete_can_retry_without_exhausting_source_gen
 
 #[tokio::test]
 async fn reset_clears_the_complete_session_history_summary() {
-    let f = Fixture::new(coordinator()).await;
+    let f = Fixture::new().await;
     let id = "clear-summary";
     let source = f.finished_source(id).await;
     f.project(&source).await;

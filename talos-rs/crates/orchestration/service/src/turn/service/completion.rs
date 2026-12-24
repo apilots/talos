@@ -170,7 +170,6 @@ impl TurnService {
             .await?;
         let state = self
             .execution
-            .coordinator
             .read_session_execution_state(context.clone())
             .await?;
         self.execution.deliver_events(&context).await?;

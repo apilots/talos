@@ -140,7 +140,7 @@ impl SessionHistoryService {
         let last_stable_event_id =
             last_stable_event_seq.map(|seq| TimelineEventId::from_seq(seq).to_string());
         let mut data = Vec::with_capacity(terminals.len());
-        let (coordinator, scope) = self.event_service.history_source(session_id).await?;
+        let scope = self.event_service.history_source(session_id).await?;
         if sort == SessionHistorySort::Desc {
             terminals.reverse();
         }
@@ -149,7 +149,7 @@ impl SessionHistoryService {
             let mut origin = None;
             let complete = self
                 .event_service
-                .scan_history((coordinator.as_ref(), &scope), &first.identity, 1, |fact| {
+                .scan_history(&scope, &first.identity, 1, |fact| {
                     let expected = &terminals[data.len()];
                     if fact.event.identity != expected.identity {
                         return Ok(false);

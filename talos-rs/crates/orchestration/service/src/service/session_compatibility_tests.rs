@@ -176,7 +176,6 @@ async fn dedicated_agent_creation_and_retire_enforce_one_to_one_and_fail_closed(
     ));
     let (service, _store) = test_application_with_storage(
         TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
-        Arc::new(TestAgentCoordinator {}),
         config,
         Some(runtime.environment()),
         storage.clone(),
@@ -184,7 +183,7 @@ async fn dedicated_agent_creation_and_retire_enforce_one_to_one_and_fail_closed(
     .await;
     storage
         .execute(
-            "INSERT INTO agent_nodes(node_id,display_name,created_at,updated_at) VALUES('local','Local',0,0)",
+            "INSERT OR IGNORE INTO agent_nodes(node_id,display_name,created_at,updated_at) VALUES('local','Local',0,0)",
             &[],
         )
         .await
@@ -270,7 +269,6 @@ async fn fork_enforces_ordinary_primary_only_and_idempotent_replay_after_parent_
     );
     let (service, store) = test_application_with_storage(
         TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
-        Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
         None,
         storage.clone(),
@@ -375,7 +373,7 @@ async fn fork_enforces_ordinary_primary_only_and_idempotent_replay_after_parent_
     store.insert_session_record(&agent_rec).await.unwrap();
     storage
         .execute(
-            "INSERT INTO agent_nodes(node_id,display_name,created_at,updated_at) VALUES('local','Local',0,0)",
+            "INSERT OR IGNORE INTO agent_nodes(node_id,display_name,created_at,updated_at) VALUES('local','Local',0,0)",
             &[],
         )
         .await

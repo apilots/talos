@@ -71,7 +71,6 @@ async fn publication_conflicts_release_preparations_and_running_turns_allow_retr
         );
         let (service, store, journal) = test_application_with_execution_storage(
             TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
-            Arc::new(crate::test_support::NoopAgentCoordinator),
             config,
             Some(environment),
             Arc::new(
@@ -96,7 +95,6 @@ async fn publication_conflicts_release_preparations_and_running_turns_allow_retr
         )
         .unwrap();
         let events = crate::test_support::canonical_user_admission(identity, message, 1, true);
-        seed_execution_fixture(&service, &store, &journal, events.clone(), None).await;
         let record = service
             .sessions
             .load_record("blocked")
@@ -108,6 +106,7 @@ async fn publication_conflicts_release_preparations_and_running_turns_allow_retr
             .build_agent_context(&record, events[0].identity.clone())
             .await
             .unwrap();
+        seed_execution_fixture(&service, &store, &journal, events.clone(), None).await;
         crate::test_runtime::seed_journal(
             &environment_journal,
             async { context },

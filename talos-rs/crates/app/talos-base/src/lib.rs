@@ -21,7 +21,6 @@ use talos_config::Config;
 use talos_error::{TalosError, TalosResult};
 use talos_gateway::Gateway;
 use talos_logging::LogGuard;
-use talos_service::coordinator::Coordinator;
 use talos_service::{TalosService, TimelineEventService};
 
 pub use talos_upgrade::{ClientAccess, LocalProduct};
@@ -138,7 +137,6 @@ pub struct TalosApplicationRuntime {
     pub event_service: Arc<TimelineEventService>,
     pub auth_service: Arc<dyn AuthService>,
     pub gateway: Arc<dyn Gateway>,
-    pub coordinator: Arc<Coordinator>,
     #[cfg(test)]
     #[cfg_attr(
         not(any(feature = "server", feature = "relay-client")),
@@ -252,7 +250,7 @@ pub fn exit_with_error(context: &str, error: TalosError) -> ! {
 }
 
 /// Stops local execution and drains product delivery before subscriptions close.
-/// The runtime alone owns final Coordinator and Provider teardown.
+/// The runtime alone owns final execution and Provider teardown.
 struct ProductDeliveryDrain {
     execution: talos_service::runtime::ExecutionRuntime,
     service: Arc<TalosService>,

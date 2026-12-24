@@ -34,10 +34,11 @@ where
     .unwrap();
 }
 
-fn execution_host(
+async fn execution_host(
     home: &tempfile::TempDir,
     store: Arc<talos_store::SqliteExecutionStore>,
     agent: Option<&str>,
+    peer: &str,
 ) -> (Arc<ExecutionHost>, FakeProvider) {
     let settings = config(home.path());
     let plugins =
@@ -45,9 +46,11 @@ fn execution_host(
             settings.read().unwrap().agent.kernel.plugins.clone(),
             talos_plugin::PluginStateStore::new(home.path().join("plugin-state")),
         ));
-    let manager =
-        Manager::new(settings.clone(), Some(home.path().into())).with_plugin_manager(plugins);
-    let manager = manager.with_execution_history(store.clone());
+    let manager = Arc::new(
+        Manager::new(settings.clone(), Some(home.path().into()))
+            .with_plugin_manager(plugins)
+            .with_execution_history(store.clone()),
+    );
     let provider = FakeProvider::new(FakeMode::Release);
     let provider = provider
         .clone()
@@ -66,22 +69,83 @@ fn execution_host(
         talos_types::AgentProviderKind::Kernel,
         agent,
     );
-    let execution = crate::execution::ExecutionEngine::new(
-        talos_types::LOCAL_COMPUTER_ID.into(),
-        settings,
-        vec![(key, harness)],
-    )
-    .with_execution_store(store)
-    .with_environment(Arc::new(manager));
-    let finished = execution.stopped_token();
+    let data_dir = settings.read().unwrap().talos_paths().data_dir.clone();
+    let session_gate = crate::turn::SessionGate::new(data_dir.join("execution-admission"));
+    let binder: crate::turn::LocalResourceBinder =
+        Arc::new(|_| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) }));
     let host = Arc::new(ExecutionHost {
-        execution,
+        driver: Default::default(),
+        session_owner: talos_run_control::SessionOwner::new(
+            data_dir.join("session-locks"),
+            talos_error::SessionOwnerKind::Server,
+        ),
+        session_gate: session_gate.clone(),
+        environment: manager.clone(),
+        binder: binder.clone(),
         resources: None,
-        binder: Arc::new(|_| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) })),
-        finished,
+        finished: tokio_util::sync::CancellationToken::new(),
         kind: talos_error::SessionOwnerKind::Server,
+        scan_scope: std::sync::Mutex::new(agent_protocol::SessionScanScope::Disabled),
+        automation_started: std::sync::atomic::AtomicBool::new(false),
     });
+    let capabilities = crate::turn::ExecutionCapabilities {
+        execution_store: Some(store),
+        harnesses: Some(crate::agent::InstanceHarnesses::new(vec![(key, harness)])),
+        config: Some(settings),
+        resource_binder: Some(binder),
+        session_gate: Some(session_gate),
+        session_owner: Some(host.session_owner()),
+        environment: Some(manager),
+        host: Some(host.clone()),
+        peer_id: Some(peer.to_owned()),
+        ..Default::default()
+    };
+    let storage = talos_store::in_memory_storage().await.unwrap();
+    let session_store = Arc::new(
+        talos_store::session::SqliteSessionStore::new(storage.clone())
+            .await
+            .unwrap(),
+    );
+    let project_store = Arc::new(
+        talos_store::project::SqliteProjectStore::new(storage)
+            .await
+            .unwrap(),
+    );
+    let sessions = Arc::new(crate::session::SessionService::new(
+        session_store.clone(),
+        project_store,
+        None,
+        &capabilities,
+    ));
+    let events = Arc::new(crate::TimelineEventService::new(session_store));
+    let driver = crate::turn::AgentExecutionDriver::new(capabilities, events, sessions);
+    host.install_driver(driver);
     (host, provider)
+}
+
+async fn management_driver(
+    entry: &crate::runtime::ExecutionManagement,
+) -> crate::turn::AgentExecutionDriver {
+    let storage = talos_store::in_memory_storage().await.unwrap();
+    let session_store = Arc::new(
+        talos_store::session::SqliteSessionStore::new(storage.clone())
+            .await
+            .unwrap(),
+    );
+    let project_store = Arc::new(
+        talos_store::project::SqliteProjectStore::new(storage)
+            .await
+            .unwrap(),
+    );
+    let capabilities = entry.execution_capabilities();
+    let sessions = Arc::new(crate::session::SessionService::new(
+        session_store.clone(),
+        project_store,
+        None,
+        &capabilities,
+    ));
+    let events = Arc::new(crate::TimelineEventService::new(session_store));
+    crate::turn::AgentExecutionDriver::new(capabilities, events, sessions)
 }
 
 fn command(action: Action) -> AutomationCommand {
@@ -103,13 +167,12 @@ fn create_goal() -> AutomationCommand {
 async fn exercise_local() {
     let home = tempfile::tempdir().unwrap();
     let store = open_journal(home.path()).await;
-    let (host, provider) = execution_host(&home, store.clone(), Some(TEST_AGENT_ID));
     let peer = uuid::Uuid::new_v4().to_string();
-    let bind = host.local_resources();
+    let (host, provider) = execution_host(&home, store.clone(), Some(TEST_AGENT_ID), &peer).await;
+    let executor = host.execution().unwrap();
     let initial = context(AgentTurnRef::new("autonomous", ""));
-    let reply = host
-        .execution
-        .automation_typed(initial, &peer, &bind, create_goal())
+    let reply = executor
+        .automation_command(initial, create_goal())
         .await
         .unwrap();
     let goal = reply.snapshot.goal.as_ref().unwrap();
@@ -117,16 +180,14 @@ async fn exercise_local() {
         crate::agent::automation::next_due_at(&reply.snapshot),
         Some(goal.created_at + talos_types::AUTOMATION_INITIAL_DELAY_SECONDS)
     );
-    let service = host.execution.automation_service().unwrap();
+    let service = executor.automation_service().unwrap();
     // Exercise an idle settings change and generation reset without
     // deleting the definition or manually scheduling its next Turn.
     let mut changed = context(AgentTurnRef::new("autonomous", ""));
     changed.permission_mode = Some(talos_types::UserPermissionMode::AskForApproval);
-    host.execution
-        .message_queue_typed(
+    executor
+        .message_queue_command(
             changed.clone(),
-            &peer,
-            &bind,
             agent_protocol::QueueCommand::RefreshBinding,
         )
         .await
@@ -139,8 +200,12 @@ async fn exercise_local() {
         .unwrap()
         .1;
     assert_eq!(saved.permission_mode, changed.permission_mode);
-    host.execution
-        .clear_session_history(changed.session, Default::default(), &peer)
+    executor
+        .maintain_session(
+            changed.session,
+            Default::default(),
+            crate::turn::agent_execution::SessionMaintenance::Clear,
+        )
         .await
         .unwrap();
     assert!(store
@@ -148,7 +213,7 @@ async fn exercise_local() {
         .await
         .unwrap()
         .is_none());
-    host.start_automation();
+    host.set_automation_scan_scope(agent_protocol::SessionScanScope::All);
     let identity = tokio::time::timeout(Duration::from_secs(18), async {
         loop {
             if let Some((identity, _)) = store.active_turn_state("autonomous").await.unwrap() {
@@ -169,7 +234,7 @@ async fn exercise_local() {
     let (_, _, registered, peer) = service.store.binding("autonomous").await.unwrap().unwrap();
     assert!(!registered);
     assert_eq!(
-        host.execution
+        executor
             .durable_state(&context(identity.clone()).session)
             .await
             .unwrap()
@@ -207,21 +272,20 @@ async fn cli_management_joins_live_and_closed_execution_without_admitting_turns(
         .initialize()
         .await
         .unwrap();
-    let (host, _) = execution_host(&home, journal, None);
-    let executor = &host.execution;
-    let bind = host.local_resources();
+    let (host, _) = execution_host(&home, journal, None, &peer).await;
+    let executor = host.execution().unwrap();
     let store = &executor.automation_service().unwrap().store;
     let entry = crate::runtime::ExecutionManagement::open(&settings, peer.clone())
         .await
         .unwrap()
         .unwrap();
-    let client = entry.local_execution_engine();
+    let client = management_driver(&entry).await;
     let mut goal = context(AgentTurnRef::new("goal", ""));
     goal.session.bound_agent_id = None;
     let mut task = goal.clone();
     task.session.session_id = "loop".into();
     let goal_id = executor
-        .automation_typed(goal.clone(), &peer, &bind, create_goal())
+        .automation_command(goal.clone(), create_goal())
         .await
         .unwrap()
         .snapshot
@@ -235,20 +299,17 @@ async fn cli_management_joins_live_and_closed_execution_without_admitting_turns(
         },
     }));
     let loop_id = executor
-        .automation_typed(task.clone(), &peer, &bind, create_loop)
+        .automation_command(task.clone(), create_loop)
         .await
         .unwrap()
         .snapshot
         .loops
         .remove(0)
         .id;
-    let held = executor.session_owner().pin("goal").unwrap();
+    let held = executor.session_owner_opt().unwrap().pin("goal").unwrap();
     let paused = client
-        .engine
-        .automation_typed(
+        .automation_command(
             goal.clone(),
-            &client.coordinator_id,
-            &client.bind,
             command(Action::Execute(AutomationAction::Goal {
                 action: GoalAction::Pause { goal_id },
             })),
@@ -257,25 +318,13 @@ async fn cli_management_joins_live_and_closed_execution_without_admitting_turns(
         .unwrap();
     assert_eq!(paused.snapshot.goal.unwrap().status, GoalStatus::Paused);
     assert!(client
-        .engine
-        .message_queue_typed(
-            goal.clone(),
-            &client.coordinator_id,
-            &client.bind,
-            QueueCommand::RefreshBinding,
-        )
+        .message_queue_command(goal.clone(), QueueCommand::RefreshBinding)
         .await
         .unwrap_err()
         .is_code(ErrorCode::SessionHeld));
     task.model_selection.model_ref.id = "changed".into();
     client
-        .engine
-        .message_queue_typed(
-            task.clone(),
-            &client.coordinator_id,
-            &client.bind,
-            QueueCommand::RefreshBinding,
-        )
+        .message_queue_command(task.clone(), QueueCommand::RefreshBinding)
         .await
         .unwrap();
     assert_eq!(
@@ -289,13 +338,10 @@ async fn cli_management_joins_live_and_closed_execution_without_admitting_turns(
         task.model_selection
     );
     drop(held);
-    let held = executor.session_owner().pin("loop").unwrap();
+    let held = executor.session_owner_opt().unwrap().pin("loop").unwrap();
     client
-        .engine
-        .automation_typed(
+        .automation_command(
             task,
-            &client.coordinator_id,
-            &client.bind,
             command(Action::Execute(AutomationAction::Loop {
                 action: LoopAction::Stop {
                     loop_id: loop_id.clone(),
@@ -311,8 +357,9 @@ async fn cli_management_joins_live_and_closed_execution_without_admitting_turns(
     let mut forbidden = run_params(AgentTurnRef::new("goal", "forbidden"), "message");
     forbidden.context.session = goal.session.clone();
     assert!(client
-        .engine
-        .start_turn(forbidden, &client.coordinator_id, &client.bind)
+        .start(AgentTurnRef::new("goal", "forbidden"), async {
+            Ok(forbidden)
+        })
         .await
         .is_err());
     drop((held, client, entry, host, lease));
@@ -320,15 +367,9 @@ async fn cli_management_joins_live_and_closed_execution_without_admitting_turns(
         .await
         .unwrap()
         .unwrap();
-    let reopened_engine = reopened.local_execution_engine();
-    let snapshot = reopened_engine
-        .engine
-        .automation_typed(
-            goal,
-            &reopened_engine.coordinator_id,
-            &reopened_engine.bind,
-            command(Action::Snapshot),
-        )
+    let reopened_driver = management_driver(&reopened).await;
+    let snapshot = reopened_driver
+        .automation_command(goal, command(Action::Snapshot))
         .await
         .unwrap()
         .snapshot;
@@ -341,15 +382,15 @@ async fn failed_binding_updates_keep_queued_dispatch_and_automation() {
     use talos_types::UserPermissionMode;
     let home = tempfile::tempdir().unwrap();
     let store = open_journal(home.path()).await;
-    let (host, _) = execution_host(&home, store.clone(), Some(TEST_AGENT_ID));
     let peer = uuid::Uuid::new_v4().to_string();
-    let bind = host.local_resources();
+    let (host, _) = execution_host(&home, store.clone(), Some(TEST_AGENT_ID), &peer).await;
+    let executor = host.execution().unwrap();
     let initial = context(AgentTurnRef::new("patch", ""));
-    host.execution
-        .automation_typed(initial.clone(), &peer, &bind, create_goal())
+    executor
+        .automation_command(initial.clone(), create_goal())
         .await
         .unwrap();
-    host.execution
+    executor
         .message_queue
         .add(
             "patch",
@@ -363,30 +404,19 @@ async fn failed_binding_updates_keep_queued_dispatch_and_automation() {
     let winner = UserPermissionMode::AskForApproval;
     let mut committed = initial.clone();
     committed.permission_mode = Some(winner);
-    host.execution
-        .message_queue_typed(
-            committed.clone(),
-            &peer,
-            &bind,
-            QueueCommand::RefreshBinding,
-        )
+    executor
+        .message_queue_command(committed.clone(), QueueCommand::RefreshBinding)
         .await
         .unwrap();
-    let binding = host.execution.bind_session(committed, &peer).unwrap();
+    let binding = executor.bind_session(committed, &peer).unwrap();
 
     // A rejected queue command must leave both the gate and the pending dispatch untouched.
-    assert!(host
-        .execution
-        .message_queue_typed(
-            initial.clone(),
-            &peer,
-            &bind,
-            QueueCommand::Delete("missing".into()),
-        )
+    assert!(executor
+        .message_queue_command(initial.clone(), QueueCommand::Delete("missing".into()))
         .await
         .unwrap_err()
         .is_code(ErrorCode::ResourceNotFound));
-    assert!(host.execution.current_queue_binding(&binding));
+    assert!(executor.current_queue_binding(&binding));
 
     // Fail a plain refresh after the idle gate has installed the candidate binding.
     let db = sqlx::SqlitePool::connect_with(
@@ -401,37 +431,31 @@ async fn failed_binding_updates_keep_queued_dispatch_and_automation() {
     .execute(&db)
     .await
     .unwrap();
-    assert!(host
-        .execution
-        .message_queue_typed(initial.clone(), &peer, &bind, QueueCommand::RefreshBinding)
+    assert!(executor
+        .message_queue_command(initial.clone(), QueueCommand::RefreshBinding)
         .await
         .unwrap_err()
         .is_code(ErrorCode::InternalError));
-    assert!(host.execution.current_queue_binding(&binding));
+    assert!(executor.current_queue_binding(&binding));
 
     // An automation can retain a live binding when the user queue is empty.
-    let queued = host.execution.message_queue.list("patch").unwrap();
-    let reply = host
-        .execution
-        .message_queue_typed(
+    let queued = executor.message_queue.list("patch").unwrap();
+    let reply = executor
+        .message_queue_command(
             binding.context().clone(),
-            &peer,
-            &bind,
             QueueCommand::Delete(queued.messages[0].id.clone()),
         )
         .await
         .unwrap();
     assert!(reply.queue.messages.is_empty());
-    assert!(host.execution.current_queue_binding(&binding));
-    assert!(host
-        .execution
-        .message_queue_typed(initial.clone(), &peer, &bind, QueueCommand::RefreshBinding)
+    assert!(executor.current_queue_binding(&binding));
+    assert!(executor
+        .message_queue_command(initial.clone(), QueueCommand::RefreshBinding)
         .await
         .unwrap_err()
         .is_code(ErrorCode::InternalError));
-    assert!(host.execution.current_queue_binding(&binding));
-    let saved = host
-        .execution
+    assert!(executor.current_queue_binding(&binding));
+    let saved = executor
         .automation_service()
         .unwrap()
         .store

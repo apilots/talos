@@ -10,7 +10,6 @@ async fn fixture() -> (
 ) {
     let (service, store, journal) = test_application_with_execution(
         TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
-        Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
     )
     .await;

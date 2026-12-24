@@ -8,7 +8,6 @@ use talos_auth::{
 use talos_config::{Config, TalosPaths, YamlConfigStore};
 use talos_connections::{run_migrations, ConnectionsConfig, ConnectionsServer, ConnectionsStore};
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_service::coordinator::AgentCoordinator;
 use talos_service::{AccountService, Actor};
 use talos_storage::SqliteStorage;
 use tokio_util::sync::CancellationToken;
@@ -360,8 +359,8 @@ async fn desktop_enrollment_registers_reuses_renamed_uuid_and_recovers_credentia
     };
     let local = fixture
         .runtime
-        .coordinator
-        .local_environment(talos_types::LOCAL_COMPUTER_ID, "user-1")
+        .service
+        .local_execution_environment(&Actor::regular("user-1"), talos_types::LOCAL_COMPUTER_ID)
         .await
         .unwrap();
     // Server-owned registration relays HTTP requests to the same local instance.

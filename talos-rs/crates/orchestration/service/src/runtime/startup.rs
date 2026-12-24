@@ -120,7 +120,12 @@ mod tests;
 /// Local management joins the current execution journal without recovery, Providers or timers.
 pub struct ExecutionManagement {
     pub environment: Arc<crate::manager::Manager>,
-    execution: crate::execution::ExecutionEngine,
+    store: Arc<SqliteExecutionStore>,
+    worktrees: Arc<crate::workspace::WorktreeService>,
+    config: Arc<std::sync::RwLock<Config>>,
+    session_owner: talos_run_control::SessionOwner,
+    session_gate: crate::turn::SessionGate,
+    management_targets: Arc<std::collections::HashSet<talos_agent::ProviderInstanceKey>>,
     coordinator: String,
 }
 
@@ -139,6 +144,7 @@ impl ExecutionManagement {
         };
         let store = Arc::new(store.with_runtime_lease(startup.namespace.clone()));
         store.set_profile_timezone(&config.agent.kernel.timezone)?;
+        let data_dir = config.talos_paths().data_dir.clone();
         let settings = Arc::new(std::sync::RwLock::new(config.clone()));
         let worktrees = Arc::new(
             crate::workspace::WorktreeService::new(
@@ -152,20 +158,20 @@ impl ExecutionManagement {
                 ),
             ),
         );
-        let mut execution = crate::execution::ExecutionEngine::new(
-            talos_types::LOCAL_COMPUTER_ID.into(),
-            settings.clone(),
-            vec![],
-        )
-        .with_session_policy(talos_error::SessionOwnerKind::Cli)
-        .with_execution_store(store.clone());
-        let environment = Arc::new(
-            crate::manager::Manager::new(settings, std::env::var_os("HOME").map(PathBuf::from))
-                .with_session_owner(Some(execution.session_owner()))
-                .with_execution_history(store)
-                .with_worktrees(worktrees),
+        let session_owner = talos_run_control::SessionOwner::new(
+            data_dir.join("session-locks"),
+            talos_error::SessionOwnerKind::Cli,
         );
-        execution = execution.with_environment(environment.clone());
+        let session_gate = crate::turn::SessionGate::new(data_dir.join("execution-admission"));
+        let environment = Arc::new(
+            crate::manager::Manager::new(
+                settings.clone(),
+                std::env::var_os("HOME").map(PathBuf::from),
+            )
+            .with_session_owner(Some(session_owner.clone()))
+            .with_execution_history(store.clone())
+            .with_worktrees(worktrees.clone()),
+        );
         let mut targets: std::collections::HashSet<talos_agent::ProviderInstanceKey> =
             talos_types::AgentProviderKind::ALL
                 .into_iter()
@@ -179,24 +185,52 @@ impl ExecutionManagement {
         for definition in talos_agent::AgentDefinitionLoader::load(&config.agent)? {
             targets.insert(talos_agent::ProviderInstanceKey::Agent(definition.id));
         }
-        execution.management_targets = Some(Arc::new(targets));
-        execution.automation_service()?;
         Ok(Some(Self {
             environment,
-            execution,
+            store,
+            worktrees,
+            config: settings,
+            session_owner,
+            session_gate,
+            management_targets: Arc::new(targets),
             coordinator,
         }))
     }
 
     pub fn session_owner(&self) -> talos_run_control::SessionOwner {
-        self.execution.session_owner()
+        self.session_owner.clone()
     }
 
-    pub fn local_execution_engine(&self) -> crate::coordinator::LocalExecutionEngine {
-        crate::coordinator::LocalExecutionEngine {
-            engine: self.execution.clone(),
-            coordinator_id: self.coordinator.clone(),
-            bind: Arc::new(|_| Box::pin(async { Err(TalosError::authorization_denied()) })),
+    pub fn local_environment(&self) -> Arc<dyn agent_protocol::NodeEnvironment> {
+        crate::runtime::environment::LocalEnvironment::build(
+            self.environment.clone(),
+            self.session_gate.clone(),
+            Some(self.store.clone()),
+            self.session_owner.clone(),
+            tokio_util::sync::CancellationToken::new(),
+            true,
+        )
+    }
+
+    pub fn execution_capabilities(&self) -> crate::turn::ExecutionCapabilities {
+        crate::turn::ExecutionCapabilities {
+            execution_store: Some(self.store.clone()),
+            harnesses: None,
+            management_targets: Some(self.management_targets.clone()),
+            config: Some(self.config.clone()),
+            worktrees: Some(self.worktrees.clone()),
+            resource_binder: Some(Arc::new(|_| {
+                Box::pin(async { Err(TalosError::authorization_denied()) })
+            })),
+            session_gate: Some(self.session_gate.clone()),
+            session_owner: Some(self.session_owner.clone()),
+            environment: Some(self.local_environment()),
+            host: None,
+            peer_id: Some(self.coordinator.clone()),
+            #[cfg(any(test, feature = "test-support"))]
+            message_queue: None,
+            #[cfg(any(test, feature = "test-support"))]
+            test_faults: None,
         }
     }
 }

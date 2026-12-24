@@ -4,7 +4,7 @@ mod authorization;
 impl SessionAutomationService {
     pub(crate) async fn execute(
         &self,
-        execution: &ExecutionEngine,
+        execution: &AgentExecutionDriver,
         session: &AgentContext,
         action: AutomationAction,
         source: AutomationCaller<'_>,

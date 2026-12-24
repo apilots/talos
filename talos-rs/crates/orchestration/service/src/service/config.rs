@@ -14,10 +14,7 @@ impl TalosService {
             let node = self
                 .agent_management_node(actor, node.as_deref().unwrap_or(LOCAL_COMPUTER_ID))
                 .await?;
-            self.access
-                .coordinator()
-                .local_environment(&node, &actor.user_id)
-                .await?
+            self.access.local_environment(actor, &node).await?
         } else {
             self.local_environment(actor, node.as_deref()).await?
         };

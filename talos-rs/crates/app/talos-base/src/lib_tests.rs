@@ -10,7 +10,6 @@ use std::sync::Arc;
 use talos_config::{
     AgentDefinitionConfig, AgentProviderConfig, Config, ProviderModelConfig, TalosPaths,
 };
-use talos_service::coordinator::AgentCoordinator;
 use tokio::time::Duration;
 
 #[path = "upload_process_test.rs"]
@@ -322,11 +321,11 @@ async fn application_runtime_registers_configured_default_agent() {
         .expect("runtime should build with configured agent");
 
     runtime
-        .coordinator
+        .service
         .ensure_new_session_eligible(
+            &talos_service::Actor::regular("user"),
             talos_types::AgentProviderKind::Kernel,
             Some("reviewer"),
-            "user",
             None,
         )
         .await
@@ -373,26 +372,31 @@ async fn application_runtime_checks_agent_eligibility_explicitly() {
         .expect("runtime should build with enabled agent");
 
     runtime
-        .coordinator
-        .ensure_new_session_eligible(talos_types::AgentProviderKind::Kernel, None, "user", None)
+        .service
+        .ensure_new_session_eligible(
+            &talos_service::Actor::regular("user"),
+            talos_types::AgentProviderKind::Kernel,
+            None,
+            None,
+        )
         .await
         .unwrap();
     runtime
-        .coordinator
+        .service
         .ensure_new_session_eligible(
+            &talos_service::Actor::regular("user"),
             talos_types::AgentProviderKind::Kernel,
             Some("enabled"),
-            "user",
             None,
         )
         .await
         .unwrap();
     let err = runtime
-        .coordinator
+        .service
         .ensure_new_session_eligible(
+            &talos_service::Actor::regular("user"),
             talos_types::AgentProviderKind::Kernel,
             Some("disabled"),
-            "user",
             None,
         )
         .await
@@ -562,7 +566,7 @@ async fn server_without_connections_enforces_runtime_eligibility_and_history() {
                 .active_turn
                 .is_none();
             let handoff_ready = runtime
-                .coordinator
+                .service
                 .read_session_execution_state(session_context.clone())
                 .await
                 .unwrap()
@@ -623,11 +627,11 @@ async fn server_without_connections_enforces_runtime_eligibility_and_history() {
         .await
         .unwrap();
     assert!(runtime
-        .coordinator
+        .service
         .ensure_new_session_eligible(
+            &alice,
             AgentProviderKind::Kernel,
             Some("reviewer"),
-            "alice",
             Some(LOCAL_COMPUTER_ID),
         )
         .await
@@ -708,8 +712,8 @@ async fn server_without_connections_enforces_runtime_eligibility_and_history() {
         .await
         .unwrap();
     assert!(runtime
-        .coordinator
-        .ensure_new_session_eligible(AgentProviderKind::Kernel, Some("reviewer"), "alice", None)
+        .service
+        .ensure_new_session_eligible(&alice, AgentProviderKind::Kernel, Some("reviewer"), None)
         .await
         .unwrap_err()
         .is_code(talos_error::ErrorCode::ResourceNotFound));

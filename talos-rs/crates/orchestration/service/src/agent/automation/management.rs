@@ -1,7 +1,20 @@
 use super::*;
-use crate::execution::QueueResourceBinder;
+use crate::turn::QueueResourceBinder;
 use agent_protocol::{AutomationCommand, AutomationCommandAction as Action, AutomationReply};
-impl ExecutionEngine {
+impl AgentExecutionDriver {
+    pub(crate) async fn automation_command(
+        &self,
+        mut context: AgentContext,
+        command: AutomationCommand,
+    ) -> TalosResult<AutomationReply> {
+        let peer = self.require_peer_id()?;
+        Self::validate_coordinator_id(&peer)?;
+        context.session = self.validate_local_session(context.session, false)?;
+        let binder = self.default_binder();
+        let bind: QueueResourceBinder = Arc::new(move |session, _| binder(session));
+        self.automation(context, &peer, bind, command).await
+    }
+
     pub(crate) async fn automation(
         &self,
         context: AgentContext,

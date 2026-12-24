@@ -1,5 +1,5 @@
 //! Keep Session page reads on the active index and terminal facts.
-use crate::execution::ExecutionEngine;
+use crate::turn::{session_instance_key, AgentExecutionDriver};
 use agent_protocol::{AgentSessionContext, ChildPage, ChildSession};
 use talos_agent_api::{ActiveTurnState, AgentEventPayload};
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -9,14 +9,14 @@ use talos_types::{
     SessionSubagentsResponse, SubagentRef,
 };
 
-impl ExecutionEngine {
+impl AgentExecutionDriver {
     pub(crate) async fn import_subagents(
         &self,
         root: AgentSessionContext,
         children: Vec<ChildSession>,
         register_child: bool,
     ) -> TalosResult<()> {
-        self.harness(&crate::execution::session_instance_key(&root))?;
+        self.harness(&session_instance_key(&root))?;
         let store = self.subagent_store(&root, &children)?;
         store
             .import_subagents(&root, None, children, register_child)
@@ -27,11 +27,12 @@ impl ExecutionEngine {
         root: AgentSessionContext,
         child: SubagentRef,
     ) -> TalosResult<()> {
-        self.harness(&crate::execution::session_instance_key(&root))?;
+        self.harness(&session_instance_key(&root))?;
         let store = self.subagent_store(&root, &[])?;
         store.check_tree_owner(&root, None).await?;
         store.discard_subagent(&root, &child).await
     }
+    #[cfg(test)]
     pub(crate) async fn session_subagents(
         &self,
         root: AgentSessionContext,
@@ -42,7 +43,7 @@ impl ExecutionEngine {
         session_page(&store, &root, request).await
     }
 }
-pub(super) async fn session_page(
+pub(crate) async fn session_page(
     store: &SqliteExecutionStore,
     root: &AgentSessionContext,
     request: SessionSubagentsRequest,

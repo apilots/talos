@@ -1,15 +1,16 @@
-//! Test composition reuses the production execution journal instead of a product-side writer.
-use crate::coordinator::AgentCoordinator;
+//! Test composition reuses the production execution journal and `AgentExecutionDriver` directly.
 use agent_protocol::*;
-use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
+#[cfg(test)]
 use talos_agent::ProviderInstanceKey;
-use talos_error::TalosResult;
+use talos_error::{TalosError, TalosResult};
 
+#[cfg(test)]
 use crate::agent::message_queue::SessionMessageQueueService;
 
 /// Select one admission or title-delivery fault; consuming it restores healthy delivery.
 #[derive(Default)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) enum AdmissionFault {
     #[default]
     None,
@@ -18,176 +19,58 @@ pub(crate) enum AdmissionFault {
     TitleDeliveryBusy(talos_error::ErrorCode),
 }
 
+#[cfg(test)]
 pub(crate) type TestRuntimeHandle =
     std::sync::OnceLock<crate::agent::automation::test_support::AutomationHarness>;
+#[cfg(test)]
 pub(crate) type TestRuntimeSlot = Arc<TestRuntimeHandle>;
 
-struct DurableCoordinator<P: talos_agent::AgentProvider> {
-    runtime: TestRuntimeSlot,
-    delegate: Arc<dyn AgentCoordinator>,
-    session_gate: crate::turn::session_gate::SessionGate,
-    before_gate_release: Option<crate::execution::BeforeGateReleaseHook>,
-    engines: Mutex<
-        std::collections::HashMap<ProviderInstanceKey, (crate::execution::ExecutionEngine, String)>,
-    >,
-    provider: P,
-    store: Arc<talos_store::SqliteExecutionStore>,
-    directory: tempfile::TempDir,
-    queue: SessionMessageQueueService,
-    config: talos_config::Config,
-    admission_fault: Arc<Mutex<AdmissionFault>>,
+pub(crate) type QueueDeliveryFault = Arc<dyn Fn(bool) -> TalosResult<()> + Send + Sync>;
+pub(crate) type ReadStateFault = Arc<
+    dyn Fn(&AgentSessionContext) -> AgentFuture<'static, TalosResult<Option<SessionExecutionState>>>
+        + Send
+        + Sync,
+>;
+pub(crate) type ClearFault =
+    Arc<dyn Fn(&str) -> AgentFuture<'static, TalosResult<()>> + Send + Sync>;
+pub(crate) type SessionContextPause =
+    Arc<dyn Fn(&AgentSessionContext) -> AgentFuture<'static, ()> + Send + Sync>;
+pub(crate) type EventsPagePause =
+    Arc<dyn Fn(&AgentSessionEventsResult) -> AgentFuture<'static, ()> + Send + Sync>;
+pub(crate) type SessionIdPause = Arc<dyn Fn(&str) -> AgentFuture<'static, ()> + Send + Sync>;
+
+#[derive(Default)]
+pub(crate) struct TestExecutionFaults {
+    pub(crate) admission_fault: Arc<Mutex<AdmissionFault>>,
+    pub(crate) queue_delivery: Option<QueueDeliveryFault>,
+    pub(crate) before_gate_release: Option<crate::turn::BeforeGateReleaseHook>,
+    pub(crate) read_state_fault: Option<ReadStateFault>,
+    pub(crate) clear_fault: Option<ClearFault>,
+    pub(crate) pause_read_state: Option<SessionContextPause>,
+    pub(crate) pause_delivery: Option<EventsPagePause>,
+    pub(crate) pause_fork: Option<SessionIdPause>,
+    pub(crate) _directory: Option<Arc<tempfile::TempDir>>,
+    #[cfg(test)]
+    pub(crate) _runtime: std::sync::OnceLock<TestRuntimeSlot>,
 }
-impl<P: talos_agent::AgentProvider> DurableCoordinator<P> {
-    fn binder() -> crate::execution::LocalResourceBinder {
-        Arc::new(|_| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) }))
+
+impl TestExecutionFaults {
+    pub(crate) fn take_title_fault(&self) -> Option<TalosError> {
+        let mut fault = self.admission_fault.lock().unwrap();
+        match &*fault {
+            AdmissionFault::TitleDeliveryBusy(code) => {
+                let code = *code;
+                *fault = AdmissionFault::None;
+                Some(TalosError::new(
+                    code,
+                    "Execution Session maintenance is busy.",
+                ))
+            }
+            _ => None,
+        }
     }
 
-    fn session_engine(
-        &self,
-        session: &AgentSessionContext,
-    ) -> (crate::execution::ExecutionEngine, String) {
-        self.engine(session.provider_kind, session.bound_agent_id.as_deref())
-    }
-
-    fn engine(
-        &self,
-        provider_kind: talos_types::AgentProviderKind,
-        bound_agent_id: Option<&str>,
-    ) -> (crate::execution::ExecutionEngine, String) {
-        let key = ProviderInstanceKey::for_session(provider_kind, bound_agent_id);
-        self.engines
-            .lock()
-            .unwrap()
-            .entry(key.clone())
-            .or_insert_with(|| {
-                let fault = self.admission_fault.clone();
-                let store = self.store.clone();
-                let harness = crate::create_agent_harness(
-                    provider_kind,
-                    bound_agent_id,
-                    self.provider.clone(),
-                    self.store.clone(),
-                    talos_agent::AgentHarnessServices {
-                        generate_title: Some(Arc::new(move |params| {
-                            let fault = fault.clone();
-                            let store = store.clone();
-                            Box::pin(async move {
-                                let title_error = {
-                                    let mut fault = fault.lock().unwrap();
-                                    match &*fault {
-                                        AdmissionFault::TitleDeliveryBusy(code) => {
-                                            let code = *code;
-                                            *fault = AdmissionFault::None;
-                                            Some(code)
-                                        }
-                                        _ => None,
-                                    }
-                                };
-                                if let Some(code) = title_error {
-                                    return Err(talos_error::TalosError::new(
-                                        code,
-                                        "Execution Session maintenance is busy.",
-                                    ));
-                                }
-                                store.read_session_title(&params).await
-                            })
-                        })),
-                        ..Default::default()
-                    },
-                );
-                let config =
-                    self.config
-                        .clone()
-                        .with_runtime_paths(talos_config::TalosPaths::from_home(
-                            self.directory.path().to_owned(),
-                        ));
-                let fault = self.admission_fault.clone();
-                let delivery = Arc::new(move |committed| {
-                    let mut fault = fault.lock().unwrap();
-                    if matches!(
-                        (&*fault, committed),
-                        (AdmissionFault::BeforeCommit, false) | (AdmissionFault::AfterCommit, true)
-                    ) {
-                        *fault = AdmissionFault::None;
-                        return Err(AgentAdmissionUnconfirmed::wrap(
-                            talos_error::TalosError::new(
-                                talos_error::ErrorCode::ServiceUnavailable,
-                                "Execution queue dispatch disconnected.",
-                            ),
-                        ));
-                    }
-                    Ok(())
-                });
-                let mut engine = crate::execution::ExecutionEngine::new(
-                    talos_types::LOCAL_COMPUTER_ID.into(),
-                    Arc::new(std::sync::RwLock::new(config)),
-                    vec![(key, harness)],
-                )
-                .with_session_gate(self.session_gate.clone());
-                if let Some(hook) = &self.before_gate_release {
-                    engine = engine.with_before_gate_release(hook.clone());
-                }
-                let (engine, peer, runtime) = engine
-                    .test_automation_engine(self.queue.clone(), self.store.clone(), delivery)
-                    .unwrap();
-                let _ = self.runtime.set(runtime);
-                (engine, peer)
-            })
-            .clone()
-    }
-}
-#[async_trait]
-impl<P: talos_agent::AgentProvider> AgentCoordinator for DurableCoordinator<P> {
-    fn session_gate(&self) -> Option<crate::turn::session_gate::SessionGate> {
-        Some(self.session_gate.clone())
-    }
-    async fn ensure_new_session_eligible(
-        &self,
-        provider_kind: talos_types::AgentProviderKind,
-        bound_agent_id: Option<&str>,
-        user_id: &str,
-        target_node_id: Option<&str>,
-    ) -> TalosResult<()> {
-        self.delegate
-            .ensure_new_session_eligible(provider_kind, bound_agent_id, user_id, target_node_id)
-            .await
-    }
-    async fn local_environment(
-        &self,
-        node_id: &str,
-        user_id: &str,
-    ) -> TalosResult<Arc<dyn NodeEnvironment>> {
-        self.delegate.local_environment(node_id, user_id).await
-    }
-    async fn session_harness(
-        &self,
-        session: &AgentSessionContext,
-    ) -> TalosResult<Arc<dyn AgentHarness>> {
-        self.session_engine(session)
-            .0
-            .harness(&crate::execution::session_instance_key(session))
-    }
-    async fn read_session_events(
-        &self,
-        params: AgentSessionEventsParams,
-    ) -> TalosResult<AgentSessionEventsResult> {
-        self.session_engine(&params.session)
-            .0
-            .read_session_events_typed(params)
-            .await
-    }
-    async fn read_session_execution_state(
-        &self,
-        params: AgentSessionContext,
-    ) -> TalosResult<Option<SessionExecutionState>> {
-        self.session_engine(&params)
-            .0
-            .read_session_execution_state_typed(params)
-            .await
-    }
-    async fn start(&self, params: AgentRunParams) -> TalosResult<AgentRunExecution> {
-        let (engine, peer) = self.session_engine(&params.context.session);
-        let mut execution = engine.start_turn(params, &peer, &Self::binder()).await?;
+    pub(crate) fn apply_start_fault(&self, execution: &mut AgentRunExecution) {
         let fault = std::mem::take(&mut *self.admission_fault.lock().unwrap());
         match fault {
             AdmissionFault::None => {}
@@ -196,12 +79,10 @@ impl<P: talos_agent::AgentProvider> AgentCoordinator for DurableCoordinator<P> {
             }
             AdmissionFault::BeforeCommit => {
                 execution.admission.permit = AgentAdmissionPermit::new(async {
-                    Err(AgentAdmissionUnconfirmed::wrap(
-                        talos_error::TalosError::new(
-                            talos_error::ErrorCode::ServiceUnavailable,
-                            "Commit delivery disconnected.",
-                        ),
-                    ))
+                    Err(AgentAdmissionUnconfirmed::wrap(TalosError::new(
+                        talos_error::ErrorCode::ServiceUnavailable,
+                        "Commit delivery disconnected.",
+                    )))
                 });
             }
             AdmissionFault::AfterCommit => {
@@ -211,191 +92,206 @@ impl<P: talos_agent::AgentProvider> AgentCoordinator for DurableCoordinator<P> {
                 );
                 execution.admission.permit = AgentAdmissionPermit::new(async move {
                     permit.consume().await?;
-                    Err(AgentAdmissionUnconfirmed::wrap(
-                        talos_error::TalosError::new(
-                            talos_error::ErrorCode::ServiceUnavailable,
-                            "Execution admission confirmation disconnected.",
-                        ),
-                    ))
+                    Err(AgentAdmissionUnconfirmed::wrap(TalosError::new(
+                        talos_error::ErrorCode::ServiceUnavailable,
+                        "Execution admission confirmation disconnected.",
+                    )))
                 });
             }
         }
-        Ok(execution)
     }
-    async fn submit_input(&self, params: AgentInputParams) -> TalosResult<AgentAdmission> {
-        let (engine, peer) = self.engine(params.provider_kind, params.bound_agent_id.as_deref());
-        engine.submit_turn_input(params, &peer).await
+
+    pub(crate) async fn maybe_pause_read_state(&self, session: &AgentSessionContext) {
+        if let Some(pause) = &self.pause_read_state {
+            pause(session).await;
+        }
     }
-    async fn interrupt(
-        &self,
-        params: AgentInterruptParams,
-    ) -> TalosResult<talos_agent_api::AgentInterruptOutcome> {
-        let (engine, peer) = self.engine(params.provider_kind, params.bound_agent_id.as_deref());
-        engine.interrupt_turn(params, &peer).await
+
+    pub(crate) async fn maybe_pause_delivery(&self, page: &AgentSessionEventsResult) {
+        if let Some(pause) = &self.pause_delivery {
+            pause(page).await;
+        }
     }
-    async fn compact_session(&self, params: AgentContext) -> TalosResult<AgentRunExecution> {
-        let (engine, peer) = self.session_engine(&params.session);
-        engine
-            .compact_session_turn(params, &peer, &Self::binder())
-            .await
+
+    pub(crate) async fn maybe_pause_fork(&self, target_session_id: &str) {
+        if let Some(pause) = &self.pause_fork {
+            pause(target_session_id).await;
+        }
     }
-    async fn clear_session(
-        &self,
-        params: AgentSessionContext,
-        expected: talos_types::SessionHistoryCursor,
-    ) -> TalosResult<()> {
-        let (engine, peer) = self.session_engine(&params);
-        engine.clear_session_history(params, expected, &peer).await
-    }
-    async fn retire_session(
-        &self,
-        params: AgentSessionContext,
-        expected: talos_types::SessionHistoryCursor,
-    ) -> TalosResult<()> {
-        let (engine, peer) = self.session_engine(&params);
-        engine.retire_session_history(params, expected, &peer).await
-    }
-    async fn close_session(
-        &self,
-        params: AgentSessionContext,
-        expected: talos_types::SessionHistoryCursor,
-    ) -> TalosResult<()> {
-        let (engine, peer) = self.session_engine(&params);
-        engine
-            .close_session_resources(params, expected, &peer)
-            .await
-    }
-    async fn fork_session_history(&self, params: AgentSessionForkParams) -> TalosResult<i64> {
-        let (engine, peer) = self.session_engine(&params.source);
-        engine.fork_session_history_typed(params, &peer).await
-    }
-    async fn session_subagents(
-        &self,
-        root: AgentSessionContext,
-        page: talos_types::SessionSubagentsRequest,
-    ) -> TalosResult<ChildPage> {
-        self.session_engine(&root)
-            .0
-            .session_subagents_typed(root, page)
-            .await
-    }
-    async fn automation(
-        &self,
-        context: AgentContext,
-        command: AutomationCommand,
-    ) -> TalosResult<AutomationReply> {
-        let (engine, peer) = self.session_engine(&context.session);
-        engine
-            .automation_typed(context, &peer, &Self::binder(), command)
-            .await
-    }
-    async fn session_send(
-        &self,
-        context: AgentContext,
-        owner: String,
-        request: talos_types::SessionSendRequest,
-    ) -> TalosResult<talos_types::SessionSendResponse> {
-        let (engine, peer) = self.session_engine(&context.session);
-        engine
-            .session_send_typed(context, &peer, &Self::binder(), owner, request)
-            .await
-    }
-    async fn message_queue(
-        &self,
-        context: AgentContext,
-        command: QueueCommand,
-    ) -> TalosResult<QueueReply> {
-        let (engine, peer) = self.session_engine(&context.session);
-        engine
-            .message_queue_typed(context, &peer, &Self::binder(), command)
-            .await
-    }
-    async fn generate_session_title(
-        &self,
-        params: AgentSessionTitleParams,
-    ) -> TalosResult<Option<AgentSessionTitleResult>> {
-        self.session_engine(&params.session)
-            .0
-            .generate_session_title_typed(params)
-            .await
-    }
-    async fn form_dream_memory(&self, params: DreamMemoryParams) -> TalosResult<DreamMemoryResult> {
-        let (engine, peer) = self.session_engine(&params.session);
-        engine
-            .form_dream_memory_typed(params, &peer, &Self::binder())
-            .await
-    }
-}
-pub(crate) async fn durable_with_provider_and_fault_and_queue<P: talos_agent::AgentProvider>(
-    pool: sqlx::SqlitePool,
-    coordinator: Arc<dyn AgentCoordinator>,
-    provider: P,
-    admission_fault: Arc<Mutex<AdmissionFault>>,
-    queue: SessionMessageQueueService,
-    config: talos_config::Config,
-    runtime: TestRuntimeSlot,
-) -> (
-    Arc<dyn AgentCoordinator>,
-    Arc<talos_store::SqliteExecutionStore>,
-) {
-    durable_with_provider_and_gate_hook(
-        pool,
-        coordinator,
-        provider,
-        admission_fault,
-        queue,
-        config,
-        runtime,
-        None,
-        None,
-    )
-    .await
 }
 
+#[cfg(test)]
+pub(crate) fn make_test_harness<P: talos_agent::AgentProvider>(
+    provider_kind: talos_types::AgentProviderKind,
+    bound_agent_id: Option<&str>,
+    provider: P,
+    store: Arc<talos_store::SqliteExecutionStore>,
+    faults: Arc<TestExecutionFaults>,
+) -> Arc<dyn AgentHarness> {
+    let title_store = store.clone();
+    create_harness_with_services(
+        provider_kind,
+        bound_agent_id,
+        provider,
+        store,
+        faults,
+        title_store,
+    )
+}
+
+#[cfg(test)]
+fn create_harness_with_services<P: talos_agent::AgentProvider>(
+    provider_kind: talos_types::AgentProviderKind,
+    bound_agent_id: Option<&str>,
+    provider: P,
+    store: Arc<talos_store::SqliteExecutionStore>,
+    faults: Arc<TestExecutionFaults>,
+    title_store: Arc<talos_store::SqliteExecutionStore>,
+) -> Arc<dyn AgentHarness> {
+    crate::create_agent_harness(
+        provider_kind,
+        bound_agent_id,
+        provider,
+        store,
+        talos_agent::AgentHarnessServices {
+            generate_title: Some(Arc::new(move |params| {
+                let faults = faults.clone();
+                let title_store = title_store.clone();
+                Box::pin(async move {
+                    if let Some(error) = faults.take_title_fault() {
+                        return Err(error);
+                    }
+                    title_store.read_session_title(&params).await
+                })
+            })),
+            ..Default::default()
+        },
+    )
+}
+
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn durable_with_provider_and_gate_hook<P: talos_agent::AgentProvider>(
+pub(crate) async fn execution_capabilities_with_provider<P: talos_agent::AgentProvider>(
     pool: sqlx::SqlitePool,
-    coordinator: Arc<dyn AgentCoordinator>,
     provider: P,
     admission_fault: Arc<Mutex<AdmissionFault>>,
     queue: SessionMessageQueueService,
     config: talos_config::Config,
-    runtime: TestRuntimeSlot,
-    before_gate_release: Option<crate::execution::BeforeGateReleaseHook>,
+    environment: Option<Arc<dyn NodeEnvironment>>,
+    before_gate_release: Option<crate::turn::BeforeGateReleaseHook>,
     directory_override: Option<tempfile::TempDir>,
 ) -> (
-    Arc<dyn AgentCoordinator>,
+    crate::turn::ExecutionCapabilities,
     Arc<talos_store::SqliteExecutionStore>,
+    Arc<TestExecutionFaults>,
 ) {
-    let directory = directory_override.unwrap_or_else(|| tempfile::tempdir().unwrap());
+    let directory = Arc::new(directory_override.unwrap_or_else(|| tempfile::tempdir().unwrap()));
     let store = Arc::new(talos_store::test_fixtures::store_from_pool(
         &directory.path().join("talos.db"),
         pool,
     ));
+    let runtime_config = config
+        .clone()
+        .with_runtime_paths(talos_config::TalosPaths::from_home(
+            directory.path().to_owned(),
+        ));
+    let config_lock = Arc::new(std::sync::RwLock::new(runtime_config.clone()));
+    let worktrees = Arc::new(crate::workspace::WorktreeService::new(
+        store.clone(),
+        runtime_config.talos_paths().talos_home.clone(),
+    ));
     let session_gate =
         crate::turn::session_gate::SessionGate::new(directory.path().join("execution-admission"));
-    (
-        Arc::new(DurableCoordinator {
-            runtime,
-            delegate: coordinator.clone(),
-            session_gate,
-            before_gate_release,
-            engines: Default::default(),
-            provider,
-            store: store.clone(),
-            directory,
-            queue,
-            config,
-            admission_fault,
-        }),
-        store,
-    )
+    let queue_fault = admission_fault.clone();
+    let queue_delivery: Arc<dyn Fn(bool) -> TalosResult<()> + Send + Sync> =
+        Arc::new(move |committed| {
+            let mut fault = queue_fault.lock().unwrap();
+            if matches!(
+                (&*fault, committed),
+                (AdmissionFault::BeforeCommit, false) | (AdmissionFault::AfterCommit, true)
+            ) {
+                *fault = AdmissionFault::None;
+                return Err(AgentAdmissionUnconfirmed::wrap(TalosError::new(
+                    talos_error::ErrorCode::ServiceUnavailable,
+                    "Execution queue dispatch disconnected.",
+                )));
+            }
+            Ok(())
+        });
+    let faults = Arc::new(TestExecutionFaults {
+        admission_fault,
+        queue_delivery: Some(queue_delivery),
+        before_gate_release,
+        read_state_fault: None,
+        clear_fault: None,
+        pause_read_state: None,
+        pause_delivery: None,
+        pause_fork: None,
+        _directory: Some(directory.clone()),
+        #[cfg(test)]
+        _runtime: Default::default(),
+    });
+    let kinds = [
+        talos_types::AgentProviderKind::Kernel,
+        talos_types::AgentProviderKind::Codex,
+        talos_types::AgentProviderKind::Claude,
+        talos_types::AgentProviderKind::Pi,
+        talos_types::AgentProviderKind::Antigravity,
+    ];
+    let mut harnesses = kinds
+        .into_iter()
+        .map(|kind| {
+            let key = ProviderInstanceKey::Shared(kind);
+            let harness =
+                make_test_harness(kind, None, provider.clone(), store.clone(), faults.clone());
+            (key, harness)
+        })
+        .collect::<Vec<_>>();
+    if let Ok(definitions) = talos_agent::AgentDefinitionLoader::load(&config.agent) {
+        for definition in definitions {
+            if definition.enabled {
+                let key = ProviderInstanceKey::Agent(definition.id.clone());
+                let harness = make_test_harness(
+                    definition.provider_kind(),
+                    Some(definition.id.as_str()),
+                    provider.clone(),
+                    store.clone(),
+                    faults.clone(),
+                );
+                harnesses.push((key, harness));
+            }
+        }
+    }
+    let environment = environment.unwrap_or_else(|| {
+        Arc::new(
+            crate::manager::Manager::new(config_lock.clone(), Some(std::env::temp_dir()))
+                .with_execution_history(store.clone())
+                .with_worktrees(worktrees.clone()),
+        )
+    });
+    let peer_id = uuid::Uuid::new_v4().to_string();
+    let capabilities = crate::turn::ExecutionCapabilities {
+        execution_store: Some(store.clone()),
+        harnesses: Some(crate::agent::InstanceHarnesses::new(harnesses)),
+        management_targets: None,
+        config: Some(config_lock),
+        worktrees: Some(worktrees),
+        resource_binder: None,
+        session_gate: Some(session_gate),
+        session_owner: None,
+        environment: Some(environment),
+        host: None,
+        peer_id: Some(peer_id),
+        message_queue: Some(queue),
+        test_faults: Some(faults.clone()),
+    };
+    (capabilities, store, faults)
 }
 
 /// Write an explicit fixture source into the execution store before projecting its committed page.
+#[cfg(test)]
 pub(crate) async fn seed_execution_events(
-    execution: (&dyn AgentCoordinator, &TestRuntimeSlot),
-    sessions: &crate::session::SessionService,
+    driver: &crate::turn::AgentExecutionDriver,
     product: &talos_store::session::SqliteSessionStore,
     journal: &talos_store::SqliteExecutionStore,
     events: Vec<talos_agent_api::AgentEvent>,
@@ -410,26 +306,25 @@ pub(crate) async fn seed_execution_events(
             )
         })
         .map(|event| event.identity.clone());
-    let projected =
-        seed_execution_events_with_origin(sessions, product, journal, events, continuation, None)
-            .await;
+    let projected = seed_execution_events_with_origin(
+        &driver.sessions,
+        product,
+        journal,
+        events,
+        continuation,
+        None,
+    )
+    .await;
     if let Some(identity) = waiting {
-        let (coordinator, slot) = execution;
-        let scope = journal
-            .session_scope(&identity.session_id)
-            .await
-            .unwrap()
-            .unwrap();
-        coordinator.session_harness(&scope).await.unwrap();
-        slot.get()
-            .unwrap()
-            .seed_waiting_marker(&identity)
-            .await
-            .unwrap();
+        let peer = driver
+            .peer_id()
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        driver.seed_waiting_marker(&identity, &peer).await.unwrap();
     }
     projected
 }
 
+#[cfg(test)]
 pub(crate) async fn seed_execution_events_with_origin(
     sessions: &crate::session::SessionService,
     _product: &talos_store::session::SqliteSessionStore,
@@ -487,6 +382,7 @@ pub(crate) async fn seed_execution_events_with_origin(
     projected
 }
 
+#[cfg(test)]
 pub(crate) async fn seed_journal(
     journal: &talos_store::SqliteExecutionStore,
     context: impl std::future::Future<Output = AgentContext>,
@@ -543,7 +439,6 @@ pub(crate) async fn seed_journal(
             .unwrap();
         (index, context.session)
     } else {
-        // Append fixture facts to the admitted execution scope without requesting a handoff.
         (
             0,
             journal
@@ -593,6 +488,7 @@ pub(crate) async fn seed_journal(
     scope
 }
 
+#[cfg(test)]
 pub(crate) async fn seed_running_turn(
     sessions: &crate::session::SessionService,
     product: &talos_store::session::SqliteSessionStore,

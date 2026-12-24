@@ -34,8 +34,17 @@ mod execution_boundary;
 pub(crate) struct SessionService {
     session_store: Arc<dyn SessionStore>,
     project_store: Arc<dyn ProjectStore>,
-    pub(crate) coordinator: Arc<dyn crate::coordinator::AgentCoordinator>,
+    nodes: Option<crate::NodeAccess>,
+    environment: Option<Arc<dyn agent_protocol::NodeEnvironment>>,
+    pub(crate) execution_store: Option<Arc<talos_store::SqliteExecutionStore>>,
+    harnesses: Option<crate::agent::InstanceHarnesses>,
+    management_targets: Option<Arc<std::collections::HashSet<talos_agent::ProviderInstanceKey>>>,
+    session_gate: crate::turn::SessionGate,
+    session_owner: Arc<RwLock<Option<talos_run_control::SessionOwner>>>,
     ownership: Arc<RwLock<execution_boundary::SessionExecutionOwnership>>,
+    pub(crate) turns: Arc<std::sync::OnceLock<std::sync::Weak<crate::turn::TurnService>>>,
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) test_faults: Option<Arc<crate::test_runtime::TestExecutionFaults>>,
 }
 
 impl SessionService {
@@ -53,14 +62,35 @@ impl SessionService {
     pub fn new(
         session_store: Arc<dyn SessionStore>,
         project_store: Arc<dyn ProjectStore>,
-        coordinator: Arc<dyn crate::coordinator::AgentCoordinator>,
+        nodes: Option<crate::NodeAccess>,
+        capabilities: &crate::turn::ExecutionCapabilities,
     ) -> Self {
         Self {
             session_store,
             project_store,
-            coordinator,
-            ownership: Default::default(),
+            nodes,
+            environment: capabilities.environment.clone(),
+            execution_store: capabilities.execution_store.clone(),
+            harnesses: capabilities.harnesses.clone(),
+            management_targets: capabilities.management_targets.clone(),
+            session_gate: capabilities
+                .session_gate
+                .clone()
+                .unwrap_or_else(crate::turn::SessionGate::ephemeral),
+            session_owner: Arc::new(RwLock::new(capabilities.session_owner.clone())),
+            ownership: Arc::new(RwLock::new(
+                execution_boundary::SessionExecutionOwnership::with_peer(
+                    capabilities.peer_id.clone(),
+                ),
+            )),
+            turns: Default::default(),
+            #[cfg(any(test, feature = "test-support"))]
+            test_faults: capabilities.test_faults.clone(),
         }
+    }
+
+    pub(crate) fn set_session_owner(&self, owner: talos_run_control::SessionOwner) {
+        *self.session_owner.write().expect("session owner lock") = Some(owner);
     }
 
     fn persisted_model_selection(
@@ -219,32 +249,14 @@ impl SessionService {
         Ok(record)
     }
 
-    pub(crate) async fn publish_fork_execution_copy(
+    pub(crate) async fn insert_forked_session(
         &self,
         binding: &SessionRecord,
-        source_id: &str,
+        scope: &agent_protocol::AgentSessionContext,
         child_exists: bool,
         child_id: &str,
-        turn: String,
+        copied_through: i64,
     ) -> TalosResult<(SessionRecord, i64)> {
-        let scope = self.build_agent_session_context(binding).await?;
-        let target = agent_protocol::AgentSessionContext {
-            definition: None,
-            session_id: child_id.into(),
-            ..scope.clone()
-        };
-        let copied_through = self
-            .coordinator
-            .fork_session_history(agent_protocol::AgentSessionForkParams {
-                source: agent_protocol::AgentSessionContext {
-                    definition: None,
-                    session_id: source_id.into(),
-                    ..scope.clone()
-                },
-                target,
-                at_turn_id: turn,
-            })
-            .await?;
         if child_exists {
             return Ok((binding.clone(), copied_through));
         }
@@ -320,7 +332,6 @@ impl SessionService {
         let model_selection = Self::persisted_model_selection(record)?.clone();
         let session_context = self.build_agent_session_context(record).await?;
         let history_cursor = self
-            .coordinator
             .read_session_execution_state(session_context.clone())
             .await?
             .map(|state| state.history_cursor)
@@ -460,7 +471,6 @@ impl SessionService {
         tree_identity: SessionTreeIdentity,
     ) -> TalosResult<SessionRecord> {
         let environment = self
-            .coordinator
             .local_environment(talos_types::LOCAL_COMPUTER_ID, &params.user_id)
             .await?;
         environment
@@ -627,42 +637,22 @@ impl SessionService {
         record.pinned = pinned;
         if changed
             && self
-                .coordinator
                 .ensure_local_environment_available(talos_types::LOCAL_COMPUTER_ID, &record.user_id)
                 .await
                 .is_ok()
         {
-            let context = self
-                .build_prepared_agent_context(&record, AgentTurnRef::new(&record.id, ""), None)
-                .await?;
-            match self
-                .coordinator
-                .message_queue(context, agent_protocol::QueueCommand::RefreshBinding)
-                .await
-            {
-                Ok(_) => {}
-                Err(error)
-                    if error.is_code(talos_error::ErrorCode::ServiceUnavailable)
-                        || error
-                            .to_string()
-                            .contains("Coordinator does not provide Session maintenance") => {}
-                Err(error) => return Err(error),
+            if let Some(turns) = self.turns.get().and_then(std::sync::Weak::upgrade) {
+                match turns
+                    .queue_command(&record, agent_protocol::QueueCommand::RefreshBinding)
+                    .await
+                {
+                    Ok(_) => {}
+                    Err(error) if error.is_code(talos_error::ErrorCode::ServiceUnavailable) => {}
+                    Err(error) => return Err(error),
+                }
             }
         }
         Ok(Some(record))
-    }
-
-    pub(crate) async fn dispatch_session_send(
-        &self,
-        record: &SessionRecord,
-        request: talos_types::SessionSendRequest,
-    ) -> TalosResult<talos_types::SessionSendResponse> {
-        let context = self
-            .build_prepared_agent_context(record, AgentTurnRef::new(&record.id, ""), None)
-            .await?;
-        self.coordinator
-            .session_send(context, record.user_id.clone(), request)
-            .await
     }
 }
 

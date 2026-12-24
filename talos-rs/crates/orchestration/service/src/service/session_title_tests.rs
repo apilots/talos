@@ -52,7 +52,6 @@ async fn execution_titles_settle_usage_once_and_keep_failures_or_user_titles_non
         );
         let (service, store, journal) = test_application_with_execution_storage(
             TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
-            Arc::new(TestAgentCoordinator {}),
             configured_test_config(),
             None,
             storage.clone(),

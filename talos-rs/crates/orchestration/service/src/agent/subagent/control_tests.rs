@@ -36,24 +36,66 @@ async fn running_parent(
         store.clone(),
         Default::default(),
     );
-    let execution = ExecutionEngine::new(
-        talos_types::LOCAL_COMPUTER_ID.into(),
-        Arc::new(std::sync::RwLock::new(config)),
-        vec![(
-            talos_agent::ProviderInstanceKey::Agent(TEST_AGENT_ID.into()),
-            harness,
-        )],
-    )
-    .with_execution_store(store.clone());
-    let finished = execution.stopped_token();
-    let host = Arc::new(ExecutionHost {
-        execution,
-        resources: None,
-        binder: Arc::new(|_| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) })),
-        finished,
-        kind: talos_error::SessionOwnerKind::Server,
-    });
+    let harnesses = crate::agent::InstanceHarnesses::new(vec![(
+        talos_agent::ProviderInstanceKey::Agent(TEST_AGENT_ID.into()),
+        harness,
+    )]);
+    let config_lock = Arc::new(std::sync::RwLock::new(config.clone()));
+    let environment = Arc::new(
+        crate::manager::Manager::new(config_lock.clone(), Some(home.path().to_owned()))
+            .with_execution_history(store.clone()),
+    );
     let peer = uuid::Uuid::new_v4().to_string();
+    let session_gate = crate::turn::SessionGate::new(home.path().join("execution-admission"));
+    let binder: crate::turn::LocalResourceBinder =
+        Arc::new(|_| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) }));
+    let host = Arc::new(ExecutionHost {
+        driver: Default::default(),
+        session_owner: talos_run_control::SessionOwner::new(
+            home.path().join("session-locks"),
+            talos_error::SessionOwnerKind::Server,
+        ),
+        session_gate: session_gate.clone(),
+        environment: environment.clone(),
+        binder: binder.clone(),
+        resources: None,
+        finished: tokio_util::sync::CancellationToken::new(),
+        kind: talos_error::SessionOwnerKind::Server,
+        scan_scope: std::sync::Mutex::new(agent_protocol::SessionScanScope::Disabled),
+        automation_started: std::sync::atomic::AtomicBool::new(false),
+    });
+    let capabilities = crate::turn::ExecutionCapabilities {
+        execution_store: Some(store.clone()),
+        harnesses: Some(harnesses),
+        config: Some(config_lock),
+        resource_binder: Some(binder),
+        session_gate: Some(session_gate),
+        session_owner: Some(host.session_owner()),
+        environment: Some(environment),
+        host: Some(host.clone()),
+        peer_id: Some(peer.clone()),
+        ..Default::default()
+    };
+    let storage = talos_store::in_memory_storage().await.unwrap();
+    let session_store = Arc::new(
+        talos_store::session::SqliteSessionStore::new(storage.clone())
+            .await
+            .unwrap(),
+    );
+    let project_store = Arc::new(
+        talos_store::project::SqliteProjectStore::new(storage)
+            .await
+            .unwrap(),
+    );
+    let sessions = Arc::new(crate::session::SessionService::new(
+        session_store.clone(),
+        project_store,
+        None,
+        &capabilities,
+    ));
+    let events = Arc::new(crate::TimelineEventService::new(session_store));
+    let driver = crate::turn::AgentExecutionDriver::new(capabilities, events, sessions);
+    host.install_driver(driver);
     let caller = AgentCaller {
         provider_kind: talos_types::AgentProviderKind::Kernel,
         bound_agent_id: Some(TEST_AGENT_ID.into()),
@@ -66,12 +108,13 @@ async fn running_parent(
         store: store.clone(),
         execution: Some(Arc::downgrade(&host)),
     };
-    let run = host
-        .execution
-        .start_turn(parent, &peer, &host.local_resources())
+    let id = parent.context.identity();
+    let _parent_settlement = host
+        .execution()
+        .unwrap()
+        .start(id, async { Ok(parent) })
         .await
         .unwrap();
-    run.admission.permit.consume().await.unwrap();
     (home, host, peer, caller, service)
 }
 
@@ -89,12 +132,14 @@ async fn child_controls_steer_once_and_interrupt_only_the_selected_turn() {
         };
         params
     };
-    let mut first = host
-        .execution
-        .start_turn(params("first"), &peer, &host.local_resources())
+    let _first_settlement = host
+        .execution()
+        .unwrap()
+        .start(AgentTurnRef::new("child", "first"), async {
+            Ok(params("first"))
+        })
         .await
         .unwrap();
-    first.admission.permit.consume().await.unwrap();
     let send = SendSubagentMessageRequest {
         caller: caller.clone(),
         target: target.clone(),
@@ -108,11 +153,11 @@ async fn child_controls_steer_once_and_interrupt_only_the_selected_turn() {
         .is_code(ErrorCode::InvalidRequest));
     let accepted = AgentControl::send_message(&service, send).await.unwrap();
     assert_eq!(accepted.turn, AgentTurnRef::new("child", "first"));
-    while first.events.recv().await.is_some() {}
-    first.settlement.recv().await.unwrap();
+    let _ = _first_settlement.await.unwrap();
     let page = host
-        .execution
-        .read_session_events_typed(agent_protocol::AgentSessionEventsParams {
+        .execution()
+        .unwrap()
+        .read_session_events(agent_protocol::AgentSessionEventsParams {
             session: params("first").context.session,
             after_cursor: None,
             limit: 64,
@@ -142,20 +187,22 @@ async fn child_controls_steer_once_and_interrupt_only_the_selected_turn() {
             .unwrap()
             .history_cursor,
     );
-    let next = host
-        .execution
-        .start_turn(next, &peer, &host.local_resources())
+    let _next_settlement = host
+        .execution()
+        .unwrap()
+        .start(AgentTurnRef::new("child", "next"), async { Ok(next) })
         .await
         .unwrap();
-    next.admission.permit.consume().await.unwrap();
     assert!(host
-        .execution
-        .submit_turn_input(input_params(&accepted.turn, "late"), &peer)
+        .execution()
+        .unwrap()
+        .submit_input(input_params(&accepted.turn, "late"))
         .await
         .is_err());
     let _ = host
-        .execution
-        .interrupt_turn(interrupt_params(accepted.turn), &peer)
+        .execution()
+        .unwrap()
+        .interrupt(interrupt_params(accepted.turn))
         .await;
     assert_eq!(
         store
@@ -181,9 +228,10 @@ async fn child_controls_steer_once_and_interrupt_only_the_selected_turn() {
     stop_parent(&host, &peer, &caller).await;
 }
 
-async fn stop_parent(host: &ExecutionHost, peer: &str, caller: &AgentCaller) {
-    host.execution
-        .interrupt_turn(interrupt_params(caller.turn_ref()), peer)
+async fn stop_parent(host: &ExecutionHost, _peer: &str, caller: &AgentCaller) {
+    host.execution()
+        .unwrap()
+        .interrupt(interrupt_params(caller.turn_ref()))
         .await
         .unwrap();
 }
@@ -254,7 +302,8 @@ async fn child_spawn_reuses_the_bound_session_and_follow_up_excludes_competitors
         .await
         .is_err());
     let page = _host
-        .execution
+        .execution()
+        .unwrap()
         .session_subagents(
             service.session.clone(),
             SessionSubagentsRequest {
@@ -294,7 +343,8 @@ async fn child_spawn_reuses_the_bound_session_and_follow_up_excludes_competitors
     let scope = child_scope(&service, &first.subagent).await;
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         while !_host
-            .execution
+            .execution()
+            .unwrap()
             .durable_state(&scope)
             .await
             .unwrap()
@@ -429,8 +479,9 @@ async fn child_input_admission_survives_provider_rejection() {
 #[tokio::test]
 async fn child_waiting_interrupt_clears_its_durable_continuation() {
     let (_home, host, parent_peer, caller, service) = running_parent(FakeMode::Input, 20).await;
-    let peer = host
-        .execution
+    let _peer = host
+        .execution()
+        .unwrap()
         .active_caller_peer(&service.session, &caller)
         .unwrap();
     let mut params = run_params(AgentTurnRef::new("waiting-child", "wait"), "w");
@@ -445,14 +496,15 @@ async fn child_waiting_interrupt_clears_its_durable_continuation() {
         parent: caller.turn_ref(),
         path: child.path.clone(),
     };
-    let mut run = host
-        .execution
-        .start_turn(params, &peer, &host.local_resources())
+    let wait_settlement = host
+        .execution()
+        .unwrap()
+        .start(AgentTurnRef::new("waiting-child", "wait"), async {
+            Ok(params)
+        })
         .await
         .unwrap();
-    run.admission.permit.consume().await.unwrap();
-    while run.events.recv().await.is_some() {}
-    run.settlement.recv().await.unwrap();
+    let _ = wait_settlement.await.unwrap();
     let snapshot = interrupt_child(&service, &caller, &child).await;
     assert!(matches!(
         snapshot.outcome,

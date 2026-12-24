@@ -1,15 +1,16 @@
 //! Exercise the same execution policy, queue and journal as the test RPC harness.
 use super::*;
-use crate::execution::QueueResourceBinder;
+use crate::turn::{LocalResourceBinder, QueueResourceBinder};
 use agent_protocol::SessionScanScope;
 #[derive(Clone)]
 pub struct AutomationHarness {
-    execution: ExecutionEngine,
+    execution: AgentExecutionDriver,
     peer: String,
 }
 
 impl AutomationHarness {
-    pub(crate) fn new(execution: ExecutionEngine, peer: String) -> Self {
+    #[cfg(test)]
+    pub(crate) fn new(execution: AgentExecutionDriver, peer: String) -> Self {
         Self { execution, peer }
     }
     pub async fn seed_waiting_marker(&self, identity: &AgentTurnRef) -> TalosResult<()> {
@@ -43,7 +44,7 @@ impl AutomationHarness {
     }
     pub fn with_session_owner(&self, owner: talos_run_control::SessionOwner) -> Self {
         let mut next = self.clone();
-        next.execution.session_owner = owner;
+        next.execution.session_owner = Arc::new(std::sync::RwLock::new(Some(owner)));
         next
     }
     fn policy(&self) -> &SessionAutomationService {
@@ -131,7 +132,7 @@ impl AutomationHarness {
             .await
     }
     pub async fn scan_all(&self, now: i64) -> TalosResult<()> {
-        let binder: crate::execution::LocalResourceBinder =
+        let binder: LocalResourceBinder =
             Arc::new(|_| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) }));
         self.execution.scan_automation_at(&binder, now).await
     }

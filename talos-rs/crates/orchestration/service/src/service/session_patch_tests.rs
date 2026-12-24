@@ -47,14 +47,13 @@ async fn personal_conversation_rejects_directory_writes_before_persistence() {
     ));
     let (service, store) = test_application_with_storage(
         TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
-        Arc::new(TestAgentCoordinator {}),
         config,
         Some(runtime.environment()),
         storage.clone(),
     )
     .await;
     let actor = Actor::regular("member-user");
-    storage.execute("INSERT INTO agent_nodes(node_id,display_name,created_at,updated_at) VALUES('local','Local',0,0)", &[]).await.unwrap();
+    storage.execute("INSERT OR IGNORE INTO agent_nodes(node_id,display_name,created_at,updated_at) VALUES('local','Local',0,0)", &[]).await.unwrap();
     talos_store::agent::SqliteAgentStore::new(storage)
         .observe(&[agent_protocol::AgentDefinitionObservation {
             agent_id: "agent-a".into(),
@@ -212,7 +211,6 @@ async fn patch_session_uses_execution_activity_without_a_projection() {
 async fn idle_execution_allows_binding_update() {
     let (service, _store, journal) = test_application_with_execution(
         TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
-        Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
     )
     .await;
@@ -250,7 +248,6 @@ async fn patch_session_toggles_pinned_while_active_turn_is_running_without_updat
 {
     let (service, store, journal) = test_application_with_execution(
         TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
-        Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
     )
     .await;

@@ -5,9 +5,8 @@ use talos_auth::{AuthService, CloudAuthService, OpenModeUserService, UserService
 use talos_config::Config;
 use talos_error::TalosResult;
 use talos_gateway::{Gateway, ServiceGateway};
-use talos_service::coordinator::Coordinator;
 use talos_service::manager::files::FileService;
-use talos_service::{TalosService, TimelineEventService};
+use talos_service::{ExecutionCapabilities, TalosService, TimelineEventService};
 use talos_store::node::SqliteNodeStore;
 use talos_store::project::{ProjectStore, SqliteProjectStore};
 use talos_store::session::{SessionStore, SqliteSessionStore};
@@ -87,20 +86,17 @@ pub(crate) async fn build_application_runtime_with_policy(
     } else {
         None
     };
-    use talos_service::coordinator::LocalExecution;
     use talos_store::node::NodeStore;
-    let (execution_host, local_execution, embedded) = if let Some(execution) = &execution {
+    let (execution_host, capabilities, embedded) = if let Some(execution) = &execution {
         let host = execution.start(session_ownership.kind).await?;
-        let environment = execution.local_environment(&host)?;
-        let engine = execution.local_execution_engine(&host, host_id.as_str())?;
-        let local_execution = LocalExecution::with_engine(engine, Some(environment), Vec::new());
+        let capabilities = execution.execution_capabilities(&host, host_id.as_str())?;
         let local_node = node_store
             .upsert_local(
                 talos_types::NodeStatus::Enabled,
                 chrono::Utc::now().timestamp(),
             )
             .await?;
-        (Some(host), Some(local_execution), Some(local_node))
+        (Some(host), capabilities, Some(local_node))
     } else {
         // Preserve an existing record while retiring its execution availability.
         if node_store
@@ -115,16 +111,8 @@ pub(crate) async fn build_application_runtime_with_policy(
                 )
                 .await?;
         }
-        (None, None, None)
+        (None, ExecutionCapabilities::default(), None)
     };
-    let coordinator = Arc::new(match local_execution {
-        Some(local_execution) => Coordinator::with_local_execution(
-            session_store.clone(),
-            node_store.clone(),
-            local_execution,
-        )?,
-        None => Coordinator::new(session_store.clone(), node_store.clone()),
-    });
     let agent_catalog = Arc::new(talos_store::agent::SqliteAgentStore::new(storage.clone()));
     let product_nodes = if runtime_policy == talos_types::RuntimePolicy::SharedServer {
         talos_service::NodeAccess::local(
@@ -150,8 +138,7 @@ pub(crate) async fn build_application_runtime_with_policy(
     };
 
     let service = Arc::new(
-        TalosService::new(
-            coordinator.clone(),
+        TalosService::with_execution_capabilities(
             product_nodes,
             session_store.clone(),
             project_store,
@@ -159,6 +146,7 @@ pub(crate) async fn build_application_runtime_with_policy(
             config.clone(),
             auth_service.clone(),
             user_service,
+            capabilities,
         )
         .with_runtime_policy(runtime_policy)
         .with_agent_management(agent_catalog),
@@ -250,7 +238,6 @@ pub(crate) async fn build_application_runtime_with_policy(
     let dream_memory_maintenance = crate::dream_memory_maintenance::DreamMemoryMaintenance::new(
         session_store_impl,
         service.clone(),
-        coordinator.clone(),
         config.automation.dream_memory_maintenance.clone(),
     );
     use talos_store::automation::native_jobs::NativeJobControlStore;
@@ -388,7 +375,6 @@ pub(crate) async fn build_application_runtime_with_policy(
         event_service,
         auth_service,
         gateway,
-        coordinator,
         #[cfg(test)]
         session_store,
         automation,
@@ -486,28 +472,10 @@ pub(crate) async fn build_product_runtime(
                 std::env::var_os("HOME").map(std::path::PathBuf::from),
             ))
         });
-    let local_execution = match &management {
-        Some(entry) => talos_service::coordinator::LocalExecution::with_engine(
-            entry.local_execution_engine(),
-            Some(environment),
-            Vec::new(),
-        ),
-        None => talos_service::coordinator::LocalExecution::with_factory(
-            Arc::new(|_, _| {
-                Err(talos_error::TalosError::new(
-                    talos_error::ErrorCode::ServiceUnavailable,
-                    "No existing execution journal.",
-                ))
-            }),
-            Some(environment),
-            Vec::new(),
-        ),
+    let capabilities = match &management {
+        Some(entry) => entry.execution_capabilities(),
+        None => ExecutionCapabilities::with_environment(environment),
     };
-    let coordinator = Arc::new(Coordinator::with_local_execution(
-        stores.session_store_impl.clone(),
-        stores.node_store,
-        local_execution,
-    )?);
     let cloud = Arc::new(CloudAuthService::new(config.cloud.api_base_url.clone()));
     let auth_service: Arc<dyn AuthService> = cloud.clone();
     let users: Arc<dyn UserService> = if config.gateway.auth {
@@ -517,8 +485,7 @@ pub(crate) async fn build_product_runtime(
     };
     let agent_catalog = Arc::new(talos_store::agent::SqliteAgentStore::new(stores.storage));
     let service = Arc::new(
-        TalosService::new(
-            coordinator.clone(),
+        TalosService::with_execution_capabilities(
             product_nodes,
             stores.session_store_impl.clone(),
             stores.project_store_impl,
@@ -526,6 +493,7 @@ pub(crate) async fn build_product_runtime(
             config.clone(),
             auth_service.clone(),
             users,
+            capabilities,
         )
         .with_runtime_policy(talos_types::RuntimePolicy::PersonalDesktop)
         .with_agent_management(agent_catalog),

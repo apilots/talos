@@ -17,7 +17,6 @@ impl TurnService {
             .await?;
         let result = self
             .execution
-            .coordinator
             .generate_session_title(agent_protocol::AgentSessionTitleParams {
                 // Execution store deduplicates live completion and recovery after an interrupted call.
                 mode: agent_protocol::AgentSessionTitleMode::Generate,

@@ -9,7 +9,7 @@ pub(crate) enum LocalInputSource<'a> {
     Session(&'a agent_protocol::SessionInputOrigin),
 }
 
-impl ExecutionEngine {
+impl AgentExecutionDriver {
     pub(super) async fn try_dispatch_next(
         &self,
         session_id: &str,
@@ -148,7 +148,7 @@ impl ExecutionEngine {
         let binder = bind.clone();
         let target = turn_id.clone();
         let automatic = origin.is_some();
-        let run = binding
+        let completion = binding
             .start(
                 self,
                 AgentRunParams {
@@ -166,25 +166,15 @@ impl ExecutionEngine {
                     intent: AgentRunIntent::Start,
                 },
                 Arc::new(move |session| binder(session, &target)),
+                None,
             )
             .await?;
-        run.admission.permit.consume().await?;
         if automatic {
             if let Some(policy) = self.automation.get() {
                 policy.emit(&session_id);
             }
         }
-        tokio::spawn(async move {
-            let mut events = run.events;
-            while events.recv().await.is_some() {}
-            if let Err(error)
-            | Ok(agent_protocol::AgentRunSettlement::Finished {
-                result: Err(error), ..
-            }) = run.settlement.recv().await
-            {
-                talos_logging::report_error(&error);
-            }
-        });
+        drop(completion);
         Ok(StartTurnResponse {
             request_id,
             message_id: Some(message_id),

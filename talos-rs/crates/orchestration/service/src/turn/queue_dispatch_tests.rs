@@ -34,8 +34,7 @@ async fn queue_history(
         .build_agent_session_context(&session)
         .await
         .unwrap();
-    let events = crate::TimelineSubscriptionService::new(timeline)
-        .for_session(&service.execution.coordinator, scope);
+    let events = crate::TimelineSubscriptionService::new(timeline).for_session(scope);
     crate::SessionHistoryService::new(events.event_service().clone())
 }
 
@@ -56,12 +55,8 @@ async fn profile_write_failure_is_reported_once_without_stopping_queued_turns() 
     let _subscriber = tracing::dispatcher::set_default(&dispatch);
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     let execution = Arc::new(RecordingAgentExecution::default());
-    let (service, timeline, store, queue) = test_service_with_storage(
-        execution.clone(),
-        Arc::new(RecordingAgentCoordinator),
-        storage.clone(),
-    )
-    .await;
+    let (service, timeline, store, queue) =
+        test_service_with_storage(execution.clone(), storage.clone()).await;
     create_test_session_record(&service, store).await;
     sqlx::query("CREATE TRIGGER reject_profile BEFORE INSERT ON turn_usage WHEN NEW.turn_id = (SELECT turn_id FROM turn_admissions ORDER BY first_offset LIMIT 1) BEGIN SELECT RAISE(FAIL, 'profile-write-sentinel'); END")
         .execute(talos_store::test_fixtures::pool(&execution_journal(&execution))).await.unwrap();
@@ -175,12 +170,8 @@ async fn profile_discard_failure_preserves_the_error_and_dispatches_queued_work(
     let _subscriber = tracing::dispatcher::set_default(&dispatch);
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     let execution = Arc::new(RecordingAgentExecution::default());
-    let (service, timeline, store, queue) = test_service_with_storage(
-        execution.clone(),
-        Arc::new(RecordingAgentCoordinator),
-        storage.clone(),
-    )
-    .await;
+    let (service, timeline, store, queue) =
+        test_service_with_storage(execution.clone(), storage.clone()).await;
     create_test_session_record(&service, store.clone()).await;
     let identity = AgentTurnRef::new("s1", "failed-turn");
     let input = completed_agent_user_input("failed-turn", "message-1", test_user_input("first"), 1)
@@ -338,9 +329,8 @@ async fn committed_failure_recovery_releases_execution_and_dispatches_the_queue(
         let subscriber = tracing::dispatcher::set_default(&dispatch);
         let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
         let execution = Arc::new(RecordingAgentExecution::default());
-        let coordinator = Arc::new(RecordingAgentCoordinator);
         let (service, _, store, queue) =
-            test_service_with_storage(execution.clone(), coordinator, storage.clone()).await;
+            test_service_with_storage(execution.clone(), storage.clone()).await;
         create_test_session_record(&service, store.clone()).await;
         *execution.provider_error.lock().unwrap() = Some(TalosError::new(
             talos_error::ErrorCode::InternalError,
@@ -368,6 +358,9 @@ async fn committed_failure_recovery_releases_execution_and_dispatches_the_queue(
             .windows(2)
             .all(|pair| pair[1].sequence == pair[0].sequence + 1));
         assert_eq!(execution.stream_requests.lock().unwrap().len(), 2);
+        tokio::time::timeout(Duration::from_secs(3), service.drain_execution_delivery())
+            .await
+            .unwrap();
         drop(subscriber);
         drop(dispatch);
         let content = std::fs::read_to_string(log_path).unwrap();
@@ -483,12 +476,8 @@ async fn automation_settlement_warning_preserves_usage_cleanup_and_queued_work()
     let _subscriber = tracing::dispatcher::set_default(&dispatch);
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     let execution = Arc::new(RecordingAgentExecution::default());
-    let (service, _, store, queue) = test_service_with_storage(
-        execution.clone(),
-        Arc::new(RecordingAgentCoordinator),
-        storage.clone(),
-    )
-    .await;
+    let (service, _, store, queue) =
+        test_service_with_storage(execution.clone(), storage.clone()).await;
     service
         .install_automation(store.automation_store())
         .unwrap();
@@ -615,12 +604,8 @@ async fn explicit_automation_without_registration_keeps_completion_and_publishes
             extra_rich_input: vec![agent_protocol::AgentUserContentKind::SkillSelection],
             ..Default::default()
         });
-        let (service, timeline, store, queue) = test_service_with_storage(
-            execution.clone(),
-            Arc::new(RecordingAgentCoordinator),
-            storage,
-        )
-        .await;
+        let (service, timeline, store, queue) =
+            test_service_with_storage(execution.clone(), storage).await;
         service
             .install_automation(store.automation_store())
             .unwrap();
@@ -712,12 +697,8 @@ async fn failed_projection_and_settlement_retry_without_another_submission() {
             .unwrap(),
     );
     let execution = Arc::new(RecordingAgentExecution::default());
-    let (service, _, store, queue) = test_service_with_storage(
-        execution.clone(),
-        Arc::new(RecordingAgentCoordinator),
-        storage.clone(),
-    )
-    .await;
+    let (service, _, store, queue) =
+        test_service_with_storage(execution.clone(), storage.clone()).await;
     create_test_session_record(&service, store.clone()).await;
     sqlx::query("CREATE TRIGGER reject_projection BEFORE UPDATE OF delivered_offset ON sessions BEGIN SELECT RAISE(FAIL,'projection-unavailable'); END").execute(talos_store::test_fixtures::pool(&execution_journal(&execution))).await.unwrap();
     *execution.hold_running_turn.lock().unwrap() = true;
@@ -936,12 +917,8 @@ async fn disconnected_dispatch(fault: crate::test_runtime::AdmissionFault) {
 async fn unknown_command_replays_execution_admission_before_rebuilding_input() {
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     let execution = Arc::new(RecordingAgentExecution::default());
-    let (service, _, store, _) = test_service_with_storage(
-        execution.clone(),
-        Arc::new(RecordingAgentCoordinator),
-        storage.clone(),
-    )
-    .await;
+    let (service, _, store, _) =
+        test_service_with_storage(execution.clone(), storage.clone()).await;
     *execution.admission_fault.lock().unwrap() = crate::test_runtime::AdmissionFault::AfterCommit;
     create_test_session_record(&service, store.clone()).await;
     let request = StartTurnRequest {

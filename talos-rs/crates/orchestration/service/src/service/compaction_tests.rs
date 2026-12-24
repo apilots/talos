@@ -1,4 +1,5 @@
 use super::*;
+use agent_protocol::AgentRunParams;
 use talos_error::SessionOwnerKind;
 use talos_run_control::SessionOwner;
 
@@ -11,7 +12,6 @@ async fn dropped_compaction_request_holds_session_until_background_work_settles(
             reached: reached.clone(),
             release: release.clone(),
         }),
-        Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
     )
     .await;
@@ -79,13 +79,11 @@ async fn explicit_compaction_returns_original_failure_after_durable_settlement()
         "Compaction provider disconnected",
         std::io::Error::other("original transport failure"),
     );
-    let coordinator = Arc::new(TestAgentCoordinator {});
-    let (service, _store) = test_application_with_coordinator(
+    let (service, _store) = test_application(
         TestAgentExecution::fixture(TestAgentExecutionMode::Compaction {
             usage: TokenUsage::default(),
             error: Some(original.clone()),
         }),
-        coordinator,
         configured_test_config(),
     )
     .await;
@@ -192,7 +190,6 @@ async fn compaction_preserves_measured_context_and_accumulates_existing_usage() 
                 usage: compaction_usage.clone(),
                 error: None,
             }),
-            Arc::new(TestAgentCoordinator {}),
             configured_test_config(),
         )
         .await;

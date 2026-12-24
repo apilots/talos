@@ -72,7 +72,6 @@ async fn local_project_details_are_persisted_in_project_store() {
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     let (service, _) = test_application_with_storage(
         TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
-        Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
         None,
         storage.clone(),
@@ -165,7 +164,6 @@ async fn project_stores_full_details_and_directory_can_be_reused_after_deletion(
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     let (service, _) = test_application_with_storage(
         TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
-        Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
         None,
         storage.clone(),
@@ -247,7 +245,6 @@ async fn embedded_files_fixture() -> (
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     let (service, _) = test_application_with_storage(
         TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
-        Arc::new(TestAgentCoordinator {}),
         config,
         None,
         storage.clone(),
@@ -479,7 +476,6 @@ async fn project_delete_is_blocked_by_registered_session_until_removed() {
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     let (service, store) = test_application_with_storage(
         TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
-        Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
         None,
         storage.clone(),

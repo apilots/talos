@@ -1,6 +1,6 @@
 //! Session automation policy. The original Turn owner performs all execution.
 use super::message_queue::SessionMessageQueueService;
-use crate::execution::ExecutionEngine;
+use crate::turn::AgentExecutionDriver;
 use agent_protocol::AgentContext;
 mod goal;
 mod management;
@@ -237,7 +237,7 @@ impl SessionAutomationService {
     }
     pub(crate) async fn enqueue_loop(
         &self,
-        execution: &ExecutionEngine,
+        execution: &AgentExecutionDriver,
         session: &AgentContext,
         task: &SessionLoop,
     ) -> TalosResult<()> {
@@ -268,7 +268,7 @@ impl SessionAutomationService {
     }
     async fn enqueue_prepared_loop(
         &self,
-        execution: &ExecutionEngine,
+        execution: &AgentExecutionDriver,
         session: &AgentContext,
         task: &SessionLoop,
         input: AgentUserInput,
@@ -381,7 +381,7 @@ impl SessionAutomationService {
 
 pub(crate) use tool::ModelControl;
 
-impl ExecutionEngine {
+impl AgentExecutionDriver {
     pub(crate) fn automation_service(&self) -> TalosResult<&SessionAutomationService> {
         let store = self.execution_store.as_ref().ok_or_else(|| {
             TalosError::new(
@@ -400,7 +400,7 @@ impl ExecutionEngine {
     }
 }
 
-impl ExecutionEngine {
+impl AgentExecutionDriver {
     /// Preserve updated idle settings even when the Session has no automation.
     /// A binding alone does not create or schedule any automation.
     pub(crate) async fn refresh_automation_context(

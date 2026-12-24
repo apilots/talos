@@ -56,7 +56,7 @@ fn hold_a(service: &TalosService, locks: &std::path::Path) -> SessionLease {
 
 #[tokio::test]
 async fn foreign_timeline_reads_replay_execution_facts_without_advancing_delivery() {
-    let fixture = Fixture::new(coordinator()).await;
+    let fixture = Fixture::new().await;
     let projected = backlog(&fixture).await;
     let locks = tempfile::tempdir().unwrap();
     let _foreign = hold_a(&fixture.service, locks.path());

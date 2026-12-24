@@ -28,7 +28,7 @@ impl SubagentService {
         let caller = self.authorize_caller(&request.caller).await?;
         let path = caller.path.join(&request.task_name)?;
         let (host, peer) = self.execution(&request.caller)?;
-        let execution = &host.execution;
+        let execution = host.execution()?;
         let limit = execution.subagent_depth();
         if path.depth() > limit {
             return Err(TalosError::new(
@@ -83,7 +83,7 @@ impl SubagentService {
     }
 
     async fn child_model(
-        execution: &crate::execution::ExecutionEngine,
+        execution: &crate::turn::AgentExecutionDriver,
         parent: &AgentContext,
         selection: Option<ModelSelection>,
     ) -> TalosResult<ModelSelection> {
@@ -93,7 +93,7 @@ impl SubagentService {
             model_selection: Some(selection.clone()),
             user_permission_mode: parent.permission_mode,
         })?;
-        let key = crate::execution::session_instance_key(&parent.session);
+        let key = crate::turn::session_instance_key(&parent.session);
         let Some(catalog) = execution
             .harness(&key)?
             .model_catalog(parent.session.workspace.clone(), false)
@@ -173,7 +173,7 @@ impl SubagentService {
     ) -> TalosResult<talos_types::AgentTurnRef> {
         let authorized = self.authorize_caller(caller).await?;
         let (host, peer) = self.execution(caller)?;
-        let execution = &host.execution;
+        let execution = host.execution()?;
         let parent = execution.child_parent(&self.session, &peer)?;
         let mut context = parent.context().clone();
         context.session.session_id = child.subagent.session_id.clone();
@@ -202,7 +202,11 @@ impl SubagentService {
             chrono::Utc::now().timestamp(),
         )?;
         let binder = host.child_resources(self.session.clone());
-        let run = binding
+        let service = self.clone();
+        let caller_ref = caller.clone();
+        let before_commit =
+            Box::pin(async move { service.authorize_caller(&caller_ref).await.map(|_| ()) });
+        let completion = binding
             .start(
                 execution,
                 AgentRunParams {
@@ -215,10 +219,10 @@ impl SubagentService {
                     automation_origin: None,
                 },
                 binder,
+                Some(before_commit),
             )
             .await?;
-        self.authorize_caller(caller).await?;
-        run.admission.permit.consume().await?;
+        drop(completion);
         // The journal remains authoritative after the Tool releases its receivers.
         Ok(identity)
     }

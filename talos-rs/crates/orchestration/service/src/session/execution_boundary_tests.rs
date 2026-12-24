@@ -1,28 +1,24 @@
 //! Execution idleness controls manager transfer independently of product copies and Sync.
 use super::*;
-use crate::coordinator::AgentCoordinator;
 use crate::test_support::{
     admit_empty_user_turn, canonical_event, complete_test_turn, ProjectTestEvents,
     TestExecutionEvents,
 };
 use agent_protocol::SessionExecutionState;
-use agent_protocol::{
-    AgentAdmission, AgentInputParams, AgentInterruptParams, AgentRunExecution, AgentRunParams,
-};
-use talos_agent_api::AgentInterruptOutcome;
+use std::sync::Mutex;
 use talos_types::SessionHistoryCursor;
 
 const SOURCE: &str = "6bdff1a0-1439-4197-a4bb-1a2316371041";
 const DESTINATION: &str = "f76e548e-47b6-46dd-9aef-6441c9e89d64";
 
-struct BoundaryCoordinator {
+struct BoundaryState {
     state: Mutex<SessionExecutionState>,
 }
 
 async fn fixture() -> (
     super::super::SessionService,
     SessionRecord,
-    Arc<BoundaryCoordinator>,
+    Arc<BoundaryState>,
     tempfile::TempDir,
 ) {
     let cursor = SessionHistoryCursor {
@@ -31,7 +27,7 @@ async fn fixture() -> (
         completed_event_sequence: 42,
     };
     let (store, projects) = sqlite_stores().await;
-    let coordinator = Arc::new(BoundaryCoordinator {
+    let boundary = Arc::new(BoundaryState {
         state: Mutex::new(SessionExecutionState {
             history_cursor: cursor.clone(),
             active_turn: None,
@@ -43,24 +39,27 @@ async fn fixture() -> (
     let mut config = config_with_model("anthropic", "test-model")
         .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().into()));
     config.apply_derived_paths();
-    let service = super::super::SessionService::new(
-        store.clone(),
-        projects,
-        crate::test_support::with_local_environment(
-            coordinator.clone(),
-            Arc::new(
-                crate::manager::Manager::new(
-                    Arc::new(std::sync::RwLock::new(config)),
-                    Some(home.path().into()),
-                )
-                .with_execution_history(Arc::new(
-                    talos_store::SqliteExecutionStore::open(&home.path().join("history.sqlite"))
-                        .await
-                        .unwrap(),
-                )),
-            ),
-        ),
+    let environment = Arc::new(
+        crate::manager::Manager::new(
+            Arc::new(std::sync::RwLock::new(config)),
+            Some(home.path().into()),
+        )
+        .with_execution_history(Arc::new(
+            talos_store::SqliteExecutionStore::open(&home.path().join("history.sqlite"))
+                .await
+                .unwrap(),
+        )),
     );
+    let state_reader = boundary.clone();
+    let mut capabilities = crate::turn::ExecutionCapabilities::with_environment(environment);
+    capabilities.test_faults = Some(Arc::new(crate::test_runtime::TestExecutionFaults {
+        read_state_fault: Some(Arc::new(move |_| {
+            let state = state_reader.state.lock().unwrap().clone();
+            Box::pin(async move { Ok(Some(state)) })
+        })),
+        ..Default::default()
+    }));
+    let service = super::super::SessionService::new(store.clone(), projects, None, &capabilities);
     service.set_coordinator_id(DESTINATION.into());
     let record = service
         .create_session(create_session_params(source(), "default", None))
@@ -91,8 +90,8 @@ async fn fixture() -> (
             .unwrap(),
         0
     );
-    assert_eq!(coordinator.state.lock().unwrap().history_cursor, cursor);
-    (service, record, coordinator, home)
+    assert_eq!(boundary.state.lock().unwrap().history_cursor, cursor);
+    (service, record, boundary, home)
 }
 
 #[tokio::test]
@@ -164,25 +163,6 @@ async fn stale_product_projection_cannot_override_an_idle_execution() {
         record.id
     );
 }
-
-crate::test_support::impl_noop_agent_coordinator!(BoundaryCoordinator {
-    async fn read_session_execution_state(
-        &self,
-        _: AgentSessionContext,
-    ) -> TalosResult<Option<SessionExecutionState>> {
-        Ok(Some(self.state.lock().unwrap().clone()))
-    }
-
-    async fn interrupt(&self, _params: AgentInterruptParams) -> TalosResult<AgentInterruptOutcome> {
-        Ok(AgentInterruptOutcome::Cancelled)
-    }
-
-    async fn compact_session(&self, _params: AgentContext) -> TalosResult<AgentRunExecution> {
-        unreachable!("Agent compaction is outside this test scenario")
-    }
-
-
-});
 
 #[tokio::test]
 async fn history_generation_comes_from_the_execution_store() {

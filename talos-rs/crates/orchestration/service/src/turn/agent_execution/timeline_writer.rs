@@ -13,6 +13,9 @@ impl AgentExecutionDriver {
         active: ActiveTimelineStream,
         mut events: AgentProgressEventReceiver,
         settlement: AgentRunSettlementReceiver,
+        _session: &agent_protocol::AgentSessionContext,
+        identity: &talos_agent_api::AgentTurnRef,
+        cleanup_state: super::settlement::TurnCleanupState,
     ) -> TalosResult<AgentRunSettlement> {
         let mut batch = Vec::with_capacity(64);
         loop {
@@ -32,6 +35,15 @@ impl AgentExecutionDriver {
             Ok(settlement) => settlement,
             Err(error) => return self.recover_failed_execution(&active, &error).await,
         };
+        let is_confirmed = !matches!(
+            &settlement,
+            AgentRunSettlement::Finished { result: Err(error), .. }
+                if error.is_code(talos_error::ErrorCode::RunCleanupUnconfirmed)
+        );
+        if is_confirmed {
+            self.release_cleanup_state(&cleanup_state, identity, &settlement)
+                .await;
+        }
         let terminal_finished = matches!(&settlement, AgentRunSettlement::Finished { .. });
         self.deliver_final_events(&active.session, &active, terminal_finished)
             .await?;
@@ -52,7 +64,6 @@ impl AgentExecutionDriver {
         let mut attempts = 0;
         while attempts < 50 {
             let page = self
-                .coordinator
                 .read_session_events(AgentSessionEventsParams {
                     session: active.session.clone(),
                     after_cursor: after_cursor.clone(),

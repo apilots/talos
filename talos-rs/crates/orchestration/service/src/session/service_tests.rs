@@ -1,10 +1,8 @@
 use crate::test_support::test_session_record;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use agent_protocol::{AgentContext, AgentSessionContext};
-use async_trait::async_trait;
 use talos_agent_api::AgentTurnRef;
-use talos_error::TalosResult;
 use talos_store::project::{ProjectRecord, ProjectStore, SqliteProjectStore};
 use talos_store::session::{SessionQuery, SessionRecord, SessionStore, SqliteSessionStore};
 use talos_types::talos::{SessionSource, SessionSourceProvider, SessionSourceType};
@@ -27,7 +25,19 @@ async fn sqlite_stores() -> (Arc<SqliteSessionStore>, Arc<SqliteProjectStore>) {
 
 async fn isolated_session_service(config: talos_types::TalosConfig) -> super::SessionService {
     let (sessions, projects) = sqlite_stores().await;
-    crate::test_support::session_service(sessions, projects, config).await
+    let (service, dir) = crate::test_support::session_service(sessions, projects, config).await;
+    Box::leak(Box::new(dir));
+    service
+}
+
+async fn leaked_session_service(
+    sessions: Arc<SqliteSessionStore>,
+    projects: Arc<SqliteProjectStore>,
+    config: talos_types::TalosConfig,
+) -> super::SessionService {
+    let (service, dir) = crate::test_support::session_service(sessions, projects, config).await;
+    Box::leak(Box::new(dir));
+    service
 }
 
 async fn seed_project(
@@ -99,7 +109,7 @@ async fn agent_context_is_built_once_from_session_authorities() {
     let mut expected_workspace = config.resolve_workspace("default", "user-1").unwrap();
     expected_workspace.root.clear();
     let (sessions, projects) = sqlite_stores().await;
-    let service = crate::test_support::session_service(sessions, projects.clone(), config).await;
+    let service = leaked_session_service(sessions, projects.clone(), config).await;
     let project = seed_project(&service, &projects, "user-1").await;
     let mut session = service
         .create_session(create_session_params(source(), "agent-1", None))
@@ -253,23 +263,23 @@ async fn create_session_permission_override_wins_over_configured_default() {
 async fn runtime_config_reload_changes_new_session_default_model() {
     let base_config = config_with_model("anthropic", "old-model");
     let runtime_config = Arc::new(std::sync::RwLock::new(base_config.clone()));
-    let coordinator = crate::test_support::with_local_environment(
-        Arc::new(crate::test_support::NoopAgentCoordinator),
-        Arc::new(
-            crate::manager::Manager::new(runtime_config.clone(), Some(std::env::temp_dir()))
-                .with_execution_history(Arc::new(
-                    talos_store::SqliteExecutionStore::open(
-                        &tempfile::tempdir().unwrap().path().join("execution.sqlite"),
-                    )
-                    .await
-                    .unwrap(),
-                )),
-        ),
+    let home = tempfile::tempdir().unwrap();
+    let history = Arc::new(
+        talos_store::SqliteExecutionStore::open(&home.path().join("execution.sqlite"))
+            .await
+            .unwrap(),
     );
+    let environment = Arc::new(
+        crate::manager::Manager::new(runtime_config.clone(), Some(std::env::temp_dir()))
+            .with_execution_history(history.clone()),
+    );
+    let mut capabilities = crate::turn::ExecutionCapabilities::with_environment(environment);
+    capabilities.execution_store = Some(history);
     let service = super::SessionService::new(
         Arc::new(SqliteSessionStore::in_memory().await.unwrap()),
         Arc::new(SqliteProjectStore::in_memory().await.unwrap()),
-        coordinator,
+        None,
+        &capabilities,
     );
     let llm = talos_config::LlmConfig {
         provider: "openai".to_string(),
@@ -305,23 +315,23 @@ async fn requested_session_model_wins_when_provider_is_unchanged() {
     base_config.llm.model = "old-default".to_string();
     base_config.llm.anthropic.models = vec![provider_model("old-default")];
     let runtime_config = Arc::new(std::sync::RwLock::new(base_config.clone()));
-    let coordinator = crate::test_support::with_local_environment(
-        Arc::new(crate::test_support::NoopAgentCoordinator),
-        Arc::new(
-            crate::manager::Manager::new(runtime_config.clone(), Some(std::env::temp_dir()))
-                .with_execution_history(Arc::new(
-                    talos_store::SqliteExecutionStore::open(
-                        &tempfile::tempdir().unwrap().path().join("execution.sqlite"),
-                    )
-                    .await
-                    .unwrap(),
-                )),
-        ),
+    let home = tempfile::tempdir().unwrap();
+    let history = Arc::new(
+        talos_store::SqliteExecutionStore::open(&home.path().join("execution.sqlite"))
+            .await
+            .unwrap(),
     );
+    let environment = Arc::new(
+        crate::manager::Manager::new(runtime_config.clone(), Some(std::env::temp_dir()))
+            .with_execution_history(history.clone()),
+    );
+    let mut capabilities = crate::turn::ExecutionCapabilities::with_environment(environment);
+    capabilities.execution_store = Some(history);
     let service = super::SessionService::new(
         Arc::new(SqliteSessionStore::in_memory().await.unwrap()),
         Arc::new(SqliteProjectStore::in_memory().await.unwrap()),
-        coordinator,
+        None,
+        &capabilities,
     );
     let mut llm = talos_config::LlmConfig {
         provider: "anthropic".to_string(),
@@ -410,18 +420,17 @@ async fn existing_session_keeps_persisted_selection_when_default_changes() {
         "old-default",
     )));
     let home = tempfile::tempdir().unwrap();
-    let manager = crate::manager::Manager::new(config.clone(), Some(home.path().to_owned()))
-        .with_execution_history(Arc::new(
-            talos_store::SqliteExecutionStore::open(&home.path().join("execution.sqlite"))
-                .await
-                .unwrap(),
-        ));
-    let initial = config.read().unwrap().clone();
-    let mut service = isolated_session_service(initial).await;
-    service.coordinator = crate::test_support::with_local_environment(
-        Arc::new(crate::test_support::NoopAgentCoordinator),
-        Arc::new(manager),
+    let history = Arc::new(
+        talos_store::SqliteExecutionStore::open(&home.path().join("execution.sqlite"))
+            .await
+            .unwrap(),
     );
+    let manager = crate::manager::Manager::new(config.clone(), Some(home.path().to_owned()))
+        .with_execution_history(history.clone());
+    let mut capabilities = crate::turn::ExecutionCapabilities::with_environment(Arc::new(manager));
+    capabilities.execution_store = Some(history);
+    let (sessions, projects) = sqlite_stores().await;
+    let service = super::SessionService::new(sessions, projects, None, &capabilities);
     let original = service
         .create_session(create_session_params(source(), "default", None))
         .await
@@ -553,7 +562,7 @@ async fn create_session_rejects_an_empty_workspace_binding() {
 #[tokio::test]
 async fn create_session_persists_an_optional_owned_project_binding() {
     let (store, projects) = sqlite_stores().await;
-    let service = crate::test_support::session_service(
+    let service = leaked_session_service(
         store.clone(),
         projects.clone(),
         config_with_model("anthropic", "claude-3-5-sonnet"),
@@ -584,7 +593,7 @@ async fn create_session_persists_an_optional_owned_project_binding() {
 #[tokio::test]
 async fn create_session_rejects_missing_or_cross_user_project_bindings() {
     let (store, projects) = sqlite_stores().await;
-    let service = crate::test_support::session_service(
+    let service = leaked_session_service(
         store.clone(),
         projects.clone(),
         config_with_model("anthropic", "claude-3-5-sonnet"),
@@ -625,7 +634,7 @@ async fn session_with_usage(
     let storage = talos_store::in_memory_storage().await.unwrap();
     let sessions = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
     let projects = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
-    let service = crate::test_support::session_service(sessions, projects, config).await;
+    let service = leaked_session_service(sessions, projects, config).await;
     service
         .session_store
         .insert_session_record(&record)
@@ -640,31 +649,26 @@ async fn session_with_usage(
 async fn model_selection_change_preserves_usage() {
     let mut config = config_with_model("anthropic", "model-a");
     config.llm.anthropic.models.push(provider_model("model-b"));
-    use crate::test_support::recording_provider::{
-        RecordingAgentCoordinator, RecordingAgentExecution, RecordingProvider,
-    };
-    let (mut service, session, storage) = session_with_usage(config.clone()).await;
-    let (coordinator, journal) = crate::test_runtime::durable_with_provider_and_fault_and_queue(
-        storage.pool().clone(),
-        Arc::new(RecordingAgentCoordinator),
-        RecordingProvider::new(Arc::new(RecordingAgentExecution::default())),
-        Default::default(),
-        crate::SessionMessageQueueService::new(10).unwrap(),
-        config.clone(),
-        Default::default(),
-    )
-    .await;
-    let environment = crate::manager::Manager::new(
-        Arc::new(std::sync::RwLock::new(config.clone())),
-        Some(std::env::temp_dir()),
-    )
-    .with_execution_history(journal.clone())
-    .with_worktrees(Arc::new(crate::workspace::WorktreeService::new(
-        journal,
-        config.talos_paths().talos_home.clone(),
-    )));
-    service.coordinator =
-        crate::test_support::with_local_environment(coordinator, Arc::new(environment));
+    use crate::test_support::recording_provider::{RecordingAgentExecution, RecordingProvider};
+    let (base_service, session, storage) = session_with_usage(config.clone()).await;
+    let (capabilities, _journal, _faults) =
+        crate::test_runtime::execution_capabilities_with_provider(
+            storage.pool().clone(),
+            RecordingProvider::new(Arc::new(RecordingAgentExecution::default())),
+            Arc::default(),
+            crate::SessionMessageQueueService::new(10).unwrap(),
+            config.clone(),
+            None,
+            None,
+            None,
+        )
+        .await;
+    let service = super::SessionService::new(
+        base_service.session_store.clone(),
+        base_service.project_store.clone(),
+        None,
+        &capabilities,
+    );
     service
         .patch_session(
             session.clone(),
@@ -768,7 +772,8 @@ async fn list_sessions_and_load_record_hydrate_unified_columns_without_execution
     let service = super::SessionService::new(
         sessions.clone(),
         projects,
-        Arc::new(crate::test_support::NoopAgentCoordinator),
+        None,
+        &crate::turn::ExecutionCapabilities::default(),
     );
     let model = ModelSelection::without_reasoning(ModelRef {
         provider: "anthropic".to_string(),

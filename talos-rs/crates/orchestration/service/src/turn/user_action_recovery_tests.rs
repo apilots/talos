@@ -44,11 +44,7 @@ async fn restarted_manager() -> (
         .await
         .unwrap()
         .unwrap();
-    service.execution = AgentExecutionDriver::new(
-        service.execution.coordinator.clone(),
-        events,
-        service.execution.sessions.clone(),
-    );
+    service.execution = service.execution.restarted_copy(events);
     (service, execution, store, active)
 }
 

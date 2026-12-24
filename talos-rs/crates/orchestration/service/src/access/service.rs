@@ -1,13 +1,11 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::coordinator::AgentCoordinator;
 use talos_error::{TalosError, TalosResult};
 use talos_store::project::ProjectRecord;
 use talos_store::session::{SessionQuery, SessionRecord};
 use talos_types::{
-    ModelSelection, ProjectPatch, SessionConf, SessionInfo, SessionListRequest, SessionPatch,
-    UserPermissionMode,
+    ModelSelection, ProjectPatch, SessionConf, SessionListRequest, SessionPatch, UserPermissionMode,
 };
 
 use super::types::Actor;
@@ -16,10 +14,11 @@ use crate::session::{CreateSessionParams, SessionService};
 
 #[derive(Clone)]
 pub(crate) struct ResourceAccessService {
-    coordinator: Arc<dyn AgentCoordinator>,
     sessions: Arc<SessionService>,
     projects: Arc<ProjectService>,
     nodes: Option<crate::NodeAccess>,
+    harnesses: Option<crate::agent::InstanceHarnesses>,
+    management_targets: Option<Arc<std::collections::HashSet<talos_agent::ProviderInstanceKey>>>,
     runtime_policy: talos_types::RuntimePolicy,
 }
 
@@ -63,21 +62,18 @@ pub(crate) struct CreateSessionRequest {
 }
 
 impl ResourceAccessService {
-    pub(crate) fn coordinator(&self) -> &dyn AgentCoordinator {
-        self.coordinator.as_ref()
-    }
-
     pub(crate) fn with_services(
-        coordinator: Arc<dyn AgentCoordinator>,
         sessions: Arc<SessionService>,
         projects: Arc<ProjectService>,
         nodes: Option<crate::NodeAccess>,
+        capabilities: &crate::turn::ExecutionCapabilities,
     ) -> Self {
         Self {
-            coordinator,
             sessions,
             projects,
             nodes,
+            harnesses: capabilities.harnesses.clone(),
+            management_targets: capabilities.management_targets.clone(),
             runtime_policy: talos_types::RuntimePolicy::SharedServer,
         }
     }
@@ -319,14 +315,13 @@ impl ResourceAccessService {
                 params.current_directory.as_ref(),
             )
             .await?;
-        self.coordinator
-            .ensure_new_session_eligible(
-                provider_kind,
-                bound_agent_id.as_deref(),
-                &actor.user_id,
-                preferred,
-            )
-            .await?;
+        self.ensure_new_session_eligible(
+            actor,
+            provider_kind,
+            bound_agent_id.as_deref(),
+            preferred,
+        )
+        .await?;
         let environment = self
             .local_environment(actor, talos_types::LOCAL_COMPUTER_ID)
             .await?;
@@ -489,40 +484,85 @@ impl ResourceAccessService {
             })
     }
 
-    pub(crate) async fn clear_session(
+    pub(crate) async fn ensure_new_session_eligible(
         &self,
-        session: SessionRecord,
-        expected_history_cursor: talos_types::SessionHistoryCursor,
-    ) -> TalosResult<SessionInfo> {
-        let context = self.sessions.build_agent_session_context(&session).await?;
-        self.coordinator
-            .clear_session(context, expected_history_cursor)
-            .await?;
-        let record = self.sessions.resolve_settings(session).await?;
-        self.sessions.session_info(&record).await
-    }
-
-    pub(crate) async fn close_session(&self, session: SessionRecord) -> TalosResult<()> {
-        self.sessions
-            .ensure_execution_supported(&session.id)
-            .await?;
-        let (context, expected_history_cursor) =
-            self.sessions.ensure_session_idle(&session).await?;
-        self.coordinator
-            .close_session(context, expected_history_cursor)
-            .await?;
-        Ok(())
-    }
-
-    pub(crate) async fn retire_session(
-        &self,
-        session: &SessionRecord,
-        expected_history_cursor: talos_types::SessionHistoryCursor,
+        actor: &Actor,
+        provider_kind: talos_types::AgentProviderKind,
+        bound_agent_id: Option<&str>,
+        target_node_id: Option<&str>,
     ) -> TalosResult<()> {
-        let context = self.sessions.build_agent_session_context(session).await?;
-        self.coordinator
-            .retire_session(context, expected_history_cursor)
-            .await
+        if let Some(nodes) = &self.nodes {
+            if let Some(node_id) = target_node_id {
+                nodes.validate_environment_node(node_id).await?;
+            } else {
+                nodes.ensure_local_computer_available().await?;
+            }
+        }
+        match bound_agent_id {
+            None => {
+                let key = talos_agent::ProviderInstanceKey::Shared(provider_kind);
+                if let Some(targets) = &self.management_targets {
+                    if !targets.contains(&key) {
+                        return Err(TalosError::new(
+                            talos_error::ErrorCode::ProviderUnavailable,
+                            format!("Provider '{provider_kind}' is unavailable on this Computer."),
+                        ));
+                    }
+                    Ok(())
+                } else if let Some(harnesses) = &self.harnesses {
+                    harnesses.harness(&key).map(drop)
+                } else {
+                    Err(TalosError::new(
+                        talos_error::ErrorCode::ServiceUnavailable,
+                        "Execution runtime is unavailable",
+                    ))
+                }
+            }
+            Some(agent_id) => {
+                if agent_id.trim().is_empty() {
+                    return Err(TalosError::new(
+                        talos_error::ErrorCode::InvalidRequest,
+                        "Agent ID cannot be empty",
+                    ));
+                }
+                if self.harnesses.is_none() && self.management_targets.is_none() {
+                    return Err(TalosError::new(
+                        talos_error::ErrorCode::ServiceUnavailable,
+                        "Execution runtime is unavailable",
+                    ));
+                }
+                let environment = self
+                    .local_environment(actor, talos_types::LOCAL_COMPUTER_ID)
+                    .await?;
+                let info = environment
+                    .read_agent_definition(
+                        crate::access::environment_context(actor),
+                        agent_protocol::AgentDefinitionReadParams {
+                            agent_id: agent_id.to_owned(),
+                        },
+                    )
+                    .await?;
+                if info.provider_kind != provider_kind {
+                    return Err(TalosError::new(
+                        talos_error::ErrorCode::PermissionDenied,
+                        "Agent Session binding does not match request",
+                    ));
+                }
+                if !info.enabled {
+                    return Err(TalosError::new(
+                        talos_error::ErrorCode::Conflict,
+                        "This Agent is disabled for new conversations.",
+                    ));
+                }
+                if !info.provider_available {
+                    return Err(TalosError::new(
+                        talos_error::ErrorCode::ProviderUnavailable,
+                        "Agent Provider is unavailable on this Computer.",
+                    ));
+                }
+                Ok(())
+            }
+        }
     }
 
     pub(crate) async fn list_projects(
@@ -586,7 +626,7 @@ impl ResourceAccessService {
                 .await?;
         }
         Ok(DesktopMediaEnvironment(
-            self.coordinator
+            self.sessions
                 .local_environment(node_id, &actor.user_id)
                 .await?,
         ))
@@ -598,7 +638,7 @@ impl ResourceAccessService {
         node_id: &str,
     ) -> TalosResult<Arc<dyn agent_protocol::NodeEnvironment>> {
         self.ensure_local_access(actor, node_id).await?;
-        self.coordinator
+        self.sessions
             .local_environment(node_id, &actor.user_id)
             .await
     }
@@ -606,7 +646,7 @@ impl ResourceAccessService {
     async fn ensure_local_environment_access(&self, actor: &Actor) -> TalosResult<()> {
         self.ensure_local_access(actor, talos_types::LOCAL_COMPUTER_ID)
             .await?;
-        self.coordinator
+        self.sessions
             .ensure_local_environment_available(talos_types::LOCAL_COMPUTER_ID, &actor.user_id)
             .await
     }

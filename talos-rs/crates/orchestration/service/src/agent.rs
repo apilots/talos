@@ -94,25 +94,24 @@ impl crate::runtime::ExecutionRuntime {
         self.agents.clone()
     }
 
-    pub fn local_execution_engine(
-        &self,
-        host: &ExecutionHost,
-        coordinator_id: &str,
-    ) -> TalosResult<crate::coordinator::LocalExecutionEngine> {
-        self.ensure_execution_host(host)?;
-        host.execution.ensure_active()?;
-        Ok(crate::coordinator::LocalExecutionEngine {
-            engine: host.execution.clone(),
-            coordinator_id: coordinator_id.to_owned(),
-            bind: host.local_resources(),
-        })
-    }
-
     pub fn local_environment(
         &self,
         host: &ExecutionHost,
     ) -> TalosResult<Arc<dyn agent_protocol::NodeEnvironment>> {
         self.ensure_execution_host(host)?;
-        host.execution.local_environment()
+        if host.is_finished() {
+            return Err(TalosError::new(
+                ErrorCode::ServiceUnavailable,
+                "Execution entry has stopped.",
+            ));
+        }
+        Ok(crate::runtime::environment::LocalEnvironment::build(
+            host.environment.clone(),
+            host.session_gate.clone(),
+            Some(self.execution_store.clone()),
+            host.session_owner(),
+            host.finished.clone(),
+            false,
+        ))
     }
 }

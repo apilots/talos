@@ -20,15 +20,55 @@ impl TalosService {
             .as_deref()
             .map(Actor::regular)
             .unwrap_or_else(Actor::auth_disabled);
-        let environment = self
-            .access
-            .coordinator()
-            .local_environment(node, &actor.user_id)
-            .await?;
+        let environment = self.access.local_environment(&actor, node).await?;
         let result = environment
             .retain_profile(crate::access::environment_context(&actor), request)
             .await?;
         Ok(Some(result.deleted))
+    }
+
+    pub async fn form_dream_memory(
+        &self,
+        params: agent_protocol::DreamMemoryParams,
+    ) -> ServiceResult<agent_protocol::DreamMemoryResult> {
+        self.turns.form_dream_memory(params).await
+    }
+
+    pub async fn generate_session_title(
+        &self,
+        params: agent_protocol::AgentSessionTitleParams,
+    ) -> ServiceResult<Option<agent_protocol::AgentSessionTitleResult>> {
+        self.turns.execution.generate_session_title(params).await
+    }
+
+    pub async fn read_session_execution_state(
+        &self,
+        session: agent_protocol::AgentSessionContext,
+    ) -> ServiceResult<Option<agent_protocol::SessionExecutionState>> {
+        self.turns
+            .execution
+            .read_session_execution_state(session)
+            .await
+    }
+
+    pub async fn local_execution_environment(
+        &self,
+        actor: &Actor,
+        node_id: &str,
+    ) -> ServiceResult<Arc<dyn agent_protocol::NodeEnvironment>> {
+        self.access.local_environment(actor, node_id).await
+    }
+
+    pub async fn ensure_new_session_eligible(
+        &self,
+        actor: &Actor,
+        provider_kind: talos_types::AgentProviderKind,
+        bound_agent_id: Option<&str>,
+        target_node_id: Option<&str>,
+    ) -> ServiceResult<()> {
+        self.access
+            .ensure_new_session_eligible(actor, provider_kind, bound_agent_id, target_node_id)
+            .await
     }
 
     /// Refresh from the owning Computer without staging or rebuilding Server event bodies.

@@ -1,5 +1,4 @@
 use super::*;
-use crate::test_support::{with_local_environment, NoopAgentCoordinator};
 use talos_config::{TalosPaths, WorkspaceConfig, WorkspaceDefinition};
 use talos_store::{project::SqliteProjectStore, session::SqliteSessionStore};
 use talos_types::{TalosConfig, LOCAL_COMPUTER_ID};
@@ -28,17 +27,16 @@ async fn session_uses_local_catalog_and_saved_workspace_after_default_changes() 
             .await
             .unwrap(),
     );
-    let coordinator = with_local_environment(
-        Arc::new(NoopAgentCoordinator),
-        Arc::new(
-            crate::manager::Manager::new(config.clone(), Some(home.path().into()))
-                .with_execution_history(history.clone())
-                .with_worktrees(Arc::new(crate::workspace::WorktreeService::new(
-                    history,
-                    home.path().into(),
-                ))),
-        ),
+    let environment = Arc::new(
+        crate::manager::Manager::new(config.clone(), Some(home.path().into()))
+            .with_execution_history(history.clone())
+            .with_worktrees(Arc::new(crate::workspace::WorktreeService::new(
+                history.clone(),
+                home.path().into(),
+            ))),
     );
+    let mut capabilities = crate::turn::ExecutionCapabilities::with_environment(environment);
+    capabilities.execution_store = Some(history);
     let storage = talos_store::in_memory_storage_with_max_connections(5)
         .await
         .unwrap();
@@ -53,7 +51,8 @@ async fn session_uses_local_catalog_and_saved_workspace_after_default_changes() 
     let service = SessionService::new(
         store,
         Arc::new(SqliteProjectStore::new(storage).await.unwrap()),
-        coordinator,
+        Some(crate::NodeAccess::local(node_store, Default::default())),
+        &capabilities,
     );
     let record = service
         .create_session(CreateSessionParams {

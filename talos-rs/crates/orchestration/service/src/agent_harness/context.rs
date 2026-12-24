@@ -80,16 +80,6 @@ impl<P: AgentProvider> DefaultAgentHarness<P> {
         self.inner.execution_store.saved_session(session).await
     }
 
-    /// Resolve a read-only Session scope without binding policy or checking
-    /// new-Session eligibility (`enabled` / `conversation_session_id`).
-    pub(super) async fn read_scope(
-        &self,
-        session: AgentSessionContext,
-    ) -> AgentResult<AgentSessionContext> {
-        self.validate_session_context(&session)?;
-        Ok(self.saved_session(&session).await?.unwrap_or(session))
-    }
-
     pub(super) async fn maintenance_scope(
         &self,
         session: AgentSessionContext,

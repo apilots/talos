@@ -1,16 +1,20 @@
+use std::collections::HashSet;
+use std::sync::{Arc, RwLock};
+
 use sha2::{Digest, Sha256};
 
+use talos_agent::ProviderInstanceKey;
 use talos_agent_api::AgentUserInput;
 use talos_error::{TalosError, TalosResult};
 #[cfg(test)]
 use talos_types::StartTurnResponse;
 
-mod agent_execution;
+pub(crate) mod agent_execution;
 mod service;
 pub(crate) mod session_gate;
 mod types;
 
-pub(crate) use agent_execution::AgentExecutionDriver;
+pub(crate) use agent_execution::{durable_state_with, session_instance_key, AgentExecutionDriver};
 pub(crate) use agent_protocol::{completed_agent_user_input, completed_user_action_message};
 pub(crate) use service::{PlacementAccepted, TurnService};
 #[doc(hidden)]
@@ -18,6 +22,74 @@ pub use session_gate::SessionGate;
 pub(crate) use types::{PreparedTurnSubmission, TurnRetryParams};
 
 pub(crate) use agent_protocol::{validate_active_turn_input, validate_user_input};
+
+pub type ResourceGuardFuture = agent_protocol::AgentFuture<'static, TalosResult<Box<dyn Send>>>;
+pub type LocalResourceBinder =
+    Arc<dyn Fn(&agent_protocol::AgentSessionContext) -> ResourceGuardFuture + Send + Sync>;
+pub(crate) type QueueResourceBinder =
+    Arc<dyn Fn(&agent_protocol::AgentSessionContext, &str) -> ResourceGuardFuture + Send + Sync>;
+
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) type BeforeGateReleaseHook = Arc<
+    dyn Fn(&talos_types::AgentTurnRef) -> agent_protocol::AgentFuture<'static, ()> + Send + Sync,
+>;
+
+/// Injected optional execution capabilities for `TalosService`.
+/// When `execution_store` and `harnesses` are `None` (management-only mode),
+/// management and catalog calls work while Turn requests fail with `ServiceUnavailable`.
+#[derive(Clone, Default)]
+pub struct ExecutionCapabilities {
+    pub(crate) execution_store: Option<Arc<talos_store::SqliteExecutionStore>>,
+    pub(crate) harnesses: Option<crate::agent::InstanceHarnesses>,
+    pub(crate) management_targets: Option<Arc<HashSet<ProviderInstanceKey>>>,
+    pub(crate) config: Option<Arc<RwLock<talos_config::Config>>>,
+    pub(crate) worktrees: Option<Arc<crate::workspace::WorktreeService>>,
+    pub(crate) resource_binder: Option<LocalResourceBinder>,
+    pub(crate) session_gate: Option<SessionGate>,
+    pub(crate) session_owner: Option<talos_run_control::SessionOwner>,
+    pub environment: Option<Arc<dyn agent_protocol::NodeEnvironment>>,
+    pub(crate) host: Option<Arc<crate::runtime::ExecutionHost>>,
+    pub(crate) peer_id: Option<String>,
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) message_queue: Option<crate::agent::message_queue::SessionMessageQueueService>,
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) test_faults: Option<Arc<crate::test_runtime::TestExecutionFaults>>,
+}
+
+impl ExecutionCapabilities {
+    pub fn with_environment(environment: Arc<dyn agent_protocol::NodeEnvironment>) -> Self {
+        Self {
+            environment: Some(environment),
+            ..Self::default()
+        }
+    }
+
+    pub fn for_harness(
+        execution_store: Arc<talos_store::SqliteExecutionStore>,
+        harnesses: Vec<(ProviderInstanceKey, Arc<dyn agent_protocol::AgentHarness>)>,
+        environment: Arc<dyn agent_protocol::NodeEnvironment>,
+        worktrees: Arc<crate::workspace::WorktreeService>,
+        config: Arc<RwLock<talos_config::Config>>,
+        peer_id: impl Into<String>,
+    ) -> Self {
+        let data_dir = config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .talos_paths()
+            .data_dir
+            .clone();
+        Self {
+            execution_store: Some(execution_store),
+            harnesses: Some(crate::agent::InstanceHarnesses::new(harnesses)),
+            config: Some(config),
+            worktrees: Some(worktrees),
+            session_gate: Some(SessionGate::new(data_dir.join("execution-admission"))),
+            environment: Some(environment),
+            peer_id: Some(peer_id.into()),
+            ..Self::default()
+        }
+    }
+}
 fn validate_retry_request(request: &TurnRetryParams) -> TalosResult<()> {
     if request.client_message_id.trim().is_empty() {
         return Err(TalosError::new(

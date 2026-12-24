@@ -34,12 +34,8 @@ async fn waiting_input_replays_the_committed_response_without_claiming_twice() {
 async fn dynamic_tool_response_resumes_without_product_continuation_state() {
     let agent_execution = Arc::new(RecordingAgentExecution::default());
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
-    let (service, _event_service, store, _message_queue) = test_service_with_storage(
-        agent_execution.clone(),
-        Arc::new(RecordingAgentCoordinator),
-        storage.clone(),
-    )
-    .await;
+    let (service, _event_service, store, _message_queue) =
+        test_service_with_storage(agent_execution.clone(), storage.clone()).await;
     create_test_session_record(&service, store.clone()).await;
     seed_execution_fixture(
         &service,
@@ -247,7 +243,6 @@ async fn stale_user_action_response_cannot_reopen_a_terminal_turn() {
     .await;
     service
         .execution
-        .coordinator
         .interrupt(agent_protocol::AgentInterruptParams {
             provider_kind: test_session().provider_kind,
             bound_agent_id: test_session().bound_agent_id,

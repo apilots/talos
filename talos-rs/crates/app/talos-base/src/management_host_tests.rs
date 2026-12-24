@@ -2,7 +2,6 @@ use crate::application_host::{ApplicationHost, ApplicationStores, ProductRelayTa
 use std::sync::Arc;
 use talos_auth::{AuthService, CloudAuthService, OpenModeUserService};
 use talos_config::Config;
-use talos_service::coordinator::Coordinator;
 use talos_service::{NodeAccess, TalosService, TimelineEventService};
 use talos_store::node::SqliteNodeStore;
 use talos_store::project::{ProjectStore, SqliteProjectStore};
@@ -20,13 +19,11 @@ async fn test_host(
     let projects_impl = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
     let session_store: Arc<dyn SessionStore> = sessions_impl.clone();
     let project_store: Arc<dyn ProjectStore> = projects_impl;
-    let coordinator = Arc::new(Coordinator::new(session_store.clone(), nodes_impl.clone()));
     let config = Config::default();
     let auth_service: Arc<dyn AuthService> =
         Arc::new(CloudAuthService::new(config.cloud.api_base_url.clone()));
     let service = Arc::new(
         TalosService::new(
-            coordinator,
             NodeAccess::local(nodes_impl.clone(), Default::default()),
             session_store,
             project_store,

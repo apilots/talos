@@ -49,8 +49,7 @@ impl TurnService {
         let scope = context.session.clone();
         let reply = self
             .execution
-            .coordinator
-            .message_queue(context, command)
+            .message_queue_command(context, command)
             .await?;
         self.message_queue.publish(id, reply.queue.revision);
         let observe = reply.started.is_some() || (reply.active && !reply.queue.messages.is_empty());
@@ -150,8 +149,7 @@ impl TurnService {
         loop {
             let reply = self
                 .execution
-                .coordinator
-                .message_queue(context.clone(), QueueCommand::Watch(revision))
+                .message_queue_command(context.clone(), QueueCommand::Watch(revision))
                 .await?;
             self.message_queue.publish(id, reply.queue.revision);
             revision = reply.revision;

@@ -423,7 +423,6 @@ async fn execution_receipt_recovers_a_missing_product_result_notice() {
         );
         let (service, _, _journal) = test_application_with_execution_storage(
             TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
-            Arc::new(TestAgentCoordinator {}),
             config,
             None,
             storage.clone(),

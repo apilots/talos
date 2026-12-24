@@ -62,7 +62,6 @@ async fn unavailable_execution_cannot_serve_projected_timeline_or_active_turn() 
         crate::manager::Manager::new(Arc::new(std::sync::RwLock::new(config.clone())), None);
     let (service, store) = test_application_with_environment(
         TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionStateUnavailable),
-        Arc::new(TestAgentCoordinator {}),
         config,
         Some(Arc::new(manager)),
     )

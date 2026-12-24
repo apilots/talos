@@ -66,7 +66,6 @@ pub(super) async fn fixture_with_skills(
 ) -> (TalosService, Arc<AutomationStore>) {
     let (service, product, journal) = test_application_with_execution(
         TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
-        Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
     )
     .await;
@@ -86,12 +85,6 @@ pub(super) async fn fixture_with_skills(
         let context = service
             .sessions
             .build_agent_context(&record, AgentTurnRef::new(id, "fixture"))
-            .await
-            .unwrap();
-        service
-            .access
-            .coordinator()
-            .session_harness(&context.session)
             .await
             .unwrap();
         if let Some(skills) = resolver.take() {

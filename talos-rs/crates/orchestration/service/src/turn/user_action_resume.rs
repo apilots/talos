@@ -95,11 +95,7 @@ impl TurnService {
         let mut state = None;
         self.execution
             .event_service
-            .scan_history(
-                (self.execution.coordinator.as_ref(), &session),
-                identity,
-                1,
-                |fact| {
+            .scan_history(&session, identity, 1, |fact| {
                     if fact.event.identity != *identity {
                         return Ok(false);
                     }

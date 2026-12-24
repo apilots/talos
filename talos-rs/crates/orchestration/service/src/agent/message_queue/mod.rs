@@ -11,7 +11,7 @@ mod dispatch;
 pub(crate) use dispatch::LocalInputSource;
 
 use super::session::BoundSession;
-use crate::execution::{ExecutionEngine, QueueResourceBinder};
+use crate::turn::{AgentExecutionDriver, QueueResourceBinder};
 use agent_protocol::{AgentContext, QueueCommand, QueueReply};
 use std::{
     collections::HashMap,
@@ -50,7 +50,38 @@ impl SessionDispatch {
     }
 }
 
-impl ExecutionEngine {
+impl AgentExecutionDriver {
+    pub(crate) async fn message_queue_command(
+        &self,
+        mut context: AgentContext,
+        command: QueueCommand,
+    ) -> TalosResult<QueueReply> {
+        let peer = self.require_peer_id()?;
+        Self::validate_coordinator_id(&peer)?;
+        context.session = self.validate_local_session(context.session, false)?;
+        if self.management_targets.is_some() && !matches!(command, QueueCommand::RefreshBinding) {
+            return Err(TalosError::authorization_denied());
+        }
+        let binder = self.default_binder();
+        let bind: QueueResourceBinder = Arc::new(move |session, _| binder(session));
+        #[cfg(any(test, feature = "test-support"))]
+        let delivery = self
+            .test_faults
+            .as_ref()
+            .and_then(|faults| faults.queue_delivery.as_ref())
+            .filter(|_| matches!(command, QueueCommand::Start { .. }));
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(check) = delivery {
+            check(/*committed*/ false)?;
+        }
+        let reply = self.message_queue(context, &peer, command, bind).await?;
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(check) = delivery {
+            check(/*committed*/ true)?;
+        }
+        Ok(reply)
+    }
+
     pub(crate) fn forget_queue(&self, session: &str) -> TalosResult<()> {
         if let Some(policy) = self.automation.get() {
             policy.forget_session_dispatch(session);
@@ -113,7 +144,10 @@ impl ExecutionEngine {
                     let before = engine.message_queue.list(&id)?.revision;
                     let mut started = None;
                     if !matches!(command, QueueCommand::List | QueueCommand::Watch(_)) {
-                        let _ownership = engine.session_owner().pin(&id)?;
+                        let _ownership = engine
+                            .session_owner_opt()
+                            .map(|owner| owner.pin(&id))
+                            .transpose()?;
                         let _reservation = if refresh {
                             Some(
                                 engine
@@ -307,7 +341,7 @@ impl ExecutionEngine {
     }
 }
 
-impl ExecutionEngine {
+impl AgentExecutionDriver {
     pub(crate) fn notify_queue(&self, id: &str) {
         if let Some(state) = self
             .queue_dispatch

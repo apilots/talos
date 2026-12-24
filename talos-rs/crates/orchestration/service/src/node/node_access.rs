@@ -135,6 +135,54 @@ impl NodeAccess {
         }
     }
 
+    pub(crate) async fn validate_environment_node(&self, node_id: &str) -> TalosResult<()> {
+        if node_id.trim().is_empty() {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Node ID cannot be empty",
+            ));
+        }
+        if node_id != LOCAL_COMPUTER_ID {
+            return Err(TalosError::new(
+                ErrorCode::ResourceNotFound,
+                "Computer node was not found",
+            ));
+        }
+        self.ensure_local_computer_available().await
+    }
+
+    pub(crate) async fn ensure_local_computer_available(&self) -> TalosResult<()> {
+        match &self.kind {
+            ProductNodes::Local { store, .. } => {
+                let node = store.get(LOCAL_COMPUTER_ID).await?.ok_or_else(|| {
+                    TalosError::new(ErrorCode::ResourceNotFound, "Computer node was not found")
+                })?;
+                if node.mode() != NodeMode::Local
+                    || node.owner_user_id.is_some()
+                    || node.status != NodeStatus::Enabled
+                {
+                    return Err(TalosError::new(
+                        ErrorCode::ServiceUnavailable,
+                        "Bound Agent execution node is unavailable",
+                    ));
+                }
+                Ok(())
+            }
+            ProductNodes::Computer { local, .. } => {
+                if local.mode != NodeMode::Local
+                    || local.owner_user_id.is_some()
+                    || !local.available
+                {
+                    return Err(TalosError::new(
+                        ErrorCode::ServiceUnavailable,
+                        "Bound Agent execution node is unavailable",
+                    ));
+                }
+                Ok(())
+            }
+        }
+    }
+
     pub fn admission_gates(&self) -> Arc<KeyedLocks> {
         self.admission.clone()
     }

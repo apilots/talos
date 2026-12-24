@@ -50,7 +50,6 @@ async fn send_policy_never_falls_back_to_server_config_for_an_inaccessible_compu
 async fn newly_created_session_keeps_accepted_execution_after_lost_confirmation() {
     let (service, product, journal) = test_application_with_execution(
         TestAgentExecution::fixture(TestAgentExecutionMode::LostAcceptedConfirmation),
-        Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
     )
     .await;

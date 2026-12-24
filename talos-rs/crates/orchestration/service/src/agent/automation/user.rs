@@ -1,7 +1,7 @@
 use super::*;
 use crate::agent::session::BoundSession;
-use crate::execution::QueueResourceBinder;
-impl ExecutionEngine {
+use crate::turn::QueueResourceBinder;
+impl AgentExecutionDriver {
     pub(super) async fn execute_user(
         &self,
         binding: &Arc<BoundSession>,
@@ -38,7 +38,9 @@ impl ExecutionEngine {
         // Pause and Stop remain management of the saved definition. They can
         // be used from another CLI while the original owner finishes its turn.
         let _ownership = if start_goal || created_loop {
-            Some(self.session_owner().pin(&session.session.session_id)?)
+            self.session_owner_opt()
+                .map(|owner| owner.pin(&session.session.session_id))
+                .transpose()?
         } else {
             None
         };

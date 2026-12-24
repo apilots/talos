@@ -1,6 +1,6 @@
 use super::*;
 use crate::agent::session::BoundSession;
-use crate::execution::QueueResourceBinder;
+use crate::turn::QueueResourceBinder;
 impl SessionAutomationService {
     pub(crate) async fn can_dispatch_automation(
         &self,
@@ -17,7 +17,7 @@ impl SessionAutomationService {
     }
     pub(crate) async fn continue_goal(
         &self,
-        execution: &ExecutionEngine,
+        execution: &AgentExecutionDriver,
         binding: &Arc<BoundSession>,
         bind: &QueueResourceBinder,
         now: i64,

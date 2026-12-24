@@ -93,8 +93,7 @@ impl TalosService {
         }
         let environment = self
             .access
-            .coordinator()
-            .local_environment(LOCAL_COMPUTER_ID, &actor.user_id)
+            .local_environment(actor, LOCAL_COMPUTER_ID)
             .await?;
         // Routing uses the internal binding. The merge and its cursor use the
         // same Computer ID that clients receive in each Agent reference.

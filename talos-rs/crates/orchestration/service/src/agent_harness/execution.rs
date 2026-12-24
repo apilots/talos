@@ -12,7 +12,7 @@ use tokio::sync::{oneshot, watch};
 
 use super::settlement::{
     cleanup_confirmed, cleanup_error, interrupt_outcome, settle_completed, settle_failure,
-    settle_waiting, spawn_error,
+    settle_waiting, spawn_error, TerminalObserver,
 };
 use super::{
     ActiveInvocation, ActiveOperation, DefaultAgentHarness, SessionCacheKey,
@@ -153,20 +153,11 @@ where
         };
         let harness = self.clone();
         let session = context.session.clone();
-        let observer_context =
-            matches!(command, AgentExecutionCommand::Run { .. }).then(|| context.clone());
         let persisted = events.clone();
         let permit = AgentAdmissionPermit::new(async move {
             let _gate = harness.inner.admission_gate.lock().await;
             harness
-                .admit_execution(
-                    &pipeline,
-                    &control,
-                    observer_context,
-                    &session,
-                    &command,
-                    persisted,
-                )
+                .admit_execution(&pipeline, &control, &session, &command, persisted)
                 .await?;
             start_tx.send(()).map_err(|_| {
                 let message = match command {
@@ -271,6 +262,7 @@ where
                     settle_failure(
                         &pipeline,
                         TalosError::new(ErrorCode::Cancelled, "Agent Turn was cancelled."),
+                        None,
                     )
                     .await?;
                     return Ok(AgentInterruptOutcome::Cancelled);
@@ -313,13 +305,20 @@ where
         continuation: Option<AgentContinuationRef>,
     ) {
         let identity = params.context.identity();
+        let observer_context = params.context.clone();
+        let observer = self
+            .inner
+            .services
+            .terminal_observer
+            .as_ref()
+            .map(|observer| (&observer_context, observer));
         let session_context = params.context.session.clone();
         let cache_key = SessionCacheKey::from(&session_context);
         if let Err(error) = paused.wait_for_start().await {
             // No admission: the original waiting action still belongs to its caller.
             let _ = paused
                 .settlement_tx
-                .send(settle_failure(&paused.pipeline, error).await);
+                .send(settle_failure(&paused.pipeline, error, observer).await);
             self.remove_exact(&cache_key, &identity);
             return;
         }
@@ -376,7 +375,14 @@ where
             Ok(task) => task,
             Err(error) => {
                 let result = self
-                    .settle_execution_failure(&cache_key, &identity, &pipeline, continuation, error)
+                    .settle_execution_failure(
+                        &cache_key,
+                        &identity,
+                        &pipeline,
+                        continuation,
+                        error,
+                        observer,
+                    )
                     .await;
                 let _ = settlement_tx.send(result);
                 self.remove_exact(&cache_key, &identity);
@@ -464,7 +470,7 @@ where
         });
         let result = match (failure, completion) {
             (None, Ok(SessionTurnResult::Completed { stop_reason })) => {
-                settle_completed(&pipeline, stop_reason).await
+                settle_completed(&pipeline, stop_reason, observer).await
             }
             (
                 None,
@@ -497,10 +503,13 @@ where
                     &pipeline,
                     Some(continuation),
                     error,
+                    observer,
                 )
                 .await
             }
-            (Some(error), _) | (None, Err(error)) => settle_failure(&pipeline, error).await,
+            (Some(error), _) | (None, Err(error)) => {
+                settle_failure(&pipeline, error, observer).await
+            }
         };
         // Ingress drains progress to EOF before releasing its Session reservation.
         drop(pipeline);
@@ -533,6 +542,7 @@ where
         pipeline: &AgentEventPipeline,
         continuation: Option<AgentContinuationRef>,
         error: TalosError,
+        observer: Option<TerminalObserver<'_>>,
     ) -> AgentResult<AgentRunSettlement> {
         if error.is_code(ErrorCode::RunCleanupUnconfirmed) {
             return Err(error);
@@ -541,6 +551,6 @@ where
             self.cancel_abandoned_waiting(cache_key, identity, continuation)
                 .await?;
         }
-        settle_failure(pipeline, error).await
+        settle_failure(pipeline, error, observer).await
     }
 }

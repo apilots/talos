@@ -1,10 +1,7 @@
 use super::super::tests::{config_with_model, create_session_params};
-use crate::test_support::recording_provider::{
-    RecordingAgentCoordinator, RecordingAgentExecution, RecordingProvider,
-};
+use crate::test_support::recording_provider::{RecordingAgentExecution, RecordingProvider};
 use std::sync::Arc;
 
-use crate::coordinator::AgentCoordinator;
 use crate::session::{CreateSessionParams, SessionService};
 use agent_protocol::AgentEventReducer;
 use talos_agent_api::{AgentEvent, AgentEventPayload, AgentStopReason, AgentTurnCompleted};
@@ -19,7 +16,9 @@ struct TestServices {
     store: Arc<SqliteSessionStore>,
     journal: Arc<talos_store::SqliteExecutionStore>,
     project_id: String,
+    capabilities: crate::turn::ExecutionCapabilities,
     _workspace: tempfile::TempDir,
+    _faults: Arc<crate::test_runtime::TestExecutionFaults>,
 }
 
 async fn test_services() -> TestServices {
@@ -32,31 +31,18 @@ async fn test_services() -> TestServices {
         workspace.path().to_path_buf(),
     ));
     let executor = Arc::new(RecordingAgentExecution::default());
-    let coordinator: Arc<dyn AgentCoordinator> = Arc::new(RecordingAgentCoordinator);
-    let (coordinator, journal) = crate::test_runtime::durable_with_provider_and_fault_and_queue(
-        storage.pool().clone(),
-        crate::test_support::with_environment(coordinator, config.clone()).await,
-        RecordingProvider::new(executor),
-        Arc::default(),
-        crate::agent::message_queue::SessionMessageQueueService::new(10).unwrap(),
-        config.clone(),
-        Default::default(),
-    )
-    .await;
-    let coordinator = crate::test_support::with_local_environment(
-        coordinator,
-        Arc::new(
-            crate::manager::Manager::new(
-                Arc::new(std::sync::RwLock::new(config.clone())),
-                Some(workspace.path().to_path_buf()),
-            )
-            .with_execution_history(journal.clone())
-            .with_worktrees(Arc::new(crate::workspace::WorktreeService::new(
-                journal.clone(),
-                workspace.path().to_path_buf(),
-            ))),
-        ),
-    );
+    let (capabilities, journal, _faults) =
+        crate::test_runtime::execution_capabilities_with_provider(
+            storage.pool().clone(),
+            RecordingProvider::new(executor),
+            Arc::default(),
+            crate::agent::message_queue::SessionMessageQueueService::new(10).unwrap(),
+            config.clone(),
+            None,
+            None,
+            None,
+        )
+        .await;
     let projects = Arc::new(SqliteProjectStore::new(storage).await.unwrap());
     let project = projects
         .create_project_for_owner("Project", workspace.path(), "user-1")
@@ -66,14 +52,17 @@ async fn test_services() -> TestServices {
     let sessions = Arc::new(SessionService::new(
         store.clone(),
         projects,
-        coordinator.clone(),
+        None,
+        &capabilities,
     ));
     TestServices {
         sessions,
         store,
         journal,
         project_id,
+        capabilities,
         _workspace: workspace,
+        _faults,
     }
 }
 
@@ -379,7 +368,7 @@ async fn replayed_spawn_projects_child_history_before_the_first_page_request() {
     event_service.sessions = Some(services.sessions.clone());
     let event_service = Arc::new(event_service);
     let driver = crate::turn::AgentExecutionDriver::new(
-        services.sessions.coordinator.clone(),
+        services.capabilities.clone(),
         event_service.clone(),
         services.sessions.clone(),
     );

@@ -1,40 +1,67 @@
 //! In-process boundary lifecycle for an existing execution runtime.
 
-use crate::execution::{ExecutionEngine, LocalResourceBinder};
-use std::sync::Arc;
+use crate::turn::session_gate::SessionGate;
+use crate::turn::{AgentExecutionDriver, ExecutionCapabilities, LocalResourceBinder};
+use std::sync::{Arc, Mutex, OnceLock};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use tokio_util::sync::CancellationToken;
 
-/// Local host execution boundary owning one execution engine instance and its resource ports.
+/// Local host execution boundary owning one execution lifecycle and its resource ports.
 pub struct ExecutionHost {
-    pub(crate) execution: ExecutionEngine,
+    pub(crate) driver: OnceLock<AgentExecutionDriver>,
+    pub(crate) session_owner: talos_run_control::SessionOwner,
+    pub(crate) session_gate: SessionGate,
+    pub(crate) environment: Arc<dyn agent_protocol::NodeEnvironment>,
     pub(crate) binder: LocalResourceBinder,
     pub(crate) resources: Option<crate::runtime::resource_binding::ResourceBindings>,
     pub(crate) finished: CancellationToken,
     pub(crate) kind: talos_error::SessionOwnerKind,
+    pub(crate) scan_scope: Mutex<agent_protocol::SessionScanScope>,
+    pub(crate) automation_started: std::sync::atomic::AtomicBool,
 }
 
 impl ExecutionHost {
     pub fn session_owner(&self) -> talos_run_control::SessionOwner {
-        self.execution.session_owner()
+        self.session_owner.clone()
     }
 
-    pub(crate) fn local_resources(&self) -> crate::execution::LocalResourceBinder {
+    pub(crate) fn execution(&self) -> TalosResult<&AgentExecutionDriver> {
+        self.driver.get().ok_or_else(|| {
+            TalosError::new(
+                ErrorCode::ServiceUnavailable,
+                "Execution driver is unavailable.",
+            )
+        })
+    }
+
+    pub(crate) fn install_driver(self: &Arc<Self>, driver: AgentExecutionDriver) {
+        let _ = self.driver.set(driver);
+        let scope = *self.scan_scope.lock().expect("automation scan scope");
+        self.set_automation_scan_scope(scope);
+        self.start_automation();
+    }
+
+    pub(crate) fn local_resources(&self) -> LocalResourceBinder {
         self.binder.clone()
     }
 
     pub(crate) fn child_resources(
         &self,
         parent: agent_protocol::AgentSessionContext,
-    ) -> crate::execution::LocalResourceBinder {
+    ) -> LocalResourceBinder {
         let Some(resources) = self.resources.clone() else {
             return self.local_resources();
         };
-        let execution = self.execution.clone();
+        let finished = self.finished.clone();
         Arc::new(move |session| {
-            let result = execution
-                .ensure_active()
-                .and_then(|()| resources.inherit(&parent, execution.node_id(), session, None));
+            let result = if finished.is_cancelled() {
+                Err(TalosError::new(
+                    ErrorCode::ServiceUnavailable,
+                    "Execution entry has stopped.",
+                ))
+            } else {
+                resources.inherit(&parent, talos_types::LOCAL_COMPUTER_ID, session, None)
+            };
             Box::pin(std::future::ready(result))
         })
     }
@@ -49,7 +76,9 @@ impl ExecutionHost {
     }
 
     pub async fn shutdown(&self) -> TalosResult<()> {
-        self.execution.stop();
+        if let Some(driver) = self.driver.get() {
+            driver.stop();
+        }
         self.finished.cancel();
         Ok(())
     }
@@ -57,7 +86,9 @@ impl ExecutionHost {
 
 impl Drop for ExecutionHost {
     fn drop(&mut self) {
-        self.execution.stop();
+        if let Some(driver) = self.driver.get() {
+            driver.stop();
+        }
         self.finished.cancel();
     }
 }
@@ -68,20 +99,9 @@ impl crate::runtime::ExecutionRuntime {
         &self,
         session_kind: talos_error::SessionOwnerKind,
     ) -> TalosResult<Arc<ExecutionHost>> {
-        self.execution_host(session_kind, || {
-            ExecutionEngine::new(talos_types::LOCAL_COMPUTER_ID.into(), self.config(), vec![])
-                .with_session_policy(session_kind)
-        })
-    }
-
-    pub(crate) fn execution_host(
-        &self,
-        kind: talos_error::SessionOwnerKind,
-        build: impl FnOnce() -> ExecutionEngine,
-    ) -> TalosResult<Arc<ExecutionHost>> {
         let mut host_slot = self.execution_host.lock().expect("Execution host lock");
         if let Some(existing) = host_slot.as_ref() {
-            if existing.kind != kind {
+            if existing.kind != session_kind {
                 return Err(TalosError::new(
                     ErrorCode::Conflict,
                     "Execution entry policy is already fixed.",
@@ -95,27 +115,66 @@ impl crate::runtime::ExecutionRuntime {
             }
             return Ok(existing.clone());
         }
-        let execution = build();
-        let manager = self.build_manager(Some(execution.session_owner()));
-        let execution = execution
-            .with_environment(Arc::new(manager))
-            .with_runtime_routes(self.harnesses.clone(), self.worktrees.clone())
-            .with_execution_store(self.execution_store.clone());
-        let finished = execution.stopped_token();
+        let data_dir = self
+            .config()
+            .read()
+            .expect("Execution config lock")
+            .talos_paths()
+            .data_dir
+            .clone();
+        let session_owner =
+            talos_run_control::SessionOwner::new(data_dir.join("session-locks"), session_kind);
+        let session_gate = SessionGate::new(data_dir.join("execution-admission"));
+        let manager = Arc::new(self.build_manager(Some(session_owner.clone())));
         let host = Arc::new(ExecutionHost {
-            execution,
+            driver: OnceLock::new(),
+            session_owner,
+            session_gate,
+            environment: manager,
             binder: self.resource_binder(talos_types::LOCAL_COMPUTER_ID),
             resources: Some(self.resource_bindings.clone()),
-            finished,
-            kind,
+            finished: CancellationToken::new(),
+            kind: session_kind,
+            scan_scope: Mutex::new(agent_protocol::SessionScanScope::All),
+            automation_started: std::sync::atomic::AtomicBool::new(false),
         });
         self.resource_bindings
             .host
             .set(Arc::downgrade(&host))
             .map_err(|_| TalosError::internal("Execution host already installed"))?;
-        host.start_automation();
         *host_slot = Some(host.clone());
         Ok(host)
+    }
+
+    pub fn execution_capabilities(
+        &self,
+        host: &Arc<ExecutionHost>,
+        peer_id: &str,
+    ) -> TalosResult<ExecutionCapabilities> {
+        self.ensure_execution_host(host)?;
+        if host.is_finished() {
+            return Err(TalosError::new(
+                ErrorCode::ServiceUnavailable,
+                "Execution entry has stopped.",
+            ));
+        }
+        Ok(ExecutionCapabilities {
+            execution_store: Some(self.execution_store.clone()),
+            harnesses: Some(self.harnesses.clone()),
+            management_targets: None,
+            config: Some(self.config()),
+            worktrees: Some(self.worktrees.clone()),
+            resource_binder: Some(host.local_resources()),
+            session_gate: Some(host.session_gate.clone()),
+            session_owner: Some(host.session_owner()),
+            environment: Some(self.local_environment(host)?),
+            host: Some(host.clone()),
+            peer_id: Some(peer_id.to_owned()),
+            #[cfg(any(test, feature = "test-support"))]
+            message_queue: None,
+            #[cfg(any(test, feature = "test-support"))]
+            test_faults: None,
+        })
     }
 
     pub(crate) fn retained_turns(&self) -> Vec<talos_types::AgentTurnRef> {

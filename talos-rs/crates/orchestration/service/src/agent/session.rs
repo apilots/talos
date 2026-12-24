@@ -1,8 +1,9 @@
 //! Local Session policy for subsequent Turn admission.
-use crate::execution::{ExecutionEngine, LocalResourceBinder};
-use agent_protocol::{AgentContext, AgentRunExecution, AgentRunParams};
+use crate::turn::{AgentExecutionDriver, LocalResourceBinder};
+use agent_protocol::{AgentContext, AgentRunParams, AgentRunSettlement};
 use std::sync::Arc;
 use talos_error::{ErrorCode, TalosError, TalosResult};
+use tokio::sync::oneshot;
 
 /// Authenticated Session policy without a live Turn, credential or journal cursor.
 /// The Session gate revokes the handle on replacement or configuration changes.
@@ -18,15 +19,14 @@ impl BoundSession {
         &self.context
     }
 
-    /// Reuse the same paused admission as external Start. The caller consumes
-    /// the permit once it owns the result. Journal recording then outlives
-    /// both projection receivers.
-    pub async fn start(
+    /// Reuse the same unified Turn admission as client Start.
+    pub(crate) async fn start(
         self: &Arc<Self>,
-        execution: &ExecutionEngine,
+        execution: &AgentExecutionDriver,
         mut params: AgentRunParams,
         bind: LocalResourceBinder,
-    ) -> TalosResult<AgentRunExecution> {
+        before_commit: Option<agent_protocol::AgentFuture<'static, TalosResult<()>>>,
+    ) -> TalosResult<oneshot::Receiver<TalosResult<AgentRunSettlement>>> {
         if params.context.session.session_id != self.context.session.session_id
             || params.context.turn_id.is_empty()
             || params.intent != agent_protocol::AgentRunIntent::Start
@@ -48,12 +48,12 @@ impl BoundSession {
         };
         params.validate()?;
         execution
-            .admit_start(params, &self.peer, Some(self), |session| bind(session))
-            .await?
+            .start_bound(self, params, bind, before_commit)
+            .await
     }
 }
 
-impl ExecutionEngine {
+impl AgentExecutionDriver {
     /// The Session reservation fences other admissions and generation changes.
     /// Rejection drops the unconsumed reservation before any Provider is started.
     pub(crate) async fn validate_retry_attempt(
@@ -69,8 +69,10 @@ impl ExecutionEngine {
             )
         })?;
         if store.active_turn_state(session_id).await?.is_some() {
-            return Err(TalosError::new(ErrorCode::ActiveTurnRunning,
-                "The original turn is still active; reconnect to the existing event stream instead."));
+            return Err(TalosError::new(
+                ErrorCode::ActiveTurnRunning,
+                "The original turn is still active; reconnect to the existing event stream instead.",
+            ));
         }
         match store
             .terminal_by_initial_message(session_id, message_id)

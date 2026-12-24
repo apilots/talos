@@ -8,6 +8,7 @@ use talos_agent::{
 };
 use talos_agent_api::{AgentEventPayload, AgentTurnRef};
 use talos_error::ErrorCode;
+use talos_store::profile::ProfileStore;
 use talos_store::SqliteExecutionStore;
 
 async fn fixture(
@@ -758,4 +759,281 @@ async fn cancelling_full_progress_buffer_preserves_a_complete_replayable_journal
         .unwrap()
         .active_turn
         .is_none());
+}
+
+#[tokio::test]
+async fn admission_failure_on_new_turn_and_live_input_never_reaches_provider_and_duplicates_replay_once(
+) {
+    let (directory, store, harness, provider) = fixture(FakeMode::Input).await;
+    let pool = sqlx::SqlitePool::connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(directory.path().join("execution.sqlite")),
+    )
+    .await
+    .unwrap();
+    sqlx::query(
+        "CREATE TRIGGER reject_turn_admit BEFORE INSERT ON turn_admissions
+         BEGIN SELECT RAISE(ABORT, 'admit-failed'); END",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let identity = AgentTurnRef::new("session-1", "turn-admit-fail");
+    let mut start = run_params(identity.clone(), "message-1");
+    start.command = Some(AgentCommandIdentity {
+        command: talos_types::IdempotentCommand::TurnSubmission,
+        idempotency_key: "stable-start".into(),
+        request_id: "req-start".into(),
+        request_hash: String::new(),
+    });
+    let blocked = harness.start(start.clone()).await.unwrap();
+    assert!(blocked.admission.permit.consume().await.is_err());
+    assert!(!provider.started.load(std::sync::atomic::Ordering::Acquire));
+
+    sqlx::query("DROP TRIGGER reject_turn_admit")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let first = harness.start(start.clone()).await.unwrap();
+    first.admission.permit.consume().await.unwrap();
+    provider.wait_started().await;
+    // Duplicate start command replays without executing Provider twice.
+    let duplicate = harness.start(start).await.unwrap();
+    duplicate.admission.permit.consume().await.unwrap();
+
+    sqlx::query(
+        "CREATE TRIGGER reject_input_admit BEFORE INSERT ON turn_admissions
+         BEGIN SELECT RAISE(ABORT, 'input-admit-failed'); END",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut input = super::test_support::input_params(&identity, "live-1");
+    input.command = Some(AgentCommandIdentity {
+        command: talos_types::IdempotentCommand::TurnInput,
+        idempotency_key: "stable-input".into(),
+        request_id: "req-input".into(),
+        request_hash: String::new(),
+    });
+    let blocked_input = harness.submit_input(input.clone()).await.unwrap();
+    assert!(blocked_input.permit.consume().await.is_err());
+    assert!(!provider
+        .input_received
+        .load(std::sync::atomic::Ordering::Acquire));
+    assert!(matches!(
+        first.settlement.recv().await.unwrap(),
+        AgentRunSettlement::Finished { result: Err(_), .. }
+    ));
+
+    sqlx::query("DROP TRIGGER reject_input_admit")
+        .execute(&pool)
+        .await
+        .unwrap();
+    drop(harness);
+    drop(store);
+    let (store, harness, provider) = open_runtime(&directory, FakeMode::PendingInput).await;
+    let ok_id = AgentTurnRef::new("session-1", "turn-input-ok");
+    let mut ok_start = run_params(ok_id.clone(), "message-2");
+    ok_start.context.history_cursor = Some(
+        store
+            .execution_state(&ok_start.context.session)
+            .await
+            .unwrap()
+            .unwrap()
+            .history_cursor,
+    );
+    let ok_exec = harness.start(ok_start).await.unwrap();
+    ok_exec.admission.permit.consume().await.unwrap();
+    provider.wait_started().await;
+
+    let mut ok_input = super::test_support::input_params(&ok_id, "live-1");
+    ok_input.command = Some(AgentCommandIdentity {
+        command: talos_types::IdempotentCommand::TurnInput,
+        idempotency_key: "stable-input".into(),
+        request_id: "req-input".into(),
+        request_hash: String::new(),
+    });
+    let first_input = harness.submit_input(ok_input.clone()).await.unwrap();
+    first_input.permit.consume().await.unwrap();
+    let dup_input = harness.submit_input(ok_input).await.unwrap();
+    dup_input.permit.consume().await.unwrap();
+
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        while !provider
+            .input_received
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    harness
+        .interrupt(agent_protocol::AgentInterruptParams {
+            provider_kind: talos_types::AgentProviderKind::Kernel,
+            bound_agent_id: Some("agent-1".into()),
+            identity: ok_id.clone(),
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        ok_exec.settlement.recv().await.unwrap(),
+        AgentRunSettlement::Finished { .. }
+    ));
+    let events = store.turn_events(&ok_id).await.unwrap();
+    let live_inputs = events
+        .iter()
+        .filter(|e| {
+            matches!(
+                &e.payload,
+                AgentEventPayload::MessageCompleted(m) if m.message_id == "live-1"
+            )
+        })
+        .count();
+    assert_eq!(live_inputs, 1);
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn append_failure_and_restart_between_commit_and_publication_preserve_order_and_usage_once() {
+    let (directory, store, harness, provider) = fixture(FakeMode::ProgressThenRelease).await;
+    let pool = sqlx::SqlitePool::connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(directory.path().join("execution.sqlite")),
+    )
+    .await
+    .unwrap();
+    let observer_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let calls = observer_calls.clone();
+    let observer: Arc<LocalTerminalObserver> = Arc::new(move |context, _event| {
+        let calls = calls.clone();
+        Box::pin(async move {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            vec![agent_protocol::AgentMemoryModelUsage {
+                request_id: "memory-usage-once".into(),
+                model_ref: context.model_selection.model_ref,
+                usage: talos_types::TokenUsage {
+                    input_tokens: 3,
+                    output_tokens: 2,
+                    total_tokens: 5,
+                    ..Default::default()
+                },
+                completed_at: 1,
+                timezone: "UTC".into(),
+            }]
+        })
+    });
+    drop(harness);
+    let harness = DefaultAgentHarness::new(
+        talos_agent::ProviderInstanceKey::Agent("agent-1".into()),
+        provider.clone(),
+        store.clone(),
+    )
+    .with_services(AgentHarnessServices {
+        terminal_observer: Some(observer.clone()),
+        ..Default::default()
+    });
+
+    // 1. Append failure on terminal write leaves no stuck reservation after settlement drops.
+    sqlx::query(
+        "CREATE TRIGGER reject_terminal_append BEFORE INSERT ON execution_events
+         WHEN NEW.event_kind = 'turnCompleted'
+         BEGIN SELECT RAISE(ABORT, 'append-failed'); END",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let failed_id = AgentTurnRef::new("session-1", "turn-append-fail");
+    let failed_params = run_params(failed_id.clone(), "message-fail");
+    let scope = failed_params.context.session.clone();
+    let failed_exec = harness.start(failed_params).await.unwrap();
+    failed_exec.admission.permit.consume().await.unwrap();
+    provider.wait_started().await;
+    drop(failed_exec.events); // simulate slow/cancelled subscriber
+    provider.release.notify_one();
+    assert!(failed_exec.settlement.recv().await.is_err());
+
+    // 2. Drop trigger and restart runtime; recovery leaves session clean and usage uncommitted.
+    sqlx::query("DROP TRIGGER reject_terminal_append")
+        .execute(&pool)
+        .await
+        .unwrap();
+    harness
+        .shutdown(std::time::Duration::from_secs(2))
+        .await
+        .unwrap();
+    drop(harness);
+    drop(store);
+    pool.close().await;
+
+    let (store, harness, provider) = open_runtime(&directory, FakeMode::Release).await;
+    assert_eq!(observer_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    let pre_recovery_usage = store.profile_store().usage_summary("user-1").await.unwrap();
+    assert_eq!(pre_recovery_usage.usage.total_tokens, 0);
+    let state = store.execution_state(&scope).await.unwrap().unwrap();
+    assert!(state.active_turn.is_some());
+    assert!(store
+        .recover_interrupted_turn(&scope, &failed_id, state.history_cursor.history_generation)
+        .await
+        .unwrap());
+    assert!(store
+        .execution_state(&scope)
+        .await
+        .unwrap()
+        .unwrap()
+        .active_turn
+        .is_none());
+
+    // 3. Committed Turn after restart replays in strict sequence order with checkpoint parity & once-only usage.
+    drop(harness);
+    let harness = DefaultAgentHarness::new(
+        talos_agent::ProviderInstanceKey::Agent("agent-1".into()),
+        provider.clone(),
+        store.clone(),
+    )
+    .with_services(AgentHarnessServices {
+        terminal_observer: Some(observer),
+        ..Default::default()
+    });
+    let ok_id = AgentTurnRef::new("session-1", "turn-after-recover");
+    let mut ok_params = run_params(ok_id.clone(), "message-ok");
+    ok_params.context.history_cursor = Some(
+        store
+            .execution_state(&scope)
+            .await
+            .unwrap()
+            .unwrap()
+            .history_cursor,
+    );
+    release_and_settle(harness.start(ok_params).await.unwrap(), &provider).await;
+    assert_eq!(observer_calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+
+    let page = store
+        .read_events(AgentSessionEventsParams {
+            session: scope,
+            after_cursor: None,
+            limit: 256,
+        })
+        .await
+        .unwrap();
+    let ok_events: Vec<_> = page
+        .events
+        .into_iter()
+        .filter(|fact| fact.event.identity == ok_id)
+        .map(|fact| fact.event)
+        .collect();
+    let sequences: Vec<_> = ok_events.iter().map(|e| e.sequence).collect();
+    assert_eq!(sequences, (1..=ok_events.len() as u64).collect::<Vec<_>>());
+    let mut reducer = AgentEventReducer::new(ok_id.clone());
+    for event in ok_events {
+        reducer.apply(event).unwrap();
+    }
+    assert_eq!(
+        reducer.checkpoint(),
+        store.checkpoint(&ok_id).await.unwrap().unwrap()
+    );
+    let usage = store.profile_store().usage_summary("user-1").await.unwrap();
+    assert_eq!(usage.usage.total_tokens, 5);
 }

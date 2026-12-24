@@ -4,7 +4,6 @@ use super::*;
 async fn interrupt_requires_the_current_turn_and_pauses_until_explicit_queue_start() {
     let (service, _store, journal) = test_application_with_execution(
         TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
-        Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
     )
     .await;
@@ -93,7 +92,6 @@ async fn interrupting_a_waiting_action_commits_one_canonical_terminal_fact() {
 
     let (service, store, journal) = test_application_with_execution(
         TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
-        Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
     )
     .await;

@@ -1,17 +1,26 @@
 //! The owner consumes committed execution facts even when no client is attached.
 use super::*;
 use crate::agent::session::BoundSession;
-use crate::execution::QueueResourceBinder;
 use crate::runtime::ExecutionHost;
+use crate::turn::{LocalResourceBinder, QueueResourceBinder};
 use agent_protocol::SessionScanScope;
 
 impl ExecutionHost {
     pub fn set_automation_scan_scope(&self, scope: SessionScanScope) {
-        if let Ok(service) = self.execution.automation_service() {
-            *service.scope.lock().expect("automation scan scope") = (scope, None);
+        *self.scan_scope.lock().expect("automation scan scope") = scope;
+        if let Some(driver) = self.driver.get() {
+            if let Ok(service) = driver.automation_service() {
+                *service.scope.lock().expect("automation scan scope") = (scope, None);
+            }
         }
     }
     pub(crate) fn start_automation(self: &Arc<Self>) {
+        if self
+            .automation_started
+            .swap(true, std::sync::atomic::Ordering::AcqRel)
+        {
+            return;
+        }
         let weak = Arc::downgrade(self);
         let stopped = self.finished.clone();
         tokio::spawn(async move {
@@ -21,8 +30,10 @@ impl ExecutionHost {
             loop {
                 tokio::select! { _=stopped.cancelled()=>return,_=timer.tick()=>{} }
                 let Some(host) = weak.upgrade() else { return };
-                if let Err(error) = host
-                    .execution
+                let Some(driver) = host.driver.get() else {
+                    continue;
+                };
+                if let Err(error) = driver
                     .scan_automation_at(&host.binder, chrono::Utc::now().timestamp())
                     .await
                 {
@@ -32,10 +43,10 @@ impl ExecutionHost {
         });
     }
 }
-impl ExecutionEngine {
+impl AgentExecutionDriver {
     pub(super) async fn scan_automation_at(
         &self,
-        binder: &crate::execution::LocalResourceBinder,
+        binder: &LocalResourceBinder,
         now: i64,
     ) -> TalosResult<()> {
         let execution = self;
@@ -96,7 +107,7 @@ impl SessionAutomationService {
         }
     }
 }
-impl ExecutionEngine {
+impl AgentExecutionDriver {
     pub(crate) async fn run_automation(
         &self,
         binding: &Arc<BoundSession>,
@@ -106,9 +117,12 @@ impl ExecutionEngine {
         let service = self.automation_service()?;
         let session = binding.context();
         let id = &session.session.session_id;
-        let ownership = self.session_owner().pin(id)?;
+        let ownership = self
+            .session_owner_opt()
+            .map(|owner| owner.pin(id))
+            .transpose()?;
         service.settle_pending(session).await?;
-        service.scan(self, session, now, Some(&ownership)).await?;
+        service.scan(self, session, now, ownership.as_ref()).await?;
         self.advance_automation(binding, bind, now, false).await
     }
 

@@ -14,7 +14,6 @@ use talos_memory::{
     DreamMemoryDate, DreamMemoryDocument, DreamMemoryDocumentContext, DreamMemoryProvenance,
     MemoryAgentId, MemoryTimezone, MemoryUserId,
 };
-use talos_service::coordinator::Coordinator;
 use talos_storage::SqliteStorage;
 use talos_store::file::SqliteFileStore;
 
@@ -266,29 +265,11 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         .start(talos_error::SessionOwnerKind::Server)
         .await
         .unwrap();
-    let environment = execution.local_environment(&execution_host).unwrap();
-    let engine = execution
-        .local_execution_engine(&execution_host, "11111111-1111-4111-8111-111111111111")
+    let capabilities = execution
+        .execution_capabilities(&execution_host, "11111111-1111-4111-8111-111111111111")
         .unwrap();
-    let coordinator = Arc::new(
-        Coordinator::with_local_execution(
-            sessions.clone(),
-            node_store,
-            talos_service::coordinator::LocalExecution::with_engine(
-                engine,
-                Some(environment),
-                execution
-                    .agent_inventory()
-                    .iter()
-                    .map(talos_service::coordinator::LocalAgentAvailability::from)
-                    .collect(),
-            ),
-        )
-        .unwrap(),
-    );
     let auth = Arc::new(TestAuthService);
-    let service = Arc::new(talos_service::TalosService::new(
-        coordinator.clone(),
+    let service = Arc::new(talos_service::TalosService::with_execution_capabilities(
         nodes,
         sessions.clone(),
         project_store,
@@ -296,11 +277,11 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         config.clone(),
         auth,
         Arc::new(OpenModeUserService),
+        capabilities,
     ));
     let maintenance = DreamMemoryMaintenance::new(
         sessions.clone(),
-        service,
-        coordinator,
+        service.clone(),
         DreamMemoryMaintenanceConfig {
             batch_size: 1,
             max_batches: 1,
@@ -515,7 +496,7 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
     sqlx::query("CREATE TRIGGER fail_title_usage BEFORE INSERT ON turn_usage WHEN NEW.usage_kind='title' BEGIN SELECT RAISE(ABORT,'injected execution title usage failure'); END")
         .execute(&execution_pool).await.unwrap();
     maintenance
-        .coordinator
+        .service
         .generate_session_title(title.clone())
         .await
         .expect_err("paid title stays retained when local accounting fails");
@@ -528,12 +509,8 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         .await
         .unwrap();
     let (generated, replayed) = tokio::join!(
-        maintenance
-            .coordinator
-            .generate_session_title(title.clone()),
-        maintenance
-            .coordinator
-            .generate_session_title(title.clone())
+        maintenance.service.generate_session_title(title.clone()),
+        maintenance.service.generate_session_title(title.clone())
     );
     let generated = generated.unwrap().unwrap();
     assert_eq!(replayed.unwrap().as_ref(), Some(&generated));
@@ -551,7 +528,7 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
     assert_eq!(requests_after_title, requests_before_title + 1);
     assert_eq!(
         maintenance
-            .coordinator
+            .service
             .generate_session_title(title.clone())
             .await
             .unwrap(),
@@ -575,14 +552,14 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         mode: agent_protocol::AgentSessionTitleMode::Generate,
     };
     let failed = maintenance
-        .coordinator
+        .service
         .generate_session_title(failed_params.clone())
         .await
         .unwrap()
         .unwrap();
     assert_eq!(
         maintenance
-            .coordinator
+            .service
             .generate_session_title(failed_params)
             .await
             .unwrap(),

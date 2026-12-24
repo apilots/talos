@@ -326,15 +326,8 @@ async fn multi_round_usage_persists_the_last_request_context_through_session_get
     ));
     let store = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
     let agent = build_agent(&config, journal.clone());
-    let coordinator =
-        test_execution_coordinator(&config, &storage, store.clone(), None, agent, journal).await;
-    let gateway = test_gateway_with_coordinator(
-        config,
-        storage,
-        store,
-        coordinator as Arc<dyn AgentCoordinator>,
-    )
-    .await;
+    let capabilities = test_execution_capabilities(&config, &storage, None, agent, journal).await;
+    let gateway = test_gateway_with_capabilities(config, storage, store, capabilities).await;
     let actor = Actor::regular("user-1");
 
     let started = gateway

@@ -1,22 +1,65 @@
-//! The host owns environment reservations and shutdown lifetime for the local entry point.
-use super::*;
+//! Local NodeEnvironment wrapper enforcing cancellation, configuration fencing, and durable state reads.
+use std::future::Future;
+use std::sync::Arc;
+
 use agent_protocol::{AgentFuture, AgentResult, EnvironmentContext, NodeEnvironment};
 use futures_util::StreamExt;
+use talos_error::{ErrorCode, TalosError, TalosResult};
+use tokio_util::sync::CancellationToken;
 
-struct LocalEnvironment {
-    host: ExecutionEngine,
+use crate::turn::session_gate::{self, SessionGate};
+
+#[derive(Clone)]
+pub(crate) struct LocalEnvironment {
+    environment: Arc<dyn NodeEnvironment>,
+    session_gate: SessionGate,
+    execution_store: Option<Arc<talos_store::SqliteExecutionStore>>,
+    session_owner: talos_run_control::SessionOwner,
+    stopped: CancellationToken,
+    management_only: bool,
 }
-impl ExecutionEngine {
-    pub(super) fn environment(&self) -> TalosResult<&Arc<dyn NodeEnvironment>> {
-        self.environment.as_ref().ok_or_else(|| {
-            TalosError::new(
-                ErrorCode::ServiceUnavailable,
-                "Execution environment is unavailable",
-            )
+
+impl LocalEnvironment {
+    pub(crate) fn build(
+        environment: Arc<dyn NodeEnvironment>,
+        session_gate: SessionGate,
+        execution_store: Option<Arc<talos_store::SqliteExecutionStore>>,
+        session_owner: talos_run_control::SessionOwner,
+        stopped: CancellationToken,
+        management_only: bool,
+    ) -> Arc<dyn NodeEnvironment> {
+        Arc::new(Self {
+            environment,
+            session_gate,
+            execution_store,
+            session_owner,
+            stopped,
+            management_only,
         })
     }
 
-    pub(super) async fn invoke_environment<T, F: Future<Output = TalosResult<T>>>(
+    fn ensure_active(&self) -> TalosResult<()> {
+        if self.stopped.is_cancelled() {
+            return Err(service_unavailable());
+        }
+        Ok(())
+    }
+
+    fn authorized_environment(
+        &self,
+        context: &EnvironmentContext,
+    ) -> TalosResult<&dyn NodeEnvironment> {
+        self.ensure_active()?;
+        if !agent_protocol::valid_environment_context(context) {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Agent request is invalid",
+            ));
+        }
+        Ok(self.environment.as_ref())
+    }
+
+    async fn invoke_environment<T, F: Future<Output = TalosResult<T>>>(
         &self,
         reserve: bool,
         operation: impl FnOnce() -> F,
@@ -70,23 +113,23 @@ impl ExecutionEngine {
         Ok(reservation)
     }
 
-    pub(crate) fn local_environment(&self) -> TalosResult<Arc<dyn NodeEnvironment>> {
-        self.ensure_active()?;
-        Ok(Arc::new(LocalEnvironment { host: self.clone() }))
-    }
-}
-impl LocalEnvironment {
-    fn authorized_environment(
+    async fn durable_state(
         &self,
-        context: &EnvironmentContext,
-    ) -> TalosResult<&dyn NodeEnvironment> {
-        self.host.ensure_active()?;
-        if !agent_protocol::valid_environment_context(context) {
-            return Err(invalid_request());
-        }
-        Ok(self.host.environment()?.as_ref())
+        session: &agent_protocol::AgentSessionContext,
+    ) -> TalosResult<agent_protocol::SessionExecutionState> {
+        crate::turn::durable_state_with(
+            &self.session_gate,
+            Some(&self.session_owner),
+            self.execution_store.as_ref(),
+            Some(&self.environment),
+            None,
+            self.management_only,
+            session,
+        )
+        .await
     }
 }
+
 macro_rules! local_environment {
     ($method:ident, ($($param:ident: $ty:ty)?), $result:ty, $reserve:expr) => {
         fn $method(
@@ -96,7 +139,7 @@ macro_rules! local_environment {
         ) -> AgentFuture<'_, AgentResult<$result>> {
             Box::pin(async move {
                 let environment = self.authorized_environment(&context)?;
-                self.host.invoke_environment(($reserve)(&($($param)?)), || environment.$method(context $(, $param)?)).await
+                self.invoke_environment(($reserve)(&($($param)?)), || environment.$method(context $(, $param)?)).await
             })
         }
     };
@@ -106,24 +149,23 @@ macro_rules! expand_local_environment_method {
         $(local_environment!($method, ($(params: $params)?), $result, $reserve);)*
     };
 }
+
 impl NodeEnvironment for LocalEnvironment {
     fn local_active_session_ids(&self) -> AgentFuture<'_, AgentResult<Vec<String>>> {
         Box::pin(async move {
-            self.host
-                .invoke_environment(false, || async {
-                    let mut ids: std::collections::HashSet<_> = self
-                        .host
-                        .session_gate
-                        .active_sessions()?
-                        .into_iter()
-                        .map(|scope| scope.session_id)
-                        .collect();
-                    if let Some(store) = &self.host.execution_store {
-                        ids.extend(store.active_session_ids().await?);
-                    }
-                    Ok(ids.into_iter().collect())
-                })
-                .await
+            self.invoke_environment(false, || async {
+                let mut ids: std::collections::HashSet<_> = self
+                    .session_gate
+                    .active_sessions()?
+                    .into_iter()
+                    .map(|scope| scope.session_id)
+                    .collect();
+                if let Some(store) = &self.execution_store {
+                    ids.extend(store.active_session_ids().await?);
+                }
+                Ok(ids.into_iter().collect())
+            })
+            .await
         })
     }
 
@@ -132,34 +174,39 @@ impl NodeEnvironment for LocalEnvironment {
         params: agent_protocol::AgentSessionEventsParams,
     ) -> AgentFuture<'_, TalosResult<agent_protocol::AgentSessionEventsResult>> {
         Box::pin(async move {
-            let environment = self.host.environment()?;
-            self.host
-                .invoke_environment(false, || environment.read_session_events(params))
+            let environment = self.environment.as_ref();
+            self.invoke_environment(false, || environment.read_session_events(params))
                 .await
         })
     }
+
     fn read_execution_payload(
         &self,
         params: agent_protocol::AgentExecutionPayloadParams,
     ) -> AgentFuture<'_, TalosResult<agent_protocol::AgentExecutionPayloadResult>> {
         Box::pin(async move {
-            let environment = self.host.environment()?;
-            self.host
-                .invoke_environment(false, || environment.read_execution_payload(params))
+            let environment = self.environment.as_ref();
+            self.invoke_environment(false, || environment.read_execution_payload(params))
                 .await
         })
     }
+
     fn read_session_execution_state(
         &self,
         session: agent_protocol::AgentSessionContext,
     ) -> AgentFuture<'_, TalosResult<Option<agent_protocol::SessionExecutionState>>> {
         Box::pin(async move {
-            self.host.ensure_active()?;
-            tokio::select! { biased; _ = self.host.stopped.cancelled() => Err(service_unavailable()), result = self.host.durable_state(&session) => result.map(Some) }
+            self.ensure_active()?;
+            tokio::select! {
+                biased;
+                _ = self.stopped.cancelled() => Err(service_unavailable()),
+                result = self.durable_state(&session) => result.map(Some),
+            }
         })
     }
 
     agent_protocol::for_each_environment_method!(expand_local_environment_method);
+
     fn upload_file_stream(
         &self,
         context: EnvironmentContext,
@@ -168,11 +215,10 @@ impl NodeEnvironment for LocalEnvironment {
     ) -> AgentFuture<'_, AgentResult<talos_types::FileUploadResponse>> {
         Box::pin(async move {
             let environment = self.authorized_environment(&context)?;
-            self.host
-                .invoke_environment(false, || {
-                    environment.upload_file_stream(context, request, body)
-                })
-                .await
+            self.invoke_environment(false, || {
+                environment.upload_file_stream(context, request, body)
+            })
+            .await
         })
     }
 
@@ -184,11 +230,10 @@ impl NodeEnvironment for LocalEnvironment {
     ) -> AgentFuture<'_, AgentResult<agent_protocol::managed_files::FileContent>> {
         Box::pin(async move {
             let environment = self.authorized_environment(&context)?;
-            self.host
-                .invoke_environment(false, || {
-                    environment.read_file_content(context, request, max_bytes)
-                })
-                .await
+            self.invoke_environment(false, || {
+                environment.read_file_content(context, request, max_bytes)
+            })
+            .await
         })
     }
 
@@ -200,9 +245,16 @@ impl NodeEnvironment for LocalEnvironment {
         Box::pin(async move {
             let environment = self.authorized_environment(&context)?;
             let updates = environment.worktree(context, request).await?;
-            Ok(leased_worktree_updates(self.host.stopped.clone(), updates))
+            Ok(leased_worktree_updates(self.stopped.clone(), updates))
         })
     }
+}
+
+fn service_unavailable() -> TalosError {
+    TalosError::new(
+        ErrorCode::ServiceUnavailable,
+        "Execution entry has stopped.",
+    )
 }
 
 pub(super) fn leased_worktree_updates(

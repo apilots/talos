@@ -342,38 +342,39 @@ async fn same_provider_agents_and_ordinary_session_survive_restart_and_readonly_
             .await
             .unwrap();
         let session_store = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
+        let project_store = Arc::new(
+            talos_store::project::SqliteProjectStore::new(storage.clone())
+                .await
+                .unwrap(),
+        );
         let agent_store = SqliteAgentStore::new(storage.clone());
         agent_store
             .observe(&defs.definition_observations())
             .await
             .unwrap();
-        let coordinator = crate::coordinator::Coordinator::with_local_execution(
+        let host = execution
+            .start(talos_error::SessionOwnerKind::Server)
+            .await
+            .unwrap();
+        let capabilities = execution.execution_capabilities(&host, "host-1").unwrap();
+        let sessions = Arc::new(crate::session::SessionService::new(
             session_store,
-            node_store,
-            crate::coordinator::LocalExecution::with_engine(
-                execution
-                    .local_execution_engine(
-                        &execution
-                            .start(talos_error::SessionOwnerKind::Server)
-                            .await
-                            .unwrap(),
-                        "host-1",
-                    )
-                    .unwrap(),
-                Some(execution.environment()),
-                Vec::new(),
-            ),
-        )
-        .unwrap();
-
-        use crate::coordinator::AgentCoordinator;
-        coordinator
-            .ensure_new_session_eligible(
-                AgentProviderKind::Kernel,
-                Some("agent-one"),
-                "owner",
-                None,
-            )
+            project_store.clone(),
+            Some(crate::NodeAccess::local(
+                node_store.clone(),
+                Default::default(),
+            )),
+            &capabilities,
+        ));
+        let access = crate::access::ResourceAccessService::with_services(
+            sessions,
+            Arc::new(crate::project::ProjectService::new(project_store)),
+            Some(crate::NodeAccess::local(node_store, Default::default())),
+            &capabilities,
+        );
+        let actor = crate::Actor::regular("owner");
+        access
+            .ensure_new_session_eligible(&actor, AgentProviderKind::Kernel, Some("agent-one"), None)
             .await
             .unwrap();
         defs.update(
@@ -388,27 +389,24 @@ async fn same_provider_agents_and_ordinary_session_survive_restart_and_readonly_
         )
         .await
         .unwrap();
-        assert!(coordinator
-            .ensure_new_session_eligible(
-                AgentProviderKind::Kernel,
-                Some("agent-one"),
-                "owner",
-                None
-            )
-            .await
-            .unwrap_err()
-            .is_code(ErrorCode::Conflict));
-        coordinator
-            .ensure_new_session_eligible(
-                AgentProviderKind::Kernel,
-                Some("agent-two"),
-                "owner",
-                None,
-            )
+        assert!(
+            access
+                .ensure_new_session_eligible(
+                    &actor,
+                    AgentProviderKind::Kernel,
+                    Some("agent-one"),
+                    None,
+                )
+                .await
+                .unwrap_err()
+                .is_code(ErrorCode::Conflict)
+        );
+        access
+            .ensure_new_session_eligible(&actor, AgentProviderKind::Kernel, Some("agent-two"), None)
             .await
             .unwrap();
-        coordinator
-            .ensure_new_session_eligible(AgentProviderKind::Kernel, None, "owner", None)
+        access
+            .ensure_new_session_eligible(&actor, AgentProviderKind::Kernel, None, None)
             .await
             .unwrap();
 

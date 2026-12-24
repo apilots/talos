@@ -1,5 +1,4 @@
 //! Production execution Harness and journal exercised with a real SDK process.
-use super::ExecutionEngine;
 use crate::turn_test_support::{
     input_params, interrupt_params, run_params, session_params, TEST_AGENT_ID,
 };
@@ -9,7 +8,7 @@ use agent_protocol::{
 };
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 use std::time::Duration;
 use talos_agent::AgentRunSettlement;
 use talos_agent_api::{
@@ -54,7 +53,6 @@ struct Fixture {
     journal: Store,
     harness: Arc<dyn AgentHarness>,
     session: AgentSessionContext,
-    workspace_base: std::path::PathBuf,
     log: std::path::PathBuf,
 }
 
@@ -120,7 +118,6 @@ impl Fixture {
             journal,
             harness,
             session,
-            workspace_base,
             log,
         }
     }
@@ -393,32 +390,9 @@ fn finished(settlement: AgentRunSettlement) {
 #[tokio::test]
 async fn acp_snapshot_is_canonical_through_execution_replay_and_history() {
     let fixture = Fixture::new().await;
-    let home = tempfile::tempdir().unwrap();
-    let config = Arc::new(RwLock::new(
-        Config::default()
-            .with_runtime_paths(TalosPaths::from_home(home.path().to_owned()))
-            .with_workspace_definition(WorkspaceDefinition::new(
-                "workspace-1",
-                &fixture.workspace_base,
-            )),
-    ));
-    let execution = ExecutionEngine::new(
-        "node-1".into(),
-        config,
-        vec![(
-            talos_agent::ProviderInstanceKey::Agent(TEST_AGENT_ID.into()),
-            fixture.harness.clone(),
-        )],
-    );
-    let peer = uuid::Uuid::new_v4().to_string();
-    let bind: super::LocalResourceBinder =
-        Arc::new(|_| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) }));
     let params = fixture.params("session-1", "snapshot-turn", "snapshot");
     let identity = params.context.identity();
-    let run = execution
-        .start_turn(params.clone(), &peer, &bind)
-        .await
-        .unwrap();
+    let run = fixture.harness.start(params.clone()).await.unwrap();
     let (events, settlement) = invoke_execution(run).await;
     finished(settlement);
     let mut request = agent_protocol::AgentSessionTitleParams {
@@ -426,8 +400,9 @@ async fn acp_snapshot_is_canonical_through_execution_replay_and_history() {
         identity: identity.clone(),
         mode: agent_protocol::AgentSessionTitleMode::Generate,
     };
-    let title = execution
-        .generate_session_title_typed(request.clone())
+    let title = fixture
+        .harness
+        .generate_session_title(request.clone())
         .await
         .unwrap();
     assert_eq!(
@@ -472,13 +447,14 @@ async fn acp_snapshot_is_canonical_through_execution_replay_and_history() {
         new_session["params"]["cwd"].as_str().unwrap(),
         fixture.session.workspace.root.to_str().unwrap()
     );
-    let run = execution.start_turn(params, &peer, &bind).await.unwrap();
+    let run = fixture.harness.start(params).await.unwrap();
     let (replayed, settlement) = invoke_execution(run).await;
     finished(settlement);
     assert_eq!(replayed, stored);
     assert_eq!(prompt_blocks(&fixture.requests()), prompts);
-    let page = execution
-        .read_session_events_typed(agent_protocol::AgentSessionEventsParams {
+    let page = fixture
+        .journal
+        .read_events(agent_protocol::AgentSessionEventsParams {
             session: fixture.session.clone(),
             after_cursor: None,
             limit: 256,
@@ -488,17 +464,16 @@ async fn acp_snapshot_is_canonical_through_execution_replay_and_history() {
     assert_eq!(page.events.len(), stored.len());
     request.mode = agent_protocol::AgentSessionTitleMode::ReadRetained;
     assert_eq!(
-        execution
-            .generate_session_title_typed(request)
+        fixture
+            .harness
+            .generate_session_title(request)
             .await
             .unwrap(),
         title
     );
-    execution
-        .shutdown_target(
-            &talos_agent::ProviderInstanceKey::Agent(TEST_AGENT_ID.into()),
-            Duration::from_secs(5),
-        )
+    fixture
+        .harness
+        .shutdown(Duration::from_secs(5))
         .await
         .unwrap();
 }
