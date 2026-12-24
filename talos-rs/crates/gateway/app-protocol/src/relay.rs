@@ -5,7 +5,6 @@ mod capabilities;
 pub use capabilities::*;
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
 use talos_error::{ApiError, ErrorCode, TalosError, TalosResult};
 use talos_types::ConnectionAuth;
 
@@ -135,8 +134,6 @@ pub struct RelayResponseHead {
 pub enum RelayToHost {
     Ready {
         version: u16,
-        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-        agreed_capabilities: BTreeSet<RelayCapability>,
     },
     Error {
         error: ApiError,
@@ -178,14 +175,8 @@ pub enum RelayToHost {
 pub enum HostToRelay {
     Hello {
         version: u16,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        min_version: Option<u16>,
         host_id: String,
         auth: ConnectionAuth,
-        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-        supported_capabilities: BTreeSet<RelayCapability>,
-        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-        required_capabilities: BTreeSet<RelayCapability>,
     },
     ResponseHead {
         head: RelayResponseHead,
@@ -216,29 +207,10 @@ pub enum HostToRelay {
 }
 impl HostToRelay {
     pub fn hello(host_id: impl Into<String>, auth: ConnectionAuth) -> Self {
-        Self::hello_with_policy(host_id, auth, &RelayHandshakePolicy::default())
-    }
-
-    pub fn hello_v1(host_id: impl Into<String>, auth: ConnectionAuth) -> Self {
-        Self::hello_with_policy(host_id, auth, &RelayHandshakePolicy::v1())
-    }
-
-    pub fn hello_with_policy(
-        host_id: impl Into<String>,
-        auth: ConnectionAuth,
-        policy: &RelayHandshakePolicy,
-    ) -> Self {
-        let legacy_v1 = policy.min_version == 1
-            && policy.max_version == 1
-            && policy.supported_capabilities.is_empty()
-            && policy.required_capabilities.is_empty();
         Self::Hello {
-            version: policy.max_version,
-            min_version: (!legacy_v1).then_some(policy.min_version),
+            version: RELAY_VERSION,
             host_id: host_id.into(),
             auth,
-            supported_capabilities: policy.supported_capabilities.clone(),
-            required_capabilities: policy.required_capabilities.clone(),
         }
     }
 }
@@ -331,18 +303,8 @@ fn validate_headers(headers: &[RelayHeader]) -> TalosResult<()> {
 impl RelayToHost {
     pub fn validate(&self) -> TalosResult<()> {
         match self {
-            Self::Ready {
-                version,
-                agreed_capabilities,
-            } => {
-                if *version >= RELAY_MIN_VERSION && *version <= RELAY_VERSION {
-                    if *version < 2
-                        && agreed_capabilities.contains(&RelayCapability::ResponseRouteRegistration)
-                    {
-                        return Err(invalid(
-                            "Relay capability responseRouteRegistration requires protocol version 2 or newer.",
-                        ));
-                    }
+            Self::Ready { version } => {
+                if *version == RELAY_VERSION {
                     Ok(())
                 } else {
                     Err(invalid("Unsupported product relay version."))
@@ -368,19 +330,14 @@ impl HostToRelay {
         match self {
             Self::Hello {
                 version,
-                min_version,
                 auth,
                 host_id,
-                supported_capabilities,
-                required_capabilities,
             } => {
-                let effective_min = min_version.unwrap_or(*version);
+                if *version != RELAY_VERSION {
+                    return Err(invalid("Unsupported product relay version."));
+                }
                 if host_id.is_empty()
                     || host_id.len() > 128
-                    || *version < 1
-                    || effective_min < 1
-                    || effective_min > *version
-                    || !required_capabilities.is_subset(supported_capabilities)
                     || auth.node_id.is_empty()
                     || auth.node_id.len() > 256
                     || auth.token.is_empty()

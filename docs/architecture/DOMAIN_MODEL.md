@@ -79,7 +79,7 @@ target does not itself create a new memory scope.
 - Service supplies the saved Agent, Session, Workspace and user IDs in
   [AgentSessionContext](../../talos-rs/crates/common/agent-protocol/src/context.rs).
   It adds the Turn, model selection, permissions, Project and directory inputs.
-  The [Execution Harness context](../../talos-rs/crates/orchestration/service/src/turn_orchestrator/context.rs)
+  The [Agent Harness context](../../talos-rs/crates/orchestration/service/src/agent_harness/context.rs)
   resolves the effective Workspace and model before admission. Journal reads
   use the saved identity even after an Agent is retired.
 - A logical Turn can release its live invocation while waiting for input and

@@ -11,8 +11,8 @@ use axum::{
 use futures_util::{stream, StreamExt};
 use std::sync::Arc;
 use talos_app_protocol::relay::{
-    HostToRelay, RelayCapability, RelayHeader, RelayLane, RelayMediaOpen, RelayPreviewOrigin,
-    RelayRequestHead, RelayRequestIdentity, RelayResponseHead, RelayRouteRegistration, RelayToHost,
+    HostToRelay, RelayHeader, RelayLane, RelayMediaOpen, RelayPreviewOrigin, RelayRequestHead,
+    RelayRequestIdentity, RelayResponseHead, RelayRouteRegistration, RelayToHost,
     RELAY_CHUNK_BYTES, RELAY_WINDOW_FRAMES,
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -244,12 +244,7 @@ async fn serve(
     if response.status().as_u16() < 200 {
         return Err(invalid("HTTP upgrades are not product body streams."));
     }
-    let route_registration =
-        if connection.supports_capability(RelayCapability::ResponseRouteRegistration) {
-            response.extensions_mut().remove::<RelayRouteRegistration>()
-        } else {
-            None
-        };
+    let route_registration = response.extensions_mut().remove::<RelayRouteRegistration>();
     let excluded: Vec<String> = response
         .headers()
         .get_all("connection")

@@ -14,9 +14,7 @@ use std::{
     },
     time::Duration,
 };
-use talos_app_protocol::relay::{
-    validate_host_ready, HostToRelay, RelayHandshakePolicy, RelayToHost, RELAY_MAX_FRAME_BYTES,
-};
+use talos_app_protocol::relay::{HostToRelay, RelayToHost, RELAY_MAX_FRAME_BYTES, RELAY_VERSION};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::ConnectionAuth;
 use tokio::{sync::watch, task::JoinHandle};
@@ -193,26 +191,16 @@ pub fn spawn_with_media(
     media: Option<RelayMediaHandler>,
     stop: tokio_util::sync::CancellationToken,
 ) -> JoinHandle<()> {
-    spawn_with_policy(
-        endpoint,
-        trust,
-        leases,
-        router,
-        media,
-        RelayHandshakePolicy::default(),
-        None,
-        stop,
-    )
+    spawn_with_failures(endpoint, trust, leases, router, media, None, stop)
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn spawn_with_policy(
+pub(crate) fn spawn_with_failures(
     endpoint: String,
     trust: RelayTlsTrust,
     mut leases: watch::Receiver<Option<ConnectionLeaseUpdate>>,
     router: Router,
     media: Option<RelayMediaHandler>,
-    policy: RelayHandshakePolicy,
     failure_tx: Option<watch::Sender<Option<talos_error::ApiError>>>,
     stop: tokio_util::sync::CancellationToken,
 ) -> JoinHandle<()> {
@@ -265,7 +253,6 @@ pub(crate) fn spawn_with_policy(
                 &endpoint,
                 lease.auth.clone(),
                 &host_id,
-                &policy,
                 HostDispatch {
                     router: router.clone(),
                     media: media.clone(),
@@ -370,13 +357,11 @@ enum ConnectError {
     Retryable(TalosError),
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn connected(
     http: &reqwest::Client,
     endpoint: &str,
     auth: ConnectionAuth,
     host_id: &str,
-    policy: &RelayHandshakePolicy,
     dispatch: HostDispatch,
     connection: Arc<Connection>,
     mut receivers: state::Receivers,
@@ -403,15 +388,13 @@ async fn connected(
         ))
     })?
     .map_err(|error| ConnectError::Retryable(socket_error(error)))?;
-    let hello_payload = serde_json::to_string(&HostToRelay::hello_with_policy(
-        host_id, auth, policy,
-    ))
-    .map_err(|error| {
-        ConnectError::Fatal(TalosError::internal_with_source(
-            "Encode product relay authentication.",
-            error,
-        ))
-    })?;
+    let hello_payload =
+        serde_json::to_string(&HostToRelay::hello(host_id, auth)).map_err(|error| {
+            ConnectError::Fatal(TalosError::internal_with_source(
+                "Encode product relay authentication.",
+                error,
+            ))
+        })?;
     socket
         .send(Message::Text(hello_payload))
         .await
@@ -428,13 +411,11 @@ async fn connected(
         .ok_or_else(|| ConnectError::Retryable(state::unavailable()))?
         .map_err(|error| ConnectError::Retryable(socket_error(error)))?;
     match decode(first).map_err(ConnectError::Fatal)? {
-        Some(RelayToHost::Ready {
-            version,
-            agreed_capabilities,
-        }) => {
-            let negotiated = validate_host_ready(policy, version, &agreed_capabilities)
-                .map_err(ConnectError::Fatal)?;
-            connection.set_agreed_capabilities(negotiated.agreed_capabilities);
+        Some(RelayToHost::Ready { version }) if version == RELAY_VERSION => {}
+        Some(RelayToHost::Ready { .. }) => {
+            return Err(ConnectError::Fatal(invalid(
+                "Unsupported product relay version.",
+            )));
         }
         Some(RelayToHost::Error { error }) => {
             let err: TalosError = error.into();

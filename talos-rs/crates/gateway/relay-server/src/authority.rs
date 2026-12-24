@@ -28,12 +28,12 @@ pub trait RelayAuthority: Send + Sync {
     /// Must enforce strict owner isolation (non-owners / Admins rejected) and relay eligibility.
     async fn authorize_target(&self, actor: &Actor, computer_id: &str) -> TalosResult<()>;
 
-    /// Validate and register a transient route derived from `RelayResponseHead`
-    /// before releasing a `2xx` response to the HTTP caller.
+    /// Validate the caller and exact active lease under the per-Computer lifecycle lock,
+    /// then register a transient route derived from `RelayResponseHead` before releasing `2xx`.
     async fn register_response_route(
         &self,
         _actor: &Actor,
-        _computer_id: &str,
+        _auth: &ConnectionAuth,
         _registration: &RelayRouteRegistration,
     ) -> TalosResult<()> {
         Ok(())

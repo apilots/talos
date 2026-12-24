@@ -22,7 +22,7 @@
 
 All crates under `crates/agent/*` are strictly stateless with zero `talos-store` or
 `sqlx` dependencies. Durable execution persistence is inverted through the
-`ExecutionEventJournal` trait, implemented by `talos-service::turn_orchestrator`.
+`ExecutionEventJournal` trait, implemented by `talos-service::agent_harness`.
 
 - `crates/agent/harness/` (`talos-agent`): strictly stateless Provider SPI,
   `ExecutionEventJournal` dependency-inversion trait, `AgentEventPipeline` /
@@ -39,7 +39,7 @@ All crates under `crates/agent/*` are strictly stateless with zero `talos-store`
 - `crates/infra/`: errors (`error`), configuration (`config`), logging (`logging`), storage (`storage`), authentication (`auth`), automation (`automation`), and system metadata (`system-info`).
 - `crates/infra/system-info/`: bounded Linux/macOS hardware collection (`collect()` using `sysinfo` and `wgpu`). Identity, authorization, and heartbeat remain with their existing owners.
 - `crates/perception/channels/`: external channel adapters.
-- `crates/cognition/memory/`: typed memory documents (`MemoryRecord`, `MemoryKind`) and reader/writer ports; `talos-service::turn_orchestrator` drives Dream formation and `talos-store` owns the derived SQLite FTS5 index.
+- `crates/cognition/memory/`: typed memory documents (`MemoryRecord`, `MemoryKind`) and reader/writer ports; `talos-service::agent_harness` drives Dream formation and `talos-store` owns the derived SQLite FTS5 index.
 - `crates/action/`: tools, Skills, plugins, MCP, permission policy, sandbox execution, and browser host backends (`crates/action/browser/`, with no gateway dependency).
 
 ## Orchestration, connections, and gateways
@@ -58,7 +58,7 @@ All crates under `crates/agent/*` are strictly stateless with zero `talos-store`
   `agent/`, `automation/`, `config/`, `coordinator/`, `execution/`, `history/`,
   `manager/`, `model/`, `node/`, `profile/`, `project/`, `runtime/`, `service/`,
   `session/`, `timeline/`, `turn/`, and `workspace/` modules alongside
-  `talos-service::turn_orchestrator` (Turn admission, event persistence via
+  `talos-service::agent_harness` (Service-owned persistence orchestration: Turn admission, event persistence via
   `ExecutionEventJournal`, checkpoints, settlement, Dream formation, and crash
   recovery).
 - `crates/connections/talos-connections/` (`talos-connections`): dedicated

@@ -50,9 +50,16 @@ For production, use the [Docker production profile](TALOS_CLOUD_DEPLOY.md#docker
 `talos-connections` issues immutable node UUIDs and registration credentials.
 Every registered Computer belongs to a user. Each `talos-server` or Desktop
 `app-server` initiates an outbound WSS connection (`/talos/product/connect`) to
-`cloud.agent_base_url` (or `agent_node.runner.control_plane_endpoint`) and
+`cloud.agent_base_url` (or `agent_node.runner.connections_endpoint`) and
 publishes execution capabilities only after the authenticated stream is ready. No
 public inbound execution listener is required on the Computer.
+
+Note the distinction between configuration keys and the Desktop JSON-RPC schema:
+runner configuration uses `agent_node.runner.connections_endpoint` (and optional
+`agent_node.runner.trusted_ca_file`), whereas the generated Desktop JSON-RPC
+`DesktopComputerIdentityResponse` exposes `controlPlaneEndpoint` and
+`controlPlaneTrustedCaPem`. Do not use `control_plane_endpoint` in YAML
+configuration.
 
 Configuration, models, and MCP operations authorize the selected Computer owner.
 Authentication is controlled by `gateway.auth`.

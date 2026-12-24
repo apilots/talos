@@ -10,8 +10,8 @@
 `orchestration/store`（`talos-store`）是唯一单节点持久化 crate，统一管理
 `conf/migrations/sqlite/0001_init.sql`（`sessions`、`projects`、`agents`、`agent_nodes` 本地归属缓存等）、Turn JSONL（`TALOS_HOME/data/history/`）、
 `turn_usage` 用量记账、`memory` FTS5、`files` 目录、起始于 `1 << 50` 的 `timeline`
-序列及旧库只读拒绝；`orchestration/service` 覆盖 `coordinator/`、`node/`、`profile/`、`project/`、`session/`、`timeline/`、`turn/` 等业务域，其中的 `turn_orchestrator` 负责 Turn
-准入、事件持久化、检查点、结算、Dream 与崩溃恢复。
+序列及旧库只读拒绝；`orchestration/service` 覆盖 `coordinator/`、`node/`、`profile/`、`project/`、`session/`、`timeline/`、`turn/` 等业务域，其中的 `agent_harness`（`talos-service::agent_harness`）负责 Service 侧持久化编排（Turn
+准入、事件持久化、检查点、结算、Dream 与崩溃恢复）。
 
 `connections/talos-connections`（及 `bin/talos-connections`）为独立连接面（零业务表），
 负责权威 Computer 注册与目录、租约权威、Preview 子域路由、内存 OAuth state-hash 回调路由与

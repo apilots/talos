@@ -691,3 +691,224 @@ async fn connect_host_with_upstream_cors(addr: SocketAddr, auth: ConnectionAuth)
     });
     SimpleCorsHost { cancel, task }
 }
+
+async fn assert_desktop_ws_origin(
+    addr: SocketAddr,
+    host: Option<&str>,
+    origin: Option<&str>,
+    forwarded_proto: Option<&str>,
+    expect_upgrade: bool,
+) {
+    let mut req = format!("ws://{addr}/v1/desktop/stream?streamId=ds-1")
+        .into_client_request()
+        .unwrap();
+    if let Some(h) = host {
+        req.headers_mut().insert("host", h.parse().unwrap());
+    }
+    if let Some(o) = origin {
+        req.headers_mut().insert("origin", o.parse().unwrap());
+    }
+    if let Some(p) = forwarded_proto {
+        req.headers_mut()
+            .insert("x-forwarded-proto", p.parse().unwrap());
+    }
+    let res = tokio_tungstenite::connect_async(req).await;
+    if expect_upgrade {
+        assert!(
+            res.is_ok(),
+            "desktop WS expected upgrade for host={host:?} origin={origin:?} proto={forwarded_proto:?}"
+        );
+    } else {
+        let err = res.expect_err(&format!(
+            "desktop WS expected 403 for host={host:?} origin={origin:?} proto={forwarded_proto:?}"
+        ));
+        let tokio_tungstenite::tungstenite::Error::Http(resp) = err else {
+            panic!("expected HTTP 403, got {err:?}");
+        };
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    }
+}
+
+#[tokio::test]
+async fn scheme_port_and_tls_proxy_origin_checks_reject_scheme_and_port_mismatches() {
+    // 1. Explicit public_origin with non-default port (:8443):
+    //    - exact (https, connections.example.test, 8443) -> same-origin
+    //    - http://connections.example.test:8443 (scheme mismatch) -> denied
+    //    - https://connections.example.test (default :443 != :8443) -> denied
+    let pub_h = TestHarness::start(ConnectionsConfig {
+        public_origin: Some("https://Connections.Example.Test:8443/".into()),
+        allowed_origins: vec![],
+        ..Default::default()
+    })
+    .await;
+    assert_desktop_ws_origin(
+        pub_h.addr,
+        Some("connections.example.test:8443"),
+        Some("https://connections.example.test:8443"),
+        None,
+        true,
+    )
+    .await;
+    assert_desktop_ws_origin(
+        pub_h.addr,
+        Some("connections.example.test:8443"),
+        Some("http://connections.example.test:8443"),
+        None,
+        false,
+    )
+    .await;
+    assert_desktop_ws_origin(
+        pub_h.addr,
+        Some("connections.example.test:8443"),
+        Some("https://connections.example.test"),
+        None,
+        false,
+    )
+    .await;
+    // Preflight with scheme mismatch is denied (403); same-origin preflight is not treated as denied cross-origin.
+    let mismatch_preflight = pub_h
+        .client
+        .request(Method::OPTIONS, format!("{}/v1/computers", pub_h.base_url))
+        .header(reqwest::header::HOST, "connections.example.test:8443")
+        .header(
+            reqwest::header::ORIGIN,
+            "http://connections.example.test:8443",
+        )
+        .header(reqwest::header::ACCESS_CONTROL_REQUEST_METHOD, "GET")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(mismatch_preflight.status(), StatusCode::FORBIDDEN);
+
+    // 2. Listener TLS enabled (no explicit public_origin):
+    //    - https://tls.example.test matches Host: tls.example.test and Host: tls.example.test:443
+    //    - https://tls.example.test:443 matches Host: tls.example.test (effective port 443)
+    //    - http://tls.example.test (scheme mismatch!) is REJECTED even with matching Host!
+    //    - Spoofed X-Forwarded-Proto: http is ignored when trust_forwarded_proto=false.
+    let tls_h = TestHarness::start(ConnectionsConfig {
+        listener_tls: true,
+        trust_forwarded_proto: false,
+        ..Default::default()
+    })
+    .await;
+    assert_desktop_ws_origin(
+        tls_h.addr,
+        Some("tls.example.test"),
+        Some("https://tls.example.test"),
+        None,
+        true,
+    )
+    .await;
+    assert_desktop_ws_origin(
+        tls_h.addr,
+        Some("tls.example.test"),
+        Some("https://tls.example.test:443"),
+        None,
+        true,
+    )
+    .await;
+    assert_desktop_ws_origin(
+        tls_h.addr,
+        Some("tls.example.test:443"),
+        Some("https://tls.example.test"),
+        None,
+        true,
+    )
+    .await;
+    assert_desktop_ws_origin(
+        tls_h.addr,
+        Some("tls.example.test"),
+        Some("http://tls.example.test"),
+        None,
+        false,
+    )
+    .await;
+    assert_desktop_ws_origin(
+        tls_h.addr,
+        Some("tls.example.test"),
+        Some("http://tls.example.test"),
+        Some("http"),
+        false,
+    )
+    .await;
+
+    // 3. Trusted reverse proxy TLS termination (listener_tls=false, trust_forwarded_proto=true):
+    //    - X-Forwarded-Proto: https -> https://proxy.example.test matches, http://proxy.example.test rejected!
+    //    - Without X-Forwarded-Proto -> listener scheme http -> http://proxy.example.test matches, https:// rejected!
+    //    - Spoofing X-Forwarded-Proto on untrusted plaintext listener (trust_forwarded_proto=false) fails!
+    let proxy_h = TestHarness::start(ConnectionsConfig {
+        listener_tls: false,
+        trust_forwarded_proto: true,
+        ..Default::default()
+    })
+    .await;
+    assert_desktop_ws_origin(
+        proxy_h.addr,
+        Some("proxy.example.test"),
+        Some("https://proxy.example.test"),
+        Some("https"),
+        true,
+    )
+    .await;
+    assert_desktop_ws_origin(
+        proxy_h.addr,
+        Some("proxy.example.test"),
+        Some("http://proxy.example.test"),
+        Some("https"),
+        false,
+    )
+    .await;
+    assert_desktop_ws_origin(
+        proxy_h.addr,
+        Some("proxy.example.test"),
+        Some("http://proxy.example.test"),
+        None,
+        true,
+    )
+    .await;
+    assert_desktop_ws_origin(
+        proxy_h.addr,
+        Some("proxy.example.test"),
+        Some("https://proxy.example.test"),
+        None,
+        false,
+    )
+    .await;
+
+    let untrusted_h = TestHarness::start(ConnectionsConfig::default()).await;
+    assert_desktop_ws_origin(
+        untrusted_h.addr,
+        Some("plain.example.test"),
+        Some("https://plain.example.test"),
+        Some("https"),
+        false,
+    )
+    .await;
+    assert_desktop_ws_origin(
+        untrusted_h.addr,
+        Some("plain.example.test"),
+        Some("http://plain.example.test:80"),
+        None,
+        true,
+    )
+    .await;
+
+    // 4. Native Host WSS (/talos/product/connect) still rejects even valid same-origin public Origin.
+    let mut host_req = format!("ws://{}/talos/product/connect", pub_h.addr)
+        .into_client_request()
+        .unwrap();
+    host_req
+        .headers_mut()
+        .insert("host", "connections.example.test:8443".parse().unwrap());
+    host_req.headers_mut().insert(
+        "origin",
+        "https://connections.example.test:8443".parse().unwrap(),
+    );
+    let err = tokio_tungstenite::connect_async(host_req)
+        .await
+        .expect_err("host WSS must reject even same-origin browser Origin");
+    let tokio_tungstenite::tungstenite::Error::Http(resp) = err else {
+        panic!("expected HTTP 403, got {err:?}");
+    };
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+}

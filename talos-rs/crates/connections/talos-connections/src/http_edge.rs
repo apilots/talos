@@ -102,7 +102,7 @@ pub(super) async fn desktop_stream_handler(
     ws: WebSocketUpgrade,
 ) -> Result<Response, StatusCode> {
     if headers.contains_key(header::ORIGIN)
-        && !same_origin(&headers)
+        && !is_same_origin(&server, &headers)
         && allowed_origin_header(&server, &headers).is_none()
     {
         return Err(StatusCode::FORBIDDEN);
@@ -201,27 +201,14 @@ fn desktop_denied() -> TalosError {
     )
 }
 
-fn same_origin(headers: &HeaderMap) -> bool {
-    let Some(host) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) else {
-        return false;
-    };
-    let Some(origin) = headers
-        .get(header::ORIGIN)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| url::Url::parse(v).ok())
-    else {
-        return false;
-    };
-    matches!(origin.scheme(), "http" | "https")
-        && origin.username().is_empty()
-        && origin.password().is_none()
-        && origin.path() == "/"
-        && origin.query().is_none()
-        && origin.fragment().is_none()
-        && origin[url::Position::BeforeHost..url::Position::AfterPort].eq_ignore_ascii_case(host)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct NormalizedOrigin {
+    pub(super) scheme: String,
+    pub(super) host: String,
+    pub(super) port: u16,
 }
 
-pub(super) fn normalize_origin(raw: &str) -> Option<String> {
+pub(super) fn parse_origin_parts(raw: &str) -> Option<NormalizedOrigin> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return None;
@@ -236,11 +223,129 @@ pub(super) fn normalize_origin(raw: &str) -> Option<String> {
     {
         return None;
     }
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    let port = parsed.port_or_known_default()?;
+    Some(NormalizedOrigin {
+        scheme: parsed.scheme().to_ascii_lowercase(),
+        host,
+        port,
+    })
+}
+
+fn single_header_str<'a>(headers: &'a HeaderMap, name: &header::HeaderName) -> Option<&'a str> {
+    let mut values = headers.get_all(name).iter();
+    let first = values.next()?;
+    if values.next().is_some() {
+        return None;
+    }
+    first.to_str().ok().map(str::trim)
+}
+
+fn parse_host_header(headers: &HeaderMap) -> Option<(String, Option<u16>)> {
+    let host_raw = single_header_str(headers, &header::HOST)?;
+    if host_raw.is_empty() || host_raw.contains('@') || host_raw.contains('/') {
+        return None;
+    }
+    let parsed = url::Url::parse(&format!("http://{host_raw}")).ok()?;
+    if !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.path() != "/"
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return None;
+    }
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    Some((host, parsed.port()))
+}
+
+fn default_port_for_scheme(scheme: &str) -> Option<u16> {
+    match scheme {
+        "http" => Some(80),
+        "https" => Some(443),
+        _ => None,
+    }
+}
+
+fn trusted_forwarded_proto(headers: &HeaderMap) -> Result<Option<String>, ()> {
+    let proto_name = header::HeaderName::from_static("x-forwarded-proto");
+    let mut values = headers.get_all(&proto_name).iter();
+    let Some(first) = values.next() else {
+        return Ok(None);
+    };
+    if values.next().is_some() {
+        return Err(());
+    }
+    let proto = first.to_str().map_err(|_| ())?.trim().to_ascii_lowercase();
+    if matches!(proto.as_str(), "http" | "https") {
+        Ok(Some(proto))
+    } else {
+        Err(())
+    }
+}
+
+fn is_same_origin(server: &ConnectionsServer, headers: &HeaderMap) -> bool {
+    let Some(origin_raw) = single_header_str(headers, &header::ORIGIN) else {
+        return false;
+    };
+    if origin_raw.ends_with('/') {
+        return false;
+    }
+    let Some(origin) = parse_origin_parts(origin_raw) else {
+        return false;
+    };
+    let Some((req_host, req_port)) = parse_host_header(headers) else {
+        return false;
+    };
+
+    if server.config.public_origin.is_some() {
+        let Some(public) = server.public_origin.as_ref() else {
+            return false;
+        };
+        if req_host != public.host || req_port.is_some_and(|port| port != public.port) {
+            return false;
+        }
+        return origin == *public;
+    }
+
+    let expected_scheme = if server.config.trust_forwarded_proto {
+        match trusted_forwarded_proto(headers) {
+            Ok(Some(proto)) => proto,
+            Ok(None) => listener_scheme(server),
+            Err(()) => return false,
+        }
+    } else if let Some(cb) = server
+        .callback_origin
+        .as_ref()
+        .filter(|cb| cb.host == req_host && req_port.is_none_or(|port| port == cb.port))
+    {
+        cb.scheme.clone()
+    } else {
+        listener_scheme(server)
+    };
+
+    let Some(expected_port) = req_port.or_else(|| default_port_for_scheme(&expected_scheme)) else {
+        return false;
+    };
+    origin.scheme == expected_scheme && origin.host == req_host && origin.port == expected_port
+}
+
+fn listener_scheme(server: &ConnectionsServer) -> String {
+    if server.config.listener_tls {
+        "https".to_owned()
+    } else {
+        "http".to_owned()
+    }
+}
+
+pub(super) fn normalize_origin(raw: &str) -> Option<String> {
+    let parsed = url::Url::parse(raw.trim()).ok()?;
+    let _ = parse_origin_parts(raw)?;
     Some(parsed.origin().ascii_serialization())
 }
 
 fn parse_origin_header(headers: &HeaderMap) -> Option<(String, HeaderValue)> {
-    let raw = headers.get(header::ORIGIN)?.to_str().ok()?.trim();
+    let raw = single_header_str(headers, &header::ORIGIN)?;
     if raw.ends_with('/') {
         return None;
     }
@@ -288,7 +393,7 @@ fn classify_origin(
     if !headers.contains_key(header::ORIGIN) {
         return OriginDecision::NoOrigin;
     }
-    if same_origin(headers) {
+    if is_same_origin(server, headers) {
         return OriginDecision::SameOrigin;
     }
     let allowed = if allow_callback_origin {
