@@ -388,7 +388,16 @@ impl AgentCoordinator for Coordinator {
                 "Agent Session fork binding does not match request",
             ));
         }
-        match self.session_target(&params.source).await? {
+        // Check target first so idempotent replays still resolve after source deletion,
+        // falling back to source only when target has not been persisted yet.
+        let target = match self.session_target(&params.target).await {
+            Ok(target) => target,
+            Err(error) if error.is_code(ErrorCode::SessionNotFound) => {
+                self.session_target(&params.source).await?
+            }
+            Err(error) => return Err(error),
+        };
+        match target {
             LocalTarget::Engine(local) => {
                 local
                     .engine

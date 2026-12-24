@@ -368,8 +368,7 @@ async fn all_revocation_transitions_cancel_active_http_sse_media_streams_under_1
             .unwrap();
 
         // Execute the lifecycle transition and measure latency from committed revocation to server cancellation.
-        let commit_start: Instant;
-        match transition {
+        let commit_start = match transition {
             "disable" => {
                 let (st, _) = h_temp
                     .call(
@@ -384,7 +383,7 @@ async fn all_revocation_transitions_cancel_active_http_sse_media_streams_under_1
                     )
                     .await;
                 assert_eq!(st, StatusCode::OK);
-                commit_start = Instant::now();
+                Instant::now()
             }
             "rotate" => {
                 let (st, _) = h_temp
@@ -400,7 +399,7 @@ async fn all_revocation_transitions_cancel_active_http_sse_media_streams_under_1
                     )
                     .await;
                 assert_eq!(st, StatusCode::OK);
-                commit_start = Instant::now();
+                Instant::now()
             }
             "unregister" => {
                 let (st, _) = h_temp
@@ -412,13 +411,13 @@ async fn all_revocation_transitions_cancel_active_http_sse_media_streams_under_1
                     )
                     .await;
                 assert_eq!(st, StatusCode::OK);
-                commit_start = Instant::now();
+                Instant::now()
             }
             "reregister" => {
                 let _new_lease = h_temp
                     .register_computer(&node_id, &comp.credential.token, None)
                     .await;
-                commit_start = Instant::now();
+                Instant::now()
             }
             "delete" => {
                 let (st, _) = h_temp
@@ -431,10 +430,10 @@ async fn all_revocation_transitions_cancel_active_http_sse_media_streams_under_1
                     )
                     .await;
                 assert_eq!(st, StatusCode::OK);
-                commit_start = Instant::now();
+                Instant::now()
             }
             _ => unreachable!(),
-        }
+        };
 
         tokio::time::timeout(Duration::from_millis(100), async {
             loop {

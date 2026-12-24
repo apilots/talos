@@ -469,3 +469,142 @@ async fn changing_default_binding_keeps_saved_binding_and_historical_reads_survi
         .unwrap();
     assert!(journal.is_retired("saved-session").await.unwrap());
 }
+
+#[tokio::test]
+async fn fork_session_history_replays_when_target_is_bound_after_source_deletion() {
+    let home = tempfile::tempdir().unwrap();
+    let config =
+        Config::default().with_runtime_paths(TalosPaths::from_home(home.path().to_owned()));
+    let config_lock = Arc::new(RwLock::new(config.clone()));
+    let journal = open_journal(home.path()).await;
+    let worktrees = Arc::new(crate::workspace::WorktreeService::new(
+        journal.clone(),
+        home.path().to_owned(),
+    ));
+    let (store, node_store, _) = test_stores().await;
+    store
+        .insert_session_record(&session_record("source-session", "alpha"))
+        .await
+        .unwrap();
+
+    let alpha_provider = FakeProvider::new(FakeMode::Release);
+    let alpha_harness = crate::create_agent_harness(
+        "alpha".into(),
+        alpha_provider.clone(),
+        journal.clone(),
+        Default::default(),
+    );
+    let router_routes = talos_agent::AgentRouter::new(vec![("alpha".into(), alpha_harness)]);
+    let environment: Arc<dyn agent_protocol::NodeEnvironment> = Arc::new(
+        crate::manager::Manager::new(config_lock.clone(), Some(home.path().to_owned()))
+            .with_execution_history(journal.clone())
+            .with_worktrees(worktrees.clone()),
+    );
+    let engine =
+        crate::execution::ExecutionEngine::new(LOCAL_COMPUTER_ID.into(), config_lock, Vec::new())
+            .with_execution_store(journal.clone())
+            .with_environment(environment.clone())
+            .with_runtime_routes(router_routes, worktrees);
+    let coordinator_id = uuid::Uuid::new_v4().to_string();
+    let bind: crate::execution::LocalResourceBinder =
+        Arc::new(|_| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) }));
+
+    let coordinator = Coordinator::with_local_execution(
+        Arc::new(RouterImpl::new()),
+        store.clone(),
+        node_store,
+        LocalExecution::with_engine(
+            LocalExecutionEngine {
+                engine,
+                coordinator_id,
+                bind,
+            },
+            Some(environment),
+            vec![LocalAgentAvailability::eligible("alpha")],
+        ),
+    )
+    .unwrap();
+
+    let workspace = config
+        .workspaces
+        .resolve(&config.talos_paths(), "default", "user-1")
+        .unwrap();
+    let mut start_params = run_params(
+        talos_types::AgentTurnRef::new("source-session", "turn-1"),
+        "msg-1",
+    );
+    start_params.context.session.agent_id = "alpha".into();
+    start_params.context.session.workspace = workspace.clone();
+    let execution = coordinator.start(start_params.clone()).await.unwrap();
+    execution.admission.permit.consume().await.unwrap();
+    alpha_provider.wait_started().await;
+    alpha_provider.release.notify_one();
+    assert!(matches!(
+        execution.settlement.recv().await.unwrap(),
+        AgentRunSettlement::Finished { result: Ok(()), .. }
+    ));
+
+    let source = start_params.context.session;
+    let target = AgentSessionContext {
+        session_id: "target-session".into(),
+        ..source.clone()
+    };
+    let fork_params = agent_protocol::AgentSessionForkParams {
+        source: source.clone(),
+        target: target.clone(),
+        at_turn_id: "turn-1".into(),
+    };
+
+    // Initial fork resolves source when target is not yet persisted in session_store.
+    let cutoff = coordinator
+        .fork_session_history(fork_params.clone())
+        .await
+        .unwrap();
+    assert!(cutoff > 0);
+
+    // Persist target binding, then delete source from session_store.
+    store
+        .insert_session_record(&session_record("target-session", "alpha"))
+        .await
+        .unwrap();
+    assert!(store.delete_session_record("source-session").await.unwrap());
+
+    // Mismatched agent_id or workspace.user_id is still rejected.
+    let mut mismatched_agent = fork_params.clone();
+    mismatched_agent.target.agent_id = "beta".into();
+    assert!(coordinator
+        .fork_session_history(mismatched_agent)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
+
+    let mut mismatched_user = fork_params.clone();
+    mismatched_user.target.workspace.user_id = "user-2".into();
+    assert!(coordinator
+        .fork_session_history(mismatched_user)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
+
+    let mut wrong_bound_agent = fork_params.clone();
+    wrong_bound_agent.source.agent_id = "beta".into();
+    wrong_bound_agent.target.agent_id = "beta".into();
+    assert!(coordinator
+        .fork_session_history(wrong_bound_agent)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
+
+    let mut wrong_bound_user = fork_params.clone();
+    wrong_bound_user.source.workspace.user_id = "user-2".into();
+    wrong_bound_user.target.workspace.user_id = "user-2".into();
+    assert!(coordinator
+        .fork_session_history(wrong_bound_user)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
+
+    // Idempotent replay succeeds via target binding even after source deletion.
+    let replay_cutoff = coordinator.fork_session_history(fork_params).await.unwrap();
+    assert_eq!(replay_cutoff, cutoff);
+}

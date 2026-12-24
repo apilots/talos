@@ -143,10 +143,22 @@ pub trait AgentCoordinator: Send + Sync {
         &self,
         params: agent_protocol::AgentSessionForkParams,
     ) -> TalosResult<i64> {
-        self.session_harness(&params.source)
-            .await?
-            .fork_session_history(params)
-            .await
+        if params.target.agent_id != params.source.agent_id
+            || params.target.workspace.user_id != params.source.workspace.user_id
+        {
+            return Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::PermissionDenied,
+                "Agent Session fork binding does not match request",
+            ));
+        }
+        let harness = match self.session_harness(&params.target).await {
+            Ok(harness) => harness,
+            Err(error) if error.is_code(talos_error::ErrorCode::SessionNotFound) => {
+                self.session_harness(&params.source).await?
+            }
+            Err(error) => return Err(error),
+        };
+        harness.fork_session_history(params).await
     }
 
     /// List subagent child Sessions under a root Session.
