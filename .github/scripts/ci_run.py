@@ -151,14 +151,16 @@ def record(directory: Path, key: str, task: dict) -> None:
 
 def check_product_features(packages: list[str]) -> None:
     """Keep optional product composition covered when its owning runtime changes."""
-    if {'talos-base', 'talos-service', 'talos-worker', 'talos-worker-bin'} & set(packages):
+    if {'talos-base', 'talos-service'} & set(packages):
         # Keep both product variants independent of test-only Server dependencies.
-        worker = ('just', 'check', '--locked', '-p', 'talos-worker-bin', '--bin', 'talos-worker')
-        run(*worker)
-        run(*worker, '--features', 'acp')
+        service = ('just', 'check', '--locked', '-p', 'talos-service', '--lib')
+        run(*service)
+        run(*service, '--features', 'acp')
+    if {'talos-connections', 'talos-connections-bin'} & set(packages):
+        run('just', 'check', '--locked', '-p', 'talos-connections-bin', '--bin', 'talos-connections')
     if 'talos-base' not in packages:
         return
-    for features in ('', 'relay-client', 'server', 'server,relay', 'server,relay,relay-client'):
+    for features in ('', 'relay-client', 'server', 'server,relay-client'):
         args = ['just', 'check', '--locked', '-p', 'talos-base', '--no-default-features', '--all-targets']
         if features:
             args.extend(['--features', features])
@@ -170,7 +172,7 @@ def check_product_features(packages: list[str]) -> None:
     run('just', 'test', '--locked', '-p', 'talos-base', '--no-default-features',
         '--features', 'server', env=environment)
     run('just', 'test', '--locked', '-p', 'talos-base', '--no-default-features',
-        '--features', 'server,relay,relay-client', env=environment)
+        '--features', 'server,relay-client', env=environment)
 
 
 def execute(task: dict, directory: Path) -> None:
@@ -231,12 +233,12 @@ def execute(task: dict, directory: Path) -> None:
             destination = ROOT / '.release-product/bin'
             destination.mkdir(parents=True, exist_ok=True)
             import shutil
-            products = {'talos-worker', 'talos-linux-sandbox-launcher'}
+            products = {'talos-connections', 'talos-linux-sandbox-launcher'}
             if 'server' in task['images']:
                 products.update({'talos-server', 'talos'})
             for name in sorted(products):
                 shutil.copy2(ROOT / 'output/ci-binaries' / name, destination / name)
-            if 'server' in task['images']:
+            if 'server' in task['images'] or 'connections' in task['images']:
                 run('pnpm', '--dir', 'talos-app', '--filter', 'talos-web', 'build')
                 shutil.copytree(ROOT / 'talos-app/web/dist', ROOT / '.release-product/webui', dirs_exist_ok=True)
             for image in task['images']:
@@ -254,7 +256,7 @@ def execute(task: dict, directory: Path) -> None:
         env = dict(os.environ)
         env['PYTHONPATH'] = os.pathsep.join(filter(None, (
             str(ROOT / 'talos-e2e/scripts'), env.get('PYTHONPATH'))))
-        for directory in ('talos-e2e/tests', 'talos-e2e/scripts/browser-worker'):
+        for directory in ('talos-e2e/tests', 'talos-e2e/scripts/browser-runtime'):
             run(sys.executable, '-m', 'unittest', 'discover', '-s', directory,
                 '-p', '*_test.py', '-v', env=env)
         run(sys.executable, '-m', 'unittest', 'discover', '-s', 'talos-bench/runtime',

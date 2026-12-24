@@ -63,7 +63,7 @@ async fn business_request_does_not_block_its_own_host_request_or_response() {
     );
     connection.send(&desktop_host_initialize_request()).await;
     connection.response().await;
-    let browser = json!({"jsonrpc":"2.0","id":2,"method":"browser/operate","params":{"nodeId":"embedded","operation":{"kind":"read"}}});
+    let browser = json!({"jsonrpc":"2.0","id":2,"method":"browser/operate","params":{"nodeId":"local","operation":{"kind":"read"}}});
     connection.send(&format!("{browser}\n")).await;
     let outgoing = tokio::time::timeout(std::time::Duration::from_secs(2), connection.response())
         .await

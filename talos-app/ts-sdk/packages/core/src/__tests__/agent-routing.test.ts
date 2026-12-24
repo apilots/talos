@@ -5,7 +5,7 @@ import type { HttpAdapter, StreamAdapter } from "../adapters";
 import type { AgentCreateRequest, AgentUpdateRequest } from "../generated/app-protocol";
 import { RecordingTransport } from "./app-server.fixture";
 
-it("keeps Agent management on Server and preserves the public Computer identity in both transports", async () => {
+it("attaches x-talos-computer when scoped via forComputer and preserves public identity across transports", async () => {
   const agentRef = { nodeId: "personal/computer", agentId: "reviewer/one" };
   const create: AgentCreateRequest = {
     agentRef, name: "Reviewer", enabled: true, description: "Review",
@@ -17,10 +17,11 @@ it("keeps Agent management on Server and preserves the public Computer identity 
   const request = vi.fn<HttpAdapter["request"]>().mockResolvedValue({});
   const stream: StreamAdapter = { stream: vi.fn().mockResolvedValue(undefined) };
   const root = new TalosClient({ request: request as HttpAdapter["request"] }, stream, "https://talos.test");
+  const scoped = root.forComputer(agentRef.nodeId);
   const transport = new RecordingTransport();
   const rpcRequest = vi.spyOn(transport, "request");
   const rpc = new AppServerClient(transport);
-  for (const client of [root, root.forComputer("another-computer"), rpc]) {
+  for (const client of [root, scoped, rpc]) {
     await client.agentProviders.list({ nodeId: agentRef.nodeId });
     await client.agents.list({ nodeId: agentRef.nodeId });
     await client.agents.read(read);
@@ -30,19 +31,72 @@ it("keeps Agent management on Server and preserves the public Computer identity 
   }
   const base = "https://talos.test/v1/agents";
   const route = `${base}/reviewer%2Fone`;
-  const calls = [
+  const headers = { "x-talos-computer": agentRef.nodeId };
+  expect(request.mock.calls).toEqual([
     ["https://talos.test/v1/computers/personal%2Fcomputer/agent-providers"],
     [`${base}?nodeId=personal%2Fcomputer`],
     [`${route}?nodeId=personal%2Fcomputer`],
     [base, { method: "POST", body: JSON.stringify(create) }],
     [route, { method: "PUT", body: JSON.stringify(update) }],
     [route, { method: "DELETE", body: JSON.stringify(removal) }],
-  ];
-  expect(request.mock.calls).toEqual([...calls, ...calls]);
+    ["https://talos.test/v1/computers/personal%2Fcomputer/agent-providers", { headers }],
+    [`${base}?nodeId=personal%2Fcomputer`, { headers }],
+    [`${route}?nodeId=personal%2Fcomputer`, { headers }],
+    [base, { method: "POST", body: JSON.stringify(create), headers }],
+    [route, { method: "PUT", body: JSON.stringify(update), headers }],
+    [route, { method: "DELETE", body: JSON.stringify(removal), headers }],
+  ]);
   expect(rpcRequest.mock.calls).toEqual([
     ["agentProvider/list", { nodeId: agentRef.nodeId }],
     ["agent/list", { nodeId: agentRef.nodeId }], ["agent/read", read], ["agent/create", create],
     ["agent/update", update], ["agent/delete", removal],
+  ]);
+});
+
+it("aggregates All Computers Agents concurrently with global cursor and unavailableComputers", async () => {
+  const agent = (nodeId: string, agentId: string, name: string, lastActivityAt: number) => ({
+    agentRef: { nodeId, agentId },
+    name,
+    enabled: true,
+    providerKind: "kernel" as const,
+    definitionRevision: 1,
+    system: false,
+    conversationSessionId: `s-${agentId}`,
+    metadata: null,
+    available: true,
+    activity: { lastActivityAt },
+  });
+  const request = vi.fn<HttpAdapter["request"]>().mockImplementation((url, options) => {
+    if (url.startsWith("https://talos.test/v1/computers")) {
+      return Promise.resolve({
+        data: [
+          { nodeId: "comp-a", displayName: "Studio Mac", available: true },
+          { nodeId: "comp-b", displayName: "Cloud Box", available: true },
+          { nodeId: "comp-off", displayName: "Offline Laptop", available: false },
+        ],
+        nextCursor: null,
+        total: 3,
+      });
+    }
+    const target = options?.headers?.["x-talos-computer"];
+    if (target === "comp-a") {
+      return Promise.resolve({ data: [agent("comp-a", "a1", "Researcher", 200)], nextCursor: null });
+    }
+    if (target === "comp-b") {
+      return Promise.reject(new Error("503 Service Unavailable"));
+    }
+    return Promise.reject(new Error(`Unexpected target ${String(target)}`));
+  });
+  const stream: StreamAdapter = { stream: vi.fn().mockResolvedValue(undefined) };
+  const client = new TalosClient({ request: request as HttpAdapter["request"] }, stream, "https://talos.test");
+
+  const page = await client.agents.listAllComputers({ limit: 10 });
+  expect(page.items).toEqual([
+    { computerId: "comp-a", computerName: "Studio Mac", item: agent("comp-a", "a1", "Researcher", 200) },
+  ]);
+  expect(page.unavailableComputers).toEqual([
+    { computerId: "comp-off", computerName: "Offline Laptop", reason: "offline" },
+    { computerId: "comp-b", computerName: "Cloud Box", reason: "unreachable", error: "503 Service Unavailable" },
   ]);
 });
 
@@ -55,11 +109,12 @@ it("requests Session Agent identity only when explicitly enabled", async () => {
   await client.sessions.get({ sessionId: "session", includeAgentIdentity: true });
   await client.sessions.list();
   await client.sessions.list({ projectId: null, limit: null, offset: null, includeAgentIdentity: false });
-  await client.sessions.list({ projectId: null, limit: null, offset: null, includeAgentIdentity: true, nodeId: "worker" });
+  await client.sessions.list({ projectId: null, limit: null, offset: null, includeAgentIdentity: true, nodeId: "computer" });
   expect(request.mock.calls.map(([url]) => url)).toEqual([
     "https://talos.test/v1/sessions/session", "https://talos.test/v1/sessions/session",
     "https://talos.test/v1/sessions/session?includeAgentIdentity=true",
+    "https://talos.test/v1/capabilities",
     "https://talos.test/v1/sessions", "https://talos.test/v1/sessions",
-    "https://talos.test/v1/sessions?includeAgentIdentity=true&nodeId=worker",
+    "https://talos.test/v1/sessions?includeAgentIdentity=true&nodeId=computer",
   ]);
 });

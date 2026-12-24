@@ -56,10 +56,10 @@ timeout 90 "${TALOS_E2E_APP_SERVER_TEST_CLIENT_BIN}" automation-restart-e2e >"${
   exit 1
 }
 cat "${evidence}/restart.log"
-(cd "${REPO_ROOT}" && just test --locked -p talos-base --features server --run-ignored only -E 'test(automation_worker_business)') >"${evidence}/remote-workers.log" 2>&1 || {
-  cat "${evidence}/remote-workers.log" >&2
+(cd "${REPO_ROOT}" && just test --locked -p talos-base --features server --run-ignored only -E 'test(automation_execution_business)') >"${evidence}/remote-nodes.log" 2>&1 || {
+  cat "${evidence}/remote-nodes.log" >&2
   exit 1
 }
-cat "${evidence}/remote-workers.log"
+cat "${evidence}/remote-nodes.log"
 [[ ! -f "${case_dir}/errors.jsonl" ]] || { cat "${case_dir}/errors.jsonl" >&2; exit 1; }
-echo 'CASE session_automation PASS model=controlled tool=real transports=app-server,embedded,direct-grpc,outbound-wss cancellation=wss cadence=real-minute'
+echo 'CASE session_automation PASS model=controlled tool=real transports=app-server,embedded,outbound-wss cancellation=wss cadence=real-minute'

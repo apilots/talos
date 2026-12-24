@@ -1,4 +1,4 @@
-//! One Worker's browser execution boundary. No product Store or node routing.
+//! Local runtime browser execution boundary. No product Store or node routing.
 //!
 //! The verified MCP executor mints invocation authority; thin stdio MCP only
 //! forwards it. Every backend dispatch must pass the same epoch/input gate.

@@ -34,7 +34,7 @@ impl SessionControl for SendControl {
                 ));
             }
             Ok(SessionToolSendResult::RequiresConfirmation {
-                request_fingerprint: "durable-worker-challenge".into(),
+                request_fingerprint: "durable-session-send-challenge".into(),
             })
         })
     }

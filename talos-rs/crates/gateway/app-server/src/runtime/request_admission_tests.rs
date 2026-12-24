@@ -60,7 +60,7 @@ async fn local_requests_and_desktop_input_remain_authenticated_and_responsive_du
     // These trusted-host bootstrap reads preserve the initialized actor and
     // their original credential exemption; account data still requires a token.
     for (id, method, params) in [
-        (40, "desktop/workerIdentity", json!(null)),
+        (40, "desktop/computerIdentity", json!(null)),
         (41, "auth/session/read", json!({})),
     ] {
         let request = json!({"jsonrpc":"2.0","id":id,"method":method,"params":params});
@@ -68,7 +68,7 @@ async fn local_requests_and_desktop_input_remain_authenticated_and_responsive_du
         let response =
             tokio::time::timeout(std::time::Duration::from_secs(1), connection.response())
                 .await
-                .expect("local Desktop bootstrap must not wait for the Worker");
+                .expect("local Desktop bootstrap must not wait for the execution runtime");
         assert_eq!(response["id"], id);
         assert_eq!(result_data(&response), &json!({"ok":true}));
     }

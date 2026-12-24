@@ -48,6 +48,23 @@ describe("useProjectsQuery", () => {
     apiMocks.listProjects.mockReset();
   });
 
+  it("keeps pending removals in the sidebar without offering them for selection", async () => {
+    const { wrapper } = createQueryHarness();
+    const pending = {
+      id: "pending", name: "pending", directory: "", createdAt: 1, updatedAt: 1,
+      status: { state: "missing", reason: null },
+    } as const;
+    const available = { ...pending, id: "available", name: "available", directory: "/repo", status: null };
+    const missing = { ...pending, id: "missing", name: "missing", status: { state: "missing", reason: "path_not_found" } } as const;
+    apiMocks.listProjects.mockResolvedValue([pending, available, missing]);
+    const { result } = renderHook(() => ({
+      sidebar: useProjectsQuery("computer-a", true, "sidebar").data,
+      selection: useProjectsQuery("computer-a").data,
+    }), { wrapper });
+    await waitFor(() => expect(result.current.sidebar).toEqual([pending, available, missing]));
+    expect(result.current.selection).toEqual([available, missing]);
+  });
+
   it("does not request the account-wide list before a Computer is known", async () => {
     const { wrapper } = createQueryHarness();
     apiMocks.listProjects.mockResolvedValue([]);
@@ -58,9 +75,9 @@ describe("useProjectsQuery", () => {
     expect(result.current.fetchStatus).toBe("idle");
     expect(apiMocks.listProjects).not.toHaveBeenCalled();
 
-    rerender({ nodeId: "worker-a" });
+    rerender({ nodeId: "computer-a" });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(apiMocks.listProjects).toHaveBeenCalledExactlyOnceWith("worker-a");
+    expect(apiMocks.listProjects).toHaveBeenCalledExactlyOnceWith("computer-a");
   });
 });
 
@@ -238,6 +255,20 @@ describe("metadata deletion completion", () => {
     expect(queryClient.getQueryData(sessionKey)).toBeUndefined();
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     finishRefresh();
+  });
+
+  it("retains the project cache until removal is confirmed", async () => {
+    apiMocks.deleteProject.mockRejectedValueOnce(new Error("unverified")).mockResolvedValueOnce(undefined);
+    const { queryClient, wrapper } = createQueryHarness();
+    const scope = useAppStore((state) => connectionScope(state.connection));
+    const listKey = chatKeys.projects(JSON.stringify([scope, undefined]));
+    const previous = [{ id: "pending" }, { id: "retained" }];
+    queryClient.setQueryData(listKey, previous);
+    const { result } = renderHook(() => useDeleteProjectMutation(), { wrapper });
+    await act(async () => { await expect(result.current.mutateAsync("pending")).rejects.toThrow("unverified"); });
+    expect(queryClient.getQueryData(listKey)).toEqual(previous);
+    await act(() => result.current.mutateAsync("pending"));
+    expect(queryClient.getQueryData(listKey)).toEqual([{ id: "retained" }]);
   });
 
   it("removes a deleted project without waiting for a refresh of retained directory metadata", async () => {

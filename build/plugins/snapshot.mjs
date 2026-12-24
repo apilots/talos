@@ -1,4 +1,4 @@
-// Build-time source snapshot only; installation remains owned by the target Worker.
+// Build-time source snapshot only; installation remains owned by the target runtime.
 import {execFileSync} from 'node:child_process';
 import {cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import path from 'node:path';

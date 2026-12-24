@@ -48,11 +48,11 @@ pub trait ProfileStore: Send + Sync {
 }
 
 /// SQLite-backed Profile usage repository.
-pub struct DatabaseProfileStore {
+pub struct SqliteProfileStore {
     pub(super) storage: talos_storage::SqliteStorage,
 }
 
-impl DatabaseProfileStore {
+impl SqliteProfileStore {
     /// Creates a Profile repository sharing the supplied SQLite writer.
     pub fn new(storage: &talos_storage::SqliteStorage) -> Self {
         Self {
@@ -62,13 +62,17 @@ impl DatabaseProfileStore {
 
     /// Creates an isolated migrated SQLite `:memory:` Profile repository for tests.
     pub async fn in_memory() -> TalosResult<Self> {
-        let storage = crate::sqlite_helpers::in_memory_sqlite().await?;
+        let storage = talos_storage::SqliteStorage::new("sqlite::memory:").await?;
+        sqlx::raw_sql(crate::EXECUTION_SCHEMA)
+            .execute(storage.pool())
+            .await
+            .map_err(talos_storage::storage_error("initialize runtime profile"))?;
         Ok(Self::new(&storage))
     }
 }
 
 #[async_trait]
-impl ProfileStore for DatabaseProfileStore {
+impl ProfileStore for SqliteProfileStore {
     async fn record_usage(&self, update: ProfileUsageUpdate) -> TalosResult<()> {
         super::write::record_usage(&self.storage, update).await
     }

@@ -2,10 +2,10 @@
 
 This suite lists all 125 environments registered in MiniWoB++ v1.1. Select an environment by its page name using `TALOS_BENCH_TASKS`. Harbor runs the selected native Docker task in Chromium through Talos Browser MCP and collects its original episode result, ATIF and Talos diagnostics. See the [browser benchmark specification](../../../spec/feat-060-browser-automation-benchmarks/design.md) and the [MiniWoB++ release](https://github.com/Farama-Foundation/miniwob-plusplus/releases/tag/v1.1).
 
-Use a locally available native Talos Server or Worker image with the packaged Chromium, Browser runtime and official MCP snapshot. Build one with `just docker-worker-build` when needed. Bench uses this image for the browser resources and runs the current or explicitly provided Talos CLI product in it.
+Use a locally available native Talos Server image with the packaged Chromium, Browser runtime and official MCP snapshot. Build one with `just docker-server-build` when needed. Bench uses this image for the browser resources and runs the current or explicitly provided Talos CLI product in it.
 
 ```bash
-export TALOS_BENCH_BROWSER_IMAGE=talos-worker:local
+export TALOS_BENCH_BROWSER_IMAGE=talos-server:local
 ./talos-bench/run.sh miniwob@1.1
 
 TALOS_BENCH_MODEL=openai:gpt-6.1-terra \

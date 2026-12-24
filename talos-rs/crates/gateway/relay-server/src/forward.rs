@@ -12,7 +12,8 @@ use std::{
     time::Duration,
 };
 use talos_app_protocol::relay::{
-    RelayHeader, RelayLane, RelayRequestHead, RelayToHost, RELAY_CHUNK_BYTES, RELAY_MAX_STREAMS,
+    RelayCapability, RelayHeader, RelayLane, RelayPreviewOrigin, RelayRequestHead, RelayToHost,
+    RELAY_CHUNK_BYTES, RELAY_MAX_STREAMS,
 };
 use talos_auth::Actor;
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -44,17 +45,23 @@ impl RelayServer {
             .get(computer_id)
             .cloned()
             .ok_or_else(state::unavailable)?;
-        self.inner
-            .nodes
+        let principal = self
+            .inner
+            .authority
             .authenticate_lease(&connection.auth)
             .await?;
-        let owner = self
-            .inner
-            .nodes
-            .authorize_lease_owner(&connection.auth)
-            .await?;
-        self.forward(&Actor::regular(owner), computer_id, request)
-            .await
+        if principal.node_id != computer_id
+            || principal.cancellation.is_cancelled()
+            || *principal.deadline.borrow() <= tokio::time::Instant::now()
+        {
+            return Err(state::unavailable());
+        }
+        self.forward(
+            &Actor::regular(principal.owner_user_id),
+            computer_id,
+            request,
+        )
+        .await
     }
 
     /// Forward an authorized personal product request through its attached host.
@@ -65,7 +72,10 @@ impl RelayServer {
         computer_id: &str,
         request: Request<Body>,
     ) -> TalosResult<Response<Body>> {
-        self.require_personal(actor, computer_id).await?;
+        self.inner
+            .authority
+            .authorize_target(actor, computer_id)
+            .await?;
         let connection = self
             .inner
             .connections
@@ -74,17 +84,18 @@ impl RelayServer {
             .get(computer_id)
             .cloned()
             .ok_or_else(state::unavailable)?;
-        self.inner
-            .nodes
+        let principal = self
+            .inner
+            .authority
             .authenticate_lease(&connection.auth)
             .await?;
-        if self
-            .inner
-            .nodes
-            .authorize_lease_owner(&connection.auth)
-            .await?
-            != actor.user_id
+        if principal.node_id != computer_id
+            || principal.cancellation.is_cancelled()
+            || *principal.deadline.borrow() <= tokio::time::Instant::now()
         {
+            return Err(state::unavailable());
+        }
+        if principal.owner_user_id != actor.user_id {
             return Err(TalosError::new(
                 ErrorCode::PermissionDenied,
                 "Personal product relay is restricted to its account owner.",
@@ -130,6 +141,10 @@ impl RelayServer {
         let mut identity = actor.clone();
         identity.access_token = None;
         identity.auth_disabled = false;
+        let supports_route_registration = connection
+            .negotiated
+            .agreed_capabilities
+            .contains(&RelayCapability::ResponseRouteRegistration);
         let head = RelayRequestHead {
             stream_id: id,
             identity: talos_app_protocol::relay::RelayRequestIdentity(identity),
@@ -145,6 +160,14 @@ impl RelayServer {
                 .extensions
                 .get::<talos_app_protocol::relay::RelayCallbackOrigin>()
                 .map(|origin| origin.0.clone()),
+            preview_origin: supports_route_registration
+                .then(|| {
+                    parts
+                        .extensions
+                        .get::<RelayPreviewOrigin>()
+                        .map(|origin| origin.0.clone())
+                })
+                .flatten(),
         };
         head.validate()?;
         let (pending, reply, receiver) = Stream::new();
@@ -172,7 +195,7 @@ impl RelayServer {
         });
         connection
             .outgoing
-            .send(RelayLane::Control, RelayToHost::Request { head })
+            .send(RelayLane::Control, RelayToHost::RequestHead { head })
             .await?;
         let sending = connection.clone();
         let upload = pending.clone();
@@ -191,6 +214,52 @@ impl RelayServer {
             _=connection.cancel.cancelled()=>return Err(state::unavailable()),
             result=tokio::time::timeout(Duration::from_secs(300),reply)=>result.map_err(|_|state::unavailable())?.map_err(|_|state::unavailable())??,
         };
+        if (200..300).contains(&head.status) {
+            if let Some(registration) = head.route_registration.as_ref() {
+                if !supports_route_registration {
+                    let error = TalosError::new(
+                        ErrorCode::InvalidRequest,
+                        "Relay host sent route registration without negotiated capability.",
+                    );
+                    pending.fail(error.clone()).await;
+                    return Err(error);
+                }
+                let current_principal = self
+                    .inner
+                    .authority
+                    .authenticate_lease(&connection.auth)
+                    .await;
+                let lease_valid = match current_principal {
+                    Ok(p)
+                        if p.node_id == computer_id
+                            && p.owner_user_id == actor.user_id
+                            && !p.cancellation.is_cancelled()
+                            && *p.deadline.borrow() > tokio::time::Instant::now()
+                            && !connection.cancel.is_cancelled() =>
+                    {
+                        Ok(())
+                    }
+                    Ok(_) => Err(state::unavailable()),
+                    Err(error) => Err(error),
+                };
+                if let Err(error) = lease_valid {
+                    pending.fail(error.clone()).await;
+                    return Err(error);
+                }
+                if let Err(error) = self
+                    .inner
+                    .authority
+                    .register_response_route(actor, computer_id, registration)
+                    .await
+                {
+                    pending.fail(error.clone()).await;
+                    let _ = connection
+                        .outgoing
+                        .control(RelayToHost::Cancel { stream_id: id });
+                    return Err(error);
+                }
+            }
+        }
         let response_state = ResponseState {
             receiver,
             connection,

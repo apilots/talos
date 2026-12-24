@@ -3,10 +3,11 @@ pub(crate) mod recording_provider;
 
 use std::path::Path;
 pub(crate) use talos_store::test_support::{
-    last_projected_event, test_session_record, ProjectTestWorkerEvents, TestWorkerEvents,
-    WorkerProjectionCommit,
+    last_projected_event, test_session_record, DeliveryCommit, ProjectTestEvents,
+    TestExecutionEvents,
 };
 
+use crate::coordinator::{AgentCoordinator, AgentSelectionParams};
 use agent_protocol::{
     AgentAdmission, AgentContext, AgentInputParams, AgentInterruptParams, AgentRunExecution,
     AgentRunParams, AgentSessionContext,
@@ -18,7 +19,6 @@ use talos_agent_api::{
     AgentMessageBlockStarted, AgentMessageBlockStatus, AgentMessageStarted, AgentMessageStatus,
     AgentUserContent, AgentUserInput,
 };
-use talos_coordinator::{AgentCoordinator, AgentSelectionParams};
 use talos_error::TalosResult;
 use talos_store::session::SessionStore;
 
@@ -52,12 +52,12 @@ pub(crate) fn test_user_input(text: impl Into<String>) -> AgentUserInput {
 }
 
 pub(crate) async fn timeline_fixture() -> (
-    std::sync::Arc<talos_store::session::DatabaseSessionStore>,
+    std::sync::Arc<talos_store::session::SqliteSessionStore>,
     crate::TimelineEventService,
 ) {
     let storage = talos_store::in_memory_storage().await.unwrap();
     let store = std::sync::Arc::new(
-        talos_store::session::DatabaseSessionStore::new(storage)
+        talos_store::session::SqliteSessionStore::new(storage)
             .await
             .expect("Session Store should initialize"),
     );
@@ -66,10 +66,10 @@ pub(crate) async fn timeline_fixture() -> (
 }
 
 pub(crate) async fn admit_empty_user_turn(
-    store: &talos_store::session::DatabaseSessionStore,
+    store: &talos_store::session::SqliteSessionStore,
     identity: &talos_agent_api::AgentTurnRef,
     message_id: &str,
-) -> WorkerProjectionCommit {
+) -> DeliveryCommit {
     let message = AgentMessage {
         message_id: message_id.to_string(),
         turn_id: identity.turn_id.clone(),
@@ -83,11 +83,11 @@ pub(crate) async fn admit_empty_user_turn(
 }
 
 pub(crate) async fn complete_test_turn(
-    store: &talos_store::session::DatabaseSessionStore,
+    store: &talos_store::session::SqliteSessionStore,
     identity: &talos_agent_api::AgentTurnRef,
     sequence: u64,
     occurred_at: i64,
-) -> WorkerProjectionCommit {
+) -> DeliveryCommit {
     let event = canonical_event(
         identity.clone(),
         sequence,
@@ -97,7 +97,7 @@ pub(crate) async fn complete_test_turn(
         }),
     );
     store
-        .project_test_events(TestWorkerEvents::new(vec![event]))
+        .project_test_events(TestExecutionEvents::new(vec![event]))
         .await
         .expect("terminal event should commit")
 }
@@ -198,10 +198,10 @@ pub(crate) fn canonical_completed_message_events(
 }
 
 pub(crate) async fn commit_test_running_turn(
-    store: &talos_store::session::DatabaseSessionStore,
+    store: &talos_store::session::SqliteSessionStore,
     identity: talos_agent_api::AgentTurnRef,
     message: AgentMessage,
-) -> WorkerProjectionCommit {
+) -> DeliveryCommit {
     if store
         .get_session_record(&identity.session_id)
         .await
@@ -214,7 +214,7 @@ pub(crate) async fn commit_test_running_turn(
             .unwrap();
     }
     store
-        .project_test_events(TestWorkerEvents::new(canonical_user_admission(
+        .project_test_events(TestExecutionEvents::new(canonical_user_admission(
             identity, message, 1, true,
         )))
         .await
@@ -228,14 +228,14 @@ macro_rules! impl_delegate_agent_coordinator {
             async fn resolve_agent(&self, params: AgentSelectionParams) -> TalosResult<String> {
                 self.delegate.resolve_agent(params).await
             }
-            async fn select_execution_node(
+            async fn ensure_new_session_eligible(
                 &self,
                 agent_id: &str,
                 user_id: &str,
-                preferred_node_id: Option<&str>,
-            ) -> TalosResult<String> {
+                target_node_id: Option<&str>,
+            ) -> TalosResult<()> {
                 self.delegate
-                    .select_execution_node(agent_id, user_id, preferred_node_id)
+                    .ensure_new_session_eligible(agent_id, user_id, target_node_id)
                     .await
             }
             async fn interrupt(
@@ -269,6 +269,53 @@ macro_rules! impl_delegate_agent_coordinator {
             async fn submit_input(&self, params: AgentInputParams) -> TalosResult<AgentAdmission> {
                 self.delegate.submit_input(params).await
             }
+            async fn fork_session_history(
+                &self,
+                params: agent_protocol::AgentSessionForkParams,
+            ) -> TalosResult<i64> {
+                self.delegate.fork_session_history(params).await
+            }
+            async fn session_subagents(
+                &self,
+                root: AgentSessionContext,
+                page: talos_types::SessionSubagentsRequest,
+            ) -> TalosResult<agent_protocol::ChildPage> {
+                self.delegate.session_subagents(root, page).await
+            }
+            async fn automation(
+                &self,
+                context: AgentContext,
+                command: agent_protocol::AutomationCommand,
+            ) -> TalosResult<agent_protocol::AutomationReply> {
+                self.delegate.automation(context, command).await
+            }
+            async fn session_send(
+                &self,
+                context: AgentContext,
+                owner: String,
+                request: talos_types::SessionSendRequest,
+            ) -> TalosResult<talos_types::SessionSendResponse> {
+                self.delegate.session_send(context, owner, request).await
+            }
+            async fn message_queue(
+                &self,
+                context: AgentContext,
+                command: agent_protocol::QueueCommand,
+            ) -> TalosResult<agent_protocol::QueueReply> {
+                self.delegate.message_queue(context, command).await
+            }
+            async fn generate_session_title(
+                &self,
+                params: agent_protocol::AgentSessionTitleParams,
+            ) -> TalosResult<Option<agent_protocol::AgentSessionTitleResult>> {
+                self.delegate.generate_session_title(params).await
+            }
+            async fn form_dream_memory(
+                &self,
+                params: agent_protocol::DreamMemoryParams,
+            ) -> TalosResult<agent_protocol::DreamMemoryResult> {
+                self.delegate.form_dream_memory(params).await
+            }
             $($custom)*
         }
     };
@@ -279,13 +326,27 @@ macro_rules! impl_noop_agent_coordinator {
     ($ty:ty { $($custom:tt)* }) => {
         #[async_trait]
         impl AgentCoordinator for $ty {
-            async fn select_execution_node(
+            async fn ensure_new_session_eligible(
                 &self,
                 _agent_id: &str,
                 _user_id: &str,
-                preferred_node_id: Option<&str>,
-            ) -> TalosResult<String> {
-                Ok(preferred_node_id.unwrap_or("embedded").to_string())
+                target_node_id: Option<&str>,
+            ) -> TalosResult<()> {
+                if let Some(node_id) = target_node_id {
+                    if node_id.trim().is_empty() {
+                        return Err(talos_error::TalosError::new(
+                            talos_error::ErrorCode::InvalidRequest,
+                            "Node ID cannot be empty",
+                        ));
+                    }
+                    if node_id != talos_types::LOCAL_COMPUTER_ID {
+                        return Err(talos_error::TalosError::new(
+                            talos_error::ErrorCode::ResourceNotFound,
+                            "Computer node was not found",
+                        ));
+                    }
+                }
+                Ok(())
             }
             async fn start(&self, _params: AgentRunParams) -> TalosResult<AgentRunExecution> {
                 unreachable!("execution is delegated by the scenario Coordinator")
@@ -339,19 +400,20 @@ pub(crate) async fn with_environment(
 ) -> std::sync::Arc<dyn AgentCoordinator> {
     let directory = tempfile::tempdir().unwrap();
     let store = std::sync::Arc::new(
-        talos_agent_store::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+        talos_store::SqliteExecutionStore::open(&directory.path().join("execution.sqlite"))
             .await
             .unwrap(),
     );
     std::sync::Arc::new(EnvironmentCoordinator {
         delegate,
         environment: std::sync::Arc::new(
-            talos_worker::manager::Manager::new(
+            crate::manager::Manager::new(
                 std::sync::Arc::new(std::sync::RwLock::new(config.clone())),
                 Some(std::env::temp_dir()),
             )
+            .with_execution_history(store.clone())
             .with_worktrees(std::sync::Arc::new(
-                talos_worker::workspace::WorkerWorktreeService::new(
+                crate::workspace::WorktreeService::new(
                     store,
                     config.talos_paths().talos_home.clone(),
                 ),
@@ -369,12 +431,12 @@ pub(crate) async fn session_service(
 ) -> crate::session::SessionService {
     let coordinator =
         with_environment(std::sync::Arc::new(NoopAgentCoordinator), config.clone()).await;
-    crate::session::SessionService::new(store, projects, config, coordinator)
+    crate::session::SessionService::new(store, projects, coordinator)
 }
 
 struct EnvironmentCoordinator {
     delegate: std::sync::Arc<dyn AgentCoordinator>,
-    environment: std::sync::Arc<dyn agent_protocol::WorkerEnvironment>,
+    environment: std::sync::Arc<dyn agent_protocol::NodeEnvironment>,
     _worktree_directory: Option<tempfile::TempDir>,
     embedded_owner: Option<std::sync::Arc<dyn AgentCoordinator>>,
 }
@@ -386,13 +448,13 @@ impl_delegate_agent_coordinator!(EnvironmentCoordinator {
         self.delegate.read_session_execution_state(context).await
     }
 
-    async fn worker_environment(
+    async fn local_environment(
         &self,
         node_id: &str,
         user_id: &str,
-    ) -> TalosResult<std::sync::Arc<dyn agent_protocol::WorkerEnvironment>> {
-        if self.embedded_owner.is_some() && node_id != "embedded" {
-            return self.delegate.worker_environment(node_id, user_id).await;
+    ) -> TalosResult<std::sync::Arc<dyn agent_protocol::NodeEnvironment>> {
+        if self.embedded_owner.is_some() && node_id != talos_types::LOCAL_COMPUTER_ID {
+            return self.delegate.local_environment(node_id, user_id).await;
         }
         Ok(self.environment.clone())
     }
@@ -423,9 +485,9 @@ impl_delegate_agent_coordinator!(EnvironmentCoordinator {
     }
 });
 
-pub(crate) fn with_worker_environment(
+pub(crate) fn with_local_environment(
     delegate: std::sync::Arc<dyn AgentCoordinator>,
-    environment: std::sync::Arc<dyn agent_protocol::WorkerEnvironment>,
+    environment: std::sync::Arc<dyn agent_protocol::NodeEnvironment>,
 ) -> std::sync::Arc<dyn AgentCoordinator> {
     std::sync::Arc::new(EnvironmentCoordinator {
         delegate,
@@ -435,9 +497,9 @@ pub(crate) fn with_worker_environment(
     })
 }
 
-pub(crate) fn with_retained_worker_environment(
+pub(crate) fn with_retained_local_environment(
     delegate: std::sync::Arc<dyn AgentCoordinator>,
-    environment: std::sync::Arc<dyn agent_protocol::WorkerEnvironment>,
+    environment: std::sync::Arc<dyn agent_protocol::NodeEnvironment>,
     owner: std::sync::Arc<dyn AgentCoordinator>,
 ) -> std::sync::Arc<dyn AgentCoordinator> {
     std::sync::Arc::new(EnvironmentCoordinator {
@@ -447,3 +509,27 @@ pub(crate) fn with_retained_worker_environment(
         embedded_owner: Some(owner),
     })
 }
+
+pub(crate) struct JournalCoordinator {
+    pub delegate: NoopAgentCoordinator,
+    pub execution: std::sync::Arc<talos_store::SqliteExecutionStore>,
+    pub probe: std::sync::Arc<counting_storage::JournalProbe>,
+}
+
+impl_delegate_agent_coordinator!(JournalCoordinator {
+    async fn read_session_execution_state(
+        &self,
+        context: AgentSessionContext,
+    ) -> TalosResult<Option<agent_protocol::SessionExecutionState>> {
+        self.execution.execution_state(&context).await
+    }
+
+    async fn read_session_events(
+        &self,
+        params: agent_protocol::AgentSessionEventsParams,
+    ) -> TalosResult<agent_protocol::AgentSessionEventsResult> {
+        let page = self.execution.read_events(params).await?;
+        self.probe.read_events(page.events.len());
+        Ok(page)
+    }
+});

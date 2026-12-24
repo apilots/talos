@@ -45,13 +45,18 @@ def http_json_response(
     method: str | None = None,
     cafile: str | None = None,
     computer_id: str | None = None,
+    extra_headers: dict[str, str] | None = None,
 ) -> tuple[int, Any]:
     """Perform a proxy-bypassed JSON HTTP request and return `(status, parsed_body)`."""
-    headers = {"Content-Type": "application/json"}
+    headers: dict[str, str] = {}
+    if body is not None:
+        headers["Content-Type"] = "application/json"
     if computer_id:
         headers["x-talos-computer"] = computer_id
     if token:
         headers["Authorization"] = f"Bearer {token}"
+    if extra_headers:
+        headers.update(extra_headers)
     data = None if body is None else json.dumps(body).encode()
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
     handlers: list[urllib.request.BaseHandler] = [urllib.request.ProxyHandler({})]
@@ -155,17 +160,141 @@ def api_data(response: dict[str, Any], prefix: str = "HTTP API failed", *, use_e
     return response["data"]
 
 
+def connection_post(
+    url: str,
+    node_id: str,
+    token: str,
+    body: Any = None,
+    *,
+    timeout: float = 20.0,
+    cafile: str | None = None,
+) -> tuple[int, Any]:
+    """Send an authenticated `POST` to a `talos-connections` node-control route."""
+    return http_json_response(
+        url,
+        body=body,
+        token=token,
+        timeout=timeout,
+        method="POST",
+        cafile=cafile,
+        extra_headers={"x-talos-node-id": node_id},
+    )
+
+
+class TlsTcpProxy:
+    """Lightweight TLS-terminating TCP tunnel to a loopback HTTP/WS upstream."""
+
+    def __init__(self, cert: Path, key: Path, target_port: int, *, host: str = "0.0.0.0", port: int = 0):
+        self._context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self._context.load_cert_chain(certfile=str(cert), keyfile=str(key))
+        self._target_port = target_port
+        self._stop = threading.Event()
+        self._listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self._listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self._listener.bind((host, port))
+        self._listener.listen(64)
+        self._listener.settimeout(0.25)
+        self.port = self._listener.getsockname()[1]
+        self._sockets: set[socket.socket] = set()
+        self._lock = threading.Lock()
+        self._thread = threading.Thread(target=self._accept_loop, daemon=True)
+        self._thread.start()
+
+    def _track(self, sock: socket.socket) -> None:
+        with self._lock:
+            self._sockets.add(sock)
+
+    def _untrack(self, sock: socket.socket) -> None:
+        with self._lock:
+            self._sockets.discard(sock)
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+    @staticmethod
+    def _forward(src: socket.socket, dst: socket.socket) -> None:
+        try:
+            while True:
+                chunk = src.recv(65536)
+                if not chunk:
+                    break
+                dst.sendall(chunk)
+        except OSError:
+            pass
+        finally:
+            try:
+                dst.shutdown(socket.SHUT_WR)
+            except OSError:
+                pass
+
+    def _handle_client(self, raw_client: socket.socket) -> None:
+        tls_client: socket.socket | None = None
+        upstream: socket.socket | None = None
+        try:
+            raw_client.settimeout(10.0)
+            tls_client = self._context.wrap_socket(raw_client, server_side=True)
+            tls_client.settimeout(None)
+            upstream = socket.create_connection(("127.0.0.1", self._target_port), timeout=10.0)
+            upstream.settimeout(None)
+            self._track(tls_client)
+            self._track(upstream)
+            t1 = threading.Thread(target=self._forward, args=(tls_client, upstream), daemon=True)
+            t2 = threading.Thread(target=self._forward, args=(upstream, tls_client), daemon=True)
+            t1.start()
+            t2.start()
+            t1.join()
+            t2.join()
+        except OSError:
+            pass
+        finally:
+            if tls_client is not None:
+                self._untrack(tls_client)
+            else:
+                self._untrack(raw_client)
+            if upstream is not None:
+                self._untrack(upstream)
+
+    def _accept_loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                client, _ = self._listener.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                break
+            threading.Thread(target=self._handle_client, args=(client,), daemon=True).start()
+
+    def close(self) -> None:
+        self._stop.set()
+        try:
+            self._listener.close()
+        except OSError:
+            pass
+        with self._lock:
+            sockets = list(self._sockets)
+            self._sockets.clear()
+        for sock in sockets:
+            try:
+                sock.close()
+            except OSError:
+                pass
+        self._thread.join(timeout=3)
+
+
 def write_ingress_caddyfile(
     directory: Path,
     ingress: str,
     web_upstream: str,
-    rpc_port: int,
-    cert: Path,
-    key: Path,
+    rpc_port: int | None = None,
+    cert: Path | None = None,
+    key: Path | None = None,
     *,
     bind_loopback: bool = False,
 ) -> Path:
-    """Write a local TLS Caddyfile fronting HTTP, gRPC, and worker proxy routes."""
+    """Write a local TLS Caddyfile fronting `talos-connections` HTTP and Relay routes."""
+    del rpc_port
+    assert cert is not None and key is not None, "TLS cert and key are required"
     bind_line = "    bind 127.0.0.1\n" if bind_loopback else ""
     caddyfile = directory / "Caddyfile"
     caddyfile.write_text(f"""{{
@@ -174,26 +303,8 @@ def write_ingress_caddyfile(
 }}
 {ingress} {{
 {bind_line}    tls {cert} {key}
-    @grpc path /talos.agent.v1.*
-    handle @grpc {{
-        reverse_proxy https://127.0.0.1:{rpc_port} {{
-            transport http {{
-                tls_trusted_ca_certs {cert}
-            }}
-        }}
-    }}
-    @worker path /talos/worker/*
-    handle @worker {{
-        reverse_proxy https://127.0.0.1:{rpc_port} {{
-            flush_interval -1
-            transport http {{
-                versions 1.1
-                tls_trusted_ca_certs {cert}
-            }}
-        }}
-    }}
-    handle {{
-        reverse_proxy {web_upstream}
+    reverse_proxy {web_upstream} {{
+        flush_interval -1
     }}
 }}
 """)

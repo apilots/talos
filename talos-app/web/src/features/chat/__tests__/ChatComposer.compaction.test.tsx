@@ -34,7 +34,7 @@ const attachment: FileInfo = { fileId: "notes-file", scope: { type: "personal" }
 function Harness() {
   const chat = useChatSession("sess-1", 1);
   return <ChatComposer draft={chat.draft} onDraftChange={chat.setDraft}
-    onSend={(attachments, mode) => chat.sendTurn({ fileIds: attachments.map((file) => file.fileId), skillSelection: mode ? { name: mode, path: `/worker/system/${mode}/SKILL.md` } : undefined })}
+    onSend={(attachments, mode) => chat.sendTurn({ fileIds: attachments.map((file) => file.fileId), skillSelection: mode ? { name: mode, path: `/computer/system/${mode}/SKILL.md` } : undefined })}
     models={[]} projects={createDefaultProjects()} activeProjectId={UNBOUND_PROJECT_ID} onProjectChange={vi.fn()} showProjectSelector={false}
     isStreaming automation={automationController()} supportedAttachmentKinds={["file"]} />;
 }
@@ -62,7 +62,7 @@ it("retains draft, mode and attachments when the real send hook rejects automati
   act(() => { applyStreamEvent("sess-1", contextCompactionCompleted("compact-1", 2, "applied", "Compaction complete")); });
   fireEvent.keyDown(getComposerInput(), { key: "Enter" });
   await waitFor(() => expect(backend.add).toHaveBeenCalledWith({ content: [
-    { type: "skillSelection", name: "goal", path: "/worker/system/goal/SKILL.md" },
+    { type: "skillSelection", name: "goal", path: "/computer/system/goal/SKILL.md" },
     { type: "text", text: "Fix tests" }, { type: "file", fileId: "notes-file" },
   ] }));
   await waitFor(() => expect(screen.queryByTestId("automation-mode-chip")).not.toBeInTheDocument());

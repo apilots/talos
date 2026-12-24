@@ -68,24 +68,10 @@ fn kebab_path(wire: &str) -> String {
 
 fn default_param_expr(wire: &str) -> Option<&'static str> {
     match wire {
-        "agent/list"
-        | "auth/logout"
-        | "auth/session/read"
-        | "auth/session/clear"
-        | "computer/list"
-        | "computer/readManagedWorker"
-        | "computer/createManagedWorker"
-        | "config/reload"
-        | "file/list"
-        | "mcp/server/list"
-        | "memory/file/list"
-        | "model/list"
-        | "plugin/source/list"
-        | "profile/read"
-        | "project/list"
-        | "skills/refresh"
-        | "user/current"
-        | "workspace/doc/list"
+        "agent/list" | "auth/logout" | "auth/session/read" | "auth/session/clear"
+        | "computer/list" | "config/reload" | "file/list" | "mcp/server/list"
+        | "memory/file/list" | "model/list" | "plugin/source/list" | "profile/read"
+        | "project/list" | "skills/refresh" | "user/current" | "workspace/doc/list"
         | "workspace/info" => Some("{}"),
         "skills/list" => Some("{ include_disabled: false }"),
         "fs/directory/read" => Some("{ path: null }"),
@@ -97,9 +83,7 @@ fn http_route_spec(
     wire: &str,
     target: &str,
 ) -> Option<(&'static str, String, &'static str, &'static str)> {
-    let scope = if wire.starts_with("agent") {
-        "root"
-    } else if matches!(target, "opt_node_id" | "req_node_id") {
+    let scope = if matches!(target, "opt_node_id" | "req_node_id") {
         "computer"
     } else {
         "none"
@@ -119,18 +103,6 @@ fn http_route_spec(
     {
         return Some(("POST", kebab_path(wire), "json", scope));
     }
-    if let Some(op) = wire
-        .strip_prefix("computer/")
-        .and_then(|s| s.strip_suffix("ManagedWorker"))
-        .filter(|op| matches!(*op, "start" | "stop" | "reset" | "delete"))
-    {
-        return Some((
-            "POST",
-            format!("/v1/computers/managed-worker/{{instanceId}}/{op}"),
-            "jsonRest",
-            scope,
-        ));
-    }
     let (verb, path, mode) = match wire {
         "agentProvider/list" => ("GET", "/v1/computers/{nodeId}/agent-providers", "none"),
         "agent/list" => ("GET", "/v1/agents", "query"),
@@ -145,9 +117,7 @@ fn http_route_spec(
         "computer/delete" => ("DELETE", "/v1/computers/{nodeId}", "none"),
         "computer/setStatus" => ("PUT", "/v1/computers/{nodeId}/status", "json"),
         "computer/rotateCredential" => ("POST", "/v1/computers/{nodeId}/credential", "json"),
-        "computer/readManagedWorker" => ("GET", "/v1/computers/managed-worker", "none"),
-        "computer/createManagedWorker" => ("POST", "/v1/computers/managed-worker", "emptyObj"),
-        "profile/read" => ("GET", "/v1/profile", "none"),
+        "profile/read" => ("GET", "/v1/profile", "query"),
         "trajectory/capabilities" => ("GET", "/v1/trajectory/capabilities", "none"),
         "trajectory/readTurn" => ("POST", "/v1/trajectory/turn/read", "json"),
         "trajectory/readRequest" => ("POST", "/v1/trajectory/request/read", "json"),
@@ -320,7 +290,7 @@ macro_rules! collect_gateway_client_entries {
                     let transport_only = ($wire.starts_with("file/") && stringify!($transfer) == "file") || matches!(
                         $wire,
                         "initialize" | "desktop/streamOpen" | "desktop/streamSend"
-                            | "desktop/streamClose" | "desktop/workerIdentity" | "desktop/workerEnroll"
+                            | "desktop/streamClose" | "desktop/computerIdentity" | "desktop/computerEnroll"
                     );
                     write_client_method(&mut methods, $wire, stringify!($fn), stringify!($param_def) == "null", transport_only);
                     let has_http = http_route_spec($wire, stringify!($target)).is_some();

@@ -1,15 +1,13 @@
-use crate::test_support::{last_projected_event, ProjectTestWorkerEvents, TestWorkerEvents};
+use crate::test_support::{last_projected_event, ProjectTestEvents, TestExecutionEvents};
 use std::sync::Arc;
 use std::time::Duration;
 
 use talos_agent_api::{AgentEvent, AgentEventPayload, AgentTurnRef, TimelineCursorStatus};
-use talos_storage::SqliteStorage;
-use talos_store::session::{AgentExecutionStore, DatabaseSessionStore};
+use talos_store::session::SqliteSessionStore;
 
 use super::TimelineSubscriptionService;
 use crate::test_support::{
-    admit_empty_user_turn, complete_test_turn, run_test_migrations, timeline_fixture,
-    WorkerProjectionCommit,
+    admit_empty_user_turn, complete_test_turn, timeline_fixture, DeliveryCommit,
 };
 use crate::timeline::TimelineEventId;
 use crate::{
@@ -18,9 +16,9 @@ use crate::{
 };
 
 async fn finish(
-    store: &DatabaseSessionStore,
+    store: &SqliteSessionStore,
     identity: &AgentTurnRef,
-    admission: WorkerProjectionCommit,
+    admission: DeliveryCommit,
     occurred_at: i64,
 ) -> talos_store::session::AgentEventRecord {
     let tail = last_projected_event(admission).event;
@@ -28,7 +26,7 @@ async fn finish(
 }
 
 async fn fixture() -> (
-    Arc<DatabaseSessionStore>,
+    Arc<SqliteSessionStore>,
     Arc<TimelineEventService>,
     TimelineSubscriptionService,
 ) {
@@ -48,7 +46,7 @@ async fn live_subscription_recovers_a_notice_published_after_a_newer_agent_fact(
             session_id: identity.session_id.clone(),
             turn_id: None,
             after_event_id: Some(TimelineEventId::from_seq(
-                commit.active_turn.as_ref().unwrap().last_event_seq,
+                commit.events.last().unwrap().event_seq,
             )),
             replay_limit: 1,
             close_when_idle: false,
@@ -56,21 +54,24 @@ async fn live_subscription_recovers_a_notice_published_after_a_newer_agent_fact(
         })
         .await
         .unwrap();
-    let notice = store
-        .append_timeline_notice(talos_agent_api::TimelineSystemNotice {
-            identity: identity.clone(),
-            occurred_at: 11,
-            notice: talos_agent_api::AgentSystemNotice {
-                level: talos_types::TalosTimelineNoticeLevel::Warning,
-                content: talos_agent_api::SystemNoticeContent::Text(
-                    "Usage is delayed.".to_string(),
-                ),
+    let (notice, _) = events
+        .append_notice(
+            talos_agent_api::TimelineSystemNotice {
+                identity: identity.clone(),
+                occurred_at: 11,
+                notice: talos_agent_api::AgentSystemNotice {
+                    level: talos_types::TalosTimelineNoticeLevel::Warning,
+                    content: talos_agent_api::SystemNoticeContent::Text(
+                        "Usage is delayed.".to_string(),
+                    ),
+                },
             },
-        })
+            None,
+        )
         .await
         .unwrap();
     let progress = store
-        .project_test_events(TestWorkerEvents::new(vec![AgentEvent {
+        .project_test_events(TestExecutionEvents::new(vec![AgentEvent {
             identity,
             sequence: commit.events.last().unwrap().event.sequence + 1,
             occurred_at: 12,
@@ -78,10 +79,7 @@ async fn live_subscription_recovers_a_notice_published_after_a_newer_agent_fact(
         }]))
         .await
         .unwrap();
-    let expected = vec![
-        notice.event_seq,
-        progress.active_turn.as_ref().unwrap().last_event_seq,
-    ];
+    let expected = vec![notice.event_seq, progress.events.last().unwrap().event_seq];
     events.publish_committed(progress.events);
     let mut received = Vec::new();
     for _ in 0..2 {
@@ -119,8 +117,7 @@ async fn replay_returns_canonical_events_and_an_active_turn_projection() {
     assert_eq!(active.identity, identity);
     assert_eq!(
         active.last_event_id,
-        TimelineEventId::from_seq(admission.active_turn.as_ref().unwrap().last_event_seq)
-            .to_string()
+        TimelineEventId::from_seq(admission.events.last().unwrap().event_seq).to_string()
     );
 }
 
@@ -267,26 +264,11 @@ async fn subscription_after_high_water_receives_one_terminal_then_closes() {
 
 #[tokio::test]
 async fn completion_between_subscription_reads_delivers_terminal_before_idle_close() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("timeline.db");
-    let writer = Arc::new(SqliteStorage::new(path.to_str().unwrap()).await.unwrap());
-    run_test_migrations(writer.pool()).await;
-    let store = Arc::new(DatabaseSessionStore::new(writer).await.unwrap());
+    let (store, events, subscriptions) = fixture().await;
     let identity = AgentTurnRef::new("session-1", "turn-1");
     let admission = admit_empty_user_turn(&store, &identity, "message-1").await;
-    let reader = Arc::new(
-        SqliteStorage::new_with_max_connections(path.to_str().unwrap(), 1)
-            .await
-            .unwrap(),
-    );
-    let events = Arc::new(TimelineEventService::new(Arc::new(
-        DatabaseSessionStore::new(reader.clone()).await.unwrap(),
-    )));
-    let subscriptions = TimelineSubscriptionService::new(events.clone());
-
-    // Queue one connection acquisition behind the subscription's first read.
-    // The pool's FIFO admission pauses its next read without timing sleeps.
-    let connection = reader.pool().acquire().await.unwrap();
+    // Pause after the actual active snapshot, before the high-water read.
+    let pause = events.probe.pause_terminal_reads(1);
     let mut subscribing = std::pin::pin!(subscriptions.subscribe(TimelineSubscribeCommand {
         session_id: identity.session_id.clone(),
         turn_id: Some(identity.turn_id.clone()),
@@ -295,24 +277,15 @@ async fn completion_between_subscription_reads_delivers_terminal_before_idle_clo
         close_when_idle: true,
         close_on_terminal: true,
     }));
-    assert!(futures_util::poll!(subscribing.as_mut()).is_pending());
-    let mut barrier = std::pin::pin!(reader.pool().acquire());
-    assert!(futures_util::poll!(barrier.as_mut()).is_pending());
-    drop(connection);
-    let connection = tokio::time::timeout(Duration::from_secs(2), async {
-        tokio::select! {
-            biased;
-            connection = &mut barrier => connection.unwrap(),
-            _ = &mut subscribing => panic!("subscription must pause before its second read"),
-        }
-    })
-    .await
-    .expect("the first subscription read should complete");
-
+    tokio::select! {
+        _ = pause.reached.notified() => {},
+        _ = &mut subscribing => panic!("subscription must pause before its second read"),
+        _ = tokio::time::sleep(Duration::from_secs(2)) => panic!("subscription did not read active state"),
+    }
     let terminal = finish(&store, &identity, admission, 11).await;
     let terminal_seq = terminal.event_seq;
     events.publish_committed([terminal]);
-    drop(connection);
+    pause.proceed.notify_one();
 
     let mut subscription = subscribing.await.unwrap();
     let mut terminal_count = 0;
@@ -404,7 +377,7 @@ async fn automation_invalidation_is_session_scoped_and_does_not_consume_an_event
                 session_id: "session-1".into(),
                 turn_id: None,
                 after_event_id: Some(TimelineEventId::from_seq(
-                    commit.active_turn.as_ref().unwrap().last_event_seq,
+                    commit.events.last().unwrap().event_seq,
                 )),
                 replay_limit: 10,
                 close_when_idle: false,
@@ -456,7 +429,7 @@ async fn publish_cleanup_blocker(
                 content: talos_agent_api::SystemNoticeContent::Error(
                     talos_error::TalosError::new(
                         talos_error::ErrorCode::RunCleanupUnconfirmed,
-                        "Worker cleanup remains unconfirmed.",
+                        "Execution cleanup remains unconfirmed.",
                     )
                     .to_api_error(),
                 ),
@@ -471,7 +444,7 @@ async fn cleanup_blocker_interrupts_only_the_target_turn_observation() {
     let (store, events, subscriptions) = fixture().await;
     let identity = AgentTurnRef::new("session-1", "turn-1");
     let admission = admit_empty_user_turn(&store, &identity, "message-1").await;
-    let cursor = TimelineEventId::from_seq(admission.active_turn.as_ref().unwrap().last_event_seq);
+    let cursor = TimelineEventId::from_seq(admission.events.last().unwrap().event_seq);
     let command = TimelineSubscribeCommand {
         session_id: identity.session_id.clone(),
         turn_id: Some(identity.turn_id.clone()),
@@ -502,8 +475,8 @@ async fn cleanup_blocker_interrupts_only_the_target_turn_observation() {
             if closed.reason == TimelineSubscriptionCloseReason::Interrupted
     ));
     assert_eq!(
-        store
-            .get_agent_active_turn(&identity.session_id)
+        events
+            .display_active_turn(&identity.session_id)
             .await
             .unwrap()
             .unwrap()

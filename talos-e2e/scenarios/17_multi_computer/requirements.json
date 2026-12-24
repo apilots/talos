@@ -1,0 +1,36 @@
+{
+  "default": {
+    "commands": [
+      "cargo",
+      "curl"
+    ],
+    "python_modules": [
+      "yaml"
+    ],
+    "checks": [
+      "cloud",
+      "model"
+    ],
+    "binaries": [
+      "server",
+      "connections"
+    ]
+  },
+  "cases": {
+    "01_registration.sh": {
+      "checks": [
+        "cloud"
+      ]
+    },
+    "07_lease_expiry.sh": {
+      "checks": [
+        "cloud"
+      ]
+    },
+    "08_rpc_boundaries.sh": {
+      "checks": [
+        "cloud"
+      ]
+    }
+  }
+}

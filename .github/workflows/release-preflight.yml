@@ -65,27 +65,33 @@ jobs:
           toolchain: ${{ env.RELEASE_RUST_VERSION }}
       - name: Install native build dependencies
         run: |
-          if [ "$RUNNER_OS" = macOS ]; then brew install protobuf;
-          elif [ "$(id -u)" = 0 ]; then
+          if [ "$(id -u)" = 0 ]; then
             apt-get update
-            apt-get install -y --no-install-recommends protobuf-compiler python3 pkg-config libssl-dev
-          else
-            sudo apt-get update
-            sudo apt-get install -y protobuf-compiler
+            apt-get install -y --no-install-recommends python3 pkg-config libssl-dev
           fi
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: talos-rs
           key: ${{ matrix.container_image }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.RELEASE_PNPM_VERSION }}
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.RELEASE_NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: talos-app/pnpm-lock.yaml
+      - name: Install frontend dependencies
+        run: pnpm --dir talos-app install --frozen-lockfile
       - name: Fetch the committed dependency graph
         run: cargo fetch --locked --manifest-path talos-rs/Cargo.toml
-      - name: Build the preflight TUI and Worker products once
+      - name: Build the preflight TUI and Connections products once
         env:
           PROFILE: release
           CARGO_NET_OFFLINE: "true"
         run: |
           ./build.sh tui
-          ./build.sh worker
+          ./build.sh connections
       - name: Verify native installation of the preflight product
         env:
           TUI_INSTALL_PRODUCT_DIR: ${{ github.workspace }}/dist/products/release
@@ -100,10 +106,10 @@ jobs:
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: talos-worker-${{ matrix.platform }}-${{ matrix.arch }}
+          name: talos-connections-${{ matrix.platform }}-${{ matrix.arch }}
           path: |
-            dist/products/release/worker/*.tar.gz
-            dist/products/release/worker/SHA256SUMS
+            dist/products/release/connections/*.tar.gz
+            dist/products/release/connections/SHA256SUMS
           if-no-files-found: error
       - name: Preserve native evidence
         if: ${{ always() }}

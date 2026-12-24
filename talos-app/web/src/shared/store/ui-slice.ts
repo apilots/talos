@@ -35,6 +35,7 @@ export interface UiSlice {
   openWorkspaceWebpage: (url: string) => void;
   selectWorkspaceWindow: (key: string) => void;
   closeWorkspaceWindow: (key: string) => void;
+  closeWorkspaceFileWindows: (fileId: string, nodeId?: string) => void;
   navigateWorkspaceWebpage: (ownerKey: string, key: string, url: string, title?: string) => void;
   setWorkspacePreviewPosition: (ownerKey: string, key: string, position: FilePreviewPosition | undefined) => void;
   setWorkspaceOpen: (open: boolean) => void;
@@ -203,6 +204,44 @@ export function createUiSlice(set: UiSliceSetter): UiSlice {
         workspaceOpen: windows.length > 0 && state.workspaceOpen,
         workspaceExpanded: windows.length > 0 && state.workspaceExpanded,
         workspaceFocusRevision: state.workspaceFocusRevision + 1,
+      };
+    }),
+    closeWorkspaceFileWindows: (fileId, nodeId) => set((state) => {
+      const matches = (window: WorkspaceWindow) =>
+        window.kind === "file"
+        && window.fileId === fileId
+        && (nodeId === undefined || window.nodeId === undefined || window.nodeId === nodeId);
+      const reconcile = (snapshot: WorkspaceSnapshot): WorkspaceSnapshot => {
+        const index = snapshot.workspaceWindows.findIndex(matches);
+        if (index < 0) return snapshot;
+        const windows = snapshot.workspaceWindows.filter((window) => !matches(window));
+        const activeStillExists = snapshot.workspaceActiveKey
+          ? windows.some((window) => workspaceWindowKey(window) === snapshot.workspaceActiveKey)
+          : false;
+        const neighbor = windows[Math.min(index, windows.length - 1)];
+        return {
+          workspaceWindows: windows,
+          workspaceActiveKey: activeStillExists
+            ? snapshot.workspaceActiveKey
+            : neighbor ? workspaceWindowKey(neighbor) : null,
+          workspaceOpen: windows.length > 0 && snapshot.workspaceOpen,
+        };
+      };
+      const current = reconcile(snapshotWorkspace(state));
+      const snapshots = Object.fromEntries(
+        Object.entries(state.workspaceSnapshots).map(([key, snapshot]) => [key, reconcile(snapshot)]),
+      );
+      if (state.workspaceOwner) {
+        snapshots[workspaceOwnerKey(state.workspaceOwner)] = current;
+      }
+      const currentChanged = current.workspaceWindows.length !== state.workspaceWindows.length;
+      return {
+        ...(currentChanged ? {
+          ...current,
+          workspaceExpanded: current.workspaceWindows.length > 0 && state.workspaceExpanded,
+          workspaceFocusRevision: state.workspaceFocusRevision + 1,
+        } : {}),
+        workspaceSnapshots: snapshots,
       };
     }),
     setWorkspacePreviewPosition: (ownerKey, key, position) => updateOwnedWindows(ownerKey, windows => windows.map(window => workspaceWindowKey(window) === key && (window.kind === "file" || window.kind === "sessionFile") ? { ...window, position } : window)),

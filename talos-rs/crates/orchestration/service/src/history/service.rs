@@ -3,12 +3,9 @@ use std::sync::Arc;
 
 use crate::timeline::TimelineEventId;
 use crate::TimelineEventService;
-use talos_agent_api::{
-    AgentEventPayload, AgentRunFailure, AgentRunOutput, AgentRunResult, SessionHistoryResponse,
-    SessionHistoryTurn,
-};
+use agent_protocol::AgentEventReducer;
+use talos_agent_api::{SessionHistoryResponse, SessionHistoryTurn};
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::session::AgentEventRecord;
 use talos_types::SessionHistorySort;
 
 const MAX_HISTORY_READ_ATTEMPTS: usize = 3;
@@ -17,37 +14,17 @@ const DEFAULT_HISTORY_PAGE_SIZE: usize = 100;
 const MAX_HISTORY_PAGE_SIZE: usize = 1000;
 const HISTORY_CURSOR_PREFIX: &str = "history_";
 
-/// Product-owned Session history view for display and local historical reads.
+/// Execution history pagination preserves Timeline IDs and product notices.
 ///
 /// History is reduced only from durable Agent events. It does not merge Kernel
 /// artifacts, legacy Timeline items, or transport DTOs into a second history
-/// model. Provider context is read exclusively from the Worker's execution Store.
+/// model. Provider context is read exclusively from the execution Store.
 #[derive(Clone)]
 pub struct SessionHistoryService {
     event_service: Arc<TimelineEventService>,
 }
 
 impl SessionHistoryService {
-    pub(crate) fn supports_history_supplements(&self) -> bool {
-        self.event_service.supports_history_supplements()
-    }
-    pub(crate) async fn read_terminal_history_supplement(
-        &self,
-        identity: &talos_agent_api::AgentTurnRef,
-    ) -> TalosResult<Option<talos_agent_api::trajectory::SessionHistorySupplement>> {
-        self.event_service
-            .read_terminal_history_supplement(identity)
-            .await
-    }
-    pub(crate) async fn read_execution_payload(
-        &self,
-        identity: &talos_agent_api::AgentTurnRef,
-        payload_id: &str,
-    ) -> TalosResult<Option<String>> {
-        self.event_service
-            .read_execution_payload(identity, payload_id)
-            .await
-    }
     pub fn new(event_service: Arc<TimelineEventService>) -> Self {
         Self { event_service }
     }
@@ -72,13 +49,13 @@ impl SessionHistoryService {
         for _ in 0..MAX_HISTORY_READ_ATTEMPTS {
             let generation = self.event_service.history_generation(session_id).await?;
             let result = self.read_page(session_id, cursor, limit, sort).await;
-            if generation == self.event_service.history_generation(session_id).await? {
-                return result;
+            if generation != self.event_service.history_generation(session_id).await? {
+                if cursor.is_some() {
+                    return Err(invalid_history_cursor());
+                }
+                continue;
             }
-            // A cursor belongs to its original generation and cannot restart at a new cut.
-            if cursor.is_some() {
-                return Err(invalid_history_cursor());
-            }
+            return result;
         }
         Err(history_changed())
     }
@@ -114,11 +91,7 @@ impl SessionHistoryService {
             return Err(invalid_history_cursor());
         }
         if high_water_event_seq == 0 {
-            return Ok(SessionHistoryResponse {
-                data: Vec::new(),
-                next_cursor: None,
-                last_stable_event_id: None,
-            });
+            return Ok(empty_page());
         }
         if after_event_seq > 0 {
             self.validate_cursor_event(session_id, after_event_seq, true)
@@ -167,8 +140,59 @@ impl SessionHistoryService {
         let last_stable_event_id =
             last_stable_event_seq.map(|seq| TimelineEventId::from_seq(seq).to_string());
         let mut data = Vec::with_capacity(terminals.len());
-        for terminal in terminals {
-            data.push(self.reduce_terminal(terminal).await?);
+        let (coordinator, scope) = self.event_service.history_source(session_id).await?;
+        if sort == SessionHistorySort::Desc {
+            terminals.reverse();
+        }
+        if let Some(first) = terminals.first() {
+            let mut reducer = AgentEventReducer::new(first.identity.clone());
+            let mut origin = None;
+            let complete = self
+                .event_service
+                .scan_history((coordinator.as_ref(), &scope), &first.identity, 1, |fact| {
+                    let expected = &terminals[data.len()];
+                    if fact.event.identity != expected.identity {
+                        return Ok(false);
+                    }
+                    if fact.automation_input.is_some() {
+                        origin = fact.automation_input;
+                    }
+                    if !fact.event.payload.is_terminal() {
+                        reducer.apply(fact.event)?;
+                        return Ok(false);
+                    }
+                    if Some(fact.event.sequence) != expected.sequence {
+                        return Err(history_changed());
+                    }
+                    reducer.apply(fact.event.clone())?;
+                    #[cfg(test)]
+                    self.event_service.probe.checkpoint();
+                    let checkpoint = reducer.checkpoint();
+                    let mut turn = SessionHistoryTurn::from_terminal(
+                        fact.event,
+                        expected.event_seq,
+                        checkpoint.messages,
+                        checkpoint.metrics,
+                        origin.take(),
+                    )?;
+                    turn.session_inputs = fact
+                        .history_supplement
+                        .map(|capture| capture.session_inputs)
+                        .filter(|inputs| !inputs.is_empty());
+                    data.push(turn);
+                    let Some(next) = terminals.get(data.len()) else {
+                        return Ok(true);
+                    };
+                    reducer = AgentEventReducer::new(next.identity.clone());
+                    Ok(false)
+                })
+                .await?;
+            if !complete {
+                return Err(history_changed());
+            }
+        }
+        if sort == SessionHistorySort::Desc {
+            data.reverse();
         }
         self.attach_notices(&mut data, high_water_event_seq).await?;
         if let Some(through) = last_stable_event_seq {
@@ -211,16 +235,25 @@ impl SessionHistoryService {
     ) -> TalosResult<()> {
         let event = self
             .event_service
-            .get_event(event_seq)
+            .get_event(session_id, event_seq)
             .await?
-            .filter(|event| event.event.identity().session_id == session_id)
-            .ok_or_else(invalid_history_cursor)?;
-        if terminal_required
-            && !event
-                .event
-                .agent_event()
-                .is_some_and(|agent| agent.payload.is_terminal())
-        {
+            .filter(|event| event.identity.session_id == session_id);
+        let Some(event) = event else {
+            if self
+                .event_service
+                .history_generation(session_id)
+                .await?
+                .unwrap_or_default()
+                > 0
+            {
+                return Err(TalosError::new(
+                    ErrorCode::EventCursorExpired,
+                    "Session history has been cleared.",
+                ));
+            }
+            return Err(invalid_history_cursor());
+        };
+        if terminal_required && !event.terminal {
             return Err(invalid_history_cursor());
         }
         Ok(())
@@ -248,15 +281,7 @@ impl SessionHistoryService {
                 .or_default()
                 .push(event);
         }
-        let mut origins = self.event_service.read_input_origins(&identities).await?;
-        let mut inputs = self.event_service.read_session_inputs(&identities).await?;
         for turn in turns {
-            let key = (
-                turn.identity.session_id.clone(),
-                turn.identity.turn_id.clone(),
-            );
-            turn.automation_input = origins.remove(&key);
-            turn.session_inputs = inputs.remove(&key);
             let turn_notices = notices
                 .remove(&(
                     turn.identity.session_id.clone(),
@@ -269,43 +294,6 @@ impl SessionHistoryService {
             });
         }
         Ok(())
-    }
-
-    async fn reduce_terminal(&self, terminal: AgentEventRecord) -> TalosResult<SessionHistoryTurn> {
-        let event = terminal.event;
-        let checkpoint = self
-            .event_service
-            .turn_checkpoint(&event.identity, terminal.event_seq)
-            .await?;
-        let result = match event.payload {
-            AgentEventPayload::TurnCompleted(completion) => {
-                AgentRunResult::Completed(AgentRunOutput {
-                    messages: checkpoint.messages,
-                    metrics: checkpoint.metrics,
-                    completion,
-                })
-            }
-            AgentEventPayload::TurnFailed(failure) => AgentRunResult::Failed(AgentRunFailure {
-                messages: checkpoint.messages,
-                metrics: checkpoint.metrics,
-                failure,
-            }),
-            _ => {
-                return Err(TalosError::internal(
-                    "history terminal event is not terminal",
-                ))
-            }
-        };
-        Ok(SessionHistoryTurn {
-            session_inputs: None,
-            automation_input: None,
-            identity: event.identity,
-            result,
-            preceding_notices: Vec::new(),
-            notices: Vec::new(),
-            completed_event_seq: terminal.event_seq,
-            completed_at: event.occurred_at,
-        })
     }
 }
 
@@ -338,6 +326,14 @@ fn parse_history_cursor(cursor: &str, sort: SessionHistorySort) -> TalosResult<(
         return Err(invalid_history_cursor());
     }
     Ok((high_water, after))
+}
+
+fn empty_page() -> SessionHistoryResponse {
+    SessionHistoryResponse {
+        data: Vec::new(),
+        next_cursor: None,
+        last_stable_event_id: None,
+    }
 }
 
 fn history_changed() -> TalosError {

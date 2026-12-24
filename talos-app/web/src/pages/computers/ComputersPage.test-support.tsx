@@ -12,7 +12,6 @@ import { topologyNodes } from "@/shared/test/computer-topology.fixture";
 
 const mocks = vi.hoisted(() => ({
   select: vi.fn(),
-  managed: vi.fn(),
   list: vi.fn(),
   next: vi.fn(),
   computers: vi.fn(),
@@ -32,11 +31,6 @@ vi.mock("@/features/computers/hooks", async (original) => ({
   useComputer: mocks.read,
 }));
 
-vi.mock("@/features/computers/talo-lifecycle", async (original) => ({
-  ...(await original<typeof import("@/features/computers/talo-lifecycle")>()),
-  useManagedWorkerStatus: mocks.managed,
-}));
-
 beforeEach(() => {
   vi.clearAllMocks();
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -44,10 +38,9 @@ beforeEach(() => {
   vi.stubGlobal("fetch", mocks.fetch);
   mocks.fetch.mockReset().mockImplementation(() => Promise.resolve(new Response(null, { status: 503 })));
   mocks.desktop.mockReturnValue(undefined);
-  mocks.managed.mockReturnValue({ status: {} });
   mocks.read.mockImplementation((id: string) => ({ data: topologyNodes.find((node) => node.nodeId === id), error: null }));
   mocks.computers.mockReturnValue({
-    scope: "fixture", selectedId: "manager-a", localId: "manager-a", serverWorkerId: "manager-a",
+    scope: "fixture", selectedId: "manager-a", localId: "manager-a",
     total: 9, nodes: topologyNodes, list: { data: { pages: [{ total: 9 }] } }, select: mocks.select,
   });
   useAppStore.setState({
@@ -86,7 +79,6 @@ export async function show(locale = "en") {
         <MemoryRouter initialEntries={["/computers"]}>
           <Routes>
             <Route path="/computers" element={<ComputersPage />} />
-            <Route path="/talo" element={<p>Talo opened</p>} />
             <Route path="/" element={<p>Workspace opened</p>} />
           </Routes>
         </MemoryRouter>

@@ -6,7 +6,7 @@ import { useAppStore } from "@/shared/store/app-store";
 import type { AgentMessage, AutomationMode } from "@talos/sdk-browser";
 
 function selectMode(message: AgentMessage, mode: AutomationMode) {
-  message.blocks.push({ ...message.blocks[0], blockId: `selected-${mode}`, content: { type: "userContent", data: { type: "skillSelection", name: mode, path: `/actual-worker/${mode}/SKILL.md` } } });
+  message.blocks.push({ ...message.blocks[0], blockId: `selected-${mode}`, content: { type: "userContent", data: { type: "skillSelection", name: mode, path: `/actual-computer/${mode}/SKILL.md` } } });
 }
 function visibleBlocks(history = buildBlocksFromHistorySnapshot(undefined)) {
   return buildSessionBlocks({ sessionId: "sess-1", streamState: useAppStore.getState().streams["sess-1"], history,

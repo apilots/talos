@@ -1,7 +1,7 @@
 import { AppProtocol, TalosApiError } from "@talos/sdk-core";
 import { createBrowserTalosClient } from "@talos/sdk-browser";
 import { DESKTOP_CLOUD_ORIGIN } from "@talos/sdk-app-server/desktop";
-import { controlPlaneFetch } from "./control-plane";
+import { serverFetch } from "./server-fetch";
 import { ipcMain, protocol, shell } from "electron";
 
 import { isAppIconId } from "../../shared/app-icons";
@@ -35,7 +35,7 @@ export function registerDesktopIpcHandlers(
   }, "Could not install the desktop update."));
   const browserPreviews = new PreviewBrowserHost(session => filePreviews.installSession(session), TALOS_IPC.previewBrowserState);
   const filePreviews = new FilePreviewProtocol(runtime, () => browserPreviews.clear());
-  const cloudFetch = controlPlaneFetch(runtime);
+  const cloudFetch = serverFetch(runtime);
   protocol.handle("talos-cloud", async request => {
     const response = await cloudFetch(request);
     // Fetch has already decoded the network response body.
@@ -99,7 +99,6 @@ export function registerDesktopIpcHandlers(
     return workspace.bind(actor.user.user_id);
   }));
   ipcMain.handle(TALOS_IPC.desktopFrameAck,(event,requestId:unknown)=>{if(typeof requestId!=="string"||event.senderFrame!==event.sender.mainFrame)throw new Error("Invalid media acknowledgement.");desktopMediaHost.acknowledge(requestId,event.sender);});
-  ipcMain.handle(TALOS_IPC.workerIdentity, () => ipcResponse(() => runtime.invoke("desktop/workerIdentity", null)));
   ipcMain.handle(TALOS_IPC.connect, () => ipcResponse(() => runtime.connect()));
   ipcMain.handle(
     TALOS_IPC.invoke,

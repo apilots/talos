@@ -1,10 +1,11 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use talos_error::TalosResult;
+use agent_protocol::EnvironmentContext;
+use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::project::{ProjectRecord, ProjectStore};
-use talos_types::ProjectPatch;
 
+/// Orchestrates project metadata and ownership directly over [`ProjectStore`].
 #[derive(Clone)]
 pub(crate) struct ProjectService {
     project_store: Arc<dyn ProjectStore>,
@@ -15,35 +16,71 @@ impl ProjectService {
         Self { project_store }
     }
 
-    pub(crate) async fn list_projects(&self) -> TalosResult<Vec<ProjectRecord>> {
-        self.project_store.list_projects().await
+    pub(crate) async fn list_projects(&self, owner: &str) -> TalosResult<Vec<ProjectRecord>> {
+        self.project_store.list_projects(owner).await
     }
 
     pub(crate) async fn get_project(&self, project_id: &str) -> TalosResult<Option<ProjectRecord>> {
         self.project_store.get_project(project_id).await
     }
 
+    pub(crate) async fn resolve(
+        store: &dyn ProjectStore,
+        context: EnvironmentContext,
+        p: ProjectRecord,
+        rename: Option<String>,
+    ) -> TalosResult<ProjectRecord> {
+        if context.user_id != p.user_id || p.directory.as_os_str().is_empty() {
+            return Err(TalosError::new(
+                ErrorCode::ResourceNotFound,
+                "Project not found.",
+            ));
+        }
+        if let Some(name) = rename {
+            let now = chrono::Utc::now().timestamp_millis();
+            return store
+                .rename_project(&p.project_id, &context.user_id, &name, now)
+                .await;
+        }
+        Ok(p)
+    }
+
     pub(crate) async fn create_project(
         &self,
+        context: EnvironmentContext,
         name: String,
         directory: PathBuf,
-        user_id: String,
-        node_id: String,
     ) -> TalosResult<ProjectRecord> {
+        talos_types::validate_project_directory(&directory)?;
+        let now = chrono::Utc::now().timestamp_millis();
+        let id = uuid::Uuid::now_v7().to_string();
         self.project_store
-            .create_project_on_node(&name, &directory, &user_id, &node_id)
+            .create_project(&id, &context.user_id, &name, &directory, now)
             .await
     }
 
-    pub(crate) async fn patch_project(
+    pub(crate) async fn details(
         &self,
-        project_id: &str,
-        patch: ProjectPatch,
-    ) -> TalosResult<Option<ProjectRecord>> {
-        self.project_store.patch_project(project_id, &patch).await
+        context: EnvironmentContext,
+        p: ProjectRecord,
+        rename: Option<String>,
+    ) -> TalosResult<ProjectRecord> {
+        Self::resolve(self.project_store.as_ref(), context, p, rename).await
     }
 
-    pub(crate) async fn delete_project(&self, project_id: &str) -> TalosResult<()> {
-        self.project_store.delete_project(project_id).await
+    pub(crate) async fn delete_project(
+        &self,
+        context: EnvironmentContext,
+        p: ProjectRecord,
+    ) -> TalosResult<()> {
+        if context.user_id != p.user_id {
+            return Err(TalosError::new(
+                ErrorCode::ResourceNotFound,
+                "Project not found.",
+            ));
+        }
+        self.project_store
+            .delete_project(&p.project_id, &context.user_id)
+            .await
     }
 }

@@ -24,7 +24,7 @@ interface Props {
   localNode?: AppProtocol.NodeInfo;
   listedNode?: AppProtocol.NodeInfo;
   localRuntime?: TalosRuntimeState;
-  controlPlane: string;
+  connectionsHub: string;
   onOpen: (id: string) => void;
   onDeleted: () => void;
 }
@@ -36,7 +36,7 @@ export function ComputerInspector({
   localNode,
   listedNode,
   localRuntime,
-  controlPlane,
+  connectionsHub,
   onOpen,
   onDeleted,
 }: Props) {
@@ -58,7 +58,7 @@ export function ComputerInspector({
       if (action === "recover") {
         const bridge = getDesktopBridge();
         if (bridge)
-          await createElectronAppServerClient(bridge).desktop.enrollWorker({
+          await createElectronAppServerClient(bridge).desktop.enrollComputer({
             nodeId: localId ?? node.nodeId,
           });
       } else if (action === "rename") {
@@ -83,14 +83,12 @@ export function ComputerInspector({
         {t("common:loading")}
       </p>
     );
-  const phase = node.managedWorkerPhase;
   const status = computerStatus(node, local, localRuntime);
   const personal =
-    Boolean(directoryNode) && !phase && node.mode === "remote" && node.ownerUserId === connection.userId;
+    Boolean(directoryNode) && node.mode === "remote" && node.ownerUserId === connection.userId;
   const canRecover =
     Boolean(getDesktopBridge()) &&
     personal &&
-    node.endpoint === null &&
     (!localId || node.nodeId === localId);
   return (
     <>
@@ -107,7 +105,7 @@ export function ComputerInspector({
           type="button"
           variant="secondary"
           className={inspectorActionButtonClassName}
-          title={!phase && !node.available ? t("computers:offlineHelp") : t("computers:open")}
+          title={!node.available ? t("computers:offlineHelp") : t("computers:open")}
           onClick={() => onOpen(node.nodeId)}
         >
           <Laptop aria-hidden="true" size={14} className="shrink-0 text-muted" />
@@ -116,7 +114,7 @@ export function ComputerInspector({
         <ComputerDesktopButton nodeId={node.nodeId} online={node.available} />
       </div>
       <ComputerAgentProviders nodeId={node.nodeId} online={node.available} />
-      <ComputerDetails node={node} controlPlane={controlPlane} />
+      <ComputerDetails node={node} connectionsHub={connectionsHub} />
       {personal ? (
         <div className="mt-5 space-y-3">
           <label className="block text-xs text-muted">

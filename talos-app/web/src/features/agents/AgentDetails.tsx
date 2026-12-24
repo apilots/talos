@@ -10,7 +10,7 @@ import { AgentSessionActivity } from "./AgentSessionActivity";
 import { AgentAvatar } from "./AgentAvatar";
 import { AgentProviderLogo, agentProviderName } from "./AgentProviderLogo";
 import { defaultAgentAvatar } from "./avatar-options";
-import { useSessionActions, useSessionQuery } from "@/features/chat";
+import { isSessionNotFound, useSessionActions, useSessionQuery } from "@/features/chat";
 import { useActiveTurnQuery } from "@/features/chat/hooks/useChatQueries";
 
 export function AgentDetails({ agent, active, computer }: { active: boolean; agent: AppProtocol.AgentSummary; computer?: Pick<AppProtocol.NodeInfo, "displayName" | "available"> }) {
@@ -21,9 +21,9 @@ export function AgentDetails({ agent, active, computer }: { active: boolean; age
   const identity = useWorkspaceDoc("identity", agent.agentRef, active && reachable);
   const memory = useWorkspaceDoc("memory", agent.agentRef, active && reachable && memoryOpen);
   const native = agent.providerKind !== "kernel";
-  const session = useSessionQuery(agent.conversationSessionId ?? "", active && Boolean(agent.conversationSessionId), { includeAgentIdentity: native });
+  const session = useSessionQuery(agent.conversationSessionId ?? "", active && Boolean(agent.conversationSessionId), { includeAgentIdentity: true });
   const boundSession = session.data && session.data.id === agent.conversationSessionId &&
-    (!native || (session.data.agentId === agent.agentRef.agentId && session.data.nodeId === agent.agentRef.nodeId))
+    session.data.agentId === agent.agentRef.agentId && session.data.nodeId === agent.agentRef.nodeId
     ? session.data : undefined;
   const activeTurn = useActiveTurnQuery(agent.conversationSessionId ?? "", active && tab === "activity" && Boolean(boundSession));
   const running = boundSession && activeTurn.data?.activeTurn;
@@ -44,6 +44,14 @@ export function AgentDetails({ agent, active, computer }: { active: boolean; age
       <details className="border-t border-divider pt-4 text-xs"><summary className="cursor-pointer text-muted">{t("identity")}</summary>{identity.error ? <p role="alert" className="mt-3 text-danger">{userVisibleErrorMessage(identity.error, t("loadFailed"))}</p> : <div className="mt-3"><MarkdownRenderer hideMetadata text={identity.data?.content ?? ""} className="markdown-body prose prose-sm max-w-none break-words text-xs [&_h1]:text-sm [&_h2]:text-xs [&_h3]:text-xs" /></div>}</details>
       <details open={memoryOpen} className="border-t border-divider pt-4 text-xs" onToggle={event => setMemoryOpen(event.currentTarget.open)}><summary className="cursor-pointer text-muted">{t("memory")}</summary><div className="mt-3 max-h-80 overflow-y-auto">{memory.error ? <p role="alert" className="text-danger">{userVisibleErrorMessage(memory.error, t("loadFailed"))}</p> : memory.isLoading ? <p className="text-muted">{t("loading")}</p> : memory.data?.content ? <MarkdownRenderer hideMetadata text={memory.data.content} className="markdown-body prose prose-sm max-w-none break-words text-xs [&_h1]:text-sm [&_h2]:text-xs [&_h3]:text-xs" /> : <p className="text-muted">{t("noMemory")}</p>}</div></details>
 
-    </section> : <section aria-labelledby="agent-tab-library" id="agent-panel-library" role="tabpanel"><FileLibrary active={active} nodeId={agent.agentRef.nodeId} sessionId={agent.conversationSessionId ?? ""} available={reachable} unavailableLabel={t("offline")} /></section>}
+    </section> : <section aria-labelledby="agent-tab-library" id="agent-panel-library" role="tabpanel">
+      {!reachable ? <p className="py-4 text-center text-xs text-muted">{t("offline")}</p>
+        : !agent.conversationSessionId || (!agent.activity && !session.data && isSessionNotFound(session.error))
+          ? <p role="status" className="py-4 text-center text-xs text-muted">{t("noFiles")}</p>
+        : session.error ? <p role="alert" className="text-xs text-danger">{userVisibleErrorMessage(session.error, t("sessionsFailed"))}</p>
+        : session.isPending ? <p role="status" className="text-xs text-muted">{t("loading")}</p>
+        : !boundSession ? <p role="alert" className="text-xs text-danger">{t("bindingMismatch")}</p>
+        : <FileLibrary active={active} nodeId={agent.agentRef.nodeId} sessionId={boundSession.id} available={reachable} />}
+    </section>}
   </>;
 }

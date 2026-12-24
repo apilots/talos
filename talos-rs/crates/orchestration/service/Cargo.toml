@@ -6,11 +6,20 @@ authors.workspace = true
 license.workspace = true
 
 [features]
-default = ["product", "control-plane"]
-product = ["dep:talos-coordinator"]
-control-plane = ["product", "dep:talos-control-plane", "dep:talos-worker-runtime"]
+# Optional third-party execution for local computer runtimes.
+acp = ["acp-codex", "acp-antigravity", "acp-pi", "acp-claude"]
+acp-provisioning = ["dep:talos-agent-provider-acp"]
+acp-codex = ["acp-provisioning", "dep:talos-agent-provider-codex"]
+acp-antigravity = ["dep:talos-agent-provider-acp", "dep:talos-agent-provider-antigravity"]
+acp-pi = ["acp-provisioning", "dep:talos-agent-provider-pi"]
+acp-claude = ["acp-provisioning", "dep:talos-agent-provider-claude"]
+test-support = []
 
 [dependencies]
+talos-agent.workspace = true
+talos-memory.workspace = true
+talos-fs.workspace = true
+dashmap = "5.4"
 talos-run-control.workspace = true
 talos-agent-api.workspace = true
 talos-file-preview.workspace = true
@@ -28,25 +37,49 @@ rustls = { version = "0.23", default-features = false, features = ["ring"] }
 agent-protocol = { workspace = true }
 talos-auth = { workspace = true }
 talos-config = { workspace = true }
-talos-coordinator = { path = "../coordinator", optional = true }
-talos-control-plane = { workspace = true, optional = true }
 talos-error = { workspace = true }
 talos-mcp = { workspace = true }
 talos-plugin = { workspace = true }
+talos-router = { path = "../router" }
 talos-store = { workspace = true }
 talos-types = { workspace = true }
-talos-worker-runtime = { workspace = true, optional = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "signal"] }
 tokio-util = { workspace = true }
 tracing = { workspace = true }
 url = "2"
 uuid = { workspace = true, features = ["v4", "v7"] }
+talos-files.workspace = true
+http = "1"
+talos-knowledge-format.workspace = true
+talos-browser.workspace = true
+talos-system-info = { workspace = true }
+talos-agent-provider-kernel = { workspace = true }
+talos-agent-provider-acp = { workspace = true, optional = true }
+talos-agent-provider-codex = { workspace = true, optional = true }
+talos-agent-provider-antigravity = { workspace = true, optional = true }
+talos-agent-provider-pi = { workspace = true, optional = true }
+talos-agent-provider-claude = { workspace = true, optional = true }
+talos-upgrade = { workspace = true }
+talos-guard-task = { workspace = true }
+talos-llm-anthropic = { workspace = true }
+talos-llm-bailian = { workspace = true }
+talos-llm-deepseek = { workspace = true }
+talos-llm-ollama = { workspace = true }
+talos-llm-openai = { workspace = true }
+talos-llm-openrouter = { workspace = true }
+talos-llm-provider = { workspace = true }
+talos-skills = { workspace = true }
+talos-tools = { workspace = true }
+talos-tools-sandbox = { workspace = true }
 
 [dev-dependencies]
-talos-agent-store = { workspace = true, features = ["test-support"] }
-talos-agent.workspace = true
+talos-agent-kernel.workspace = true
+talos-agent-provider-acp.workspace = true
+flate2 = "1"
+rcgen = "0.14"
+rustls = { workspace = true }
+tokio-rustls = "0.26"
 talos-store = { workspace = true, features = ["test-support"] }
-talos-worker = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber = { workspace = true }
 opendal = { workspace = true, features = ["services-fs", "services-memory"] }

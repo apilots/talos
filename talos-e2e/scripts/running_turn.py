@@ -134,7 +134,7 @@ def event_handler(fixture):
 
 def session(identity, fixture):
     return dict(id=identity, title={LONG: 'Long JSON session', SHORT: 'Short JSON session', PAGED: 'Paged JSON session'}[identity],
-        nodeId='embedded', sessionKind='standard', userId='anonymous', sourceType='http', sourceProvider='http',
+        nodeId='local', sessionKind='standard', userId='anonymous', sourceType='http', sourceProvider='http',
         modelSelection={'modelRef': {'provider': 'json-fixture', 'id': 'opaque-7f82'}, 'reasoningEffort': None},
         configuredDefaultMode='fullAccess', effectiveMode='fullAccess', createdAt=int(time.time() * 1000) - 10800000,
         lastActivity=int(time.time() * 1000), messageCount=len(fixture.turn['messages']) if identity == LONG else 0,
@@ -336,7 +336,7 @@ def profile(browser, origin, steps):
         began = time.monotonic()
         page.get_by_role('button', name=re.compile('^Short JSON session')).click()
         page.wait_for_url(lambda url: urlparse(url).path == '/sessions/' + SHORT
-                          and parse_qs(urlparse(url).query).get('computerId') == ['embedded'])
+                          and parse_qs(urlparse(url).query).get('computerId') == ['local'])
         switch_ms = (time.monotonic() - began) * 1000
         assert switch_ms < 1500, switch_ms
         page.get_by_role('button', name=re.compile('^Long JSON session')).click()

@@ -28,7 +28,7 @@ inventory lives in [Rust workspace modules](RUST_MODULES.md).
 | Active and archived change designs | `spec/REGISTRY.md` |
 | E2E scenario discovery | `talos-e2e/run_e2e.sh` and `talos-e2e/scenarios/` |
 | Deployment topology | `deploy/` assets and README |
-| Computer environment authorization | Verified Computer owner, Service admission and Worker credentials |
+| Computer environment authorization | Verified Computer owner, Service admission and Computer credentials |
 | Public errors and product notices | [Error handling](../development/DEVELOPMENT.md#error-handling) and generated protocol types |
 
 Local `IMPLEMENTATION_PLAN.md` files are ignored working notes, not durable

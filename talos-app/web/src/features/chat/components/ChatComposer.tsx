@@ -22,7 +22,6 @@ import { useComposerInputHistory } from "./composer-input/useComposerInputHistor
 import { EMPTY_ATTACHMENT_KINDS } from "./ChatComposer.defaults";
 import type * as Composer from "./ChatComposer.types";
 import { useChatComposerAttachmentDraft } from "./useChatComposerAttachmentDraft";
-import { TaloModelSetup } from "./TaloModelSetup";
 import { WaitingMessages } from "./WaitingMessages";
 import { WorktreeWarning } from "./WorktreeWarning";
 import { ComposerCommandResponse } from "./command-response";
@@ -42,7 +41,7 @@ export function ChatComposer({
   projects, activeProjectId, onProjectChange, onCreateProject,
   reasoningLevel: configuredReasoningLevel, onReasoningLevelChange,
   showProjectSelector = true,
-  computerPicker, gitReadError, gitSettings, worktreeRecovery,
+  gitReadError, gitSettings, worktreeRecovery,
   compact = false,
   supportedAttachmentKinds = EMPTY_ATTACHMENT_KINDS,
   messageQueue, automation,
@@ -138,9 +137,6 @@ export function ChatComposer({
         />
       ) : null}
       {gitReadError ? <p role="status" className="mb-2 text-xs text-danger">{gitReadError}</p> : null}
-      {nodeId && modelSetupRequired !== undefined && (
-        <TaloModelSetup key={nodeId} nodeId={nodeId} required={modelSetupRequired} editorRef={editorRef} />
-      )}
       {worktreeRecovery ? <WorktreeWarning key={worktreeRecovery.path} {...worktreeRecovery} /> : null}
       <Panel className={cn("overflow-visible rounded-[22px] border-border bg-card p-0 shadow-none", worktreeRecovery && "rounded-t-none")}>
         {messageQueue || automation ? <WaitingMessages controller={messageQueue} automation={automation} /> : null}
@@ -243,7 +239,7 @@ export function ChatComposer({
         </div>
 
         <ComposerProjectContext
-          {...{ nodeId, activeProjectId, compact, computerPicker, gitSettings, onCreateProject, onProjectChange, projects, showProjectSelector }}
+          {...{ nodeId, activeProjectId, compact, gitSettings, onCreateProject, onProjectChange, projects, showProjectSelector }}
           gitPlacementBusy={isBusy || submitting}
         />
       </Panel>

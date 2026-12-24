@@ -12,6 +12,7 @@ pub use automation_control::{AutomationControl, AutomationControlFuture};
 pub use image::ToolImageStore;
 pub mod command_risk;
 pub mod context;
+pub mod environment;
 pub mod handlers;
 pub mod invocation;
 pub mod mcp;
@@ -26,8 +27,7 @@ pub mod state;
 pub mod subagent;
 pub mod r#trait;
 pub mod trait_impl;
-mod worker_environment;
-pub use worker_environment::WorkerToolEnvironment;
+pub use environment::ToolEnvironment;
 
 #[cfg(test)]
 mod test_support;

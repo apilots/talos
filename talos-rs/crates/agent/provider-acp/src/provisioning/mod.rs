@@ -25,7 +25,7 @@ impl Adapter {
     }
 
     /// Append only to this default launch. A user installation always wins.
-    /// The directory may appear after the Worker has already composed its routes.
+    /// The directory may appear after the runtime has already composed its routes.
     pub fn extend_path(&self, home: &Path, env: &mut BTreeMap<String, String>) {
         let Some(path) = env.get("PATH") else { return };
         if let Ok(path) = std::env::join_paths(

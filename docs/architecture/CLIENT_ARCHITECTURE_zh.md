@@ -6,7 +6,7 @@ Web 通过 Browser SDK 使用 HTTP 和 SSE。Desktop 通过本地 app-server 和
 preload 桥接使用相同的领域接口。TUI 通过 Rust SDK 使用共享语义。App Server 的
 Rust 定义生成 TypeScript 和 JSON Schema。
 
-客户端负责界面状态、Timeline 展示和本地交互。Service 与 Worker 验证资源权限并推进
+客户端负责界面状态、Timeline 展示和本地交互。Service 与本地运行时验证资源权限并推进
 生命周期。Computer 的选择决定读取配置和执行工作所用的节点。
 
 - [SDK 与类型生成](CLIENT_ARCHITECTURE.md#shared-type-pipeline)

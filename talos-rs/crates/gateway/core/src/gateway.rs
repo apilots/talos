@@ -10,16 +10,6 @@ macro_rules! define_gateway_trait {
         pub trait Gateway: Send + Sync {
             $($items)*
 
-            async fn read_managed_worker(
-                &self,
-                actor: &Actor,
-            ) -> TalosResult<talos_types::ManagedWorkerResponse>;
-
-            async fn create_managed_worker(
-                &self,
-                actor: &Actor,
-            ) -> TalosResult<talos_types::ManagedWorkerResponse>;
-
             async fn start_turn(
                 &self,
                 actor: &Actor,

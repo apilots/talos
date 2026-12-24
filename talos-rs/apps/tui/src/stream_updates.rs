@@ -323,7 +323,7 @@ impl TuiApp {
                             catalog.and_then(|catalog| self.apply_model_catalog(catalog))
                         {
                             self.push_system_notice(format!(
-                                "Failed to load Worker settings: {}",
+                                "Failed to load runtime settings: {}",
                                 error.to_api_error().message
                             ));
                         }

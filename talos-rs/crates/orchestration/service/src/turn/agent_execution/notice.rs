@@ -6,13 +6,13 @@ use talos_error::{TalosError, TalosResult};
 use super::AgentExecutionDriver;
 
 impl AgentExecutionDriver {
-    pub(in crate::turn) async fn complete_worker_settlement_with_notice(
+    pub(in crate::turn) async fn complete_settlement_with_notice(
         &self,
         cursor: &agent_protocol::AgentSessionEventCursor,
         notice: TimelineSystemNotice,
     ) -> talos_error::TalosResult<bool> {
         self.event_service
-            .complete_worker_settlement_with_notice(cursor, notice)
+            .complete_settlement_with_notice(cursor, notice)
             .await
     }
 
@@ -26,7 +26,7 @@ impl AgentExecutionDriver {
 
     pub(in crate::turn) async fn report_settlement_warning(
         &self,
-        fact: &talos_store::session::WorkerSettlementRecord,
+        fact: &crate::timeline::delivery::PendingEffect,
         error: TalosError,
     ) -> TalosResult<()> {
         if self
@@ -40,7 +40,7 @@ impl AgentExecutionDriver {
 
     pub(in crate::turn) async fn publish_settlement_warning(
         &self,
-        fact: &talos_store::session::WorkerSettlementRecord,
+        fact: &crate::timeline::delivery::PendingEffect,
         error: talos_error::ApiError,
     ) -> TalosResult<bool> {
         self.event_service
@@ -55,7 +55,7 @@ impl AgentExecutionDriver {
         self.publish_warning(identity, error.to_api_error()).await;
     }
 
-    /// Worker execution already reported its typed source; product only publishes its safe notice.
+    /// Execution already reported its typed source; product only publishes its safe notice.
     pub(in crate::turn) async fn publish_warning(
         &self,
         identity: &AgentTurnRef,

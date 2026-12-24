@@ -2,7 +2,6 @@ import {
   ErrorCode,
   type ApiError, type AutomationRequestReason, type BrowserCapabilityOperation, type BrowserCapabilityReason,
   type ApiResponse,
-  type ManagedWorkerResponse,
   type TimelineEvent,
   type ErrorCode as ErrorCodeType,
   type SessionOwnerKind,
@@ -130,14 +129,6 @@ export function unwrapTalosApiResponse<T>(value: unknown): T {
     throw new TalosApiError(decodeApiError(response.error));
   }
   throw new Error("Invalid Talos API response.");
-}
-
-/** Validate the shared public failure at transport and event ingress. */
-export function decodeManagedWorkerResponse(response: ManagedWorkerResponse): ManagedWorkerResponse {
-  if (response.instance?.error != null) {
-    return { ...response, instance: { ...response.instance, error: decodeApiError(response.instance.error) } };
-  }
-  return response;
 }
 
 export function decodeApiError(value: unknown): ApiError {

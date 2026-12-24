@@ -24,7 +24,7 @@ talos_app_protocol::gateway_api_manifest!(declare_http_dto_types);
 /// Declarative HTTP handler generators for standard gateway-delegating endpoints.
 ///
 /// Handlers needing custom response headers (`Cache-Control: no-store`,
-/// `x-talos-product-operation`), idempotency extraction, or non-JSON bodies
+/// typed relay route registration), idempotency extraction, or non-JSON bodies
 /// stay custom in their respective modules.
 macro_rules! gateway_http_handler {
     (@respond $state:ident, $actor:ident, $gw:ident $(, $request:expr)?) => {
@@ -78,13 +78,13 @@ macro_rules! gateway_http_handler {
         });
     };
     (product_json, $vis:vis $name:ident, $gw:ident) => {
-        gateway_http_handler!(@extract $vis $name, $gw, [super::product_scope::ProductJson]);
+        gateway_http_handler!(@extract $vis $name, $gw, [super::request_scope::ProductJson]);
     };
     (json, $vis:vis $name:ident, $gw:ident) => {
         gateway_http_handler!(@extract $vis $name, $gw, [axum::Json]);
     };
     (product_query, $vis:vis $name:ident, $gw:ident) => {
-        gateway_http_handler!(@extract $vis $name, $gw, [super::product_scope::ProductQuery]);
+        gateway_http_handler!(@extract $vis $name, $gw, [super::request_scope::ProductQuery]);
     };
     (query, $vis:vis $name:ident, $gw:ident) => {
         gateway_http_handler!(@extract $vis $name, $gw, [axum::extract::Query]);
@@ -105,7 +105,7 @@ macro_rules! gateway_http_handler {
     (optional_actor, $vis:vis $name:ident, $gw:ident) => {
         gateway_http_handler!(@fn $vis $name (state,
             actor: Option<axum::extract::Extension<talos_auth::RequestIdentity>>,
-            super::product_scope::ProductQuery(request): super::product_scope::ProductQuery<http_request_type!($gw)>,
+            super::request_scope::ProductQuery(request): super::request_scope::ProductQuery<http_request_type!($gw)>,
         ) -> super::errors::JsonResponse<http_response_type!($gw)> {
             gateway_http_handler!(@respond_opt state, actor, $gw, request)
         });
@@ -152,7 +152,7 @@ macro_rules! gateway_http_handler {
     (path_product_query, $vis:vis $name:ident, $gw:ident, $id:ident) => {
         gateway_http_handler!(@fn $vis $name (state,
             actor: super::access::SelectedActor,
-            super::product_scope::ProductQuery(target): super::product_scope::ProductQuery<talos_types::WorkspaceInfoRequest>,
+            super::request_scope::ProductQuery(target): super::request_scope::ProductQuery<talos_types::WorkspaceInfoRequest>,
             axum::extract::Path($id): axum::extract::Path<String>,
         ) -> super::errors::JsonResponse<http_response_type!($gw)> {
             type Request = http_request_type!($gw);
@@ -164,7 +164,7 @@ macro_rules! gateway_http_handler {
             super::errors::ApiError::from_talos_error(talos_error::TalosError::new(talos_error::ErrorCode::InvalidRequest, $msg)));
     };
     (path_product_json_match, $vis:vis $name:ident, $gw:ident, $field:ident) => {
-        gateway_http_handler!(@path_match $vis $name, $gw, [super::product_scope::ProductJson], $field,
+        gateway_http_handler!(@path_match $vis $name, $gw, [super::request_scope::ProductJson], $field,
             super::errors::ApiError::new(talos_error::ErrorCode::InvalidRequest));
     };
 }

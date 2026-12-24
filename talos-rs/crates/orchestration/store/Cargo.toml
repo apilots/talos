@@ -6,18 +6,24 @@ authors.workspace = true
 license.workspace = true
 
 [features]
-test-support = []
+test-support = ["dep:talos-config", "dep:tempfile"]
 
 [dependencies]
+tempfile = { version = "3.8", optional = true }
 async-trait = { workspace = true }
 chrono = { workspace = true }
+chrono-tz.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-sha2 = { workspace = true }
+sha2.workspace = true
 sqlx = { workspace = true }
 talos-agent-api = { workspace = true }
 agent-protocol = { workspace = true }
+talos-config = { workspace = true, optional = true }
 talos-error = { workspace = true }
+talos-fs.workspace = true
+talos-memory.workspace = true
+talos-run-control.workspace = true
 talos-storage = { workspace = true }
 talos-types = { workspace = true }
 tokio = { workspace = true, features = ["fs", "io-util"] }
@@ -25,6 +31,7 @@ uuid = { workspace = true, features = ["v4", "v7"] }
 
 [dev-dependencies]
 talos-auth.workspace = true
+talos-config.workspace = true
 tempfile = "3.8"
 
 [lints]

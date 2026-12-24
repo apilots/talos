@@ -179,7 +179,7 @@ it("keeps managed browser updates and host closures in their owning session snap
 });
 
 it("rejects persisted owners that imitate array indices without an array identity", () => {
-  const snapshot = { workspaceWindows: [{ kind: "computer", nodeId: "worker" }], workspaceOpen: true };
+  const snapshot = { workspaceWindows: [{ kind: "computer", nodeId: "computer" }], workspaceOpen: true };
   expect(restoreWorkspaces({ [JSON.stringify({ 0: "actor", 1: "general", 2: null, length: 3 })]: snapshot })).toEqual({});
 });
 

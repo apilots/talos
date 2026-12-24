@@ -13,9 +13,7 @@ pub mod version;
 
 #[doc(hidden)]
 pub mod __reexports {
-    pub use crate::requests::{
-        FileUploadParams, InitializeParams, InitializeResponse, ManagedWorkerParams,
-    };
+    pub use crate::requests::{FileUploadParams, InitializeParams, InitializeResponse};
     pub use talos_agent_api;
     pub use talos_auth;
     pub use talos_types;

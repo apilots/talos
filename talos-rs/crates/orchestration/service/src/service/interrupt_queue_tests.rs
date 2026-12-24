@@ -2,7 +2,7 @@ use super::*;
 
 #[tokio::test]
 async fn interrupt_requires_the_current_turn_and_pauses_until_explicit_queue_start() {
-    let (service, store, _journal) = test_application_with_worker(
+    let (service, _store, journal) = test_application_with_execution(
         TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
         Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
@@ -44,8 +44,8 @@ async fn interrupt_requires_the_current_turn_and_pauses_until_explicit_queue_sta
         )
         .await
         .expect("current turn interrupt should be accepted");
-    assert!(store
-        .get_agent_active_turn("session-interrupt-queue")
+    assert!(journal
+        .active_turn_state("session-interrupt-queue")
         .await
         .expect("active turn should load after interrupt")
         .is_none());
@@ -91,7 +91,7 @@ async fn interrupting_a_waiting_action_commits_one_canonical_terminal_fact() {
         DynamicToolResultParams, PendingUserAction, UserActionParams, UserActionState,
     };
 
-    let (service, store, journal) = test_application_with_worker(
+    let (service, store, journal) = test_application_with_execution(
         TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
         Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
@@ -166,7 +166,7 @@ async fn interrupting_a_waiting_action_commits_one_canonical_terminal_fact() {
             },
         ),
     });
-    seed_worker_fixture(
+    seed_execution_fixture(
         &service,
         store.as_ref(),
         journal.as_ref(),
@@ -188,22 +188,24 @@ async fn interrupting_a_waiting_action_commits_one_canonical_terminal_fact() {
         .unwrap();
 
     // The persisted waiting settlement proves there is no live Provider to cancel.
-    assert!(store
-        .get_agent_active_turn("session-waiting-cancel")
+    assert!(journal
+        .active_turn_state("session-waiting-cancel")
         .await
         .unwrap()
         .is_none());
     assert!(
-        store
-            .pending_worker_settlements(&identity.session_id)
+        service
+            .events
+            .event_service()
+            .pending_settlements(&identity.session_id)
             .await
             .unwrap()
             .is_empty(),
         "interrupt must consume the durable settlement without a later reconciliation"
     );
-    let events = store.list_agent_turn_events(&identity, 32).await.unwrap();
+    let events = journal.turn_events(&identity).await.unwrap();
     assert!(matches!(
-        events.last().map(|record| &record.event.payload),
+        events.last().map(|event| &event.payload),
         Some(talos_agent_api::AgentEventPayload::TurnFailed(failed))
             if failed.error.code == talos_error::ErrorCode::Cancelled
     ));

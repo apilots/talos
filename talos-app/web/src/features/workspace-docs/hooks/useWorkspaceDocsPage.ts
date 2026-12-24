@@ -84,7 +84,7 @@ export function useWorkspaceDocsPage() {
     selectedDetail,
     docDraft,
     setDocDraft,
-    saveCurrent: () => saveMutation.mutateAsync(),
+    saveCurrent: () => saveMutation.mutate(),
     isDirty: docDraft !== selectedDetail.content,
     isLoading: docDetailQuery.isLoading,
     isSaving: saveMutation.isPending,

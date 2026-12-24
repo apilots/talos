@@ -1,4 +1,4 @@
-//! Connection-owned local Timeline subscriptions, independent of Worker RPC waits.
+//! Connection-owned local Timeline subscriptions, independent of remote RPC waits.
 use super::{
     forward_subscription, send_application_error, send_result, AppServerApplication,
     OutgoingMessage,

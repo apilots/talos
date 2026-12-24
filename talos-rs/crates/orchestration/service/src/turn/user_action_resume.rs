@@ -1,10 +1,5 @@
 use super::*;
-use talos_agent_api::{
-    ActiveTurnState, AgentEvent, AgentEventPayload as CanonicalAgentEventPayload,
-    AgentMessageBlockContent, AgentMessageRole, AgentPendingInput, AgentUserContent,
-};
-use talos_store::session::AgentActiveTurnRecord;
-use talos_types::UserActionParams;
+use talos_agent_api::{AgentMessageBlockContent, AgentMessageRole, AgentUserContent};
 
 impl TurnService {
     pub(crate) async fn submit_user_action(
@@ -13,236 +8,162 @@ impl TurnService {
         turn_id: &str,
         action_id: &str,
         response: UserActionResponse,
-        command: Option<talos_store::session::CommandLease>,
+        command: Option<agent_protocol::AgentCommandIdentity>,
     ) -> TalosResult<UserActionState> {
         let identity = AgentTurnRef::new(&session.id, turn_id);
-        let events = self
-            .canonical_user_action_events(&identity, action_id)
-            .await?;
-        let action = requested_user_action(&events, Some(action_id)).ok_or_else(|| {
-            TalosError::new(
-                talos_error::ErrorCode::ResourceNotFound,
-                format!("user action {action_id}"),
-            )
-        })?;
-        validate_user_action_response(&action.params, &response)?;
-
-        if let Some(existing) = submitted_user_action_response(&events, action_id) {
-            if existing != &response {
-                return Err(TalosError::new(
-                    talos_error::ErrorCode::Conflict,
-                    format!("user action `{action_id}` already has a different response"),
-                ));
-            }
-            self.release_command(command).await;
-            return self.user_action_state(&identity, &events, &response).await;
-        }
-
         let ownership = self.pin_session(&identity.session_id)?;
-        self.canonical_active_turn(&identity.session_id)
-            .await?
-            .filter(|active| {
-                active.identity == identity
-                    && active.state == ActiveTurnState::WaitingForInput
-                    && !active.cancellation_requested
-                    && active.current_action_id.as_deref() == Some(action_id)
-            })
-            .ok_or_else(|| {
-                TalosError::new(
-                    talos_error::ErrorCode::Conflict,
-                    "The pending user action identity does not match the active turn.",
-                )
-            })?;
         let context = self
             .execution
             .sessions
             .build_agent_context(&session, identity.clone())
             .await?;
+        // A completed response has no live admission to promote on replay.
+        if context
+            .history_cursor
+            .as_ref()
+            .and_then(|c| c.completed_turn_id.as_deref())
+            == Some(turn_id)
+        {
+            if let Some(state) = self
+                .committed_action_response(context.session.clone(), &identity, action_id, &response)
+                .await?
+            {
+                return Ok(state);
+            }
+        }
         let message = crate::turn::completed_user_action_message(
             turn_id,
             &format!("msg_action_{action_id}"),
             action_id,
             response.clone(),
-            command.as_ref().map_or_else(
-                || chrono::Utc::now().timestamp(),
-                |command| command.created_at / 1_000,
-            ),
+            chrono::Utc::now().timestamp(),
         )?;
+        let scope = context.session.clone();
+        let params = AgentRunParams {
+            session_input: None,
+            subagent_limit: None,
+            command,
+            automation_origin: None,
+            context,
+            input: message,
+            intent: AgentRunIntent::RespondUserAction,
+        };
         let completion = match self
             .execution
-            .resume_waiting_input(context, message, command)
+            .start(identity.clone(), async { Ok(params) })
             .await
         {
             Ok(completion) => completion,
-            Err(error) => {
-                let current = self
-                    .canonical_user_action_events(&identity, action_id)
+            Err(error)
+                if matches!(
+                    error.error_code(),
+                    talos_error::ErrorCode::Conflict
+                        | talos_error::ErrorCode::IdempotencyConflict
+                        | talos_error::ErrorCode::ResourceNotFound
+                        | talos_error::ErrorCode::ActiveTurnRunning
+                ) =>
+            {
+                // A concurrent reply can have committed before this continuation was rejected.
+                let state = self
+                    .committed_action_response(scope, &identity, action_id, &response)
                     .await?;
-                if submitted_user_action_response(&current, action_id) == Some(&response) {
-                    return self.user_action_state(&identity, &current, &response).await;
+                if let Some(state) = state {
+                    return Ok(state);
                 }
                 return Err(error);
             }
+            Err(error) => return Err(error),
         };
-        self.spawn_turn_completion(identity, &session.execution_node_id, completion, ownership);
+        self.spawn_turn_completion(identity, completion, ownership);
         Ok(UserActionState::Resuming)
     }
 }
 
-pub(super) fn recover_erased(
-    service: TurnService,
-    session: talos_store::session::SessionRecord,
-    active: AgentActiveTurnRecord,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = TalosResult<()>> + Send>> {
-    Box::pin(async move { service.recover_active_turn(session, active).await })
-}
-
 impl TurnService {
-    pub(crate) async fn recover_active_turn(
+    /// Only replay an exact response confirmed by the owning journal.
+    async fn committed_action_response(
         &self,
-        session: talos_store::session::SessionRecord,
-        active: AgentActiveTurnRecord,
-    ) -> TalosResult<()> {
-        let service = self.clone();
-        super::await_admission(self.execution.track_admission()?, async move {
-            service.recover_active_turn_owned(session, active).await
-        })
-        .await
-    }
-
-    async fn recover_active_turn_owned(
-        &self,
-        session: talos_store::session::SessionRecord,
-        _active: AgentActiveTurnRecord,
-    ) -> TalosResult<()> {
-        let _ownership = self.pin_session(&session.id)?;
-        self.observe_active_turn(&session).await?;
-        if !self.execution.has_live_execution(&session.id) {
-            self.recover_worker_settlements(&session.id).await?;
-        }
-        Ok(())
-    }
-
-    pub(crate) async fn observe_active_turn(
-        &self,
-        session: &talos_store::session::SessionRecord,
-    ) -> TalosResult<()> {
-        let state = self.refresh_worker_state(session).await?.ok_or_else(|| {
-            TalosError::new(
-                talos_error::ErrorCode::ServiceUnavailable,
-                "Worker execution state is unavailable.",
-            )
-        })?;
-        let projected = self.canonical_active_turn(&session.id).await?;
-        if projected.as_ref().map(|turn| &turn.identity) != state.active_turn.as_ref() {
-            return Err(TalosError::new(
-                talos_error::ErrorCode::ServiceUnavailable,
-                "Product execution view is awaiting Worker facts.",
-            ));
-        }
-        Ok(())
-    }
-
-    async fn canonical_user_action_events(
-        &self,
+        session: agent_protocol::AgentSessionContext,
         identity: &AgentTurnRef,
         action_id: &str,
-    ) -> TalosResult<Vec<AgentEvent>> {
-        let mut events = Vec::new();
-        crate::timeline::scan_turn_events(
-            self.execution.execution_store.as_ref(),
-            identity,
-            |event| {
-                if event.payload.is_terminal()
-                    || matches!(&event.payload, CanonicalAgentEventPayload::WaitingForInput(pending)
-                    if pending.action_id() == action_id)
-                    || submitted_user_action_response(std::slice::from_ref(&event), action_id)
-                        .is_some()
-                {
-                    events.push(event);
-                }
-                Ok(())
-            },
-        )
-        .await?;
-        Ok(events)
-    }
-
-    async fn user_action_state(
-        &self,
-        identity: &AgentTurnRef,
-        events: &[AgentEvent],
         response: &UserActionResponse,
-    ) -> TalosResult<UserActionState> {
-        if let Some(terminal) = events.iter().rev().find_map(|event| match &event.payload {
-            CanonicalAgentEventPayload::TurnCompleted(_) => Some(UserActionState::Resolved),
-            CanonicalAgentEventPayload::TurnFailed(_) => Some(
-                if matches!(
-                    response,
-                    UserActionResponse::SandboxApproval(
-                        talos_types::SandboxApprovalDecision::Cancel
-                    ) | UserActionResponse::Form(talos_types::UserFormResponse::Cancelled)
-                ) {
-                    UserActionState::Cancelled
-                } else {
-                    UserActionState::ResumeFailed
+    ) -> TalosResult<Option<UserActionState>> {
+        let mut state = None;
+        self.execution
+            .event_service
+            .scan_history(
+                (self.execution.coordinator.as_ref(), &session),
+                identity,
+                1,
+                |fact| {
+                    if fact.event.identity != *identity {
+                        return Ok(false);
+                    }
+                    match fact.event.payload {
+                        CanonicalAgentEventPayload::MessageCompleted(message)
+                            if message.role == AgentMessageRole::User
+                                && message.blocks.len() == 1 =>
+                        {
+                            if let AgentMessageBlockContent::UserContent(
+                                AgentUserContent::UserActionResponse {
+                                    action_id: submitted,
+                                    response: value,
+                                },
+                            ) = &message.blocks[0].content
+                            {
+                                if submitted == action_id {
+                                    if value != response {
+                                        return Err(TalosError::new(
+                                            talos_error::ErrorCode::IdempotencyConflict,
+                                            "A different response was already committed for this action.",
+                                        ));
+                                    }
+                                    state = Some(UserActionState::Resuming);
+                                }
+                            }
+                        }
+                        CanonicalAgentEventPayload::WaitingForInput(_) if state.is_some() => {
+                            state = Some(UserActionState::ResponseAccepted);
+                        }
+                        CanonicalAgentEventPayload::TurnCompleted(_) => {
+                            state = state.map(|_| UserActionState::Resolved);
+                            return Ok(true);
+                        }
+                        CanonicalAgentEventPayload::TurnFailed(_) => {
+                            state = state.map(|_| {
+                                if matches!(
+                                    response,
+                                    UserActionResponse::SandboxApproval(
+                                        talos_types::SandboxApprovalDecision::Cancel
+                                    ) | UserActionResponse::Form(
+                                        talos_types::UserFormResponse::Cancelled
+                                    )
+                                ) {
+                                    UserActionState::Cancelled
+                                } else {
+                                    UserActionState::ResumeFailed
+                                }
+                            });
+                            return Ok(true);
+                        }
+                        _ => {}
+                    }
+                    Ok(false)
                 },
-            ),
-            _ => None,
-        }) {
-            return Ok(terminal);
+            )
+            .await?;
+        if matches!(
+            state,
+            Some(UserActionState::Resuming | UserActionState::ResponseAccepted)
+        ) && self
+            .execution
+            .event_service
+            .display_active_turn(&identity.session_id)
+            .await?
+            .is_some_and(|active| active.identity == *identity && active.cancellation_requested)
+        {
+            return Ok(Some(UserActionState::ExecutionUnknown));
         }
-        let active = self.canonical_active_turn(&identity.session_id).await?;
-        match active.filter(|active| active.identity == *identity) {
-            Some(active) if active.cancellation_requested => Ok(UserActionState::ExecutionUnknown),
-            Some(active) if active.state == ActiveTurnState::Running => {
-                Ok(UserActionState::Resuming)
-            }
-            Some(_) => Ok(UserActionState::ResponseAccepted),
-            None => Err(TalosError::internal(
-                "answered user action has neither active nor terminal Turn state",
-            )),
-        }
+        Ok(state)
     }
-}
-
-fn requested_user_action<'a>(
-    events: &'a [AgentEvent],
-    action_id: Option<&str>,
-) -> Option<&'a talos_types::PendingUserAction> {
-    events.iter().rev().find_map(|event| match &event.payload {
-        CanonicalAgentEventPayload::WaitingForInput(AgentPendingInput::UserAction { action })
-            if action_id.is_none_or(|action_id| action.action_id == action_id) =>
-        {
-            Some(action)
-        }
-        _ => None,
-    })
-}
-
-fn submitted_user_action_response<'a>(
-    events: &'a [AgentEvent],
-    action_id: &str,
-) -> Option<&'a UserActionResponse> {
-    events.iter().rev().find_map(|event| match &event.payload {
-        CanonicalAgentEventPayload::MessageCompleted(message)
-            if message.role == AgentMessageRole::User && message.blocks.len() == 1 =>
-        {
-            match &message.blocks[0].content {
-                AgentMessageBlockContent::UserContent(AgentUserContent::UserActionResponse {
-                    action_id: submitted_action_id,
-                    response,
-                }) if submitted_action_id == action_id => Some(response),
-                _ => None,
-            }
-        }
-        _ => None,
-    })
-}
-
-fn validate_user_action_response(
-    params: &UserActionParams,
-    response: &UserActionResponse,
-) -> TalosResult<()> {
-    params.validate_response(response)
 }

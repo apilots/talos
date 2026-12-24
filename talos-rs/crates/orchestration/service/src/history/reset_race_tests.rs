@@ -1,14 +1,14 @@
 //! Real SQLite resets between terminal selection and canonical event reduction.
 use super::*;
 use crate::test_support::test_session_record;
-use talos_storage::Storage;
+
 use talos_store::session::{SessionRecord, SessionStore};
 
 async fn reset_fixture() -> (
     tempfile::TempDir,
-    Arc<DatabaseSessionStore>,
+    Arc<SqliteSessionStore>,
     SessionHistoryService,
-    Arc<CountingStorage>,
+    Arc<test_support::JournalProbe>,
 ) {
     let home = tempfile::tempdir().unwrap();
     let storage = Arc::new(CountingStorage::new(
@@ -20,7 +20,7 @@ async fn reset_fixture() -> (
         .unwrap(),
     ));
     run_test_migrations(storage.inner.pool()).await;
-    let store = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
+    let store = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
     store
         .insert_session_record(&SessionRecord {
             workspace_id: "workspace".into(),
@@ -32,7 +32,29 @@ async fn reset_fixture() -> (
         .unwrap();
     complete_numbered_turns(&store, [1]).await;
     let history = SessionHistoryService::new(Arc::new(TimelineEventService::new(store.clone())));
-    (home, store, history, storage)
+    (
+        home,
+        store,
+        history.clone(),
+        history.event_service.probe.clone(),
+    )
+}
+
+async fn clear_execution_history(store: &SqliteSessionStore) {
+    let journal = store.test_journal().await;
+    let context = agent_protocol::AgentSessionContext {
+        session_id: "session-1".into(),
+        ..talos_store::test_fixtures::session()
+    };
+    let generation = journal
+        .execution
+        .execution_state(&context)
+        .await
+        .unwrap()
+        .unwrap()
+        .history_cursor
+        .history_generation;
+    journal.execution.clear(&context, generation).await.unwrap();
 }
 
 async fn barrier(pause: &test_support::TerminalReadPause) {
@@ -47,7 +69,7 @@ async fn concurrent_reset_restarts_a_cursorless_history_page() {
     let pause = storage.pause_terminal_reads(1);
     let reader = tokio::spawn(async move { history.read("session-1", None, Some(10)).await });
     barrier(&pause).await;
-    store.clear_session_history("session-1", 100).await.unwrap();
+    clear_execution_history(&store).await;
     pause.proceed.notify_one();
     let page = reader.await.unwrap().unwrap();
     assert_eq!(
@@ -74,7 +96,7 @@ async fn concurrent_reset_invalidates_an_existing_history_cursor() {
     let reader =
         tokio::spawn(async move { history.read("session-1", Some(&cursor), Some(10)).await });
     barrier(&pause).await;
-    store.clear_session_history("session-1", 100).await.unwrap();
+    clear_execution_history(&store).await;
     pause.proceed.notify_one();
     assert_eq!(
         reader.await.unwrap().unwrap_err().error_code(),
@@ -84,18 +106,15 @@ async fn concurrent_reset_invalidates_an_existing_history_cursor() {
 
 #[tokio::test]
 async fn missing_checkpoint_tail_in_the_same_generation_still_fails() {
-    let (_home, _store, history, storage) = reset_fixture().await;
+    let (_home, store, history, storage) = reset_fixture().await;
     let pause = storage.pause_terminal_reads(1);
     let reader = tokio::spawn(async move { history.read("session-1", None, Some(10)).await });
     barrier(&pause).await;
-    storage
-        .inner
-        .execute(
-            "DELETE FROM agent_events WHERE session_id = ?",
-            &["session-1"],
-        )
-        .await
-        .unwrap();
+    talos_store::test_fixtures::truncate_event_log(
+        &store.test_journal().await.execution,
+        "session-1",
+    )
+    .await;
     pause.proceed.notify_one();
     assert_eq!(
         reader.await.unwrap().unwrap_err().error_code(),
@@ -110,7 +129,7 @@ async fn repeated_resets_exhaust_the_bounded_history_read_attempts() {
     let reader = tokio::spawn(async move { history.read("session-1", None, Some(10)).await });
     for generation in 1..=3 {
         barrier(&pause).await;
-        store.clear_session_history("session-1", 100).await.unwrap();
+        clear_execution_history(&store).await;
         commit_completed_turn(
             store.as_ref(),
             AgentTurnRef::new("session-1", format!("turn-{}", generation + 1)),
@@ -136,13 +155,13 @@ async fn reset_invalidates_a_descending_history_cursor() {
         .unwrap()
         .next_cursor
         .unwrap();
-    store.clear_session_history("session-1", 100).await.unwrap();
+    clear_execution_history(&store).await;
     assert_eq!(
         history
             .read_sorted("session-1", Some(&cursor), Some(1), Desc)
             .await
             .unwrap_err()
             .error_code(),
-        talos_error::ErrorCode::InvalidRequest
+        talos_error::ErrorCode::EventCursorExpired
     );
 }

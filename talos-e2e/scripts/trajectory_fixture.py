@@ -1,4 +1,4 @@
-"""Assertions for real Worker capture, HTTP reads and canonical Session compatibility.
+"""Assertions for real execution capture, HTTP reads and canonical Session compatibility.
 
 Uses the secretless protocol fixture's completed Turn. No alternate capture path.
 """

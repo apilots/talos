@@ -30,19 +30,19 @@ export function AppNavigation({ sidebarAvailable, sidebarToggleRef, sidebarVisib
 
 /** Session/project context and Computer actions belong to the main business column. */
 export function AppSessionContext() {
-  const { t } = useTranslation(["common", "computers"]);
+  const { t } = useTranslation("common");
   const location = useLocation();
   const navigate = useNavigate();
   const setActiveProject = useAppStore(state => state.setActiveProjectId);
   const sessionId = location.pathname.startsWith("/sessions/") ? location.pathname.slice("/sessions/".length) : "";
   // The Session page owns loading/admission; navigation only observes its cache.
   const { data: session } = useSessionQuery(sessionId, false, { includeAgentIdentity: true });
-  const { data: projects } = useProjectsQuery(session?.nodeId);
+  const { data: projects } = useProjectsQuery(session?.nodeId, Boolean(session?.projectId));
   const project = session?.projectId ? normalizeProjects(projects).find(entry => entry.id === session.projectId) : undefined;
   const page = location.pathname.startsWith("/settings") ? "settings" : location.pathname.startsWith("/computers") ? "computers"
     : location.pathname.startsWith("/plugins") ? "plugins" : location.pathname.startsWith("/files") ? "files"
     : location.pathname.startsWith("/automation") ? "automation" : location.pathname.startsWith("/memory") ? "memory" : "newChat";
-  const title = session?.title ?? (location.pathname === "/talo" ? t("computers:talo.title") : t(`common:navigation.${page}`));
+  const title = session?.title ?? t(`common:navigation.${page}`);
   return <div className="flex min-w-0 flex-1 items-center gap-2">
     <div className="flex min-w-0 flex-1 items-center gap-2 text-xs">
       <FileText aria-hidden="true" size={14} className="hidden shrink-0 text-muted sm:block" />

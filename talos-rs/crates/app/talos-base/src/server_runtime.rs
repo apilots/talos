@@ -3,7 +3,6 @@ use super::*;
 use crate::channel_server::ChannelServer;
 use talos_channel::TelegramChannel;
 use talos_gateway_http::{HttpServer, ServerLifecycle, ServerLifecycleState};
-use talos_service::AgentNodeService;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use webui::resolve_packaged_webui_dir;
@@ -12,24 +11,21 @@ pub struct TalosServerRuntime {
     auth_service: Arc<dyn AuthService>,
     service: Arc<TalosService>,
     pub(super) host: Arc<application_host::ApplicationHost>,
-    #[cfg(test)]
-    pub(super) coordinator: Arc<CoordinatorImpl>,
     http_server: HttpServer,
     channel_server: Option<ChannelServer>,
-    node_rpc_server: Option<agent_node_rpc::NodeRpcServer>,
-    managed_worker: Option<(AgentNodeService, talos_fs::FileLock)>,
     gateway_url: String,
     shutdown_token: CancellationToken,
     lifecycle: Arc<ServerLifecycle>,
     automation: Automation,
     _native_job_host: Arc<dyn talos_service::NativeJobHost>,
-    worker_rpc: Option<Arc<talos_worker::WorkerRpcHost>>,
+    execution_host: Option<Arc<talos_service::runtime::ExecutionHost>>,
     resource_stop: tokio_util::sync::CancellationToken,
     _resource_stop_guard: Arc<tokio_util::sync::DropGuard>,
-    worker_registration: Arc<tokio::sync::Mutex<Option<talos_worker::RegisteredWorker>>>,
+    connections_session:
+        Arc<tokio::sync::Mutex<Option<crate::connections_session::ConnectionsSession>>>,
 }
 
-// Allow cooperative Worker source/Browser preparation to finish before the
+// Allow cooperative execution source/Browser preparation to finish before the
 // execution/product drains, MCP cleanup, and gateway shutdown complete.
 const SERVER_SHUTDOWN_WAIT_TIMEOUT: Duration = Duration::from_secs(900);
 
@@ -114,16 +110,14 @@ impl TalosServerRuntime {
             host,
             http_server,
             channel_server,
-            node_rpc_server,
-            managed_worker,
             gateway_url: _,
             shutdown_token,
             lifecycle,
             automation,
-            worker_rpc,
+            execution_host,
             resource_stop,
             _resource_stop_guard,
-            worker_registration,
+            connections_session,
             _native_job_host,
             ..
         } = self;
@@ -144,24 +138,12 @@ impl TalosServerRuntime {
         });
 
         let mut tasks = JoinSet::new();
-        if let Some((nodes, lock)) = managed_worker {
-            let shutdown = shutdown_token.clone();
-            tasks.spawn(async move {
-                let _lock = lock;
-                nodes.run_managed_workers(shutdown).await;
-                Ok(())
-            });
-        }
         let shutdown_token_for_http = shutdown_token.clone();
         tasks.spawn(async move { http_server.run_with_shutdown(shutdown_token_for_http).await });
         if let Some(channel_server) = channel_server {
             tasks.spawn(async move { channel_server.run().await });
         }
-        if let Some(node_rpc_server) = node_rpc_server {
-            let shutdown_token_for_rpc = shutdown_token.clone();
-            tasks.spawn(async move { node_rpc_server.run(shutdown_token_for_rpc).await });
-        }
-        if let Some(transport) = worker_rpc.clone() {
+        if let Some(transport) = execution_host.clone() {
             tasks.spawn(async move {
                 transport.stopped().await;
                 transport.shutdown().await
@@ -183,33 +165,33 @@ impl TalosServerRuntime {
         signal_task.abort();
         quiesce_task.abort();
 
-        let background_result = match &host.worker {
-            Some(worker) => worker.shutdown_background_tasks().await,
+        let background_result = match &host.execution {
+            Some(execution) => execution.shutdown_background_tasks().await,
             None => Ok(()),
         };
         let shutdown_result = application_automation::shutdown_server(
-            host.worker.as_ref(),
+            host.execution.as_ref(),
             &automation,
             &service,
             &lifecycle,
         )
         .await;
-        let registration = match worker_registration.lock().await.take() {
+        let registration = match connections_session.lock().await.take() {
             Some(registration) => registration.shutdown().await,
             None => Ok(()),
         };
         let result = application_automation::combine(result, registration);
         let result = application_automation::combine(result, background_result);
-        let result = match &host.worker {
-            Some(worker) => {
-                application_automation::combine(result, worker.browser().shutdown().await)
+        let result = match &host.execution {
+            Some(execution) => {
+                application_automation::combine(result, execution.browser().shutdown().await)
             }
             None => result,
         };
         let result = application_automation::combine(result, host.shutdown().await);
         let result = application_automation::combine(result, shutdown_result);
-        let result = match &worker_rpc {
-            Some(rpc) => application_automation::combine(result, rpc.shutdown().await),
+        let result = match &execution_host {
+            Some(host) => application_automation::combine(result, host.shutdown().await),
             None => result,
         };
         auth_service.shutdown().await;
@@ -235,34 +217,6 @@ pub(super) async fn start_server_after_startup(
     )
     .await?;
 
-    let nodes = runtime
-        .node_service
-        .as_ref()
-        .expect("Server product owns the control plane");
-    let managed_worker =
-        application_managed_worker::configure(&config, nodes, runtime.auth_service.clone()).await?;
-
-    let node_rpc_server = config
-        .agent_node
-        .control_plane
-        .as_ref()
-        .map(|node_config| {
-            agent_node_rpc::NodeRpcServer::new(
-                node_config,
-                nodes.clone(),
-                runtime.auth_service.clone(),
-                runtime.remote_publisher.clone(),
-            )
-            .and_then(|server| {
-                let server = match &runtime.worker_rpc {
-                    Some(rpc) => server.with_worker_adapter(rpc.adapter()),
-                    None => server,
-                };
-                server.with_coordinator_id(runtime.host_id.as_str().into())
-            })
-        })
-        .transpose()?;
-
     let mut http_server = HttpServer::new(
         runtime.service.clone(),
         runtime.event_service.clone(),
@@ -271,7 +225,9 @@ pub(super) async fn start_server_after_startup(
         config.gateway.host.clone(),
         config.gateway.port,
     )
-    .with_routes(product_capability_routes(talos_types::NodeType::Managed));
+    .with_routes(product_capability_routes(
+        talos_types::RuntimePolicy::SharedServer,
+    ));
 
     let auth_disabled = options
         .as_ref()
@@ -287,10 +243,9 @@ pub(super) async fn start_server_after_startup(
     }
 
     let shutdown_token = CancellationToken::new();
-    http_server = server_product_routing::ServerProductRouter::assemble(
+    http_server = server_routing::ServerComputerRouter::assemble(
         http_server,
-        nodes.clone(),
-        runtime.service.clone(),
+        runtime.host.clone(),
         shutdown_token.clone(),
     );
 
@@ -311,21 +266,17 @@ pub(super) async fn start_server_after_startup(
         auth_service: runtime.auth_service,
         service: runtime.service,
         host: runtime.host,
-        #[cfg(test)]
-        coordinator: runtime.coordinator,
         gateway_url: format!("http://{}:{}", config.gateway.host, config.gateway.port),
         shutdown_token,
         lifecycle: http_server.lifecycle(),
         automation: runtime.automation,
         _native_job_host: runtime._native_job_host,
-        worker_rpc: runtime.worker_rpc,
+        execution_host: runtime.execution_host,
         resource_stop: runtime.resource_stop,
         _resource_stop_guard: runtime._resource_stop_guard,
-        worker_registration: runtime.worker_registration,
+        connections_session: runtime.connections_session,
         http_server,
         channel_server,
-        node_rpc_server,
-        managed_worker,
     })
 }
 

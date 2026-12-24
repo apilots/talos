@@ -12,9 +12,9 @@ import urllib.error
 import urllib.request
 import uuid
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'multi_node'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'multi_computer'))
 from fixture import Cluster, REPORT, ROOT, data, free_port, http, require, wait_for
-from e2e_net import caddy_env, write_ingress_caddyfile
+from e2e_net import caddy_env, connection_post, write_ingress_caddyfile
 
 
 class Desktop:
@@ -76,10 +76,10 @@ class Desktop:
 
     def enrolled_identity(self):
         def identity():
-            current = self.call('desktop/workerIdentity')
-            return current if current['nodeId'] != 'embedded' else None
+            current = self.call('desktop/computerIdentity')
+            return current if current['nodeId'] != 'local' else None
 
-        return wait_for(identity, f'{self.name} Worker enrollment')
+        return wait_for(identity, f'{self.name} Computer enrollment')
 
     def close(self):
         if self.process.poll() is None:
@@ -92,24 +92,24 @@ class Desktop:
             (REPORT / f'{self.name}-app-server.log').write_bytes(diagnostics.read_bytes())
 
 
-def public(cluster, path, user='alice', method='GET', body=None):
+def public(cluster, path, user='alice', method='GET', body=None, computer_id=None):
     from e2e_net import http_json_response
     return http_json_response(
         cluster.ingress + path, body,
         token=cluster.users[user]['access_token'], timeout=15,
-        method=method, cafile=str(cluster.cert),
+        method=method, cafile=str(cluster.cert), computer_id=computer_id,
     )[1]
 
 
 def start_ingress(cluster):
     if not hasattr(cluster, 'ingress'):
-        cluster.ingress = f'https://127.0.0.1:{free_port()}'
-    # Ubuntu 24.04 ships Caddy 2.6; this CA-file directive also works on newer Caddy.
-    config = write_ingress_caddyfile(
-        cluster.root, cluster.ingress, cluster.url, cluster.rpc_port, cluster.cert, cluster.key,
-    )
-    cluster.start_process('ingress', [os.environ['TALOS_E2E_CADDY_BIN'], 'run', '--config', str(config)],
-                          caddy_env(cluster.root))
+        cluster.ingress = cluster.connections_url
+    else:
+        config = write_ingress_caddyfile(
+            cluster.root, cluster.ingress, cluster.url, None, cluster.cert, cluster.key,
+        )
+        cluster.start_process('ingress', [os.environ['TALOS_E2E_CADDY_BIN'], 'run', '--config', str(config)],
+                              caddy_env(cluster.root))
     wait_for(lambda: public(cluster, '/v1/user').get('status') == 'success', 'TLS product ingress and account verification')
     data(public(cluster, '/v1/computers'))
 
@@ -144,14 +144,14 @@ def proof(case, node=None):
 
 
 def run(cluster):
-    cluster.start_control_plane()
+    cluster.start_connections()
     start_ingress(cluster)
     home = configure_desktop(cluster, 'desktop-a')
     first = Desktop(cluster, home, 'desktop-a')
     second = None
     try:
-        initial = first.call('desktop/workerIdentity')
-        require(initial['nodeId'] == 'embedded' and initial['controlPlaneEndpoint'] == cluster.ingress,
+        initial = first.call('desktop/computerIdentity')
+        require(initial['nodeId'] == 'local' and initial['controlPlaneEndpoint'] == cluster.ingress,
                 'Fresh Desktop must expose its unregistered identity and configured Server')
         require(initial['controlPlaneTrustedCaPem'] == cluster.cert.read_text(), 'Desktop omitted its public trust roots')
         require(initial['systemInfo']['architecture'] and initial['systemInfo']['logicalCpuCount'] > 0,
@@ -159,16 +159,16 @@ def run(cluster):
         first.login('alice')
         identity = first.enrolled_identity()
         node_id = identity['nodeId']
-        require(str(uuid.UUID(node_id)) == node_id, 'Control plane did not create UUID')
+        require(str(uuid.UUID(node_id)) == node_id, 'Connections did not create UUID')
         node = registered(cluster, node_id)
         require(node['ownerUserId'] == cluster.users['alice']['user']['user_id'], 'Node owner mismatch')
-        require(node['mode'] == 'remote' and node['endpoint'] is None, 'Desktop exposed a direct listener')
+        require(node['mode'] == 'remote' and 'endpoint' not in node, 'Desktop exposed a direct listener')
         import yaml
         config = yaml.safe_load((home / 'conf/talos.yaml').read_text())
         runner = config['agent_node']['runner']
         credential = Path(runner['credential_file'])
-        require(runner['node_id'] == node_id and runner['control_plane_endpoint'] == cluster.ingress, 'Saved identity mismatch')
-        require(credential.parent == home / 'conf' and credential.stat().st_mode & 0o777 == 0o600, 'Worker credential location/permissions')
+        require(runner['node_id'] == node_id and runner['connections_endpoint'] == cluster.ingress, 'Saved identity mismatch')
+        require(credential.parent == home / 'conf' and credential.stat().st_mode & 0o777 == 0o600, 'Computer credential location/permissions')
         require((home / 'data/talos.db').exists(), 'Desktop management runtime did not create its product DB')
         secrets = [credential.read_text(), json.loads((home / 'auth/cloud-session.json').read_text())['access_token']]
         require(all(secret not in json.dumps(identity) for secret in secrets), 'Safe identity response leaked a credential')
@@ -180,25 +180,32 @@ def run(cluster):
         require(public(cluster, f'/v1/computers/{node_id}', user='bob')['status'] == 'error', 'Another account reads private node')
         proof('computer_owner_isolation')
 
-        initial_lease = cluster.query('SELECT lease_token_hash FROM agent_nodes WHERE node_id = ?', (node_id,))[0][0]
-        rejected = cluster.rpc('AgentNodeControl', 'Heartbeat', {
-            'auth': {'node_id': node_id, 'token': 'invalid-lease'}, 'params': {'health': 'NODE_HEALTH_HEALTHY'}})
-        require(rejected.get('failure', {}).get('error', {}).get('code') == 'ERROR_CODE_UNAUTHENTICATED',
-                f'Invalid lease rejection had wrong code: {rejected.get("failure", {}).get("error", {}).get("code")}')
+        initial_lease = cluster.connections_query('SELECT lease_token_hash FROM agent_nodes WHERE node_id = ?', (node_id,))[0][0]
+        rej_status, rejected = connection_post(
+            cluster.connections_url + '/v1/connections/heartbeat',
+            node_id,
+            'invalid-lease',
+            {'health': 'healthy'},
+            cafile=str(cluster.cert),
+        )
+        require(
+            rej_status == 401 and rejected.get('error', {}).get('code') == 'unauthenticated',
+            f'Invalid lease rejection had wrong response: status={rej_status} body={rejected}',
+        )
         initial_heartbeat, initial_expiry = node['lastHeartbeatAt'] or 0, node['leaseExpiresAt']
         wait_for(lambda: (info(cluster, node_id)['lastHeartbeatAt'] or 0) > initial_heartbeat, 'Real heartbeat', seconds=25)
         renewed = wait_for(lambda: next((n for n in [info(cluster, node_id)] if n['leaseExpiresAt'] > initial_expiry), None),
-                           'Real 30-second lease renewal', seconds=45)
-        require(cluster.query('SELECT lease_token_hash FROM agent_nodes WHERE node_id = ?', (node_id,))[0][0] == initial_lease,
+                           'Real lease renewal', seconds=75)
+        require(cluster.connections_query('SELECT lease_token_hash FROM agent_nodes WHERE node_id = ?', (node_id,))[0][0] == initial_lease,
                 'Lease extension was re-registration instead of RenewLease')
-        proof('worker_real_heartbeat_and_renewal', renewed)
+        proof('computer_real_heartbeat_and_renewal', renewed)
 
         data(public(cluster, f'/v1/computers/{node_id}/name', method='PATCH',
                     body={'nodeId': node_id, 'displayName': 'Renamed personal computer'}))
         first.close()
         require(info(cluster, node_id)['leaseExpiresAt'] is None, 'Desktop exit did not unregister lease')
         first = Desktop(cluster, home, 'desktop-a-renamed-host')
-        require(first.call('desktop/workerIdentity') == identity, 'Restart changed identity or control plane')
+        require(first.call('desktop/computerIdentity') == identity, 'Restart changed identity or Connections')
         restarted = registered(cluster, node_id)
         require(restarted['displayName'] == 'Renamed personal computer', 'Restart overwrote display name')
         require(credential.read_text() == secrets[0], 'Normal restart rotated registration credential')
@@ -206,32 +213,39 @@ def run(cluster):
                 'Restart created a duplicate node')
         proof('desktop_restart_reuses_uuid_and_credential', restarted)
 
-        old_lease = cluster.query('SELECT lease_token_hash FROM agent_nodes WHERE node_id = ?', (node_id,))[0][0]
-        Cluster.stop(cluster.server)
-        cluster.start_server()
+        Cluster.stop(cluster.connections)
+        cluster.start_connections_server()
         data(public(cluster, '/v1/user'))
-        recovered = wait_for(lambda: next((n for n in [info(cluster, node_id)] if n['leaseExpiresAt'] is not None
+        recovered = wait_for(lambda: next((n for n in [info(cluster, node_id)] if n['available']
+                             and n['leaseExpiresAt'] is not None
                              and n['leaseExpiresAt'] > time.time() and n['health'] == 'healthy'), None),
-                             'Control-plane restart re-registration', seconds=45)
-        require(cluster.query('SELECT lease_token_hash FROM agent_nodes WHERE node_id = ?', (node_id,))[0][0] != old_lease,
-                'Control-plane restart did not issue a fresh lease')
-        proof('control_plane_restart_keeps_node', recovered)
+                             'Connections restart recovery', seconds=45)
+        require(len([n for n in data(public(cluster, '/v1/computers'))['data'] if n['mode'] == 'remote']) == 1,
+                'Connections restart duplicated or dropped node')
+        proof('connections_restart_keeps_node', recovered)
 
         data(public(cluster, f'/v1/computers/{node_id}/status', method='PUT',
                     body={'nodeId': node_id, 'status': 'disabled'}))
         require(info(cluster, node_id)['leaseExpiresAt'] is None, 'Disable did not revoke lease')
-        # Allow the real 10-second heartbeat to observe revocation before recovery.
-        time.sleep(12)
+        # Allow the real 15-second heartbeat to observe revocation before recovery.
+        time.sleep(17)
         data(public(cluster, f'/v1/computers/{node_id}/status', method='PUT',
                     body={'nodeId': node_id, 'status': 'enabled'}))
         saved_token = json.loads((home / 'auth/cloud-session.json').read_text())['access_token']
-        first.call('desktop/workerEnroll', {'nodeId': node_id}, token=saved_token)
+        first.call('desktop/computerEnroll', {'nodeId': node_id}, token=saved_token)
         require(credential.read_text() != secrets[0], 'Explicit recovery did not rotate credential')
         secrets.append(credential.read_text())
-        rejected = cluster.rpc('AgentNodeControl', 'Register', {
-            'auth': {'node_id': node_id, 'token': secrets[0]}, 'params': {'type': 'NODE_TYPE_PERSONAL'}})
-        require(rejected.get('failure', {}).get('error', {}).get('code') == 'ERROR_CODE_UNAUTHENTICATED',
-                'Rotated registration credential was accepted')
+        rej_status, rejected = connection_post(
+            cluster.connections_url + '/v1/connections/register',
+            node_id,
+            secrets[0],
+            {'systemInfo': None},
+            cafile=str(cluster.cert),
+        )
+        require(
+            rej_status == 401 and rejected.get('error', {}).get('code') == 'unauthenticated',
+            f'Rotated registration credential was accepted: status={rej_status} body={rejected}',
+        )
         proof('computer_disable_enable_credential_recovery', registered(cluster, node_id))
 
         home_b = configure_desktop(cluster, 'desktop-b')
@@ -251,8 +265,8 @@ def run(cluster):
         require(info(cluster, node_id)['leaseExpiresAt'] is None, 'Sign-out did not unregister')
         require(first.call('auth/session/read', {})['session'] is None, 'Sign-out retained login')
         first.login('bob')
-        require(info(cluster, node_id)['leaseExpiresAt'] is None, 'Other account resumed old owner Worker')
-        require('error' in first.request('desktop/workerEnroll', {'nodeId': None}, token=first.login_tokens[-1]),
+        require(info(cluster, node_id)['leaseExpiresAt'] is None, 'Other account resumed old owner Computer')
+        require('error' in first.request('desktop/computerEnroll', {'nodeId': None}, token=first.login_tokens[-1]),
                 'Other account reused stored identity')
         first.call('auth/session/clear', {})
         first.login('alice')
@@ -263,7 +277,7 @@ def run(cluster):
         require(not http(cluster.cloud_url + '/v1/auth/introspect', {'token': logout_token})['active'],
                 'Logout did not revoke actual login token')
         require(first.call('auth/session/read', {})['session'] is None, 'Logout retained cache')
-        require(info(cluster, node_id)['leaseExpiresAt'] is None, 'Logout retained Worker lease')
+        require(info(cluster, node_id)['leaseExpiresAt'] is None, 'Logout retained Computer lease')
         proof('real_logout_revokes_login_and_unregisters')
     finally:
         if second is not None:
@@ -271,7 +285,7 @@ def run(cluster):
         first.close()
     for path in REPORT.glob('*.log'):
         contents = path.read_text(errors='replace')
-        require(all(secret not in contents for secret in secrets), f'Worker/login secret leaked into {path.name}')
+        require(all(secret not in contents for secret in secrets), f'Computer/login secret leaked into {path.name}')
     proof('registration_secrets_not_logged')
 
 

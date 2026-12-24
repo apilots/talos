@@ -1,4 +1,4 @@
-//! One invocation's CDP transport. Every actual outgoing command uses the Worker input fence.
+//! One invocation's CDP transport. Every actual outgoing command uses the runtime input fence.
 use crate::BrowserDispatch;
 use futures_util::{SinkExt, StreamExt};
 use std::{sync::Arc, time::Duration};

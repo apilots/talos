@@ -1,6 +1,6 @@
 # Plugin CLI
 
-Use `talos plugin skill` and `talos plugin mcp` to manage installed plugins by name. The CLI uses the embedded Worker by default. Add `--node <computer-id>` to target a different Worker.
+Use `talos plugin skill` and `talos plugin mcp` to manage installed plugins by name. The CLI uses the embedded Computer by default. Add `--node <computer-id>` to target a different Computer.
 
 ## Command help
 
@@ -64,13 +64,13 @@ talos plugin skill add --file ./review-checklist-v2.zip --replace
 
 The ZIP and standalone JSON commands are alternative ways to install the same MCP example. Talos validates the package type before registering a local Marketplace source. To update an installed package, supply the new file with `--replace`. The replacement retains the current enabled or disabled state.
 
-The selected Worker resolves the path. For a remote Worker, pass an absolute path to a file already on that Worker.
+The selected Computer resolves the path. For a remote Computer, pass an absolute path to a file already on that Computer.
 
 Existing `talos-mcp.json` manifests remain readable. Existing scripts with a one-entry `mcpServers` JSON document can continue using `talos plugin import-mcp <file>`.
 
 ## Manage Marketplace sources
 
-Add a Git repository or a directory on the selected Worker. For Git sources, `--reference` selects a revision and defaults to `main`. The following examples use a placeholder URL and directory.
+Add a Git repository or a directory on the selected Computer. For Git sources, `--reference` selects a revision and defaults to `main`. The following examples use a placeholder URL and directory.
 
 ```bash
 talos plugin marketplace add https://example.com/team/team-tools.git --reference main

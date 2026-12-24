@@ -11,7 +11,7 @@ const mocks = getChatSessionMocks();
 describe("useChatSession automation admission", () => {
   beforeEach(resetChatSessionMocks);
 
-  it.each([undefined, { name: "loop", path: "/worker/system/loop/SKILL.md" }])("keeps running-session messages in the original queue (%j)", async (skillSelection) => {
+  it.each([undefined, { name: "loop", path: "/computer/system/loop/SKILL.md" }])("keeps running-session messages in the original queue (%j)", async (skillSelection) => {
     mocks.activeTurn = { state: "running", identity: { sessionId: "session-1", turnId: "turn-1" } };
     mocks.messageQueueAdd.mockClear().mockResolvedValue(undefined);
     const { result } = renderHook(() => useChatSession("session-1", 1));
@@ -25,9 +25,9 @@ describe("useChatSession automation admission", () => {
     expect(result.current.draft).toBe("");
   });
 
-  it("queues a Talo slash activation for Server normalization even with steering enabled", async () => {
+  it("queues a skill activation for Server normalization even with steering enabled", async () => {
     mocks.activeTurn = { state: "running", identity: { sessionId: "session-1", turnId: "turn-1" } };
-    const { result } = renderHook(() => useChatSession("session-1", 1, "ready", "steer"));
+    const { result } = renderHook(() => useChatSession("session-1", 1, "steer"));
     act(() => result.current.setDraft("/goal Fix CI"));
     await act(async () => result.current.sendTurn({ skillSelection: { name: "goal", path: "" } }));
     expect(mocks.messageQueueAdd).toHaveBeenCalledWith({ content: [
@@ -45,7 +45,7 @@ describe("useChatSession automation admission", () => {
     if (busy) mocks.activeTurn = { state: "running", identity: { sessionId: "session-1", turnId: "turn-1" } };
     const raw = "/loop 5m  Check deployment";
     const prompt = "5m  Check deployment";
-    const skillSelection = { name: "loop", path: "/worker/system/loop/SKILL.md" };
+    const skillSelection = { name: "loop", path: "/computer/system/loop/SKILL.md" };
     const failure = new TalosApiError({ code: AppProtocol.ErrorCode.Conflict, message: "Admission rejected", localization: null });
     const submit = busy ? mocks.messageQueueAdd : mocks.send;
     submit.mockReset().mockRejectedValueOnce(failure).mockResolvedValue(undefined);

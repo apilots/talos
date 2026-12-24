@@ -1,44 +1,29 @@
 use super::super::mapping::project_info_from_record;
 use super::{ServiceResult, TalosService};
 use crate::Actor;
-use agent_protocol::WorkerEnvironment;
+use agent_protocol::NodeEnvironment;
 use std::sync::Arc;
 use talos_types::*;
 
 impl TalosService {
-    pub(crate) async fn worker_environment(
+    pub(crate) async fn local_environment(
         &self,
         actor: &Actor,
         node_id: Option<&str>,
-    ) -> ServiceResult<Arc<dyn WorkerEnvironment>> {
+    ) -> ServiceResult<Arc<dyn NodeEnvironment>> {
         let node = self
-            .connect_selected_computer(actor, node_id.unwrap_or("embedded"))
+            .connect_selected_computer(actor, node_id.unwrap_or(LOCAL_COMPUTER_ID))
             .await?;
-        self.access.worker_environment(actor, &node).await
-    }
-    pub(super) async fn active_worker_environment(
-        &self,
-        actor: &Actor,
-        node_id: Option<&str>,
-    ) -> ServiceResult<(
-        Option<tokio::sync::OwnedRwLockReadGuard<()>>,
-        Arc<dyn WorkerEnvironment>,
-    )> {
-        let node = self
-            .connect_selected_computer(actor, node_id.unwrap_or("embedded"))
-            .await?;
-        let admission = self.nodes.acquire_managed_worker(actor, &node).await?;
-        let environment = self.access.worker_environment(actor, &node).await?;
-        Ok((admission, environment))
+        self.access.local_environment(actor, &node).await
     }
     pub async fn workspace_info(
         &self,
         actor: &Actor,
         request: WorkspaceInfoRequest,
     ) -> ServiceResult<WorkspaceInfoResponse> {
-        self.worker_environment(actor, request.node_id.as_deref())
+        self.local_environment(actor, request.node_id.as_deref())
             .await?
-            .workspace_info(crate::access::worker_environment_context(actor))
+            .workspace_info(crate::access::environment_context(actor))
             .await
     }
     pub async fn list_projects(
@@ -59,16 +44,13 @@ impl TalosService {
         if let Some(node) = request.node_id.take() {
             request.node_id = Some(self.resolve_computer_metadata_node(actor, &node).await?);
         }
-        let projects = self.access.list_projects(actor).await?;
-        let mut result = Vec::new();
+        let projects = self
+            .access
+            .list_projects(actor, request.node_id.as_deref())
+            .await?;
+        let mut result = Vec::with_capacity(projects.len());
         for project in projects {
-            if request
-                .node_id
-                .as_ref()
-                .is_none_or(|node_id| node_id == &project.execution_node_id)
-            {
-                result.push(self.project_metadata_for_client(actor, project).await?);
-            }
+            result.push(self.project_metadata_for_client(actor, project).await?);
         }
         Ok(result)
     }
@@ -82,8 +64,11 @@ impl TalosService {
         mut request: ProjectCreateRequest,
     ) -> ServiceResult<ProjectInfo> {
         request.node_id = Some(
-            self.connect_selected_computer(actor, request.node_id.as_deref().unwrap_or("embedded"))
-                .await?,
+            self.connect_selected_computer(
+                actor,
+                request.node_id.as_deref().unwrap_or(LOCAL_COMPUTER_ID),
+            )
+            .await?,
         );
         let project = self.access.create_project(actor, request).await?;
         self.project_metadata_for_client(actor, project).await
@@ -98,9 +83,6 @@ impl TalosService {
         self.project_metadata_for_client(actor, project).await
     }
     pub async fn delete_project(&self, actor: &Actor, project_id: &str) -> ServiceResult<()> {
-        self.files
-            .ensure_project_has_no_files(actor, project_id)
-            .await?;
         self.access.delete_project(actor, project_id).await
     }
     async fn project_metadata_for_client(
@@ -114,20 +96,13 @@ impl TalosService {
     pub async fn read_fs_directory(
         &self,
         actor: &Actor,
-        mut request: FsDirectoryReadRequest,
+        request: FsDirectoryReadRequest,
     ) -> ServiceResult<FsDirectorySnapshot> {
-        let (_admission, environment) = if request.wake_if_sleeping.take() == Some(true) {
-            self.active_worker_environment(actor, request.node_id.as_deref())
-                .await?
-        } else {
-            (
-                None,
-                self.worker_environment(actor, request.node_id.as_deref())
-                    .await?,
-            )
-        };
+        let environment = self
+            .local_environment(actor, request.node_id.as_deref())
+            .await?;
         environment
-            .read_directory(crate::access::worker_environment_context(actor), request)
+            .read_directory(crate::access::environment_context(actor), request)
             .await
     }
     pub async fn create_fs_directory(
@@ -135,11 +110,11 @@ impl TalosService {
         actor: &Actor,
         request: FsDirectoryCreateRequest,
     ) -> ServiceResult<FsDirectoryCreateResponse> {
-        let (_admission, environment) = self
-            .active_worker_environment(actor, request.node_id.as_deref())
+        let environment = self
+            .local_environment(actor, request.node_id.as_deref())
             .await?;
         environment
-            .create_directory(crate::access::worker_environment_context(actor), request)
+            .create_directory(crate::access::environment_context(actor), request)
             .await
     }
 }

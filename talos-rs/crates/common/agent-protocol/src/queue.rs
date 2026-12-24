@@ -1,7 +1,7 @@
-//! Commands executed by the Session's Worker.
+//! Commands executed by the Session's execution runtime.
 use talos_types::{AgentUserInput, MessageQueue, StartTurnResponse};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum QueueCommand {
     List,
     Add(AgentUserInput),
@@ -31,4 +31,5 @@ pub struct QueueReply {
     pub started: Option<StartTurnResponse>,
     pub revision: u64,
     pub active: bool,
+    pub waiting_for_input: bool,
 }

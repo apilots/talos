@@ -1,8 +1,8 @@
 use super::*;
-use talos_worker::agent::automation::AutomationSkillResolver;
+use crate::agent::automation::AutomationSkillResolver;
 #[path = "fixture.rs"]
 mod fixture;
-use crate::test_support::{TestWorkerEvents, WorkerProjectionCommit};
+use crate::test_support::{DeliveryCommit, TestExecutionEvents};
 use fixture::{fixture_with_skills, AutomationStore};
 use talos_types::*;
 struct TestSkills;
@@ -72,37 +72,6 @@ fn goal(id: &str, session: &str, status: GoalStatus) -> SessionGoal {
         updated_at: now,
     }
 }
-#[tokio::test]
-async fn queued_input_imports_legacy_paused_goal_before_admission() {
-    let (service, store) = fixture().await;
-    let paused = goal("legacy", "alice", GoalStatus::Paused);
-    let legacy = &service.turns.automation_route().unwrap().store;
-    legacy.create_goal(&paused, None).await.unwrap();
-    service
-        .add_queued_message(
-            &Actor::regular("alice"),
-            MessageQueueAddRequest {
-                session_id: "alice".into(),
-                input: AgentUserInput {
-                    content: vec![AgentUserContent::Text {
-                        text: "continue".into(),
-                    }],
-                },
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        store.automation_store().goal("legacy").await.unwrap(),
-        paused
-    );
-    assert!(legacy
-        .legacy_session("alice", "alice")
-        .await
-        .unwrap()
-        .is_none());
-}
-
 #[tokio::test]
 async fn paginated_list_and_direct_snapshot_are_actor_scoped() {
     let (service, store) = fixture().await;
@@ -235,7 +204,7 @@ async fn admitted(
     store: &AutomationStore,
     origin: Option<AutomationTurnOrigin>,
     input: AgentUserInput,
-) -> (AgentTurnRef, WorkerProjectionCommit) {
+) -> (AgentTurnRef, DeliveryCommit) {
     let identity = AgentTurnRef::new("alice", format!("test-turn-{}", uuid::Uuid::new_v4()));
     let message = crate::turn::completed_agent_user_input(
         &identity.turn_id,
@@ -245,9 +214,9 @@ async fn admitted(
     )
     .unwrap();
     let commit = store
-        .project_test_events(TestWorkerEvents {
+        .project_test_events(TestExecutionEvents {
             automation_origin: origin,
-            ..TestWorkerEvents::new(crate::test_support::canonical_user_admission(
+            ..TestExecutionEvents::new(crate::test_support::canonical_user_admission(
                 identity.clone(),
                 message,
                 1,
@@ -261,7 +230,7 @@ async fn admitted(
 async fn normal_end(
     store: &AutomationStore,
     identity: AgentTurnRef,
-    commit: WorkerProjectionCommit,
+    commit: DeliveryCommit,
 ) -> CanonicalAgentEvent {
     let event = CanonicalAgentEvent {
         identity,
@@ -272,14 +241,14 @@ async fn normal_end(
         }),
     };
     store
-        .project_test_events(TestWorkerEvents::new(vec![event.clone()]))
+        .project_test_events(TestExecutionEvents::new(vec![event.clone()]))
         .await
         .map(|commit| {
             commit
                 .events
                 .into_iter()
                 .last()
-                .expect("terminal Worker projection")
+                .expect("terminal execution projection")
         })
         .unwrap();
     event
@@ -304,7 +273,7 @@ async fn dynamic_decision_schedules_next_run_after_normal_terminal() {
     .await;
     let caller = caller(&store, &identity).await;
     service
-        .automation_worker()
+        .automation_harness()
         .model(AutomationModelRequest {
             caller,
             call_id: uuid::Uuid::new_v4().to_string(),
@@ -323,7 +292,7 @@ async fn dynamic_decision_schedules_next_run_after_normal_terminal() {
         .unwrap();
     assert_eq!(db.loop_task("loop").await.unwrap().next_due_at, None);
     let event = normal_end(&store, identity, commit).await;
-    let automation = service.automation_worker();
+    let automation = service.automation_harness();
     automation
         .settle(&event, Some(&AgentRunMetrics::default()))
         .await
@@ -347,7 +316,7 @@ async fn goal_budget_is_charged_from_bound_metrics_and_pauses_at_boundary() {
     let (identity, commit) = admitted(&service, &store, None, input).await;
     let caller = caller(&store, &identity).await;
     let result = service
-        .automation_worker()
+        .automation_harness()
         .model(AutomationModelRequest {
             caller,
             call_id: "goal-create".into(),
@@ -381,7 +350,7 @@ async fn goal_budget_is_charged_from_bound_metrics_and_pauses_at_boundary() {
     };
     metrics.usage.total_tokens = 11;
     service
-        .automation_worker()
+        .automation_harness()
         .settle(&event, Some(&metrics))
         .await
         .unwrap();
@@ -405,7 +374,7 @@ async fn completed_goal_is_readable_but_not_a_mode_and_clear_hides_the_definitio
         Some(complete.clone())
     );
     let session = store.get_session_record("alice").await.unwrap().unwrap();
-    let automation = service.automation_worker();
+    let automation = service.automation_harness();
     automation
         .user(
             &session.id,
@@ -490,7 +459,7 @@ async fn automation_changes_have_typed_notifications_independent_of_queue_revisi
     db.create_goal(&goal("g", "alice", GoalStatus::Paused), None)
         .await
         .unwrap();
-    let mut changes = service.automation_worker().subscribe();
+    let mut changes = service.automation_harness().subscribe();
     execute_as_alice(
         &service,
         AutomationAction::Goal {
@@ -513,7 +482,7 @@ async fn automation_changes_have_typed_notifications_independent_of_queue_revisi
     l.session_id = "bob".into();
     l.next_due_at = Some(1);
     db.create_loop(&l).await.unwrap();
-    service.automation_worker().scan_all(2).await.unwrap();
+    service.automation_harness().scan_all(2).await.unwrap();
     assert_eq!(
         changes.try_recv().unwrap(),
         AutomationChangedNotification {
@@ -552,7 +521,7 @@ async fn same_prompt_loops_read_the_exact_admitted_bound_origin() {
         },
     ] {
         let result = service
-            .automation_worker()
+            .automation_harness()
             .model(AutomationModelRequest {
                 caller: caller.clone(),
                 call_id: uuid::Uuid::new_v4().to_string(),
@@ -599,7 +568,7 @@ async fn committed_user_steer_retains_bound_definition_management() {
     )
     .unwrap();
     store
-        .project_test_events(TestWorkerEvents::new(
+        .project_test_events(TestExecutionEvents::new(
             crate::test_support::canonical_user_admission(
                 identity.clone(),
                 message,
@@ -612,7 +581,7 @@ async fn committed_user_steer_retains_bound_definition_management() {
     assert!(db.has_user_steer(&identity).await.unwrap());
     let caller = caller(&store, &identity).await;
     service
-        .automation_worker()
+        .automation_harness()
         .model(AutomationModelRequest {
             caller: caller.clone(),
             call_id: "steer-management".into(),
@@ -626,7 +595,7 @@ async fn committed_user_steer_retains_bound_definition_management() {
         .unwrap();
     assert_eq!(db.goal("g").await.unwrap().status, GoalStatus::Active);
     let rejected = service
-        .automation_worker()
+        .automation_harness()
         .model(AutomationModelRequest {
             caller,
             call_id: "forbidden-mode".into(),
@@ -670,19 +639,15 @@ mod preparation_tests;
 mod cross_runtime_tests;
 
 #[tokio::test]
-async fn automation_selection_ignores_unrelated_offline_workers_and_rejects_cross_node_sessions() {
+async fn automation_selection_rejects_foreign_computer_scope() {
     let (service, store) = fixture().await;
-    let mut other = store.get_session_record("alice").await.unwrap().unwrap();
-    other.id = "alice-offline".into();
-    other.execution_node_id = "offline".into();
-    store.insert_session_record(&other).await.unwrap();
     store
         .automation_store()
         .create_goal(&goal("mine", "alice", GoalStatus::Complete), None)
         .await
         .unwrap();
     let mut actor = Actor::regular("alice");
-    actor.selected_computer = Some("embedded".into());
+    actor.selected_computer = Some(talos_types::LOCAL_COMPUTER_ID.into());
     let mut request = AutomationListRequest {
         session_id: None,
         scope: AutomationListScope::Ended,

@@ -7,9 +7,8 @@ import { sidebarInteractiveRowClass } from "./sidebarRowStyles";
 
 export function SidebarHomeEntry({ computer }: { computer?: import("@talos/sdk-core").AppProtocol.NodeInfo }) {
   const { t } = useTranslation("computers");
-  const personalComputer = computer?.managedWorkerPhase == null ? computer : undefined;
-  const status = personalComputer
-    ? t(personalComputer.available ? "connectedTo" : "offlineComputer", { name: personalComputer.displayName })
+  const status = computer
+    ? t(computer.available ? "connectedTo" : "offlineComputer", { name: computer.displayName })
     : t("choose");
 
   return (
@@ -26,11 +25,11 @@ export function SidebarHomeEntry({ computer }: { computer?: import("@talos/sdk-c
       <span className="min-w-0">
         <span className="block truncate text-sm font-semibold leading-5">Talos</span>
         <span className="mt-0.5 flex items-center gap-2 text-xs leading-4 text-muted">
-          <span className="truncate" title={personalComputer?.displayName}>{status}</span>
-          {personalComputer ? (
+          <span className="truncate" title={computer?.displayName}>{status}</span>
+          {computer ? (
             <span aria-hidden="true" className={cn(
               "size-1.5 shrink-0 rounded-full",
-              personalComputer.available ? "bg-success" : "bg-muted/50",
+              computer.available ? "bg-success" : "bg-muted/50",
             )} />
           ) : null}
         </span>

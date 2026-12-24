@@ -89,7 +89,7 @@ impl PreviewFile {
         require_regular(std::fs::metadata(path).map_err(read_error)?.is_file())?;
         let mut options = std::fs::OpenOptions::new();
         options.read(true);
-        // A replacement FIFO must not block the Worker while opening it.
+        // A replacement FIFO must not block the execution host while opening it.
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;

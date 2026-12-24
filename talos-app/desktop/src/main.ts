@@ -24,7 +24,7 @@ import {
 import { desktopMediaHost } from "./desktop-media";
 import { desktopBrowserHost } from "./browser-host";
 import { handleDesktopServerRequest } from "./desktop-server-requests";
-import { trustedServerUrl } from "./control-plane";
+import { trustedServerUrl } from "./server-fetch";
 import { resolveRendererEntryPath } from "./renderer-entry";
 import { resolveAppServerEnvironment } from "./shell-environment";
 

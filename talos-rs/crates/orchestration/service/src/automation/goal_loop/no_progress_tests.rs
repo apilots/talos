@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_support::{TestWorkerEvents, WorkerProjectionCommit};
+use crate::test_support::{DeliveryCommit, TestExecutionEvents};
 use talos_agent_api::{
     AgentMessage, AgentMessageBlock, AgentMessageBlockContent, AgentMessageBlockStatus,
     AgentMessageRole, AgentMessageStatus, AgentToolCall, AgentToolCallArguments,
@@ -8,13 +8,13 @@ use talos_agent_api::{
 async fn append_tool_call(
     store: &AutomationStore,
     identity: &AgentTurnRef,
-    mut commit: WorkerProjectionCommit,
+    mut commit: DeliveryCommit,
     name: &str,
-) -> WorkerProjectionCommit {
+) -> DeliveryCommit {
     let message = AgentMessage {
         message_id: format!(
             "tool-message-{}",
-            commit.active_turn.as_ref().unwrap().last_event_seq
+            commit.events.last().unwrap().event.sequence
         ),
         turn_id: identity.turn_id.clone(),
         role: AgentMessageRole::Agent,
@@ -52,7 +52,7 @@ async fn append_tool_call(
         crate::test_support::canonical_completed_message_events(identity.clone(), message, sequence)
     {
         commit = store
-            .project_test_events(TestWorkerEvents::new(vec![event]))
+            .project_test_events(TestExecutionEvents::new(vec![event]))
             .await
             .unwrap();
     }
@@ -62,12 +62,12 @@ async fn settle_with_tools(
     service: &TalosService,
     store: &AutomationStore,
     identity: AgentTurnRef,
-    commit: WorkerProjectionCommit,
+    commit: DeliveryCommit,
     tool_calls: u32,
 ) {
     let event = normal_end(store, identity, commit).await;
     service
-        .automation_worker()
+        .automation_harness()
         .settle(
             &event,
             Some(&AgentRunMetrics {
@@ -81,7 +81,7 @@ async fn settle_with_tools(
 async fn active_goal_turn(
     service: &TalosService,
     store: &AutomationStore,
-) -> (AgentTurnRef, WorkerProjectionCommit) {
+) -> (AgentTurnRef, DeliveryCommit) {
     store
         .automation_store()
         .create_goal(&goal("g", "alice", GoalStatus::Active), None)
@@ -104,7 +104,7 @@ async fn control_only_goal_read_is_no_progress() {
     let (identity, commit) = active_goal_turn(&service, &store).await;
     let commit = append_tool_call(&store, &identity, commit, "automation").await;
     service
-        .automation_worker()
+        .automation_harness()
         .model(AutomationModelRequest {
             caller: caller(&store, &identity).await,
             call_id: "call".into(),
@@ -137,7 +137,7 @@ async fn completion_declaration_wins_over_control_only_no_progress() {
     let (identity, commit) = active_goal_turn(&service, &store).await;
     let commit = append_tool_call(&store, &identity, commit, "automation").await;
     service
-        .automation_worker()
+        .automation_harness()
         .model(AutomationModelRequest {
             caller: caller(&store, &identity).await,
             call_id: "call".into(),

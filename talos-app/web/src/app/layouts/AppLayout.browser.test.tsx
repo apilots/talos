@@ -7,20 +7,6 @@ import { useAppStore } from "@/shared/store/app-store";
 import { fixture, show, open } from "./AppLayout.test-utils";
 import { workspaceWindowKey } from "@/shared/store/workspace-window";
 
-it("opens Talo from the middle sidebar and retains the selected Computer and original Session", () => {
-  show();
-  expect(screen.getAllByRole("banner", { name: "Application navigation" })).toHaveLength(1);
-  expect(screen.getAllByRole("button", { name: "Back" })).toHaveLength(1);
-  expect(screen.getByText("Bound session")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button",{name:"Open sidebar"}));
-  fireEvent.click(screen.getByRole("link", { name: "Talo" }));
-  expect(screen.getByRole("heading", { name: "Talo page" })).toBeVisible();
-  expect(screen.getByRole("link", { name: "Talo" })).toHaveAttribute("aria-current", "page");
-  expect(fixture.selectedId).toBe("selected-worker");
-  expect(useAppStore.getState().workspaceWindows).toHaveLength(0);
-  fireEvent.click(screen.getByRole("button", { name: "Back" }));
-  expect(screen.getByText("Bound session")).toBeInTheDocument();
-});
 it("moves sidebar toggling and project navigation into the outer header", () => {
   show();fireEvent.click(screen.getByRole("button", { name: "Open sidebar" }));
   expect(screen.getByText("Project and session sidebar")).toBeInTheDocument();
@@ -32,8 +18,8 @@ it("moves sidebar toggling and project navigation into the outer header", () => 
   expect(screen.getByText("New chat")).toBeInTheDocument();
 });
 it("retains opened workspace content on Settings without adding an MCP business entry", () => {
-  show();open("worker");fireEvent.click(screen.getByRole("link", { name: "Settings" }));
-  expect(screen.getByRole("region", { name: "Computer viewer" })).toHaveTextContent("worker");
+  show();open("computer");fireEvent.click(screen.getByRole("link", { name: "Settings" }));
+  expect(screen.getByRole("region", { name: "Computer viewer" })).toHaveTextContent("computer");
   expect(screen.queryByRole("button", { name: "View computer" })).not.toBeInTheDocument();
   expect(fixture.closed).toHaveLength(0);
   fireEvent.click(screen.getByRole("button", { name: "Hide workspace (1 open windows)" }));
@@ -58,18 +44,18 @@ it("binds right tabs to sessions and Files while retaining hidden webpage instan
   expect(useAppStore.getState().workspaceWindows).toEqual([]);
   expect(screen.queryByRole("tab")).not.toBeInTheDocument();
   expect(frame.isConnected).toBe(true);
-  open("second-worker");
+  open("second-computer");
   fireEvent.click(screen.getByRole("link", { name: "Files page" }));
   expect(useAppStore.getState().workspaceWindows).toEqual([]);
-  open("library-worker");
+  open("library-computer");
   fireEvent.click(screen.getByRole("link", { name: "First session" }));
   expect(screen.getByRole("region", { name: "Webpage preview" })).toContainElement(frame);
   expect(frame.contentDocument).toBe(document);
   expect(frame.contentDocument?.querySelector("input")).toHaveValue("Retained session draft");
   expect(useAppStore.getState().workspaceWindows).toHaveLength(1);
-  expect(screen.queryByRole("tab", { name: "library-worker" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("tab", { name: "library-computer" })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("link", { name: "Second session" }));
-  expect(screen.getByRole("tab", { name: "second-worker" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("tab", { name: "second-computer" })).toHaveAttribute("aria-selected", "true");
 });
 it("scrolls a restored active tab into view without taking focus from session navigation", () => {
   let right = 400;
@@ -77,12 +63,12 @@ it("scrolls a restored active tab into view without taking focus from session na
   const bounds = vi.spyOn(Element.prototype, "getBoundingClientRect");
   bounds.mockImplementation(function (this: HTMLElement) {
     if (this.getAttribute("role") === "tablist") return { left: 200, right } as DOMRect;
-    if (this.getAttribute("role") === "tab" && this.title === "first-worker") return { left: 500, right: 600 } as DOMRect;
+    if (this.getAttribute("role") === "tab" && this.title === "first-computer") return { left: 500, right: 600 } as DOMRect;
     return original.call(this);
   });
   try {
-    show();open("first-worker");
-    fireEvent.click(screen.getByRole("link", { name: "Second session" }));open("second-worker");
+    show();open("first-computer");
+    fireEvent.click(screen.getByRole("link", { name: "Second session" }));open("second-computer");
     const strip = screen.getByRole("tablist");strip.scrollLeft = 0;
     const navigation = screen.getByRole("link", { name: "First session" });
     navigation.focus();fireEvent.click(navigation);
@@ -122,7 +108,7 @@ it("expands and restores geometry with one interactive topbar and no content rem
 it("collapses from a modal with Escape, keeping count and returning focus outside the hidden content", () => {
   fixture.wide = false;show();open("a");
   const panel = screen.getByRole("dialog", { name: "Right workspace" });
-  within(panel).getByRole("button", { name: "Worker action" }).focus();
+  within(panel).getByRole("button", { name: "Computer action" }).focus();
   fireEvent(panel, new Event("cancel", { bubbles: false, cancelable: true }));
   expect(screen.queryByRole("dialog", { name: "Right workspace" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Show workspace (1 open windows)" })).toHaveFocus();
@@ -130,10 +116,10 @@ it("collapses from a modal with Escape, keeping count and returning focus outsid
   expect(fixture.closed).toEqual(["a"]);
 });
 it("assembles real Markdown and URL descriptors independently from Computer content", () => {
-  show();open("worker");
+  show();open("computer");
   act(() => useAppStore.getState().openWorkspaceWindow({ kind: "file", fileId: "owned-file" }));
   expect(screen.getByRole("region", { name: "Markdown preview" })).toBeInTheDocument();
-  expect(fixture.closed).toEqual(["worker"]);
+  expect(fixture.closed).toEqual(["computer"]);
   act(() => { useAppStore.getState().createWorkspaceWebpage(); useAppStore.getState().navigateWorkspaceWebpage(workspaceOwnerKey(useAppStore.getState().workspaceOwner!),useAppStore.getState().workspaceActiveKey!, "http://localhost:3010/"); });
   expect(screen.getByRole("region", { name: "Webpage preview" })).toHaveTextContent("http://localhost:3010/");
   fireEvent.click(screen.getByRole("tab", { name: "review.md" }));
@@ -189,7 +175,7 @@ it("uses browser-style tab keyboard navigation and one new-tab entry", () => {
 });
 
 it("keeps middle navigation in its inert region while the modal workspace owns only resources", () => {
- useAppStore.setState({sidebarOpen:true});show();open("worker");
+ useAppStore.setState({sidebarOpen:true});show();open("computer");
  const business=screen.getByRole("region",{name:"Business area"});
  fireEvent.click(screen.getByRole("button",{name:"Expand workspace"}));
  expect(business).toHaveAttribute("inert");expect(business).toHaveAttribute("aria-hidden","true");
@@ -201,13 +187,23 @@ it("keeps middle navigation in its inert region while the modal workspace owns o
 });
 
 it("aligns three full-height regions and keeps business versus workspace controls in their own headers",()=>{
- useAppStore.setState({sidebarOpen:true});show();open("worker");
+ useAppStore.setState({sidebarOpen:true});show();open("computer");
+ const business=screen.getByRole("region",{name:"Business area"});
+ fireEvent.click(screen.getByRole("button",{name:"Expand workspace"}));
+ expect(business).toHaveAttribute("inert");expect(business).toHaveAttribute("aria-hidden","true");
+ const panel=screen.getByRole("dialog",{name:"Right workspace"});
+ expect(within(panel).queryByRole("button",{name:/sidebar/})).not.toBeInTheDocument();
+ fireEvent.click(within(panel).getByRole("button",{name:"Restore workspace"}));
+ expect(business).not.toHaveAttribute("inert");expect(screen.getByRole("button",{name:"Collapse sidebar"})).toBeInTheDocument();
+ expect(fixture.closed).toHaveLength(0);
+});
+
+it("aligns three full-height regions and keeps business versus workspace controls in their own headers",()=>{
+ useAppStore.setState({sidebarOpen:true});show();open("computer");
  const business=screen.getByRole("region",{name:"Business area"});
  const workspace=screen.getByRole("dialog",{name:"Right workspace"});
  expect(workspace.parentElement).toBe(business.parentElement);
  expect(within(business).getByRole("main")).toBeInTheDocument();
- expect(within(business).getByRole("link",{name:"Talo"})).toBeInTheDocument();
- expect(within(business).getByRole("banner",{name:"Application navigation"})).not.toContainElement(screen.getByRole("link",{name:"Talo"}));
  expect(within(business).getByText("Bound session")).toBeInTheDocument();
  expect(within(business).queryByRole("group",{name:"Workspace controls"})).not.toBeInTheDocument();
  const controls=within(workspace).getByRole("banner",{name:"Workspace controls"});
@@ -217,7 +213,7 @@ it("aligns three full-height regions and keeps business versus workspace control
  expect(within(controls).getByRole("button",{name:"Hide workspace (1 open windows)"}).querySelector(".lucide-panel-right")).not.toBeNull();
  fireEvent.click(screen.getByRole("button",{name:"Collapse sidebar"}));
  fireEvent.click(screen.getByRole("button",{name:"Open sidebar"}));
- expect(fixture.mounted).toEqual(["worker"]);expect(fixture.closed).toHaveLength(0);
+ expect(fixture.mounted).toEqual(["computer"]);expect(fixture.closed).toHaveLength(0);
 });
 it("uses one animated sidebar width for the header/body split and makes collapsed controls immediately accessible",()=>{
  useAppStore.setState({sidebarOpen:true});show();
@@ -253,7 +249,7 @@ it("uses an ordinary wide sidebar while the workspace toggles, keeping its conte
  useAppStore.setState({sidebarOpen:true});show();
  const sidebar=screen.getByRole("complementary",{name:"Projects and chats"});
  expect(sidebar.tagName).toBe("ASIDE");expect(sidebar).not.toHaveAttribute("open");
- open("worker");fireEvent.click(screen.getByRole("button",{name:"Hide workspace (1 open windows)"}));
+ open("computer");fireEvent.click(screen.getByRole("button",{name:"Hide workspace (1 open windows)"}));
  expect(screen.getByRole("complementary",{name:"Projects and chats"})).toBe(sidebar);
  expect(within(sidebar).getByRole("button",{name:"Sidebar action"})).toBeInTheDocument();
  expect(screen.queryByRole("dialog",{name:"Projects and chats"})).not.toBeInTheDocument();
@@ -287,7 +283,7 @@ it("retires interaction immediately but keeps the active webpage painted for the
 });
 
 it("resizes both boundaries without remounting Computer content and keeps the 1024px main area usable",()=>{
- useAppStore.setState({sidebarOpen:true});show();open("worker");
+ useAppStore.setState({sidebarOpen:true});show();open("computer");
  const business=screen.getByRole("region",{name:"Business area"});
  const sidebar=screen.getByRole("separator",{name:"Resize sidebar"});
  expect(sidebar).toHaveAttribute("aria-valuenow","288");
@@ -300,5 +296,5 @@ it("resizes both boundaries without remounting Computer content and keeps the 10
  const workspace=screen.getByRole("separator",{name:"Resize workspace"});
  fireEvent.keyDown(workspace,{key:"End"});expect(useAppStore.getState().workspaceWidth).toBe(424);
  expect(968-useAppStore.getState().sidebarWidth-useAppStore.getState().workspaceWidth!).toBeGreaterThanOrEqual(320);
- expect(fixture.mounted).toEqual(["worker"]);expect(fixture.closed).toHaveLength(0);
+ expect(fixture.mounted).toEqual(["computer"]);expect(fixture.closed).toHaveLength(0);
 });

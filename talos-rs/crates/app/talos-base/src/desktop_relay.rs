@@ -1,6 +1,5 @@
 //! One bounded desktop relay for authenticated RPC and trusted in-process ingress.
-use agent_protocol::desktop_pb;
-use agent_protocol::DesktopTransport;
+use agent_protocol::{validate_binding, DesktopTransport};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
@@ -12,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_types::{BrowserInputMode, DesktopReservation, DesktopStreamBinding, WorkerDesktopOpen};
+use talos_types::{BrowserInputMode, DesktopReservation, DesktopSessionOpen, DesktopStreamBinding};
 use tokio::{
     sync::{mpsc, Mutex},
     time::timeout,
@@ -26,11 +25,11 @@ struct Reservation {
     nonce: [u8; 32],
     ticket: [u8; 32],
     expires: Instant,
-    worker_attached: AtomicBool,
+    session_attached: AtomicBool,
     viewer_attached: AtomicBool,
-    to_worker: mpsc::Sender<TalosResult<Vec<u8>>>,
+    to_session: mpsc::Sender<TalosResult<Vec<u8>>>,
     to_viewer: mpsc::Sender<TalosResult<Vec<u8>>>,
-    worker_output: Mutex<Option<mpsc::Receiver<TalosResult<Vec<u8>>>>>,
+    session_output: Mutex<Option<mpsc::Receiver<TalosResult<Vec<u8>>>>>,
     viewer_output: Mutex<Option<mpsc::Receiver<TalosResult<Vec<u8>>>>>,
     stopped: CancellationToken,
 }
@@ -51,6 +50,7 @@ impl DesktopRelay {
 
     /// Trusted composition selects a route before validating its nonce. A failed
     /// local admission must never fall through to a different media authority.
+    #[cfg(test)]
     pub(crate) async fn contains_reservation(&self, stream: &str) -> bool {
         self.reservations.lock().await.contains_key(stream)
     }
@@ -61,7 +61,7 @@ impl DesktopRelay {
         node: String,
         binding: DesktopStreamBinding,
     ) -> TalosResult<DesktopReservation> {
-        desktop_pb::validate_binding(&binding)?;
+        validate_binding(&binding)?;
         let expires_at = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|_| invalid())?
@@ -117,7 +117,7 @@ impl DesktopRelay {
         }
         let nonce = uuid::Uuid::new_v4().to_string();
         let ticket = uuid::Uuid::new_v4().to_string();
-        let (to_worker, worker_output) = mpsc::channel(64);
+        let (to_session, session_output) = mpsc::channel(64);
         let (to_viewer, viewer_output) = mpsc::channel(64);
         entries.insert(
             binding.stream_id.clone(),
@@ -128,11 +128,11 @@ impl DesktopRelay {
                 nonce: hash(&nonce),
                 ticket: hash(&ticket),
                 expires: Instant::now() + Duration::from_secs(30),
-                worker_attached: AtomicBool::new(false),
+                session_attached: AtomicBool::new(false),
                 viewer_attached: AtomicBool::new(false),
-                to_worker,
+                to_session,
                 to_viewer,
-                worker_output: Mutex::new(Some(worker_output)),
+                session_output: Mutex::new(Some(session_output)),
                 viewer_output: Mutex::new(Some(viewer_output)),
                 stopped: CancellationToken::new(),
             }),
@@ -160,39 +160,39 @@ impl DesktopRelay {
     }
 
     /// Network adapters must pass their verified lease owner and node identity.
-    #[cfg(any(feature = "server", test))]
-    pub(crate) async fn worker(
+    #[cfg(test)]
+    pub(crate) async fn session(
         &self,
         owner: &str,
         node: &str,
-        request: WorkerDesktopOpen,
+        request: DesktopSessionOpen,
     ) -> TalosResult<DesktopTransport> {
         let entry = self.entry(&request.binding.stream_id).await?;
         if entry.owner != owner || entry.node != node {
             return Err(denied());
         }
-        self.attach_worker(entry, request).await
+        self.attach_session(entry, request).await
     }
 
     /// Only trusted composition supplies this connector. The nonce binds the
-    /// private Worker request to an already authorized immutable reservation.
-    pub(crate) async fn attach_local_worker(
+    /// local desktop request to an already authorized immutable reservation.
+    pub(crate) async fn attach_local_session(
         &self,
-        request: WorkerDesktopOpen,
+        request: DesktopSessionOpen,
     ) -> TalosResult<DesktopTransport> {
         let entry = self.entry(&request.binding.stream_id).await?;
-        self.attach_worker(entry, request).await
+        self.attach_session(entry, request).await
     }
 
-    async fn attach_worker(
+    async fn attach_session(
         &self,
         entry: Arc<Reservation>,
-        request: WorkerDesktopOpen,
+        request: DesktopSessionOpen,
     ) -> TalosResult<DesktopTransport> {
         if entry.binding != request.binding
             || entry.expires <= Instant::now()
             || hash(&request.nonce) != entry.nonce
-            || entry.worker_attached.swap(true, Ordering::AcqRel)
+            || entry.session_attached.swap(true, Ordering::AcqRel)
         {
             return Err(denied());
         }
@@ -218,12 +218,17 @@ impl DesktopRelay {
                 !replace
             });
         }
-        let output = entry.worker_output.lock().await.take().ok_or_else(denied)?;
+        let output = entry
+            .session_output
+            .lock()
+            .await
+            .take()
+            .ok_or_else(denied)?;
         Ok(self.transport(
             entry.clone(),
             output,
             entry.to_viewer.clone(),
-            entry.to_worker.clone(),
+            entry.to_session.clone(),
         ))
     }
 
@@ -239,7 +244,7 @@ impl DesktopRelay {
             || entry.node != node
             || entry.expires <= Instant::now()
             || hash(ticket) != entry.ticket
-            || !entry.worker_attached.load(Ordering::Acquire)
+            || !entry.session_attached.load(Ordering::Acquire)
             || entry.viewer_attached.swap(true, Ordering::AcqRel)
         {
             return Err(denied());
@@ -248,7 +253,7 @@ impl DesktopRelay {
         Ok(self.transport(
             entry.clone(),
             output,
-            entry.to_worker.clone(),
+            entry.to_session.clone(),
             entry.to_viewer.clone(),
         ))
     }

@@ -14,7 +14,7 @@ export function useSessionProviderDraft(
     const kind = restoredAgentId?.match(/^session-provider-(codex|antigravity|pi|claude)$/)?.[1];
     return (enabled ? kind as AgentProviderBrand | undefined : undefined) ?? "kernel";
   });
-  // The Worker registers these IDs as immutable ordinary Session routes.
+  // These IDs are registered as immutable ordinary Session routes.
   const providerAgentId = enabled && provider !== "kernel" ? `session-provider-${provider}` : undefined;
   const providers = useAgentProviders(nodeId, enabled && online);
   const catalog = useModelsQuery(nodeId, agentId ?? providerAgentId);

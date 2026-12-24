@@ -1,4 +1,4 @@
-//! Trusted callback delivery to the existing Worker OAuth attempt, never a credential store.
+//! Trusted callback delivery to the existing execution OAuth attempt, never a credential store.
 use talos_types::{McpAuthenticationStartRequest, McpDefinitionRef};
 
 pub enum McpOAuthCallbackTarget {

@@ -1,7 +1,8 @@
 //! Same-origin viewer endpoint. Browser credentials appear only in the first message.
-use super::product_scope::ProductJson;
+use super::request_scope::ProductJson;
 use super::{
-    access::shared_actor,
+    access::{delegated_actor, shared_actor},
+    auth::RelayDelegatedAuth,
     errors::{api_success, ApiError},
     state::HttpApiState,
 };
@@ -25,21 +26,44 @@ struct Ticket {
     access_token: Option<String>,
 }
 
-pub(super) async fn open(
-    State(state): State<Arc<HttpApiState>>,
-    auth: axum::extract::Extension<RequestIdentity>,
-    ProductJson(request): ProductJson<talos_types::DesktopOpenRequest>,
+pub(super) async fn open_desktop_response(
+    state: &HttpApiState,
+    actor: &talos_auth::Actor,
+    delegated: bool,
+    request: talos_types::DesktopOpenRequest,
 ) -> Result<Response, ApiError> {
     let grant = state
         .gateway
-        .open_desktop(&shared_actor(&auth.0), request)
+        .open_desktop(actor, request)
         .await
         .map_err(ApiError::from_talos_error)?;
-    Ok((
+    let registration = if delegated {
+        Some(
+            talos_app_protocol::relay::RelayRouteRegistration::from_desktop_grant(&grant)
+                .map_err(ApiError::from_talos_error)?,
+        )
+    } else {
+        None
+    };
+    let mut response = (
         [(axum::http::header::CACHE_CONTROL, "no-store")],
         api_success(grant),
     )
-        .into_response())
+        .into_response();
+    if let Some(registration) = registration {
+        response.extensions_mut().insert(registration);
+    }
+    Ok(response)
+}
+
+pub(super) async fn open(
+    State(state): State<Arc<HttpApiState>>,
+    auth: axum::extract::Extension<RequestIdentity>,
+    delegated: Option<axum::extract::Extension<RelayDelegatedAuth>>,
+    ProductJson(request): ProductJson<talos_types::DesktopOpenRequest>,
+) -> Result<Response, ApiError> {
+    let actor = delegated_actor(&auth.0, delegated.as_ref().map(|ext| &ext.0));
+    open_desktop_response(&state, &actor, delegated.is_some(), request).await
 }
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]

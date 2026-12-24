@@ -3,27 +3,89 @@ use super::*;
 async fn tree(fixture: &Fixture) -> Vec<Source> {
     let root = fixture.finished_source("tree-root").await;
     let mut child = fixture
-        .product
-        .get_session_record("tree-root")
+        .service
+        .sessions
+        .load_record("tree-root")
         .await
         .unwrap()
         .unwrap();
-    child.id = "tree-child".into();
-    child.tree_identity = talos_types::SessionTreeIdentity::Subagent {
+    let child_ref = talos_types::SubagentRef {
+        session_id: "tree-child".into(),
         parent: root.identity.clone(),
-        tree_root_session_id: root.identity.session_id.clone(),
         path: "/root/child".parse().unwrap(),
     };
+    fixture
+        .journal
+        .import_subagents(
+            &root.scope,
+            None,
+            vec![agent_protocol::ChildSession {
+                subagent: child_ref,
+                agent_id: child.agent_id.clone(),
+                model_selection: child.conf.model_selection.clone(),
+                created_at: 1,
+                last_activity: 1,
+            }],
+            true,
+        )
+        .await
+        .unwrap();
+    child.id = "tree-child".into();
+    child.tree_root_session_id = Some(root.identity.session_id.clone());
     fixture.product.insert_session_record(&child).await.unwrap();
-    let child_source = fixture.finished_source("tree-child").await;
+    let child_source = fixture
+        .finished_turn_with_tree(
+            "tree-child",
+            "tree-child-turn",
+            "tree-child-input",
+            Some((
+                "tree-root",
+                talos_types::SubagentRef {
+                    session_id: "tree-child".into(),
+                    parent: root.identity.clone(),
+                    path: "/root/child".parse().unwrap(),
+                },
+            )),
+        )
+        .await;
+    fixture
+        .journal
+        .import_subagents(
+            &root.scope,
+            None,
+            vec![agent_protocol::ChildSession {
+                subagent: talos_types::SubagentRef {
+                    session_id: "tree-grandchild".into(),
+                    parent: child_source.identity.clone(),
+                    path: "/root/child/grandchild".parse().unwrap(),
+                },
+                agent_id: child.agent_id.clone(),
+                model_selection: child.conf.model_selection.clone(),
+                created_at: 1,
+                last_activity: 1,
+            }],
+            true,
+        )
+        .await
+        .unwrap();
     child.id = "tree-grandchild".into();
-    child.tree_identity = talos_types::SessionTreeIdentity::Subagent {
-        parent: child_source.identity.clone(),
-        tree_root_session_id: root.identity.session_id.clone(),
-        path: "/root/child/grandchild".parse().unwrap(),
-    };
+    child.tree_root_session_id = Some(root.identity.session_id.clone());
     fixture.product.insert_session_record(&child).await.unwrap();
-    let grandchild = fixture.finished_source("tree-grandchild").await;
+    let grandchild = fixture
+        .finished_turn_with_tree(
+            "tree-grandchild",
+            "tree-grandchild-turn",
+            "tree-grandchild-input",
+            Some((
+                "tree-root",
+                talos_types::SubagentRef {
+                    session_id: "tree-grandchild".into(),
+                    parent: child_source.identity.clone(),
+                    path: "/root/child/grandchild".parse().unwrap(),
+                },
+            )),
+        )
+        .await;
     vec![root, child_source, grandchild]
 }
 
@@ -54,7 +116,7 @@ async fn deleting_root_retires_parent_child_and_grandchild_payloads_and_checkpoi
         fixture
             .service
             .turns
-            .reconcile_worker_events(&source.identity.session_id)
+            .reconcile_execution_events(&source.identity.session_id)
             .await
             .unwrap();
         assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
@@ -78,7 +140,7 @@ async fn partial_retirement_keeps_product_tree_and_retries_already_retired_sibli
         .service
         .delete_session(&fixture.actor, "tree-root")
         .await
-        .expect_err("partial Worker retirement must retain the product tree");
+        .expect_err("partial execution retirement must retain the product tree");
     let mut retired = 0;
     for source in &sources {
         let is_retired = fixture
@@ -93,13 +155,18 @@ async fn partial_retirement_keeps_product_tree_and_retries_already_retired_sibli
             .await
             .unwrap()
             .is_some());
-        assert!(!fixture
-            .product
-            .list_agent_turn_events(&source.identity, 100)
+        // Execution resets its cursor atomically with retirement. Only the
+        // Server bindings must remain intact until the entire tree succeeds.
+        let cursor = fixture
+            .service
+            .events
+            .event_service()
+            .delivery_cursor(&source.identity.session_id)
             .await
-            .unwrap()
-            .is_empty());
+            .unwrap();
+        assert_eq!(cursor.is_some(), !is_retired);
         if is_retired {
+            fixture.assert_source_removed(source, true).await;
             assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
         }
     }
@@ -118,72 +185,102 @@ async fn partial_retirement_keeps_product_tree_and_retries_already_retired_sibli
 }
 
 #[tokio::test]
-async fn clear_retries_failed_product_transaction_after_source_clear_without_rebilling() {
+async fn clear_retries_failed_execution_transaction_without_rebilling() {
     let fixture = Fixture::new(coordinator()).await;
     let source = fixture.finished_source("clear-commit-failure").await;
     fixture.project(&source).await;
     let projected = fixture
-        .product
-        .list_agent_turn_events(&source.identity, 100)
+        .service
+        .events
+        .event_service()
+        .delivery_cursor(&source.identity.session_id)
         .await
         .unwrap();
-    sqlx::query("CREATE TRIGGER reject_product_clear BEFORE UPDATE OF history_generation ON sessions WHEN OLD.session_key='clear-commit-failure' AND NEW.history_generation<>OLD.history_generation BEGIN SELECT RAISE(FAIL,'product-clear-unavailable'); END")
-        .execute(fixture.storage.pool()).await.unwrap();
+    assert!(projected.is_some());
+    sqlx::query("CREATE TRIGGER reject_product_clear BEFORE UPDATE OF generation ON sessions WHEN OLD.session_key='clear-commit-failure' AND NEW.generation<>OLD.generation BEGIN SELECT RAISE(FAIL,'product-clear-unavailable'); END")
+        .execute(talos_store::test_fixtures::pool(&fixture.journal)).await.unwrap();
     fixture
         .service
         .clear_session(&fixture.actor, &source.identity.session_id)
         .await
-        .expect_err("the failed product transaction must preserve its old generation");
-    fixture.assert_source_removed(&source, false).await;
+        .expect_err("the failed execution transaction must preserve its old generation");
+    assert!(fixture
+        .journal
+        .checkpoint(&source.identity)
+        .await
+        .unwrap()
+        .is_some());
     assert_eq!(
         fixture
-            .product
-            .list_agent_turn_events(&source.identity, 100)
+            .service
+            .events
+            .event_service()
+            .delivery_cursor(&source.identity.session_id)
             .await
             .unwrap(),
         projected
     );
     assert_eq!(
         fixture
-            .product
-            .get_history_cursor(&source.identity.session_id)
+            .service
+            .events
+            .event_service()
+            .history_generation(&source.identity.session_id)
             .await
             .unwrap()
-            .unwrap()
-            .history_generation,
+            .unwrap(),
         0
     );
     assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
     assert!(fixture
-        .product
-        .pending_worker_settlements(&source.identity.session_id)
+        .service
+        .events
+        .event_service()
+        .pending_settlements(&source.identity.session_id)
         .await
         .unwrap()
         .is_empty());
     sqlx::query("DROP TRIGGER reject_product_clear")
-        .execute(fixture.storage.pool())
+        .execute(talos_store::test_fixtures::pool(&fixture.journal))
         .await
         .unwrap();
-    fixture
+    let cleared = fixture
         .service
         .clear_session(&fixture.actor, &source.identity.session_id)
         .await
         .unwrap();
+    let current = fixture
+        .service
+        .get_session(&fixture.actor, &source.identity.session_id)
+        .await
+        .unwrap();
+    let page = fixture
+        .service
+        .list_sessions(&fixture.actor, Default::default())
+        .await
+        .unwrap();
+    assert_eq!(current.last_activity, cleared.last_activity);
+    assert_eq!(
+        page.sessions[0].session.last_activity,
+        cleared.last_activity
+    );
+    assert!(cleared.last_activity >= cleared.created_at);
     fixture.assert_source_removed(&source, false).await;
     assert_eq!(
         fixture
-            .product
-            .get_history_cursor(&source.identity.session_id)
+            .service
+            .events
+            .event_service()
+            .history_generation(&source.identity.session_id)
             .await
             .unwrap()
-            .unwrap()
-            .history_generation,
+            .unwrap(),
         1
     );
     fixture
         .service
         .turns
-        .reconcile_worker_events(&source.identity.session_id)
+        .reconcile_execution_events(&source.identity.session_id)
         .await
         .unwrap();
     assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
@@ -194,21 +291,26 @@ async fn failed_clear_then_failed_delete_can_retry_without_exhausting_source_gen
     let fixture = Fixture::new(coordinator()).await;
     let source = fixture.finished_source("changed-destruction").await;
     fixture.project(&source).await;
-    sqlx::query("CREATE TRIGGER reject_changed_clear BEFORE UPDATE OF history_generation ON sessions WHEN OLD.session_key='changed-destruction' AND NEW.history_generation<>OLD.history_generation BEGIN SELECT RAISE(FAIL,'clear-product-unavailable'); END")
-        .execute(fixture.storage.pool()).await.unwrap();
+    sqlx::query("CREATE TRIGGER reject_changed_clear BEFORE UPDATE OF generation ON sessions WHEN OLD.session_key='changed-destruction' AND NEW.generation<>OLD.generation BEGIN SELECT RAISE(FAIL,'clear-product-unavailable'); END")
+        .execute(talos_store::test_fixtures::pool(&fixture.journal)).await.unwrap();
     fixture
         .service
         .clear_session(&fixture.actor, &source.identity.session_id)
         .await
-        .expect_err("Source clear may commit before the product transaction fails");
-    fixture.assert_source_removed(&source, false).await;
+        .expect_err("failed execution clear must preserve the original generation");
+    assert!(fixture
+        .journal
+        .checkpoint(&source.identity)
+        .await
+        .unwrap()
+        .is_some());
     assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
     sqlx::query("DROP TRIGGER reject_changed_clear")
-        .execute(fixture.storage.pool())
+        .execute(talos_store::test_fixtures::pool(&fixture.journal))
         .await
         .unwrap();
 
-    sqlx::query("CREATE TRIGGER reject_changed_delete BEFORE DELETE ON sessions WHEN OLD.session_key='changed-destruction' BEGIN SELECT RAISE(FAIL,'delete-product-unavailable'); END")
+    sqlx::query("CREATE TRIGGER reject_changed_delete BEFORE UPDATE OF settings ON sessions WHEN OLD.session_key='changed-destruction' AND NEW.settings IS NULL BEGIN SELECT RAISE(FAIL,'delete-product-unavailable'); END")
         .execute(fixture.storage.pool()).await.unwrap();
     fixture
         .service
@@ -244,8 +346,30 @@ async fn failed_clear_then_failed_delete_can_retry_without_exhausting_source_gen
     fixture
         .service
         .turns
-        .reconcile_worker_events(&source.identity.session_id)
+        .reconcile_execution_events(&source.identity.session_id)
         .await
         .unwrap();
     assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
+}
+
+#[tokio::test]
+async fn reset_clears_the_complete_session_history_summary() {
+    let f = Fixture::new(coordinator()).await;
+    let id = "clear-summary";
+    let source = f.finished_source(id).await;
+    f.project(&source).await;
+    let before = f.service.get_session(&f.actor, id).await.unwrap();
+    assert!(before.message_count > 0);
+    assert_eq!(before.usage.tokens.total_tokens, 5);
+    let refreshed = f.service.rebuild_session_view(&f.actor, id).await.unwrap();
+    assert_eq!(refreshed.usage, before.usage);
+    assert_eq!(refreshed.message_count, before.message_count);
+    let cleared = f.service.clear_session(&f.actor, id).await.unwrap();
+    let record = f.service.sessions.load_record(id).await.unwrap().unwrap();
+    assert_eq!(record.last_activity, cleared.last_activity);
+    assert_eq!(record.title, talos_types::DEFAULT_SESSION_TITLE);
+    assert_eq!(record.message_count, 0);
+    assert_eq!(record.latest_turn_seq, 0);
+    assert_eq!(record.usage, talos_types::SessionUsage::default());
+    assert_eq!(f.usage(id).await, (1, 5));
 }

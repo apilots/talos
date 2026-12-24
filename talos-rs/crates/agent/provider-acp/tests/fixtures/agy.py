@@ -17,7 +17,10 @@ steer_pending = {}
 
 
 def send(**fields):
-    print(json.dumps({"jsonrpc": "2.0", **fields}), flush=True)
+    try:
+        print(json.dumps({"jsonrpc": "2.0", **fields}), flush=True)
+    except BrokenPipeError:
+        sys.exit(0)
 
 
 def update(sid, kind, **fields):

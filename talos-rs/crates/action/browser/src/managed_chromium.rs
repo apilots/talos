@@ -69,7 +69,7 @@ async fn start(
         .ok_or_else(|| {
             TalosError::new(
                 ErrorCode::Conflict,
-                "Another Worker owns this browser profile.",
+                "Another runtime owns this browser profile.",
             )
         })?;
     #[cfg(target_os = "linux")]

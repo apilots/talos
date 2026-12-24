@@ -1,9 +1,9 @@
 use super::*;
+use crate::coordinator::AgentCoordinator;
 use crate::test_support::recording_provider::{
     wait_for_stream_requests, RecordingAgentCoordinator, RecordingAgentExecution, RecordingProvider,
 };
 use crate::test_support::{canonical_user_admission, run_test_migrations, test_user_input};
-use crate::test_support::{ProjectTestWorkerEvents, TestWorkerEvents};
 use crate::{SessionMessageQueueService, TimelineEventService};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -15,14 +15,10 @@ use talos_agent_api::{
     AgentMessageRole, AgentMessageStarted, AgentMessageStatus, AgentStopReason, AgentToolCall,
     AgentToolCallArguments, AgentTurnCompleted, AgentTurnFailed, AgentUserContent, AgentUserInput,
 };
-use talos_coordinator::AgentCoordinator;
 use talos_storage::SqliteStorage;
-use talos_store::profile::{DatabaseProfileStore, ProfileStore};
-use talos_store::project::StorageProjectStore;
-use talos_store::session::{
-    AgentExecutionStore, CommandReservation, DatabaseSessionStore, IdempotentCommand,
-    SessionRecord, SessionStore,
-};
+use talos_store::profile::ProfileStore;
+use talos_store::project::SqliteProjectStore;
+use talos_store::session::{SessionRecord, SessionStore, SqliteSessionStore};
 use talos_types::talos::{SessionSourceProvider, SessionSourceType, StopReason};
 use talos_types::{
     DynamicToolResult, DynamicToolResultParams, ModelRef, ModelSelection, PendingUserAction,
@@ -79,15 +75,11 @@ async fn submit_test_start(
     request: StartTurnRequest,
     idempotency_key: Option<&str>,
 ) -> TalosResult<StartTurnResponse> {
-    match service
-        .reserve_start_turn(&request, idempotency_key, std::time::Duration::ZERO)
-        .await?
-    {
-        StartTurnReservation::Ready(prepared) => {
-            service.submit_start_turn(session, request, prepared).await
-        }
-        StartTurnReservation::Completed(response) => Ok(response),
+    let prepared = service.prepare_start_turn(&request, idempotency_key)?;
+    if let Some(response) = service.replay_start_turn(&session, &prepared).await? {
+        return Ok(response);
     }
+    service.submit_start_turn(session, request, prepared).await
 }
 
 async fn assert_input_replay(
@@ -123,7 +115,7 @@ async fn test_service(
 ) -> (
     TurnService,
     Arc<TimelineEventService>,
-    Arc<DatabaseSessionStore>,
+    Arc<SqliteSessionStore>,
     SessionMessageQueueService,
 ) {
     test_service_with_coordinator(agent_execution, Arc::new(RecordingAgentCoordinator)).await
@@ -135,10 +127,14 @@ async fn test_service_with_coordinator(
 ) -> (
     TurnService,
     Arc<TimelineEventService>,
-    Arc<DatabaseSessionStore>,
+    Arc<SqliteSessionStore>,
     SessionMessageQueueService,
 ) {
-    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
+    let storage = Arc::new(
+        SqliteStorage::new_with_max_connections(":memory:", 1)
+            .await
+            .unwrap(),
+    );
     test_service_with_storage(agent_execution, coordinator, storage).await
 }
 
@@ -149,65 +145,71 @@ async fn test_service_with_storage(
 ) -> (
     TurnService,
     Arc<TimelineEventService>,
-    Arc<DatabaseSessionStore>,
+    Arc<SqliteSessionStore>,
     SessionMessageQueueService,
 ) {
     run_test_migrations(storage.pool()).await;
-    let profile_store: Arc<dyn ProfileStore> = Arc::new(DatabaseProfileStore::new(&storage));
-    let store = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
-    let event_service = Arc::new(TimelineEventService::new(store.clone()));
+    let store = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
     let config = test_config();
-    let sessions = Arc::new(
-        crate::test_support::session_service(
-            store.clone(),
-            Arc::new(StorageProjectStore::new(storage.clone()).await.unwrap()),
-            config.clone(),
-        )
-        .await,
-    );
     let message_queue =
         SessionMessageQueueService::new(10).expect("queue service should initialize");
-    let worker = crate::test_worker::WorkerSlot::default();
-    let (coordinator, journal) = crate::test_worker::durable_with_provider_and_fault_and_queue(
+    let runtime = crate::test_runtime::TestRuntimeSlot::default();
+    let (coordinator, journal) = crate::test_runtime::durable_with_provider_and_fault_and_queue(
+        storage.pool().clone(),
         coordinator,
         RecordingProvider::new(agent_execution.clone()),
         agent_execution.admission_fault.clone(),
         message_queue.clone(),
         config.clone(),
-        worker.clone(),
+        runtime.clone(),
     )
     .await;
-    coordinator
-        .session_harness(
-            &sessions
-                .build_agent_session_context(&test_session())
-                .await
-                .unwrap(),
-        )
+    let coordinator = crate::test_support::with_local_environment(
+        coordinator,
+        Arc::new(
+            crate::manager::Manager::new(
+                Arc::new(std::sync::RwLock::new(config.clone())),
+                Some(std::env::temp_dir()),
+            )
+            .with_execution_history(journal.clone())
+            .with_worktrees(Arc::new(crate::workspace::WorktreeService::new(
+                journal.clone(),
+                config.talos_paths().talos_home.clone(),
+            ))),
+        ),
+    );
+    let sessions = Arc::new(crate::session::SessionService::new(
+        store.clone(),
+        Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap()),
+        coordinator.clone(),
+    ));
+    let scope = sessions
+        .build_agent_session_context(&test_session())
         .await
         .unwrap();
-    worker
+    coordinator.session_harness(&scope).await.unwrap();
+    let mut events = TimelineEventService::new(store.clone());
+    events.sessions = Some(sessions.clone());
+    sessions.set_coordinator_id(runtime.get().unwrap().coordinator_id().to_owned());
+    let event_service = Arc::new(events);
+    runtime
         .get()
         .unwrap()
         .install(Arc::new(queue_dispatch_tests::TestAutomationSkills));
-    *agent_execution.worker_store.lock().unwrap() = Some(journal);
-    *agent_execution.worker.lock().unwrap() = Arc::downgrade(&worker);
+    *agent_execution.execution_store.lock().unwrap() = Some(journal);
+    *agent_execution.runtime.lock().unwrap() = Arc::downgrade(&runtime);
     let service = TurnService::new(
-        AgentExecutionDriver::new(coordinator, store.clone(), event_service.clone(), sessions),
-        profile_store,
-        config,
-        Arc::new(agent_protocol::NodeAdmissionGates::default()),
+        AgentExecutionDriver::new(coordinator, event_service.clone(), sessions),
+        Arc::new(agent_protocol::KeyedLocks::default()),
     );
-    (service, event_service, store, message_queue)
-}
-
-async fn insert_pending_dynamic_action(store: &DatabaseSessionStore, item_id: Option<&str>) {
-    store
-        .project_test_events(TestWorkerEvents::new(pending_dynamic_action_events(
-            item_id,
-        )))
-        .await
-        .unwrap();
+    let timeline = crate::TimelineSubscriptionService::new(event_service)
+        .for_session(&service.execution.coordinator, scope);
+    (
+        service,
+        timeline.event_service().clone(),
+        store,
+        message_queue,
+    )
 }
 
 fn pending_dynamic_action_events(item_id: Option<&str>) -> Vec<CanonicalAgentEvent> {
@@ -355,7 +357,7 @@ fn test_session() -> SessionRecord {
     }
 }
 
-async fn create_test_session_record(store: Arc<DatabaseSessionStore>) {
+async fn create_test_session_record(_service: &TurnService, store: Arc<SqliteSessionStore>) {
     let record = test_session();
     store
         .insert_session_record(&record)
@@ -363,10 +365,17 @@ async fn create_test_session_record(store: Arc<DatabaseSessionStore>) {
         .expect("session record should be created");
 }
 
-async fn wait_for_canonical_terminal(store: &DatabaseSessionStore) {
+fn execution_journal(
+    execution: &RecordingAgentExecution,
+) -> Arc<talos_store::SqliteExecutionStore> {
+    execution.execution_store.lock().unwrap().clone().unwrap()
+}
+
+async fn wait_for_canonical_terminal(execution: &RecordingAgentExecution) {
+    let journal = execution_journal(execution);
     tokio::time::timeout(Duration::from_secs(1), async {
         loop {
-            if store.get_agent_active_turn("s1").await.unwrap().is_none() {
+            if journal.active_turn_state("s1").await.unwrap().is_none() {
                 return;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -376,16 +385,16 @@ async fn wait_for_canonical_terminal(store: &DatabaseSessionStore) {
     .expect("canonical Turn should settle");
 }
 
-async fn seed_worker_fixture(
+async fn seed_execution_fixture(
     service: &TurnService,
-    product: &DatabaseSessionStore,
+    product: &SqliteSessionStore,
     execution: &RecordingAgentExecution,
     events: Vec<CanonicalAgentEvent>,
 ) {
-    let journal = execution.worker_store.lock().unwrap().clone().unwrap();
-    let worker = execution.worker.lock().unwrap().upgrade().unwrap();
-    crate::test_worker::seed_worker_events(
-        (service.execution.coordinator.as_ref(), &worker),
+    let journal = execution.execution_store.lock().unwrap().clone().unwrap();
+    let runtime = execution.runtime.lock().unwrap().upgrade().unwrap();
+    crate::test_runtime::seed_execution_events(
+        (service.execution.coordinator.as_ref(), &runtime),
         service.execution.sessions.as_ref(),
         product,
         journal.as_ref(),
@@ -397,8 +406,8 @@ async fn seed_worker_fixture(
     .await;
 }
 
-async fn fail_worker_fixture(execution: &RecordingAgentExecution, code: talos_error::ErrorCode) {
-    let journal = execution.worker_store.lock().unwrap().clone().unwrap();
+async fn fail_execution_fixture(execution: &RecordingAgentExecution, code: talos_error::ErrorCode) {
+    let journal = execution.execution_store.lock().unwrap().clone().unwrap();
     let scope = journal.session_scope("s1").await.unwrap().unwrap();
     let identity = journal
         .execution_state(&scope)
@@ -422,7 +431,7 @@ async fn fail_worker_fixture(execution: &RecordingAgentExecution, code: talos_er
         sequence: reducer.next_sequence(),
         occurred_at: 2,
         payload: CanonicalAgentEventPayload::TurnFailed(AgentTurnFailed {
-            error: TalosError::new(code, "Worker execution failed.").to_api_error(),
+            error: TalosError::new(code, "Execution failed.").to_api_error(),
             retryable: false,
         }),
     };
@@ -452,7 +461,8 @@ async fn complete_held_turn(service: &TurnService, execution: &RecordingAgentExe
 
 #[tokio::test]
 async fn provider_default_without_model_id_settles_the_turn() {
-    let (service, _, store, _) = test_service(Arc::new(RecordingAgentExecution::default())).await;
+    let execution = Arc::new(RecordingAgentExecution::default());
+    let (service, _, store, _) = test_service(execution.clone()).await;
     let mut session = test_session();
     session.conf.model_selection = Some(ModelSelection {
         model_ref: ModelRef {
@@ -470,18 +480,18 @@ async fn provider_default_without_model_id_settles_the_turn() {
     tokio::time::timeout(Duration::from_secs(5), service.drain_execution_delivery())
         .await
         .unwrap();
-    let terminal = store
-        .get_latest_agent_terminal_event("s1")
+    let identity = talos_agent_api::AgentTurnRef::new("s1", &accepted.turn_id);
+    let events = execution_journal(&execution)
+        .turn_events(&identity)
         .await
-        .unwrap()
         .unwrap();
-    assert_eq!(terminal.event.identity.turn_id, accepted.turn_id);
-    assert!(matches!(
-        terminal.event.payload,
-        CanonicalAgentEventPayload::TurnCompleted(_)
-    ));
-    assert!(store
-        .pending_worker_settlements("s1")
+    let terminal = events.last().unwrap();
+    assert_eq!(terminal.identity, identity);
+    assert!(terminal.payload.is_terminal());
+    assert!(service
+        .execution
+        .event_service
+        .pending_settlements("s1")
         .await
         .unwrap()
         .is_empty());
@@ -492,7 +502,7 @@ async fn delivery_drain_joins_inflight_provider_through_business_completion() {
     let execution = Arc::new(RecordingAgentExecution::default());
     execution.hold_provider.store(true, Ordering::SeqCst);
     let (service, _timeline, store, _queue) = test_service(execution.clone()).await;
-    create_test_session_record(store.clone()).await;
+    create_test_session_record(&service, store.clone()).await;
     let submit = |input: &str| StartTurnRequest {
         agent_id: None,
         git_placement: None,
@@ -520,23 +530,26 @@ async fn delivery_drain_joins_inflight_provider_through_business_completion() {
     tokio::time::timeout(Duration::from_secs(5), drain)
         .await
         .unwrap();
-    assert!(store.get_agent_active_turn("s1").await.unwrap().is_none());
-    assert!(store
-        .pending_worker_settlements("s1")
+    assert!(execution_journal(&execution)
+        .active_turn_state("s1")
+        .await
+        .unwrap()
+        .is_none());
+    assert!(service
+        .execution
+        .event_service
+        .pending_settlements("s1")
         .await
         .unwrap()
         .is_empty());
-    let history = store
-        .list_agent_turn_events(
-            &talos_agent_api::AgentTurnRef::new("s1", &accepted.turn_id),
-            100,
-        )
+    let history = execution_journal(&execution)
+        .turn_events(&talos_agent_api::AgentTurnRef::new("s1", &accepted.turn_id))
         .await
         .unwrap();
     assert_eq!(
         history
             .iter()
-            .filter(|record| record.event.payload.is_terminal())
+            .filter(|record| record.payload.is_terminal())
             .count(),
         1
     );
@@ -561,4 +574,73 @@ fn selecting_an_agent_preserves_the_main_request_fingerprint() {
     let designer = start_turn_hash(&request).unwrap();
     request.agent_id = Some("reviewer".into());
     assert_ne!(designer, start_turn_hash(&request).unwrap());
+}
+
+#[tokio::test]
+async fn back_to_back_turn_start_succeeds_immediately_after_terminal_event() {
+    let execution = Arc::new(RecordingAgentExecution::default());
+    *execution.turn_errors_remaining.lock().unwrap() = 1;
+    let (service, timeline, store, _queue) = test_service(execution.clone()).await;
+    create_test_session_record(&service, store).await;
+    let mut live = timeline.subscribe_live_events();
+
+    async fn wait_terminal(
+        live: &mut crate::timeline::TimelineEventStream,
+        turn_id: &str,
+    ) -> CanonicalAgentEventPayload {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let event = live.recv().await.unwrap();
+                if let Some(agent) = event.event.agent_event() {
+                    if agent.identity.turn_id == turn_id && agent.payload.is_terminal() {
+                        return agent.payload.clone();
+                    }
+                }
+            }
+        })
+        .await
+        .expect("terminal event must arrive")
+    }
+
+    // 1. Failing turn followed immediately by next start on TurnFailed.
+    let first = submit_test_start(
+        &service,
+        test_session(),
+        crate::test_support::start_turn_request("s1", "turn-1"),
+        None,
+    )
+    .await
+    .unwrap();
+    let payload = wait_terminal(&mut live, &first.turn_id).await;
+    assert!(matches!(payload, CanonicalAgentEventPayload::TurnFailed(_)));
+
+    let second = submit_test_start(
+        &service,
+        test_session(),
+        crate::test_support::start_turn_request("s1", "turn-2"),
+        None,
+    )
+    .await
+    .expect("immediate TurnStart after TurnFailed must not fail with ActiveTurnRunning");
+    let payload = wait_terminal(&mut live, &second.turn_id).await;
+    assert!(matches!(
+        payload,
+        CanonicalAgentEventPayload::TurnCompleted(_)
+    ));
+
+    // 2. Completed turn followed immediately by next start on TurnCompleted.
+    let third = submit_test_start(
+        &service,
+        test_session(),
+        crate::test_support::start_turn_request("s1", "turn-3"),
+        None,
+    )
+    .await
+    .expect("immediate TurnStart after TurnCompleted must not fail with ActiveTurnRunning");
+    let payload = wait_terminal(&mut live, &third.turn_id).await;
+    assert!(matches!(
+        payload,
+        CanonicalAgentEventPayload::TurnCompleted(_)
+    ));
+    service.drain_execution_delivery().await;
 }

@@ -1,9 +1,9 @@
-//! Short-lived callback routing to the original Worker; no OAuth credentials or product persistence.
+//! Short-lived callback routing to the originating environment; no OAuth credentials or product persistence.
 use super::TalosService;
 use crate::Actor;
 use agent_protocol::{
     McpAuthenticationCallbackParams, McpAuthenticationStartParams, McpOAuthCallbackOutcome,
-    McpOAuthCallbackTarget, WorkerEnvironment,
+    McpOAuthCallbackTarget, NodeEnvironment,
 };
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, Weak};
@@ -25,13 +25,13 @@ pub trait McpPersonalCallback: Send + Sync {
     ) -> TalosResult<()>;
 }
 enum McpRelayTarget {
-    Worker(Weak<dyn WorkerEnvironment>),
+    Environment(Weak<dyn NodeEnvironment>),
     Personal(Weak<dyn McpPersonalCallback>),
 }
 impl McpRelayTarget {
     fn available(&self) -> bool {
         match self {
-            Self::Worker(value) => value.strong_count() > 0,
+            Self::Environment(value) => value.strong_count() > 0,
             Self::Personal(value) => value.strong_count() > 0,
         }
     }
@@ -67,15 +67,17 @@ impl TalosService {
         let requested_node_id = request
             .node_id
             .take()
-            .unwrap_or_else(|| "embedded".to_owned());
+            .unwrap_or_else(|| talos_types::LOCAL_COMPUTER_ID.to_owned());
         let node_id = self
             .connect_selected_computer(actor, &requested_node_id)
             .await?;
-        let environment = self.access.worker_environment(actor, &node_id).await?;
-        if callback_origin.is_none() && self.node_type == talos_types::NodeType::Personal {
+        let environment = self.access.local_environment(actor, &node_id).await?;
+        if callback_origin.is_none()
+            && self.runtime_policy == talos_types::RuntimePolicy::PersonalDesktop
+        {
             return environment
                 .start_mcp_authentication(
-                    crate::access::worker_environment_context(actor),
+                    crate::access::environment_context(actor),
                     McpAuthenticationStartParams {
                         request,
                         callback_target: McpOAuthCallbackTarget::Loopback,
@@ -103,7 +105,7 @@ impl TalosService {
         let server = request.server.clone();
         let response = environment
             .start_mcp_authentication(
-                crate::access::worker_environment_context(actor),
+                crate::access::environment_context(actor),
                 McpAuthenticationStartParams {
                     request,
                     callback_target: McpOAuthCallbackTarget::ControlPlaneRelay { uri },
@@ -122,7 +124,7 @@ impl TalosService {
         if state.is_empty() || response.expires_at <= now() || response.expires_at > now() + 600 {
             return Err(invalid());
         }
-        let current = self.access.worker_environment(actor, &node_id).await?;
+        let current = self.access.local_environment(actor, &node_id).await?;
         if !Arc::ptr_eq(&current, &environment) {
             return Err(TalosError::new(
                 ErrorCode::ServiceUnavailable,
@@ -137,7 +139,7 @@ impl TalosService {
             server,
             attempt_id: response.attempt_id.clone(),
             expires_at: response.expires_at,
-            target: McpRelayTarget::Worker(Arc::downgrade(&environment)),
+            target: McpRelayTarget::Environment(Arc::downgrade(&environment)),
             callback_gate: Arc::default(),
             _capacity: capacity,
         });
@@ -185,7 +187,7 @@ impl TalosService {
             )
         })?;
         let result = async {
-            let McpRelayTarget::Worker(original) = &route.target else {
+            let McpRelayTarget::Environment(original) = &route.target else {
                 let McpRelayTarget::Personal(callback) = &route.target else {
                     unreachable!()
                 };
@@ -200,14 +202,14 @@ impl TalosService {
             // connection without reopening account sync with a browser callback.
             let environment = self
                 .access
-                .worker_environment(&route.actor, &route.node_id)
+                .local_environment(&route.actor, &route.node_id)
                 .await?;
             if !Arc::ptr_eq(&original, &environment) {
                 return Err(unavailable());
             }
             environment
                 .complete_mcp_authentication(
-                    crate::access::worker_environment_context(&route.actor),
+                    crate::access::environment_context(&route.actor),
                     McpAuthenticationCallbackParams {
                         server: route.server.clone(),
                         attempt_id: route.attempt_id.clone(),

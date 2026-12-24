@@ -2,7 +2,7 @@
 import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { sessionCheckoutKey } from "@/shared/api/product-queries";
+import { sessionCheckoutKey } from "@/shared/api/computer-queries";
 import { createQueryWrapper } from "@/shared/test/query-wrapper";
 import { useSessionWorktree } from "./useSessionWorktree";
 

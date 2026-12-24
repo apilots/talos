@@ -1,4 +1,4 @@
-"""Local acceptance: real Server, outbound Worker, and retained Docker volume.
+"""Local acceptance: real Connections, outbound Server, and retained Docker volume.
 
 Auth and model replies reuse the existing secretless protocol fixture. Tools,
 transport, event persistence, process termination, and filesystem I/O are real.
@@ -19,13 +19,14 @@ import yaml
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
-sys.path.insert(0, str(SCRIPTS / 'browser-worker'))
+sys.path.insert(0, str(SCRIPTS / 'browser-runtime'))
 import fixture as base
-from e2e_net import create_test_server_certificate
+from e2e_net import TlsTcpProxy, create_test_server_certificate
 from lifecycle import container_args, docker_create, stop_processes
 
 ROOT, REPORT, RUN = base.ROOT, base.REPORT, base.RUN
-IMAGE = os.environ['TALOS_E2E_WORKER_IMAGE']
+IMAGE = os.environ['TALOS_E2E_SERVER_IMAGE']
+CONNECTIONS = Path(os.environ.get('TALOS_E2E_CONNECTIONS_BIN', str(ROOT / 'talos-rs/target/debug/talos-connections')))
 PREFIX = '/home/talos/.talos/workspace-talos/' + base.USER['user_id']
 MODEL_REPLIES = []
 
@@ -83,7 +84,7 @@ class Acceptance:
         self.name = 'talos-output-logs-' + uuid.uuid4().hex[:10]
         self.volume = self.name + '-home'
         self.url = 'http://127.0.0.1:' + str(base.free_port())
-        self.rpc = base.free_port()
+        self.tls_proxy = None
         self.mock = ThreadingHTTPServer(('0.0.0.0', 0), Model)
         self.server = None
         self.generation = 0
@@ -136,44 +137,46 @@ walk(root)
 ''', PREFIX)
         inspect = json.loads(self.docker('inspect', self.name))[0]
         mount = next(mount for mount in inspect['Mounts'] if mount['Destination'] == '/home/talos/.talos')
-        (REPORT / 'worker-workspace-tree.txt').write_text(
+        (REPORT / 'computer-workspace-tree.txt').write_text(
             'Container: ' + self.name + '\nVolume: ' + self.volume + '\nMount: ' + mount['Destination']
             + '\nDocker VM volume path: ' + mount['Source']
             + '\nComputer owner: ' + base.USER['user_id']
             + '\nCommand cwd: /tmp\nServer output.log copies: ' + str(len(list(self.home.rglob('output.log'))))
             + '\n\n' + tree + '\n\nFull output path:\n' + path + '\n')
-        (REPORT / 'worker-volume-mount.json').write_text(json.dumps(mount, indent=2))
+        (REPORT / 'computer-volume-mount.json').write_text(json.dumps(mount, indent=2))
 
     def start(self):
         threading.Thread(target=self.mock.serve_forever, daemon=True).start()
-        self.home = RUN / 'server'
+        self.home = RUN / 'connections'
         cert, key = RUN / 'tls.crt', RUN / 'tls.key'
         create_test_server_certificate(cert, key, "host.docker.internal", "DNS:host.docker.internal,IP:127.0.0.1")
-        config = base.config(self.home, int(self.url.rsplit(':', 1)[1]), self.mock.server_port)
-        config['cloud'].update(agent_base_url=f'https://127.0.0.1:{self.rpc}', agent_trusted_ca_file=str(cert))
-        config['agent_node'] = {'control_plane': {'bind_address': f'0.0.0.0:{self.rpc}', 'tls_certificate_file': str(cert),
-            'tls_private_key_file': str(key)}}
+        http_port = int(self.url.rsplit(':', 1)[1])
+        self.tls_proxy = TlsTcpProxy(cert, key, http_port, host='0.0.0.0', port=0)
+        config = base.config(self.home, http_port, self.mock.server_port)
+        config['cloud'].update(agent_base_url=f'https://127.0.0.1:{self.tls_proxy.port}', agent_trusted_ca_file=str(cert))
+        config['agent_node'] = {'runner': None}
         conf = self.home / 'talos.yaml'
         conf.write_text(yaml.safe_dump(config, sort_keys=False))
         env = {key: os.environ[key] for key in ('PATH', 'TMPDIR') if key in os.environ}
         env.update(HOME=str(self.home), TALOS_HOME=str(self.home), TALOS_CONFIG=str(conf), TALOS_RESOURCE_DIR=str(ROOT))
-        self.log = (REPORT / 'output-logs-server.log').open('wb')
-        self.server = subprocess.Popen([str(base.SERVER)], env=env, stdout=self.log, stderr=self.log)
-        base.wait(lambda: base.http(self.url + '/health'), 'Real Server startup')
+        self.log = (REPORT / 'output-logs-connections.log').open('wb')
+        self.server = subprocess.Popen([str(CONNECTIONS)], env=env, stdout=self.log, stderr=self.log)
+        base.wait(lambda: base.http(self.url + '/health'), 'Real talos-connections startup')
         for token in base.ACCOUNTS:
             base.data(base.http(self.url + '/v1/user', token=token))
         created = base.data(base.http(self.url + '/v1/computers', {
             'displayName': 'Output log acceptance', 'credentialExpiresAt': int(time.time()) + 3600}))
         self.node = created['node']['nodeId']
-        fixture = RUN / 'worker-fixture'
-        worker = base.config(fixture, base.free_port(), self.mock.server_port)
-        worker['cloud'].update(api_base_url=f'http://host.docker.internal:{self.mock.server_port}',
-            agent_base_url=f'https://host.docker.internal:{self.rpc}', agent_trusted_ca_file='/home/talos/.talos/conf/tls.crt')
-        worker['llm']['custom_providers'][base.MODEL_PROVIDER]['base_url'] = f'http://host.docker.internal:{self.mock.server_port}/v1'
-        worker['agent']['kernel']['tools']['bash']['output_log']['cleanup_interval_secs'] = 1
-        worker['agent_node'] = {'runner': {'node_id': self.node, 'control_plane_endpoint': f'https://host.docker.internal:{self.rpc}',
-            'credential_file': '/home/talos/.talos/conf/node.credential', 'trusted_ca_file': '/home/talos/.talos/conf/tls.crt', 'transport': 'direct'}}
-        (fixture / 'talos.yaml').write_text(yaml.safe_dump(worker, sort_keys=False))
+        fixture = RUN / 'computer-fixture'
+        node = base.config(fixture, base.free_port(), self.mock.server_port)
+        node['cloud'].update(api_base_url=f'http://host.docker.internal:{self.mock.server_port}',
+            agent_base_url=f'https://host.docker.internal:{self.tls_proxy.port}', agent_trusted_ca_file='/home/talos/.talos/conf/tls.crt')
+        node['llm']['custom_providers'][base.MODEL_PROVIDER]['base_url'] = f'http://host.docker.internal:{self.mock.server_port}/v1'
+        node['agent']['kernel']['tools']['bash']['output_log']['cleanup_interval_secs'] = 1
+        node['agent_node'] = {'runner': {'transport': 'outbound', 'node_id': self.node,
+            'connections_endpoint': f'https://host.docker.internal:{self.tls_proxy.port}',
+            'credential_file': '/home/talos/.talos/conf/node.credential', 'trusted_ca_file': '/home/talos/.talos/conf/tls.crt'}}
+        (fixture / 'talos.yaml').write_text(yaml.safe_dump(node, sort_keys=False))
         (fixture / 'node.credential').write_text(created['credential']['token'])
         (fixture / 'node.credential').chmod(0o600)
         (fixture / 'tls.crt').write_bytes(cert.read_bytes())
@@ -181,23 +184,23 @@ walk(root)
         self.docker('run', '--rm', *container_args(self.name + '-init'), '--user', '0', '-v', self.volume + ':/home/talos/.talos',
             '-v', str(fixture) + ':/fixture:ro', IMAGE, '/bin/bash', '-ec',
             'mkdir -p /home/talos/.talos/conf; cp /fixture/* /home/talos/.talos/conf/; chown -R 10001:10001 /home/talos/.talos; chmod 700 /home/talos/.talos; chmod 600 /home/talos/.talos/conf/node.credential')
-        self.start_worker()
+        self.start_node()
 
-    def start_worker(self):
+    def start_node(self):
         self.generation += 1
         self.docker('run', '-d', *container_args(self.name), '--add-host', 'host.docker.internal:host-gateway',
             '--security-opt', 'no-new-privileges:true', '-v', self.volume + ':/home/talos/.talos',
             '-e', 'TALOS_CONFIG=/home/talos/.talos/conf/talos.yaml', IMAGE)
         base.wait(lambda: base.data(base.http(self.url + '/v1/computers/' + self.node)).get('available'), 'Outbound Computer registration')
 
-    def stop_worker(self, crash=False):
+    def stop_node(self, crash=False):
         self.docker('kill' if crash else 'stop', *(['--signal', 'KILL'] if crash else ['--time', '20']), self.name)
         state = json.loads(self.docker('inspect', self.name))[0]
         if not crash:
-            base.require(state['State']['ExitCode'] == 0, 'Worker did not stop cleanly')
+            base.require(state['State']['ExitCode'] == 0, 'Container did not stop cleanly')
         logs = self.docker('logs', self.name)
-        (REPORT / f'output-logs-worker-{self.generation}.log').write_text(logs)
-        base.require('guard task started' in logs and 'bash_output_cleanup' in logs and 'output log maintenance run completed' in logs, 'Worker task lifecycle/run logs missing')
+        (REPORT / f'output-logs-computer-{self.generation}.log').write_text(logs)
+        base.require('guard task started' in logs and 'bash_output_cleanup' in logs and 'output log maintenance run completed' in logs, 'Container task lifecycle/run logs missing')
         if not crash:
             base.require('guard task stopped' in logs, 'Graceful shutdown did not join/log maintenance task')
         self.docker('rm', self.name)
@@ -207,10 +210,10 @@ walk(root)
         session = session or 'sess_output_logs_' + uuid.uuid4().hex
         text = 'OUTPUT_LOG_TASK=' + json.dumps({'tool': tool, 'args': args})
         payload = base.tool_turn(session, self.node, [{'type': 'text', 'text': text}])
-        ack = base.data(base.http(self.url + '/v1/turns/start', payload))
+        ack = base.data(base.http(self.url + '/v1/turns/start', payload, computer_id=self.node))
         if not wait:
             return session, ack
-        events = base.turn_events(self.url, session, ack['turnId'], timeout=100)
+        events = base.turn_events(self.url, session, ack['turnId'], timeout=100, computer_id=self.node)
         (REPORT / (ack['turnId'] + '-events.json')).write_text(json.dumps(events))
         base.require(events and events[-1]['payload']['type'] == 'turnCompleted', 'Remote Turn failed: ' + str(events[-1] if events else ack))
         base.require('OUTPUT_LOG_ACCEPTANCE_OK' in json.dumps(events), 'Controlled model did not observe tool reply')
@@ -243,10 +246,10 @@ walk(root)
         _, read = self.turn('Read', {'path': path, 'byte_offset': 0, 'max_bytes': 64}, session=session)
         first = next(value for value in tool_values(read) if value.get('nextByteOffset') is not None)
         cursor = first['nextByteOffset']
-        old = self.stop_worker()
-        self.start_worker()
+        old = self.stop_node()
+        self.start_node()
         current = json.loads(self.docker('inspect', self.name))[0]['Id']
-        base.require(current != old, 'Worker container was not replaced')
+        base.require(current != old, 'Computer container was not replaced')
         _, read = self.turn('Read', {'path': path, 'byte_offset': cursor, 'max_bytes': 64}, session=session)
         base.require('row-' in json.dumps(MODEL_REPLIES[-1]['replies']), 'Original reference unreadable after replacement')
         self.proof('retained_reference_after_container_replacement', oldContainer=old, newContainer=current, cursor=cursor)
@@ -274,8 +277,8 @@ walk(root)
         live = next(record for record in self.records() if record['metadata'] == active['metadata'])
         base.require(live['record']['log']['captureStatus'] == 'capturing', 'Maintenance misclassified live capture')
         self.proof('concurrent_maintenance_preserves_active_capture', storedBytes=live['size'])
-        self.stop_worker(crash=True)
-        self.start_worker()
+        self.stop_node(crash=True)
+        self.start_node()
         recovered = base.wait(lambda: next((record for record in self.records() if record['metadata'] == active['metadata'] and record['record']['log']['captureStatus'] == 'interrupted'), None), 'Background orphan recovery without Bash')
         base.require(recovered['record']['log']['captureStatus'] == 'interrupted', 'Dead capture was not recovered')
         base.require(recovered['record']['log']['storedBytes'] == recovered['size'], 'Recovered size differs from retained bytes')
@@ -299,15 +302,15 @@ walk(root)
         base.wait(lambda: 'Bash log metadata is invalid.' in self.docker('logs', self.name), 'Cleanup failure diagnostic')
         failed_logs = self.docker('logs', self.name)
         self.volume_python('from pathlib import Path; import sys; Path(sys.argv[1]).write_text(sys.argv[2])', doomed['metadata'], saved)
-        base.wait(lambda: any('maintenance run completed' in line and 'failed_workspaces=0' in line for line in self.docker('logs', self.name)[len(failed_logs):].splitlines()), 'Next periodic round recovers without Worker restart')
+        base.wait(lambda: any('maintenance run completed' in line and 'failed_workspaces=0' in line for line in self.docker('logs', self.name)[len(failed_logs):].splitlines()), 'Next periodic round recovers without container restart')
         self.proof('maintenance_failure_is_logged_and_recovers')
-        self.stop_worker()
+        self.stop_node()
         self.volume_python('from pathlib import Path; import json,sys; '
             'p=Path(sys.argv[1]); r=json.loads(p.read_text()); r["cleanup"]="deleting"; p.write_text(json.dumps(r)); (p.parent/"output.log").unlink(); '
             'p=Path(sys.argv[2]); r=json.loads(p.read_text()); r["log"]["expiresAt"]=1; p.write_text(json.dumps(r)); '
             'p=Path(sys.argv[3])/"tool-output/foreign/data/keep"; p.mkdir(parents=True); (p/"unrelated.txt").write_text("preserve")',
             doomed['metadata'], active['metadata'], PREFIX)
-        self.start_worker()
+        self.start_node()
         base.wait(lambda: all(record['metadata'] not in (doomed['metadata'], active['metadata']) for record in self.records()), 'Startup cleanup without Bash')
         remaining = self.records()
         base.require(all(record['metadata'] not in (doomed['metadata'], active['metadata']) for record in remaining), 'Cleanup did not resume')
@@ -319,7 +322,7 @@ walk(root)
         (REPORT / 'output-logs-model-replies.json').write_text(json.dumps(MODEL_REPLIES, indent=2))
         logs = self.docker('logs', self.name)
         base.require('reason=\"periodic\"' in logs or 'reason=periodic' in logs, 'Periodic execution log missing')
-        self.stop_worker()
+        self.stop_node()
         self.proof('maintenance_task_lifecycle_logs', gracefulStopsVerified=True)
         self.full_round_acceptance(path)
         (REPORT / 'output-logs-model-replies.json').write_text(json.dumps(MODEL_REPLIES, indent=2))
@@ -332,7 +335,7 @@ from pathlib import Path
 import json, os, sys
 workspace = Path(sys.argv[1]); prefix = workspace.parent
 conf = Path('/home/talos/.talos/conf/talos.yaml')
-# Keep this fixture dependency-free inside the Worker image.
+# Keep this fixture dependency-free inside the Server image.
 text = conf.read_text(); text = text.replace('cleanup_interval_secs: 1\n', 'cleanup_interval_secs: 3600\n'); conf.write_text(text)
 assert 'cleanup_interval_secs: 3600' in text
 expected = 0
@@ -360,7 +363,7 @@ for user, count in [(workspace.name, 4208), ('offline-output-user', 2)]:
 print(json.dumps(dict(seedLogs=4210, expectedExpired=expected, intervalSeconds=3600)))
 """, PREFIX))
         before = len(MODEL_REPLIES)
-        self.start_worker()
+        self.start_node()
         logs = base.wait(lambda: (value if 'reason="startup"' in value and 'output log maintenance run completed' in value else None)
                          if (value := self.docker('logs', self.name)) else None, 'Complete startup round beyond 4096 entries', seconds=120)
         counts = json.loads(self.volume_python("""
@@ -383,9 +386,9 @@ print(json.dumps(result))
         base.require('accounting reconciliation deferred' in logs, 'Corrupt accounting audit was not deferred')
         self.proof('full_startup_round_crosses_4096_and_rotates_users', **summary, **counts)
         # Restart with repaired ownership, forcing complete ledger recovery.
-        self.stop_worker()
+        self.stop_node()
         self.volume_python("from pathlib import Path; import sys; root=Path(sys.argv[1])/'tool-output'; (root/'full-round/turn/broken/metadata.json').unlink(); (root/'quota.json').unlink()", PREFIX)
-        self.start_worker()
+        self.start_node()
         base.wait(lambda: 'output log maintenance run completed' in self.docker('logs', self.name), 'Recovery startup round')
         recovered = json.loads(self.volume_python("""
 from pathlib import Path
@@ -398,13 +401,15 @@ print(json.dumps(dict(ledger=ledger, metadataCharge=charged)))
         self.turn('Read', {'path': retained_path, 'byte_offset': 0, 'max_bytes': 64})
         base.require('row-' in json.dumps(MODEL_REPLIES[-1]['replies']), 'Old large output reference unreadable after full sweep/restart')
         self.proof('full_round_restart_recovers_ledger_and_old_reference', **recovered)
-        self.stop_worker()
+        self.stop_node()
 
     def close(self):
         diagnostic = subprocess.run(['docker', 'logs', self.name], capture_output=True, text=True)
-        (REPORT / f'output-logs-worker-{self.generation}-final.log').write_text(diagnostic.stdout + diagnostic.stderr)
+        (REPORT / f'output-logs-computer-{self.generation}-final.log').write_text(diagnostic.stdout + diagnostic.stderr)
         subprocess.run(['docker', 'rm', '-f', self.name], capture_output=True)
         subprocess.run(['docker', 'volume', 'rm', self.volume], capture_output=True)
+        if self.tls_proxy:
+            self.tls_proxy.close()
         if self.server:
             stop_processes([self.server], grace=20, sig=signal.SIGINT, kill_timeout=5)
             self.log.close()

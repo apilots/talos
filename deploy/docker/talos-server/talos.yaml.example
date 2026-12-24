@@ -1,6 +1,6 @@
-# Central Server: HTTP management + TLS WSS/gRPC Connect on 9443.
-# The first administrator claims its embedded Worker; local calls use private loopback.
-# Install in the writable Talos home. Enrollment writes runner identity and protected credentials.
+# Talos Server: HTTP API, Web UI, and outbound WSS connection to talos-connections.
+# The first signed-in administrator claims the host Computer; enrollment writes
+# runner identity and protected credentials in the writable Talos home.
 timezone: Asia/Shanghai
 
 workspaces:
@@ -32,55 +32,10 @@ gateway:
 
 # runner starts null and is saved by administrator enrollment; preserve it after claim.
 agent_node:
-  # Set false for a management-only Server with network Workers and no local model.
-  embedded_worker: true
-  control_plane:
-    bind_address: 0.0.0.0:9443
-    tls_certificate_file: /run/talos-tls/server.crt
-    tls_private_key_file: /run/talos-tls/server.key
   runner: null
 
-# Single-host Docker Engine runtime. Apply compose.managed-worker.yml to this Server.
-# Use a TLS Agent endpoint reachable from the managed Worker bridge networks.
-talos:
-  worker:
-    runtime:
-      kind: DockerEngine
-      # Optional shared connection for backends without a worker block.
-      # image: ghcr.io/apilots/talos-worker@sha256:<published-image-digest>
-      # control_plane_endpoint: https://agent.example.com
-      # trusted_ca_file: /run/talos-tls/worker-ca.pem
-      docker_engine:
-        socket_path: /var/run/docker.sock
-        worker:
-          # Pin the Worker release digest and use this deployment's Agent origin.
-          image: ghcr.io/apilots/talos-worker@sha256:42d9c8433fb1bda619e087451a46abb0fd5be1520ea1f35253b9a118d0355181
-          control_plane_endpoint: https://agent.talos.love
-          trusted_ca_file: null
-        resources:
-          cpu_cores: 4
-          memory_bytes: 8589934592
-          shm_bytes: 1073741824
-#       kubernetes:
-#         # worker: {image: <pinned-image>, control_plane_endpoint: <https-origin>, trusted_ca_file: null}
-#         namespace: default
-#         storage_class: talos-xfs-quota
-#         seccomp_profile: talos/chromium-seccomp.json
-#         resources: {cpu_cores: 4, memory_bytes: 8589934592, shm_bytes: 1073741824}
-#         home_bytes: 100000000000
-#         home_quota_enforced: false
-#         kubeconfig_source: InCluster
-#         kubeconfig_path: null
-#         kubeconfig_context: null
-  server:
-    runtime:
-      idle_timeout_seconds: 900
-      request_wait_seconds: 45
-      start_timeout_seconds: 120
-      wake_cooldown_seconds: 60
-
 cloud:
-  agent_base_url: https://agent.talos.love
+  agent_base_url: https://connections.talos.love
   agent_trusted_ca_file: null
   api_base_url: https://api.talos.love
   auth:
@@ -96,7 +51,6 @@ fs:
 # Worker execution settings. No desktop browser command or personal plugin root is included.
 agent:
   agents: []
-  command_idempotency_ttl_hours: 24
   identity: null
   inner_model:
     provider: deepseek
@@ -126,8 +80,6 @@ agent:
       tool_output_max_chars: 2000
       trigger_ratio_percent: 85
     context_compaction_max_bytes: 262144
-    mcp:
-      servers: []
     output:
       max_tokens: 32000
       upper_limit: 64000
@@ -289,7 +241,6 @@ logging:
   format: text
   level: info
   stdout: true
-  timezone: null
 
 # File roots are relative to $TALOS_HOME/data; database/log paths are derived from TALOS_HOME.
 storage:

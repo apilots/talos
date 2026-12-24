@@ -8,7 +8,7 @@ use super::PluginManager;
 
 impl PluginManager {
     /// Called only inside skill_roots' original plugin-state exclusive lock.
-    /// The same root feeds management queries and Worker prompt construction.
+    /// The same root feeds management queries and prompt construction.
     pub(super) fn materialize_system_skills(&self) -> TalosResult<SkillRoot> {
         let root = self.state.system_skills_dir();
         reject_symlink(&root)?;

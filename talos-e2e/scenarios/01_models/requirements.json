@@ -2,7 +2,6 @@
   "default": {
     "commands": [
       "cargo",
-      "protoc",
       "curl"
     ],
     "python_modules": [
@@ -16,7 +15,6 @@
     "custom_providers.sh": {
       "commands": [
         "cargo",
-        "protoc",
         "curl",
         "git",
         "node"

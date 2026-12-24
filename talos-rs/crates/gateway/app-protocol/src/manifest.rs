@@ -6,12 +6,12 @@
 macro_rules! gateway_api_manifest {
     ($cb:ident) => {
         $cb! {
-            (AgentProviderList, "agentProvider/list", list_agent_providers, $crate::__reexports::talos_types::GetNodeRequest, $crate::__reexports::talos_types::AgentProviderListResponse, [], obj, normal, none);
-            (AgentList, "agent/list", list_agents, $crate::__reexports::talos_types::AgentListRequest, $crate::__reexports::talos_types::AgentListResponse, [], obj, normal, none);
-            (AgentRead, "agent/read", read_agent, $crate::__reexports::talos_types::AgentReadRequest, $crate::__reexports::talos_types::PersonalAgentInfo, [], obj, normal, none);
-            (AgentCreate, "agent/create", create_agent, $crate::__reexports::talos_types::AgentCreateRequest, $crate::__reexports::talos_types::PersonalAgentInfo, [], obj, normal, none);
-            (AgentUpdate, "agent/update", update_agent, $crate::__reexports::talos_types::AgentUpdateRequest, $crate::__reexports::talos_types::PersonalAgentInfo, [], obj, normal, none);
-            (AgentDelete, "agent/delete", delete_agent, $crate::__reexports::talos_types::AgentDeleteRequest, $crate::__reexports::talos_types::AgentDeleteResponse, [], obj, normal, none);
+            (AgentProviderList, "agentProvider/list", list_agent_providers, $crate::__reexports::talos_types::GetNodeRequest, $crate::__reexports::talos_types::AgentProviderListResponse, [], obj, normal, req_node_id);
+            (AgentList, "agent/list", list_agents, $crate::__reexports::talos_types::AgentListRequest, $crate::__reexports::talos_types::AgentListResponse, [], obj, normal, opt_node_id);
+            (AgentRead, "agent/read", read_agent, $crate::__reexports::talos_types::AgentReadRequest, $crate::__reexports::talos_types::AgentInfo, [], obj, normal, agent_ref_node_id);
+            (AgentCreate, "agent/create", create_agent, $crate::__reexports::talos_types::AgentCreateRequest, $crate::__reexports::talos_types::AgentInfo, [], obj, normal, agent_ref_node_id);
+            (AgentUpdate, "agent/update", update_agent, $crate::__reexports::talos_types::AgentUpdateRequest, $crate::__reexports::talos_types::AgentInfo, [], obj, normal, agent_ref_node_id);
+            (AgentDelete, "agent/delete", delete_agent, $crate::__reexports::talos_types::AgentDeleteRequest, $crate::__reexports::talos_types::AgentDeleteResponse, [], obj, normal, agent_ref_node_id);
             (AutomationRead, "automation/read", session_automation, $crate::__reexports::talos_types::SessionAutomationReadRequest, $crate::__reexports::talos_types::SessionAutomationSnapshot, [], obj, normal, none);
             (AutomationExecute, "automation/execute", execute_automation, $crate::__reexports::talos_types::AutomationRequest, $crate::__reexports::talos_types::AutomationControlResult, [], obj, normal, none);
             (AutomationList, "automation/list", list_automation, $crate::__reexports::talos_types::AutomationListRequest, $crate::__reexports::talos_types::AutomationListResponse, [], obj, normal, none);
@@ -23,8 +23,8 @@ macro_rules! gateway_api_manifest {
             (DesktopStreamOpen, "desktop/streamOpen", desktop_stream_open, $crate::__reexports::talos_types::DesktopStreamOpen, (), [], obj, normal, none);
             (DesktopStreamSend, "desktop/streamSend", desktop_stream_send, $crate::__reexports::talos_types::DesktopStreamSend, (), [], obj, normal, none);
             (DesktopStreamClose, "desktop/streamClose", desktop_stream_close, $crate::__reexports::talos_types::DesktopStreamClose, (), [], obj, normal, none);
-            (DesktopWorkerIdentity, "desktop/workerIdentity", desktop_worker_identity, Option<()>, $crate::__reexports::talos_types::DesktopWorkerIdentityResponse, [#[ts(type = "null")]], null, normal, none);
-            (DesktopWorkerEnroll, "desktop/workerEnroll", desktop_worker_enroll, $crate::__reexports::talos_types::DesktopWorkerEnrollParams, $crate::__reexports::talos_types::DesktopWorkerIdentityResponse, [], obj, normal, none);
+            (DesktopComputerIdentity, "desktop/computerIdentity", desktop_computer_identity, Option<()>, $crate::__reexports::talos_types::DesktopComputerIdentityResponse, [#[ts(type = "null")]], null, normal, none);
+            (DesktopComputerEnroll, "desktop/computerEnroll", desktop_computer_enroll, $crate::__reexports::talos_types::DesktopComputerEnrollParams, $crate::__reexports::talos_types::DesktopComputerIdentityResponse, [], obj, normal, none);
             (ComputerLocal, "computer/local", local_computer, Option<()>, $crate::__reexports::talos_types::LocalComputerResponse, [#[ts(type = "null")]], null, normal, none);
             (ComputerList, "computer/list", list_computers, $crate::__reexports::talos_types::ComputerListRequest, $crate::__reexports::talos_types::ComputerListResponse, [], obj, normal, none);
             (ComputerRead, "computer/read", read_computer, $crate::__reexports::talos_types::GetNodeRequest, $crate::__reexports::talos_types::NodeInfo, [], obj, normal, none);
@@ -33,13 +33,7 @@ macro_rules! gateway_api_manifest {
             (ComputerDelete, "computer/delete", delete_computer, $crate::__reexports::talos_types::DeleteComputerRequest, $crate::__reexports::talos_types::DeleteComputerResponse, [], obj, normal, none);
             (ComputerSetStatus, "computer/setStatus", set_computer_status, $crate::__reexports::talos_types::SetComputerStatusRequest, $crate::__reexports::talos_types::NodeInfo, [], obj, normal, none);
             (ComputerRotateCredential, "computer/rotateCredential", rotate_computer_credential, $crate::__reexports::talos_types::RotateCredentialRequest, $crate::__reexports::talos_types::NodeCredential, [], obj, normal, none);
-            (ComputerReadManagedWorker, "computer/readManagedWorker", read_managed_worker, Option<$crate::__reexports::ManagedWorkerParams>, $crate::__reexports::talos_types::ManagedWorkerResponse, [], opt_obj, normal, none);
-            (ComputerCreateManagedWorker, "computer/createManagedWorker", create_managed_worker, Option<$crate::__reexports::ManagedWorkerParams>, $crate::__reexports::talos_types::ManagedWorkerResponse, [], opt_obj, normal, none);
-            (ComputerStartManagedWorker, "computer/startManagedWorker", start_managed_worker, $crate::__reexports::talos_types::ManagedWorkerActionRequest, $crate::__reexports::talos_types::ManagedWorkerResponse, [], obj, normal, none);
-            (ComputerStopManagedWorker, "computer/stopManagedWorker", stop_managed_worker, $crate::__reexports::talos_types::ManagedWorkerActionRequest, $crate::__reexports::talos_types::ManagedWorkerResponse, [], obj, normal, none);
-            (ComputerResetManagedWorker, "computer/resetManagedWorker", reset_managed_worker, $crate::__reexports::talos_types::ManagedWorkerActionRequest, $crate::__reexports::talos_types::ManagedWorkerResponse, [], obj, normal, none);
-            (ComputerDeleteManagedWorker, "computer/deleteManagedWorker", delete_managed_worker, $crate::__reexports::talos_types::DeleteManagedWorkerRequest, $crate::__reexports::talos_types::ManagedWorkerResponse, [], obj, normal, none);
-            (ProfileRead, "profile/read", read_profile, $crate::__reexports::talos_types::ProfileReadRequest, $crate::__reexports::talos_types::ProfileReadResponse, [], obj, normal, none);
+            (ProfileRead, "profile/read", read_profile, $crate::__reexports::talos_types::ProfileReadRequest, $crate::__reexports::talos_types::ProfileReadResponse, [], obj, normal, opt_node_id);
             (TrajectoryCapabilities, "trajectory/capabilities", trajectory_capabilities, Option<()>, $crate::__reexports::talos_agent_api::trajectory::TrajectoryCapabilitiesResponse, [#[ts(type = "null")]], null, normal, none);
             (TrajectoryReadTurn, "trajectory/readTurn", read_turn_trajectory, $crate::__reexports::talos_agent_api::trajectory::TrajectoryReadTurnRequest, $crate::__reexports::talos_agent_api::trajectory::TrajectoryReadTurnResponse, [], obj, file, none);
             (TrajectoryReadRequest, "trajectory/readRequest", read_request_trajectory, $crate::__reexports::talos_agent_api::trajectory::TrajectoryReadModelRequestRequest, $crate::__reexports::talos_agent_api::trajectory::TrajectoryReadModelRequestResponse, [], obj, file, none);

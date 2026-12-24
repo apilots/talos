@@ -12,13 +12,13 @@ async fn enrolled_desktop_owner_controls_jobs_through_public_and_embedded_target
     fixture.login("user-1");
     let host = fixture.host("Job owner");
     let computer = host
-        .enroll_worker(None, None)
+        .enroll_computer(None, None)
         .await
         .unwrap()
         .node_id
         .unwrap();
     let owner = Actor::regular("user-1").with_access_token("user-1");
-    for selected in [&computer, "embedded"] {
+    for selected in [&computer, &talos_types::LOCAL_COMPUTER_ID.to_string()] {
         let response = host
             .dispatch(
                 &owner,

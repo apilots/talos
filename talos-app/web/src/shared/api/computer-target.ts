@@ -1,8 +1,8 @@
 import type { TalosWebClient } from "./client";
 
-/** Display the addressed product instead of its private embedded execution alias. */
+/** Display the addressed product instead of its private local execution alias. */
 export function productComputerRecord<T extends { nodeId: string }>(record: T, computerId?: string): T {
-  return record.nodeId === "embedded" && computerId && computerId !== "embedded"
+  return record.nodeId === "local" && computerId && computerId !== "local"
     ? { ...record, nodeId: computerId } : record;
 }
 
@@ -12,7 +12,7 @@ export function bindComputerTarget(
   nodeId: string,
   resolve?: (nodeId: string) => Promise<TalosWebClient>,
 ): TalosWebClient {
-  client = nodeId === "embedded" ? client : client.forComputer?.(nodeId) ?? client;
+  client = nodeId === "local" ? client : client.forComputer?.(nodeId) ?? client;
   const target = { nodeId };
   const owner = (request?: { nodeId?: string | null }) =>
     resolve ? resolve(request?.nodeId ?? nodeId).then(owner => owner.forComputer?.(request?.nodeId ?? nodeId) ?? owner) : client;
@@ -33,6 +33,7 @@ export function bindComputerTarget(
         } : Reflect.get(source, key, receiver),
       });
     },
+    profile: { read: async request => (await owner(request)).profile.read({ ...request, nodeId: request?.nodeId ?? nodeId }) },
     models: { list: async request => (await owner(request)).models.list({ ...target, ...request }) },
     llm: {
       get: async request => (await owner(request)).llm.get({ ...target, ...request }),
@@ -139,7 +140,7 @@ export function bindComputerTarget(
 
 /** Defer ownership lookup without restricting routing to only a subset of APIs. */
 export function deferProductClient(local: TalosWebClient, resolve: () => Promise<TalosWebClient>): TalosWebClient {
-  const productNamespaces = new Set(["trajectory", "automation", "builtinJobs", "profile", "llm", "config", "models", "sessions", "messageQueue", "projects", "files", "fs", "memory", "workspaceDocs", "skills", "desktop", "browser", "mcp", "plugin", "turns"]);
+  const productNamespaces = new Set(["agents", "agentProviders", "trajectory", "automation", "builtinJobs", "profile", "llm", "config", "models", "sessions", "messageQueue", "projects", "files", "fs", "memory", "workspaceDocs", "skills", "desktop", "browser", "mcp", "plugin", "turns"]);
   const member = (source: unknown, path: PropertyKey[]): unknown => path.reduce((value, key) => Reflect.get(value as object, key), source);
   const namespace = (path: PropertyKey[]): object => new Proxy({}, {
     ownKeys: () => Reflect.ownKeys(member(local, path) as object),

@@ -1,11 +1,11 @@
 //! Public Computer replicas owned by the authenticated control-plane directory.
-use super::DatabaseAgentNodeStore;
+use super::SqliteNodeStore;
 use crate::sqlite_helpers::{encode_json, storage_error, with_write_tx};
 use talos_error::{TalosError, TalosResult};
-use talos_types::{NodeInfo, NodeMode, NodeStatus};
+use talos_types::{NodeInfo, NodeMode, NodeStatus, LOCAL_COMPUTER_ID};
 
-impl DatabaseAgentNodeStore {
-    /// A Server-confirmed mutation supersedes legacy Sync-derived cache markers.
+impl SqliteNodeStore {
+    /// Update an owner-authorized cached Computer.
     pub async fn confirm_remote_computer(&self, node: &NodeInfo) -> TalosResult<()> {
         with_write_tx(&self.storage, async |tx| upsert(tx, node).await).await
     }
@@ -27,12 +27,11 @@ impl DatabaseAgentNodeStore {
                 upsert(tx, node).await?;
             }
             sqlx::query(
-                "DELETE FROM agent_nodes WHERE owner_user_id=? AND mode='remote'
-                AND credential_hash IS NULL AND lease_token_hash IS NULL
-                AND NOT EXISTS (SELECT 1 FROM managed_workers w WHERE w.node_id=agent_nodes.node_id)
+                "DELETE FROM agent_nodes WHERE owner_user_id=? AND node_id<>?
                 AND node_id NOT IN (SELECT value FROM json_each(?))",
             )
             .bind(owner)
+            .bind(LOCAL_COMPUTER_ID)
             .bind(ids)
             .execute(&mut **tx)
             .await
@@ -44,12 +43,11 @@ impl DatabaseAgentNodeStore {
     pub async fn remove_cached_computer(&self, owner: &str, id: &str) -> TalosResult<()> {
         with_write_tx(&self.storage, async |tx| {
             sqlx::query(
-                "DELETE FROM agent_nodes WHERE node_id=? AND owner_user_id=? AND mode='remote'
-                AND credential_hash IS NULL AND lease_token_hash IS NULL
-                AND NOT EXISTS (SELECT 1 FROM managed_workers w WHERE w.node_id=agent_nodes.node_id)",
+                "DELETE FROM agent_nodes WHERE node_id=? AND owner_user_id=? AND node_id<>?",
             )
             .bind(id)
             .bind(owner)
+            .bind(LOCAL_COMPUTER_ID)
             .execute(&mut **tx)
             .await
             .map_err(storage_error("remove a confirmed Computer cache entry"))?;
@@ -58,49 +56,47 @@ impl DatabaseAgentNodeStore {
         .await
     }
 }
+
 async fn upsert(tx: &mut sqlx::SqliteConnection, node: &NodeInfo) -> TalosResult<()> {
-    if node.mode != NodeMode::Remote || node.owner_user_id.is_none() {
+    if node.mode != NodeMode::Remote
+        || node.owner_user_id.is_none()
+        || node.node_id == LOCAL_COMPUTER_ID
+    {
         return Err(TalosError::authorization_denied());
     }
-    let existing: Option<(Option<String>, String)> =
-        sqlx::query_as("SELECT owner_user_id,mode FROM agent_nodes WHERE node_id=?")
+    let existing: Option<Option<String>> =
+        sqlx::query_scalar("SELECT owner_user_id FROM agent_nodes WHERE node_id=?")
             .bind(&node.node_id)
             .fetch_optional(&mut *tx)
             .await
             .map_err(storage_error("read Computer cache ownership"))?;
-    if existing.is_some_and(|(owner, mode)| owner != node.owner_user_id || mode != "remote") {
-        return Err(TalosError::authorization_denied());
-    }
-    let deletion: Option<String> =
-        sqlx::query_scalar("SELECT owner_user_id FROM computer_deletions WHERE node_id=?")
-            .bind(&node.node_id)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(storage_error("read Computer cache deletion"))?;
-    if let Some(owner) = deletion {
-        if Some(&owner) != node.owner_user_id.as_ref() {
+    if let Some(owner) = existing {
+        if owner != node.owner_user_id {
             return Err(TalosError::authorization_denied());
         }
-        // A fresh authenticated Server result overrides legacy Sync-only markers.
-        sqlx::query("DELETE FROM computer_deletions WHERE node_id=? AND owner_user_id=?")
-            .bind(&node.node_id)
-            .bind(&owner)
-            .execute(&mut *tx)
-            .await
-            .map_err(storage_error("clear a superseded Computer cache marker"))?;
     }
     let report = node
         .system_info
         .as_ref()
-        .map(|info| encode_json(info, "Worker system report"))
+        .map(|info| encode_json(info, "Computer system report"))
         .transpose()?;
-    sqlx::query("INSERT INTO agent_nodes(node_id,owner_user_id,display_name,mode,endpoint,status,created_at,updated_at,system_info)
-        VALUES (?,?,?,'remote',?,?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET display_name=excluded.display_name,
-        endpoint=excluded.endpoint,status=excluded.status,created_at=excluded.created_at,updated_at=excluded.updated_at,system_info=excluded.system_info
-        WHERE agent_nodes.credential_hash IS NULL AND agent_nodes.lease_token_hash IS NULL
-        AND NOT EXISTS (SELECT 1 FROM managed_workers w WHERE w.node_id=excluded.node_id)")
-        .bind(&node.node_id).bind(&node.owner_user_id).bind(&node.display_name).bind(&node.endpoint)
-        .bind(match node.status {NodeStatus::Enabled=>"enabled",NodeStatus::Disabled=>"disabled"})
-        .bind(node.created_at).bind(node.updated_at).bind(report).execute(&mut *tx).await.map_err(storage_error("write the Server Computer cache"))?;
+    sqlx::query(
+        "INSERT INTO agent_nodes(node_id,owner_user_id,display_name,status,created_at,updated_at,system_info)
+        VALUES (?,?,?,?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET display_name=excluded.display_name,
+        status=excluded.status,created_at=excluded.created_at,updated_at=excluded.updated_at,system_info=excluded.system_info",
+    )
+    .bind(&node.node_id)
+    .bind(&node.owner_user_id)
+    .bind(&node.display_name)
+    .bind(match node.status {
+        NodeStatus::Enabled => "enabled",
+        NodeStatus::Disabled => "disabled",
+    })
+    .bind(node.created_at)
+    .bind(node.updated_at)
+    .bind(report)
+    .execute(&mut *tx)
+    .await
+    .map_err(storage_error("write the Server Computer cache"))?;
     Ok(())
 }

@@ -2,37 +2,61 @@
 use super::*;
 
 impl TalosService {
-    /// Rebuild a Session's derived view while preserving its execution source,
-    /// configuration, business state, settlement receipts and public event identities.
-    /// A live local writer excludes repair. Waiting facts remain resumable; unavailable
-    /// or expired source history fails closed without replacing the current view.
+    /// Run bounded retention on an already running Computer without waking it.
+    pub(crate) async fn retain_local_profile(
+        &self,
+        target: &talos_store::node::NodeRecord,
+        request: agent_protocol::ProfileRetentionRequest,
+    ) -> ServiceResult<Option<u64>> {
+        let node = target.node_id.as_str();
+        if node != talos_types::LOCAL_COMPUTER_ID
+            || target.mode() != talos_types::NodeMode::Local
+            || target.status != talos_types::NodeStatus::Enabled
+        {
+            return Ok(None);
+        }
+        let actor = target
+            .owner_user_id
+            .as_deref()
+            .map(Actor::regular)
+            .unwrap_or_else(Actor::auth_disabled);
+        let environment = self
+            .access
+            .coordinator()
+            .local_environment(node, &actor.user_id)
+            .await?;
+        let result = environment
+            .retain_profile(crate::access::environment_context(&actor), request)
+            .await?;
+        Ok(Some(result.deleted))
+    }
+
+    /// Refresh from the owning Computer without staging or rebuilding Server event bodies.
     pub async fn rebuild_session_view(
         &self,
         actor: &Actor,
         session_id: &str,
     ) -> ServiceResult<SessionInfo> {
-        let session = self.access.load_session(actor, session_id).await?;
+        let session = self.access.load_session_binding(actor, session_id).await?;
+        self.ensure_session_execution_ready(&session).await?;
         let _ownership = self.turns.pin_session(session_id)?;
         let _execution_guard = self
             .execution_gate
-            .for_node(&session.execution_node_id)
+            .for_key(talos_types::LOCAL_COMPUTER_ID)
             .write_owned()
             .await;
-        self.sessions
-            .ensure_worker_execution_session(session_id)
-            .await?;
-        self.sessions
-            .ensure_execution_product_binding(&session)
-            .await?;
-        self.turns.rebuild_session_view(&session).await?;
-        self.get_session(actor, session_id).await
+        self.turns.refresh_execution_state(&session).await?;
+        self.turns.settle_pending_if_idle(session_id).await?;
+        let refreshed = self.sessions.resolve_settings(session).await?;
+        self.session_for_client(actor, self.sessions.session_info(&refreshed).await?)
+            .await
     }
 
-    /// Qualify idle maintenance before waking a managed Worker and retain activity
-    /// through execution and product settlement. Dispatch honors manual-stop intent.
-    /// Resolve the saved Workspace and namespace through that Worker before the
+    /// Exclude local admissions before wake, then verify idleness on the execution runtime.
+    /// Retain admission through settlement without waking a sleeping runtime.
+    /// Resolve the saved Workspace and namespace through the execution environment before the
     /// operation; product-host filesystem configuration never supplies execution paths.
-    pub async fn run_idle_worker_maintenance<T, F, Fut>(
+    pub async fn run_idle_execution_maintenance<T, F, Fut>(
         &self,
         session_id: &str,
         operation: F,
@@ -43,12 +67,10 @@ impl TalosService {
     {
         self.turns
             .run_when_session_idle(session_id, || async {
-                self.sessions
-                    .ensure_worker_execution_session(session_id)
-                    .await?;
+                self.sessions.ensure_execution_supported(session_id).await?;
                 let session = self
                     .sessions
-                    .load_record(session_id)
+                    .load_binding(session_id)
                     .await?
                     .ok_or_else(|| {
                         TalosError::new(
@@ -56,16 +78,9 @@ impl TalosService {
                             "Dream Memory Session does not exist.",
                         )
                     })?;
-                let _activity = self
-                    .nodes
-                    .acquire_managed_dispatch(&session.user_id, &session.execution_node_id)
-                    .await?;
-                self.sessions
-                    .ensure_worker_execution_session(session_id)
-                    .await?;
                 let current = self
                     .sessions
-                    .load_record(session_id)
+                    .load_binding(session_id)
                     .await?
                     .ok_or_else(|| {
                         TalosError::new(
@@ -73,34 +88,26 @@ impl TalosService {
                             "Dream Memory Session no longer exists.",
                         )
                     })?;
-                if current.execution_node_id != session.execution_node_id
-                    || current.agent_id != session.agent_id
+                if current.agent_id != session.agent_id
                     || current.user_id != session.user_id
                     || current.workspace_id != session.workspace_id
                 {
                     return Err(TalosError::new(
                         talos_error::ErrorCode::Conflict,
-                        "Dream Memory Session binding changed while waiting for its Worker.",
+                        "Dream Memory Session binding changed while waiting for its execution runtime.",
                     ));
                 }
-                if self
-                    .turns
-                    .canonical_active_turn(session_id)
-                    .await?
-                    .is_some()
-                {
-                    return Err(TalosError::new(
-                        talos_error::ErrorCode::ActiveTurnRunning,
-                        "Dream Memory requires an idle Session.",
-                    ));
-                }
-                let context = self.sessions.build_agent_session_context(&current).await?;
+                let context = match self.sessions.ensure_session_idle(&current).await {
+                    Ok((context, _)) => context,
+                    Err(error) if error.is_code(talos_error::ErrorCode::ActiveTurnRunning) => {
+                        return Ok(None)
+                    }
+                    Err(error) => return Err(error),
+                };
                 let result = operation(context).await;
-                self.nodes
-                    .record_managed_activity(&session.execution_node_id)
-                    .await?;
-                result
+                result.map(Some)
             })
             .await
+            .map(Option::flatten)
     }
 }

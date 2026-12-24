@@ -1,4 +1,5 @@
 use super::*;
+use crate::native_job_controls::YamlNativeJobControlStore;
 use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicUsize, Ordering},
@@ -6,12 +7,10 @@ use std::{
 };
 use talos_automation::{AutomationJob, AutomationJobControl};
 use talos_config::{Config, TalosPaths};
+use talos_error::TalosResult;
 use talos_service::automation::native_jobs::NativeJobService;
 use talos_storage::SqliteStorage;
-use talos_store::{
-    automation::native_jobs::DatabaseNativeJobControlStore,
-    session::{DatabaseSessionStore, SessionRecord, SessionStore, SessionTreeIdentity},
-};
+use talos_store::session::{SessionRecord, SessionStore, SqliteSessionStore};
 use talos_types::{
     talos::{SessionSourceProvider, SessionSourceType},
     BuiltinJobControlRequest, BuiltinJobListRequest, SessionConf, SessionUsage,
@@ -39,27 +38,23 @@ async fn storage() -> Arc<SqliteStorage> {
 }
 
 async fn insert_session(storage: Arc<SqliteStorage>, owner: &str) {
-    let store = DatabaseSessionStore::new(storage).await.unwrap();
+    let store = SqliteSessionStore::new(storage).await.unwrap();
     store
         .insert_session_record(&SessionRecord {
             session_kind: talos_types::SessionKind::Standard,
             id: format!("session-{owner}"),
             agent_id: "talos".into(),
-            execution_node_id: "embedded".into(),
-            tree_identity: SessionTreeIdentity::Primary,
+            tree_root_session_id: None,
             workspace_id: "default".into(),
             title: "Native maintenance scope".into(),
             user_id: owner.into(),
             source_type: SessionSourceType::System,
             source_provider: SessionSourceProvider::System,
-            channel_id: None,
-            thread_id: None,
             environment: None,
             created_at: 1,
             last_activity: 1,
             message_count: 0,
             latest_turn_seq: 0,
-            memory_processed_until_event_seq: 0,
             usage: SessionUsage::default(),
             conf: SessionConf::default(),
             project_id: None,
@@ -70,17 +65,36 @@ async fn insert_session(storage: Arc<SqliteStorage>, owner: &str) {
         .unwrap();
 }
 
-async fn insert_usage(storage: &dyn Storage, owner: &str, kind: &str, finalized: &str) {
+async fn insert_usage(
+    execution: &talos_store::SqliteExecutionStore,
+    owner: &str,
+    _kind: &str,
+    _finalized: &str,
+) {
+    use talos_store::profile::{ModelCallUsageUpdate, ProfileStore, ProfileUsageUpdate};
     let request = uuid::Uuid::new_v4().to_string();
-    // Retention also sees orphaned and non-Turn usage. No Session join may hide it.
-    storage
-        .execute(
-            "INSERT INTO profile_turn_usage (user_id, usage_kind, session_id, turn_id, \
-             last_request_id, model_provider, model_id, input_tokens, output_tokens, \
-             total_tokens, usage_available, finalized, timezone, completed_at_ms) \
-             VALUES (?, ?, 'deleted-session', ?, ?, 'fixture', 'fixture', 1, 1, 2, 1, ?, 'UTC', 1)",
-            &[owner, kind, &request, &request, finalized],
-        )
+    execution
+        .profile_store()
+        .record_usage(ProfileUsageUpdate::ModelCall(ModelCallUsageUpdate {
+            user_id: owner.into(),
+            session_id: Some("deleted-session".into()),
+            request_id: request,
+            kind: talos_types::ModelUsageKind::Memory,
+            model_ref: talos_types::ModelRef {
+                provider: "fixture".into(),
+                id: "fixture".into(),
+            },
+            usage: talos_types::TokenUsage {
+                input_tokens: 1,
+                output_tokens: 1,
+                total_tokens: 2,
+                ..Default::default()
+            },
+            usage_available: true,
+            timezone: "UTC".into(),
+            completed_at_ms: 1,
+            usage_date: "1970-01-01".into(),
+        }))
         .await
         .unwrap();
 }
@@ -89,13 +103,31 @@ async fn insert_usage(storage: &dyn Storage, owner: &str, kind: &str, finalized:
 async fn only_open_mode_accepts_local_anonymous_aliases() {
     let storage = storage().await;
     insert_session(storage.clone(), "anonymous").await;
-    insert_usage(storage.as_ref(), "embedded", "turn", "1").await;
-    verify_anonymous_data(storage.as_ref(), &Actor::auth_disabled())
+    let home = tempfile::tempdir().unwrap();
+    let execution = talos_store::SqliteExecutionStore::open(&home.path().join("execution.sqlite"))
         .await
         .unwrap();
-    insert_usage(storage.as_ref(), FOREIGN, "memory", "1").await;
+    insert_usage(&execution, talos_types::LOCAL_COMPUTER_ID, "turn", "1").await;
+    let actor = Actor::auth_disabled();
+    let sessions = SqliteSessionStore::new(storage.clone()).await.unwrap();
+    assert!(!sessions
+        .has_owner_outside_anonymous_scope(&actor.user_id)
+        .await
+        .unwrap());
+    insert_session(storage, FOREIGN).await;
+    assert!(sessions
+        .has_owner_outside_anonymous_scope(&actor.user_id)
+        .await
+        .unwrap());
+    execution
+        .verify_anonymous_profile_owner(&actor.user_id)
+        .await
+        .unwrap();
+    insert_usage(&execution, FOREIGN, "memory", "1").await;
     assert_code(
-        verify_anonymous_data(storage.as_ref(), &Actor::auth_disabled()).await,
+        execution
+            .verify_anonymous_profile_owner(&actor.user_id)
+            .await,
         ErrorCode::PermissionDenied,
     );
 }
@@ -161,7 +193,6 @@ impl HostFixture {
         .unwrap();
         let host = Arc::new(ApplicationNativeJobHost {
             host: Arc::downgrade(&runtime.host),
-            storage: storage.clone(),
             automation,
             execution_instance_id: runtime.host_id().into(),
         });
@@ -187,18 +218,22 @@ async fn real_host_requires_local_owner_and_exact_computer_without_admin_overrid
     insert_session(fixture.storage.clone(), OWNER).await;
     let scope = fixture
         .host
-        .resolve_owned(&Actor::regular(OWNER), "embedded")
+        .resolve_owned(&Actor::regular(OWNER), talos_types::LOCAL_COMPUTER_ID)
         .await
         .unwrap();
-    assert_eq!(scope.computer_id, "embedded");
+    assert_eq!(scope.computer_id, talos_types::LOCAL_COMPUTER_ID);
     assert_eq!(scope.execution_instance_id, fixture.runtime.host_id());
     for actor in [
         Actor::regular(FOREIGN),
         Actor::regular(FOREIGN).with_role(talos_auth::UserRole::Admin),
         Actor::regular("").with_auth_disabled(true),
+        Actor::auth_disabled(),
     ] {
         assert_code(
-            fixture.host.resolve_owned(&actor, "embedded").await,
+            fixture
+                .host
+                .resolve_owned(&actor, talos_types::LOCAL_COMPUTER_ID)
+                .await,
             ErrorCode::PermissionDenied,
         );
     }
@@ -211,13 +246,12 @@ async fn real_host_requires_local_owner_and_exact_computer_without_admin_overrid
     );
     let unavailable = ApplicationNativeJobHost {
         host: Weak::new(),
-        storage: fixture.storage.clone(),
         automation: fixture.host.automation.clone(),
         execution_instance_id: fixture.runtime.host_id().into(),
     };
     assert_code(
         unavailable
-            .resolve_owned(&Actor::regular(OWNER), "embedded")
+            .resolve_owned(&Actor::regular(OWNER), talos_types::LOCAL_COMPUTER_ID)
             .await,
         ErrorCode::ServiceUnavailable,
     );
@@ -228,15 +262,27 @@ async fn real_host_requires_local_owner_and_exact_computer_without_admin_overrid
 async fn execution_host_owner_can_manage_existing_jobs_with_historical_data() {
     let fixture = HostFixture::start().await;
     insert_session(fixture.storage.clone(), "anonymous").await;
-    insert_usage(fixture.storage.as_ref(), FOREIGN, "memory", "1").await;
-    let controls = Arc::new(DatabaseNativeJobControlStore::new(
-        fixture.storage.pool().clone(),
+    insert_usage(
+        &fixture
+            .runtime
+            .host
+            .execution
+            .as_ref()
+            .unwrap()
+            .execution_store(),
+        FOREIGN,
+        "memory",
+        "1",
+    )
+    .await;
+    let controls = Arc::new(YamlNativeJobControlStore::new(
+        fixture.runtime.config.source_path(),
     ));
     let host: Arc<dyn NativeJobHost> = fixture.host.clone();
     let service = NativeJobService::new(controls, Arc::downgrade(&host));
     let owner = Actor::regular(OWNER);
     let request = BuiltinJobListRequest {
-        computer_id: "embedded".into(),
+        computer_id: talos_types::LOCAL_COMPUTER_ID.into(),
     };
     let rows = service.list(&owner, request.clone()).await.unwrap().data;
     let job = rows

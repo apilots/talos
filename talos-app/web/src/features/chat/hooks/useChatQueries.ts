@@ -1,31 +1,16 @@
+import { useRef } from "react";
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type {
-  ModelSelection,
-  SessionInfo,
-  UserActionResponse,
-  UserPermissionMode,
-  SessionHistoryResponse,
-} from "@talos/sdk-browser";
+import { isServiceUnavailable } from "@/shared/api/is-service-unavailable";
+import { retrySessionRead } from "../session-read";
+import type { ModelSelection, SessionInfo, UserActionResponse, UserPermissionMode, SessionHistoryResponse } from "@talos/sdk-browser";
 
 import {
-  cancelActiveTurn,
-  clearSession,
-  compactSession,
-  createProject,
-  deleteProject,
-  deleteSession,
-  getActiveTurn,
-  isSessionNotFound,
-  submitTurnInput,
-  getSession,
-  listModels,
-  listProjects,
-  listSessions,
-  updateProjectName,
-  updateSessionModel,
-  updateSessionPermissionMode,
+  cancelActiveTurn, getActiveTurn, submitTurnInput,
+  clearSession, compactSession, deleteSession, getSession, listSessions,
+  createProject, deleteProject, listProjects, updateProjectName,
+  listModels, updateSessionModel, updateSessionPermissionMode,
 } from "../api";
-import { type SessionDetail } from "@/shared/api/product-queries";
+import { type SessionDetail } from "@/shared/api/computer-queries";
 import { chatKeys, invalidateSessionsQueries, useConnectionKey } from "./chat-query-keys";
 export { chatKeys, useConnectionKey } from "./chat-query-keys";
 export { useSessionHistoryQuery } from "./useSessionHistoryQuery";
@@ -34,6 +19,7 @@ import { useAppStore } from "@/shared/store/app-store";
 import { connectionScope } from "@/shared/store/connection-scope";
 import { useSelectedComputerId, useEnvironmentKey, useProductScope } from "@/features/computers";
 import { normalizeProjects } from "@/shared/store/ui-slice";
+import { isProjectRemovalPending } from "@/shared/types/domain";
 import type { ProjectView } from "@/shared/types/ui";
 
 export function useModelsQuery(nodeId?: string, agentId?: string, providerKind?: import("@talos/sdk-core").AppProtocol.AgentProviderKind) {
@@ -48,12 +34,12 @@ export function useModelsQuery(nodeId?: string, agentId?: string, providerKind?:
   });
 }
 
-export function useSessionsQuery() {
+export function useSessionsQuery(available = true) {
   const nodeId = useSelectedComputerId();
   const scope = useProductScope();
   const query = useQuery({
     queryKey: chatKeys.sessions(JSON.stringify([scope, nodeId])),
-    queryFn: () => listSessions(nodeId),
+    queryFn: available && nodeId ? () => listSessions(nodeId) : skipToken,
     refetchInterval: 5_000,
   });
 
@@ -67,18 +53,21 @@ export function useSessionsQuery() {
   };
 }
 
-export function useProjectsQuery(nodeId?: string) {
+export function useProjectsQuery(nodeId?: string, available?: boolean, view: "selection" | "sidebar" = "selection") {
   const selected = useSelectedComputerId();
   const target = nodeId ?? selected;
   const scope = useProductScope();
   return useQuery({
     queryKey: chatKeys.projects(JSON.stringify([scope, target])),
-    queryFn: target ? () => listProjects(target) : skipToken,
+    queryFn: available !== false && target ? () => listProjects(target) : skipToken,
+    select: projects => view === "sidebar" ? projects : projects.filter(project => !isProjectRemovalPending(project)),
+    // A local Computer may still be registering when it first appears.
+    refetchInterval: query => available && isServiceUnavailable(query.state.error) ? 5_000 : false,
   });
 }
 
-export function useProjectsView(nodeId?: string) {
-  const query = useProjectsQuery(nodeId);
+export function useProjectsView(nodeId?: string, available?: boolean, view: "selection" | "sidebar" = "selection") {
+  const query = useProjectsQuery(nodeId, available, view);
   const activeProjectId = useAppStore((state) => state.activeProjectId);
   const setActiveProjectId = useAppStore((state) => state.setActiveProjectId);
   const projects = normalizeProjects(query.data);
@@ -94,16 +83,33 @@ export function useProjectsView(nodeId?: string) {
 export function useSessionQuery(sessionId: string, enabled = true, { includeAgentIdentity }: { includeAgentIdentity?: boolean } = {}) {
   const connectionKey = useConnectionKey();
   const computerId = sessionRouteComputer(sessionId);
-  return useQuery({
+  const opened = useRef<string | undefined>(undefined);
+  // Only the first read of a visit and explicit retries may wake the Computer.
+  function readDetail() {
+    const visit = JSON.stringify([connectionKey, computerId, sessionId]);
+    const passive = !enabled || opened.current === visit;
+    opened.current = visit;
+    return getSession(sessionId, computerId, { includeAgentIdentity, passive });
+  }
+  const query = useQuery({
     queryKey: includeAgentIdentity
       ? chatKeys.conversation(connectionKey, sessionId)
       : chatKeys.session(connectionKey, sessionId, computerId),
-    queryFn: () => getSession(sessionId, computerId, { includeAgentIdentity }),
+    queryFn: readDetail,
+    refetchOnWindowFocus: false,
     // A bound Agent has no stored Session until the first Turn.
-    ...(includeAgentIdentity && { retry: (count, error) => count < 1 && !isSessionNotFound(error) }),
+    retry: retrySessionRead,
+    refetchOnReconnect: false,
     select: detail => detail.session,
     enabled: Boolean(sessionId) && enabled,
   });
+  return {
+    ...query,
+    refetch: () => {
+      opened.current = undefined;
+      return query.refetch();
+    },
+  };
 }
 
 export function useActiveTurnQuery(sessionId: string, enabled = true, computerId = sessionRouteComputer(sessionId)) {

@@ -38,11 +38,6 @@ fn main() {
     )
     .expect("desktop typescript fixture should be written");
     fs::write(
-        ts_path.with_file_name("worker-runtime.ts"),
-        talos_app_protocol::schema::generate_worker_runtime_typescript(),
-    )
-    .expect("worker runtime typescript fixture should be written");
-    fs::write(
         ts_path.with_file_name("file-preview.ts"),
         talos_app_protocol::schema::generate_file_preview_typescript(),
     )

@@ -27,11 +27,17 @@ pub(super) async fn lifecycle_gate_middleware(
     Ok(next.run(req).await)
 }
 
+/// Strictly in-process marker attached only when [`auth_middleware`] accepts
+/// an authenticated host relay extension. Never populated from HTTP headers.
+#[derive(Clone, Copy)]
+pub(super) struct RelayDelegatedAuth;
+
 pub(super) async fn auth_middleware(
     State(state): State<Arc<HttpApiState>>,
     mut req: axum::extract::Request,
     next: Next,
 ) -> Result<Response, StatusCode> {
+    req.extensions_mut().remove::<RelayDelegatedAuth>();
     let path = req.uri().path().to_string();
     if is_public_route(path.as_str()) || is_webui_route(path.as_str()) {
         return Ok(next.run(req).await);
@@ -45,7 +51,7 @@ pub(super) async fn auth_middleware(
         .remove::<talos_app_protocol::relay::RelayRequestIdentity>()
     {
         let actor = delegated.0;
-        if actor.auth_disabled || actor.access_token.is_some() {
+        if actor.auth_disabled || actor.access_token.is_some() || actor.user_id.trim().is_empty() {
             return Ok(ApiError::new(ErrorCode::PermissionDenied).into_response());
         }
         req.extensions_mut().insert(RequestIdentity {
@@ -56,6 +62,7 @@ pub(super) async fn auth_middleware(
             auth_disabled: false,
             access_token: None,
         });
+        req.extensions_mut().insert(RelayDelegatedAuth);
         return Ok(next.run(req).await);
     }
 
@@ -97,7 +104,6 @@ pub(super) async fn auth_middleware(
 
 fn is_public_route(path: &str) -> bool {
     path == "/health"
-        || path == "/talos/product/connect"
         || path == "/v1/mcp/oauth/callback"
         || path == "/v1/desktop/stream"
         || is_cloud_login_route(path)

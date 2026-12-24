@@ -1,11 +1,9 @@
 #[cfg(feature = "server")]
 pub mod channel_server;
 #[cfg(feature = "server")]
-mod server_product_routing;
+mod server_routing;
 #[cfg(feature = "server")]
 mod server_runtime;
-#[cfg(all(test, feature = "server"))]
-use server_runtime::start_server_after_startup;
 #[cfg(feature = "server")]
 pub use server_runtime::{run_server, TalosServerHandle, TalosServerRuntime};
 mod webui;
@@ -20,12 +18,10 @@ use talos_app_server::BackgroundTaskDrain;
 use talos_auth::AuthService;
 use talos_automation::Automation;
 use talos_config::Config;
-use talos_coordinator::CoordinatorImpl;
 use talos_error::{TalosError, TalosResult};
 use talos_gateway::Gateway;
 use talos_logging::LogGuard;
-#[cfg(feature = "server")]
-use talos_service::AgentNodeService;
+use talos_service::coordinator::Coordinator;
 use talos_service::{TalosService, TimelineEventService};
 
 pub use talos_upgrade::{ClientAccess, LocalProduct};
@@ -34,13 +30,7 @@ use tracing::info;
 #[cfg(feature = "server")]
 const TALOS_WEBUI_DIR_ENV: &str = "TALOS_WEBUI_DIR";
 
-#[cfg(feature = "server")]
-mod agent_node_rpc;
 mod agent_resource_authorization;
-mod application_native_jobs;
-mod desktop_relay;
-#[cfg(feature = "server")]
-pub use agent_node_rpc::{NodeRpcServer, RemoteNodePublisher};
 mod application_account_refresh;
 mod application_automation;
 mod application_computer_directory;
@@ -48,23 +38,25 @@ mod application_computer_identity;
 mod application_computer_retirement;
 mod application_desktop;
 mod application_host;
-#[cfg(feature = "server")]
-mod application_managed_worker;
-mod application_management_host;
-mod application_remote_resources;
+mod application_native_jobs;
 mod application_runtime;
 mod application_storage;
+mod computer_management;
+pub mod connections_client;
+#[cfg(all(test, feature = "relay-client"))]
+mod connections_e2e_tests;
+pub mod connections_session;
 mod desktop_application;
 mod desktop_cloud;
+mod desktop_enrollment;
 mod desktop_media;
-mod desktop_worker;
+mod desktop_relay;
 mod dream_memory_maintenance;
 mod host_identity;
+mod management_host;
+mod native_job_controls;
 #[cfg(feature = "relay-client")]
-mod relay_host;
-#[cfg(all(test, feature = "server"))]
-#[path = "application_server_registration_tests.rs"]
-mod server_registration_tests;
+pub mod relay_host;
 mod startup;
 
 #[cfg(test)]
@@ -88,7 +80,7 @@ impl Default for SessionOwnershipPolicy {
     }
 }
 
-/// Whether the host publishes its local Worker to the control plane.
+/// Whether the host publishes its local Computer to the control plane.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ComputerRegistration {
     #[default]
@@ -132,25 +124,22 @@ pub struct EmbeddedProductServer {
 
 #[derive(Clone)]
 pub struct TalosApplicationRuntime {
-    #[cfg(feature = "server")]
-    pub(crate) remote_publisher: agent_node_rpc::RemoteNodePublisher,
     pub(crate) host: Arc<application_host::ApplicationHost>,
     pub(crate) host_id: String,
-    pub(crate) worker: Option<talos_worker::TalosWorker>,
-    pub(crate) worker_rpc: Option<Arc<talos_worker::WorkerRpcHost>>,
+    pub(crate) execution: Option<talos_service::runtime::ExecutionRuntime>,
+    pub(crate) execution_host: Option<Arc<talos_service::runtime::ExecutionHost>>,
     pub(crate) resource_stop: tokio_util::sync::CancellationToken,
     _resource_stop_guard: Arc<tokio_util::sync::DropGuard>,
-    pub(crate) worker_registration: Arc<tokio::sync::Mutex<Option<talos_worker::RegisteredWorker>>>,
-    pub(crate) worker_failures: tokio::sync::watch::Sender<Option<talos_error::ApiError>>,
+    pub(crate) connections_session:
+        Arc<tokio::sync::Mutex<Option<crate::connections_session::ConnectionsSession>>>,
+    pub(crate) registration_failures: tokio::sync::watch::Sender<Option<talos_error::ApiError>>,
     pub config: Config,
     pub service: Arc<TalosService>,
     pub event_service: Arc<TimelineEventService>,
     pub auth_service: Arc<dyn AuthService>,
     pub gateway: Arc<dyn Gateway>,
-    pub coordinator: Arc<CoordinatorImpl>,
-    #[cfg(feature = "server")]
-    pub node_service: Option<AgentNodeService>,
-    #[cfg(all(test, feature = "server"))]
+    pub coordinator: Arc<Coordinator>,
+    #[cfg(test)]
     pub(crate) session_store: Arc<dyn talos_store::session::SessionStore>,
     automation: Automation,
     _native_job_host: Arc<dyn talos_service::NativeJobHost>,
@@ -214,14 +203,15 @@ pub async fn run_embedded_app_server(
     Ok(EmbeddedAppServer { log_guard, runtime })
 }
 
-/// Open existing product definitions without starting Worker, Sync, registration or schedulers.
+/// Open existing product definitions without starting execution, Sync, registration or schedulers.
 pub async fn run_embedded_product_server(
     options: Option<&TalosServerOptions>,
-    manage_worker: bool,
+    manage_execution: bool,
 ) -> TalosResult<EmbeddedProductServer> {
     let log_guard = startup::prepare_startup(options)?;
     let config = load_runtime_config()?;
-    let runtime = application_runtime::build_product_runtime(config, None, manage_worker).await?;
+    let runtime =
+        application_runtime::build_product_runtime(config, None, manage_execution).await?;
     Ok(EmbeddedProductServer { log_guard, runtime })
 }
 
@@ -260,7 +250,7 @@ pub fn exit_with_error(context: &str, error: TalosError) -> ! {
 /// Stops local execution and drains product delivery before subscriptions close.
 /// The runtime alone owns final Coordinator and Provider teardown.
 struct ProductDeliveryDrain {
-    worker: talos_worker::TalosWorker,
+    execution: talos_service::runtime::ExecutionRuntime,
     service: Arc<TalosService>,
     automation: Automation,
 }
@@ -271,10 +261,10 @@ impl BackgroundTaskDrain for ProductDeliveryDrain {
         let result = self.automation.shutdown().await;
         self.service.begin_execution_drain();
         let result =
-            application_automation::combine(result, self.worker.stop_execution(timeout).await);
+            application_automation::combine(result, self.execution.stop_execution(timeout).await);
         application_automation::combine(
             result,
-            application_automation::drain_product_delivery(&self.service, timeout).await,
+            application_automation::drain_execution_delivery(&self.service, timeout).await,
         )
     }
 }
@@ -322,9 +312,9 @@ async fn run_json_rpc_stdio_after_startup(
     let desktop_host_bridge = if desktop_host_name.is_some() {
         let bridge = talos_app_server::DesktopHostBridge::new();
         runtime
-            .worker
+            .execution
             .as_ref()
-            .expect("Computer composition owns its embedded Worker")
+            .expect("Computer composition owns its embedded execution runtime")
             .browser()
             .set_backend(talos_browser::NativeBrowser::new(bridge.clone()))?;
         Some(bridge)
@@ -336,10 +326,10 @@ async fn run_json_rpc_stdio_after_startup(
     let app = Arc::new(
         talos_app_server::TalosApplicationAdapter::new(service.clone(), replay_limit)
             .with_drain_provider(Box::new(ProductDeliveryDrain {
-                worker: runtime
-                    .worker
+                execution: runtime
+                    .execution
                     .clone()
-                    .expect("Computer composition owns its embedded Worker"),
+                    .expect("Computer composition owns its embedded execution runtime"),
                 service: service.clone(),
                 automation: runtime.automation.clone(),
             }))
@@ -370,9 +360,7 @@ async fn run_json_rpc_stdio_after_startup(
         validator,
         talos_app_server::AppServerConfig {
             desktop_host: desktop_host_bridge,
-            capabilities: talos_app_protocol::requests::ServerCapabilities {
-                relay: cfg!(feature = "relay-client"),
-            },
+            capabilities: talos_app_protocol::requests::ServerCapabilities { relay: false },
             auth_enabled: config.gateway.auth,
             cloud_auth_url: Some(config.cloud.web_base_url.clone()),
             ..talos_app_server::AppServerConfig::default()
@@ -398,16 +386,12 @@ async fn run_json_rpc_stdio_after_startup(
 
 /// Product capability discovery reports assembly, independently of account settings.
 #[cfg(any(feature = "server", feature = "relay-client", test))]
-pub(crate) fn product_capability_routes(owner: talos_types::NodeType) -> axum::Router {
-    let relay = match owner {
-        talos_types::NodeType::Personal => cfg!(feature = "relay-client"),
-        talos_types::NodeType::Managed => cfg!(feature = "relay"),
-    };
+pub(crate) fn product_capability_routes(_policy: talos_types::RuntimePolicy) -> axum::Router {
     axum::Router::new().route(
         "/v1/capabilities",
         axum::routing::get(move || async move {
             axum::Json(talos_types::ApiResponse::success(
-                talos_app_protocol::requests::ServerCapabilities { relay },
+                talos_app_protocol::requests::ServerCapabilities { relay: false },
             ))
         }),
     )
@@ -465,4 +449,7 @@ fn apply_runtime_options(mut config: Config, options: Option<&TalosServerOptions
 #[path = "lib_tests.rs"]
 mod tests;
 
-pub use talos_worker::run_browser_mcp;
+#[cfg(test)]
+mod agent_inventory_isolation_tests;
+
+pub use talos_service::runtime::run_browser_mcp;

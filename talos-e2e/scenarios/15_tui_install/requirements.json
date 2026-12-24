@@ -2,7 +2,6 @@
   "default": {
     "commands": [
       "cargo",
-      "protoc",
       "curl",
       "tar",
       "python3"

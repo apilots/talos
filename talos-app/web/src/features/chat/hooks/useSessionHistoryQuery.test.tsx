@@ -3,7 +3,7 @@ import { createQueryWrapper } from "@/shared/test/query-wrapper";
 import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { SessionHistoryResponse } from "@talos/sdk-browser";
+import { TalosApiError, type SessionHistoryResponse } from "@talos/sdk-browser";
 import { appendHistoryTurn } from "../session-history-pages";
 import { chatKeys, useSessionHistoryQuery, useConnectionKey } from "./useChatQueries";
 import { sessionHistory } from "../__tests__/streaming-fixtures";
@@ -15,7 +15,7 @@ vi.mock("@/shared/store/app-store", () => ({
 }));
 afterEach(() => { cleanup(); mocks.read.mockReset(); });
 function harness() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0, gcTime: 0 } } });
   return createQueryWrapper(client);
 }
 function page(seq: number, nextCursor: string | null): SessionHistoryResponse {
@@ -24,11 +24,38 @@ function page(seq: number, nextCursor: string | null): SessionHistoryResponse {
   value.data[0].identity.turnId = `turn-${seq}`;
   return { ...value, nextCursor, lastStableEventId: `ev_${seq}` };
 }
+it("recovers the initial live replay cursor after a transient timeout", async () => {
+  mocks.read.mockRejectedValueOnce(new TalosApiError({ code: "timeout", message: "Timeout", localization: null }))
+    .mockResolvedValueOnce(page(10, null));
+  const { result } = renderHook(() => useSessionHistoryQuery("session-1"), { wrapper: harness() });
+  await waitFor(() => expect(result.current.isSuccess).toBe(true));
+  expect(result.current.data?.lastStableEventId).toBe("ev_10");
+  expect(mocks.read).toHaveBeenCalledTimes(2);
+});
+
+it.each(["serviceUnavailable", "conflict"] as const)("stops after a single retry for %s", async code => {
+  const error = new TalosApiError({ code, message: "Unavailable", localization: null });
+  mocks.read.mockRejectedValue(error);
+  const { result } = renderHook(() => useSessionHistoryQuery("session-1"), { wrapper: harness() });
+  await waitFor(() => expect(result.current.error).toBe(error));
+  expect(mocks.read).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  new TalosApiError({ code: "permissionDenied", message: "Denied", localization: null }),
+  new TalosApiError({ code: "conflict", message: "Removed", localization: { type: "computerRegistrationRemoved" } }),
+])("preserves business failures without retrying ($code)", async error => {
+  mocks.read.mockRejectedValue(error);
+  const { result } = renderHook(() => useSessionHistoryQuery("session-1"), { wrapper: harness() });
+  await waitFor(() => expect(result.current.error).toBe(error));
+  expect(mocks.read).toHaveBeenCalledOnce();
+});
+
 it("loads the latest page first and prepends older Turns without rewinding live replay", async () => {
   mocks.read.mockResolvedValueOnce(page(20, "older")).mockResolvedValueOnce(page(10, null));
   const { result } = renderHook(() => useSessionHistoryQuery("session-1"), { wrapper: harness() });
   await waitFor(() => expect(result.current.isSuccess).toBe(true));
-  expect(mocks.read).toHaveBeenCalledExactlyOnceWith("session-1", undefined);
+  expect(mocks.read).toHaveBeenCalledExactlyOnceWith("session-1", undefined, null, true);
   expect(result.current.data?.data.map(turn => turn.completedEventSeq)).toEqual([20]);
   act(() => result.current.fetchNextPage());
   await waitFor(() => expect(mocks.read).toHaveBeenLastCalledWith("session-1", undefined, "older"));
@@ -65,7 +92,7 @@ it("fills a new multi-page gap before merging retained history", async () => {
   await waitFor(() => expect(result.current.isSuccess).toBe(true));
   mocks.read.mockResolvedValueOnce(page(30, "gap")).mockResolvedValueOnce({ ...page(20, null), data: [page(20, null).data[0], page(10, null).data[0]] });
   await act(() => result.current.refetch());
-  expect(mocks.read).toHaveBeenLastCalledWith("session-1", undefined, "gap");
+  expect(mocks.read).toHaveBeenLastCalledWith("session-1", undefined, "gap", true);
   await waitFor(() => expect(result.current.data?.data.map(turn => turn.completedEventSeq)).toEqual([10, 20, 30]));
 });
 it("discards retained history when clear removes the previous terminal", async () => {

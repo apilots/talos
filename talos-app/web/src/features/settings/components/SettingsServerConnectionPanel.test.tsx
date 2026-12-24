@@ -43,7 +43,7 @@ it("shows the live Desktop connection and puts the account ID behind diagnostics
     authStatus: "authenticated" as const,
     authUsername: "Example account",
     userId: "user_internal",
-    workerRuntimeState: { kind: "restarting" as const, message: null },
+    desktopRuntimeState: { kind: "restarting" as const, message: null },
   };
   const descriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
   const writeText = vi.fn().mockResolvedValue(undefined);
@@ -61,7 +61,7 @@ it("shows the live Desktop connection and puts the account ID behind diagnostics
     await waitFor(() => expect(screen.getByRole("button", { name: "Copied" })).toBeTruthy());
     expect(writeText).toHaveBeenCalledWith("user_internal");
     rerender(<SettingsServerConnectionPanel {...result.current} connection={{
-      ...connection, workerRuntimeState: { kind: "ready", message: null },
+      ...connection, desktopRuntimeState: { kind: "ready", message: null },
     }} />);
     expect(screen.getByText("Connected")).toBeTruthy();
   } finally {

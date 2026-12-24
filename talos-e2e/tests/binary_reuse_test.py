@@ -50,11 +50,11 @@ chmod +x "target/$profile/$name"
         self.assertFalse((self.root/'calls').exists())
 
     def test_repeated_binary_preparation_builds_each_owner_once(self):
-        r=self.run_shell('build_server_binary\nbuild_server_binary\nbuild_worker_binary\nbuild_worker_binary\nbuild_app_server_binaries\nbuild_app_server_binaries')
+        r=self.run_shell('build_server_binary\nbuild_server_binary\nbuild_connections_binary\nbuild_connections_binary\nbuild_app_server_binaries\nbuild_app_server_binaries')
         self.assertEqual(r.returncode,0,r.stderr)
         calls=(self.root/'calls').read_text().splitlines()
         self.assertEqual(len(calls),4,calls)
-        for owner in ['talos-server','talos-worker-bin','app-server','talos-app-server-test-client']:
+        for owner in ['talos-server','talos-connections-bin','app-server','talos-app-server-test-client']:
             self.assertEqual(sum(f'-p {owner} --bin ' in call for call in calls),1)
 
     def test_missing_neighbor_builds_only_matching_profile_sandbox(self):

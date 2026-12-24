@@ -27,7 +27,7 @@ it.each([true, false])("restores the existing work area for a selected computer 
   fixture.available = available;
   useAppStore.setState({ sidebarOpen: true });
   show("/");
-  fixture.selectedId = "selected-worker";
+  fixture.selectedId = "selected-computer";
   fireEvent(window, new Event("resize"));
   expect(screen.queryByRole("heading", { name: "Choose a computer" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Sidebar action" })).toBeVisible();
@@ -43,12 +43,4 @@ it.each(["/settings/models", "/computers", "/sessions/history"])("keeps %s acces
   show(path);
   expect(screen.getByText("Page content")).toBeVisible();
   expect(screen.queryByRole("heading", { name: "Choose a computer" })).not.toBeInTheDocument();
-});
-
-it("hides the sidebar Talo link and redirects direct navigation for an ordinary account", () => {
-  useAppStore.getState().setConnection({ authStatus: "authenticated", authRole: "user", accountType: "Pro" });
-  useAppStore.setState({ sidebarOpen: true });
-  show("/talo");
-  expect(screen.queryByRole("link", { name: "Talo" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("heading", { name: "Talo page" })).not.toBeInTheDocument();
 });

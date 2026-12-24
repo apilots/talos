@@ -1,4 +1,4 @@
-"""Secretless upstream for real Automation Tool/Service/Worker acceptance.
+"""Secretless upstream for real Automation Tool/Service/Execution acceptance.
 
 Only the model protocol is controlled. All business mutations and observations
 use the real SDK; files coordinate model streaming with the test driver.

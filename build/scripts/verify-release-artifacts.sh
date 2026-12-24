@@ -33,8 +33,8 @@ verify_server_config_template() {
     echo "Missing server binary in ${archive_path}" >&2
     exit 1
   fi
-  if ! tar -tzf "${archive_path}" | grep -E '^(\./)?bin/talos-worker$' >/dev/null; then
-    echo "Missing worker binary in ${archive_path}" >&2
+  if ! tar -tzf "${archive_path}" | grep -E '^(\./)?bin/talos-connections$' >/dev/null; then
+    echo "Missing connections binary in ${archive_path}" >&2
     exit 1
   fi
   if [[ "$(basename "${archive_path}")" == *linux* ]] \
@@ -50,8 +50,8 @@ verify_server_config_template() {
     echo "Missing server SQLite migrations in ${archive_path}" >&2
     exit 1
   fi
-  if ! tar -tzf "${archive_path}" | grep -E '^(\./)?conf/migrations/postgres/README.md$' >/dev/null; then
-    echo "Missing server PostgreSQL migration placeholder in ${archive_path}" >&2
+  if ! tar -tzf "${archive_path}" | grep -E '^(\./)?webui/index\.html$' >/dev/null; then
+    echo "Missing server WebUI assets in ${archive_path}" >&2
     exit 1
   fi
 }
@@ -72,22 +72,33 @@ verify_native() {
     echo "Missing ${product} binary in ${archive_path}" >&2
     exit 1
   fi
-  if [[ "$(basename "${archive_path}")" == *linux* ]] \
-    && ! tar -tzf "${archive_path}" | grep -E '^bin/talos-linux-sandbox-launcher$' >/dev/null; then
-    echo "Missing Linux sandbox launcher in ${archive_path}" >&2
-    exit 1
-  fi
   if ! tar -tzf "${archive_path}" | grep -E '^conf/talos.yaml$' >/dev/null; then
     echo "Missing ${product} config template in ${archive_path}" >&2
     exit 1
   fi
-  if ! tar -tzf "${archive_path}" | grep -E '^conf/migrations/sqlite/.+\.sql$' >/dev/null; then
-    echo "Missing ${product} SQLite migrations in ${archive_path}" >&2
-    exit 1
-  fi
-  if ! tar -tzf "${archive_path}" | grep -E '^conf/migrations/postgres/README.md$' >/dev/null; then
-    echo "Missing ${product} PostgreSQL migration placeholder in ${archive_path}" >&2
-    exit 1
+  if [[ "${product}" == "Connections" ]]; then
+    if tar -tzf "${archive_path}" | grep -E '^(\./)?bin/talos-linux-sandbox-launcher$' >/dev/null; then
+      echo "Unexpected Linux sandbox launcher in ${archive_path}" >&2
+      exit 1
+    fi
+    if tar -tzf "${archive_path}" | grep -E '^(\./)?conf/migrations/' >/dev/null; then
+      echo "Unexpected SQLite migrations in ${archive_path}" >&2
+      exit 1
+    fi
+    if ! tar -tzf "${archive_path}" | grep -E '^webui/index\.html$' >/dev/null; then
+      echo "Missing ${product} WebUI assets in ${archive_path}" >&2
+      exit 1
+    fi
+  else
+    if [[ "$(basename "${archive_path}")" == *linux* ]] \
+      && ! tar -tzf "${archive_path}" | grep -E '^bin/talos-linux-sandbox-launcher$' >/dev/null; then
+      echo "Missing Linux sandbox launcher in ${archive_path}" >&2
+      exit 1
+    fi
+    if ! tar -tzf "${archive_path}" | grep -E '^conf/migrations/sqlite/.+\.sql$' >/dev/null; then
+      echo "Missing ${product} SQLite migrations in ${archive_path}" >&2
+      exit 1
+    fi
   fi
 }
 
@@ -123,11 +134,6 @@ verify_macos_app_server() {
   local sqlite_migrations="${mount_dir}/Talos.app/Contents/Resources/conf/migrations/sqlite"
   if ! find "${sqlite_migrations}" -maxdepth 1 -name '*.sql' -print -quit | grep -q .; then
     echo "Missing packaged macOS SQLite migrations: ${sqlite_migrations}" >&2
-    exit 1
-  fi
-  local postgres_migrations="${mount_dir}/Talos.app/Contents/Resources/conf/migrations/postgres"
-  if [[ ! -f "${postgres_migrations}/README.md" ]]; then
-    echo "Missing packaged macOS PostgreSQL migration placeholder: ${postgres_migrations}" >&2
     exit 1
   fi
 
@@ -181,8 +187,8 @@ case "${VERIFY_TARGET}" in
   tui)
     verify_native tui TUI talos
     ;;
-  worker)
-    verify_native worker Worker talos-worker
+  connections)
+    verify_native connections Connections talos-connections
     ;;
   desktop-mac)
     require_file "${PRODUCT_DIR}/desktop-mac/Talos-*.dmg"
@@ -208,7 +214,7 @@ case "${VERIFY_TARGET}" in
     )
     verify_server_config_template
     verify_native tui TUI talos
-    verify_native worker Worker talos-worker
+    verify_native connections Connections talos-connections
     verify_macos_app_server
     verify_linux_app_server
 

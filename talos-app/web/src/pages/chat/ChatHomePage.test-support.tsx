@@ -12,7 +12,6 @@ export { renderWithQueryClient as render } from "@/shared/test/query-wrapper";
 let testProjects = createDefaultProjects();
 const composer = vi.hoisted(() => ({ real: false, nextSession: 0, catalog: vi.fn<(nodeId?: string, agentId?: string) => import("@talos/sdk-browser").ModelListResponse | Error | null | undefined>() }));
 const startTurn = vi.hoisted(() => vi.fn());
-const computer = vi.hoisted(() => ({ phase: undefined as "ready" | "sleeping" | undefined }));
 const createProjectMutateAsync = vi.fn();
 export const setActiveProjectIdMock = vi.fn((projectId: string) => {
   useAppStore.setState({ activeProjectId: projectId });
@@ -23,7 +22,7 @@ vi.mock("@/features/chat", async (importOriginal) => {
   return { ...actual,
   ChatComposer: (props: ComponentProps<typeof actual.ChatComposer>) => {
     if (composer.real) return <actual.ChatComposer {...props} />;
-    const { activeProjectId, automationCommands, computerPicker, onPermissionModeChange, onSend,
+    const { activeProjectId, automationCommands, onPermissionModeChange, onSend,
       permissionMode, reasoningLevel, selectedModel } = props;
     return (
     <div>
@@ -33,7 +32,6 @@ vi.mock("@/features/chat", async (importOriginal) => {
       <span data-testid="composer-reasoning">{reasoningLevel}</span>
       <span data-testid="composer-permission">{permissionMode}</span>
       <button onClick={() => onPermissionModeChange?.("approveForMe")}>Approve for me</button>
-      <button disabled={!computerPicker?.cloudAvailable} onClick={() => computerPicker?.onChange("cloudTalo")}>Switch to Cloud Talo</button>
       <button onClick={() => void onSend([])}>Send</button>
       <button onClick={() => void onSend([], "goal")}>Send Goal</button>
       <button onClick={() => void onSend([], "loop")}>Send Loop</button>
@@ -83,7 +81,6 @@ beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.clearAllMocks();
   startTurn.mockReset().mockResolvedValue({ turnId: "turn-1", messageId: "message-1" });
-  computer.phase = undefined;
   composer.catalog.mockReset();
   composer.real = false; composer.nextSession = 0;
   setTalosClientFactory(() => ({ agentProviders: { list: vi.fn().mockResolvedValue({ data: [{ providerKind: "kernel", available: true }] }) }, turns: { start: startTurn }, fs: { gitCheckout: vi.fn().mockResolvedValue({ checkout: null }) }, automation: { commandCatalog: vi.fn().mockResolvedValue({ data: [] }) } }) as unknown as TalosWebClient);
@@ -115,14 +112,10 @@ vi.mock("@/features/computers", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/features/computers")>();
   return {
     ...actual,
-    useComputers: () => ({ selectedId: "embedded", selected: { available: true } }),
-    useManagedWorkerStatus: () => ({ status: { isEnabled: true, data: {
-      enabled: Boolean(computer.phase),
-      instance: computer.phase ? { nodeId: "talo", conversationSessionId: "reserved-talo-session", phase: computer.phase } : null,
-    } } }),
+    useComputers: () => ({ selectedId: "local", selected: { available: true } }),
     useProductScope: () => "test-scope",
     ComputerContext: () => null,
   };
 });
 
-export { composer, startTurn, computer };
+export { composer, startTurn };

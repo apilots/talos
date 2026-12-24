@@ -176,7 +176,7 @@ describe("Session tracing", () => {
       clockSegments: [
         {
           segmentId: "seg",
-          sourceNodeId: "worker",
+          sourceNodeId: "computer",
           startedAt: 1,
           relation: "turnStart",
           observedThroughOffsetMs: 1500,

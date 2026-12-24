@@ -9,8 +9,8 @@ sys.stdout = sys.stderr
 
 import websockets
 
-# Match Browser Use's existing CDP connection budget and the Worker's cleanup
-# budget. The outer Worker invocation/process deadline remains authoritative if
+# Match Browser Use's existing CDP connection budget and the runtime's cleanup
+# budget. The outer invocation/process deadline remains authoritative if
 # a dependency does not cooperate with asyncio cancellation.
 START_TIMEOUT_SECONDS = 15
 STOP_TIMEOUT_SECONDS = 5

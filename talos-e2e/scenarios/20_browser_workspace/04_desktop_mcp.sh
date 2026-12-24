@@ -10,5 +10,5 @@ node "${REPO_ROOT}/build/plugins/snapshot.mjs" "${REPO_ROOT}/plugins/apilots-mcp
 prepare_binary TALOS_E2E_APP_SERVER_BIN app-server app-server
 [[ -x "${TALOS_E2E_APP_SERVER_BIN}" ]] || { echo "Current app-server binary is required" >&2; exit 1; }
 pnpm --dir "${TALOS_APP_DIR}/desktop" build:main
-node "${TALOS_E2E_DIR}/scripts/browser-worker/build-native.mjs" mcp
-python3 "${TALOS_E2E_DIR}/scripts/browser-worker/native_mcp.py"
+node "${TALOS_E2E_DIR}/scripts/browser-runtime/build-native.mjs" mcp
+python3 "${TALOS_E2E_DIR}/scripts/browser-runtime/native_mcp.py"

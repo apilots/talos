@@ -98,7 +98,7 @@ fn decodes_profile_read_params() {
         .expect("profile read request should decode");
     assert!(matches!(
         request.params,
-        ClientRequestParams::ProfileRead(ProfileReadRequest {})
+        ClientRequestParams::ProfileRead(ProfileReadRequest { node_id: None })
     ));
 }
 
@@ -325,19 +325,20 @@ fn automation_notification_is_a_session_invalidation_without_runtime_identity() 
 #[test]
 fn product_scope_binds_typed_defaults_and_rejects_conflicting_targets() {
     let mut request = ClientRequestParams::ModelList(ModelListRequest::default());
-    request.bind_computer_target("worker-a").unwrap();
-    assert_eq!(request.computer_target(), Some("worker-a"));
-    assert!(request.bind_computer_target("worker-b").is_err());
+    request.bind_computer_target("computer-a").unwrap();
+    assert_eq!(request.computer_target(), Some("computer-a"));
+    assert!(request.bind_computer_target("computer-b").is_err());
 }
 
 #[test]
 fn product_scope_never_rebinds_session_identity() {
     let mut request = ClientRequestParams::SessionGet(SessionGetRequest {
+        passive: false,
         session_id: "saved-session".into(),
         include_agent_identity: false,
     });
     let before = request.clone();
-    request.bind_computer_target("worker-a").unwrap();
+    request.bind_computer_target("computer-a").unwrap();
     assert_eq!(request, before);
 }
 
@@ -356,9 +357,10 @@ fn jsonrpc_product_scope_survives_round_trip_independently_of_credentials() {
 }
 
 #[test]
-fn agent_management_preserves_public_identity_outside_product_scope() {
+fn agent_management_binds_computer_target_from_alias() {
     let agent_ref = json!({"nodeId":"personal-computer", "agentId":"reviewer"});
     for (method, params) in [
+        ("agentProvider/list", json!({"nodeId":"personal-computer"})),
         ("agent/list", json!({"nodeId":"personal-computer"})),
         ("agent/read", json!({"agentRef":agent_ref})),
         (
@@ -375,12 +377,23 @@ fn agent_management_preserves_public_identity_outside_product_scope() {
         ),
     ] {
         let mut request = ClientRequest::decode(method, Some(params)).unwrap().params;
-        assert_eq!(request.computer_target(), None, "{method}");
-        let before = request.clone();
+        assert_eq!(
+            request.computer_target(),
+            Some("personal-computer"),
+            "{method}"
+        );
+        assert!(request.bind_computer_target("other").is_err(), "{method}");
         request
-            .bind_computer_target_from_alias("embedded", Some("personal-computer"))
+            .bind_computer_target_from_alias(
+                talos_types::LOCAL_COMPUTER_ID,
+                Some("personal-computer"),
+            )
             .unwrap();
-        assert_eq!(request, before, "{method}");
+        assert_eq!(
+            request.computer_target(),
+            Some(talos_types::LOCAL_COMPUTER_ID),
+            "{method}"
+        );
     }
 }
 
@@ -395,7 +408,10 @@ fn preview_source_binds_only_an_authenticated_computer_alias() {
     assert_eq!(request.computer_target(), Some("personal-computer"));
     assert!(request.bind_computer_target("other").is_err());
     request
-        .bind_computer_target_from_alias("embedded", Some("personal-computer"))
+        .bind_computer_target_from_alias(talos_types::LOCAL_COMPUTER_ID, Some("personal-computer"))
         .unwrap();
-    assert_eq!(request.computer_target(), Some("embedded"));
+    assert_eq!(
+        request.computer_target(),
+        Some(talos_types::LOCAL_COMPUTER_ID)
+    );
 }

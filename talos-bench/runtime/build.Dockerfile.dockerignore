@@ -4,8 +4,8 @@
 talos-rs/target/
 !deploy/
 !deploy/docker/
-!deploy/docker/talos-worker/
-!deploy/docker/talos-worker/chromium-seccomp.json
+!deploy/docker/talos-server/
+!deploy/docker/talos-server/chromium-seccomp.json
 !conf/
 !conf/talos-prod.yaml
 !conf/migrations/

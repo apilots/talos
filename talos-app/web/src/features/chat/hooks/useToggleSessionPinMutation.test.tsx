@@ -6,7 +6,7 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { SessionInfo, SessionListEntry } from "@talos/sdk-browser";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { SessionDetail } from "@/shared/api/product-queries";
+import type { SessionDetail } from "@/shared/api/computer-queries";
 import type { ConnectionState } from "@/features/connection/store";
 import { connectionScope } from "@/shared/store/connection-scope";
 import { chatKeys } from "./useChatQueries";

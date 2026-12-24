@@ -18,7 +18,30 @@ async fn session_change<T: serde::de::DeserializeOwned>(
             Body::from(body.to_string())
         })
         .unwrap();
-    let http = test_router(test_state(false).await)
+    async fn initial_state(compact: bool) -> Arc<HttpApiState> {
+        if !compact {
+            return test_state(false).await;
+        }
+        let mut fixture = running_agent_events("mock-session", "initial-turn").await;
+        let last = fixture.events.last().unwrap();
+        fixture.events.push(CanonicalAgentEvent {
+            identity: last.identity.clone(),
+            sequence: last.sequence + 1,
+            occurred_at: 2,
+            payload: CanonicalAgentEventPayload::TurnCompleted(
+                talos_agent_api::AgentTurnCompleted {
+                    stop_reason: talos_agent_api::AgentStopReason::EndTurn,
+                },
+            ),
+        });
+        build_test_state(TestStateConfig {
+            execution_fixture: Some(fixture),
+            ..Default::default()
+        })
+        .await
+    }
+    let compact = matches!(&method, ClientMethod::SessionCompact);
+    let http = test_router(initial_state(compact).await)
         .oneshot(request)
         .await
         .unwrap();
@@ -28,7 +51,7 @@ async fn session_change<T: serde::de::DeserializeOwned>(
         .unwrap()
         .params;
     let rpc = rpc_body(
-        test_state(false).await.as_ref(),
+        initial_state(compact).await.as_ref(),
         &talos_service::Actor::regular("static-token"),
         params,
     )
@@ -141,7 +164,7 @@ async fn test_get_and_put_web_search_config_handlers() {
     let update_response = put_config_handler(
         State(state.clone()),
         Some(axum::extract::Extension(admin_auth())),
-        super::super::product_scope::ProductQuery(talos_types::WorkspaceInfoRequest::default()),
+        super::super::request_scope::ProductQuery(talos_types::WorkspaceInfoRequest::default()),
         Json(talos_types::ConfigValue::WebSearch(Box::new(
             web_search.clone(),
         ))),
@@ -159,7 +182,7 @@ async fn test_get_and_put_web_search_config_handlers() {
     let get_response = get_config_handler(
         State(state),
         Some(axum::extract::Extension(admin_auth())),
-        super::super::product_scope::ProductQuery(talos_types::WorkspaceInfoRequest::default()),
+        super::super::request_scope::ProductQuery(talos_types::WorkspaceInfoRequest::default()),
         Path("webSearch".to_string()),
     )
     .await
@@ -175,17 +198,17 @@ async fn test_get_and_put_web_search_config_handlers() {
 }
 
 #[tokio::test]
-async fn test_config_handler_allows_authorized_regular_worker_user() {
+async fn test_config_handler_allows_authorized_regular_user() {
     let config = test_config();
     let state = test_state_with_config(config, false).await;
     let response = put_config_handler(
         State(state),
         Some(axum::extract::Extension(test_auth())),
-        super::super::product_scope::ProductQuery(talos_types::WorkspaceInfoRequest::default()),
+        super::super::request_scope::ProductQuery(talos_types::WorkspaceInfoRequest::default()),
         Json(talos_types::ConfigValue::WebSearch(Box::default())),
     )
     .await
-    .expect("authorized Worker users can configure their environment");
+    .expect("authorized users can configure their environment");
     assert_eq!(
         expect_success(response.0),
         talos_types::ConfigResponse::WebSearch {
@@ -207,7 +230,7 @@ async fn test_profile_handler_returns_shared_profile_response() {
     let data: talos_types::ProfileReadResponse = shared_get(
         &test_state(false).await,
         "/v1/profile",
-        rpc_test_params!(read_profile, talos_types::ProfileReadRequest {}),
+        rpc_test_params!(read_profile, talos_types::ProfileReadRequest::default()),
     )
     .await;
     assert_eq!(data.session_count, 1);
@@ -237,6 +260,7 @@ async fn test_get_session_handler_returns_not_found_for_unknown_session() {
         .get_session(
             &crate::server::access::shared_actor(&test_auth()),
             talos_types::SessionGetRequest {
+                passive: false,
                 session_id: "unknown-session".to_string(),
                 include_agent_identity: false,
             },
@@ -268,6 +292,7 @@ async fn test_get_session_handler_returns_session_usage() {
         ),
     ] {
         let request = talos_types::SessionGetRequest {
+            passive: false,
             session_id: "mock-session".into(),
             include_agent_identity: expected_agent.is_some(),
         };
@@ -345,15 +370,16 @@ async fn test_compact_session_handler_returns_session_payload() {
     .await
     {
         assert_eq!(data.session.id, "mock-session");
-        assert_eq!(data.session.message_count, 1);
+        // The existing execution turn remains visible after compaction.
+        assert_eq!(data.session.message_count, 2);
     }
 }
 
 #[tokio::test]
 async fn test_compact_session_handler_maps_active_turn_to_conflict() {
-    let worker_fixture = running_agent_events("mock-session", "turn-running").await;
+    let execution_fixture = running_agent_events("mock-session", "turn-running").await;
     let state = build_test_state(TestStateConfig {
-        worker_fixture: Some(worker_fixture),
+        execution_fixture: Some(execution_fixture),
         ..Default::default()
     })
     .await;
@@ -415,7 +441,7 @@ async fn test_put_and_get_memory_file_handlers_roundtrip() {
         State(state.clone()),
         test_actor(),
         Path("2026-04-04".to_string()),
-        super::super::product_scope::ProductJson(talos_types::MemoryFileWriteRequest {
+        super::super::request_scope::ProductJson(talos_types::MemoryFileWriteRequest {
             node_id: None,
             date: "2026-04-04".to_string(),
             content: canonical_memory("stable fact"),
@@ -459,7 +485,7 @@ async fn test_put_and_get_memory_file_handlers_roundtrip() {
 
 #[tokio::test]
 async fn test_http_and_app_server_adapters_share_service_contract() {
-    use super::super::product_scope::ProductQuery;
+    use super::super::request_scope::ProductQuery;
     use talos_app_protocol::errors::INVALID_PARAMS;
 
     let (config, workspace_dir) = isolated_test_config();
@@ -498,11 +524,11 @@ async fn test_http_and_app_server_adapters_share_service_contract() {
 async fn test_plugin_http_and_app_server_adapters_share_service_contract() {
     use talos_config::PluginsRuntimeConfig;
     use talos_plugin::{PluginManager, PluginStateStore};
+    use talos_service::manager::plugins::PluginManagerService;
     use talos_types::{
         MarketplaceSourceInput, PluginKind, PluginSearchRefreshPolicy, PluginSearchRequest,
         PluginSearchStatusFilter, PluginSourceAddRequest,
     };
-    use talos_worker::manager::plugins::PluginManagerService;
 
     let temp = tempfile::tempdir().expect("temp dir should exist");
     let repo = temp.path().join("repo");
@@ -536,7 +562,7 @@ Use this skill for protocol contract verification.
             let prepared = owner.prepare(servers.into_iter().map(Into::into).collect())?;
             Ok(Box::new(move || prepared.publish()))
         }),
-        talos_worker::manager::plugins::McpCredentialStore::new(temp.path().join("credentials")),
+        talos_service::manager::plugins::McpCredentialStore::new(temp.path().join("credentials")),
     );
     let state = build_test_state(TestStateConfig {
         base_config: config,
@@ -548,7 +574,7 @@ Use this skill for protocol contract verification.
     let added = add_plugin_source_handler(
         State(state.clone()),
         test_actor(),
-        super::super::product_scope::ProductJson(PluginSourceAddRequest {
+        super::super::request_scope::ProductJson(PluginSourceAddRequest {
             node_id: None,
             source: MarketplaceSourceInput::LocalFolder {
                 path: repo,
@@ -689,7 +715,7 @@ Use this skill for protocol contract verification.
         list_mcp_servers_handler(
             State(state.clone()),
             test_actor(),
-            super::super::product_scope::ProductQuery(talos_types::McpServerListRequest {
+            super::super::request_scope::ProductQuery(talos_types::McpServerListRequest {
                 node_id: None,
                 cursor: None,
                 limit: Some(1),
@@ -722,7 +748,7 @@ Use this skill for protocol contract verification.
     assert!(list_mcp_servers_handler(
         State(state),
         test_actor(),
-        super::super::product_scope::ProductQuery(talos_types::McpServerListRequest {
+        super::super::request_scope::ProductQuery(talos_types::McpServerListRequest {
             node_id: None,
             cursor: None,
             limit: Some(0)
@@ -800,44 +826,32 @@ async fn project_list_http_and_rpc_filter_retained_projects_by_actor_and_compute
         user_id: "other-user".into(),
         ..test_auth()
     };
-    let directory = tempfile::tempdir().unwrap().path().join("retained-project");
-    let projects = StorageProjectStore::in_memory().await.unwrap();
-    // The remote computer has no registered worker, and neither binding needs a live directory.
+    let temp = tempfile::tempdir().unwrap();
+    let directory = temp.path().join("retained-project");
+    let projects = SqliteProjectStore::in_memory().await.unwrap();
     let local = projects
-        .create_project_on_node("local-project", &directory, &owner.user_id, "embedded")
-        .await
-        .unwrap();
-    let remote = projects
-        .create_project_on_node(
-            "remote-project",
-            &directory,
-            &owner.user_id,
-            "offline-worker",
-        )
+        .create_project_for_owner("local-project", &directory, &owner.user_id)
         .await
         .unwrap();
     let other_proj = projects
-        .create_project_on_node(
-            "other-project",
-            &directory,
-            &other.user_id,
-            "offline-worker",
-        )
+        .create_project_for_owner("other-project", &directory, &other.user_id)
         .await
         .unwrap();
+    let execution_projects = vec![local.clone(), other_proj.clone()];
     let state = build_test_state(TestStateConfig {
         project_store: Some(Arc::new(projects)),
+        execution_projects,
         ..Default::default()
     })
     .await;
-    let app = HttpServer::product_routes().with_state(state.clone());
+    let app = HttpServer::computer_routes().with_state(state.clone());
     let adapter = TalosApplicationAdapter::new(state.app.clone(), 32);
 
     let public_id = "ad2353e8-d6b5-4347-a925-a962934228b5";
     for (authorized_local, expected) in [
-        (Some(public_id), vec![local.project_id.as_str()]),
-        (Some("different-computer"), vec![]),
-        (None, vec![]),
+        (Some(public_id), Some(vec![local.project_id.as_str()])),
+        (Some("different-computer"), None),
+        (None, None),
     ] {
         let mut scope = crate::SelectedComputer {
             computer_id: public_id.into(),
@@ -856,26 +870,36 @@ async fn project_list_http_and_rpc_filter_retained_projects_by_actor_and_compute
             )
             .await
             .unwrap();
-        let listed: ProjectListResponse = response_success_json(response).await;
-        assert_eq!(
-            listed
-                .projects
-                .iter()
-                .map(|p| p.project_id.as_str())
-                .collect::<Vec<_>>(),
-            expected
-        );
+        if let Some(expected) = expected {
+            let listed: ProjectListResponse = response_success_json(response).await;
+            assert_eq!(
+                listed
+                    .projects
+                    .iter()
+                    .map(|p| p.project_id.as_str())
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        } else {
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        }
     }
-    let local_project = (local.project_id.as_str(), "embedded");
-    let remote_project = (remote.project_id.as_str(), "offline-worker");
-    let other_project = (other_proj.project_id.as_str(), "offline-worker");
+    let local_project = (local.project_id.as_str(), talos_types::LOCAL_COMPUTER_ID);
+    let other_project = (
+        other_proj.project_id.as_str(),
+        talos_types::LOCAL_COMPUTER_ID,
+    );
     let cases: &[(_, _, &[_])] = &[
-        (&owner, Some("offline-worker"), &[remote_project]),
-        (&owner, Some("embedded"), &[local_project]),
-        (&owner, None, &[local_project, remote_project]),
-        (&other, Some("offline-worker"), &[other_project]),
-        (&other, Some("embedded"), &[]),
-        (&other, None, &[other_project]),
+        (
+            &owner,
+            Some(talos_types::LOCAL_COMPUTER_ID),
+            &[local_project],
+        ),
+        (
+            &other,
+            Some(talos_types::LOCAL_COMPUTER_ID),
+            &[other_project],
+        ),
     ];
     for &(actor, node_id, expected) in cases {
         let uri = match node_id {
@@ -927,6 +951,29 @@ async fn project_list_http_and_rpc_filter_retained_projects_by_actor_and_compute
         let rpc: ProjectListResponse = serde_json::from_value(rpc.body).unwrap();
         assert_eq!(rpc, http, "RPC list for {}, {node_id:?}", actor.user_id);
     }
+    // Project details require the owning Computer even when the binding is retained.
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/v1/projects?nodeId=offline-computer")
+                .extension(owner.clone())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_ne!(response.status(), StatusCode::OK);
+    assert!(adapter
+        .dispatch(
+            &talos_service::Actor::regular(owner.user_id),
+            ClientRequest::decode(
+                "project/list",
+                Some(serde_json::json!({ "nodeId": "offline-computer" })),
+            )
+            .unwrap(),
+        )
+        .await
+        .is_err());
 }
 
 #[tokio::test]

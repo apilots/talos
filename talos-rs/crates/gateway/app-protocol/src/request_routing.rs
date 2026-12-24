@@ -17,6 +17,9 @@ macro_rules! read_target {
     ($req:expr, req_node_id) => {
         Some($req.node_id.as_str())
     };
+    ($req:expr, agent_ref_node_id) => {
+        Some($req.agent_ref.node_id.as_str())
+    };
     ($req:expr, opt_node_id) => {
         $req.node_id.as_deref()
     };
@@ -38,6 +41,9 @@ macro_rules! bind_target {
     };
     ($req:expr, $target_val:expr, $alias:expr, req_node_id) => {
         bind_required_target(&mut $req.node_id, $target_val, $alias)
+    };
+    ($req:expr, $target_val:expr, $alias:expr, agent_ref_node_id) => {
+        bind_required_target(&mut $req.agent_ref.node_id, $target_val, $alias)
     };
     ($req:expr, $target_val:expr, $alias:expr, opt_node_id) => {
         bind_optional_target(&mut $req.node_id, $target_val, $alias)
@@ -113,10 +119,9 @@ fn bind_optional_target(
     target: &str,
     alias: Option<&str>,
 ) -> talos_error::TalosResult<()> {
-    if value
-        .as_deref()
-        .is_some_and(|value| value != target && value != "embedded" && Some(value) != alias)
-    {
+    if value.as_deref().is_some_and(|value| {
+        value != target && value != talos_types::LOCAL_COMPUTER_ID && Some(value) != alias
+    }) {
         return Err(talos_error::TalosError::authorization_denied());
     }
     *value = Some(target.into());
@@ -128,7 +133,7 @@ fn bind_required_target(
     target: &str,
     alias: Option<&str>,
 ) -> talos_error::TalosResult<()> {
-    if value != target && value != "embedded" && Some(value.as_str()) != alias {
+    if value != target && value != talos_types::LOCAL_COMPUTER_ID && Some(value.as_str()) != alias {
         return Err(talos_error::TalosError::authorization_denied());
     }
     *value = target.into();

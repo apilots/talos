@@ -89,7 +89,7 @@ impl PermissionPickerState {
         let items = OPTIONS
             .iter()
             .map(|&(mode, description)| {
-                let label = mode.map_or("Worker default", permission_mode_label);
+                let label = mode.map_or("Runtime default", permission_mode_label);
                 let current = if mode == self.current {
                     " (current)"
                 } else {

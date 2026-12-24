@@ -5,7 +5,6 @@ import os
 from pathlib import Path
 import re
 import shutil
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -18,18 +17,35 @@ import yaml
 from playwright.sync_api import expect, sync_playwright
 
 from automation_model_fixture import assert_selection, prepare
-from e2e_net import allocate_ephemeral_port as free_port, start_http_server, wait_for as _wait_for
+from e2e_net import allocate_ephemeral_port as free_port, api_data, http_json_response, start_http_server, wait_for as _wait_for
 from lifecycle import stop_processes
 from session_pinning import verify_session_pinning
-from automation_observation import definition as worker_definition, events as worker_events, worker_database
+from automation_observation import definition as node_definition, events as execution_events, node_database
 
 ROOT = Path(__file__).resolve().parents[2]
 REPORT = Path(os.environ['TALOS_SCENARIO_REPORT_DIR'])
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'computer_workspace'))
 from deletion_auth_fixture import Handler as ContractAuthHandler, TOKENS, USERS
-from fixture import Cluster, data, http, wait_for_enrolled_computer
 
 AUTH_TOKEN = 'e2e-automation-admin'
+
+
+def http(url, body=None, token=None, timeout=30, *, method=None):
+    return http_json_response(url, body, token=token, timeout=timeout, method=method)[1]
+
+
+def data(response):
+    return api_data(response, 'HTTP API failed')
+
+
+def wait_for_enrolled_computer(read_local_id, description):
+    def enrolled_id():
+        node_id = read_local_id()
+        return node_id if node_id and node_id != 'local' else None
+
+    node_id = wait_for(enrolled_id, description)
+    assert str(uuid.UUID(node_id)) == node_id, f'{description} returned non-canonical UUID: {node_id}'
+    return node_id
 
 
 def wait_for(probe, description, seconds=40):
@@ -37,11 +53,11 @@ def wait_for(probe, description, seconds=40):
 
 
 def definition(database, mode, marker):
-    return worker_definition(worker_database(Path(database).parent.parent), mode, marker)
+    return node_definition(node_database(Path(database).parent.parent), mode, marker)
 
 
 def user_inputs(database, session):
-    return [row['payload']['data'] for row in worker_events(worker_database(Path(database).parent.parent), session)
+    return [row['payload']['data'] for row in execution_events(node_database(Path(database).parent.parent), session)
             if row['payload']['type'] == 'messageCompleted' and row['payload']['data']['role'] == 'user']
 
 
@@ -133,8 +149,13 @@ def home_retry(page, origin, database, fixture, project, computer_id):
         page.wait_for_url(lambda url: urlsplit(str(url)).path == session_path)
         assert parse_qs(urlsplit(page.url).query).get('computerId') == [computer_id]
         assert len(submissions) == 2 and submissions[0] == submissions[1], submissions
+
+        def read_session(path):
+            # The browser's test hostname only resolves inside Chromium.
+            return data(http(origin.replace('talos-http.test', '127.0.0.1', 1) + path, token=AUTH_TOKEN))
+
         pinning = verify_session_pinning(
-            page, origin, database, submissions[0][1]['sessionId'], project['name'], REPORT,
+            page, origin, read_session, original['sessionId'], project['name'], REPORT,
         )
         (fixture / f'{marker}.release-busy').touch()
         expect(page.get_by_text('Ordinary User Turn finished', exact=True)).to_be_visible(timeout=30000)
@@ -301,7 +322,7 @@ def complete(page, database, fixture, mode, entry):
     wait_for(lambda: (fixture / f'{marker}.work-1').exists(), mode + ' automatic work')
     running = definition(database, mode, marker)
     assert running['latest_turn_id']
-    started = next(row['occurred_at'] for row in worker_events(worker_database(Path(database).parent.parent), running['session_id'])
+    started = next(row['occurred_at'] for row in execution_events(node_database(Path(database).parent.parent), running['session_id'])
                    if row['turn_id'] == running['latest_turn_id'] and row['payload']['type'] == 'turnStarted')
     assert started >= task['created_at'] + 10, (task, started)
     expect(row).to_be_visible()
@@ -352,7 +373,6 @@ def run(home):
     home.joinpath('.env').write_text('')
     processes = []
     logs = []
-    topology = Cluster()
     TOKENS[AUTH_TOKEN] = {**USERS['alice'], 'user_id': 'user-1', 'role': 'admin'}
     auth, _, _ = start_http_server(ContractAuthHandler)
     try:
@@ -364,6 +384,32 @@ def run(home):
             return process
         model = start('model', ['python3', str(ROOT / 'talos-e2e/scripts/automation_model_fixture.py'), 'serve', str(fixture)])
         wait_for(lambda: (fixture / 'port').exists() if model.poll() is None else False, 'controlled upstream')
+        connections_port = free_port()
+        connections_home = home / 'connections'
+        (connections_home / 'conf').mkdir(parents=True)
+        connections_config_path = connections_home / 'conf/talos.yaml'
+        connections_config = yaml.safe_load((ROOT / 'conf/talos-dev.yaml').read_text())
+        connections_config['gateway'].update(host='127.0.0.1', port=connections_port, auth=True)
+        connections_config['cloud'].update(
+            api_base_url=f'http://127.0.0.1:{auth.server_port}',
+            web_base_url=f'http://127.0.0.1:{auth.server_port}',
+            agent_base_url=f'http://127.0.0.1:{connections_port}',
+            agent_trusted_ca_file=None,
+        )
+        connections_config_path.write_text(yaml.safe_dump(connections_config, sort_keys=False))
+        connections_env = {**os.environ, 'TALOS_HOME': str(connections_home),
+                           'TALOS_CONFIG': str(connections_config_path), 'TALOS_RESOURCE_DIR': str(ROOT)}
+        connections = start('connections', [os.environ.get('TALOS_E2E_CONNECTIONS_BIN',
+                                          str(ROOT / 'talos-rs/target/debug/talos-connections'))], connections_env)
+        connections_origin = f'http://127.0.0.1:{connections_port}'
+        def connections_healthy():
+            assert connections.poll() is None, 'talos-connections exited; inspect connections.log'
+            try:
+                return urllib.request.urlopen(connections_origin + '/health', timeout=1).status == 200
+            except OSError:
+                return False
+        wait_for(connections_healthy, 'talos-connections', 30)
+
         config_path = home / 'conf/talos.yaml'
         config_path.parent.mkdir()
         prepare(ROOT / 'conf/talos-dev.yaml', config_path, int((fixture / 'port').read_text()))
@@ -375,12 +421,7 @@ def run(home):
         config['gateway'].update(host='127.0.0.1', port=port)
         config['gateway']['auth'] = True
         config['cloud']['api_base_url'] = f'http://127.0.0.1:{auth.server_port}'
-        config['cloud'].update(agent_base_url=f'https://127.0.0.1:{topology.rpc_port}',
-                               agent_trusted_ca_file=str(topology.cert))
-        config['agent_node']['control_plane'] = {
-            'bind_address': f'127.0.0.1:{topology.rpc_port}',
-            'tls_certificate_file': str(topology.cert), 'tls_private_key_file': str(topology.key),
-        }
+        config['cloud'].update(agent_base_url=connections_origin, agent_trusted_ca_file=None)
         config_path.write_text(yaml.safe_dump(config, sort_keys=False))
         env = {**os.environ, 'TALOS_HOME': str(home), 'TALOS_CONFIG': str(config_path),
                'TALOS_RESOURCE_DIR': str(ROOT), 'TALOS_WEBUI_DIR': str(ROOT / 'talos-app/web/dist')}
@@ -398,8 +439,17 @@ def run(home):
         assert user['user_id'] == 'user-1' and user['role'] == 'admin', user
         computer_id = wait_for_enrolled_computer(
             lambda: data(http(origin + '/v1/computers/local', token=AUTH_TOKEN))['nodeId'],
-            'Administrator-owned local Worker enrollment',
+            'Administrator-owned local Computer enrollment',
         )
+        wait_for(lambda: data(http(origin + '/v1/computers/' + computer_id, token=AUTH_TOKEN))['available'],
+                 'Local Computer available')
+        def projects():
+            status, body = http_json_response(origin + '/v1/projects?nodeId=' + computer_id,
+                                              token=AUTH_TOKEN, computer_id=computer_id)
+            assert status == 200, f"Available Computer project read failed with HTTP {status}"
+            return data(body)['projects']
+
+        projects()
         project_directory = home / 'admission-project'
         project_directory.mkdir()
         with urllib.request.urlopen(urllib.request.Request(origin + '/v1/projects',
@@ -408,12 +458,10 @@ def run(home):
                          'x-talos-computer': computer_id})) as response:
             assert response.status == 200
             project = json.load(response)['data']['project']
-        with urllib.request.urlopen(urllib.request.Request(origin + '/v1/projects?nodeId=' + computer_id,
-                headers={'Authorization': 'Bearer ' + AUTH_TOKEN, 'x-talos-computer': computer_id})) as response:
-            listed = json.load(response)['data']['projects']
-            assert any(item['project_id'] == project['project_id'] for item in listed), (
-                'Created project missing from selected Computer list', project.get('nodeId'),
-                [item.get('nodeId') for item in listed], computer_id)
+        listed = projects()
+        assert any(item['project_id'] == project['project_id'] for item in listed), (
+            'Created project missing from selected Computer list', project.get('nodeId'),
+            [item.get('nodeId') for item in listed or []], computer_id)
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(executable_path=os.environ.get('TALOS_E2E_CHROME_BIN',
                 '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'), headless=True,
@@ -446,7 +494,6 @@ def run(home):
             stop_processes([process], grace=15)
         for log in logs:
             log.close()
-        topology.close()
         for name in ('errors.jsonl', 'retired-streams.jsonl'):
             if (fixture / name).exists():
                 shutil.copy2(fixture / name, REPORT / name)

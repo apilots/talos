@@ -1,11 +1,11 @@
 //! Authorize embedded file access against the persisted Session.
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::session::{SessionRecord, SessionStore};
+use talos_store::session::{SessionBinding, SessionStore};
 
 pub(crate) async fn authorize_local_session(
     sessions: &dyn SessionStore,
     context: &agent_protocol::AgentSessionContext,
-) -> TalosResult<SessionRecord> {
+) -> TalosResult<SessionBinding> {
     let session_id = &context.session_id;
     let session = sessions
         .get_session_record(session_id)
@@ -18,7 +18,6 @@ pub(crate) async fn authorize_local_session(
     if context.agent_id != session.agent_id
         || context.workspace.user_id != namespace
         || context.workspace.workspace_id != session.workspace_id
-        || session.execution_node_id != "embedded"
     {
         return Err(denied());
     }

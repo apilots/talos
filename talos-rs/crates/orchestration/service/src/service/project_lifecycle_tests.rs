@@ -51,6 +51,14 @@ async fn assert_project_deletion(
         .await
         .unwrap_err()
         .is_code(talos_error::ErrorCode::Conflict));
+    assert_eq!(
+        service
+            .get_project(actor, project_id)
+            .await
+            .unwrap()
+            .project_id,
+        project_id
+    );
     service
         .files
         .delete(actor, talos_types::FileDeleteRequest { file_id })
@@ -59,55 +67,8 @@ async fn assert_project_deletion(
     service.delete_project(actor, project_id).await.unwrap();
 }
 
-pub(super) async fn registered_node(
-    service: &TalosService,
-    actor: &Actor,
-    node_type: talos_types::NodeType,
-) -> String {
-    let registered = service
-        .nodes
-        .create_node(
-            actor,
-            crate::CreateNodeRequest {
-                display_name: "Offline Worker".into(),
-                endpoint: None,
-                owner_user_id: None,
-                credential_expires_at: chrono::Utc::now().timestamp() + 3600,
-            },
-        )
-        .await
-        .unwrap();
-    let principal = service
-        .nodes
-        .server()
-        .unwrap()
-        .authenticate_registration(&agent_protocol::NodeAuth {
-            node_id: registered.node.node_id.clone(),
-            token: registered.credential.token,
-        })
-        .await
-        .unwrap();
-    service
-        .nodes
-        .server()
-        .unwrap()
-        .register(
-            &principal,
-            agent_protocol::RegisterParams {
-                node_type,
-                system_info: None,
-                deployments: vec![agent_protocol::Deployment {
-                    agent_id: "default".into(),
-                }],
-            },
-        )
-        .await
-        .unwrap();
-    registered.node.node_id
-}
-
 #[tokio::test]
-async fn offline_project_keeps_metadata_until_worker_confirms_no_files() {
+async fn local_project_details_are_persisted_in_project_store() {
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     let (service, _) = test_application_with_storage(
         TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
@@ -117,64 +78,130 @@ async fn offline_project_keeps_metadata_until_worker_confirms_no_files() {
         storage.clone(),
     )
     .await;
-    let projects = StorageProjectStore::new(storage).await.unwrap();
+    let projects = SqliteProjectStore::new(storage).await.unwrap();
     let actor = Actor::regular("member-user");
     let directory = tempfile::tempdir().unwrap();
-    let remote = registered_node(&service, &actor, talos_types::NodeType::Managed).await;
-    for node in ["embedded", remote.as_str()] {
-        // Ownership is registered, while no execution transport or directory is available.
-        let project = projects
-            .create_project_on_node(
-                "Retained project",
-                &directory.path().join(node),
-                &actor.user_id,
-                node,
-            )
-            .await
-            .unwrap();
-        let other = Actor::regular("other-user");
-        assert!(service
-            .delete_project(&other, &project.project_id)
-            .await
-            .is_err());
-        let info = service
-            .get_project(&actor, &project.project_id)
-            .await
-            .unwrap();
-        assert_eq!(info.directory, project.directory);
-        let listed = service
-            .list_projects(
-                &actor,
-                talos_types::ProjectListRequest {
-                    node_id: Some(node.into()),
-                },
-            )
-            .await
-            .unwrap();
-        assert_eq!(listed, vec![info]);
-        if node != "embedded" {
-            assert!(service
-                .delete_project(&actor, &project.project_id)
-                .await
-                .unwrap_err()
-                .is_code(talos_error::ErrorCode::ServiceUnavailable));
-            assert!(projects
-                .get_project(&project.project_id)
-                .await
-                .unwrap()
-                .is_some());
-            continue;
-        }
-        service
-            .delete_project(&actor, &project.project_id)
-            .await
-            .unwrap();
-        assert!(projects
+    let project = service
+        .create_project(
+            &actor,
+            talos_types::ProjectCreateRequest {
+                node_id: None,
+                name: "Original".into(),
+                directory: directory.path().to_path_buf(),
+            },
+        )
+        .await
+        .unwrap();
+    let first = service
+        .get_project(&actor, &project.project_id)
+        .await
+        .unwrap();
+    assert_eq!(first.name, "Original");
+    assert_eq!(first.directory, directory.path().canonicalize().unwrap());
+    let binding = projects
+        .get_project(&project.project_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(binding.name, "Original");
+    assert_eq!(binding.directory, directory.path().canonicalize().unwrap());
+    let renamed = service
+        .patch_project(
+            &actor,
+            &project.project_id,
+            talos_types::ProjectPatch {
+                name: Some("Updated".into()),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(renamed.name, "Updated");
+    assert_eq!(renamed.directory, directory.path().canonicalize().unwrap());
+    assert_eq!(
+        projects
             .get_project(&project.project_id)
             .await
             .unwrap()
-            .is_none());
-    }
+            .unwrap()
+            .name,
+        "Updated"
+    );
+    assert_eq!(
+        service
+            .get_project(&actor, &project.project_id)
+            .await
+            .unwrap(),
+        renamed
+    );
+    assert_eq!(
+        service
+            .list_projects(
+                &actor,
+                talos_types::ProjectListRequest {
+                    node_id: Some(talos_types::LOCAL_COMPUTER_ID.into()),
+                }
+            )
+            .await
+            .unwrap(),
+        vec![renamed]
+    );
+    assert!(service
+        .delete_project(&Actor::regular("other-user"), &project.project_id)
+        .await
+        .is_err());
+    service
+        .delete_project(&actor, &project.project_id)
+        .await
+        .unwrap();
+    assert!(projects
+        .get_project(&project.project_id)
+        .await
+        .unwrap()
+        .is_none());
+}
+
+#[tokio::test]
+async fn project_stores_full_details_and_directory_can_be_reused_after_deletion() {
+    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
+    let (service, _) = test_application_with_storage(
+        TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
+        Arc::new(TestAgentCoordinator {}),
+        configured_test_config(),
+        None,
+        storage.clone(),
+    )
+    .await;
+    let projects = SqliteProjectStore::new(storage).await.unwrap();
+    let actor = Actor::regular("member-user");
+    let directory = tempfile::tempdir().unwrap();
+    let request = talos_types::ProjectCreateRequest {
+        node_id: None,
+        name: "Project".into(),
+        directory: directory.path().to_owned(),
+    };
+    let project = service
+        .create_project(&actor, request.clone())
+        .await
+        .unwrap();
+    let binding = projects
+        .get_project(&project.project_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(binding.name, "Project");
+    assert_eq!(binding.directory, project.directory);
+    assert!(service
+        .create_project(&actor, request.clone())
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::Conflict));
+    service
+        .delete_project(&actor, &project.project_id)
+        .await
+        .unwrap();
+    let replacement = service.create_project(&actor, request).await.unwrap();
+    assert_ne!(replacement.project_id, project.project_id);
+    assert_eq!(replacement.directory, project.directory);
 }
 
 #[tokio::test]
@@ -206,7 +233,7 @@ async fn project_record_can_be_deleted_after_its_validated_directory_is_removed(
         .is_code(talos_error::ErrorCode::ResourceNotFound));
 }
 
-async fn remote_files() -> (
+async fn embedded_files_fixture() -> (
     tempfile::TempDir,
     TalosService,
     Arc<SqliteStorage>,
@@ -217,52 +244,35 @@ async fn remote_files() -> (
     let mut config = configured_test_config()
         .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().to_owned()));
     config.apply_derived_paths();
-    let catalog = talos_worker::manager::files::FileService::open_standalone(&config)
-        .await
-        .unwrap();
-    let manager = talos_worker::manager::Manager::new(
-        Arc::new(std::sync::RwLock::new(config.clone())),
-        Some(home.path().into()),
-    )
-    .with_files(Some(catalog));
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     let (service, _) = test_application_with_storage(
         TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
-        crate::test_support::with_worker_environment(
-            Arc::new(TestAgentCoordinator {}),
-            Arc::new(manager),
-        ),
+        Arc::new(TestAgentCoordinator {}),
         config,
         None,
         storage.clone(),
     )
     .await;
     let actor = Actor::regular("member-user");
-    let remote = registered_node(&service, &actor, talos_types::NodeType::Managed).await;
+    let remote = "foreign-computer".to_string();
 
     (home, service, storage, actor, remote)
 }
 
 #[tokio::test]
-async fn remote_project_files_block_deletion_until_the_owning_manager_is_empty() {
-    let (home, service, storage, mut actor, remote) = remote_files().await;
-    actor.selected_computer = Some(remote.clone());
-    let projects = StorageProjectStore::new(storage.clone()).await.unwrap();
-    let project = projects
-        .create_project_on_node("remote", home.path(), &actor.user_id, &remote)
+async fn remote_project_files_and_local_files_enforce_project_isolation() {
+    let (home, service, _storage, actor, remote) = embedded_files_fixture().await;
+    let project = service
+        .create_project(
+            &actor,
+            talos_types::ProjectCreateRequest {
+                node_id: None,
+                name: "local".into(),
+                directory: home.path().to_path_buf(),
+            },
+        )
         .await
         .unwrap();
-    // Historical embedded uploads may still reference a project now bound to a remote Worker.
-    sqlx::query(
-        "INSERT INTO files (file_id, owner_user_id, project_id, storage_id, object_key,
-            original_filename, mime_type, size_bytes, status, metadata_json, created_at, updated_at)
-         VALUES ('legacy', ?, ?, 'local', 'legacy', 'legacy.md', 'text/markdown', 1, 'ready', '{}', 1, 1)",
-    )
-    .bind(&actor.user_id)
-    .bind(&project.project_id)
-    .execute(storage.pool())
-    .await
-    .unwrap();
     let request = project_upload(&project.project_id);
     let scope = request.scope.clone();
     let data = Bytes::from(vec![
@@ -270,7 +280,7 @@ async fn remote_project_files_block_deletion_until_the_owning_manager_is_empty()
         agent_protocol::managed_files::FILE_CHUNK_BYTES + 1
     ]);
     let mut elsewhere = actor.clone();
-    elsewhere.selected_computer = Some("embedded".into());
+    elsewhere.selected_computer = Some(remote);
     assert!(service
         .files
         .upload(&elsewhere, request.clone(), Box::pin(stream::empty()))
@@ -307,23 +317,34 @@ async fn remote_project_files_block_deletion_until_the_owning_manager_is_empty()
         .await
         .unwrap();
     assert_eq!(content.bytes, data);
-    assert_project_deletion(&service, &actor, &project.project_id, uploaded.file_id).await;
-    let preserved: String =
-        sqlx::query_scalar("SELECT project_id FROM files WHERE file_id = 'legacy'")
-            .fetch_one(storage.pool())
-            .await
-            .unwrap();
-    assert_eq!(preserved, project.project_id);
+    assert!(service
+        .delete_project(&actor, &project.project_id)
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::Conflict));
+    service
+        .files
+        .delete(
+            &actor,
+            talos_types::FileDeleteRequest {
+                file_id: uploaded.file_id,
+            },
+        )
+        .await
+        .unwrap();
+    service
+        .delete_project(&actor, &project.project_id)
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
 async fn session_library_and_file_operations_ignore_foreign_routes() {
     use talos_types::*;
-    let (_home, service, storage, actor, remote) = remote_files().await;
-    let sessions = DatabaseSessionStore::new(storage.clone()).await.unwrap();
+    let (_home, service, storage, actor, remote) = embedded_files_fixture().await;
+    let sessions = SqliteSessionStore::new(storage.clone()).await.unwrap();
     let mut row = crate::test_support::test_session_record("library");
     row.user_id = actor.user_id.clone();
-    row.execution_node_id = "embedded".into();
     sessions.insert_session_record(&row).await.unwrap();
     let request = talos_types::FileUploadRequest {
         filename: "note.md".into(),
@@ -336,51 +357,50 @@ async fn session_library_and_file_operations_ignore_foreign_routes() {
     };
     let mut selected = actor.clone();
     selected.selected_computer = Some(remote.clone());
-    let foreign = service
+    assert!(service
         .files
         .upload(&selected, request.clone(), body())
         .await
-        .unwrap()
-        .file;
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::ResourceNotFound));
     let local = service
         .files
-        .upload(&actor, request.clone(), body())
+        .upload(&actor, request, body())
         .await
         .unwrap()
         .file;
     let personal = talos_types::FileListRequest::default();
-    assert_eq!(
-        service
-            .files
-            .list(&selected, personal.clone())
-            .await
-            .unwrap()
-            .data,
-        vec![foreign.clone()]
-    );
+    assert!(service
+        .files
+        .list(&selected, personal.clone())
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::ResourceNotFound));
     assert_eq!(
         service.files.list(&actor, personal).await.unwrap().data,
         vec![local.clone()]
     );
-    let id = foreign.file_id.clone();
-    let mut embedded = actor.clone();
-    embedded.selected_computer = Some("embedded".into());
-    for (target, file) in [(&embedded, &foreign), (&selected, &local)] {
-        let read = FileReadRequest {
-            file_id: file.file_id.clone(),
-        };
-        assert!(service.files.read(target, read.clone()).await.is_err());
-        assert!(service.files.read_content(target, read).await.is_err());
-        assert!(service
-            .files
-            .read_preview_range(target, &file.file_id, 0..2)
-            .await
-            .is_err());
-    }
+    let id = local.file_id.clone();
+    let mut local_scope = actor.clone();
+    local_scope.selected_computer = Some(talos_types::LOCAL_COMPUTER_ID.into());
+    let read = FileReadRequest {
+        file_id: id.clone(),
+    };
+    assert!(service.files.read(&selected, read.clone()).await.is_err());
+    assert!(service
+        .files
+        .read_content(&selected, read.clone())
+        .await
+        .is_err());
+    assert!(service
+        .files
+        .read_preview_range(&selected, &id, 0..2)
+        .await
+        .is_err());
     assert!(service
         .files
         .update(
-            &embedded,
+            &selected,
             FileUpdateRequest {
                 file_id: id.clone(),
                 tags: Some(vec!["changed".into()]),
@@ -392,7 +412,7 @@ async fn session_library_and_file_operations_ignore_foreign_routes() {
     assert!(service
         .files
         .delete(
-            &embedded,
+            &selected,
             FileDeleteRequest {
                 file_id: id.clone()
             }
@@ -406,20 +426,20 @@ async fn session_library_and_file_operations_ignore_foreign_routes() {
         },
     };
     assert!(service
-        .prepare_file_preview(&embedded, preview(None))
+        .prepare_file_preview(&selected, preview(None))
         .await
         .is_err());
     assert!(service
-        .prepare_file_preview(&embedded, preview(Some(remote.clone())))
+        .prepare_file_preview(&local_scope, preview(Some(remote)))
         .await
         .is_err());
     let grant = service
-        .prepare_file_preview(&actor, preview(Some(remote)))
+        .prepare_file_preview(&local_scope, preview(None))
         .await
         .unwrap();
     let part = service
         .read_file_preview(
-            &embedded,
+            &local_scope,
             FilePreviewReadRequest {
                 preview_id: grant.preview_id,
                 resource_path: grant.entry_path,
@@ -431,17 +451,9 @@ async fn session_library_and_file_operations_ignore_foreign_routes() {
         .unwrap();
     assert_eq!(part.data.as_ref(), b"hel");
     assert_eq!(
-        service
-            .files
-            .read(&selected, FileReadRequest { file_id: id })
-            .await
-            .unwrap()
-            .file,
-        foreign
+        service.files.read(&local_scope, read).await.unwrap().file,
+        local
     );
-    let payload = serde_json::json!({"type":"messageBlockCompleted","data":{"block":{"content":{"type":"userContent","data":[{"fileId":foreign.file_id},{"fileId":local.file_id}]}}}});
-    sqlx::query("INSERT INTO agent_events(session_id,turn_id,sequence,occurred_at,persisted_at,payload_json) VALUES ('library','turn',1,1,1,?)")
-        .bind(payload.to_string()).execute(storage.pool()).await.unwrap();
     let page = |cursor| talos_types::FileListRequest {
         session_id: Some("library".into()),
         limit: Some(1),
@@ -455,6 +467,119 @@ async fn session_library_and_file_operations_ignore_foreign_routes() {
         .unwrap_err()
         .is_code(talos_error::ErrorCode::ResourceNotFound));
     let first = service.files.list(&actor, page(None)).await.unwrap();
-    assert_eq!(first.data, vec![local]);
+    assert!(
+        first.data.is_empty(),
+        "Unreferenced uploads are outside the session library"
+    );
     assert!(first.next_cursor.is_none());
+}
+
+#[tokio::test]
+async fn project_delete_is_blocked_by_registered_session_until_removed() {
+    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
+    let (service, store) = test_application_with_storage(
+        TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
+        Arc::new(TestAgentCoordinator {}),
+        configured_test_config(),
+        None,
+        storage.clone(),
+    )
+    .await;
+    let projects = SqliteProjectStore::new(storage).await.unwrap();
+    let actor = Actor::regular("member-user");
+    let directory = tempfile::tempdir().unwrap();
+    let project = service
+        .create_project(
+            &actor,
+            talos_types::ProjectCreateRequest {
+                node_id: None,
+                name: "Bound".into(),
+                directory: directory.path().into(),
+            },
+        )
+        .await
+        .unwrap();
+    let mut session = crate::test_support::test_session_record("bound-session");
+    session.user_id = actor.user_id.clone();
+    session.project_id = Some(project.project_id.clone());
+    store.insert_session_record(&session).await.unwrap();
+
+    assert!(service
+        .delete_project(&actor, &project.project_id)
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::Conflict));
+    assert_eq!(
+        service
+            .get_project(&actor, &project.project_id)
+            .await
+            .unwrap()
+            .session_count,
+        1
+    );
+
+    assert!(service.delete_session(&actor, &session.id).await.unwrap());
+    service
+        .delete_project(&actor, &project.project_id)
+        .await
+        .unwrap();
+    assert!(projects
+        .get_project(&project.project_id)
+        .await
+        .unwrap()
+        .is_none());
+}
+
+#[tokio::test]
+async fn project_patch_and_delete_enforce_owner_isolation() {
+    let (service, _store) = test_application_mode(TestAgentExecutionMode::ExecutionFailed).await;
+    let owner = Actor::regular("owner-user");
+    let other = Actor::regular("other-user");
+    let directory = tempfile::tempdir().unwrap();
+    let project = service
+        .create_project(
+            &owner,
+            talos_types::ProjectCreateRequest {
+                node_id: None,
+                name: "Private".into(),
+                directory: directory.path().into(),
+            },
+        )
+        .await
+        .unwrap();
+
+    assert!(service
+        .get_project(&other, &project.project_id)
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::ResourceNotFound));
+    assert!(service
+        .patch_project(
+            &other,
+            &project.project_id,
+            talos_types::ProjectPatch {
+                name: Some("Hijacked".into()),
+            },
+        )
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::ResourceNotFound));
+    assert!(service
+        .delete_project(&other, &project.project_id)
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::ResourceNotFound));
+
+    assert_eq!(
+        service
+            .get_project(&owner, &project.project_id)
+            .await
+            .unwrap()
+            .name,
+        "Private"
+    );
+    service
+        .delete_project(&owner, &project.project_id)
+        .await
+        .unwrap();
 }

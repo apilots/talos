@@ -34,7 +34,7 @@ pub struct ResolvedNativeJobs {
 }
 
 /// Existing host ownership checks stay in app composition, never imported by
-/// orchestration Service. An arbitrary worker computer does not own Server jobs.
+/// orchestration Service. Non-owner computers do not own Server jobs.
 pub trait NativeJobHost: Send + Sync {
     fn resolve_owned<'a>(
         &'a self,

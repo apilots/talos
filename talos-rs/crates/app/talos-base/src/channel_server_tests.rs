@@ -185,7 +185,7 @@ impl ChannelApplicationService for MockApplicationService {
                     }
                     let error = TalosError::new(
                         talos_error::ErrorCode::RunCleanupUnconfirmed,
-                        "Worker cleanup remains unconfirmed.",
+                        "Execution cleanup remains unconfirmed.",
                     )
                     .to_api_error();
                     let mut notice = timeline_event(event.clone());

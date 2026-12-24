@@ -1,4 +1,4 @@
-"""Real public relay callbacks, SDK PKCE, credentials and MCP execution on outbound Worker."""
+"""Real public relay callbacks, SDK PKCE, credentials and MCP execution on outbound Computer."""
 from pathlib import Path
 import json
 import os
@@ -11,7 +11,7 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlparse,parse_qs,urlencode
 import yaml
-from fixture import ROOT,free_port,data,http,require,wait_for
+from fixture import ROOT,free_port,data,http,require,require_loopback_listeners,wait_for
 from scenarios import passed
 from environment import EnvironmentCluster
 from registration import start_ingress
@@ -21,15 +21,17 @@ class OAuthCluster(EnvironmentCluster):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.ingress=f'https://127.0.0.1:{free_port()}'
-    def start_control_plane(self):
-        super().start_control_plane()
+    def start_connections(self):
+        super().start_connections()
         start_ingress(self)
 
-    def config(self,home,node_config):
-        env=super().config(home,node_config)
+    def config(self, home, node_config=None, *, port=None, copy_env=True):
+        env = super().config(home, node_config, port=port, copy_env=copy_env)
         path=Path(env['TALOS_CONFIG'])
         config=yaml.safe_load(path.read_text())
         config['cloud']['agent_base_url']=self.ingress
+        if isinstance(config.get('agent_node'), dict) and isinstance(config['agent_node'].get('runner'), dict):
+            config['agent_node']['runner']['connections_endpoint']=self.ingress
         path.write_text(yaml.safe_dump(config,sort_keys=False))
         return env
 
@@ -43,8 +45,8 @@ def oauth(cluster):
     wait_for(lambda:(peer_home/'port').exists(),'Actual OAuth issuer ready')
     issuer='http://127.0.0.1:'+ (peer_home/'port').read_text()
     def api(path,body,node=a):
-        return data(http(cluster.url+path,{**body,'nodeId':node['node_id']},token))
-    # Keep this second Worker connected for the actual ten-minute attempt lifetime.
+        return data(http(cluster.url+path,{**body,'nodeId':node['node_id']},token,computer_id=node['node_id']))
+    # Keep this second Computer connected for the actual ten-minute attempt lifetime.
     b=cluster.nodes['alice-b']
     expiry_install=api('/v1/mcp/servers/import',{'json':json.dumps({'name':'oauth_expiry','url':issuer+'/bearer'}),'enable':True,'conflictPolicy':'reject'},node=b)
     expiry_owner={'type':'plugin','installId':expiry_install['install']['id']}
@@ -54,11 +56,10 @@ def oauth(cluster):
     owner={'type':'plugin','installId':installed['install']['id']}
     started=api('/v1/mcp/servers/auth/start',{'server':owner,'config':{'scopes':['read']}})
     params=parse_qs(urlparse(started['authorizationUrl']).query)
-    require(params['redirect_uri']==[cluster.ingress+'/v1/mcp/oauth/callback'],'Grant points at Worker loopback instead of public control plane')
-    listeners=subprocess.run(['lsof','-nP','-a','-p',str(a['process'].pid),'-iTCP','-sTCP:LISTEN'],capture_output=True,text=True)
-    require(listeners.returncode == 1 and not listeners.stdout, 'Registered Worker opened a TCP listener')
+    require(params['redirect_uri']==[cluster.ingress+'/v1/mcp/oauth/callback'],'Grant points at Computer loopback instead of public Connections')
+    require_loopback_listeners(a['process'].pid)
     require(not list((a['home']/'mcp-credentials').glob('*.json')), 'Starting authorization persisted tokens before callback')
-    passed('remote_grant_uses_public_relay_without_worker_listener')
+    passed('remote_grant_uses_public_relay_without_node_listener')
 
     class NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self,req,fp,code,msg,headers,newurl): return None
@@ -81,23 +82,23 @@ def oauth(cluster):
     require(api('/v1/mcp/servers/auth/read',{'server':owner})['state']['type']=='authenticated','Callback delivery was mistaken for authentication')
     require(deliver(callback_params)[0]==404,'Repeated callback exchanged code again')
     bundles=list((a['home']/'mcp-credentials').glob('*.json'))
-    require(any('private-refresh' in path.read_text() for path in bundles),'OAuth bundle not saved on target Worker')
-    require(not any('private-refresh' in path.read_text() for path in (cluster.server_home/'mcp-credentials').glob('*.json')),'OAuth token copied to control plane')
-    require(not any('private-refresh' in path.read_text() for path in (cluster.nodes['alice-b']['home']/'mcp-credentials').glob('*.json')),'OAuth token copied to another Worker')
-    passed('public_callback_commits_once_and_secrets_remain_on_original_worker')
+    require(any('private-refresh' in path.read_text() for path in bundles),'OAuth bundle not saved on target Computer')
+    require(not any('private-refresh' in path.read_text() for path in (cluster.server_home/'mcp-credentials').glob('*.json')),'OAuth token copied to Connections')
+    require(not any('private-refresh' in path.read_text() for path in (cluster.nodes['alice-b']['home']/'mcp-credentials').glob('*.json')),'OAuth token copied to another Computer')
+    passed('public_callback_commits_once_and_secrets_remain_on_original_computer')
 
     session,ack=cluster.start_turn('alice','Call ToolSearch with exact query mcp__remote_oauth__inspect, then call that exact MCP tool. Reply REMOTE_OAUTH_TOOL_OK.',node_id=a['node_id'])
-    events=cluster.events('alice',session,data(ack)['turnId'],120)
+    events=cluster.events('alice',session,data(ack)['turnId'],120,node_id=a['node_id'])
     require(events[-1]['payload']['type']=='turnCompleted' and (peer_home/'called').exists(),'Real authorized MCP tool did not execute')
-    # Stop only after the Worker has received the terminal cursor acknowledgement.
+    # Stop only after the Computer has received the terminal cursor acknowledgement.
     # A terminal SSE fact precedes final RPC cleanup/commit, so restarting here
     # without observing handoff readiness can interrupt that legitimate settlement.
-    cluster.wait_worker_settlement('alice-a', session)
+    cluster.wait_node_settlement('alice-a', session)
 
-    cluster.stop(a['process']);cluster.start_worker('alice-a')
-    wait_for(lambda:cluster.info('alice-a').get('available'),'OAuth Worker UUID restart')
+    cluster.stop(a['process']);cluster.start_node('alice-a');a=cluster.nodes['alice-a']
+    wait_for(lambda:cluster.info('alice-a').get('available'),'OAuth Computer UUID restart')
     require(api('/v1/mcp/servers/auth/read',{'server':owner})['state']['type']=='authenticated','Restart lost OAuth credential')
-    passed('real_mcp_tool_and_restart_use_worker_owned_oauth_bundle')
+    passed('real_mcp_tool_and_restart_use_node_owned_oauth_bundle')
 
     first=api('/v1/mcp/servers/auth/start',{'server':owner,'config':{'scopes':['read']}})
     second=api('/v1/mcp/servers/auth/start',{'server':owner,'config':{'scopes':['read']}})
@@ -107,7 +108,7 @@ def oauth(cluster):
     cluster.stop(a['process'])
     wait_for(lambda:not cluster.info('alice-a').get('available'),'OAuth connection withdrawn')
     require(deliver({'state':second_state,'code':'unused','iss':issuer})[0] in (404,503),'Disconnected attempt was redirected to another connection')
-    cluster.start_worker('alice-a');wait_for(lambda:cluster.info('alice-a').get('available'),'OAuth reconnect')
+    cluster.start_node('alice-a');a=cluster.nodes['alice-a'];wait_for(lambda:cluster.info('alice-a').get('available'),'OAuth reconnect')
     require(api('/v1/mcp/servers/auth/read',{'server':owner})['state']['type']=='authenticated','Uncompleted attempt overwrote original credential')
     passed('superseded_and_disconnected_callbacks_never_replay_or_change_credentials')
 
@@ -133,7 +134,7 @@ def oauth(cluster):
         wait_for(lambda:not cluster.info('alice-a').get('available'),'Disconnect during exchange')
         require(delivered.result(timeout=60)[0]!=200,'Disconnected grant falsely reported completion')
         (peer_home/'hold-exchange').unlink()
-    cluster.start_worker('alice-a');wait_for(lambda:cluster.info('alice-a').get('available'),'Reconnect after uncertain exchange')
+    cluster.start_node('alice-a');a=cluster.nodes['alice-a'];wait_for(lambda:cluster.info('alice-a').get('available'),'Reconnect after uncertain exchange')
     require(int((peer_home/'exchange-count').read_text())==before+1,'Reconnect replayed authorization code')
     require(api('/v1/mcp/servers/auth/read',{'server':owner})['state']['type']=='authenticated','Interrupted grant overwrote prior bundle')
     passed('disconnect_during_real_exchange_never_replays_or_publishes_the_interrupted_grant')
@@ -144,11 +145,11 @@ def oauth(cluster):
         print('Waiting for the original OAuth attempt deadline; heartbeat and renewal remain active.',flush=True)
         while time.time()<expiry['expiresAt']+1:
             time.sleep(min(10,expiry['expiresAt']+1-time.time()))
-    require(api('/v1/mcp/servers/auth/read',{'server':expiry_owner},node=b)['state']['type']=='expired','Original Worker attempt did not expire')
+    require(api('/v1/mcp/servers/auth/read',{'server':expiry_owner},node=b)['state']['type']=='expired','Original Computer attempt did not expire')
     require(deliver({'state':expiry_state,'code':'unused','iss':issuer})[0]==404,'Expired routing forwarded code')
     require(not list((b['home']/'mcp-credentials').glob('*.json')),'Expired attempt persisted secrets')
     require(cluster.info('alice-b').get('available'),'Waiting OAuth attempt broke registration or renewal')
-    passed('original_ten_minute_deadline_expires_worker_attempt_and_control_plane_route')
+    passed('original_ten_minute_deadline_expires_node_attempt_and_connections_route')
 
     pending=api('/v1/mcp/servers/auth/start',{'server':owner,'config':{'scopes':['read']}})
     pending_state=parse_qs(urlparse(pending['authorizationUrl']).query)['state'][0]

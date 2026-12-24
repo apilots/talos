@@ -9,12 +9,17 @@ async fn offline_desktop_reads_its_own_session_without_falling_back_for_remote_p
 
     let fixture = DesktopFixture::new().await;
     let mut record = session_record();
-    record.execution_node_id = "embedded".into();
-    record.agent_id = fixture.runtime.worker.as_ref().unwrap().deployments()[0]
+    record.agent_id = fixture
+        .runtime
+        .execution
+        .as_ref()
+        .unwrap()
+        .agent_inventory()[0]
         .agent_id
         .clone();
-    record.conf.model_selection =
-        Some(talos_types::resolve_default_model_selection(&fixture.config.llm).unwrap());
+    let model_selection =
+        talos_types::resolve_default_model_selection(&fixture.config.llm).unwrap();
+    record.conf.model_selection = Some(model_selection);
     fixture
         .runtime
         .session_store
@@ -25,12 +30,15 @@ async fn offline_desktop_reads_its_own_session_without_falling_back_for_remote_p
         .with_user_type(UserType::Max)
         .with_access_token("offline");
     let mut host = fixture.host("Offline Desktop");
-    host.config.cloud.agent_base_url = "file:///unavailable-control-plane".into();
+    host.config.cloud.agent_base_url = "file:///unavailable-connections".into();
 
     let request =
         ClientRequest::decode("session/get", Some(json!({"sessionId":record.id}))).unwrap();
     let response = host.dispatch(&actor, request).await.unwrap();
-    assert_eq!(response.body["session"]["nodeId"], record.execution_node_id);
+    assert_eq!(
+        response.body["session"]["nodeId"],
+        talos_types::LOCAL_COMPUTER_ID
+    );
     let mut remote =
         ClientRequest::decode("session/get", Some(json!({"sessionId":record.id}))).unwrap();
     remote.computer_id = Some("remote-computer".into());
@@ -91,28 +99,7 @@ async fn offline_desktop_reads_its_own_session_without_falling_back_for_remote_p
 }
 
 #[tokio::test]
-async fn stdio_reports_the_attached_runtime_managed_worker_capability() {
-    use serde_json::json;
-    use talos_app_protocol::requests::ClientRequest;
-    use talos_app_server::AppServerApplication;
-
-    let fixture = DesktopFixture::new().await;
-    let mut host = fixture.host("Desktop");
-    host.config.cloud.agent_base_url = "file:///unavailable-control-plane".into();
-    let actor = Actor::regular("owner")
-        .with_user_type(UserType::Max)
-        .with_access_token("owner");
-    let status = ClientRequest::decode("computer/readManagedWorker", None).unwrap();
-    assert_eq!(
-        host.dispatch(&actor, status).await.unwrap().body,
-        json!({"enabled": false, "instance": null})
-    );
-    fixture.stop.cancel();
-    fixture.server.await.unwrap().unwrap();
-}
-
-#[tokio::test]
-async fn desktop_agent_management_uses_server_dispatch_without_local_alias_rebinding() {
+async fn desktop_agent_management_forwards_remote_computer_scope_and_rejects_mismatch() {
     use axum::{http::HeaderMap, routing::post, Json, Router};
     use serde_json::json;
     use talos_app_protocol::requests::ClientRequest;
@@ -123,7 +110,7 @@ async fn desktop_agent_management_uses_server_dispatch_without_local_alias_rebin
         post(
             |headers: HeaderMap, Json(params): Json<serde_json::Value>| async move {
                 assert_eq!(headers["authorization"], "Bearer owner");
-                assert!(!headers.contains_key("x-talos-computer"));
+                assert_eq!(headers["x-talos-computer"], "personal-computer");
                 Json(talos_types::ApiResponse::success(params))
             },
         ),
@@ -137,6 +124,7 @@ async fn desktop_agent_management_uses_server_dispatch_without_local_alias_rebin
     let actor = Actor::regular("owner").with_access_token("owner");
     let agent_ref = json!({"nodeId":"personal-computer", "agentId":"reviewer"});
     for (method, params) in [
+        ("agentProvider/list", json!({"nodeId":"personal-computer"})),
         ("agent/list", json!({"nodeId":"personal-computer"})),
         ("agent/read", json!({"agentRef":agent_ref})),
         (
@@ -152,9 +140,14 @@ async fn desktop_agent_management_uses_server_dispatch_without_local_alias_rebin
             json!({"agentRef":agent_ref,"expectedDefinitionRevision":2}),
         ),
     ] {
-        let mut request = ClientRequest::decode(method, Some(params)).unwrap();
-        // A selected execution product does not own Agent metadata or identity.
-        request.computer_id = Some("embedded".into());
+        let mut mismatch = ClientRequest::decode(method, Some(params.clone())).unwrap();
+        mismatch.computer_id = Some(talos_types::LOCAL_COMPUTER_ID.into());
+        assert!(matches!(
+            host.dispatch(&actor, mismatch).await,
+            Err(error) if error.code == ErrorCode::PermissionDenied
+        ));
+
+        let request = ClientRequest::decode(method, Some(params)).unwrap();
         let expected = serde_json::to_value(&request.params).unwrap();
         assert_eq!(host.dispatch(&actor, request).await.unwrap().body, expected);
     }

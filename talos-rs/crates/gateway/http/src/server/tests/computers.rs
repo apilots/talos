@@ -1,4 +1,6 @@
 use super::*;
+use std::collections::BTreeMap;
+use tokio::sync::Mutex;
 
 async fn call(
     app: &Router,
@@ -27,10 +29,230 @@ async fn call(
     (status, headers, serde_json::from_slice(&bytes).unwrap())
 }
 
+#[derive(Default)]
+struct MemoryComputerManagement {
+    nodes: Mutex<BTreeMap<String, talos_types::NodeInfo>>,
+}
+
+impl talos_service::ComputerManagement for MemoryComputerManagement {
+    fn list<'a>(
+        &'a self,
+        actor: &'a talos_service::Actor,
+        request: talos_types::ComputerListRequest,
+    ) -> agent_protocol::AgentFuture<'a, TalosResult<talos_types::ComputerListResponse>> {
+        Box::pin(async move {
+            let query = request.query.unwrap_or_default().to_lowercase();
+            let nodes = self.nodes.lock().await;
+            let mut matching: Vec<_> = nodes
+                .values()
+                .filter(|node| node.owner_user_id.as_deref() == Some(actor.user_id.as_str()))
+                .filter(|node| {
+                    query.is_empty() || node.display_name.to_lowercase().contains(&query)
+                })
+                .cloned()
+                .collect();
+            let total = matching.len() as u64;
+            let limit = request.limit.unwrap_or(50).clamp(1, 200) as usize;
+            matching.truncate(limit);
+            Ok(talos_types::ComputerListResponse {
+                data: matching,
+                next_cursor: None,
+                total,
+            })
+        })
+    }
+
+    fn read<'a>(
+        &'a self,
+        actor: &'a talos_service::Actor,
+        request: talos_types::GetNodeRequest,
+    ) -> agent_protocol::AgentFuture<'a, TalosResult<talos_types::NodeInfo>> {
+        Box::pin(async move {
+            let nodes = self.nodes.lock().await;
+            let node = nodes.get(&request.node_id).ok_or_else(|| {
+                TalosError::new(
+                    talos_error::ErrorCode::ResourceNotFound,
+                    "Computer not found",
+                )
+            })?;
+            if node.owner_user_id.as_deref() != Some(actor.user_id.as_str()) {
+                return Err(TalosError::new(
+                    talos_error::ErrorCode::ResourceNotFound,
+                    "Computer not found",
+                ));
+            }
+            Ok(node.clone())
+        })
+    }
+
+    fn delete<'a>(
+        &'a self,
+        actor: &'a talos_service::Actor,
+        request: talos_types::DeleteComputerRequest,
+    ) -> agent_protocol::AgentFuture<'a, TalosResult<talos_types::DeleteComputerResponse>> {
+        Box::pin(async move {
+            let mut nodes = self.nodes.lock().await;
+            let Some(existing) = nodes.get(&request.node_id) else {
+                return Err(TalosError::new(
+                    talos_error::ErrorCode::ResourceNotFound,
+                    "Computer not found",
+                ));
+            };
+            if existing.owner_user_id.as_deref() != Some(actor.user_id.as_str()) {
+                return Err(TalosError::new(
+                    talos_error::ErrorCode::ResourceNotFound,
+                    "Computer not found",
+                ));
+            }
+            nodes.remove(&request.node_id);
+            Ok(talos_types::DeleteComputerResponse {
+                node_id: request.node_id,
+            })
+        })
+    }
+
+    fn create<'a>(
+        &'a self,
+        actor: &'a talos_service::Actor,
+        request: talos_types::CreateNodeRequest,
+    ) -> agent_protocol::AgentFuture<'a, TalosResult<talos_types::CreatedNode>> {
+        Box::pin(async move {
+            let node_id = uuid::Uuid::new_v4().to_string();
+            let token = format!("secret-{}", uuid::Uuid::new_v4());
+            let now = chrono::Utc::now().timestamp();
+            let info = talos_types::NodeInfo {
+                node_id: node_id.clone(),
+                display_name: request.display_name,
+                mode: talos_types::NodeMode::Remote,
+                status: talos_types::NodeStatus::Enabled,
+                health: talos_types::NodeHealth::Unknown,
+                lease_expires_at: None,
+                last_heartbeat_at: None,
+                created_at: now,
+                updated_at: now,
+                owner_user_id: Some(actor.user_id.clone()),
+                available: false,
+                credential_expires_at: Some(request.credential_expires_at),
+                system_info: None,
+            };
+            self.nodes
+                .lock()
+                .await
+                .insert(node_id.clone(), info.clone());
+            Ok(talos_types::CreatedNode {
+                node: info,
+                credential: talos_types::NodeCredential {
+                    node_id,
+                    token,
+                    expires_at: request.credential_expires_at,
+                },
+            })
+        })
+    }
+
+    fn rename<'a>(
+        &'a self,
+        actor: &'a talos_service::Actor,
+        request: talos_types::RenameComputerRequest,
+    ) -> agent_protocol::AgentFuture<'a, TalosResult<talos_types::NodeInfo>> {
+        Box::pin(async move {
+            let mut nodes = self.nodes.lock().await;
+            let node = nodes.get_mut(&request.node_id).ok_or_else(|| {
+                TalosError::new(
+                    talos_error::ErrorCode::ResourceNotFound,
+                    "Computer not found",
+                )
+            })?;
+            if node.owner_user_id.as_deref() != Some(actor.user_id.as_str()) {
+                return Err(TalosError::new(
+                    talos_error::ErrorCode::ResourceNotFound,
+                    "Computer not found",
+                ));
+            }
+            node.display_name = request.display_name;
+            Ok(node.clone())
+        })
+    }
+
+    fn set_status<'a>(
+        &'a self,
+        actor: &'a talos_service::Actor,
+        request: talos_types::SetComputerStatusRequest,
+    ) -> agent_protocol::AgentFuture<'a, TalosResult<talos_types::NodeInfo>> {
+        Box::pin(async move {
+            let mut nodes = self.nodes.lock().await;
+            let node = nodes.get_mut(&request.node_id).ok_or_else(|| {
+                TalosError::new(
+                    talos_error::ErrorCode::ResourceNotFound,
+                    "Computer not found",
+                )
+            })?;
+            if node.owner_user_id.as_deref() != Some(actor.user_id.as_str()) {
+                return Err(TalosError::new(
+                    talos_error::ErrorCode::ResourceNotFound,
+                    "Computer not found",
+                ));
+            }
+            node.status = request.status;
+            Ok(node.clone())
+        })
+    }
+
+    fn rotate_credential<'a>(
+        &'a self,
+        actor: &'a talos_service::Actor,
+        request: talos_types::RotateCredentialRequest,
+    ) -> agent_protocol::AgentFuture<'a, TalosResult<talos_types::NodeCredential>> {
+        Box::pin(async move {
+            let mut nodes = self.nodes.lock().await;
+            let node = nodes.get_mut(&request.node_id).ok_or_else(|| {
+                TalosError::new(
+                    talos_error::ErrorCode::ResourceNotFound,
+                    "Computer not found",
+                )
+            })?;
+            if node.owner_user_id.as_deref() != Some(actor.user_id.as_str()) {
+                return Err(TalosError::new(
+                    talos_error::ErrorCode::ResourceNotFound,
+                    "Computer not found",
+                ));
+            }
+            node.credential_expires_at = Some(request.expires_at);
+            let token = format!("rotated-{}", uuid::Uuid::new_v4());
+            Ok(talos_types::NodeCredential {
+                node_id: request.node_id,
+                token,
+                expires_at: request.expires_at,
+            })
+        })
+    }
+}
+
 #[tokio::test]
 async fn computer_http_management_preserves_identity_and_redacts_directory_secrets() {
-    let state = test_state(false).await;
-    // Exercise the actual Computer routes and authentication middleware with real node storage.
+    let local = talos_types::NodeInfo {
+        node_id: talos_types::LOCAL_COMPUTER_ID.into(),
+        display_name: "Local Computer".into(),
+        mode: talos_types::NodeMode::Local,
+        status: talos_types::NodeStatus::Enabled,
+        health: talos_types::NodeHealth::Healthy,
+        lease_expires_at: None,
+        last_heartbeat_at: None,
+        created_at: 0,
+        updated_at: 0,
+        owner_user_id: None,
+        available: true,
+        credential_expires_at: None,
+        system_info: None,
+    };
+    let nodes = talos_service::NodeAccess::computer(local, Default::default());
+    nodes.set_remote_management(Arc::new(MemoryComputerManagement::default()));
+    let state = build_test_state(TestStateConfig {
+        nodes: Some(nodes),
+        ..Default::default()
+    })
+    .await;
+    // Exercise the actual Computer routes and authentication middleware.
     let app = auth_router(state);
     let (status, _, _) = call(
         &app,
@@ -119,282 +341,45 @@ async fn computer_http_management_preserves_identity_and_redacts_directory_secre
     assert!(!read
         .to_string()
         .contains(rotated["data"]["token"].as_str().unwrap()));
-}
-
-#[tokio::test]
-async fn managed_worker_read_uses_its_static_route_on_an_unconfigured_server() {
-    let state = test_state(false).await;
-    let app = auth_router(state);
-    let (status, _, body) = call(
-        &app,
-        "GET",
-        "/v1/computers/managed-worker",
-        Some("owner"),
-        Value::Null,
-    )
-    .await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
-    assert_eq!(body["error"]["code"], "permissionDenied");
-}
-
-#[tokio::test]
-async fn worker_runtime_settings_require_the_authenticated_server_admin() {
-    let state = test_state(false).await;
-    let routes = super::super::worker_runtime::routes().with_state(state.clone());
-    let app = routes
-        .clone()
-        .layer(axum::middleware::from_fn_with_state(state, auth_middleware));
-    for (method, path) in [
-        ("GET", "/v1/worker-runtime"),
-        ("POST", "/v1/worker-runtime/validate"),
-        ("PUT", "/v1/worker-runtime"),
-    ] {
-        let (status, _, body) = call(
-            &app,
-            method,
-            path,
-            Some("owner"),
-            serde_json::json!({
-                "kind": "kubernetes",
-                "namespace": "talos",
-                "storageClass": "local-path",
-                "authentication": { "kind": "pasted", "kubeconfig": "private-fixture-token" }
-            }),
-        )
-        .await;
-        assert_eq!(status, StatusCode::FORBIDDEN);
-        assert!(!body.to_string().contains("private-fixture-token"));
-    }
-
-    let admin = RequestIdentity {
-        role: talos_auth::UserRole::Admin,
-        user_type: Default::default(),
-        access_token: Some("admin-token".into()),
-        ..test_auth()
-    };
-    let (status, headers, body) = call(
-        &routes.layer(axum::Extension(admin)),
-        "GET",
-        "/v1/worker-runtime",
-        None,
-        Value::Null,
-    )
-    .await;
+    let (status, _, deleted) = call(&app, "DELETE", &path, Some("owner"), Value::Null).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(headers["cache-control"], "no-store");
-    assert_eq!(
-        body["data"],
-        serde_json::json!({
-            "activeBackend": null,
-            "configuredBackend": null,
-            "dockerSocketPath": null,
-            "profile": null,
-            "timing": null,
-            "kubernetes": null,
-            "restartRequired": false
-        })
-    );
+    assert_eq!(deleted["data"]["nodeId"], node_id);
 }
 
 #[tokio::test]
-async fn socket_enabled_server_guards_default_and_explicit_embedded_workspace_access() {
-    let mut config = test_config();
-    config.talos.worker.runtime = Some(talos_config::WorkerRuntimeConfig {
-        kind: talos_config::domains::managed_worker::WorkerRuntimeKind::DockerEngine,
-        image: "example.test/worker@sha256:0000000000000000000000000000000000000000000000000000000000000000".into(),
-        control_plane_endpoint: "https://agent.example.test".into(),
-        trusted_ca_file: None,
-        docker_engine: Default::default(),
-        kubernetes: Default::default(),
-    });
-    let state = test_state_with_config(config, false).await;
-    let app = auth_router(state);
-    for path in ["/v1/workspace/info", "/v1/workspace/info?nodeId=embedded"] {
-        let (status, _, _) = call(&app, "GET", path, Some("owner"), Value::Null).await;
-        assert_eq!(status, StatusCode::FORBIDDEN);
-    }
-}
-
-#[tokio::test]
-async fn held_http_deletion_isolates_other_computer_reads_and_lifecycle() {
-    use agent_protocol::{
-        HeartbeatParams, NodeAuth, NodeHealth, RegisterParams, RegistrationAdmission,
-    };
-    use std::time::Duration;
-    use tokio::sync::Notify;
-
+async fn single_node_local_access_reads_local_and_rejects_remote_provisioning() {
     let state = test_state(false).await;
-    let nodes = state.app.nodes.server().unwrap().clone();
-    let app = auth_router(state);
-    let owner = talos_service::Actor::regular("owner");
-    let create = |name: &'static str| {
-        nodes.create_node(
-            &owner,
-            talos_service::CreateNodeRequest {
-                display_name: name.into(),
-                endpoint: None,
-                owner_user_id: None,
-                credential_expires_at: chrono::Utc::now().timestamp() + 3600,
-            },
-        )
-    };
-    let first = create("First Computer").await.unwrap();
-    let second = create("Other Computer").await.unwrap();
-    let first_id = first.node.node_id;
-    let second_id = second.node.node_id;
-    let register = |credential: NodeAuth| {
-        let nodes = nodes.clone();
-        async move {
-            let _lifecycle = nodes.lock_lifecycle(&credential.node_id).await;
-            let principal = nodes.authenticate_registration(&credential).await.unwrap();
-            let registered = nodes
-                .register(
-                    &principal,
-                    RegisterParams {
-                        node_type: talos_types::NodeType::Managed,
-                        system_info: None,
-                        deployments: vec![agent_protocol::Deployment {
-                            agent_id: "default".into(),
-                        }],
-                    },
-                )
-                .await
-                .unwrap();
-            NodeAuth {
-                node_id: credential.node_id,
-                token: registered.lease_token,
-            }
-        }
-    };
-    let first_auth = NodeAuth {
-        node_id: first_id.clone(),
-        token: first.credential.token,
-    };
-    let first_lease = register(first_auth).await;
-    let first_principal = nodes.authenticate_lease(&first_lease).await.unwrap();
-    let second_lease = register(NodeAuth {
-        node_id: second_id.clone(),
-        token: second.credential.token,
-    })
-    .await;
-    let second_principal = nodes.authenticate_lease(&second_lease).await.unwrap();
-    nodes
-        .mark_registration_published(
-            &second_lease,
-            Arc::new(|| Box::pin(async {})),
-            Arc::new(|_| Box::pin(async { Ok(()) })),
-        )
-        .await
-        .unwrap();
-    let healthy = || HeartbeatParams {
-        health: NodeHealth::Healthy,
-    };
-    nodes.heartbeat(&second_principal, healthy()).await.unwrap();
-
-    let entered = Arc::new(Notify::new());
-    let release = Arc::new(Notify::new());
-    let hook_entered = entered.clone();
-    let hook_release = release.clone();
-    nodes
-        .mark_registration_published(
-            &first_lease,
-            Arc::new(|| Box::pin(async {})),
-            Arc::new(move |admission| {
-                let entered = hook_entered.clone();
-                let release = hook_release.clone();
-                Box::pin(async move {
-                    if admission == RegistrationAdmission::Block {
-                        entered.notify_one();
-                        release.notified().await;
-                    }
-                    Ok(())
-                })
-            }),
-        )
-        .await
-        .unwrap();
-
-    let delete_app = app.clone();
-    let first_path = format!("/v1/computers/{first_id}");
-    let deletion = tokio::spawn(async move {
-        call(
-            &delete_app,
-            "DELETE",
-            &first_path,
-            Some("owner"),
-            Value::Null,
-        )
-        .await
-    });
-    tokio::time::timeout(Duration::from_secs(3), entered.notified())
-        .await
-        .expect("HTTP deletion entered remote preparation");
-    let mut renewal = Box::pin(nodes.renew_lease(&first_principal));
-    assert!(futures_util::poll!(&mut renewal).is_pending());
-
-    tokio::time::timeout(Duration::from_secs(3), async {
-        let path = format!("/v1/computers/{second_id}");
-        let (status, _, read) = call(&app, "GET", &path, Some("owner"), Value::Null).await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(read["data"]["available"], true);
-        let heartbeat = nodes.heartbeat(&second_principal, healthy()).await.unwrap();
-        assert!(!heartbeat.registration_required);
-        let (status, _, rotated) = call(
-            &app,
-            "POST",
-            &format!("{path}/credential"),
-            Some("owner"),
-            serde_json::json!({ "nodeId": second_id, "expiresAt": chrono::Utc::now().timestamp() + 7200 }),
-        ).await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(rotated["data"]["nodeId"], second_id);
-    }).await.expect("the other Computer can be read, send a heartbeat and rotate its credential");
-    assert!(!deletion.is_finished());
-
-    release.notify_one();
-    let (status, _, deleted) = deletion.await.unwrap();
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(deleted["data"]["nodeId"], first_id);
-    assert!(renewal
-        .await
-        .unwrap_err()
-        .is_code(talos_error::ErrorCode::Unauthenticated));
-}
-
-#[tokio::test]
-async fn worker_enrollment_requires_auth_and_ignores_forged_ownership() {
-    let state = test_state(false).await;
-    let app = auth_router(state.clone());
-    let path = "/v1/computers/enrollment";
-    let (status, _, _) = call(&app, "POST", path, None, Value::Null).await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
-    let (status, headers, response) = call(
-        &app,
-        "POST",
-        path,
-        Some("owner"),
-        serde_json::json!({"ownerUserId":"other"}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(headers["cache-control"], "no-store");
-    let data = &response["data"];
-    assert_eq!(data.as_object().unwrap().len(), 2);
-    let code = data["code"].as_str().unwrap();
-    assert!(data["expiresAt"].as_i64().unwrap() > chrono::Utc::now().timestamp());
-    let created = state
+    let local_node = state
         .app
         .nodes
-        .server()
-        .unwrap()
-        .redeem_worker_enrollment(code, "Workstation".into())
+        .read_computer(
+            &talos_service::Actor::regular("owner"),
+            talos_types::GetNodeRequest {
+                node_id: talos_types::LOCAL_COMPUTER_ID.into(),
+            },
+        )
         .await
         .unwrap();
-    let path = format!("/v1/computers/{}", created.node.node_id);
-    for (user, expected) in [("owner", StatusCode::OK), ("other", StatusCode::NOT_FOUND)] {
-        let (status, _, read) = call(&app, "GET", &path, Some(user), Value::Null).await;
-        assert_eq!(status, expected);
-        assert!(!read.to_string().contains(code));
-        assert!(!read.to_string().contains(&created.credential.token));
-    }
+    assert_eq!(local_node.node_id, talos_types::LOCAL_COMPUTER_ID);
+    let app = auth_router(state);
+    let (status, _, _) = call(
+        &app,
+        "POST",
+        "/v1/computers",
+        Some("owner"),
+        serde_json::json!({
+            "displayName": "Remote", "credentialExpiresAt": chrono::Utc::now().timestamp() + 3600
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    let (status, _, _) = call(
+        &app,
+        "GET",
+        "/v1/computers/local",
+        Some("owner"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
 }

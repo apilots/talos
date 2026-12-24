@@ -119,12 +119,8 @@ macro_rules! define_gateway_client {
         pub trait GatewayClient: Send {
             $($items)*
 
-            /// Reads the Gateway's embedded Worker without exposing credentials.
+            /// Reads the Gateway's embedded execution runtime without exposing credentials.
             async fn local_computer(&mut self) -> TalosResult<talos_types::LocalComputerResponse>;
-
-            /// Reports the connected Gateway's managed Worker capability.
-            async fn read_managed_worker(&mut self) -> TalosResult<talos_types::ManagedWorkerResponse>;
-            async fn create_managed_worker(&mut self) -> TalosResult<talos_types::ManagedWorkerResponse>;
 
             async fn auth_logout(&mut self, request: AuthLogoutRequest) -> TalosResult<AuthLogoutResponse>;
             async fn clear_auth_session(

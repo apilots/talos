@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
-description = "Worker-owned Linux and macOS system metadata collection"
+description = "Host Linux and macOS system metadata collection"
 
 [dependencies]
 sysinfo = { workspace = true }

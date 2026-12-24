@@ -9,29 +9,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
-name = "agent-client"
-version = "0.1.24-SNAPSHOT"
-dependencies = [
- "agent-pb",
- "agent-protocol",
- "futures-util",
- "prost",
- "reqwest 0.12.28",
- "reqwest-websocket",
- "rustls",
- "talos-agent-api",
- "talos-error",
- "talos-memory",
- "talos-types",
- "tokio",
- "tokio-stream",
- "tokio-util",
- "tonic",
- "tungstenite 0.27.0",
- "uuid",
-]
-
-[[package]]
 name = "agent-client-protocol"
 version = "5.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -81,29 +58,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "agent-pb"
-version = "0.1.24-SNAPSHOT"
-dependencies = [
- "prost",
- "prost-build",
- "prost-types",
- "schemars 0.8.22",
- "serde",
- "tonic",
- "tonic-prost",
- "tonic-prost-build",
- "ts-rs",
-]
-
-[[package]]
 name = "agent-protocol"
 version = "0.1.24-SNAPSHOT"
 dependencies = [
- "agent-pb",
  "bytes",
  "futures-util",
- "prost",
- "prost-types",
  "serde",
  "serde_json",
  "talos-agent-api",
@@ -113,7 +72,6 @@ dependencies = [
  "talos-types",
  "tokio",
  "tokio-util",
- "tonic",
  "uuid",
 ]
 
@@ -256,15 +214,6 @@ dependencies = [
  "percent-encoding",
  "windows-sys 0.59.0",
  "x11rb",
-]
-
-[[package]]
-name = "arc-swap"
-version = "1.9.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "84a22b5d51209f6de83d37a0b33d320acb8da88823e42a94c075140708f032a5"
-dependencies = [
- "rustversion",
 ]
 
 [[package]]
@@ -508,7 +457,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "edca88bc138befd0323b20752846e6587272d3b03b0343c8ea28a6f819e6e71f"
 dependencies = [
  "async-trait",
- "axum-core 0.4.5",
+ "axum-core",
  "axum-macros",
  "base64 0.22.1",
  "bytes",
@@ -519,7 +468,7 @@ dependencies = [
  "hyper 1.8.1",
  "hyper-util",
  "itoa",
- "matchit 0.7.3",
+ "matchit",
  "memchr",
  "mime",
  "multer",
@@ -534,42 +483,6 @@ dependencies = [
  "sync_wrapper 1.0.2",
  "tokio",
  "tokio-tungstenite 0.24.0",
- "tower 0.5.3",
- "tower-layer",
- "tower-service",
- "tracing",
-]
-
-[[package]]
-name = "axum"
-version = "0.8.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "31b698c5f9a010f6573133b09e0de5408834d0c82f8d7475a89fc1867a71cd90"
-dependencies = [
- "axum-core 0.5.6",
- "base64 0.22.1",
- "bytes",
- "form_urlencoded",
- "futures-util",
- "http 1.4.0",
- "http-body 1.0.1",
- "http-body-util",
- "hyper 1.8.1",
- "hyper-util",
- "itoa",
- "matchit 0.8.4",
- "memchr",
- "mime",
- "percent-encoding",
- "pin-project-lite",
- "serde_core",
- "serde_json",
- "serde_path_to_error",
- "serde_urlencoded",
- "sha1 0.10.6",
- "sync_wrapper 1.0.2",
- "tokio",
- "tokio-tungstenite 0.29.0",
  "tower 0.5.3",
  "tower-layer",
  "tower-service",
@@ -598,25 +511,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "axum-core"
-version = "0.5.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "08c78f31d7b1291f7ee735c1c6780ccde7785daae9a9206026862dab7d8792d1"
-dependencies = [
- "bytes",
- "futures-core",
- "http 1.4.0",
- "http-body 1.0.1",
- "http-body-util",
- "mime",
- "pin-project-lite",
- "sync_wrapper 1.0.2",
- "tower-layer",
- "tower-service",
- "tracing",
-]
-
-[[package]]
 name = "axum-macros"
 version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -625,28 +519,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.117",
-]
-
-[[package]]
-name = "axum-server"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b1df331683d982a0b9492b38127151e6453639cd34926eb9c07d4cd8c6d22bfc"
-dependencies = [
- "arc-swap",
- "bytes",
- "either",
- "fs-err",
- "http 1.4.0",
- "http-body 1.0.1",
- "hyper 1.8.1",
- "hyper-util",
- "pin-project-lite",
- "rustls",
- "rustls-pki-types",
- "tokio",
- "tokio-rustls",
- "tower-service",
 ]
 
 [[package]]
@@ -744,49 +616,6 @@ dependencies = [
  "futures-io",
  "futures-lite",
  "piper",
-]
-
-[[package]]
-name = "bollard"
-version = "0.21.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dbe8358268799ebb3e4df23cb9d47f4c72bbc4f5247e2fa6a1bf7b6c0baea220"
-dependencies = [
- "base64 0.22.1",
- "bollard-stubs",
- "bytes",
- "futures-core",
- "futures-util",
- "hex",
- "http 1.4.0",
- "http-body-util",
- "hyper 1.8.1",
- "hyper-named-pipe",
- "hyper-util",
- "hyperlocal",
- "log",
- "pin-project-lite",
- "serde",
- "serde_derive",
- "serde_json",
- "serde_urlencoded",
- "thiserror 2.0.18",
- "tokio",
- "tokio-util",
- "tower-service",
- "url",
- "winapi",
-]
-
-[[package]]
-name = "bollard-stubs"
-version = "1.53.1-rc.29.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ce412eb6f7096743011dc3cb5c674caeb24ced61d8c498fe07cf7998a4fea889"
-dependencies = [
- "serde",
- "serde_json",
- "serde_repr",
 ]
 
 [[package]]
@@ -1909,16 +1738,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "28dd6caf6059519a65843af8fe2a3ae298b14b80179855aeb4adc2c1934ee619"
 
 [[package]]
-name = "fs-err"
-version = "3.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5c95b673b8f6f7235229ae11c5642d81b04c2e64c1e2fb417bc0cf73ca45f29"
-dependencies = [
- "autocfg",
- "tokio",
-]
-
-[[package]]
 name = "fs-set-times"
 version = "0.20.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2264,30 +2083,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "headers"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fc2700e3fe555c3310aa7286cac6167449f2c87e0eb58769c9208a1c58a1d106"
-dependencies = [
- "base64 0.22.1",
- "bytes",
- "headers-core",
- "http 1.4.0",
- "httpdate",
- "mime",
- "sha1 0.10.6",
-]
-
-[[package]]
-name = "headers-core"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "54b4a22553d4242c49fddb9ba998a99962b5cc6f22cb5a3482bec22522403ce4"
-dependencies = [
- "http 1.4.0",
-]
-
-[[package]]
 name = "heck"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2480,39 +2275,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hyper-http-proxy"
-version = "1.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bd1d471ea2f65ba45eddb1d6ab7d58ac2671d2d4ac14da5c6516ae1d97e1327a"
-dependencies = [
- "bytes",
- "futures-util",
- "headers",
- "http 1.4.0",
- "hyper 1.8.1",
- "hyper-rustls",
- "hyper-util",
- "pin-project-lite",
- "tokio",
- "tokio-rustls",
- "tower-service",
-]
-
-[[package]]
-name = "hyper-named-pipe"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fab3637d6b04a8037af8a266fdf6cf92ea957e8c53981a2bf6136572531025bf"
-dependencies = [
- "hex",
- "hyper 1.8.1",
- "hyper-util",
- "pin-project-lite",
- "tokio",
- "tower-service",
-]
-
-[[package]]
 name = "hyper-rustls"
 version = "0.27.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2521,27 +2283,12 @@ dependencies = [
  "http 1.4.0",
  "hyper 1.8.1",
  "hyper-util",
- "log",
  "rustls",
- "rustls-native-certs",
  "rustls-pki-types",
  "tokio",
  "tokio-rustls",
  "tower-service",
  "webpki-roots",
-]
-
-[[package]]
-name = "hyper-timeout"
-version = "0.5.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b90d566bffbce6a75bd8b09a05aa8c2cb1fabb6cb348f8840c9e4c90a0d83b0"
-dependencies = [
- "hyper 1.8.1",
- "hyper-util",
- "pin-project-lite",
- "tokio",
- "tower-service",
 ]
 
 [[package]]
@@ -2596,21 +2343,6 @@ dependencies = [
  "tower-service",
  "tracing",
  "windows-registry",
-]
-
-[[package]]
-name = "hyperlocal"
-version = "0.9.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "986c5ce3b994526b3cd75578e62554abd09f0899d6206de48b3e96ab34ccc8c7"
-dependencies = [
- "hex",
- "http-body-util",
- "hyper 1.8.1",
- "hyper-util",
- "pin-project-lite",
- "tokio",
- "tower-service",
 ]
 
 [[package]]
@@ -3053,97 +2785,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "jsonpath-rust"
-version = "0.7.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0c00ae348f9f8fd2d09f82a98ca381c60df9e0820d8d79fce43e649b4dc3128b"
-dependencies = [
- "pest",
- "pest_derive",
- "regex",
- "serde_json",
- "thiserror 2.0.18",
-]
-
-[[package]]
-name = "k8s-openapi"
-version = "0.24.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2c75b990324f09bef15e791606b7b7a296d02fc88a344f6eba9390970a870ad5"
-dependencies = [
- "base64 0.22.1",
- "chrono",
- "serde",
- "serde-value",
- "serde_json",
-]
-
-[[package]]
-name = "kube"
-version = "0.98.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "32053dc495efad4d188c7b33cc7c02ef4a6e43038115348348876efd39a53cba"
-dependencies = [
- "k8s-openapi",
- "kube-client",
- "kube-core",
-]
-
-[[package]]
-name = "kube-client"
-version = "0.98.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d34ad38cdfbd1fa87195d42569f57bb1dda6ba5f260ee32fef9570b7937a0c9"
-dependencies = [
- "base64 0.22.1",
- "bytes",
- "chrono",
- "either",
- "futures",
- "home",
- "http 1.4.0",
- "http-body 1.0.1",
- "http-body-util",
- "hyper 1.8.1",
- "hyper-http-proxy",
- "hyper-rustls",
- "hyper-timeout",
- "hyper-util",
- "jsonpath-rust",
- "k8s-openapi",
- "kube-core",
- "pem 3.0.6",
- "rustls",
- "rustls-pemfile 2.2.0",
- "secrecy",
- "serde",
- "serde_json",
- "serde_yaml",
- "thiserror 2.0.18",
- "tokio",
- "tokio-util",
- "tower 0.5.3",
- "tower-http 0.6.8",
- "tracing",
-]
-
-[[package]]
-name = "kube-core"
-version = "0.98.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "97aa830b288a178a90e784d1b0f1539f2d200d2188c7b4a3146d9dc983d596f3"
-dependencies = [
- "chrono",
- "form_urlencoded",
- "http 1.4.0",
- "k8s-openapi",
- "serde",
- "serde-value",
- "serde_json",
- "thiserror 2.0.18",
-]
-
-[[package]]
 name = "lazy_static"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3271,12 +2912,6 @@ name = "matchit"
 version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e7465ac9959cc2b1404e8e2367b43684a6d13790fe23056cc8c6c5a6b7bcb94"
-
-[[package]]
-name = "matchit"
-version = "0.8.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 
 [[package]]
 name = "maybe-owned"
@@ -3436,12 +3071,6 @@ dependencies = [
  "spin",
  "version_check",
 ]
-
-[[package]]
-name = "multimap"
-version = "0.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1d87ecb2933e8aeadb3e3a02b828fed80a7528047e68b4f424523a0981a3a084"
 
 [[package]]
 name = "naga"
@@ -3908,15 +3537,6 @@ checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
 name = "ordered-float"
-version = "2.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "68f19d67e5a2795c94e73e0bb1cc1a7edeb2e28efd39e2e1c9b7a40c1108b11c"
-dependencies = [
- "num-traits",
-]
-
-[[package]]
-name = "ordered-float"
 version = "5.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c7c9e0d9b23589f26070720bac724174bfec1083e82f7854cdd0267518343c0"
@@ -3980,16 +3600,6 @@ name = "pathdiff"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "df94ce210e5bc13cb6651479fa48d14f601d9858cfe0467f43ae157023b938d3"
-
-[[package]]
-name = "pem"
-version = "3.0.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1d30c53c26bc5b31a98cd02d20f25a7c8567146caf63ed593a9d87b2775291be"
-dependencies = [
- "base64 0.22.1",
- "serde_core",
-]
 
 [[package]]
 name = "pem"
@@ -4057,17 +3667,6 @@ checksum = "89815c69d36021a140146f26659a81d6c2afa33d216d736dd4be5381a7362220"
 dependencies = [
  "pest",
  "sha2 0.10.9",
-]
-
-[[package]]
-name = "petgraph"
-version = "0.8.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8701b58ea97060d5e5b155d383a69952a60943f0e6dfe30b04c287beb0b27455"
-dependencies = [
- "fixedbitset",
- "hashbrown 0.15.5",
- "indexmap 2.13.0",
 ]
 
 [[package]]
@@ -4325,79 +3924,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
 
 [[package]]
-name = "prost"
-version = "0.14.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "528ac67416ff8646872a3c02cad9cc4ee5dc9f9540c9b10771855c95cb2e5ae1"
-dependencies = [
- "bytes",
- "prost-derive",
-]
-
-[[package]]
-name = "prost-build"
-version = "0.14.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "03da047801ff44bb6a4d407d4860c05fd70bb81714e6b2f3812603d5b145b042"
-dependencies = [
- "heck 0.5.0",
- "itertools 0.13.0",
- "log",
- "multimap",
- "petgraph",
- "prettyplease",
- "prost",
- "prost-types",
- "pulldown-cmark",
- "pulldown-cmark-to-cmark",
- "regex",
- "syn 2.0.117",
- "tempfile",
-]
-
-[[package]]
-name = "prost-derive"
-version = "0.14.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b570b25f7617e43d59005d0990ccb79e950a423952cea19671b7a876da390adf"
-dependencies = [
- "anyhow",
- "itertools 0.13.0",
- "proc-macro2",
- "quote",
- "syn 2.0.117",
-]
-
-[[package]]
-name = "prost-types"
-version = "0.14.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f94967dc7688f3054c7fac87473ffae4cc4c3904800e2d9f5b857246d8963b0a"
-dependencies = [
- "prost",
-]
-
-[[package]]
-name = "pulldown-cmark"
-version = "0.13.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e9f068eba8e7071c5f9511831b44f32c740d5adf574e990f946ddb53db2f314e"
-dependencies = [
- "bitflags 2.11.0",
- "memchr",
- "unicase",
-]
-
-[[package]]
-name = "pulldown-cmark-to-cmark"
-version = "22.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ab1ad36992cead65f02aa399a373a42730922f1525d988172634fdefdecb8a60"
-dependencies = [
- "pulldown-cmark",
-]
-
-[[package]]
 name = "pxfm"
 version = "0.1.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4637,7 +4163,7 @@ version = "0.14.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8774e05a7d0de114588e6a28fe7e71694b82614ed569d86d8b389dfbc98b8ad8"
 dependencies = [
- "pem 4.0.0",
+ "pem",
  "ring",
  "rustls-pki-types",
  "time",
@@ -4692,18 +4218,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.117",
-]
-
-[[package]]
-name = "regex"
-version = "1.12.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e10754a14b9137dd7b1e3e5b0493cc9171fdd105e0ab477f51b72e7f3ac0e276"
-dependencies = [
- "aho-corasick",
- "memchr",
- "regex-automata",
- "regex-syntax",
 ]
 
 [[package]]
@@ -4809,7 +4323,7 @@ dependencies = [
  "once_cell",
  "percent-encoding",
  "pin-project-lite",
- "rustls-pemfile 1.0.4",
+ "rustls-pemfile",
  "serde",
  "serde_json",
  "serde_urlencoded",
@@ -5162,15 +4676,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rustls-pemfile"
-version = "2.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dce314e5fee3f39953d46bb63bb8a46d40c2f8fb7cc5a3b6cab2bde9721d6e50"
-dependencies = [
- "rustls-pki-types",
-]
-
-[[package]]
 name = "rustls-pki-types"
 version = "1.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5326,15 +4831,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "secrecy"
-version = "0.10.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e891af845473308773346dc847b2c23ee78fe442e0472ac50e22a18a93d3ae5a"
-dependencies = [
- "zeroize",
-]
-
-[[package]]
 name = "security-framework"
 version = "3.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5375,16 +4871,6 @@ checksum = "9a8e94ea7f378bd32cbbd37198a4a91436180c5bb472411e48b5ec2e2124ae9e"
 dependencies = [
  "serde_core",
  "serde_derive",
-]
-
-[[package]]
-name = "serde-value"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f3a1a3341211875ef120e117ea7fd5228530ae7e7036a779fdc9117be6b3282c"
-dependencies = [
- "ordered-float 2.10.1",
- "serde",
 ]
 
 [[package]]
@@ -5454,17 +4940,6 @@ dependencies = [
  "itoa",
  "serde",
  "serde_core",
-]
-
-[[package]]
-name = "serde_repr"
-version = "0.1.21"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8d3b1629de253c70a0508c3899572da79ca359fdab27c7920ff00406df418906"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.8",
 ]
 
 [[package]]
@@ -6183,20 +5658,16 @@ name = "talos-agent"
 version = "0.1.24-SNAPSHOT"
 dependencies = [
  "agent-protocol",
+ "async-trait",
  "chrono",
- "dashmap",
  "serde_json",
- "sqlx",
  "talos-agent-api",
- "talos-agent-store",
  "talos-config",
  "talos-error",
  "talos-fs",
- "talos-logging",
  "talos-memory",
  "talos-run-control",
  "talos-types",
- "tempfile",
  "tokio",
  "uuid",
 ]
@@ -6310,7 +5781,6 @@ dependencies = [
  "talos-agent",
  "talos-agent-api",
  "talos-agent-kernel",
- "talos-agent-store",
  "talos-config",
  "talos-error",
  "talos-fs",
@@ -6319,7 +5789,6 @@ dependencies = [
  "talos-memory",
  "talos-prompt",
  "talos-skills",
- "talos-store",
  "talos-tools",
  "talos-types",
  "tempfile",
@@ -6342,42 +5811,20 @@ dependencies = [
 ]
 
 [[package]]
-name = "talos-agent-store"
-version = "0.1.24-SNAPSHOT"
-dependencies = [
- "agent-protocol",
- "chrono",
- "chrono-tz",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "sqlx",
- "talos-agent-api",
- "talos-config",
- "talos-error",
- "talos-fs",
- "talos-memory",
- "talos-run-control",
- "talos-storage",
- "talos-types",
- "tempfile",
- "tokio",
-]
-
-[[package]]
 name = "talos-app-protocol"
 version = "0.1.24-SNAPSHOT"
 dependencies = [
- "agent-protocol",
  "base64 0.22.1",
  "schemars 0.8.22",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "talos-agent-api",
  "talos-auth",
  "talos-error",
  "talos-types",
  "ts-rs",
+ "url",
 ]
 
 [[package]]
@@ -6426,7 +5873,7 @@ name = "talos-auth"
 version = "0.1.24-SNAPSHOT"
 dependencies = [
  "async-trait",
- "axum 0.7.9",
+ "axum",
  "reqwest 0.12.28",
  "schemars 0.8.22",
  "serde",
@@ -6461,19 +5908,14 @@ dependencies = [
 name = "talos-base"
 version = "0.1.24-SNAPSHOT"
 dependencies = [
- "agent-client",
- "agent-pb",
  "agent-protocol",
  "async-trait",
- "axum 0.7.9",
- "axum 0.8.9",
- "axum-server",
+ "axum",
  "base64 0.22.1",
  "bytes",
  "chrono",
  "futures-util",
  "opendal",
- "prost",
  "rcgen",
  "reqwest 0.12.28",
  "reqwest-websocket",
@@ -6481,9 +5923,9 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "sqlx",
  "talos-agent",
  "talos-agent-api",
- "talos-agent-store",
  "talos-app-protocol",
  "talos-app-server",
  "talos-auth",
@@ -6491,8 +5933,7 @@ dependencies = [
  "talos-browser",
  "talos-channel",
  "talos-config",
- "talos-control-plane",
- "talos-coordinator",
+ "talos-connections",
  "talos-error",
  "talos-fs",
  "talos-gateway",
@@ -6510,13 +5951,9 @@ dependencies = [
  "talos-tools",
  "talos-types",
  "talos-upgrade",
- "talos-worker",
- "talos-worker-runtime",
  "tempfile",
  "tokio",
- "tokio-stream",
  "tokio-util",
- "tonic",
  "tower 0.4.13",
  "tracing",
  "tungstenite 0.27.0",
@@ -6613,48 +6050,51 @@ dependencies = [
 ]
 
 [[package]]
-name = "talos-control-plane"
+name = "talos-connections"
 version = "0.1.24-SNAPSHOT"
 dependencies = [
- "agent-protocol",
  "async-trait",
+ "axum",
  "base64 0.22.1",
  "chrono",
- "getrandom 0.2.17",
+ "futures-util",
+ "rand 0.8.5",
+ "reqwest 0.12.28",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "sqlx",
  "subtle",
+ "talos-app-protocol",
  "talos-auth",
- "talos-config",
- "talos-coordinator",
  "talos-error",
  "talos-logging",
+ "talos-relay-server",
  "talos-storage",
- "talos-store",
  "talos-types",
- "talos-worker-runtime",
  "tempfile",
  "tokio",
+ "tokio-tungstenite 0.29.0",
  "tokio-util",
+ "tower 0.4.13",
+ "tower-http 0.5.2",
  "url",
  "uuid",
 ]
 
 [[package]]
-name = "talos-coordinator"
+name = "talos-connections-bin"
 version = "0.1.24-SNAPSHOT"
 dependencies = [
- "agent-protocol",
- "async-trait",
- "chrono",
- "talos-agent-api",
+ "talos-auth",
+ "talos-config",
+ "talos-connections",
  "talos-error",
- "talos-router",
+ "talos-logging",
  "talos-storage",
- "talos-store",
- "talos-types",
  "tokio",
+ "tokio-util",
+ "tracing",
 ]
 
 [[package]]
@@ -6680,6 +6120,37 @@ dependencies = [
  "tempfile",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "talos-files"
+version = "0.1.24-SNAPSHOT"
+dependencies = [
+ "agent-protocol",
+ "base64 0.22.1",
+ "bytes",
+ "calamine",
+ "chrono",
+ "csv",
+ "flate2",
+ "futures-util",
+ "infer",
+ "opendal",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "talos-auth",
+ "talos-config",
+ "talos-error",
+ "talos-fs",
+ "talos-storage",
+ "talos-store",
+ "talos-types",
+ "tempfile",
+ "tokio",
+ "uuid",
+ "zip",
 ]
 
 [[package]]
@@ -6710,11 +6181,9 @@ dependencies = [
  "talos-agent-api",
  "talos-agent-kernel",
  "talos-agent-provider-kernel",
- "talos-agent-store",
  "talos-app-protocol",
  "talos-auth",
  "talos-config",
- "talos-coordinator",
  "talos-error",
  "talos-llm-provider",
  "talos-memory",
@@ -6725,7 +6194,6 @@ dependencies = [
  "talos-tools",
  "talos-tools-policy",
  "talos-types",
- "talos-worker",
  "tempfile",
  "tokio",
  "tracing",
@@ -6737,7 +6205,7 @@ version = "0.1.24-SNAPSHOT"
 dependencies = [
  "agent-protocol",
  "async-trait",
- "axum 0.7.9",
+ "axum",
  "bytes",
  "chrono",
  "futures-util",
@@ -6750,12 +6218,10 @@ dependencies = [
  "sqlx",
  "talos-agent",
  "talos-agent-api",
- "talos-agent-store",
  "talos-app-protocol",
  "talos-app-server",
  "talos-auth",
  "talos-config",
- "talos-coordinator",
  "talos-error",
  "talos-gateway",
  "talos-logging",
@@ -6766,7 +6232,6 @@ dependencies = [
  "talos-storage",
  "talos-store",
  "talos-types",
- "talos-worker",
  "tempfile",
  "tokio",
  "tokio-stream",
@@ -7022,23 +6487,18 @@ dependencies = [
 name = "talos-relay-server"
 version = "0.1.24-SNAPSHOT"
 dependencies = [
- "agent-protocol",
- "axum 0.7.9",
+ "async-trait",
+ "axum",
  "futures-util",
  "serde_json",
  "talos-app-protocol",
  "talos-auth",
- "talos-control-plane",
  "talos-error",
  "talos-logging",
- "talos-storage",
- "talos-store",
  "talos-types",
- "tempfile",
  "tokio",
  "tokio-tungstenite 0.29.0",
  "tokio-util",
- "tower 0.4.13",
  "uuid",
 ]
 
@@ -7084,7 +6544,7 @@ name = "talos-sdk"
 version = "0.1.24-SNAPSHOT"
 dependencies = [
  "async-trait",
- "axum 0.7.9",
+ "axum",
  "base64 0.22.1",
  "bytes",
  "futures-util",
@@ -7136,8 +6596,12 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "chrono",
+ "dashmap",
+ "flate2",
  "futures-util",
+ "http 1.4.0",
  "opendal",
+ "rcgen",
  "rustls",
  "serde",
  "serde_json",
@@ -7145,24 +6609,46 @@ dependencies = [
  "sqlx",
  "talos-agent",
  "talos-agent-api",
- "talos-agent-store",
+ "talos-agent-kernel",
+ "talos-agent-provider-acp",
+ "talos-agent-provider-antigravity",
+ "talos-agent-provider-claude",
+ "talos-agent-provider-codex",
+ "talos-agent-provider-kernel",
+ "talos-agent-provider-pi",
  "talos-auth",
+ "talos-browser",
  "talos-config",
- "talos-control-plane",
- "talos-coordinator",
  "talos-error",
  "talos-file-preview",
+ "talos-files",
+ "talos-fs",
+ "talos-guard-task",
+ "talos-knowledge-format",
+ "talos-llm-anthropic",
+ "talos-llm-bailian",
+ "talos-llm-deepseek",
+ "talos-llm-ollama",
+ "talos-llm-openai",
+ "talos-llm-openrouter",
+ "talos-llm-provider",
  "talos-logging",
  "talos-mcp",
+ "talos-memory",
  "talos-plugin",
+ "talos-router",
  "talos-run-control",
+ "talos-skills",
  "talos-storage",
  "talos-store",
+ "talos-system-info",
+ "talos-tools",
+ "talos-tools-sandbox",
  "talos-types",
- "talos-worker",
- "talos-worker-runtime",
+ "talos-upgrade",
  "tempfile",
  "tokio",
+ "tokio-rustls",
  "tokio-util",
  "tracing",
  "tracing-subscriber",
@@ -7205,13 +6691,18 @@ dependencies = [
  "agent-protocol",
  "async-trait",
  "chrono",
+ "chrono-tz",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "sqlx",
  "talos-agent-api",
  "talos-auth",
+ "talos-config",
  "talos-error",
+ "talos-fs",
+ "talos-memory",
+ "talos-run-control",
  "talos-storage",
  "talos-types",
  "tempfile",
@@ -7325,7 +6816,6 @@ dependencies = [
 name = "talos-types"
 version = "0.1.24-SNAPSHOT"
 dependencies = [
- "agent-pb",
  "bytes",
  "chrono",
  "schemars 0.8.22",
@@ -7342,25 +6832,16 @@ dependencies = [
 name = "talos-upgrade"
 version = "0.1.24-SNAPSHOT"
 dependencies = [
- "agent-protocol",
- "chrono",
  "semver",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "sqlx",
- "talos-agent",
- "talos-agent-api",
- "talos-agent-kernel",
- "talos-agent-store",
  "talos-config",
  "talos-error",
  "talos-fs",
- "talos-logging",
- "talos-memory",
  "talos-storage",
  "talos-store",
- "talos-types",
  "tempfile",
  "tokio",
  "tracing",
@@ -7371,155 +6852,6 @@ name = "talos-windows-sandbox"
 version = "0.1.24-SNAPSHOT"
 dependencies = [
  "talos-sandbox-spi",
-]
-
-[[package]]
-name = "talos-worker"
-version = "0.1.24-SNAPSHOT"
-dependencies = [
- "agent-client",
- "agent-pb",
- "agent-protocol",
- "async-trait",
- "base64 0.22.1",
- "bytes",
- "chrono",
- "flate2",
- "futures-util",
- "http 1.4.0",
- "prost",
- "rcgen",
- "rustls",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "sqlx",
- "subtle",
- "talos-agent",
- "talos-agent-api",
- "talos-agent-kernel",
- "talos-agent-provider-acp",
- "talos-agent-provider-antigravity",
- "talos-agent-provider-claude",
- "talos-agent-provider-codex",
- "talos-agent-provider-kernel",
- "talos-agent-provider-pi",
- "talos-agent-store",
- "talos-auth",
- "talos-browser",
- "talos-config",
- "talos-error",
- "talos-file-preview",
- "talos-fs",
- "talos-guard-task",
- "talos-knowledge-format",
- "talos-llm-anthropic",
- "talos-llm-bailian",
- "talos-llm-deepseek",
- "talos-llm-ollama",
- "talos-llm-openai",
- "talos-llm-openrouter",
- "talos-llm-provider",
- "talos-logging",
- "talos-mcp",
- "talos-memory",
- "talos-plugin",
- "talos-run-control",
- "talos-skills",
- "talos-store",
- "talos-system-info",
- "talos-tools",
- "talos-tools-sandbox",
- "talos-types",
- "talos-upgrade",
- "talos-worker-files",
- "tempfile",
- "tokio",
- "tokio-rustls",
- "tokio-stream",
- "tokio-util",
- "tonic",
- "tracing",
- "tracing-subscriber",
- "url",
- "uuid",
-]
-
-[[package]]
-name = "talos-worker-bin"
-version = "0.1.24-SNAPSHOT"
-dependencies = [
- "agent-client",
- "agent-protocol",
- "chrono",
- "libc",
- "rcgen",
- "talos-agent-api",
- "talos-auth",
- "talos-base",
- "talos-config",
- "talos-coordinator",
- "talos-error",
- "talos-llm-provider",
- "talos-router",
- "talos-service",
- "talos-storage",
- "talos-store",
- "talos-types",
- "talos-worker",
- "tempfile",
- "tokio",
- "tokio-util",
- "tonic",
-]
-
-[[package]]
-name = "talos-worker-files"
-version = "0.1.24-SNAPSHOT"
-dependencies = [
- "agent-protocol",
- "base64 0.22.1",
- "bytes",
- "calamine",
- "chrono",
- "csv",
- "flate2",
- "futures-util",
- "infer",
- "opendal",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "sqlx",
- "talos-agent-store",
- "talos-auth",
- "talos-config",
- "talos-error",
- "talos-fs",
- "talos-storage",
- "talos-store",
- "talos-types",
- "tempfile",
- "tokio",
- "uuid",
- "zip",
-]
-
-[[package]]
-name = "talos-worker-runtime"
-version = "0.1.24-SNAPSHOT"
-dependencies = [
- "bollard",
- "futures-util",
- "k8s-openapi",
- "kube",
- "rustls",
- "serde",
- "serde_json",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
- "uuid",
 ]
 
 [[package]]
@@ -7903,76 +7235,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d99f8c9a7727884afe522e9bd5edbfc91a3312b36a77b5fb8926e4c31a41801"
 
 [[package]]
-name = "tonic"
-version = "0.14.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ac2a5518c70fa84342385732db33fb3f44bc4cc748936eb5833d2df34d6445ef"
-dependencies = [
- "async-trait",
- "axum 0.8.9",
- "base64 0.22.1",
- "bytes",
- "h2 0.4.13",
- "http 1.4.0",
- "http-body 1.0.1",
- "http-body-util",
- "hyper 1.8.1",
- "hyper-timeout",
- "hyper-util",
- "percent-encoding",
- "pin-project",
- "rustls-native-certs",
- "socket2 0.6.3",
- "sync_wrapper 1.0.2",
- "tokio",
- "tokio-rustls",
- "tokio-stream",
- "tower 0.5.3",
- "tower-layer",
- "tower-service",
- "tracing",
-]
-
-[[package]]
-name = "tonic-build"
-version = "0.14.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c68f61875ac5293cf72e6c8cf0158086428c82c37229e98c840878f1706b0322"
-dependencies = [
- "prettyplease",
- "proc-macro2",
- "quote",
- "syn 2.0.117",
-]
-
-[[package]]
-name = "tonic-prost"
-version = "0.14.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "50849f68853be452acf590cde0b146665b8d507b3b8af17261df47e02c209ea0"
-dependencies = [
- "bytes",
- "prost",
- "tonic",
-]
-
-[[package]]
-name = "tonic-prost-build"
-version = "0.14.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "654e5643eff75d7f8c99197ce1440ed19a3474eada74c12bbac488b2cafdae27"
-dependencies = [
- "prettyplease",
- "proc-macro2",
- "prost-build",
- "prost-types",
- "quote",
- "syn 2.0.117",
- "tempfile",
- "tonic-build",
-]
-
-[[package]]
 name = "tower"
 version = "0.4.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7995,12 +7257,9 @@ checksum = "ebe5ef63511595f1344e2d5cfa636d973292adc0eec1f0ad45fae9f0851ab1d4"
 dependencies = [
  "futures-core",
  "futures-util",
- "indexmap 2.13.0",
  "pin-project-lite",
- "slab",
  "sync_wrapper 1.0.2",
  "tokio",
- "tokio-util",
  "tower-layer",
  "tower-service",
  "tracing",
@@ -8037,19 +7296,16 @@ version = "0.6.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d4e6559d53cc268e5031cd8429d05415bc4cb4aefc4aa5d6cc35fbf5b924a1f8"
 dependencies = [
- "base64 0.22.1",
  "bitflags 2.11.0",
  "bytes",
  "futures-util",
  "http 1.4.0",
  "http-body 1.0.1",
  "iri-string",
- "mime",
  "pin-project-lite",
  "tower 0.5.3",
  "tower-layer",
  "tower-service",
- "tracing",
 ]
 
 [[package]]
@@ -8727,7 +7983,7 @@ dependencies = [
  "objc2-foundation",
  "objc2-metal",
  "objc2-quartz-core",
- "ordered-float 5.5.0",
+ "ordered-float",
  "parking_lot",
  "portable-atomic",
  "portable-atomic-util",

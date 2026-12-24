@@ -151,7 +151,7 @@ pub(crate) async fn call(
     let socket = UnixStream::connect(path).await.map_err(|error| {
         TalosError::from_source(
             ErrorCode::ServiceUnavailable,
-            "Browser Worker bridge is unavailable.",
+            "Browser bridge is unavailable.",
             error,
         )
     })?;
@@ -170,12 +170,7 @@ pub(crate) async fn call(
     let bytes = socket
         .next()
         .await
-        .ok_or_else(|| {
-            TalosError::new(
-                ErrorCode::ServiceUnavailable,
-                "Browser Worker bridge closed.",
-            )
-        })?
+        .ok_or_else(|| TalosError::new(ErrorCode::ServiceUnavailable, "Browser bridge closed."))?
         .map_err(|error| {
             TalosError::internal_with_source("Failed to read Browser result.", error)
         })?;

@@ -15,13 +15,13 @@ pub struct AgentSessionContext {
     pub agent_id: String,
     pub session_id: String,
     pub workspace: EffectiveWorkspace,
-    /// Worker-bound execution definition, persisted with the first admitted Session.
+    /// Execution-bound definition, persisted with the first admitted Session.
     /// Missing values preserve existing default Kernel Session semantics.
     pub definition: Option<talos_types::AgentDefinitionInfo>,
 }
 
 impl AgentSessionContext {
-    /// Carry the authorized identity between product and Worker. Only Worker
+    /// Carry the authorized identity between product and execution runtime. Only execution
     /// ingress can resolve a local path. Journal reads need no active definition.
     pub fn from_saved_ids(
         agent_id: String,
@@ -42,12 +42,12 @@ impl AgentSessionContext {
     }
 }
 
-/// Service supplies the saved binding and policy. The Worker resolves the
+/// Service supplies the saved binding and policy. The execution runtime resolves the
 /// Workspace and model before recording an admission or entering a Provider.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AgentContext {
     pub tree_identity: talos_types::SessionTreeIdentity,
-    /// Caller causal hint. The Worker supplies its authoritative local cursor to execution.
+    /// Caller causal hint. The execution runtime supplies its authoritative local cursor to execution.
     pub history_cursor: Option<talos_types::SessionHistoryCursor>,
     pub session: AgentSessionContext,
     pub turn_id: String,

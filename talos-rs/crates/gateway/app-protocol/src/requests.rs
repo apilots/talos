@@ -13,11 +13,6 @@ use talos_types::*;
 mod client_method;
 pub use client_method::ClientMethod;
 
-/// Empty params for account-scoped managed Worker reads and creation.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct ManagedWorkerParams {}
-
 macro_rules! is_null_default {
     (null) => {
         true

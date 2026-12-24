@@ -56,8 +56,8 @@ helper 或未编号目录；新增用例、编号组不需要修改 runner。精
 需补本组依赖声明才能执行。缺失声明、过期 case override、未知字段均显式失败。
 字段为 `commands`、`python_modules`、`checks`、`platforms`、`env` 和 `binaries`；
 `checks` 检查 Docker、Cloud 可执行文件、复用 `has_real_llm_key` 的模型密钥检测、Chrome、
-Linux Desktop 显示、Caddy、Worker 镜像是否存在及原生 sandbox 依赖。`binaries` 声明
-`server`、`cli`、`worker`、`app_server`、`test_client`、`sandbox` 的统一预构建；专门构建仍由原场景
+Linux Desktop 显示、Caddy、Server 镜像是否存在及原生 sandbox 依赖。`binaries` 声明
+`server`、`connections`、`cli`、`app_server`、`test_client`、`sandbox` 的统一预构建；专门构建仍由原场景
 wrapper 负责。Linux launcher 只为选中的原生二进制／sandbox case 预构建；纯容器
 case 不构建宿主机 launcher。
 不会输出密钥和环境值。声明示例：
@@ -68,7 +68,7 @@ case 不构建宿主机 launcher。
 ```
 
 按组要求配置 `TALOS_CLOUD_SERVER_BIN`、`TALOS_E2E_CHROME_BIN`、
-`TALOS_E2E_CADDY_BIN`、`TALOS_E2E_WORKER_IMAGE` 等。19 组保留原生 macOS 与固定
+`TALOS_E2E_CADDY_BIN`、`TALOS_E2E_SERVER_IMAGE` 等。19 组保留原生 macOS 与固定
 公开 Sync release 的本地验收要求；默认全量在不支持的平台会明确阻断。
 默认全量为每个 case 传入所属组，与 `--group` 一致，避免 native sandbox case 在专门
 Docker case 前重复隐式运行 Docker；显式单个 sandbox case 保留原 macOS + Docker 语义。
@@ -81,20 +81,6 @@ python3 -m unittest discover -s talos-e2e/tests -p '*_test.py' -v
 
 发现逻辑需要 Python3.9+；`--help` 只需要 Bash。
 
-## 仅本地运行的 Docker Worker 生命周期检查
-
-在 Linux 上准备一次性 Docker 守护进程和已安装的 Talos Worker 测试镜像。
-该测试会创建和删除测试容器及数据卷，请勿指向共享或生产 Docker。
-
-```bash
-TALO_TEST_DOCKER_SOCKET=/path/to/disposable/docker.sock \
-TALO_TEST_WORKER_IMAGE=talos-worker-fixture:local \
-  just test -p talos-worker-runtime --test docker_lifecycle --run-ignored only \
-    -E 'test(managed_lifecycle_preserves_home_and_rejects_conflicts)'
-```
-
-此测试仍需手动选择，不进入默认 PR CI。
-
 ## 场景职责
 
 | Groups | 范围 |
@@ -106,17 +92,16 @@ TALO_TEST_WORKER_IMAGE=talos-worker-fixture:local \
 | `11`-`13` | Cloud auth、Files 和持久化用户交互 |
 | `14` | 统一 Sandbox 和权限执行 |
 | `15` | Release bundle 安装和已安装 TUI 启动 |
-| `17` | 三个 Worker：公开接口注册、归属隔离、路由、续租、协同与 Workspace 归属 |
+| `17` | 多节点：`talos-connections` + 两个 `talos-server` 节点，公开接口注册、归属隔离、中继路由、续租、协同与 Workspace 归属 |
 | `18` | Computer workspace：真实 Desktop 登录、持久 UUID、出站注册续租及产品 UI |
 | `20` | Browser MCP 与资源工作区：Web/Desktop Tabs、Markdown、原生浏览器与 Docker 桌面/媒体 |
 
-运行 `just e2e-group 17_multi_node` 会启动 Cloud Auth fixture、一个 Server 和三个 Worker，
+运行 `just e2e-group 17_multi_computer` 会启动 Cloud Auth fixture、一个 `talos-connections` 和两个 `talos-server` 节点，
 使用独立 HOME 和端口。通过 `TALOS_CLOUD_SERVER_BIN` 指定 fixture 可执行文件，或将
-`cloud-server` 放入 `PATH`；不需要 Cloud 源码仓库。还需要 `protoc`、Python `grpcio` /
-`protobuf` / `PyYAML`；执行场景还需要 `.env` 中的真实模型密钥。
+`cloud-server` 放入 `PATH`；不需要 Cloud 源码仓库。还需要 `PyYAML`；执行场景还需要 `.env` 中的真实模型密钥。
 附件场景默认使用 `deepseek-flash`，可用 `TALOS_E2E_IMAGE_MODEL` 指定已配置、可访问的视觉模型。
-节点创建和状态修改走公开 RPC，数据库仅用于只读验收。具体场景见
-[多节点验收说明](scenarios/17_multi_node/README.md)。已知缺陷也必须报告 FAIL，不能跳过。
+节点创建和状态修改走公开 HTTP/Relay 接口，数据库仅用于只读验收。具体场景见
+[多节点验收说明](scenarios/17_multi_computer/README.md)。已知缺陷也必须报告 FAIL，不能跳过。
 
 当前 case 清单以 `scenarios/` 为事实来源。
 当前 Group `04` 和 `10` 未分配；应以场景目录为准，不要假设 Group 编号连续。前端单元测试由前端质量工作流负责，
@@ -125,7 +110,7 @@ TALO_TEST_WORKER_IMAGE=talos-worker-fixture:local \
 GitHub PR/main 调度器选择受影响模块检查的并集，以 WebUI、Desktop、TUI、Server
 （client/SDK/skills/MCP/tools/runtime）分类展示，安装单独运行轻量契约。共享一次变更检测和当前 run
 二进制编译。Server/公共运行时保留 `01_models`、公开 app-server smoke/recovery、
-Computer 删除、`12_files`、`14_sandbox`、`06_tools/output_logs` 及相关 Browser/Worker
+Computer 删除、`12_files`、`14_sandbox`、`06_tools/output_logs` 及相关 Browser/Container
 验收；Rust 包测试包含不依赖 Provider 凭据的受控 DeepSeek 传输回归。叶子模块选择相关
 包和代表场景，具体见[CI 归属与复用](../docs/development/DEVELOPMENT_zh.md)。
 
@@ -137,7 +122,7 @@ Agent 和 Bash 工具，验证流式完成、工具/答案事件持久化、窗�
 `15_tui_install` 只在 release 和手动 `release-preflight.yml` 运行。Linux AMD64/ARM64、
 macOS ARM64 原生验收复用本机已构建产品；Linux Docker 必须通过 `TUI_INSTALL_PRODUCT_DIR`
 提供同次运行的发行包，不重新编译，失败阻断镜像和 GitHub Release 发布。PR/main 仅选择
-轻量安装契约，相关 Docker Worker 和平台业务 E2E 仍按模块触发。PR 不接收仓库 Secrets，也不
+轻量安装契约，相关 Docker Server 和平台业务 E2E 仍按模块触发。PR 不接收仓库 Secrets，也不
 checkout 私有仓库。完整输入匹配的成功任务/构建复用独立于 Cargo 依赖缓存，复用来源写入
 各 job summary。
 
@@ -157,12 +142,12 @@ Session 中执行 On→Off 的实际 Bash 工具闭环；Chat 额外覆盖四种
 凭据的完整 `09_app_server` 执行、MCP、Memory和Skills场景。公开app-server smoke
 复用原客户端，实际验证模型列表、Session 创建、配置、Workspace/Memory API 读取
 和个人 Agent 管理，且无需执行模型。Agent 场景验证创建和更新在 JSON-RPC 的
-`result.data` 中返回完整 Agent，以及读取能返回已保存的数据。`11_auth`、`17_multi_node` 和 `18_computer_workspace` 使用配置好的 Cloud fixture
+`result.data` 中返回完整 Agent，以及读取能返回已保存的数据。`11_auth`、`17_multi_computer` 和 `18_computer_workspace` 使用配置好的 Cloud fixture
 可执行文件启动本地隔离服务。上述排除项
 均明确记录，不得声称已在 GitHub CI 通过。
 
 `09_app_server/computer_deletion` 使用真实 Chrome、HTTP Gateway/Service/Store 和
-node gRPC，显式选择无密钥的上游 Auth 契约 fixture。覆盖所有者权限、离线详情、
+Talos Connections HTTP/Relay 接口，显式选择无密钥的上游 Auth 契约 fixture。覆盖所有者权限、离线详情、
 停用/启用、取消/确认、中英文提示、清空选择和旧凭证拒绝。直接运行
 `talos-e2e/scripts/computer_workspace/deletion.py`（不传 `--contract-auth`）可使用
 真实隔离 Cloud Auth 验收，需要 `TALOS_CLOUD_SERVER_BIN`。两种模式均需要 Python
@@ -173,7 +158,7 @@ Playwright 和已安装的 Chrome（`TALOS_E2E_CHROME_BIN`）。该场景不代�
 
 `just e2e-group 24_automation` 统一负责 Goal／Loop 产品验收；原 runner 按文件系统与依赖声明发现三个 case：
 
-- `01_session_automation`：下述生命周期、间隔、互斥、Queue／Steer、重启与 CLI／SDK／Worker 合同。
+- `01_session_automation`：下述生命周期、间隔、互斥、Queue／Steer、重启与 CLI／SDK／远程节点合同。
 - `02_web_entry`：真实隔离 Server、生产 Web 与已安装 Chrome，验证 Add／slash、结构化输入、首轮倒计时／取消、自动执行可见与结束行移出。
 - `03_tui_entry`：真实终端 `/goal <提示词>`、`/loop <提示词>`，沿原 SkillSelection 提交，验证自动流展示与任务清理。
 
@@ -188,8 +173,8 @@ Loop 等待，并覆盖自动 Turn 中普通 User Queue/Steer、动态决定校�
 List 确认未创建定义，同一 Turn 纠正 Create，再经正常模型 Stop 结束。固定 / 动态用例
 的输入明确周期要求；受控响应不代表证明真实模型的通用语言推断能力。
 场景仅 hard-restart 自建 app-server，区分持久定义与原内存队列；随后显式执行
-`just test -p talos-base --run-ignored only -E 'test(automation_worker_business)'`
-验证真实 Direct/Outbound 注册 Worker。默认 ignored 不算验收通过。场景不需要模型
+`just test -p talos-base --run-ignored only -E 'test(automation_execution_business)'`
+验证真实 Direct/Outbound 注册节点。默认 ignored 不算验收通过。场景不需要模型
 密钥、私有源码或伪业务 API；无关 MCP 工具关闭。浏览器输入和呈现仍由 Web/Desktop
 场景负责。
 
@@ -238,7 +223,7 @@ Computer 注册与主动执行验收组：`18_computer_workspace`。仅注册运
 
 本轮构建镜像使用唯一 run tag 和 label，跨 case 复用，整轮结束后删除；显式提供的
 镜像视为外部输入，不重建、不删除。二进制可通过 `TALOS_E2E_SERVER_BIN`、
-`TALOS_E2E_CLI_BIN`、`TALOS_E2E_WORKER_BIN`、`TALOS_E2E_APP_SERVER_BIN`、
+`TALOS_E2E_CONNECTIONS_BIN`、`TALOS_E2E_CLI_BIN`、`TALOS_E2E_APP_SERVER_BIN`、
 `TALOS_E2E_APP_SERVER_TEST_CLIENT_BIN`、`TALOS_E2E_SANDBOX_BIN` 指定可执行文件。
 runner 统一解析、导出并复用；指定路径无效直接失败，不回退。未指定时按已有
 locked Cargo 流程构建。Linux 优先复用所选二进制旁的 sandbox launcher；缺失时只构建
@@ -258,7 +243,7 @@ locked Cargo 流程构建。Linux 优先复用所选二进制旁的 sandbox laun
 
 `20_browser_workspace` 保留原生 Desktop 浏览器和 MCP；`22_workspace_resources`
 负责轻量 Web/Desktop 工作区、HTTP 网页及 Markdown；`23_browser_container` 负责
-Docker Worker/Server 的浏览器和媒体集成。`21_resource_preview` 保留完整格式预览。
+Docker Server 的浏览器和媒体集成。`21_resource_preview` 保留完整格式预览。
 现有 runner 和 `.sh` 入口不变，脚本目录与 Group 对齐；CI 根据组的现有依赖声明
 确定 Chrome、原生显示和容器执行环境，不按具体脚本名分流。工作区辅助脚本也被
 格式预览复用，因此改动时选择 21 和 22，不再扩为所有 Rust/TUI/安装器检查。LibreOffice 和 CJK 字体仅为声明 `soffice` 的

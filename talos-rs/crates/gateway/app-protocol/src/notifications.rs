@@ -43,10 +43,10 @@ pub enum ServerNotification {
     MessageQueueChanged(MessageQueueChangedNotification),
     #[serde(rename = "automation/changed")]
     AutomationChanged(talos_types::AutomationChangedNotification),
-    #[serde(rename = "desktop/worker/failed")]
-    DesktopWorkerFailed(talos_error::ApiError),
-    #[serde(rename = "desktop/worker/ready")]
-    DesktopWorkerReady,
+    #[serde(rename = "desktop/computer/failed")]
+    DesktopComputerFailed(talos_error::ApiError),
+    #[serde(rename = "desktop/computer/ready")]
+    DesktopComputerReady,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]

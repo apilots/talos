@@ -1,5 +1,4 @@
 use super::*;
-use crate::test_support::{last_projected_event, ProjectTestWorkerEvents, TestWorkerEvents};
 use talos_agent_api::{AgentTurnRef, SubmitTurnInput, SubmitTurnInputRequest};
 
 #[tokio::test]
@@ -7,8 +6,8 @@ async fn waiting_input_replays_the_committed_response_without_claiming_twice() {
     let agent_execution = Arc::new(RecordingAgentExecution::default());
     let (service, _event_service, store, _message_queue) =
         test_service(agent_execution.clone()).await;
-    create_test_session_record(store.clone()).await;
-    seed_worker_fixture(
+    create_test_session_record(&service, store.clone()).await;
+    seed_execution_fixture(
         &service,
         store.as_ref(),
         agent_execution.as_ref(),
@@ -41,8 +40,8 @@ async fn dynamic_tool_response_resumes_without_product_continuation_state() {
         storage.clone(),
     )
     .await;
-    create_test_session_record(store.clone()).await;
-    seed_worker_fixture(
+    create_test_session_record(&service, store.clone()).await;
+    seed_execution_fixture(
         &service,
         store.as_ref(),
         agent_execution.as_ref(),
@@ -71,7 +70,22 @@ async fn dynamic_tool_response_resumes_without_product_continuation_state() {
         )
         .await
         .expect("dynamic Tool response should resume the waiting Turn");
-    wait_for_canonical_terminal(store.as_ref()).await;
+    wait_for_canonical_terminal(&agent_execution).await;
+
+    let conflict = service
+        .submit_user_action(
+            test_session(),
+            "turn-original",
+            "action-1",
+            UserActionResponse::DynamicToolResult(DynamicToolResult {
+                output: "changed".into(),
+                success: true,
+            }),
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert!(conflict.is_code(talos_error::ErrorCode::IdempotencyConflict));
 
     let request = agent_execution
         .stream_requests
@@ -92,37 +106,39 @@ async fn dynamic_tool_response_resumes_without_product_continuation_state() {
             agent_protocol::AgentRunIntent::RespondUserAction,
         )
     );
-    let events = store
-        .list_agent_turn_events(&AgentTurnRef::new("s1", "turn-original"), 64)
+    let journal = agent_execution
+        .execution_store
+        .lock()
+        .unwrap()
+        .clone()
+        .unwrap();
+    let events = journal
+        .turn_events(&AgentTurnRef::new("s1", "turn-original"))
         .await
         .unwrap();
     assert!(events.iter().any(|event| matches!(
-        &event.event.payload,
+        &event.payload,
         CanonicalAgentEventPayload::MessageCompleted(message)
             if message.message_id == "msg_action_action-1"
     )));
     assert!(matches!(
-        events.last().map(|event| &event.event.payload),
+        events.last().map(|event| &event.payload),
         Some(CanonicalAgentEventPayload::TurnCompleted(_))
     ));
 }
 
 #[tokio::test]
 async fn sandbox_cancel_is_one_canonical_response_and_one_terminal_fact() {
-    let store = cancel_pending_action(
+    let events = cancel_pending_action(
         pending_sandbox_approval_events(),
         UserActionResponse::SandboxApproval(SandboxApprovalDecision::Cancel),
     )
     .await;
-    let events = store
-        .list_agent_turn_events(&AgentTurnRef::new("s1", "turn-original"), 64)
-        .await
-        .unwrap();
     assert_eq!(
         events
             .iter()
             .filter(|event| matches!(
-                &event.event.payload,
+                &event.payload,
                 CanonicalAgentEventPayload::MessageCompleted(message)
                     if message.message_id == "msg_action_action-1"
             ))
@@ -133,7 +149,7 @@ async fn sandbox_cancel_is_one_canonical_response_and_one_terminal_fact() {
         events
             .iter()
             .filter(|event| matches!(
-                event.event.payload,
+                event.payload,
                 CanonicalAgentEventPayload::TurnCompleted(_)
                     | CanonicalAgentEventPayload::TurnFailed(_)
             ))
@@ -171,12 +187,12 @@ async fn form_cancel_marks_user_action_state_cancelled_on_failed_turn() {
 async fn cancel_pending_action(
     events: Vec<CanonicalAgentEvent>,
     response: UserActionResponse,
-) -> Arc<DatabaseSessionStore> {
+) -> Vec<CanonicalAgentEvent> {
     let execution = Arc::new(RecordingAgentExecution::default());
     *execution.turn_errors_remaining.lock().unwrap() = 1;
     let (service, _, store, _) = test_service(execution.clone()).await;
-    create_test_session_record(store.clone()).await;
-    seed_worker_fixture(&service, &store, &execution, events).await;
+    create_test_session_record(&service, store.clone()).await;
+    seed_execution_fixture(&service, &store, &execution, events).await;
     let accepted = service
         .submit_user_action(
             test_session(),
@@ -188,7 +204,24 @@ async fn cancel_pending_action(
         .await
         .expect("cancel response should be accepted once");
     assert_eq!(accepted, UserActionState::Resuming);
-    wait_for_canonical_terminal(store.as_ref()).await;
+    let journal = execution.execution_store.lock().unwrap().clone().unwrap();
+    let identity = AgentTurnRef::new("s1", "turn-original");
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            if journal
+                .turn_events(&identity)
+                .await
+                .unwrap()
+                .last()
+                .is_some_and(|event| event.payload.is_terminal())
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("Execution runtime must commit the terminal response");
 
     let replay = service
         .submit_user_action(test_session(), "turn-original", "action-1", response, None)
@@ -196,7 +229,7 @@ async fn cancel_pending_action(
         .expect("same canonical response should be idempotent");
     assert_eq!(replay, UserActionState::Cancelled);
 
-    store
+    journal.turn_events(&identity).await.unwrap()
 }
 
 #[tokio::test]
@@ -204,9 +237,28 @@ async fn stale_user_action_response_cannot_reopen_a_terminal_turn() {
     let agent_execution = Arc::new(RecordingAgentExecution::default());
     let (service, _event_service, store, _message_queue) =
         test_service(agent_execution.clone()).await;
-    create_test_session_record(store.clone()).await;
-    insert_pending_dynamic_action(store.as_ref(), Some("tool-original")).await;
-    settle_pending_turn(store.as_ref()).await;
+    create_test_session_record(&service, store.clone()).await;
+    seed_execution_fixture(
+        &service,
+        &store,
+        &agent_execution,
+        pending_dynamic_action_events(Some("tool-original")),
+    )
+    .await;
+    service
+        .execution
+        .coordinator
+        .interrupt(agent_protocol::AgentInterruptParams {
+            agent_id: test_session().agent_id,
+            identity: AgentTurnRef::new("s1", "turn-original"),
+        })
+        .await
+        .unwrap();
+    assert!(execution_journal(&agent_execution)
+        .active_turn_state("s1")
+        .await
+        .unwrap()
+        .is_none());
 
     let error = service
         .submit_user_action(
@@ -224,33 +276,4 @@ async fn stale_user_action_response_cannot_reopen_a_terminal_turn() {
 
     assert!(error.is_code(talos_error::ErrorCode::Conflict));
     assert!(agent_execution.stream_requests.lock().unwrap().is_empty());
-}
-
-async fn settle_pending_turn(store: &DatabaseSessionStore) {
-    let identity = AgentTurnRef::new("s1", "turn-original");
-    let _active = store
-        .get_agent_active_turn("s1")
-        .await
-        .unwrap()
-        .expect("waiting canonical Turn should exist");
-    let events = store.list_agent_turn_events(&identity, 64).await.unwrap();
-    store
-        .project_test_events(TestWorkerEvents::new(vec![
-            crate::test_support::canonical_event(
-                identity,
-                events.last().unwrap().event.sequence.saturating_add(1),
-                10,
-                CanonicalAgentEventPayload::TurnFailed(AgentTurnFailed {
-                    error: talos_error::ApiError {
-                        code: talos_error::ErrorCode::Cancelled,
-                        message: "settled before response".to_string(),
-                        localization: None,
-                    },
-                    retryable: false,
-                }),
-            ),
-        ]))
-        .await
-        .map(last_projected_event)
-        .expect("terminal canonical fact should commit");
 }

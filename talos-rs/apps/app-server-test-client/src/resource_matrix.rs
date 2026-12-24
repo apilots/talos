@@ -73,17 +73,17 @@ pub(super) async fn resource_matrix(client: &mut AppServerClient) -> Result<()> 
 
     eprintln!("resource-matrix Computer SDK metadata parity");
     let computers = client.list_computers(Default::default()).await?;
-    let embedded = computers
+    let local = computers
         .data
         .iter()
-        .find(|node| node.node_id == "embedded")
-        .ok_or_else(|| anyhow!("computer.list omitted embedded Computer"))?;
+        .find(|node| node.node_id == "local")
+        .ok_or_else(|| anyhow!("computer.list omitted local Computer"))?;
     let computer = client
         .read_computer(talos_sdk::GetNodeRequest {
-            node_id: embedded.node_id.clone(),
+            node_id: local.node_id.clone(),
         })
         .await?;
-    if computer != *embedded {
+    if computer != *local {
         return Err(anyhow!(
             "computer.read differed from the canonical list metadata"
         ));

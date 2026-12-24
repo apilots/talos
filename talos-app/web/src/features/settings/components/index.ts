@@ -6,5 +6,4 @@ export { SettingsModelsSection } from "./SettingsModelsSection";
 export { SettingsProfileSection } from "./SettingsProfileSection";
 export { SettingsServerSection } from "./SettingsServerSection";
 export { SettingsWebSearchSection } from "./SettingsWebSearchSection";
-export { SettingsNavigation,   } from "./SettingsNavigation";
-export { SettingsRuntimeSection } from "./SettingsRuntimeSection";
+export { SettingsNavigation } from "./SettingsNavigation";

@@ -7,9 +7,11 @@ use std::{
     },
 };
 use talos_app_protocol::relay::{
-    ReceiveWindow, RelayLane, RelayResponseHead, RelayToHost, SendWindow, RELAY_WINDOW_FRAMES,
+    ReceiveWindow, RelayLane, RelayNegotiated, RelayResponseHead, RelayToHost, SendWindow,
+    RELAY_WINDOW_FRAMES,
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_types::ConnectionAuth;
 use tokio::sync::{mpsc, oneshot, Mutex, Notify};
 use tokio_util::sync::CancellationToken;
 
@@ -21,8 +23,15 @@ pub(crate) struct Incoming {
     pub(crate) window: ReceiveWindow,
     pub(crate) sender: Option<mpsc::Sender<Chunk>>,
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StreamKind {
+    Http,
+    Media,
+}
 pub(crate) struct Stream {
+    pub(crate) kind: StreamKind,
     pub(crate) head: Mutex<Option<oneshot::Sender<TalosResult<RelayResponseHead>>>>,
+    pub(crate) media_ready: Mutex<Option<oneshot::Sender<TalosResult<()>>>>,
     pub(crate) incoming: Mutex<Incoming>,
     pub(crate) outgoing: Mutex<SendWindow>,
     pub(crate) credit: Notify,
@@ -39,7 +48,9 @@ impl Stream {
         let (sender, body) = mpsc::channel(RELAY_WINDOW_FRAMES as usize + 1);
         (
             Arc::new(Self {
+                kind: StreamKind::Http,
                 head: Mutex::new(Some(head_tx)),
+                media_ready: Mutex::new(None),
                 incoming: Mutex::new(Incoming {
                     window: Default::default(),
                     sender: Some(sender),
@@ -53,8 +64,36 @@ impl Stream {
             body,
         )
     }
+    pub(crate) fn new_media() -> (
+        Arc<Self>,
+        oneshot::Receiver<TalosResult<()>>,
+        mpsc::Receiver<Chunk>,
+    ) {
+        let (ready_tx, ready_rx) = oneshot::channel();
+        let (sender, body) = mpsc::channel(RELAY_WINDOW_FRAMES as usize + 1);
+        (
+            Arc::new(Self {
+                kind: StreamKind::Media,
+                head: Mutex::new(None),
+                media_ready: Mutex::new(Some(ready_tx)),
+                incoming: Mutex::new(Incoming {
+                    window: Default::default(),
+                    sender: Some(sender),
+                }),
+                outgoing: Mutex::new(Default::default()),
+                credit: Notify::new(),
+                cancel: CancellationToken::new(),
+                started: AtomicBool::new(false),
+            }),
+            ready_rx,
+            body,
+        )
+    }
     pub(crate) async fn fail(&self, error: TalosError) {
         if let Some(sender) = self.head.lock().await.take() {
+            let _ = sender.send(Err(error.clone()));
+        }
+        if let Some(sender) = self.media_ready.lock().await.take() {
             let _ = sender.send(Err(error.clone()));
         }
         if let Some(sender) = self.incoming.lock().await.sender.take() {
@@ -134,19 +173,21 @@ impl Receivers {
 
 pub(crate) struct Connection {
     pub(crate) id: uuid::Uuid,
-    pub(crate) auth: agent_protocol::NodeAuth,
+    pub(crate) auth: ConnectionAuth,
+    pub(crate) negotiated: RelayNegotiated,
     pub(crate) streams: Mutex<HashMap<u64, Arc<Stream>>>,
     pub(crate) outgoing: Outbox,
     pub(crate) cancel: CancellationToken,
 }
 impl Connection {
-    pub(crate) fn new(auth: agent_protocol::NodeAuth) -> (Arc<Self>, Receivers) {
+    pub(crate) fn new(auth: ConnectionAuth, negotiated: RelayNegotiated) -> (Arc<Self>, Receivers) {
         let cancel = CancellationToken::new();
         let (outgoing, receivers) = Outbox::new(cancel.clone());
         (
             Arc::new(Self {
                 id: uuid::Uuid::new_v4(),
                 auth,
+                negotiated,
                 streams: Default::default(),
                 outgoing,
                 cancel,

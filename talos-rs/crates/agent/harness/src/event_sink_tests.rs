@@ -300,10 +300,6 @@ async fn message_snapshots_replace_clear_and_replay_before_more_chunks() {
     replay.apply(admission).unwrap();
     let mut saw_empty = false;
     while let Ok(event) = progress.try_recv() {
-        let event = agent_protocol::harness_pb::decode_event(
-            agent_protocol::harness_pb::encode_event(event).unwrap(),
-        )
-        .unwrap();
         let event = serde_json::from_str(&serde_json::to_string(&event).unwrap()).unwrap();
         if matches!(&event, AgentEvent { payload: AgentEventPayload::MessageSnapshot(message), .. } if message.blocks.is_empty())
         {

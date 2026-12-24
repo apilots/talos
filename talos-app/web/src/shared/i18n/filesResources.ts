@@ -58,6 +58,15 @@ export const filesResources = {
       image: "Images",
       data: "Data",
     },
+    library: {
+      filterAll: "All",
+      filterFiles: "Files",
+      filterMedia: "Media",
+      emptyFiles: "No files yet.",
+      noMatchingFiles: "No matching files loaded yet.",
+      loadMoreFiles: "Load more files",
+      loadError: "Unable to load files.",
+    },
   },
   zh: {
     pageLabel: "文件",
@@ -116,6 +125,15 @@ export const filesResources = {
       code: "代码",
       image: "图片",
       data: "数据",
+    },
+    library: {
+      filterAll: "全部",
+      filterFiles: "文件",
+      filterMedia: "媒体",
+      emptyFiles: "暂无文件。",
+      noMatchingFiles: "已加载的文件中暂无匹配项。",
+      loadMoreFiles: "加载更多文件",
+      loadError: "无法加载文件。",
     },
   },
 } as const;

@@ -26,6 +26,16 @@ impl TimelineSubscriptionService {
         }
     }
 
+    pub(crate) fn for_session(
+        &self,
+        coordinator: &Arc<dyn crate::coordinator::AgentCoordinator>,
+        scope: agent_protocol::AgentSessionContext,
+    ) -> Self {
+        let mut events = self.clone();
+        Arc::make_mut(&mut events.inner).source = Some((coordinator.clone(), scope));
+        events
+    }
+
     pub(crate) fn set_shared_home(&mut self, shared_home: bool) {
         self.shared_home = shared_home;
     }
@@ -60,7 +70,7 @@ impl TimelineSubscriptionService {
         // An idle snapshot must precede the replay cut so it cannot hide a terminal fact.
         let has_live_turn = self
             .inner
-            .get_active_turn(&params.session_id)
+            .display_active_turn(&params.session_id)
             .await?
             .is_some_and(|active| {
                 params
@@ -135,23 +145,29 @@ impl TimelineSubscriptionService {
         };
         let Some(active) = self
             .inner
-            .get_active_turn(&command.session_id)
+            .display_active_turn(&command.session_id)
             .await?
-            .filter(|active| active.identity.turn_id == turn && active.last_event_seq <= through)
+            .filter(|active| {
+                active.identity.turn_id == turn
+                    && TimelineEventId::from(active.last_event_id.clone())
+                        .event_seq()
+                        .is_ok_and(|seq| seq <= through)
+            })
         else {
             return Ok(None);
         };
+        let last_event_seq = TimelineEventId::from(active.last_event_id.clone()).event_seq()?;
         Ok(self
             .inner
             .turn_notices(std::slice::from_ref(&active.identity), through)
             .await?
             .into_iter()
             .rev()
-            .filter(|record| record.event_seq >= active.last_event_seq)
+            .filter(|record| record.event_seq >= last_event_seq)
             .find_map(|record| cleanup_error(&record.event).cloned()))
     }
 
-    pub(super) fn event_service(&self) -> &TimelineEventService {
+    pub(crate) fn event_service(&self) -> &Arc<TimelineEventService> {
         &self.inner
     }
 }

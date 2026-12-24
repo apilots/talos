@@ -6,20 +6,13 @@ impl TurnService {
     pub(super) fn spawn_turn_completion(
         &self,
         identity: AgentTurnRef,
-        execution_node_id: &str,
         completion: oneshot::Receiver<TalosResult<AgentRunSettlement>>,
         ownership: Option<talos_run_control::SessionLease>,
     ) {
-        let observation_stop = self.execution.observation_stop(execution_node_id);
-
         let turn_service = self.clone();
         self.execution.spawn_delivery(async move {
-            let completed = tokio::select! {
-                biased;
-                _ = observation_stop.cancelled() => return,
-                completed = completion => completed,
-            };
-            let needs_projection = match completed {
+            let completed = completion.await;
+            let needs_delivery = match completed {
                 Ok(Ok(settlement)) => {
                     if let AgentRunSettlement::Finished {
                         result: Err(error), ..
@@ -53,7 +46,7 @@ impl TurnService {
             turn_service
                 .observe_queued_successor(&identity.session_id)
                 .await;
-            if !needs_projection {
+            if !needs_delivery {
                 match turn_service
                     .finish_pending_delivery(&identity.session_id)
                     .await
@@ -65,7 +58,7 @@ impl TurnService {
                             .execution
                             .report_warning(
                                 &identity,
-                                error.context("apply committed Worker settlement effects"),
+                                error.context("apply committed execution settlement effects"),
                             )
                             .await
                     }
@@ -74,12 +67,16 @@ impl TurnService {
             drop(ownership);
 
             turn_service
-                .retry_worker_delivery(&identity.session_id, needs_projection)
+                .retry_execution_delivery(&identity.session_id, needs_delivery)
                 .await;
         });
     }
 
-    pub(super) async fn retry_worker_delivery(&self, session_id: &str, mut needs_projection: bool) {
+    pub(super) async fn retry_execution_delivery(
+        &self,
+        session_id: &str,
+        mut needs_delivery: bool,
+    ) {
         let retry_stop = self.execution.delivery_stop();
         // Only failed deliveries reach this loop. Release admission during backoff.
         let mut delay = std::time::Duration::from_secs(1);
@@ -108,10 +105,10 @@ impl TurnService {
             if self.execution.has_live_execution(session_id) {
                 continue;
             }
-            if needs_projection {
-                match self.execution.sessions.load_record(session_id).await {
-                    Ok(Some(session)) => match self.refresh_worker_state(&session).await {
-                        Ok(_) => needs_projection = false,
+            if needs_delivery {
+                match self.execution.sessions.load_binding(session_id).await {
+                    Ok(Some(session)) => match self.refresh_execution_state(&session).await {
+                        Ok(_) => needs_delivery = false,
                         Err(error) => {
                             talos_logging::report_error(&error);
                             continue;
@@ -133,30 +130,33 @@ impl TurnService {
     }
 
     async fn finish_pending_delivery(&self, session_id: &str) -> TalosResult<bool> {
-        self.recover_worker_settlements(session_id).await?;
+        self.recover_pending_settlements(session_id).await?;
         Ok(self
             .execution
-            .execution_store
-            .pending_worker_settlements(session_id)
+            .event_service
+            .pending_settlements(session_id)
             .await?
             .is_empty())
     }
 
-    /// The caller holds admission for this Session through projection and settlement.
-    pub(crate) async fn reconcile_worker_events(&self, session_id: &str) -> TalosResult<()> {
-        let Some(record) = self.execution.sessions.load_record(session_id).await? else {
+    pub(crate) async fn reconcile_execution_events(&self, session_id: &str) -> TalosResult<()> {
+        let _ownership = self.pin_session(session_id)?;
+        let Some(record) = self.execution.sessions.load_binding(session_id).await? else {
             return Ok(());
         };
-        self.refresh_worker_state(&record).await?;
+        self.refresh_execution_state(&record).await?;
         self.settle_pending_if_idle(session_id).await
     }
 
-    /// Reading durable state can make the Worker commit an orphan terminal. Project
+    /// Reading durable state can make the execution runtime commit an orphan terminal. Project
     /// *after* that read so this request sees the new fact, without dispatching effects.
-    pub(crate) async fn refresh_worker_state(
+    pub(crate) async fn refresh_execution_state(
         &self,
         record: &SessionRecord,
-    ) -> TalosResult<Option<agent_protocol::SessionExecutionState>> {
+    ) -> TalosResult<(
+        agent_protocol::AgentSessionContext,
+        Option<agent_protocol::SessionExecutionState>,
+    )> {
         self.execution
             .sessions
             .ensure_execution_supported(&record.id)
@@ -171,23 +171,23 @@ impl TurnService {
             .coordinator
             .read_session_execution_state(context.clone())
             .await?;
-        self.execution.project_worker(&context).await?;
-        Ok(state)
+        self.execution.deliver_events(&context).await?;
+        Ok((context, state))
     }
 
     pub(crate) async fn settle_pending_if_idle(&self, session_id: &str) -> TalosResult<()> {
         if !self.execution.has_live_execution(session_id) {
-            self.recover_worker_settlements(session_id).await?;
+            self.recover_pending_settlements(session_id).await?;
         }
         Ok(())
     }
 
-    /// Replay product effects from the same durable receipt used by live completion.
-    pub(crate) async fn recover_worker_settlements(&self, session_id: &str) -> TalosResult<()> {
+    /// Acknowledge presentation only after applying the execution runtime’s outstanding effects.
+    pub(crate) async fn recover_pending_settlements(&self, session_id: &str) -> TalosResult<()> {
         let pending = self
             .execution
-            .execution_store
-            .pending_worker_settlements(session_id)
+            .event_service
+            .pending_settlements(session_id)
             .await?;
         if pending.is_empty() {
             return Ok(());
@@ -195,7 +195,7 @@ impl TurnService {
         let session = self
             .execution
             .sessions
-            .load_record(session_id)
+            .load_binding(session_id)
             .await?
             .ok_or_else(|| {
                 TalosError::new(
@@ -204,60 +204,21 @@ impl TurnService {
                 )
             })?;
         for fact in pending {
-            let event = &fact.record.event;
-            let mut completion_notice = None;
-            if fact.execution_purpose == agent_protocol::AgentExecutionPurpose::Compaction {
-                self.record_worker_compaction_usage(&session, &fact).await?;
-            } else {
-                let metrics = match &fact.settlement {
-                    agent_protocol::AgentExecutionSettlement::WaitingForInput {
-                        metrics, ..
-                    }
-                    | agent_protocol::AgentExecutionSettlement::Finished { metrics, .. } => metrics,
-                };
-                if fact.execution_model.is_none()
-                    && session
-                        .conf
-                        .model_selection
-                        .as_ref()
-                        .is_some_and(|selection| selection.agent_options.is_none())
-                {
-                    return Err(TalosError::internal(
-                        "Worker normal Turn is missing its admitted model selection.",
-                    ));
-                }
-                let profile_result = self
-                    .record_profile_turn_usage(&session, &fact, metrics)
-                    .await;
-                let memory_result = self
-                    .record_worker_memory_usage(&session, &fact.settlement)
-                    .await;
-                let title_result = self.generate_worker_title(&session, &fact).await;
-                let finish_result = self.finish_turn(&session, &fact).await;
-                let failed = profile_result.is_err()
-                    || memory_result.is_err()
-                    || title_result.is_err()
-                    || finish_result.is_err();
-                let finish_result = finish_result.map(|notice| completion_notice = notice);
-                for result in [profile_result, memory_result, title_result, finish_result] {
-                    if let Err(error) = result {
-                        self.execution
-                            .report_settlement_warning(&fact, error)
-                            .await?;
-                    }
-                }
-                if failed {
-                    continue;
-                }
+            if let Err(error) = self.consume_execution_title(&session, &fact).await {
+                self.execution
+                    .report_settlement_warning(&fact, error)
+                    .await?;
+                continue;
             }
+            let completion_notice = Self::finish_turn(&fact);
             if let Some(error) = completion_notice {
                 let created = self
                     .execution
-                    .complete_worker_settlement_with_notice(
+                    .complete_settlement_with_notice(
                         &fact.cursor,
                         talos_agent_api::TimelineSystemNotice {
-                            identity: event.identity.clone(),
-                            occurred_at: event.occurred_at,
+                            identity: fact.identity.clone(),
+                            occurred_at: fact.occurred_at,
                             notice: talos_agent_api::AgentSystemNotice {
                                 level: talos_types::TalosTimelineNoticeLevel::Warning,
                                 content: talos_agent_api::SystemNoticeContent::Error(
@@ -271,204 +232,29 @@ impl TurnService {
                     talos_logging::report_error(&error);
                 }
             } else {
-                self.execution
-                    .execution_store
-                    .complete_worker_settlement(&fact.cursor)
-                    .await?;
+                if let Err(error) = self
+                    .execution
+                    .event_service
+                    .complete_settlement(&fact.cursor)
+                    .await
+                {
+                    self.execution
+                        .report_settlement_warning(&fact, error)
+                        .await?;
+                }
             }
         }
         Ok(())
     }
 
-    async fn record_worker_compaction_usage(
-        &self,
-        session: &SessionRecord,
-        fact: &talos_store::session::WorkerSettlementRecord,
-    ) -> TalosResult<()> {
-        let agent_protocol::AgentExecutionSettlement::Finished { metrics, .. } = &fact.settlement
-        else {
-            return Err(TalosError::internal(
-                "Compaction cannot wait for user input.",
-            ));
-        };
-        let Some(model_ref) = &fact.execution_model else {
-            return Ok(());
-        };
-        let completed_at = chrono::DateTime::from_timestamp(fact.record.event.occurred_at, 0)
-            .ok_or_else(|| TalosError::internal("Worker compaction timestamp is invalid."))?;
-        let timezone_name = self.execution.sessions.kernel_timezone();
-        let timezone = talos_config::parse_timezone(&timezone_name)?;
-        self.profile_store
-            .record_usage(ProfileUsageUpdate::ModelCall(ModelCallUsageUpdate {
-                user_id: session.user_id.clone(),
-                session_id: Some(session.id.clone()),
-                request_id: format!(
-                    "worker-compact:{}:{}:{}",
-                    fact.cursor.session_id, fact.cursor.generation, fact.cursor.offset
-                ),
-                kind: ModelUsageKind::Compact,
-                model_ref: model_ref.clone(),
-                usage: metrics.usage.clone(),
-                usage_available: metrics.usage.is_available(),
-                timezone: timezone_name,
-                completed_at_ms: completed_at.timestamp_millis(),
-                usage_date: completed_at
-                    .with_timezone(&timezone)
-                    .date_naive()
-                    .format("%Y-%m-%d")
-                    .to_string(),
-            }))
-            .await
-    }
-
-    async fn record_worker_memory_usage(
-        &self,
-        session: &SessionRecord,
-        settlement: &agent_protocol::AgentExecutionSettlement,
-    ) -> TalosResult<()> {
-        let agent_protocol::AgentExecutionSettlement::Finished { memory_usage, .. } = settlement
-        else {
-            return Ok(());
-        };
-        for call in memory_usage {
-            let completed_at_ms = call.completed_at.checked_mul(1_000).ok_or_else(|| {
-                TalosError::internal("Worker Memory usage timestamp exceeds supported range.")
-            })?;
-            let timezone = talos_config::parse_timezone(&call.timezone)?;
-            let date = chrono::DateTime::from_timestamp_millis(completed_at_ms)
-                .ok_or_else(|| TalosError::internal("Worker Memory usage timestamp is invalid."))?
-                .with_timezone(&timezone)
-                .date_naive()
-                .format("%Y-%m-%d")
-                .to_string();
-            self.profile_store
-                .record_usage(ProfileUsageUpdate::ModelCall(ModelCallUsageUpdate {
-                    user_id: session.user_id.clone(),
-                    session_id: Some(session.id.clone()),
-                    request_id: call.request_id.clone(),
-                    kind: ModelUsageKind::Memory,
-                    model_ref: call.model_ref.clone(),
-                    usage: call.usage.clone(),
-                    usage_available: call.usage.is_available(),
-                    timezone: call.timezone.clone(),
-                    completed_at_ms,
-                    usage_date: date,
-                }))
-                .await?;
-        }
-        Ok(())
-    }
-
-    async fn record_profile_turn_usage(
-        &self,
-        session: &SessionRecord,
-        fact: &talos_store::session::WorkerSettlementRecord,
-        metrics: &AgentRunMetrics,
-    ) -> TalosResult<()> {
-        // A Provider can manage its own model without reporting its identity.
-        // Keep Session metrics, but never attribute them to a guessed model.
-        let Some(model_ref) = &fact.execution_model else {
-            return Ok(());
-        };
-        let event = &fact.record.event;
-        let stop_reason = match &event.payload {
-            CanonicalAgentEventPayload::WaitingForInput(_) => {
-                talos_types::talos::StopReason::WaitingUserAction
-            }
-            CanonicalAgentEventPayload::TurnCompleted(completed) => {
-                profile_stop_reason(completed.stop_reason)
-            }
-            _ => return Ok(()),
-        };
-        let completed_at_ms = event.occurred_at.checked_mul(1_000).ok_or_else(|| {
-            TalosError::internal("Profile usage timestamp exceeds the supported range.")
-                .context(event.occurred_at)
-        })?;
-        if metrics.usage == talos_types::TokenUsage::default()
-            && matches!(
-                event.payload,
-                CanonicalAgentEventPayload::WaitingForInput(_)
-            )
-        {
-            return Ok(());
-        }
-        let timezone_name = &self.base_config.agent.kernel.timezone;
-        let timezone = talos_config::parse_timezone(timezone_name)?;
-        let usage_date = chrono::DateTime::from_timestamp_millis(completed_at_ms)
-            .ok_or_else(|| {
-                TalosError::internal("Profile usage timestamp is invalid.").context(completed_at_ms)
-            })?
-            .with_timezone(&timezone)
-            .date_naive()
-            .format("%Y-%m-%d")
-            .to_string();
-        self.profile_store
-            .record_turn_usage(TurnUsageUpdate {
-                user_id: session.user_id.clone(),
-                session_id: event.identity.session_id.clone(),
-                turn_id: event.identity.turn_id.clone(),
-                request_id: format!(
-                    "worker:{}:{}:{}",
-                    fact.cursor.session_id, fact.cursor.generation, fact.cursor.offset
-                ),
-                model_ref: model_ref.clone(),
-                usage: metrics.usage.clone(),
-                usage_available: metrics.usage.is_available(),
-                stop_reason,
-                timezone: timezone_name.clone(),
-                completed_at_ms,
-                usage_date,
-            })
-            .await
-    }
-
-    /// Apply product effects to a committed normal or recovered terminal fact.
-    async fn finish_turn(
-        &self,
-        session: &SessionRecord,
-        fact: &talos_store::session::WorkerSettlementRecord,
-    ) -> TalosResult<Option<TalosError>> {
-        if let Some(nodes) = &self.nodes {
-            if let Err(error) = nodes
-                .record_managed_activity(&session.execution_node_id)
-                .await
-            {
-                self.execution
-                    .report_settlement_warning(fact, error)
-                    .await?;
-            }
-        }
-        let event = &fact.record.event;
-        if matches!(event.payload, CanonicalAgentEventPayload::TurnFailed(_)) {
-            self.profile_store
-                .discard_turn_usage(&event.identity.session_id, &event.identity.turn_id)
-                .await?;
-        }
-        let agent_protocol::AgentExecutionSettlement::Finished {
-            missing_registration: Some(mode),
-            ..
-        } = &fact.settlement
-        else {
-            return Ok(None);
-        };
-        Ok(Some(TalosError::new(
+    fn finish_turn(fact: &crate::timeline::delivery::PendingEffect) -> Option<TalosError> {
+        let mode = fact.registration_warning?;
+        Some(TalosError::new(
             talos_error::ErrorCode::ToolExecutionFailed,
             match mode {
                 talos_types::AutomationMode::Goal => "No Goal was created in this Turn.",
                 talos_types::AutomationMode::Loop => "No Loop was created in this Turn.",
             },
-        )))
+        ))
     }
 }
-
-fn profile_stop_reason(stop_reason: AgentStopReason) -> talos_types::talos::StopReason {
-    match stop_reason {
-        AgentStopReason::EndTurn => talos_types::talos::StopReason::EndTurn,
-        AgentStopReason::OutputLimit => talos_types::talos::StopReason::ModelOutputLimit,
-        AgentStopReason::TransferUnresolved => talos_types::talos::StopReason::TransferUnresolved,
-    }
-}
-
-#[cfg(test)]
-#[path = "completion_tests.rs"]
-mod tests;

@@ -1,0 +1,41 @@
+[package]
+name = "talos-connections"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Talos Connections: Computer directory, lease authority, and Relay edge routing"
+
+[dependencies]
+talos-relay-server.workspace = true
+talos-app-protocol = { workspace = true, features = ["relay"] }
+talos-auth.workspace = true
+talos-error.workspace = true
+talos-logging.workspace = true
+talos-storage.workspace = true
+talos-types.workspace = true
+async-trait.workspace = true
+axum = { version = "0.7", features = ["ws"] }
+base64.workspace = true
+chrono.workspace = true
+futures-util.workspace = true
+rand = "0.8"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+sqlx = { workspace = true, features = ["sqlite", "runtime-tokio"] }
+subtle = "2"
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "net", "signal"] }
+tokio-util.workspace = true
+tower = { version = "0.4", features = ["util"] }
+tower-http = { version = "0.5", features = ["cors", "fs"] }
+url = "2"
+uuid = { workspace = true, features = ["v4"] }
+
+[dev-dependencies]
+reqwest = { workspace = true }
+tempfile = "3"
+tokio-tungstenite = "0.29"
+
+[lints]
+workspace = true

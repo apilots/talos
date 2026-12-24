@@ -2,17 +2,30 @@ use crate::{UserRole, UserType};
 
 /// Trusted product entrypoint provenance; never accepted from tokens or request headers.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum ProductRequestOrigin {
+pub enum RequestOrigin {
     #[default]
     LocalProduct,
-    RemoteProduct,
+    Remote,
+    /// Authenticated by the trusted Connections relay on behalf of the lease owner
+    /// without forwarding bearer credentials over the relay transport.
+    RelayDelegated,
+}
+
+impl RequestOrigin {
+    pub fn is_remote(self) -> bool {
+        matches!(self, Self::Remote | Self::RelayDelegated)
+    }
+
+    pub fn is_relay_delegated(self) -> bool {
+        matches!(self, Self::RelayDelegated)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Actor {
     /// Resolved product routing scope. This never grants access to a Computer.
     pub selected_computer: Option<String>,
-    pub request_origin: ProductRequestOrigin,
+    pub request_origin: RequestOrigin,
     pub user_id: String,
     pub username: Option<String>,
     pub role: UserRole,
@@ -25,7 +38,7 @@ impl Actor {
     pub fn new(user_id: impl Into<String>) -> Self {
         Self {
             selected_computer: None,
-            request_origin: ProductRequestOrigin::LocalProduct,
+            request_origin: RequestOrigin::LocalProduct,
             user_id: user_id.into(),
             username: None,
             role: UserRole::User,
@@ -35,7 +48,7 @@ impl Actor {
         }
     }
 
-    pub fn with_request_origin(mut self, origin: ProductRequestOrigin) -> Self {
+    pub fn with_request_origin(mut self, origin: RequestOrigin) -> Self {
         self.request_origin = origin;
         self
     }
@@ -68,10 +81,6 @@ impl Actor {
         self.selected_computer
             .as_deref()
             .is_none_or(|selected| selected == node)
-    }
-
-    pub fn can_use_managed_worker(&self) -> bool {
-        !self.auth_disabled && self.role.can_use_managed_worker(self.user_type)
     }
 
     pub fn with_auth_disabled(mut self, auth_disabled: bool) -> Self {

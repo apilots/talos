@@ -1,4 +1,4 @@
-//! Authorize direct Session messages and route them to the owning Worker.
+//! Authorize direct Session messages and route them to the execution runtime.
 use super::{Actor, ServiceResult, TalosError, TalosService};
 
 impl TalosService {
@@ -19,31 +19,33 @@ impl TalosService {
                 "Session send requires a request ID.",
             ));
         }
-        let target = self.access.load_session(actor, &request.session_id).await?;
-        let node = &target.execution_node_id;
-        self.access.ensure_worker_access(actor, node).await?;
+        let target = self
+            .access
+            .load_session_binding(actor, &request.session_id)
+            .await?;
+        let node = talos_types::LOCAL_COMPUTER_ID;
+        self.access.ensure_local_access(actor, node).await?;
         if let talos_types::SessionSendInput::Forward { turn, .. } = &request.input {
-            let source = self.access.load_session(actor, &turn.session_id).await?;
-            if source.execution_node_id != *node {
-                return Err(TalosError::authorization_denied());
-            }
+            let _source = self
+                .access
+                .load_session_binding(actor, &turn.session_id)
+                .await?;
         }
         let _ownership = self.turns.pin_session(&target.id)?;
-        let _admission = self.nodes.acquire_managed_worker(actor, node).await?;
-        let _guard = self.execution_gate.for_node(node).read_owned().await;
-        let current = self.access.load_session(actor, &request.session_id).await?;
-        if current.execution_node_id != *node {
-            return Err(TalosError::authorization_denied());
-        }
+        let _guard = self.execution_gate.for_key(node).read_owned().await;
+        let current = self
+            .access
+            .load_session_binding(actor, &request.session_id)
+            .await?;
         self.sessions
             .ensure_execution_supported(&current.id)
             .await?;
-        self.sessions
-            .ensure_execution_product_binding(&current)
+        let current = self.sessions.resolve_settings(current).await?;
+        let reply = self
+            .sessions
+            .dispatch_session_send(&current, request)
             .await?;
-        self.turns.import_before_admission(&current).await?;
-        let reply = self.sessions.send_to_worker(&current, request).await?;
-        self.turns.observe_worker(&current, u64::MAX);
+        self.turns.observe_execution(&current, u64::MAX);
         Ok(reply)
     }
 }

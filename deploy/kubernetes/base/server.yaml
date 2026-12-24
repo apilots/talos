@@ -24,7 +24,6 @@ spec:
       labels:
         app.kubernetes.io/name: talos-server
     spec:
-      serviceAccountName: talos-server
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -75,8 +74,6 @@ spec:
           ports:
             - name: http
               containerPort: 8080
-            - name: worker-tls
-              containerPort: 9443
           startupProbe:
             httpGet:
               path: /health
@@ -95,9 +92,6 @@ spec:
           volumeMounts:
             - name: home
               mountPath: /home/talos/.talos
-            - name: tls
-              mountPath: /run/talos-tls
-              readOnly: true
             - name: shm
               mountPath: /dev/shm
       volumes:
@@ -107,10 +101,6 @@ spec:
         - name: bootstrap
           configMap:
             name: talos-server-bootstrap
-        - name: tls
-          secret:
-            secretName: talos-server-tls
-            defaultMode: 0440
         - name: shm
           emptyDir:
             medium: Memory
@@ -128,6 +118,3 @@ spec:
     - name: http
       port: 8080
       targetPort: http
-    - name: worker-tls
-      port: 9443
-      targetPort: worker-tls

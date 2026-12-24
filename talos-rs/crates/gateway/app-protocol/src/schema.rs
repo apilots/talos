@@ -25,7 +25,6 @@ use error_codes::{export_app_server_error_code, export_error_code_runtime_enum};
 mod typescript;
 pub use automation::generate_typescript as generate_automation_typescript;
 use typescript::export;
-pub use typescript::generate_worker_runtime_typescript;
 
 use crate::errors::AppServerErrorBody;
 use crate::jsonrpc::JsonRpcMessage;
@@ -41,7 +40,7 @@ pub fn json_value_schema(_generator: &mut schemars::gen::SchemaGenerator) -> Sch
 pub struct AppProtocolSchemaRoot {
     pub agent_list_response: talos_types::AgentListResponse,
     pub agent_provider_list_response: talos_types::AgentProviderListResponse,
-    pub personal_agent_info: talos_types::PersonalAgentInfo,
+    pub agent_info: talos_types::AgentInfo,
     pub agent_delete_response: talos_types::AgentDeleteResponse,
 
     pub jsonrpc_message: JsonRpcMessage,
@@ -49,13 +48,10 @@ pub struct AppProtocolSchemaRoot {
     pub server_notification: ServerNotification,
     pub server_request: ServerRequest,
     pub error: AppServerErrorBody,
-    pub worker_runtime_candidate: talos_types::WorkerRuntimeCandidate,
-    pub worker_runtime_settings_response: talos_types::WorkerRuntimeSettingsResponse,
     pub delete_computer_response: talos_types::DeleteComputerResponse,
-    pub managed_worker_response: talos_types::ManagedWorkerResponse,
     pub local_computer_response: talos_types::LocalComputerResponse,
     pub computer_list_response: talos_types::ComputerListResponse,
-    pub desktop_worker_identity_response: talos_types::DesktopWorkerIdentityResponse,
+    pub desktop_computer_identity_response: talos_types::DesktopComputerIdentityResponse,
     pub node_info: talos_types::NodeInfo,
     pub created_node: talos_types::CreatedNode,
     pub node_credential: talos_types::NodeCredential,
@@ -375,7 +371,6 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_types::NodeNetworkInterface>());
     output.push_str(&export::<talos_types::NodeSystemInfo>());
     output.push_str(&export::<talos_types::NodeInfo>());
-    output.push_str(&export::<talos_types::NodePage>());
     output.push_str(&export::<talos_types::NodeMode>());
     output.push_str(&export::<talos_types::NodeStatus>());
     output.push_str(&export::<talos_types::NodeHealth>());
@@ -383,20 +378,9 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_types::CreatedNode>());
     output.push_str(&export::<talos_types::CreateNodeRequest>());
     output.push_str(&export::<talos_types::GetNodeRequest>());
-    output.push_str(&export::<talos_types::ListNodesRequest>());
-    output.push_str(&export::<talos_types::UpdateNodeRequest>());
     output.push_str(&export::<talos_types::RotateCredentialRequest>());
-    output.push_str("export type * from \"./worker-runtime\";\n\n");
     output.push_str(&export::<talos_types::LocalComputerResponse>());
     output.push_str(&export::<talos_types::ComputerListRequest>());
-    output.push_str(&export::<crate::requests::ManagedWorkerParams>());
-    output.push_str(&export::<talos_types::ManagedWorkerResponse>());
-    output.push_str(&export::<talos_types::ManagedWorkerInfo>());
-    output.push_str(&export::<talos_types::ManagedWorkerPhase>());
-    output.push_str(&export::<talos_types::ManagedWorkerOperation>());
-    output.push_str(&export::<talos_types::ManagedWorkerDiskQuota>());
-    output.push_str(&export::<talos_types::ManagedWorkerActionRequest>());
-    output.push_str(&export::<talos_types::DeleteManagedWorkerRequest>());
     output.push_str(&export::<talos_types::ComputerListResponse>());
     output.push_str(&export::<talos_types::RenameComputerRequest>());
     output.push_str(&export::<talos_types::DeleteComputerRequest>());

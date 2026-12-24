@@ -12,18 +12,6 @@ macro_rules! impl_app_server_gateway_client {
                     .await
             }
 
-            async fn read_managed_worker(&mut self) -> TalosResult<talos_types::ManagedWorkerResponse> {
-                self.request_typed("computer/readManagedWorker", Option::<()>::None)
-                    .await
-            }
-
-            async fn create_managed_worker(
-                &mut self,
-            ) -> TalosResult<talos_types::ManagedWorkerResponse> {
-                self.request_typed("computer/createManagedWorker", Option::<()>::None)
-                    .await
-            }
-
             async fn clear_auth_session(
                 &mut self,
                 request: AuthSessionClearRequest,
@@ -74,8 +62,8 @@ macro_rules! impl_app_server_gateway_client {
                 &mut self,
                 request: SubscribeTimelineRequest,
             ) -> TalosResult<TimelineStreamSubscription> {
-                if self.product_http.is_some() {
-                    return self.open_product_timeline(request).await;
+                if self.computer_http.is_some() {
+                    return self.open_remote_timeline(request).await;
                 }
                 let session_id = request.session_id.clone();
                 let (tx, rx) = mpsc::channel(256);
@@ -108,7 +96,7 @@ macro_rules! impl_app_server_gateway_client {
                 &mut self,
                 request: EventUnsubscribeRequest,
             ) -> TalosResult<EventUnsubscribeResponse> {
-                if let Some(http) = &self.product_http {
+                if let Some(http) = &self.computer_http {
                     let task = http
                         .tasks
                         .lock()

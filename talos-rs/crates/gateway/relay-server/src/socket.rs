@@ -1,5 +1,5 @@
 use crate::{
-    state::{self, Chunk, Connection},
+    state::{self, Chunk, Connection, StreamKind},
     RelayServer,
 };
 use axum::extract::ws::{Message, WebSocket};
@@ -9,9 +9,8 @@ use std::{
     time::Duration,
 };
 use talos_app_protocol::relay::{
-    HostToRelay, RelayLane, RelayToHost, RELAY_MAX_FRAME_BYTES, RELAY_VERSION,
+    negotiate_relay_handshake, HostToRelay, RelayLane, RelayToHost, RELAY_MAX_FRAME_BYTES,
 };
-use talos_auth::Actor;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use tokio_util::sync::CancellationToken;
 
@@ -21,31 +20,78 @@ impl RelayServer {
         mut socket: WebSocket,
         shutdown: CancellationToken,
     ) -> TalosResult<()> {
-        let hello = tokio::time::timeout(Duration::from_secs(10), socket.recv())
-            .await
-            .map_err(|_| invalid("Product relay authentication timed out."))?
-            .ok_or_else(state::unavailable)?
-            .map_err(|error| {
-                TalosError::internal_with_source("Read product relay authentication.", error)
-            })?;
-        let HostToRelay::Hello { auth, .. } =
-            decode(hello)?.ok_or_else(|| invalid("Product relay authentication is required."))?
-        else {
-            return Err(invalid("Product relay authentication is required."));
+        let hello = match tokio::time::timeout(Duration::from_secs(10), socket.recv()).await {
+            Ok(Some(Ok(message))) => message,
+            Ok(Some(Err(error))) => {
+                return Err(TalosError::internal_with_source(
+                    "Read product relay authentication.",
+                    error,
+                ));
+            }
+            Ok(None) => return Err(state::unavailable()),
+            Err(_) => {
+                let err = invalid("Product relay authentication timed out.");
+                send_handshake_error(&mut socket, &err).await;
+                return Err(err);
+            }
         };
-        let guard = self.inner.nodes.lock_lifecycle(&auth.node_id).await;
-        self.inner.nodes.authenticate_lease(&auth).await?;
-        let owner = self.inner.nodes.authorize_lease_owner(&auth).await?;
-        self.require_personal(&Actor::regular(owner), &auth.node_id)
-            .await?;
-        let lifetime = self.inner.nodes.lease_cancellation(&auth).await?;
-        let (connection, receivers) = Connection::new(auth);
-        let previous = self
-            .inner
-            .connections
-            .write()
-            .await
-            .insert(connection.auth.node_id.clone(), connection.clone());
+        let hello_frame = match decode(hello) {
+            Ok(Some(frame)) => frame,
+            Ok(None) => {
+                let err = invalid("Product relay authentication is required.");
+                send_handshake_error(&mut socket, &err).await;
+                return Err(err);
+            }
+            Err(err) => {
+                send_handshake_error(&mut socket, &err).await;
+                return Err(err);
+            }
+        };
+        let HostToRelay::Hello {
+            version,
+            min_version,
+            auth,
+            supported_capabilities,
+            required_capabilities,
+            ..
+        } = hello_frame
+        else {
+            let err = invalid("Product relay authentication is required.");
+            send_handshake_error(&mut socket, &err).await;
+            return Err(err);
+        };
+        let negotiated = match negotiate_relay_handshake(
+            &self.handshake_policy,
+            version,
+            min_version,
+            &supported_capabilities,
+            &required_capabilities,
+        ) {
+            Ok(negotiated) => negotiated,
+            Err(err) => {
+                send_handshake_error(&mut socket, &err).await;
+                return Err(err);
+            }
+        };
+        let guard = self.inner.authority.lock_lifecycle(&auth.node_id).await;
+        let principal = self.inner.authority.revalidate_connection(&auth).await?;
+        let lifetime = principal.cancellation;
+        let mut deadline_rx = principal.deadline;
+        if *deadline_rx.borrow_and_update() <= tokio::time::Instant::now() {
+            return Err(TalosError::new(
+                ErrorCode::ResourceExpired,
+                "Product relay lease has expired.",
+            ));
+        }
+        let (connection, receivers) = Connection::new(auth, negotiated.clone());
+        let previous = {
+            let mut connections = self.inner.connections.write().await;
+            let previous = connections.insert(connection.auth.node_id.clone(), connection.clone());
+            self.inner
+                .presence
+                .mark_connected(&connection.auth.node_id, connection.id);
+            previous
+        };
         if let Some(previous) = previous {
             previous.cancel.cancel();
         }
@@ -55,7 +101,8 @@ impl RelayServer {
             .send(
                 RelayLane::Control,
                 RelayToHost::Ready {
-                    version: RELAY_VERSION,
+                    version: negotiated.version,
+                    agreed_capabilities: negotiated.agreed_capabilities,
                 },
             )
             .await?;
@@ -126,30 +173,55 @@ impl RelayServer {
             }
             Ok(())
         };
+        let fallback_interval = self.validation_interval;
         let validity = async {
-            let mut interval = tokio::time::interval(Duration::from_secs(1));
+            let mut fallback = tokio::time::interval_at(
+                tokio::time::Instant::now() + fallback_interval,
+                fallback_interval,
+            );
+            fallback.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut current_deadline = *deadline_rx.borrow_and_update();
+            let sleep = tokio::time::sleep_until(current_deadline);
+            tokio::pin!(sleep);
             loop {
-                interval.tick().await;
-                self.inner
-                    .nodes
-                    .authenticate_lease(&connection.auth)
-                    .await?;
-                if self
-                    .inner
-                    .nodes
-                    .node_type(
-                        &Actor::regular(
-                            self.inner
-                                .nodes
-                                .authorize_lease_owner(&connection.auth)
-                                .await?,
-                        ),
-                        &connection.auth.node_id,
-                    )
-                    .await?
-                    != Some(talos_types::NodeType::Personal)
-                {
-                    return Err(invalid("Product relay role is no longer available."));
+                tokio::select! {
+                    biased;
+                    () = &mut sleep => {
+                        return Err(TalosError::new(
+                            ErrorCode::ResourceExpired,
+                            "Product relay lease has expired.",
+                        ));
+                    }
+                    changed = deadline_rx.changed() => {
+                        match changed {
+                            Ok(()) => {
+                                let next_deadline = *deadline_rx.borrow_and_update();
+                                if next_deadline != current_deadline {
+                                    current_deadline = next_deadline;
+                                    sleep.as_mut().reset(current_deadline);
+                                }
+                            }
+                            Err(_) => return Ok(()),
+                        }
+                    }
+                    _ = fallback.tick() => {
+                        let principal = self
+                            .inner
+                            .authority
+                            .revalidate_connection(&connection.auth)
+                            .await?;
+                        let next_deadline = *principal.deadline.borrow();
+                        if next_deadline <= tokio::time::Instant::now() {
+                            return Err(TalosError::new(
+                                ErrorCode::ResourceExpired,
+                                "Product relay lease has expired.",
+                            ));
+                        }
+                        if next_deadline != current_deadline {
+                            current_deadline = next_deadline;
+                            sleep.as_mut().reset(current_deadline);
+                        }
+                    }
                 }
             }
         };
@@ -167,6 +239,9 @@ impl RelayServer {
             {
                 current.remove(&connection.auth.node_id);
             }
+            self.inner
+                .presence
+                .mark_disconnected(&connection.auth.node_id, connection.id);
         }
         connection.fail_all().await;
         result
@@ -197,7 +272,8 @@ async fn dispatch(connection: &Connection, frame: HostToRelay) -> TalosResult<()
             return Err(invalid("Product relay authentication cannot be repeated."))
         }
         HostToRelay::ResponseHead { head } => head.stream_id,
-        HostToRelay::Data { stream_id, .. }
+        HostToRelay::MediaReady { stream_id }
+        | HostToRelay::Data { stream_id, .. }
         | HostToRelay::End { stream_id }
         | HostToRelay::Window { stream_id, .. }
         | HostToRelay::Cancel { stream_id }
@@ -210,6 +286,11 @@ async fn dispatch(connection: &Connection, frame: HostToRelay) -> TalosResult<()
         match frame {
             HostToRelay::Hello { .. } => unreachable!("authentication was rejected above"),
             HostToRelay::ResponseHead { head } => {
+                if stream.kind != StreamKind::Http {
+                    return Err(invalid(
+                        "Product relay response head is only valid for HTTP streams.",
+                    ));
+                }
                 head.validate()?;
                 if head.status < 200 {
                     return Err(invalid(
@@ -229,10 +310,28 @@ async fn dispatch(connection: &Connection, frame: HostToRelay) -> TalosResult<()
                 }
                 Ok(())
             }
+            HostToRelay::MediaReady { .. } => {
+                if stream.kind != StreamKind::Media {
+                    return Err(invalid(
+                        "Product relay media ready is only valid for media streams.",
+                    ));
+                }
+                let sender = stream
+                    .media_ready
+                    .lock()
+                    .await
+                    .take()
+                    .ok_or_else(|| invalid("Product relay media ready was repeated."))?;
+                stream.started.store(true, Ordering::Release);
+                if sender.send(Ok(())).is_err() {
+                    stream.cancel.cancel();
+                }
+                Ok(())
+            }
             HostToRelay::Data { sequence, data, .. } => {
                 if !stream.started() {
                     return Err(invalid(
-                        "Product relay data arrived before its response head.",
+                        "Product relay data arrived before stream became ready.",
                     ));
                 }
                 let mut incoming = stream.incoming.lock().await;
@@ -258,9 +357,7 @@ async fn dispatch(connection: &Connection, frame: HostToRelay) -> TalosResult<()
             }
             HostToRelay::End { .. } => {
                 if !stream.started() {
-                    return Err(invalid(
-                        "Product relay stream ended before its response head.",
-                    ));
+                    return Err(invalid("Product relay stream ended before becoming ready."));
                 }
                 stream.incoming.lock().await.sender.take();
                 Ok(())
@@ -293,4 +390,14 @@ async fn dispatch(connection: &Connection, frame: HostToRelay) -> TalosResult<()
 }
 fn invalid(message: &'static str) -> TalosError {
     TalosError::new(ErrorCode::InvalidRequest, message)
+}
+
+async fn send_handshake_error(socket: &mut WebSocket, error: &TalosError) {
+    if let Ok(payload) = serde_json::to_string(&RelayToHost::Error {
+        error: error.to_api_error(),
+    }) {
+        let _ =
+            tokio::time::timeout(Duration::from_secs(2), socket.send(Message::Text(payload))).await;
+    }
+    let _ = tokio::time::timeout(Duration::from_millis(250), socket.close()).await;
 }

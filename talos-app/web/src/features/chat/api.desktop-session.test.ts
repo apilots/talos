@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { DESKTOP_CLOUD_ORIGIN } from "@talos/sdk-app-server/desktop";
 import { connectionScope } from "@/shared/store/connection-scope";
 import { useAppStore } from "@/shared/store/app-store";
-import { productQueries, sessionDetailKey } from "@/shared/api/product-queries";
+import { productQueries, sessionDetailKey } from "@/shared/api/computer-queries";
 import { getSession, updateSessionPermissionMode } from "./api";
 
 describe("Desktop session routing", () => {
@@ -43,7 +43,7 @@ describe("Desktop session routing", () => {
     expect(detail.session).toEqual(session);
     await expect(updateSessionPermissionMode(session.id, "approveForMe")).resolves.toEqual({ ...session, effectiveMode: "approveForMe" });
 
-    expect(invoke.mock.calls.map(([method]) => method)).toEqual(["desktop/workerIdentity", "desktop/workerIdentity"]);
+    expect(invoke.mock.calls.map(([method]) => method)).toEqual(["desktop/computerIdentity", "desktop/computerIdentity"]);
     expect(http.mock.calls.map(([, request]) => request?.method)).toEqual(["GET", "PATCH"]);
     expect(http).toHaveBeenLastCalledWith(DESKTOP_CLOUD_ORIGIN + "/v1/sessions/web-chat", expect.objectContaining({ method: "PATCH" }));
   });
@@ -54,11 +54,11 @@ describe("Desktop session routing", () => {
     const denied = { code: "permissionDenied", message: "Server read denied.", localization: null };
     http.mockResolvedValue(Response.json({ status: "error", error: denied }, { status: 403 }));
 
-    await expect(updateSessionPermissionMode("former-talo", "approveForMe")).rejects.toMatchObject({ apiError: denied });
+    await expect(updateSessionPermissionMode("remote-chat", "approveForMe")).rejects.toMatchObject({ apiError: denied });
 
-    expect(invoke.mock.calls.map(([method]) => method)).toEqual(["desktop/workerIdentity"]);
+    expect(invoke.mock.calls.map(([method]) => method)).toEqual(["desktop/computerIdentity"]);
     expect(http).toHaveBeenCalledTimes(1);
-    expect(http).toHaveBeenCalledWith(DESKTOP_CLOUD_ORIGIN + "/v1/sessions/former-talo", expect.objectContaining({
+    expect(http).toHaveBeenCalledWith(DESKTOP_CLOUD_ORIGIN + "/v1/sessions/remote-chat", expect.objectContaining({
       method: "PATCH", headers: expect.objectContaining({ Authorization: "Bearer alice-token" }) as unknown,
     }));
   });

@@ -1,4 +1,4 @@
-"""Exercise the Git composer against the production Desktop and local Worker."""
+"""Exercise the Git composer against the production Desktop and local runtime."""
 import re
 import subprocess
 from urllib.parse import urlsplit
@@ -102,7 +102,7 @@ def exercise_git_composer(page, token, home, model, node):
     source = {'source': {'kind': 'session', 'sessionId': session}}
     first = invoke(page, token, 'git/checkout/read', source)['checkout']
     require(first['checkoutRoot'].startswith(str(home.resolve() / 'worktrees') + '/'),
-            'The Session did not bind a linked checkout under Worker home')
+            'The Session did not bind a linked checkout under Computer home')
     page.get_by_role('link', name='Outside Git project', exact=True).click()
     page.get_by_role('link', name='NOTES.md', exact=True).click()
     expect(workspace.get_by_role('heading', name='Main branch notes')).to_be_visible()
@@ -112,7 +112,7 @@ def exercise_git_composer(page, token, home, model, node):
     ModelReply.tool_plans[prompt] = [
         ('ToolSearch', {'query': 'worktree'}),
         ('worktree', {'action': 'create', 'baseRef': None}),
-        ('Write', {'path': 'worker-context.txt', 'content': 'Written after binding in the same Turn.'}),
+        ('Write', {'path': 'computer-context.txt', 'content': 'Written after binding in the same Turn.'}),
     ]
     ModelReply.text = 'Worktree tool completed.'
     send(prompt)
@@ -121,9 +121,9 @@ def exercise_git_composer(page, token, home, model, node):
     second = invoke(page, token, 'git/checkout/read', source)['checkout']
     require(first['checkoutRoot'] != second['checkoutRoot'], 'Model worktree tool did not rebind the same Session')
     from pathlib import Path
-    require((Path(second['checkoutRoot']) / 'worker-context.txt').read_text() == 'Written after binding in the same Turn.',
-            'The next Write tool did not use the new Worker checkout')
-    require(not (Path(first['checkoutRoot']) / 'worker-context.txt').exists(),
+    require((Path(second['checkoutRoot']) / 'computer-context.txt').read_text() == 'Written after binding in the same Turn.',
+            'The next Write tool did not use the new Computer checkout')
+    require(not (Path(first['checkoutRoot']) / 'computer-context.txt').exists(),
             'The tool wrote into the previous checkout')
     require(git(first['checkoutRoot'], 'branch', '--show-current') == first['currentBranch'].removeprefix('refs/heads/'),
             'Worktree rebinding modified or removed the previous checkout')

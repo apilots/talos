@@ -10,7 +10,7 @@ import sys
 
 NUMBERED = re.compile(r"^[0-9]{2}_.+")
 FIELDS = {"commands", "python_modules", "checks", "platforms", "env", "binaries"}
-CHECKS = {"docker", "cloud", "model", "chrome", "display", "caddy", "worker_image", "server_image", "sandbox", "standalone_docker"}
+CHECKS = {"docker", "cloud", "model", "chrome", "display", "caddy", "connections_image", "server_image", "sandbox", "standalone_docker"}
 
 
 def discover(root):
@@ -64,7 +64,7 @@ def requirements(root, case):
     if set(result) - FIELDS or any(not isinstance(v, list) or
             any(not isinstance(item, str) for item in v) for v in result.values()):
         raise ValueError(f"Invalid dependency declaration: {path}")
-    if set(result.get("checks", [])) - CHECKS or set(result.get("binaries", [])) - {"server", "cli", "worker", "app_server", "test_client", "sandbox"}:
+    if set(result.get("checks", [])) - CHECKS or set(result.get("binaries", [])) - {"server", "cli", "connections", "app_server", "test_client", "sandbox"}:
         raise ValueError(f"Unknown dependency or binary: {path}")
     return result
 
@@ -106,9 +106,9 @@ def check_dependency(kind, value, root):
         return None if executable(binary) else "install Caddy or set TALOS_E2E_CADDY_BIN"
     if value == "display":
         return None if platform.system() != "Linux" or os.environ.get("DISPLAY") else "run native Desktop under xvfb-run -a or provide DISPLAY"
-    if value == "worker_image":
-        image = os.environ.get("TALOS_E2E_WORKER_IMAGE", "talos-worker:browser-e2e")
-        return None if probe(["docker", "image", "inspect", image]) else "build the current Worker image; see group23 README / TALOS_E2E_WORKER_IMAGE"
+    if value == "connections_image":
+        image = os.environ.get("TALOS_E2E_CONNECTIONS_IMAGE", "talos-connections:browser-e2e")
+        return None if probe(["docker", "image", "inspect", image]) else "build the current Connections image; see TALOS_E2E_CONNECTIONS_IMAGE"
     if value == "server_image":
         image = os.environ.get("TALOS_E2E_SERVER_IMAGE", "talos-server:browser-e2e")
         return None if probe(["docker", "image", "inspect", image]) else "build the current Server image; see group23 README / TALOS_E2E_SERVER_IMAGE"

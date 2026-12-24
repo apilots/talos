@@ -1,16 +1,15 @@
 //! Local resource scope uses the product owner's persisted Session binding.
 use super::*;
 
-use talos_store::session::{DatabaseSessionStore, SessionTreeIdentity};
+use talos_store::session::{SessionRecord, SqliteSessionStore};
 use talos_types::talos::{SessionSourceProvider, SessionSourceType};
 use talos_types::{SessionConf, SessionUsage};
 
 #[tokio::test]
 async fn local_resource_scope_is_bound_to_the_persisted_session() {
     let storage = talos_store::in_memory_storage().await.unwrap();
-    let sessions = DatabaseSessionStore::new(storage).await.unwrap();
-    let mut record = session_record();
-    record.execution_node_id = "embedded".into();
+    let sessions = SqliteSessionStore::new(storage).await.unwrap();
+    let record = session_record();
     sessions.insert_session_record(&record).await.unwrap();
     let context = agent_protocol::AgentSessionContext {
         definition: None,
@@ -39,21 +38,17 @@ pub(crate) fn session_record() -> SessionRecord {
         session_kind: talos_types::SessionKind::Standard,
         id: "session-1".into(),
         agent_id: "talos".into(),
-        execution_node_id: "laptop-1".into(),
-        tree_identity: SessionTreeIdentity::Primary,
+        tree_root_session_id: None,
         workspace_id: "default".into(),
         title: "Session".into(),
         user_id: "user-1".into(),
         source_type: SessionSourceType::System,
         source_provider: SessionSourceProvider::System,
-        channel_id: None,
-        thread_id: None,
         environment: None,
         created_at: 1,
         last_activity: 1,
         message_count: 0,
         latest_turn_seq: 0,
-        memory_processed_until_event_seq: 0,
         usage: SessionUsage::default(),
         conf: SessionConf::default(),
         project_id: None,

@@ -1,4 +1,4 @@
-//! Connect native desktop media and forward ordinary remote Worker jobs to their Server.
+//! Connect native desktop media and forward ordinary remote jobs to their Server.
 use std::time::Duration;
 
 use reqwest::{Client, Method, Url};
@@ -27,28 +27,6 @@ impl CloudCall {
         request: &ClientRequest,
         host: &ApplicationHost,
     ) -> TalosResult<Option<Self>> {
-        // Agent definitions and metadata are coordinated by the Server even for
-        // the attached local Worker. Their AgentRef must keep its public identity.
-        if matches!(
-            request.params,
-            talos_app_protocol::requests::ClientRequestParams::AgentProviderList(_)
-                | talos_app_protocol::requests::ClientRequestParams::AgentList(_)
-                | talos_app_protocol::requests::ClientRequestParams::AgentRead(_)
-                | talos_app_protocol::requests::ClientRequestParams::AgentCreate(_)
-                | talos_app_protocol::requests::ClientRequestParams::AgentUpdate(_)
-                | talos_app_protocol::requests::ClientRequestParams::AgentDelete(_)
-        ) {
-            if actor.auth_disabled {
-                return Ok(None);
-            }
-            return Ok(Some(Self {
-                method: Method::POST,
-                path: "/v1/app/request",
-                body: Some(value(&request.params)?),
-                computer_id: None,
-                file_transfer: false,
-            }));
-        }
         let Some(computer) = request
             .computer_id
             .as_deref()
@@ -56,7 +34,9 @@ impl CloudCall {
         else {
             return Ok(None);
         };
-        if computer == "embedded" || computer == host.local_computer_id().await? {
+        if computer == talos_types::LOCAL_COMPUTER_ID
+            || computer == host.local_computer_id().await?
+        {
             return Ok(None);
         }
         if actor.auth_disabled {
@@ -110,7 +90,7 @@ impl DesktopCloud {
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(60));
         if let Some(certificate) =
-            talos_service::read_worker_trusted_ca(config.agent_trusted_ca_file.as_deref())?
+            talos_service::read_trusted_ca(config.agent_trusted_ca_file.as_deref())?
         {
             for root in
                 reqwest::Certificate::from_pem_bundle(&certificate).map_err(request_error)?

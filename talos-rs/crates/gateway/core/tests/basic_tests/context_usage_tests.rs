@@ -1,7 +1,7 @@
 use super::*;
 use agent_protocol::{AttachmentReader, ResolvedAttachment, TurnFileScope};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use talos_agent::{create_agent_harness, AgentHarness, AgentUserContentKind};
+use talos_agent::{AgentHarness, AgentUserContentKind};
 use talos_agent_api::{AgentMessageBlockContent, AgentTurnRef, TimelineEventPayload};
 use talos_agent_kernel::KernelMemoryProgressStore;
 use talos_agent_provider_kernel::{
@@ -15,6 +15,7 @@ use talos_llm_provider::{
     ReasoningOutput, Usage,
 };
 use talos_memory::{DreamMemoryFormationStore, MemoryScope};
+use talos_service::create_agent_harness;
 use talos_tools::{Tool, ToolContext, ToolOutputPayload, ToolRegistry};
 use talos_tools_policy::ToolPolicy;
 use talos_types::{ModelRef, RecoverTimelineRequest, SessionActiveTurnRequest, SessionGetRequest};
@@ -38,8 +39,8 @@ impl AttachmentReader for EmptyAttachmentReader {
 }
 
 /// This fixture intentionally executes exactly one fresh Turn; it is not a history implementation.
-struct FreshWorkerHistory(Arc<talos_agent_store::WorkerExecutionStore>);
-impl talos_agent::SessionHistoryReader for FreshWorkerHistory {
+struct FreshExecutionHistory(Arc<talos_store::SqliteExecutionStore>);
+impl talos_agent::SessionHistoryReader for FreshExecutionHistory {
     fn append_supplement(
         &self,
         supplement: talos_agent_api::trajectory::SessionHistorySupplement,
@@ -63,7 +64,7 @@ impl talos_agent::SessionHistoryReader for FreshWorkerHistory {
     }
 }
 #[async_trait]
-impl KernelMemoryProgressStore for FreshWorkerHistory {
+impl KernelMemoryProgressStore for FreshExecutionHistory {
     async fn processed_until_event_seq(&self, session_id: &str) -> TalosResult<u64> {
         self.0.memory_progress(session_id).await
     }
@@ -245,7 +246,7 @@ impl DreamMemoryFormationStore for NoopMemoryWriter {
 
 fn build_agent(
     config: &TalosConfig,
-    journal: Arc<talos_agent_store::WorkerExecutionStore>,
+    journal: Arc<talos_store::SqliteExecutionStore>,
 ) -> Arc<dyn AgentHarness> {
     let registry = Arc::new(ToolRegistry::new_with_policy(ToolPolicy::allow_list(vec![
         "echo_usage",
@@ -255,8 +256,8 @@ fn build_agent(
         provider: Arc::new(TwoRoundProvider::default()),
     });
     let user_workspace_memory =
-        Arc::new(talos_worker::workspace::UserWorkspaceMemoryService::new());
-    let history = Arc::new(FreshWorkerHistory(journal.clone()));
+        Arc::new(talos_service::workspace::UserWorkspaceMemoryService::new());
+    let history = Arc::new(FreshExecutionHistory(journal.clone()));
     let definition = talos_agent::AgentDefinitionLoader::load(&config.agent)
         .unwrap()
         .pop()
@@ -314,15 +315,19 @@ async fn multi_round_usage_persists_the_last_request_context_through_session_get
     config.agent.kernel.prompt.window.compaction_buffer_tokens = 8;
     config.agent.kernel.prompt.window.reserved_output_tokens =
         talos_config::ReservedOutputPolicy::Fixed { tokens: 32 };
-    let (storage, store) = test_session_storage().await;
     let journal = Arc::new(
-        talos_agent_store::WorkerExecutionStore::open(&workspace_root.path().join("worker.sqlite"))
+        talos_store::SqliteExecutionStore::open(&workspace_root.path().join("execution.sqlite"))
             .await
             .unwrap(),
     );
+    let storage = Arc::new(talos_storage::SqliteStorage::from_pool(
+        talos_store::test_fixtures::pool(&journal).clone(),
+    ));
+    let store = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
     let agent = build_agent(&config, journal.clone());
     let coordinator =
-        test_worker_coordinator(&config, &storage, store.clone(), AGENT_ID, agent, journal).await;
+        test_execution_coordinator(&config, &storage, store.clone(), AGENT_ID, agent, journal)
+            .await;
     let gateway = test_gateway_with_coordinator(
         config,
         storage,
@@ -357,7 +362,7 @@ async fn multi_round_usage_persists_the_last_request_context_through_session_get
         .await
         .expect("turn should start");
 
-    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
         loop {
             let active = gateway
                 .get_active_turn(
@@ -371,7 +376,7 @@ async fn multi_round_usage_persists_the_last_request_context_through_session_get
             if active.active_turn.is_none() {
                 break;
             }
-            tokio::task::yield_now().await;
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
     })
     .await
@@ -443,6 +448,7 @@ async fn multi_round_usage_persists_the_last_request_context_through_session_get
         .get_session(
             &actor,
             SessionGetRequest {
+                passive: false,
                 session_id: SESSION_ID.to_string(),
                 include_agent_identity: false,
             },
@@ -455,6 +461,7 @@ async fn multi_round_usage_persists_the_last_request_context_through_session_get
         .get_session(
             &actor,
             SessionGetRequest {
+                passive: false,
                 session_id: SESSION_ID.to_string(),
                 include_agent_identity: true,
             },

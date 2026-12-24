@@ -10,13 +10,13 @@ export type DesktopStreamSend = { streamId: string, dataBase64: string, };
 
 export type DesktopStreamClose = { streamId: string, };
 
-export type DesktopWorkerIdentityResponse = {
+export type DesktopComputerIdentityResponse = {
 /**
- * Static metadata collected by the local Worker at startup, independent of Server connectivity.
+ * Static metadata collected by the local Computer at startup, independent of Server connectivity.
  */
 systemInfo: NodeSystemInfo, nodeId: string | null, controlPlaneEndpoint: string | null, controlPlaneTrustedCaPem?: string | null, };
 
-export type DesktopWorkerEnrollParams = {
+export type DesktopComputerEnrollParams = {
 /**
  * Explicit UUID for credential recovery. Omitted/null enrolls or reuses saved identity.
  */

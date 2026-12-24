@@ -1,6 +1,6 @@
 # Talos
 
-**Open-source AI agent runtime in Rust.** Durable, replayable sessions, multiple LLM providers, memory, Skills, MCP, sandboxing, and local + cloud workers. One runtime for TUI, web, desktop and SDK.
+**Open-source AI agent runtime in Rust.** Durable, replayable sessions, multiple LLM providers, memory, Skills, MCP, sandboxing, and local + remote computers. One runtime for TUI, web, desktop and SDK.
 
 [![License](https://img.shields.io/github/license/apilots/talos)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/apilots/talos)](https://github.com/apilots/talos/releases)
@@ -41,19 +41,19 @@ ownership authorizes execution and environment changes. See
 
 ## Install
 
-Run the installer and choose TUI or standalone Worker.
+Run the installer and choose TUI, Server, or Connections.
 
 ```bash
 curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh | sh
 ```
 
-Use `sh -s -- --tui` or `sh -s -- --worker` after the pipe to skip the menu.
-For a new Worker, enter a one-time code from **Connect a computer** or run the command generated there.
+Use `sh -s -- --tui`, `sh -s -- --server`, or `sh -s -- --connections` after the pipe to skip the menu.
+For a new Computer, sign in to Talos Desktop or redeem a one-time code from **Connect a computer** using the command generated there.
 Linux AMD64/ARM64 and Apple silicon Macs are supported. See the [installation guide](deploy/install/README.md).
 
 ## Quick start
 
-Use Rust, Cargo, `protoc`, Python 3.11+, Node.js 24 and the pnpm version pinned
+Use Rust, Cargo, Python 3.11+, Node.js 24 and the pnpm version pinned
 in [package.json](talos-app/package.json). Bootstrap the repository tools and
 frontend dependencies.
 

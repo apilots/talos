@@ -35,7 +35,7 @@ impl TuiApp {
         let _ = self.spawn_command_task(
             format!(
                 "updating permissions to {}",
-                mode.map_or("Worker default", permission_mode_label)
+                mode.map_or("Runtime default", permission_mode_label)
             ),
             async move {
                 CommandUpdate::PermissionModeSwitched(

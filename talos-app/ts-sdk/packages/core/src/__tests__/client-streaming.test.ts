@@ -111,8 +111,8 @@ describe("TalosClient streaming", () => {
       expect(params.has("close_when_idle")).toBe(false);
       onMessage(JSON.stringify({
         reason: "interrupted",
-        message: "Worker cleanup remains unconfirmed.",
-        error: { code: "runCleanupUnconfirmed", message: "Worker cleanup remains unconfirmed." },
+        message: "Execution cleanup remains unconfirmed.",
+        error: { code: "runCleanupUnconfirmed", message: "Execution cleanup remains unconfirmed." },
       }), "subscription/terminated");
     }));
     const client = new TalosClient(http, { stream }, "http://localhost:8080");

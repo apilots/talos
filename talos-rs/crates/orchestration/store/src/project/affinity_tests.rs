@@ -1,120 +1,45 @@
-use super::{ProjectStore, StorageProjectStore};
+use super::{ProjectStore, SqliteProjectStore};
 use crate::test_support::test_session_record;
 use crate::{
     migration,
-    session::{DatabaseSessionStore, SessionQuery, SessionRecord, SessionStore},
+    session::{SessionQuery, SessionRecord, SessionStore, SqliteSessionStore},
 };
-use sqlx::Row;
 use std::{path::Path, sync::Arc};
 use talos_error::ErrorCode;
-use talos_storage::SqliteStorage;
-
-async fn storage_before_affinity() -> Arc<SqliteStorage> {
-    Arc::new(crate::sqlite_helpers::sqlite_before_migration(202610110002).await)
-}
-async fn history(storage: &Arc<SqliteStorage>, id: &str, node: &str) {
-    sqlx::query("INSERT INTO sessions(session_key,agent_id,workspace_id,project_id,user_id,source_type,source_provider,environment_json,conf_json,usage_json,created_at,last_activity,execution_node_id) VALUES (?,'default','workspace-1','project-1','user-1','desktop','sdk','null','{}',?,1,1,?)")
-        .bind(id).bind(serde_json::to_string(&talos_types::SessionUsage::default()).unwrap())
-        .bind(node).execute(storage.pool()).await.unwrap();
-}
-async fn projects(storage: &SqliteStorage) {
-    for (id, path) in [("project-1", "/project"), ("unused", "/unused")] {
-        sqlx::query("INSERT INTO projects(project_id,name,user_id,directory,created_at,updated_at) VALUES (?, 'Project', 'user-1', ?, 1, 1)").bind(id).bind(path).execute(storage.pool()).await.unwrap();
-    }
-}
+use talos_storage::{SqliteStorage, Storage};
 
 #[tokio::test]
-async fn migration_uses_single_historical_node_and_leaves_session_binding_unchanged() {
-    let storage = storage_before_affinity().await;
-    projects(&storage).await;
-    history(&storage, "session-1", "worker-a").await;
-    migration::run_migrations(storage.pool(), &migration::test_migrations_dir())
-        .await
-        .unwrap();
-    let store = StorageProjectStore::new(storage.clone()).await.unwrap();
-    assert_eq!(
-        store
-            .get_project("project-1")
-            .await
-            .unwrap()
-            .unwrap()
-            .execution_node_id,
-        "worker-a"
-    );
-    assert_eq!(
-        store
-            .get_project("unused")
-            .await
-            .unwrap()
-            .unwrap()
-            .execution_node_id,
-        "embedded"
-    );
-    assert_eq!(
-        DatabaseSessionStore::new(storage)
-            .await
-            .unwrap()
-            .get_session_record("session-1")
-            .await
-            .unwrap()
-            .unwrap()
-            .execution_node_id,
-        "worker-a"
-    );
-}
-
-#[tokio::test]
-async fn migration_rejects_multi_node_history_without_changing_schema_or_sessions() {
-    let storage = storage_before_affinity().await;
-    projects(&storage).await;
-    history(&storage, "session-1", "worker-a").await;
-    history(&storage, "session-2", "worker-b").await;
-    assert!(
-        migration::run_migrations(storage.pool(), &migration::test_migrations_dir())
-            .await
-            .is_err()
-    );
-    let columns = sqlx::query("PRAGMA table_info(projects)")
-        .fetch_all(storage.pool())
-        .await
-        .unwrap();
-    assert!(!columns
-        .iter()
-        .any(|row| row.get::<String, _>("name") == "execution_node_id"));
-    let nodes: Vec<String> =
-        sqlx::query_scalar("SELECT execution_node_id FROM sessions ORDER BY session_key")
-            .fetch_all(storage.pool())
-            .await
-            .unwrap();
-    assert_eq!(nodes, vec!["worker-a", "worker-b"]);
-}
-
-#[tokio::test]
-async fn same_path_is_unique_per_owner_and_node_and_session_lists_filter_node() {
+async fn project_bindings_and_session_lists_preserve_single_node_isolation() {
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     migration::run_migrations(storage.pool(), &migration::test_migrations_dir())
         .await
         .unwrap();
-    let store = StorageProjectStore::new(storage.clone()).await.unwrap();
+    let store = SqliteProjectStore::new(storage.clone()).await.unwrap();
     let first = store
-        .create_project_on_node("A", Path::new("/same"), "user-1", "worker-a")
+        .create_project("p-a", "user-1", "A", Path::new("/a"), 10)
         .await
         .unwrap();
     let second = store
-        .create_project_on_node("B", Path::new("/same"), "user-1", "worker-b")
+        .create_project("p-b", "user-1", "B", Path::new("/b"), 20)
         .await
         .unwrap();
     assert_ne!(first.project_id, second.project_id);
-    assert!(store
-        .create_project_on_node("Duplicate", Path::new("/same"), "user-1", "worker-a")
+    assert_eq!(first.name, "A");
+    assert_eq!(first.directory, Path::new("/a"));
+    assert_eq!(first.created_at, 10);
+    assert_eq!(first.updated_at, 10);
+    assert_eq!(store.count_projects_for_owner("user-1").await.unwrap(), 2);
+
+    let duplicate = store
+        .create_project("p-dup", "user-1", "Dup", Path::new("/a"), 30)
         .await
-        .unwrap_err()
-        .is_code(ErrorCode::Conflict));
-    let sessions = DatabaseSessionStore::new(storage).await.unwrap();
+        .unwrap_err();
+    assert!(duplicate.is_code(ErrorCode::Conflict));
+
+    let sessions = SqliteSessionStore::new(storage).await.unwrap();
+    let project_b_id = second.project_id.clone();
     for (id, project) in [("session-a", first), ("session-b", second)] {
         let record = SessionRecord {
-            execution_node_id: project.execution_node_id,
-            channel_id: Some("default".into()),
             created_at: 0,
             last_activity: 0,
             project_id: Some(project.project_id),
@@ -122,9 +47,14 @@ async fn same_path_is_unique_per_owner_and_node_and_session_lists_filter_node() 
         };
         sessions.insert_session_record(&record).await.unwrap();
     }
+    let listed = store.list_projects("user-1").await.unwrap();
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[0].session_count, 1);
+    assert_eq!(listed[1].session_count, 1);
+
     let query = SessionQuery {
         user_id: Some("user-1".into()),
-        execution_node_id: Some("worker-b".into()),
+        project_id: Some(project_b_id),
         ..Default::default()
     };
     let records = sessions.list_session_records(&query).await.unwrap();
@@ -136,4 +66,65 @@ async fn same_path_is_unique_per_owner_and_node_and_session_lists_filter_node() 
         vec!["session-b"]
     );
     assert_eq!(sessions.count_session_records(&query).await.unwrap(), 1);
+}
+
+#[tokio::test]
+async fn single_tx_rename_and_delete_enforce_ownership_and_references() {
+    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
+    migration::run_migrations(storage.pool(), &migration::test_migrations_dir())
+        .await
+        .unwrap();
+    let store = SqliteProjectStore::new(storage.clone()).await.unwrap();
+    let sessions = SqliteSessionStore::new(storage.clone()).await.unwrap();
+
+    let created = store
+        .create_project("p-1", "owner", "Initial", Path::new("/repo"), 100)
+        .await
+        .unwrap();
+    assert!(store
+        .rename_project(&created.project_id, "other", "Stolen", 150)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::ResourceNotFound));
+    let renamed = store
+        .rename_project(&created.project_id, "owner", "Renamed", 200)
+        .await
+        .unwrap();
+    assert_eq!(renamed.name, "Renamed");
+    assert_eq!(renamed.updated_at, 200);
+    assert_eq!(renamed.directory, Path::new("/repo"));
+
+    let session = SessionRecord {
+        user_id: "owner".into(),
+        project_id: Some(created.project_id.clone()),
+        ..test_session_record("bound-session")
+    };
+    sessions.insert_session_record(&session).await.unwrap();
+    assert!(store
+        .delete_project(&created.project_id, "owner")
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::Conflict));
+
+    storage
+        .execute(
+            "DELETE FROM sessions WHERE session_key = ?",
+            &["bound-session"],
+        )
+        .await
+        .unwrap();
+    assert!(store
+        .delete_project(&created.project_id, "other")
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::ResourceNotFound));
+    store
+        .delete_project(&created.project_id, "owner")
+        .await
+        .unwrap();
+    assert!(store
+        .get_project(&created.project_id)
+        .await
+        .unwrap()
+        .is_none());
 }

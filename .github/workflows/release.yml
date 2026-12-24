@@ -277,7 +277,7 @@ jobs:
             runner: ubuntu-24.04-arm
             build_target: server
             product_subdir: server
-          - name: TUI and Worker linux-amd64
+          - name: TUI and Connections linux-amd64
             install_platform: linux
             install_arch: amd64
             artifact_name: talos-tui-linux-amd64
@@ -285,7 +285,7 @@ jobs:
             container_image: rust:bookworm@sha256:114c7a4425406451c2866b6aafe69fe29b1b298832db1277d411ac73c82d04d6
             build_target: tui
             product_subdir: tui
-          - name: TUI and Worker linux-arm64
+          - name: TUI and Connections linux-arm64
             install_platform: linux
             install_arch: arm64
             artifact_name: talos-tui-linux-arm64
@@ -293,7 +293,7 @@ jobs:
             container_image: rust:bookworm@sha256:114c7a4425406451c2866b6aafe69fe29b1b298832db1277d411ac73c82d04d6
             build_target: tui
             product_subdir: tui
-          - name: TUI and Worker macOS ARM64
+          - name: TUI and Connections macOS ARM64
             install_platform: macos
             install_arch: arm64
             artifact_name: talos-tui-macos-arm64
@@ -319,14 +319,9 @@ jobs:
 
       - name: Install native build dependencies
         run: |
-          if [ "${RUNNER_OS}" = "macOS" ]; then
-            brew install protobuf
-          elif [ "$(id -u)" = 0 ]; then
+          if [ "$(id -u)" = 0 ]; then
             apt-get update
-            apt-get install -y --no-install-recommends protobuf-compiler python3 pkg-config libssl-dev
-          else
-            sudo apt-get update
-            sudo apt-get install -y protobuf-compiler
+            apt-get install -y --no-install-recommends python3 pkg-config libssl-dev
           fi
 
       - name: Load release toolchain versions
@@ -343,13 +338,11 @@ jobs:
           key: ${{ matrix.container_image }}
 
       - name: Install pnpm
-        if: ${{ matrix.build_target != 'tui' }}
         uses: pnpm/action-setup@v4
         with:
           version: ${{ env.RELEASE_PNPM_VERSION }}
 
       - name: Install Node.js
-        if: ${{ matrix.build_target != 'tui' }}
         uses: actions/setup-node@v6
         with:
           node-version: ${{ env.RELEASE_NODE_VERSION }}
@@ -357,7 +350,6 @@ jobs:
           cache-dependency-path: talos-app/pnpm-lock.yaml
 
       - name: Install frontend dependencies
-        if: ${{ matrix.build_target != 'tui' }}
         run: pnpm --dir talos-app install --frozen-lockfile
 
       - name: Fetch the validated Rust dependency graph
@@ -374,13 +366,13 @@ jobs:
           CARGO_NET_OFFLINE: "true"
         run: ./build.sh "${{ matrix.build_target }}"
 
-      - name: Build standalone Worker for the same architecture
+      - name: Build standalone Connections for the same architecture
         if: ${{ matrix.build_target == 'tui' }}
         env:
           PROFILE: release
-          WORKER_PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
+          CONNECTIONS_PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
           CARGO_NET_OFFLINE: "true"
-        run: ./build.sh worker
+        run: ./build.sh connections
 
       - name: Verify the build preserved the validated dependency graph
         run: |
@@ -398,7 +390,7 @@ jobs:
         with:
           tool: just
 
-      - name: Verify native TUI and Worker installation
+      - name: Verify native TUI and Connections installation
         if: ${{ matrix.build_target == 'tui' }}
         env:
           TUI_INSTALL_PRODUCT_DIR: ${{ github.workspace }}/dist/products/release
@@ -417,14 +409,14 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-      - name: Upload standalone Worker package
+      - name: Upload standalone Connections package
         if: ${{ matrix.build_target == 'tui' }}
         uses: actions/upload-artifact@v4
         with:
-          name: talos-worker-${{ matrix.install_platform }}-${{ matrix.install_arch }}
+          name: talos-connections-${{ matrix.install_platform }}-${{ matrix.install_arch }}
           path: |
-            dist/products/release/worker/*.tar.gz
-            dist/products/release/worker/SHA256SUMS
+            dist/products/release/connections/*.tar.gz
+            dist/products/release/connections/SHA256SUMS
           if-no-files-found: error
           retention-days: 14
 
@@ -469,11 +461,11 @@ jobs:
             platform: linux/arm64
             arch: arm64
             runner: ubuntu-24.04-arm
-          - product: worker
+          - product: connections
             platform: linux/amd64
             arch: amd64
             runner: ubuntu-24.04
-          - product: worker
+          - product: connections
             platform: linux/arm64
             arch: arm64
             runner: ubuntu-24.04-arm
@@ -594,7 +586,7 @@ jobs:
       packages: write
     strategy:
       matrix:
-        product: [server, worker]
+        product: [server, connections]
     env:
       IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/talos-${{ matrix.product }}
     steps:
@@ -823,9 +815,9 @@ jobs:
             exit 1
           fi
 
-          worker_image_json="downloaded/talos-worker-image-metadata/worker-image.json"
-          if [[ ! -f "${worker_image_json}" ]]; then
-            echo "Missing worker image metadata artifact: ${worker_image_json}" >&2
+          connections_image_json="downloaded/talos-connections-image-metadata/connections-image.json"
+          if [[ ! -f "${connections_image_json}" ]]; then
+            echo "Missing connections image metadata artifact: ${connections_image_json}" >&2
             exit 1
           fi
 
@@ -841,7 +833,7 @@ jobs:
             --arg r2_base_url "${R2_PUBLIC_BASE_URL}" \
             --slurpfile assets "${assets_json}" \
             --slurpfile server_image "${server_image_json}" \
-            --slurpfile worker_image "${worker_image_json}" \
+            --slurpfile connections_image "${connections_image_json}" \
             '{
               tag: $tag,
               version: $version,
@@ -859,7 +851,7 @@ jobs:
               assets: $assets[0],
               images: {
                 server: $server_image[0],
-                worker: $worker_image[0]
+                connections: $connections_image[0]
               }
             }' > release-assets/manifest.json
 
@@ -872,7 +864,7 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
-      - name: Test final TUI and Worker release assets
+      - name: Test final TUI and Connections release assets
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: .release-tools/deploy/install/tests/release_assets_test.sh release-assets "${RELEASE_VERSION}"

@@ -1,22 +1,17 @@
-//! Agent execution framework and Provider SPI.
+//! Strictly stateless Agent Provider SPI, event pipeline, and routing contracts.
 //!
-//! This crate owns the in-process Harness, Provider/Session contracts, execution
-//! context, and restricted capabilities. Product DTOs remain in `talos-agent-api`.
+//! This crate has zero persistence (`store` / `sqlx`) dependencies. Durable Turn
+//! admission, event recording, checkpoints, settlement, and crash recovery live
+//! in `talos-service` (`agent_harness`).
 
 mod definition;
 mod event_admission;
 mod event_handle;
 mod event_sink;
-mod harness;
 mod history;
 mod provider;
 mod router;
-
-use std::sync::Arc;
-
-#[cfg(any(test, feature = "test-support"))]
-pub use harness::test_support;
-use harness::Harness;
+mod services;
 
 pub use agent_protocol::AgentEventReducer;
 pub use agent_protocol::{
@@ -27,31 +22,20 @@ pub use agent_protocol::{
 };
 pub use definition::{AgentDefinition, AgentDefinitionLoader};
 pub use event_handle::{AgentMessageBlockHandle, AgentMessageHandle};
-pub use event_sink::{AgentEventPipeline, AgentEventSink};
+pub use event_sink::{
+    AgentEventPipeline, AgentEventReservation, AgentEventSink, ExecutionEventJournal,
+    AGENT_PROGRESS_EVENT_CAPACITY,
+};
 pub use history::{
     SessionHistoryReadParams, SessionHistoryReadTurn, SessionHistoryReader, SessionHistoryWindow,
 };
 pub use provider::{
     AgentOperationControl, AgentProvider, AgentSession, MemoryUsageObserver,
     SessionCompactionParams, SessionCompactionResult, SessionTurnInputDelivery,
-    SessionTurnInputReceiver, SessionTurnParams, SessionTurnResult,
+    SessionTurnInputReceiver, SessionTurnInputSender, SessionTurnParams, SessionTurnResult,
 };
 pub use router::AgentRouter;
-
-/// Compose one execution instance with its Provider, journal and host collaborators.
-pub fn create_agent_harness<P>(
-    agent_id: String,
-    provider: P,
-    execution_store: Arc<talos_agent_store::WorkerExecutionStore>,
-    services: AgentHarnessServices,
-) -> Arc<dyn AgentHarness>
-where
-    P: AgentProvider,
-{
-    Arc::new(Harness::new(agent_id, provider, execution_store).with_services(services))
-}
-
-mod services;
 pub use services::{
-    AgentHarnessBinding, AgentHarnessServices, AgentTitleGenerator, LocalTerminalObserver,
+    AgentHarnessBinding, AgentHarnessServices, AgentTitleGenerator, AgentTurnFinalizer,
+    AgentWorkspaceLock, AgentWorkspacePreparation, LocalTerminalObserver,
 };

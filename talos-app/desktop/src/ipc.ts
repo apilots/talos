@@ -12,7 +12,6 @@ export const TALOS_IPC = {
   desktopFrame:"talos:desktop-frame",
   desktopFrameAck:"talos:desktop-frame-ack",
   connect: "talos:connect",
-  workerIdentity: "desktop/workerIdentity",
   event: "talos:event",
   activeTurnChanged: "talos:active-turn-changed",
   messageQueueChanged: "talos:message-queue-changed",
@@ -36,7 +35,6 @@ export interface TalosDesktopBridge extends AppIconDesktopBridge, DesktopUpdateB
   preview: import("@talos/sdk-app-server/desktop").DesktopPreviewBridge;
   browserWorkspace: import("@talos/sdk-app-server/desktop").DesktopBrowserBridge;
   onDesktopFrame(handler:(frame:AppProtocol.DesktopMediaFrame)=>void):()=>void;
-  workerIdentity(): Promise<AppProtocol.ApiResponse<AppProtocol.DesktopWorkerIdentityResponse>>;
   connect(): Promise<AppProtocol.ApiResponse<AppProtocol.InitializeResponse>>;
   invoke<T>(
     method: AppProtocol.ClientMethod,

@@ -1,7 +1,6 @@
 //! Compose local and registered desktop media through the same relay contract.
 use std::sync::Arc;
 
-use agent_client::AgentNodeClient;
 use agent_protocol::AgentFuture;
 use agent_protocol::DesktopTransport;
 use talos_auth::AuthService;
@@ -13,7 +12,6 @@ use crate::desktop_relay::{guard_transport, DesktopRelay};
 
 pub(crate) struct ApplicationDesktopIngress {
     pub(crate) local: DesktopRelay,
-    pub(crate) remote: AgentNodeClient,
     pub(crate) auth: Arc<dyn AuthService>,
 }
 
@@ -25,15 +23,13 @@ impl DesktopIngress for ApplicationDesktopIngress {
         binding: DesktopStreamBinding,
     ) -> AgentFuture<'a, TalosResult<DesktopReservation>> {
         Box::pin(async move {
-            if node_id == "embedded" {
+            if node_id == talos_types::LOCAL_COMPUTER_ID {
                 authorize_local(self.auth.as_ref(), actor)?;
                 self.local
                     .reserve(actor.user_id.clone(), node_id, binding)
                     .await
             } else {
-                self.remote
-                    .reserve_desktop(remote_token(actor)?, node_id, binding)
-                    .await
+                Err(remote_desktop_error(actor))
             }
         })
     }
@@ -46,14 +42,12 @@ impl DesktopIngress for ApplicationDesktopIngress {
         ticket: String,
     ) -> AgentFuture<'a, TalosResult<()>> {
         Box::pin(async move {
-            if node_id == "embedded" {
+            if node_id == talos_types::LOCAL_COMPUTER_ID {
                 self.local
                     .cancel(&actor.user_id, &node_id, &stream_id, &ticket)
                     .await
             } else {
-                self.remote
-                    .cancel_desktop(remote_token(actor)?, node_id, stream_id, ticket)
-                    .await
+                Err(remote_desktop_error(actor))
             }
         })
     }
@@ -66,18 +60,15 @@ impl DesktopIngress for ApplicationDesktopIngress {
         ticket: String,
     ) -> AgentFuture<'a, TalosResult<DesktopTransport>> {
         Box::pin(async move {
-            if node_id != "embedded" {
-                return self
-                    .remote
-                    .view_desktop(remote_token(actor)?, node_id, stream_id, ticket)
-                    .await;
+            if node_id != talos_types::LOCAL_COMPUTER_ID {
+                return Err(remote_desktop_error(actor));
             }
             authorize_local(self.auth.as_ref(), actor)?;
             let transport = self
                 .local
                 .viewer(&actor.user_id, &node_id, &stream_id, &ticket)
                 .await?;
-            if actor.auth_disabled {
+            if actor.auth_disabled || actor.request_origin.is_relay_delegated() {
                 return Ok(transport);
             }
             let auth = self.auth.clone();
@@ -93,6 +84,12 @@ impl DesktopIngress for ApplicationDesktopIngress {
 
 fn authorize_local(auth: &dyn AuthService, actor: &Actor) -> TalosResult<()> {
     if actor.auth_disabled {
+        return Ok(());
+    }
+    if actor.request_origin.is_relay_delegated() {
+        if actor.access_token.is_some() || actor.user_id.trim().is_empty() {
+            return Err(denied());
+        }
         return Ok(());
     }
     let identity = auth.local_identity(remote_token(actor)?)?;
@@ -112,6 +109,18 @@ fn remote_token(actor: &Actor) -> TalosResult<&str> {
             "Sign in before opening a remote desktop.",
         )
     })
+}
+
+fn remote_desktop_error(actor: &Actor) -> TalosError {
+    if !actor.request_origin.is_relay_delegated() {
+        if let Err(error) = remote_token(actor) {
+            return error;
+        }
+    }
+    TalosError::new(
+        ErrorCode::InvalidRequest,
+        "Remote desktop media must use the Connections relay.",
+    )
 }
 
 fn denied() -> TalosError {

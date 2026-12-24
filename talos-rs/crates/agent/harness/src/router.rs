@@ -1,4 +1,4 @@
-//! Callable Agent routes shared by Worker composition and transport projections.
+//! Callable Agent routes shared by execution composition and transport projections.
 use agent_protocol::AgentHarness;
 use std::{
     collections::HashMap,
@@ -41,7 +41,7 @@ impl AgentRouter {
             Some(Some(harness)) => Ok(harness.clone()),
             Some(None) => Err(TalosError::new(
                 ErrorCode::ProviderUnavailable,
-                "Agent Provider is unavailable on this Worker",
+                "Agent Provider is unavailable on this Computer",
             )),
             None => Err(TalosError::new(
                 ErrorCode::ResourceNotFound,

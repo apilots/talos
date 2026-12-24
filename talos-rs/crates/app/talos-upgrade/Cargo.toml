@@ -8,32 +8,22 @@ description = "Talos startup upgrade coordinator"
 repository.workspace = true
 
 [dependencies]
-talos-store.workspace = true
-talos-agent-store.workspace = true
-talos-agent = { workspace = true }
-talos-agent-api = { workspace = true }
-talos-agent-kernel = { workspace = true }
-talos-logging = { workspace = true }
-chrono = { workspace = true }
+semver = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-semver = { workspace = true }
-sha2 = { workspace = true }
 sqlx = { workspace = true }
 talos-config = { workspace = true }
 talos-error = { workspace = true }
 talos-fs = { workspace = true }
-talos-memory = { workspace = true }
 talos-storage = { workspace = true }
-talos-types = { workspace = true }
+talos-store.workspace = true
 tracing = { workspace = true }
-tokio = { workspace = true }
 
 [dev-dependencies]
-talos-agent-store = { workspace = true, features = ["test-support"] }
+sha2 = { workspace = true }
 talos-store = { workspace = true, features = ["test-support"] }
-agent-protocol = { workspace = true }
 tempfile = "3"
+tokio = { workspace = true }
 
 [lints]
 workspace = true

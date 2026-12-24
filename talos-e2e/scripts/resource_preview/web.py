@@ -29,8 +29,7 @@ def upload(page, name, mime, body, expected_mime=None):
     return file['fileId']
 
 
-def start_web_ui(cluster):
-    port = free_port()
+def start_web_ui(cluster, port):
     renderer = cluster.root / 'web-renderer'
     env = dict(os.environ, VITE_API_PROXY_TARGET=cluster.url, TALOS_WEB_BASE='/', VITE_TALOS_DESKTOP='0')
     with (REPORT / 'web-preview-build.log').open('wb') as output:
@@ -42,9 +41,11 @@ def start_web_ui(cluster):
 
 
 def run(cluster):
-    cluster.start_control_plane()
-    cluster.start_preview_worker()
-    url = start_web_ui(cluster)
+    web_port = free_port()
+    cluster.connections_allowed_origins = [f'http://127.0.0.1:{web_port}']
+    cluster.start_connections()
+    cluster.start_preview_node()
+    url = start_web_ui(cluster, web_port)
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=os.environ.get('TALOS_E2E_CHROME_BIN', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'), headless=True)
         context = browser.new_context(viewport={'width': 1560, 'height': 1000}, locale='en-US', accept_downloads=True)
@@ -189,62 +190,62 @@ def run(cluster):
             expect(workspace.get_by_role('tab')).to_have_count(7)
             expect(library_draft).to_have_value('Retained library draft')
             page.screenshot(path=str(REPORT / 'preview-files-retained.png'), full_page=True)
-            # A real remote execution Worker serves file bytes/assets through the common grant.
+            # A real remote execution Computer serves file bytes/assets through the common grant.
             node = cluster.nodes['preview']['node_id']
-            info = data(http(cluster.url + '/v1/workspace/info?' + urlencode({'nodeId': node}), token=cluster.users['alice']['access_token']))
+            info = data(http(cluster.url + '/v1/workspace/info?' + urlencode({'nodeId': node}), token=cluster.users['alice']['access_token'], computer_id=node))
             root = workspace_files(info['userWorkspaceDir'])
             (root / 'assets/100%.png').write_bytes(PNG)
             (root / 'assets/100% done.png').write_bytes(PNG)
-            (root / 'reports/citations.md').write_text(f'# Worker citations\n\n[Absolute source](<{root / "large.txt"}#L27>)\n\n![Literal percent](../assets/100%.png)\n\n![Encoded percent](../assets/100%25%20done.png)')
-            remote = cluster.session('Worker file preview\n\n[Worker report](reports/report.html)\n\n[Large source](./large.txt:54000)\n\n[Encoded source](encoded.txt)\n\n[Citations](reports/citations.md)')
+            (root / 'reports/citations.md').write_text(f'# Computer citations\n\n[Absolute source](<{root / "large.txt"}#L27>)\n\n![Literal percent](../assets/100%.png)\n\n![Encoded percent](../assets/100%25%20done.png)')
+            remote = cluster.session('Computer file preview\n\n[Computer report](reports/report.html)\n\n[Large source](./large.txt:54000)\n\n[Encoded source](encoded.txt)\n\n[Citations](reports/citations.md)')
             page.goto(url + '/sessions/' + remote)
-            page.get_by_role('link', name='Worker report', exact=True).click()
+            page.get_by_role('link', name='Computer report', exact=True).click()
             report = workspace.frame_locator('iframe[title="report.html"]:visible')
-            expect(report.get_by_role('heading', name='Worker file report')).to_have_css('color', 'rgb(17, 102, 51)')
-            expect(report.locator('#script')).to_have_text('Worker script loaded')
-            expect(report.get_by_alt_text('Worker asset')).to_be_visible()
-            require(report.get_by_alt_text('Worker asset').evaluate('img => img.complete && img.naturalWidth === 20'), 'Root-relative Worker image did not load')
+            expect(report.get_by_role('heading', name='Computer file report')).to_have_css('color', 'rgb(17, 102, 51)')
+            expect(report.locator('#script')).to_have_text('Computer script loaded')
+            expect(report.get_by_alt_text('Computer asset')).to_be_visible()
+            require(report.get_by_alt_text('Computer asset').evaluate('img => img.complete && img.naturalWidth === 20'), 'Root-relative Computer image did not load')
             settle_workspace(workspace)
             report.get_by_role('link', name='Next file').click()
-            expect(report.get_by_role('heading', name='Worker next page')).to_be_visible()
+            expect(report.get_by_role('heading', name='Computer next page')).to_be_visible()
             report.get_by_role('link', name='Back to report').click()
-            expect(report.get_by_role('heading', name='Worker file report')).to_be_visible()
-            page.screenshot(path=str(REPORT / 'worker-html-assets.png'), full_page=True)
+            expect(report.get_by_role('heading', name='Computer file report')).to_be_visible()
+            page.screenshot(path=str(REPORT / 'computer-html-assets.png'), full_page=True)
             page.get_by_role('link', name='Large source', exact=True).click()
             expect(workspace.get_by_role('textbox', name='Line', exact=True)).to_have_value('54000')
-            expect(workspace.locator('.cm-content:visible')).to_contain_text('054000 Worker source line')
+            expect(workspace.locator('.cm-content:visible')).to_contain_text('054000 Computer source line')
             page.get_by_role('link', name='Encoded source', exact=True).click()
             workspace.get_by_role('combobox', name='Encoding', exact=True).select_option('utf-16le')
             expect(workspace.locator('.cm-content:visible')).to_have_text('第一行第二行')
             page.get_by_role('link', name='Citations', exact=True).click()
-            expect(workspace.get_by_role('heading', name='Worker citations')).to_be_visible()
+            expect(workspace.get_by_role('heading', name='Computer citations')).to_be_visible()
             for label in ('Literal percent', 'Encoded percent'):
                 percent_image = workspace.get_by_alt_text(label)
                 wait_for(lambda: percent_image.evaluate('img => img.complete && img.naturalWidth === 1'), label + ' image decoded')
-            page.screenshot(path=str(REPORT / 'worker-citations-percent-images.png'), full_page=True)
+            page.screenshot(path=str(REPORT / 'computer-citations-percent-images.png'), full_page=True)
             workspace.get_by_role('link', name='Absolute source', exact=True).click()
             expect(workspace.get_by_role('textbox', name='File location', exact=True)).to_have_value(str(root / 'large.txt'))
             expect(workspace.get_by_role('textbox', name='Line', exact=True)).to_have_value('27')
-            expect(workspace.locator('.cm-content:visible')).to_contain_text('000027 Worker source line')
-            page.screenshot(path=str(REPORT / 'worker-absolute-citation.png'), full_page=True)
+            expect(workspace.locator('.cm-content:visible')).to_contain_text('000027 Computer source line')
+            page.screenshot(path=str(REPORT / 'computer-absolute-citation.png'), full_page=True)
             page.get_by_role('link', name='Files', exact=True).click()
             # Existing outbound transport carries the same source contract without a source reader on Server.
-            cluster.start_preview_worker('outbound-preview', 'outbound')
+            cluster.start_preview_node('outbound-preview', 'outbound')
             outbound = cluster.nodes['outbound-preview']['node_id']
-            info = data(http(cluster.url + '/v1/workspace/info?' + urlencode({'nodeId': outbound}), token=cluster.users['alice']['access_token']))
+            info = data(http(cluster.url + '/v1/workspace/info?' + urlencode({'nodeId': outbound}), token=cluster.users['alice']['access_token'], computer_id=outbound))
             root = workspace_files(info['userWorkspaceDir'])
-            outbound_session = cluster.session('Outbound file acceptance', worker='outbound-preview')
-            grant = data(http(cluster.url + '/v1/file-previews', {'source': {'kind': 'sessionPath', 'sessionId': outbound_session, 'path': 'reports/report.html'}}, cluster.users['alice']['access_token']))
-            part = data(http(cluster.url + '/v1/file-previews/read', {'previewId': grant['previewId'], 'resourcePath': grant['entryPath'], 'offset': 0, 'limit': 4096}, cluster.users['alice']['access_token']))
-            require(base64.b64decode(part['dataBase64']) == (root / 'reports/report.html').read_bytes(), 'Outbound Worker file bytes changed')
-            data(http(cluster.url + '/v1/file-previews/close', {'previewId': grant['previewId']}, cluster.users['alice']['access_token']))
+            outbound_session = cluster.session('Outbound file acceptance', node='outbound-preview')
+            grant = data(http(cluster.url + '/v1/file-previews', {'source': {'kind': 'sessionPath', 'sessionId': outbound_session, 'path': 'reports/report.html'}}, cluster.users['alice']['access_token'], computer_id=outbound))
+            part = data(http(cluster.url + '/v1/file-previews/read', {'previewId': grant['previewId'], 'resourcePath': grant['entryPath'], 'offset': 0, 'limit': 4096}, cluster.users['alice']['access_token'], computer_id=outbound))
+            require(base64.b64decode(part['dataBase64']) == (root / 'reports/report.html').read_bytes(), 'Outbound Computer file bytes changed')
+            data(http(cluster.url + '/v1/file-previews/close', {'previewId': grant['previewId']}, cluster.users['alice']['access_token'], computer_id=outbound))
             outside = root.parent / 'outside-preview.md'
             outside.write_text('# Outside outbound Workspace')
-            grant = data(http(cluster.url + '/v1/file-previews', {'source': {'kind': 'sessionPath', 'sessionId': outbound_session, 'path': str(outside)}}, cluster.users['alice']['access_token']))
-            part = data(http(cluster.url + '/v1/file-previews/read', {'previewId': grant['previewId'], 'resourcePath': grant['entryPath'], 'offset': 0, 'limit': 4096}, cluster.users['alice']['access_token']))
-            require(base64.b64decode(part['dataBase64']) == outside.read_bytes(), 'Outbound Worker could not preview a file outside its Workspace')
-            data(http(cluster.url + '/v1/file-previews/close', {'previewId': grant['previewId']}, cluster.users['alice']['access_token']))
-            # The same outbound Worker inspects an authorized Project and returns full refs.
+            grant = data(http(cluster.url + '/v1/file-previews', {'source': {'kind': 'sessionPath', 'sessionId': outbound_session, 'path': str(outside)}}, cluster.users['alice']['access_token'], computer_id=outbound))
+            part = data(http(cluster.url + '/v1/file-previews/read', {'previewId': grant['previewId'], 'resourcePath': grant['entryPath'], 'offset': 0, 'limit': 4096}, cluster.users['alice']['access_token'], computer_id=outbound))
+            require(base64.b64decode(part['dataBase64']) == outside.read_bytes(), 'Outbound Computer could not preview a file outside its Workspace')
+            data(http(cluster.url + '/v1/file-previews/close', {'previewId': grant['previewId']}, cluster.users['alice']['access_token'], computer_id=outbound))
+            # The same outbound Computer inspects an authorized Project and returns full refs.
             git_project = root / 'git-branch-fixture'
             git_project.mkdir()
             subprocess.run(['git', 'init', '--quiet', '--template=', '--initial-branch=main', str(git_project)], check=True)
@@ -254,10 +255,10 @@ def run(cluster):
             token = cluster.users['alice']['access_token']
             project = data(http(cluster.url + '/v1/projects', {
                 'nodeId': outbound, 'name': 'Outbound Git fixture', 'directory': str(git_project),
-            }, token))['project']
+            }, token, computer_id=outbound))['project']
             catalog = data(http(cluster.url + '/v1/git/checkout/read', {
                 'source': {'kind': 'project', 'projectId': project['project_id']},
-            }, token))['checkout']
+            }, token, computer_id=outbound))['checkout']
             require(catalog['currentBranch'] == 'refs/heads/main' and catalog['branches'] == [
                 {'fullRef': 'refs/heads/main', 'name': 'main', 'kind': 'local'},
             ], 'Outbound Git checkout catalog did not round-trip the branch identity')

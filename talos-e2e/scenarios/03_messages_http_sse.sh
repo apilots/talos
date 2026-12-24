@@ -53,7 +53,7 @@ with sqlite3.connect(database_path) as connection:
     rows = connection.execute(
         """
         SELECT usage_kind, user_id, model_provider, model_id, input_tokens, output_tokens, total_tokens
-        FROM profile_turn_usage
+        FROM turn_usage
         WHERE session_id = ? AND usage_kind = 'turn'
         ORDER BY id ASC
         """,
@@ -99,7 +99,7 @@ fi
 echo "CASE messages_session_usage_after_non_stream PASS total_tokens=${session_usage_total} context_used_tokens=${context_used_tokens} context_window_tokens=${context_window_tokens}"
 
 generated_title="$(json_get "${session_after_msg_data_json}" "session.title")"
-# Worker title generation can complete after the message response.
+# Background title generation can complete after the message response.
 for _ in $(seq 1 30); do
   if [[ -n "${generated_title}" && "${generated_title}" != "Untitled Session" ]]; then
     break
@@ -124,7 +124,7 @@ inner_model = yaml.safe_load(Path(config_path).read_text())["agent"]["inner_mode
 provider, model = inner_model["provider"], inner_model["id"]
 with sqlite3.connect(database_path) as connection:
     rows = connection.execute(
-        "SELECT model_provider, model_id FROM profile_turn_usage WHERE session_id = ? AND usage_kind = 'title'",
+        "SELECT model_provider, model_id FROM turn_usage WHERE session_id = ? AND usage_kind = 'title'",
         (session_id,),
     ).fetchall()
 assert rows == [(provider, model)], f"Title must use configured Inner Model {provider}:{model}: {rows}"

@@ -2,7 +2,7 @@ use super::*;
 use std::sync::atomic::Ordering;
 
 #[tokio::test]
-async fn directory_reads_remain_local_while_control_plane_observations_are_blocked() {
+async fn directory_reads_remain_local_while_connections_observations_are_blocked() {
     let mut fixture = Fixture::start().await;
     fixture.block_directory.store(true, Ordering::SeqCst);
     let actor = actor();
@@ -26,7 +26,7 @@ async fn directory_reads_remain_local_while_control_plane_observations_are_block
         fixture.runtime.service.local_computer(&actor),
     )
     .await
-    .expect("local Worker identity waited for the Server directory")
+    .expect("local Computer identity waited for the Server directory")
     .unwrap();
     fixture.release.add_permits(1);
     refresh.await.unwrap().unwrap();
@@ -149,27 +149,24 @@ async fn server_directory_pagination_ignores_legacy_local_rows_and_sync_markers(
             .host
             .stores
             .nodes
-            .create(talos_store::node::CreateNodeParams {
+            .confirm_remote_computer(&talos_types::NodeInfo {
                 node_id: format!("000-stale-{n:02}"),
-                owner_user_id: Some("account".into()),
                 display_name: "Stale former registration".into(),
                 mode: talos_types::NodeMode::Remote,
-                endpoint: None,
-                credential_hash: None,
+                status: talos_types::NodeStatus::Enabled,
+                health: talos_types::NodeHealth::Healthy,
+                lease_expires_at: None,
+                last_heartbeat_at: None,
+                created_at: 1,
+                updated_at: 1,
+                owner_user_id: Some("account".into()),
+                available: true,
                 credential_expires_at: None,
-                now_at: 1,
+                system_info: None,
             })
             .await
             .unwrap();
     }
-    fixture
-        .runtime
-        .host
-        .stores
-        .nodes
-        .reconcile_deleted_registration("fast", "account")
-        .await
-        .unwrap();
     fixture.refresh_directory(&actor).await.unwrap();
     let page = fixture
         .list_computers(
@@ -201,7 +198,6 @@ async fn create_and_delete_confirmations_update_cache_during_directory_outage_an
             &actor,
             talos_types::CreateNodeRequest {
                 display_name: "Created through Server".into(),
-                endpoint: None,
                 owner_user_id: None,
                 credential_expires_at: chrono::Utc::now().timestamp() + 3600,
             },
@@ -657,7 +653,6 @@ async fn accepts_mutation_committed_after_a_directory_snapshot(mutation: Pending
                         &mutation_actor,
                         talos_types::CreateNodeRequest {
                             display_name: "Committed after snapshot".into(),
-                            endpoint: None,
                             owner_user_id: None,
                             credential_expires_at: chrono::Utc::now().timestamp() + 3600,
                         },
@@ -698,34 +693,6 @@ async fn a_directory_snapshot_cannot_discard_a_later_created_computer_credential
 }
 
 #[tokio::test]
-async fn managed_worker_from_control_plane_directory_never_enters_personal_computer_cache() {
-    let fixture = Fixture::start().await;
-    let actor = actor();
-    {
-        let mut directory = fixture.directory.write().unwrap();
-        let mut talo = directory[0].clone();
-        talo.node_id = "talo-managed-node".into();
-        talo.display_name = "Talo".into();
-        talo.managed_worker_phase = Some(talos_types::ManagedWorkerPhase::Ready);
-        directory.push(talo);
-    }
-    fixture.refresh_directory(&actor).await.unwrap();
-    let page = fixture
-        .list_computers(&actor, Default::default())
-        .await
-        .unwrap();
-    assert!(page
-        .data
-        .iter()
-        .all(|node| node.node_id != "talo-managed-node"));
-    assert!(page
-        .data
-        .iter()
-        .all(|node| node.managed_worker_phase.is_none()));
-    fixture.finish().await;
-}
-
-#[tokio::test]
 async fn directory_refresh_retires_own_deleted_registration_without_ui_polling() {
     let fixture = Fixture::start().await;
     let actor = actor();
@@ -735,7 +702,7 @@ async fn directory_refresh_retires_own_deleted_registration_without_ui_polling()
             &talos_config::AgentNodeRunnerConfig {
                 transport: Some(talos_config::AgentNodeTransport::Outbound),
                 node_id: "slow".into(),
-                control_plane_endpoint: fixture.runtime.config.cloud.agent_base_url.clone(),
+                connections_endpoint: fixture.runtime.config.cloud.agent_base_url.clone(),
                 credential_file: fixture
                     .runtime
                     .config
@@ -744,7 +711,7 @@ async fn directory_refresh_retires_own_deleted_registration_without_ui_polling()
                     .join("node.credential"),
                 trusted_ca_file: fixture.runtime.config.cloud.agent_trusted_ca_file.clone(),
             },
-            "controlled-worker-credential",
+            "controlled-computer-credential",
         )
         .unwrap();
     *fixture.runtime.host.local_owner.write().unwrap() = Some(actor.user_id.clone());
@@ -760,17 +727,9 @@ async fn directory_refresh_retires_own_deleted_registration_without_ui_polling()
         store.removed_registration_owner().unwrap().as_deref(),
         Some(actor.user_id.as_str())
     );
-    assert!(fixture
-        .runtime
-        .host
-        .stores
-        .sessions
-        .local_registration_retired(&actor.user_id, "slow")
-        .await
-        .unwrap());
     assert_eq!(
         fixture.runtime.host.local_computer_id().await.unwrap(),
-        "embedded"
+        talos_types::LOCAL_COMPUTER_ID
     );
     fixture.finish().await;
 }

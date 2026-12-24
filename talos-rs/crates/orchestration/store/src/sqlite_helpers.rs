@@ -9,43 +9,8 @@ use talos_error::{TalosError, TalosResult};
 use talos_storage::{Row, SqliteStorage, SqliteWriteTransaction, Storage, StorageTransaction};
 
 pub(crate) use talos_storage::{
-    decode_json, encode_json, opt_encode_json, sqlite_str_enum, storage_error, SqliteRowExt,
+    decode_json, encode_json, sqlite_str_enum, storage_error, SqliteRowExt,
 };
-
-#[cfg(test)]
-use crate::session::{DatabaseSessionStore, SessionRecord, SessionStore};
-
-/// Opens an empty single-connection SQLite `:memory:` storage instance for migration/schema tests.
-#[cfg(test)]
-pub(crate) async fn empty_in_memory_sqlite() -> TalosResult<SqliteStorage> {
-    SqliteStorage::new_with_max_connections(":memory:", 1).await
-}
-
-/// Opens an in-memory SQLite storage instance and runs all migrations with version `< before_version`.
-#[cfg(test)]
-pub(crate) async fn sqlite_before_migration(before_version: i64) -> SqliteStorage {
-    let storage = empty_in_memory_sqlite().await.unwrap();
-    migrate_before(storage.pool(), before_version).await;
-    storage
-}
-
-/// Prepare a legacy schema without changing the caller's database or pool settings.
-#[cfg(test)]
-pub(crate) async fn migrate_before(pool: &sqlx::SqlitePool, before_version: i64) {
-    let all = sqlx::migrate::Migrator::new(crate::migration::test_migrations_dir())
-        .await
-        .unwrap();
-    let subset = sqlx::migrate::Migrator {
-        migrations: std::borrow::Cow::Owned(
-            all.iter()
-                .filter(|migration| migration.version < before_version)
-                .cloned()
-                .collect(),
-        ),
-        ..sqlx::migrate::Migrator::DEFAULT
-    };
-    subset.run(pool).await.unwrap();
-}
 
 /// Opens a migrated single-connection SQLite `:memory:` storage instance for isolated tests.
 pub(crate) async fn in_memory_sqlite() -> TalosResult<SqliteStorage> {
@@ -82,19 +47,6 @@ pub(crate) async fn file_backed_sqlite(
     )
 }
 
-/// Seed a migrated single-connection database while keeping its temporary directory alive.
-#[cfg(test)]
-pub(crate) async fn file_backed_session_store(
-    filename: &str,
-    record: &SessionRecord,
-) -> (DatabaseSessionStore, Arc<SqliteStorage>, tempfile::TempDir) {
-    let directory = tempfile::tempdir().unwrap();
-    let storage = file_backed_sqlite(&directory.path().join(filename), 1).await;
-    let store = DatabaseSessionStore::new(storage.clone()).await.unwrap();
-    store.insert_session_record(record).await.unwrap();
-    (store, storage, directory)
-}
-
 /// Opens a shared migrated SQLite `:memory:` storage instance wrapped in `Arc`.
 pub async fn in_memory_storage() -> TalosResult<Arc<SqliteStorage>> {
     in_memory_storage_with_max_connections(1).await
@@ -119,33 +71,6 @@ where
         .unwrap_or_default()
 }
 
-pub(crate) fn is_unique_violation(error: &sqlx::Error) -> bool {
-    error
-        .as_database_error()
-        .is_some_and(|database| database.is_unique_violation())
-}
-
-pub(crate) fn talos_error_is_unique_violation(error: &TalosError) -> bool {
-    std::error::Error::source(error)
-        .and_then(|source| source.downcast_ref::<sqlx::Error>())
-        .is_some_and(is_unique_violation)
-}
-
-pub(crate) fn validate_positive_limit(limit: usize, label: &str) -> TalosResult<i64> {
-    if limit == 0 {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            format!("{label} must be greater than zero"),
-        ));
-    }
-    i64::try_from(limit).map_err(|_| {
-        TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            format!("{label} is too large"),
-        )
-    })
-}
-
 pub(crate) fn finalize_keyset_page<T, C>(
     mut items: Vec<T>,
     limit: usize,
@@ -167,27 +92,40 @@ pub(crate) async fn with_write_tx<T>(
     storage.with_write_tx(operation).await
 }
 
+pub(crate) async fn with_tx<T>(
+    pool: &sqlx::SqlitePool,
+    action: &'static str,
+    operation: impl AsyncFnOnce(&mut sqlx::Transaction<'_, sqlx::Sqlite>) -> TalosResult<T>,
+) -> TalosResult<T> {
+    let mut tx = pool.begin().await.map_err(storage_error(action))?;
+    let value = operation(&mut tx).await?;
+    tx.commit().await.map_err(storage_error(action))?;
+    Ok(value)
+}
+
+pub(crate) fn validate_positive_limit(limit: usize, label: &str) -> TalosResult<i64> {
+    if limit == 0 {
+        return Err(TalosError::new(
+            talos_error::ErrorCode::InvalidRequest,
+            format!("{label} must be greater than zero"),
+        ));
+    }
+    i64::try_from(limit).map_err(|_| {
+        TalosError::new(
+            talos_error::ErrorCode::InvalidRequest,
+            format!("{label} is too large"),
+        )
+    })
+}
+
 /// Concise typed column accessors for `talos_storage::Row`.
 pub(crate) trait StorageRowExt {
     fn req_str(&self, column: &str, message: &'static str) -> TalosResult<String>;
-    fn req_non_empty(&self, column: &str, message: &'static str) -> TalosResult<String>;
     fn opt_non_empty(&self, column: &str) -> Option<String>;
     fn opt_trimmed(&self, column: &str) -> Option<String>;
     fn req_i64(&self, column: &str, message: &'static str) -> TalosResult<i64>;
     fn req_u64(&self, column: &str, message: &'static str) -> TalosResult<u64>;
-    fn bool_col(&self, column: &str) -> bool;
-    fn json_col<T: DeserializeOwned>(&self, column: &str, label: &str) -> TalosResult<T>;
-    fn opt_json_col<T: DeserializeOwned>(
-        &self,
-        column: &str,
-        label: &str,
-    ) -> TalosResult<Option<T>>;
     fn enum_col<T: DeserializeOwned>(&self, column: &str, label: &str) -> TalosResult<T>;
-    fn opt_enum_col<T: DeserializeOwned>(
-        &self,
-        column: &str,
-        label: &str,
-    ) -> TalosResult<Option<T>>;
 }
 
 pub(crate) fn normalized_optional_string(value: Option<String>) -> Option<String> {
@@ -200,11 +138,6 @@ pub(crate) fn normalized_optional_string(value: Option<String>) -> Option<String
 impl StorageRowExt for Row {
     fn req_str(&self, column: &str, message: &'static str) -> TalosResult<String> {
         self.get_string(column)
-            .ok_or_else(|| missing_col(column, message))
-    }
-
-    fn req_non_empty(&self, column: &str, message: &'static str) -> TalosResult<String> {
-        self.opt_non_empty(column)
             .ok_or_else(|| missing_col(column, message))
     }
 
@@ -226,42 +159,11 @@ impl StorageRowExt for Row {
             .map_err(|_| TalosError::internal(message).context(format!("{column} is negative")))
     }
 
-    fn bool_col(&self, column: &str) -> bool {
-        self.get_i64(column).unwrap_or_default() != 0
-    }
-
-    fn json_col<T: DeserializeOwned>(&self, column: &str, label: &str) -> TalosResult<T> {
-        decode_json(
-            &self.req_str(column, "Stored JSON field is missing.")?,
-            label,
-        )
-    }
-
-    fn opt_json_col<T: DeserializeOwned>(
-        &self,
-        column: &str,
-        label: &str,
-    ) -> TalosResult<Option<T>> {
-        self.get_string(column)
-            .map(|raw| decode_json(&raw, label))
-            .transpose()
-    }
-
     fn enum_col<T: DeserializeOwned>(&self, column: &str, label: &str) -> TalosResult<T> {
         decode_enum_str(
             self.req_str(column, "Stored enum field is missing.")?,
             label,
         )
-    }
-
-    fn opt_enum_col<T: DeserializeOwned>(
-        &self,
-        column: &str,
-        label: &str,
-    ) -> TalosResult<Option<T>> {
-        self.get_string(column)
-            .map(|raw| decode_enum_str(raw, label))
-            .transpose()
     }
 }
 
@@ -300,14 +202,6 @@ pub(crate) trait StorageQueryExt: Storage {
 impl<S: Storage + ?Sized> StorageQueryExt for S {}
 
 pub(crate) trait StorageTxQueryExt: StorageTransaction {
-    fn query_opt<'a>(
-        &'a mut self,
-        sql: &'a str,
-        params: &'a [&'a str],
-    ) -> impl Future<Output = TalosResult<Option<Row>>> + Send + 'a {
-        async move { Ok(self.query(sql, params).await?.into_iter().next()) }
-    }
-
     fn exists<'a>(
         &'a mut self,
         sql: &'a str,

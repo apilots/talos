@@ -21,7 +21,7 @@ use talos_tools_sandbox::{
     RequestedFileSystemAccess, TalosSandboxError,
 };
 
-use crate::worker_environment::ToolSearchPath;
+use crate::environment::ToolSearchPath;
 use crate::ToolContext;
 
 pub(crate) fn expand_workspace_dir(workspace_dir: &str) -> PathBuf {

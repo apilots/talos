@@ -87,7 +87,7 @@ impl McpConnection {
         if !self.is_builtin_browser() {
             return Err(TalosError::new(
                 ErrorCode::PermissionDenied,
-                "Only the bundled Browser may receive Worker invocation authority.",
+                "Only the bundled Browser may receive execution invocation authority.",
             ));
         }
         self.call_tool_inner(request, cancellation, Some(capability))

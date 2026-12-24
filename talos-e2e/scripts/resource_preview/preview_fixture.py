@@ -71,8 +71,8 @@ class PreviewCluster(ContractAuthCluster):
         self.upstream_thread = threading.Thread(target=self.upstream.serve_forever, daemon=True)
         self.upstream_thread.start()
 
-    def config(self, home, node_config):
-        env = super().config(home, node_config)
+    def config(self, home, node_config=None, *, port=None, copy_env=True):
+        env = super().config(home, node_config, port=port, copy_env=copy_env)
         path = Path(env['TALOS_CONFIG'])
         config = yaml.safe_load(path.read_text())
         config['agent']['inner_model'] = self.model
@@ -90,34 +90,24 @@ class PreviewCluster(ContractAuthCluster):
         path.write_text(yaml.safe_dump(config, sort_keys=False))
         return env
 
-    def session(self, text, file_ids=(), worker="preview"):
+    def session(self, text, file_ids=(), node="preview"):
         ModelReply.text = text
-        node = self.nodes[worker]['node_id']
-        session, response = self.start_turn('alice', text.splitlines()[0], file_ids=file_ids, node_id=node)
+        node_id = self.nodes[node]['node_id']
+        session, response = self.start_turn('alice', text.splitlines()[0], file_ids=file_ids, node_id=node_id)
         ack = data(response)
-        events = self.events('alice', session, ack['turnId'], timeout=60)
+        events = self.events('alice', session, ack['turnId'], timeout=60, node_id=node_id)
         require(events[-1]['payload']['type'] == 'turnCompleted', 'Controlled resource Turn failed: ' + repr(events[-1]['payload']))
         wait_for(lambda: data(http(self.url + '/v1/sessions/' + session,
-            token=self.users['alice']['access_token']))['session']['title'] == text.splitlines()[0],
+            token=self.users['alice']['access_token'], computer_id=node_id))['session']['title'] == text.splitlines()[0],
             'Generated preview Session title')
         return session
 
-    def start_preview_worker(self, name="preview", transport="direct"):
-        port = free_port()
-        response = self.manage('alice', 'CreateNode', {'display_name': 'Preview Computer',
-            **({'endpoint': f'https://127.0.0.1:{port}'} if transport == 'direct' else {}), 'credential_expires_at': int(time.time()) + 3600})['created']
-        node = response['node']['node_id']
-        home = self.root / (name + '-worker')
-        credential = home / 'conf/node.credential'
-        env = self.config(home, {'runner': {'node_id': node,
-            'control_plane_endpoint': f'https://127.0.0.1:{self.rpc_port}',
-            'credential_file': str(credential), 'trusted_ca_file': str(self.cert), 'transport': transport}})
-        credential.write_text(response['credential']['token'])
-        credential.chmod(0o600)
-        self.nodes[name] = dict(node_id=node, owner='alice', home=home, port=port, env=env, credential=credential)
-        self.start_worker(name)
-        self.healthy_all()
-        require(self.info(name)['available'], 'Preview execution Worker did not register')
+    def start_preview_node(self, name="preview", transport="outbound"):
+        require(transport == "outbound", "Only outbound WSS Relay transport is supported")
+        display_name = 'Preview Computer' if name == 'preview' else f'Preview Computer {name}'
+        node_id, token, _ = self.enroll_node('alice', display_name)
+        self.start_node(name, owner='alice', node_id=node_id, credential_token=token)
+        require(self.info(name)['available'], 'Preview execution Computer did not register')
 
     def close(self):
         try:

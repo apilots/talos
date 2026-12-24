@@ -1,13 +1,16 @@
 // @vitest-environment jsdom
 
 import { createQueryWrapper } from "@/shared/test/query-wrapper";
+import { QueryClient } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { FileInfo } from "@talos/sdk-browser";
 
+import { useAppStore } from "@/shared/store/app-store";
+import { fileMetadataKey } from "../api";
 import { classifyFile, formatFileMeta, getFileExtension, useFilesPage } from "./useFilesPage";
 
-const selection = vi.hoisted(() => ({ nodeId: "embedded", cloud: { list: vi.fn(), read: vi.fn() } }));
+const selection = vi.hoisted(() => ({ nodeId: "local", cloud: { list: vi.fn(), read: vi.fn() } }));
 
 const fileApi = vi.hoisted(() => ({
   upload: vi.fn(),
@@ -18,7 +21,7 @@ const fileApi = vi.hoisted(() => ({
 }));
 
 vi.mock("@/shared/api/client", () => ({
-  getTalosClient: (target?: { nodeId?: string }) => ({ files: target?.nodeId === "my-talo" ? selection.cloud : fileApi }),
+  getTalosClient: (target?: { nodeId?: string }) => ({ files: target?.nodeId === "remote-computer" ? selection.cloud : fileApi }),
 }));
 
 vi.mock("@/features/computers", () => ({ useSelectedComputerId: () => selection.nodeId }));
@@ -42,7 +45,7 @@ const FILE: FileInfo = {
 describe("useFilesPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    selection.nodeId = "embedded";
+    selection.nodeId = "local";
     fileApi.list.mockResolvedValue({ data: [FILE], nextCursor: null });
     fileApi.read.mockResolvedValue({ file: FILE });
     fileApi.upload.mockResolvedValue({ file: FILE });
@@ -60,14 +63,14 @@ describe("useFilesPage", () => {
     expect(fileApi.read).toHaveBeenCalledWith({ fileId: FILE.fileId });
   });
 
-  it("opens the personal Talo file library after browsing this computer's files", async () => {
-    const report = { ...FILE, fileId: "talo-report", originalFilename: "cloud-report.png" };
+  it("opens a remote Computer file library after browsing this computer's files", async () => {
+    const report = { ...FILE, fileId: "remote-report", originalFilename: "cloud-report.png" };
     selection.cloud.list.mockResolvedValue({ data: [report], nextCursor: null });
     selection.cloud.read.mockResolvedValue({ file: report });
     const { result, rerender } = renderHook(() => useFilesPage(), { wrapper: createQueryWrapper() });
     await waitFor(() => expect(result.current.items).toEqual([FILE]));
 
-    selection.nodeId = "my-talo";
+    selection.nodeId = "remote-computer";
     rerender();
     await waitFor(() => expect(result.current.items).toEqual([report]));
     act(() => result.current.selectFile(report.fileId));
@@ -150,6 +153,33 @@ describe("useFilesPage", () => {
       metadata: { source: "reviewed" },
     });
     expect(fileApi.delete).toHaveBeenCalledWith({ fileId: FILE.fileId });
+  });
+
+  it("closes open RightWorkspace preview tabs and clears metadata cache when deleting a previewed file", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    useAppStore.setState({
+      workspaceOwner: { scope: "test-connection", context: { kind: "files" } },
+      workspaceSnapshots: {},
+      workspaceWindows: [],
+      workspaceActiveKey: null,
+      workspaceOpen: false,
+      workspaceExpanded: false,
+    });
+    useAppStore.getState().openWorkspaceWindow({ kind: "file", fileId: FILE.fileId, nodeId: "local" });
+    useAppStore.getState().openWorkspaceWindow({ kind: "file", fileId: "other-file", nodeId: "local" });
+    queryClient.setQueryData(fileMetadataKey("test-connection", FILE.fileId, { sessionId: undefined, nodeId: "local" }), { file: FILE });
+
+    const { result } = renderHook(() => useFilesPage(), { wrapper: createQueryWrapper(queryClient) });
+    await waitFor(() => expect(result.current.items).toEqual([FILE]));
+
+    await act(async () => result.current.deleteFile(FILE.fileId));
+
+    expect(useAppStore.getState().workspaceWindows).toEqual([
+      { kind: "file", fileId: "other-file", nodeId: "local" },
+    ]);
+    expect(queryClient.getQueryData(fileMetadataKey("test-connection", FILE.fileId, { sessionId: undefined, nodeId: "local" }))).toBeUndefined();
+    expect(fileApi.read).not.toHaveBeenCalled();
+    queryClient.clear();
   });
 });
 

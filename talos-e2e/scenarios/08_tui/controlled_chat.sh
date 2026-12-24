@@ -40,24 +40,27 @@ tui_wait_for_text "${TUI_SESSION_NAME}" 'PROTOCOL_OK:call_chat-protocol-default_
 tui_wait_for_text "${TUI_SESSION_NAME}" '✻ Brewed for' 240 0.1 "${SCENARIO_REPORT_DIR}/terminal.txt"
 tmux resize-window -t "${TUI_SESSION_NAME}" -x 80 -y 38
 tui_wait_for_text "${TUI_SESSION_NAME}" 'PROTOCOL_OK:call_chat-protocol-default_on' 40 0.1
-python3 - "${case_dir}" "${TALOS_HOME}/data/talos.db" <<'PY'
+PYTHONPATH="${TALOS_E2E_DIR}/scripts" python3 - "${case_dir}" "${TALOS_HOME}" <<'PY'
 import json,sqlite3,sys
 from pathlib import Path
+from automation_observation import events as execution_events, node_database
 root=Path(sys.argv[1])
 assert not (root/'errors.jsonl').exists(), 'Upstream contract failed'
 requests=[json.loads(line) for line in (root/'requests.jsonl').read_text().splitlines()]
 assert len(requests)==2 and [r['followup'] for r in requests]==[False,True], requests
-with sqlite3.connect(sys.argv[2]) as db:
-    payloads=[json.loads(row[0]) for row in db.execute('SELECT payload_json FROM agent_events WHERE sequence IS NOT NULL')]
-    captures=[json.loads(row[0]) for row in db.execute('SELECT execution_capture_json FROM agent_events WHERE execution_capture_json IS NOT NULL')]
-    events=json.dumps(payloads)
+database = node_database(sys.argv[2])
+with sqlite3.connect(f"file:{database}?mode=ro", uri=True) as db:
+    sessions = db.execute("SELECT DISTINCT session_id FROM execution_events").fetchall()
+    captures = [json.loads(row[0]) for row in db.execute("SELECT capture_json FROM execution_events WHERE capture_json IS NOT NULL")]
+payloads = [event["payload"] for session, in sessions for event in execution_events(database, session)]
+events = json.dumps(payloads)
 results=[block['content']['data'] for event in payloads if event['type']=='messageCompleted'
          for block in event['data']['blocks'] if block['content']['type']=='toolResult']
 assert results, 'Tool result not persisted'
 assert all(r['metrics']['finishedAtMs'] is not None and r['metrics']['executionDurationMs'] is not None for r in results), results
 assert any(event['type']=='turnCompleted' for event in payloads), 'Turn not completed'
 segments=[segment for capture in captures for segment in capture.get('clockSegments', [])]
-assert segments and all(segment['sourceNodeId']=='embedded' for segment in segments), segments
+assert segments and all(segment['sourceNodeId']=='local' for segment in segments), segments
 print('Clock provenance:', json.dumps(segments))
 assert 'PROTOCOL_OK:call_chat-protocol-default_on' in events, 'Completed answer not persisted'
 assert 'TOOL_chat-protocol-default_on' in events, 'Bash result not persisted'

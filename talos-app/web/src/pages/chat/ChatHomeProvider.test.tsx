@@ -48,7 +48,7 @@ it("selects an external Agent Provider at creation and loads that route's model 
     if (scroll) Object.defineProperty(Element.prototype, "scrollIntoView", scroll);
     else Reflect.deleteProperty(Element.prototype, "scrollIntoView");
   }
-  await waitFor(() => expect(composer.catalog).toHaveBeenCalledWith("embedded", "session-provider-codex"));
+  await waitFor(() => expect(composer.catalog).toHaveBeenCalledWith("local", "session-provider-codex"));
   const editor = screen.getByRole("textbox");
   const send = screen.getByRole("button", { name: "Send" });
   expect(send).toBeDisabled();
@@ -62,7 +62,7 @@ it("selects an external Agent Provider at creation and loads that route's model 
   expect(send).toBeEnabled();
   fireEvent.click(send);
   await waitFor(() => expect(startTurn).toHaveBeenCalledWith(expect.objectContaining({
-    nodeId: "embedded", agentId: "session-provider-codex", modelSelection: null,
+    nodeId: "local", agentId: "session-provider-codex", modelSelection: null,
   })));
 });
 
@@ -75,14 +75,14 @@ it("drops the external route when switching the new draft back to Talos", async 
   try {
     fireEvent.keyDown(picker, { key: "ArrowDown" });
     fireEvent.click(await screen.findByRole("option", { name: "Codex" }));
-    await waitFor(() => expect(composer.catalog).toHaveBeenLastCalledWith("embedded", "session-provider-codex"));
+    await waitFor(() => expect(composer.catalog).toHaveBeenLastCalledWith("local", "session-provider-codex"));
     fireEvent.keyDown(picker, { key: "ArrowDown" });
     fireEvent.click(await screen.findByRole("option", { name: "Talos" }));
   } finally {
     if (scroll) Object.defineProperty(Element.prototype, "scrollIntoView", scroll);
     else Reflect.deleteProperty(Element.prototype, "scrollIntoView");
   }
-  expect(composer.catalog).toHaveBeenLastCalledWith("embedded", undefined);
+  expect(composer.catalog).toHaveBeenLastCalledWith("local", undefined);
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   await waitFor(() => expect(startTurn).toHaveBeenCalledOnce());
   expect(startTurn.mock.calls[0]?.[0]).toMatchObject({ modelSelection: null });

@@ -9,6 +9,7 @@ mod computers;
 mod errors;
 
 mod agents;
+pub mod computer_routing;
 mod desktop;
 #[cfg(test)]
 #[path = "error_contract_tests.rs"]
@@ -24,16 +25,14 @@ mod message_queue;
 mod messages;
 mod misc;
 mod plugin;
-pub mod product_routing;
-mod product_scope;
 mod profile;
 mod projects;
+mod request_scope;
 mod sessions;
 mod skills;
 mod state;
 mod trajectory;
 mod user_profile;
-mod worker_runtime;
 mod workspace_docs;
 
 use std::path::PathBuf;
@@ -120,7 +119,7 @@ pub struct HttpServer {
     auth_disabled: bool,
     webui_dir: Option<PathBuf>,
     lifecycle: Arc<ServerLifecycle>,
-    product_router: Option<Arc<dyn product_routing::ProductRequestRouter>>,
+    computer_router: Option<Arc<dyn computer_routing::ProductRequestRouter>>,
     extra_routes: Router,
 }
 
@@ -147,18 +146,18 @@ impl HttpServer {
             auth_disabled: false,
             webui_dir: None,
             lifecycle: Arc::new(ServerLifecycle::new()),
-            product_router: None,
+            computer_router: None,
             extra_routes: Router::new(),
         }
     }
 
     /// Attach product routing at the HTTP boundary without importing a Relay implementation.
     #[must_use]
-    pub fn with_product_router(
+    pub fn with_computer_router(
         mut self,
-        router: Arc<dyn product_routing::ProductRequestRouter>,
+        router: Arc<dyn computer_routing::ProductRequestRouter>,
     ) -> Self {
-        self.product_router = Some(router);
+        self.computer_router = Some(router);
         self
     }
 
@@ -198,7 +197,7 @@ impl HttpServer {
         result
     }
 
-    fn product_routes() -> Router<Arc<HttpApiState>> {
+    fn computer_routes() -> Router<Arc<HttpApiState>> {
         Router::new()
             .route("/v1/app/request", post(app_request::dispatch))
             .route("/health", get(health_handler))
@@ -227,7 +226,6 @@ impl HttpServer {
             )
             .merge(computers::routes())
             .merge(agents::routes())
-            .merge(worker_runtime::routes())
             .route(
                 "/v1/trajectory/capabilities",
                 get(trajectory::trajectory_capabilities),
@@ -434,15 +432,15 @@ impl HttpServer {
             self.auth_disabled,
             self.lifecycle.clone(),
         );
-        state.product_router = self.product_router.clone();
+        state.computer_router = self.computer_router.clone();
         let state = Arc::new(state);
 
-        let mut app = Self::product_routes()
+        let mut app = Self::computer_routes()
             .with_state(state.clone())
             .merge(self.extra_routes.clone())
             .layer(middleware::from_fn_with_state(
                 state.clone(),
-                product_routing::route_product_request,
+                computer_routing::route_computer_request,
             ))
             .layer(middleware::from_fn(errors::normalize_extractor_rejection))
             .layer(middleware::from_fn_with_state(

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -8,7 +8,7 @@ import "@/shared/i18n/setup";
 import { SettingsPage } from "./SettingsPage";
 
 const useSettingsPageMock = vi.fn<typeof buildSettingsState>();
-const managementPermission = vi.fn<() => boolean>();
+const managementPermission = vi.fn<typeof import("@/features/computers").useCanManageComputer>();
 
 vi.mock("@/features/contributors", () => ({
   ContributorsEmbedView: () => <div>Contributors content</div>,
@@ -24,7 +24,6 @@ vi.mock("@/features/settings", async () => {
     SettingsMcpServersSection: () => <div>MCP servers content</div>,
     SettingsModelsSection: () => <div>Models content</div>,
     SettingsProfileSection: () => <div>Profile content</div>,
-    SettingsRuntimeSection: () => <div>Runtime content</div>,
     SettingsServerSection: () => <div>Advanced content</div>,
     SettingsWebSearchSection: () => <div>Web Search content</div>,
     useSettingsPage: () => useSettingsPageMock(),
@@ -61,7 +60,7 @@ function renderSettings(
   initialEntry: string,
   authStatus: "authenticated" | "open" = "authenticated",
   authRole: "user" | "admin" = "user",
-  ownsComputer = true,
+  ownsComputer: ReturnType<typeof managementPermission> = true,
 ) {
   managementPermission.mockReturnValue(ownsComputer);
   useSettingsPageMock.mockReturnValue(buildSettingsState(authStatus, authRole));
@@ -78,6 +77,17 @@ function renderSettings(
 describe("SettingsPage", () => {
   afterEach(() => {
     cleanup();
+  });
+
+  it.each(["models", "agent-providers", "web-search"])("offers retry in place for a failed %s ownership check", (section) => {
+    const onRetry = vi.fn();
+    renderSettings(`/settings/${section}`, "authenticated", "user", { error: new TypeError("Offline"), onRetry, pending: false });
+    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "General" })).toBeTruthy();
+    expect(screen.queryByText("Profile content")).toBeNull();
+    expect(screen.queryByText("Models content")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry now" }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
   it("renders the routed section content", () => {
@@ -105,7 +115,8 @@ describe("SettingsPage", () => {
     renderSettings("/settings");
 
     expect(screen.getByText("Profile content")).toBeTruthy();
-    expect(screen.getByText("Models")).toBeTruthy();
+    expect(screen.getByText("Model Provider")).toBeTruthy();
+    expect(screen.getByText("Agent Provider")).toBeTruthy();
     expect(screen.queryByText("Private")).toBeNull();
   });
 
@@ -129,24 +140,6 @@ describe("SettingsPage", () => {
     expect(screen.getByRole("link", { name: "Server" }).getAttribute("aria-current")).toBe("page");
   });
 
-  it("shows Runtime to a Server administrator who does not own the selected Computer", () => {
-    renderSettings("/settings/runtime", "authenticated", "admin", false);
-
-    expect(screen.getByText("Runtime content")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Runtime" }).getAttribute("aria-current")).toBe("page");
-  });
-
-  it.each([
-    ["authenticated", "user"],
-    ["open", "admin"],
-  ] as const)("hides Runtime in %s mode with role %s", (status, role) => {
-    renderSettings("/settings/runtime", status, role, true);
-
-    expect(screen.getByText("Profile content")).toBeTruthy();
-    expect(screen.queryByText("Runtime content")).toBeNull();
-    expect(screen.queryByRole("link", { name: "Runtime" })).toBeNull();
-  });
-
   it("renders the web search settings section", () => {
     renderSettings("/settings/web-search", "authenticated", "admin");
 
@@ -158,7 +151,7 @@ describe("SettingsPage", () => {
     renderSettings("/settings/models", "open", "user");
 
     expect(screen.getByText("Models content")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Models" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("link", { name: "Model Provider" }).getAttribute("aria-current")).toBe("page");
   });
 
   it("redirects users who do not own the selected Computer away from config management sections", () => {
@@ -177,7 +170,8 @@ describe("SettingsPage", () => {
   it("renders the general settings section", () => {
     renderSettings("/settings/general", "authenticated", "user");
 
-    expect(screen.getByRole("link", { name: "Models" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Model Provider" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Agent Provider" })).toBeTruthy();
     expect(screen.getByText("General content")).toBeTruthy();
   });
 
@@ -196,4 +190,8 @@ describe("SettingsPage", () => {
   });
 });
 
-vi.mock("@/features/computers", () => ({ ComputerContext: () => null, useCanManageComputer: () => managementPermission() }));
+vi.mock("@/features/computers", async () => ({
+  ...await import("@/features/computers/ComputerDirectoryError"),
+  ComputerContext: () => null,
+  useCanManageComputer: () => managementPermission(),
+}));

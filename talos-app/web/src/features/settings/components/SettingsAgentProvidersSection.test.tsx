@@ -11,14 +11,14 @@ import { SettingsAgentProvidersSection } from "./SettingsAgentProvidersSection";
 
 installRadixTestEnvironment();
 vi.mock("@/features/computers", () => ({
-  useComputers: () => ({ selectedId: "worker-b", scope: "test", selected: { available: true, displayName: "Worker B" } }),
+  useComputers: () => ({ selectedId: "computer-b", scope: "test", selected: { available: true, displayName: "Computer B" } }),
   useProductScope: () => "test",
-  useSelectedComputerId: () => "worker-b",
+  useSelectedComputerId: () => "computer-b",
 }));
 
 const config = { get: vi.fn(), update: vi.fn() };
 const list = vi.fn();
-const target = { nodeId: "worker-b" };
+const target = { nodeId: "computer-b" };
 const model = { provider: "openai", id: "a" };
 
 beforeEach(() => {
@@ -44,7 +44,7 @@ afterEach(() => { cleanup(); resetTalosClientFactory(); vi.restoreAllMocks(); vi
 
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
 
-it("confirms a permission-only override on the selected Worker without pinning its dynamic model", async () => {
+it("confirms a permission-only override on the selected Computer without pinning its dynamic model", async () => {
   const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
   renderWithQueryClient(<SettingsAgentProvidersSection />);
   await screen.findByRole("button", { name: /Alpha/ });

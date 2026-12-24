@@ -16,8 +16,6 @@ members = [
     "crates/common/prompt",
     "crates/common/types",
     "crates/common/agent-api",
-    "crates/common/agent-pb",
-    "crates/common/agent-client",
     "crates/common/agent-protocol",
     "crates/common/run-control",
     # Infra
@@ -28,7 +26,6 @@ members = [
     "crates/infra/auth",
     "crates/infra/automation",
     "crates/infra/system-info",
-    "crates/infra/worker-runtime",
     # Perception
     "crates/perception/channels",
     # Cognition
@@ -51,7 +48,6 @@ members = [
     "crates/agent/provider-antigravity",
     "crates/agent/provider-pi",
     "crates/agent/provider-claude",
-    "crates/agent/store",
     "crates/agent/kernel",
     "crates/agent/provider-kernel",
     "crates/agent/harness",
@@ -59,8 +55,6 @@ members = [
     "crates/orchestration/store",
     "crates/orchestration/service",
     "crates/orchestration/router",
-    "crates/orchestration/coordinator",
-    "crates/orchestration/control-plane",
     # Gateway
     "crates/gateway/core",
     "crates/gateway/sdk",
@@ -68,19 +62,20 @@ members = [
     "crates/gateway/app-protocol",
     "crates/gateway/app-server",
     "crates/gateway/relay-server",
+    # Connections
+    "crates/connections/talos-connections",
     # App
     "crates/app/talos-upgrade",
     "crates/app/talos-base",
-    "crates/app/talos-worker",
-    "crates/app/talos-worker-files",
+    "crates/app/talos-files",
     # Apps
     "apps/sdk-embedded",
     "apps/app-server-test-client",
     "apps/tui",
     # Binary
     "bin/app-server",
+    "bin/talos-connections",
     "bin/talos-server",
-    "bin/talos-worker",
 ]
 
 [workspace.package]
@@ -98,18 +93,12 @@ talos-file-preview = { path = "crates/common/file-preview" }
 wgpu = { version = "30.0.1", default-features = false, features = ["std", "metal", "vulkan"] }
 sysinfo = { version = "0.39.6", default-features = false, features = ["system", "network"] }
 talos-system-info = { path = "crates/infra/system-info" }
-talos-worker-runtime = { path = "crates/infra/worker-runtime" }
 tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 tokio-util = "0.7"
 tokio-stream = "0.1"
 async-trait = "0.1"
 bytes = "1"
-prost = "0.14"
-prost-types = "0.14"
-tonic = { version = "0.14", features = ["transport", "tls-native-roots"] }
 rustls = "0.23"
-tonic-prost = "0.14"
-tonic-prost-build = "0.14"
 libc = "0.2.182"
 seccompiler = "0.5.0"
 
@@ -188,11 +177,8 @@ talos-app-server = { path = "crates/gateway/app-server" }
 talos-agent-kernel = { path = "crates/agent/kernel" }
 talos-agent-provider-kernel = { path = "crates/agent/provider-kernel" }
 talos-agent-api = { path = "crates/common/agent-api" }
-agent-pb = { path = "crates/common/agent-pb" }
-agent-client = { path = "crates/common/agent-client" }
 agent-protocol = { path = "crates/common/agent-protocol" }
 talos-agent = { path = "crates/agent/harness" }
-talos-agent-store = { path = "crates/agent/store" }
 talos-agent-provider-acp = { path = "crates/agent/provider-acp" }
 talos-agent-provider-codex = { path = "crates/agent/provider-codex" }
 talos-agent-provider-antigravity = { path = "crates/agent/provider-antigravity" }
@@ -200,9 +186,9 @@ talos-agent-provider-pi = { path = "crates/agent/provider-pi" }
 talos-agent-provider-claude = { path = "crates/agent/provider-claude" }
 talos-run-control = { path = "crates/common/run-control" }
 talos-store = { path = "crates/orchestration/store", default-features = false }
-talos-service = { path = "crates/orchestration/service", default-features = false }
-talos-control-plane = { path = "crates/orchestration/control-plane" }
+talos-service = { path = "crates/orchestration/service" }
 talos-relay-server = { path = "crates/gateway/relay-server" }
+talos-connections = { path = "crates/connections/talos-connections" }
 talos-llm-provider = { path = "crates/common/llm/provider" }
 talos-prompt = { path = "crates/common/prompt" }
 talos-llm-anthropic = { path = "crates/common/llm/anthropic" }
@@ -218,8 +204,7 @@ talos-channel = { path = "crates/perception/channels" }
 talos-sdk = { path = "crates/gateway/sdk" }
 talos-sdk-embedded = { path = "apps/sdk-embedded" }
 talos-base = { path = "crates/app/talos-base", default-features = false }
-talos-worker-files = { path = "crates/app/talos-worker-files" }
-talos-worker = { path = "crates/app/talos-worker" }
+talos-files = { path = "crates/app/talos-files" }
 talos-upgrade = { path = "crates/app/talos-upgrade" }
 
 [workspace.lints.rust]

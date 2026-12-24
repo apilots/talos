@@ -9,15 +9,15 @@ fn identity_survives_restart_and_preserves_other_configuration() {
     let path = conf.join("talos.yaml");
     std::fs::write(
         &path,
-        "timezone: Asia/Shanghai\ncloud:\n  agent_base_url: https://agent.talos.love\n",
+        "timezone: Asia/Shanghai\ncloud:\n  agent_base_url: https://connections.talos.love\n",
     )
     .unwrap();
     let store = YamlConfigStore::new(path.clone());
     let runner = AgentNodeRunnerConfig {
         transport: Some(AgentNodeTransport::Outbound),
         node_id: "a03f484f-dfb3-4bf8-8796-35c6ce239d31".into(),
-        control_plane_endpoint: "https://agent.talos.love".into(),
-        credential_file: conf.join("worker.credential"),
+        connections_endpoint: "https://connections.talos.love".into(),
+        credential_file: conf.join("computer.credential"),
         trusted_ca_file: None,
     };
     store.begin_node_enrollment(None).unwrap();
@@ -31,8 +31,8 @@ fn identity_survives_restart_and_preserves_other_configuration() {
         runner.node_id
     );
     assert!(!reopened.node_enrollment_pending().unwrap());
-    assert!(!home.path().join(".worker-state.json").exists());
-    assert!(!home.path().join(".worker-state.lock").exists());
+    assert!(!home.path().join(".computer-enrollment.json").exists());
+    assert!(!home.path().join(".computer-enrollment.lock").exists());
     assert!(reopened.begin_node_enrollment(None).is_err());
     let yaml = std::fs::read_to_string(path).unwrap();
     assert!(yaml.contains("Asia/Shanghai"));
@@ -71,7 +71,7 @@ fn failed_credential_save_keeps_uuid_for_recovery() {
     std::fs::write(&path, "{}").unwrap();
     let store = YamlConfigStore::new(path);
     let runner: AgentNodeRunnerConfig = serde_yaml::from_str(&format!(
-        "node_id: stable-uuid\ncontrol_plane_endpoint: https://agent.talos.love\ncredential_file: {}\n", conf.join("credential").display())).unwrap();
+        "node_id: stable-uuid\nconnections_endpoint: https://connections.talos.love\ncredential_file: {}\n", conf.join("credential").display())).unwrap();
     std::fs::create_dir(&runner.credential_file).unwrap();
     assert!(store.save_node_identity(&runner, "TOKEN").is_err());
     let reopened = YamlConfigStore::new(conf.join("talos.yaml"));
@@ -86,8 +86,8 @@ fn failed_credential_save_keeps_uuid_for_recovery() {
         .save_node_identity(&runner, "RECOVERED_TOKEN")
         .unwrap();
     assert!(!reopened.node_enrollment_pending().unwrap());
-    assert!(!home.path().join(".worker-state.json").exists());
-    assert!(!home.path().join(".worker-state.lock").exists());
+    assert!(!home.path().join(".computer-enrollment.json").exists());
+    assert!(!home.path().join(".computer-enrollment.lock").exists());
     assert_eq!(
         std::fs::read_to_string(&runner.credential_file).unwrap(),
         "RECOVERED_TOKEN"
@@ -126,13 +126,13 @@ fn concurrent_creation_and_retry_after_rejection_do_not_duplicate_enrollment() {
         .unwrap_err()
         .is_code(ErrorCode::Conflict));
     reopened.cancel_node_creation().unwrap();
-    assert!(!home.path().join(".worker-state.json").exists());
-    assert!(!home.path().join(".worker-state.lock").exists());
+    assert!(!home.path().join(".computer-enrollment.json").exists());
+    assert!(!home.path().join(".computer-enrollment.lock").exists());
     let restarted = YamlConfigStore::new(path);
     restarted.begin_node_enrollment(None).unwrap();
     assert!(restarted.node_enrollment_pending().unwrap());
     // Unreadable or damaged state cannot be treated as an empty registration.
-    std::fs::write(home.path().join(".worker-state.json"), "{").unwrap();
+    std::fs::write(home.path().join(".computer-enrollment.json"), "{").unwrap();
     assert!(restarted.node_enrollment_pending().is_err());
     assert!(restarted.begin_node_enrollment(None).is_err());
 }

@@ -5,12 +5,12 @@ import { bridgeWithInvoke, bridgeWithResponses } from "./desktop-client.test-sup
 import { createDesktopTalosClient } from "./desktop-client";
 
 describe("createDesktopTalosClient", () => {
-  it("preserves the selected Worker across directory, environment and metadata calls", async () => {
+  it("preserves the selected Computer across directory, environment and metadata calls", async () => {
     const calls: Array<{ method: AppProtocol.ClientMethod; params: unknown }> = [];
     const client = createDesktopTalosClient(bridgeWithInvoke(function <T>(method: AppProtocol.ClientMethod, params?: unknown): Promise<T> {
       calls.push({ method, params }); return Promise.resolve({} as T);
     }));
-    const target = { nodeId: "worker-b" };
+    const target = { nodeId: "computer-b" };
     await client.fs.directory.read({ path: null, ...target });
     await client.fs.directory.create({ parent: "/workspace", name: "project", ...target });
     await client.models.list(target);

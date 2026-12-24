@@ -37,7 +37,7 @@ pub use permissions::PermissionMapping;
 pub use session::AcpSession;
 pub use talos_types::UserPermissionMode;
 
-/// Ordinary launch configuration and authorized Worker collaborators.
+/// Ordinary launch configuration and authorized runtime collaborators.
 /// ACP SDK objects remain private to this library.
 pub struct AcpProviderParams {
     pub provider_id: String,
@@ -168,7 +168,7 @@ impl AcpProvider {
         self
     }
 
-    /// Supply the existing Harness title hook without invoking a Worker model.
+    /// Supply the existing Harness title hook without invoking a runtime model.
     pub fn title_generator(&self) -> Arc<talos_agent::AgentTitleGenerator> {
         let provider = self.clone();
         Arc::new(move |params| {

@@ -6,15 +6,11 @@ import type {
   ProfileReadResponse,
   WebSearchToolConfig,
 } from "@talos/sdk-browser";
-import { getServerTalosClient, getTalosClient } from "@/shared/api/client";
+import { getTalosClient } from "@/shared/api/client";
 
 export type AgentProvidersConfigResponse = Extract<ConfigResponse, { type: "agentProviders" }>;
 export type LlmConfigResponse = Extract<ConfigResponse, { type: "llm" }>;
 export type WebSearchConfigResponse = Extract<ConfigResponse, { type: "webSearch" }>;
-
-export function workerRuntimeClient() {
-  return getServerTalosClient().workerRuntime;
-}
 
 function resolveClient(nodeId?: string) {
   return nodeId ? getTalosClient({ nodeId }) : getTalosClient();
@@ -47,14 +43,12 @@ export async function updateAgentProviderDefaults(
   );
 }
 
-export async function getLlmConfig(nodeId?: string): Promise<LlmConfigResponse> {
-  const client = await resolveClient(nodeId);
-  return expectConfigResponse(await client.llm.get(), "llm", "llm");
+export async function getLlmConfig(): Promise<LlmConfigResponse> {
+  return expectConfigResponse(await getTalosClient().llm.get(), "llm", "llm");
 }
 
-export async function updateLlmConfig(config: LlmConfig, nodeId?: string): Promise<LlmConfigResponse> {
-  const client = await resolveClient(nodeId);
-  return expectConfigResponse(await client.llm.update(config), "llm", "llm");
+export async function updateLlmConfig(config: LlmConfig): Promise<LlmConfigResponse> {
+  return expectConfigResponse(await getTalosClient().llm.update(config), "llm", "llm");
 }
 
 export async function getWebSearchConfig(): Promise<WebSearchConfigResponse> {
@@ -71,9 +65,9 @@ export async function updateWebSearchConfig(
   );
 }
 
-export async function getProfile(): Promise<ProfileReadResponse> {
+export async function getProfile(nodeId?: string): Promise<ProfileReadResponse> {
   try {
-    return await getTalosClient().profile.read();
+    return await getTalosClient().profile.read({ nodeId });
   } catch (error) {
     console.error("Failed to read profile data.", error);
     throw error;

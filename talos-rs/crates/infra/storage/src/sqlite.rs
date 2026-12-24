@@ -5,13 +5,15 @@ use async_trait::async_trait;
 use serde_json::Value;
 use sqlx::pool::PoolConnection;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
-use sqlx::{Column, Pool, Row as SqlxRow, Sqlite, SqliteConnection, ValueRef};
+use sqlx::{Column, ConnectOptions, Pool, Row as SqlxRow, Sqlite, SqliteConnection, ValueRef};
 use std::ops::{Deref, DerefMut};
 use std::path::Path;
 use std::str::FromStr;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 use talos_error::{TalosError, TalosResult};
-use tokio::sync::OwnedMutexGuard;
+use tokio::sync::{Mutex, OwnedMutexGuard};
 use tracing::{debug, info};
 
 #[path = "sqlite_read_transaction.rs"]
@@ -22,12 +24,14 @@ mod write_gate;
 use write_gate::WriteGate;
 
 const SQLITE_BUSY_TIMEOUT: Duration = Duration::from_secs(30);
+static MEMORY_DB_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 /// SQLite Storage implementation
 #[derive(Clone)]
 pub struct SqliteStorage {
     pool: Pool<Sqlite>,
-    write_gate: std::sync::Arc<WriteGate>,
+    write_gate: Arc<WriteGate>,
+    _memory_anchor: Option<Arc<Mutex<SqliteConnection>>>,
 }
 
 impl SqliteStorage {
@@ -43,7 +47,13 @@ impl SqliteStorage {
     ) -> TalosResult<Self> {
         info!("Connecting to SQLite database: {}", database_path);
 
-        let connection_string = Self::normalize_connection_string(database_path);
+        let is_in_memory = Self::is_bare_memory_path(database_path);
+        let connection_string = if is_in_memory {
+            let id = MEMORY_DB_COUNTER.fetch_add(1, Ordering::Relaxed);
+            format!("sqlite:file:talos_mem_{id}?mode=memory&cache=shared")
+        } else {
+            Self::normalize_connection_string(database_path)
+        };
 
         if let Some(parent) = Self::database_parent_dir(database_path) {
             if !parent.as_os_str().is_empty() {
@@ -68,8 +78,20 @@ impl SqliteStorage {
             })?
             .busy_timeout(SQLITE_BUSY_TIMEOUT)
             .journal_mode(SqliteJournalMode::Wal);
-        let pool = SqlitePoolOptions::new()
-            .max_connections(max_connections)
+        let memory_anchor = if is_in_memory {
+            let connection = connection_options
+                .connect()
+                .await
+                .map_err(|e| crate::database_error("anchor the in-memory database", e))?;
+            Some(Arc::new(Mutex::new(connection)))
+        } else {
+            None
+        };
+        let mut pool_options = SqlitePoolOptions::new().max_connections(max_connections);
+        if is_in_memory {
+            pool_options = pool_options.idle_timeout(None).max_lifetime(None);
+        }
+        let pool = pool_options
             .connect_with(connection_options)
             .await
             .map_err(|e| crate::database_error("connect to the database", e))?;
@@ -79,7 +101,17 @@ impl SqliteStorage {
         Ok(Self {
             pool,
             write_gate: Default::default(),
+            _memory_anchor: memory_anchor,
         })
+    }
+
+    /// Wrap an existing pool once and share its writer across the runtime.
+    pub fn from_pool(pool: Pool<Sqlite>) -> Self {
+        Self {
+            pool,
+            write_gate: Default::default(),
+            _memory_anchor: None,
+        }
     }
 
     /// Get the connection pool
@@ -140,11 +172,12 @@ impl SqliteStorage {
         }
     }
 
+    fn is_bare_memory_path(database_path: &str) -> bool {
+        database_path == ":memory:" || database_path == "sqlite::memory:"
+    }
+
     fn normalize_connection_string(database_path: &str) -> String {
-        if database_path == ":memory:"
-            || database_path == "sqlite::memory:"
-            || database_path.starts_with("sqlite:")
-        {
+        if Self::is_bare_memory_path(database_path) || database_path.starts_with("sqlite:") {
             return database_path.to_string();
         }
 
@@ -154,10 +187,7 @@ impl SqliteStorage {
     }
 
     fn database_parent_dir(database_path: &str) -> Option<&Path> {
-        if database_path == ":memory:"
-            || database_path == "sqlite::memory:"
-            || database_path.starts_with("sqlite:")
-        {
+        if Self::is_bare_memory_path(database_path) || database_path.starts_with("sqlite:") {
             return None;
         }
 

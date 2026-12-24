@@ -1,4 +1,4 @@
-use crate::test_support::{ProjectTestWorkerEvents, TestWorkerEvents};
+use crate::test_support::{ProjectTestEvents, TestExecutionEvents};
 
 use talos_agent_api::AgentTurnRef;
 
@@ -11,7 +11,6 @@ async fn product_notices_share_replay_without_advancing_agent_state() {
         AgentEvent, AgentEventPayload, AgentRunMetrics, AgentSystemNotice, SystemNoticeContent,
         TimelineEventPayload, TimelineSystemNotice,
     };
-    use talos_store::session::AgentExecutionStore;
     let (store, service) = timeline_fixture().await;
     let identity = AgentTurnRef::new("session-1", "turn-1");
     let commit = admit_empty_user_turn(&store, &identity, "message-1").await;
@@ -29,8 +28,8 @@ async fn product_notices_share_replay_without_advancing_agent_state() {
         .await
         .unwrap();
     assert_eq!(
-        store.get_agent_active_turn("session-1").await.unwrap(),
-        commit.active_turn.clone()
+        service.display_active_turn("session-1").await.unwrap(),
+        commit.active_turn
     );
     let progress = AgentEvent {
         identity: identity.clone(),
@@ -39,7 +38,7 @@ async fn product_notices_share_replay_without_advancing_agent_state() {
         payload: AgentEventPayload::MetricsUpdated(AgentRunMetrics::default()),
     };
     let committed = store
-        .project_test_events(TestWorkerEvents::new(vec![progress.clone()]))
+        .project_test_events(TestExecutionEvents::new(vec![progress.clone()]))
         .await
         .unwrap();
     let after = service
@@ -59,10 +58,7 @@ async fn product_notices_share_replay_without_advancing_agent_state() {
     );
     assert_eq!(
         service
-            .turn_checkpoint(
-                &identity,
-                committed.active_turn.as_ref().unwrap().last_event_seq
-            )
+            .turn_checkpoint(&identity, committed.events.last().unwrap().event_seq)
             .await
             .unwrap()
             .last_sequence,
@@ -70,10 +66,7 @@ async fn product_notices_share_replay_without_advancing_agent_state() {
     );
     assert_eq!(
         service
-            .turn_notices(
-                &[identity],
-                committed.active_turn.as_ref().unwrap().last_event_seq
-            )
+            .turn_notices(&[identity], committed.events.last().unwrap().event_seq)
             .await
             .unwrap(),
         vec![notice]
@@ -94,7 +87,10 @@ async fn timeline_reads_the_canonical_store_without_a_projection_store() {
     assert_eq!(events.len(), commit.events.len());
     assert_eq!(events[0].event.agent_event().unwrap().identity, identity);
     assert_eq!(events[0].event.agent_event().unwrap().sequence, 1);
-    assert_eq!(events[0].event_id, TimelineEventId::from_seq(1).to_string());
+    assert_eq!(
+        events[0].event_id,
+        TimelineEventId::from_seq(commit.events[0].event_seq).to_string()
+    );
 }
 
 #[tokio::test]

@@ -10,7 +10,7 @@ async fn initial_loop_due_scan_admits_once_then_uses_original_minute_cadence() {
     task.next_due_at = Some(deadline);
     store.automation_store().create_loop(&task).await.unwrap();
     service
-        .automation_worker()
+        .automation_harness()
         .scan_all(deadline - 1)
         .await
         .unwrap();
@@ -22,7 +22,7 @@ async fn initial_loop_due_scan_admits_once_then_uses_original_minute_cadence() {
         .messages
         .is_empty());
     service
-        .automation_worker()
+        .automation_harness()
         .scan_all(deadline)
         .await
         .unwrap();
@@ -34,7 +34,7 @@ async fn initial_loop_due_scan_admits_once_then_uses_original_minute_cadence() {
             .await
             .unwrap()
             .latest_turn_id,
-        Some(active.identity.turn_id.clone())
+        Some(active.turn_id.clone())
     );
     assert!(service
         .message_queue
@@ -43,21 +43,29 @@ async fn initial_loop_due_scan_admits_once_then_uses_original_minute_cadence() {
         .messages
         .is_empty());
     service
-        .automation_worker()
+        .automation_harness()
         .scan_all(deadline + 1)
         .await
         .unwrap();
-    assert_eq!(store.active_turn().await.unwrap().identity, active.identity);
+    assert_eq!(store.active_turn().await.unwrap(), active);
     let terminal = crate::test_support::canonical_event(
-        active.identity.clone(),
-        u64::try_from(active.last_event_seq).unwrap() + 1,
+        active.clone(),
+        store
+            .journal
+            .turn_events(&active)
+            .await
+            .unwrap()
+            .last()
+            .unwrap()
+            .sequence
+            + 1,
         chrono::Utc::now().timestamp(),
         CanonicalAgentEventPayload::TurnCompleted(AgentTurnCompleted {
             stop_reason: talos_agent_api::AgentStopReason::EndTurn,
         }),
     );
     service
-        .automation_worker()
+        .automation_harness()
         .settle(&terminal, Some(&Default::default()))
         .await
         .unwrap();

@@ -1,7 +1,7 @@
 //! Owner-separated redacted observations carried by the existing node publication owner.
 use talos_types::{AgentDefinitionInfo, AgentProviderKind};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AgentDefinitionObservation {
     pub agent_id: String,
     pub conversation_session_id: Option<String>,

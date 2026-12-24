@@ -45,7 +45,7 @@ jobs:
       - name: Prepare Rust test prerequisites
         if: steps.cache.outputs.hit != 'true' && matrix.ecosystem == 'rust'
         run: |
-          bash .github/scripts/ci_install_apt.sh protobuf-compiler bubblewrap ripgrep
+          bash .github/scripts/ci_install_apt.sh bubblewrap ripgrep
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           cargo fetch --locked --manifest-path talos-rs/Cargo.toml
       - uses: pnpm/action-setup@v6
@@ -112,7 +112,7 @@ jobs:
           NEEDS_DISPLAY: ${{ matrix.display }}
           NEEDS_CADDY: ${{ matrix.caddy }}
         run: |
-          packages=(bubblewrap curl libssl-dev pkg-config protobuf-compiler ripgrep sqlite3 tmux xvfb openssl)
+          packages=(bubblewrap curl libssl-dev pkg-config ripgrep sqlite3 tmux xvfb openssl)
           if [[ "$CATEGORY" == desktop || "$NEEDS_DISPLAY" == true ]]; then
             packages+=(openbox x11-utils libgtk-3-0 libgbm1 libnss3 libasound2t64)
           fi
@@ -150,7 +150,7 @@ jobs:
           python-version: '3.12'
       - name: Install controlled fixture dependencies
         if: steps.cache.outputs.hit != 'true'
-        run: python -m pip install --disable-pip-version-check grpcio protobuf playwright -r talos-e2e/scripts/browser-worker/requirements.txt
+        run: python -m pip install --disable-pip-version-check playwright -r talos-e2e/scripts/browser-runtime/requirements.txt
       - uses: pnpm/action-setup@v6
         if: steps.cache.outputs.hit != 'true' && matrix.node
         with:
@@ -210,6 +210,6 @@ jobs:
           name: e2e-${{ matrix.category }}-${{ strategy.job-index }}-${{ github.run_attempt }}
           path: |
             talos-e2e/reports/
-            output/browser-worker/
+            output/browser-runtime/
           if-no-files-found: warn
           retention-days: 7

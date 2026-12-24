@@ -47,9 +47,7 @@ pub use domains::agent::{
     AgentProviderDefaults, AgentProviderKind, AgentWorkspaceScope, ExternalAgentLaunchConfig,
     MessageQueueConfig, PlannerMode, SessionMessageSendPolicy,
 };
-pub use domains::agent_node::{
-    AgentNodeConfig, AgentNodeControlConfig, AgentNodeRunnerConfig, AgentNodeTransport,
-};
+pub use domains::agent_node::{AgentNodeConfig, AgentNodeRunnerConfig, AgentNodeTransport};
 pub use domains::automation::{
     AutomationConfig, DreamMemoryMaintenanceConfig, ProfileUsageRetentionConfig,
 };
@@ -60,9 +58,6 @@ pub use domains::custom_provider::{
 pub use domains::fs::{DirectoryPickerConfig, DirectoryPickerRoot, FsConfig};
 pub use domains::kernel::{
     AgentKernelCompactionConfig, AgentKernelConfig, AgentKernelOutputConfig,
-};
-pub use domains::managed_worker::{
-    managed_worker_seed_config, ServerRuntimePolicy, TalosRuntimeConfig, WorkerRuntimeConfig,
 };
 pub use domains::memory::MemoryConfig;
 pub use domains::model_selection::{ModelSelectionCapabilities, ReasoningControl};
@@ -127,10 +122,6 @@ pub struct Config {
     #[serde(default = "default_timezone")]
     pub timezone: String,
 
-    /// Opt-in managed Worker runtime and Server policy.
-    #[serde(default)]
-    pub talos: TalosRuntimeConfig,
-
     /// Scheduled maintenance configuration.
     #[serde(default)]
     pub automation: AutomationConfig,
@@ -155,7 +146,7 @@ pub struct Config {
     #[serde(default)]
     pub gateway: GatewayConfig,
 
-    /// Cloud control-plane configuration.
+    /// Cloud Connections configuration.
     #[serde(default)]
     pub cloud: CloudConfig,
 
@@ -206,7 +197,6 @@ impl Default for Config {
             source_path: None,
             runtime_paths: None,
             timezone: default_timezone(),
-            talos: TalosRuntimeConfig::default(),
             automation: AutomationConfig::default(),
             memory: MemoryConfig::default(),
             workspaces: WorkspaceConfig::default(),

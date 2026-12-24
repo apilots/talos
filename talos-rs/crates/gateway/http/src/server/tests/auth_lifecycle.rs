@@ -147,7 +147,7 @@ async fn test_get_llm_allows_auth_disabled_actor() {
     let response = get_llm_handler(
         State(state),
         None,
-        super::super::product_scope::ProductQuery(talos_types::WorkspaceInfoRequest::default()),
+        super::super::request_scope::ProductQuery(talos_types::WorkspaceInfoRequest::default()),
     )
     .await
     .expect("auth disabled actor should access llm config");
@@ -168,7 +168,7 @@ async fn quiescing_router() -> Router {
     })
     .await;
     state.lifecycle.store(ServerLifecycleState::Quiescing);
-    HttpServer::product_routes()
+    HttpServer::computer_routes()
         .with_state(state.clone())
         .layer(middleware::from_fn_with_state(
             state.clone(),

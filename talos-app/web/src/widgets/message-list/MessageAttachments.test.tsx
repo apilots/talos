@@ -9,7 +9,7 @@ import { AttachmentSessionContext } from "@/shared/api/attachment-session";
 import { TextMessageBlock } from "./TextMessageBlock";
 
 const files = vi.hoisted(() => ({ read: vi.fn(), content: vi.fn<import("@/shared/api/client").TalosWebClient["files"]["content"]>() }));
-vi.mock("@/shared/api/client", () => ({ getTalosClient: (owner?: { sessionId?: string }) => ({ files: owner?.sessionId === "talo-chat" ? files : {} }) }));
+vi.mock("@/shared/api/client", () => ({ getTalosClient: (owner?: { sessionId?: string }) => ({ files: owner?.sessionId === "chat-1" ? files : {} }) }));
 
 it("replays mixed attachments, previews the selected image, and releases loaded image URLs", async () => {
   // jsdom lacks native dialog methods; focus and Escape are verified in the browser.
@@ -29,7 +29,7 @@ it("replays mixed attachments, previews the selected image, and releases loaded 
   });
   files.content.mockResolvedValue({ file: { fileId: "first", scope: { type: "personal" }, originalFilename: "first.png", mimeType: "image/png", sizeBytes: 3, tags: [], metadata: {}, createdAt: 0, updatedAt: 0 }, data: new Uint8Array([1, 2, 3]) });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const view = render(<QueryClientProvider client={queryClient}><AttachmentSessionContext.Provider value="talo-chat"><TextMessageBlock fileIds={["first", "second", "notes", "missing"]} kind="user" text="Identify the images" /></AttachmentSessionContext.Provider></QueryClientProvider>);
+  const view = render(<QueryClientProvider client={queryClient}><AttachmentSessionContext.Provider value="chat-1"><TextMessageBlock fileIds={["first", "second", "notes", "missing"]} kind="user" text="Identify the images" /></AttachmentSessionContext.Provider></QueryClientProvider>);
   try {
     await screen.findByRole("button", { name: "Preview first.png" });
     fireEvent.click(await screen.findByRole("button", { name: "Preview second.png" }));

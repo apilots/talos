@@ -2,7 +2,6 @@
   "default": {
     "commands": [
       "cargo",
-      "protoc",
       "timeout"
     ],
     "python_modules": [
@@ -15,7 +14,7 @@
   },
   "cases": {
     "session_ownership.sh": {
-      "commands": ["cargo", "protoc", "python3"],
+      "commands": ["cargo", "python3"],
       "binaries": ["app_server"]
     },
     "protocol_e2e.sh": {
@@ -29,7 +28,6 @@
       ],
       "commands": [
         "cargo",
-        "protoc",
         "timeout",
         "node",
         "npx"
@@ -50,7 +48,6 @@
         "cargo",
         "git",
         "node",
-        "protoc",
         "timeout",
         "python3"
       ]
@@ -58,19 +55,19 @@
     "desktop_recovery.sh": {
       "commands": [
         "cargo",
-        "protoc",
+        "openssl",
         "node",
         "pnpm"
       ],
       "binaries": [
         "server",
+        "connections",
         "app_server"
       ]
     },
     "computer_deletion.sh": {
       "commands": [
         "cargo",
-        "protoc",
         "curl",
         "openssl",
         "node",
@@ -78,21 +75,20 @@
       ],
       "python_modules": [
         "yaml",
-        "grpc",
-        "google.protobuf",
         "playwright"
       ],
       "checks": [
-        "chrome"
+        "chrome",
+        "caddy"
       ],
       "binaries": [
-        "server"
+        "server",
+        "connections"
       ]
     },
     "running_turn.sh": {
       "commands": [
         "cargo",
-        "protoc",
         "pnpm"
       ],
       "python_modules": [

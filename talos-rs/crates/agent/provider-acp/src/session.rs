@@ -410,7 +410,7 @@ impl AgentSession for AcpSession {
         }
         let mut state = self.live.lock().await;
         LiveSession::discard_disconnected(&mut state);
-        // Another Worker sharing this home may have cleared or advanced the
+        // Another process sharing this home may have cleared or advanced the
         // binding while we did not own the Session.
         let mut binding = Binding::load(&self.binding_file)?;
         if let Some(live) = state.as_mut() {

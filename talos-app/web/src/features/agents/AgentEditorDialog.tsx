@@ -23,10 +23,10 @@ import { defaultAgentAvatar } from "./avatar-options";
 import { useAgentProviders } from "./queries";
 
 export function AgentEditorDialog({ value, duplicate = false, initialNodeId, onSaved, onClose, onCopy, onDelete }: {
-  value?: AppProtocol.PersonalAgentInfo;
+  value?: AppProtocol.AgentInfo;
   duplicate?: boolean;
   initialNodeId?: string;
-  onSaved: (agent: AppProtocol.PersonalAgentInfo) => void;
+  onSaved: (agent: AppProtocol.AgentInfo) => void;
   onClose: () => void;
   onCopy?: () => void;
   onDelete?: () => void;
@@ -37,7 +37,7 @@ export function AgentEditorDialog({ value, duplicate = false, initialNodeId, onS
   const scope = useProductScope();
   const cache = useQueryClient();
   const [initial] = useState(value);
-  const [confirmed, setConfirmed] = useState<AppProtocol.PersonalAgentInfo>();
+  const [confirmed, setConfirmed] = useState<AppProtocol.AgentInfo>();
   const editing = confirmed ?? (duplicate ? undefined : initial);
   const [id] = useState(() => duplicate || !value ? generateSessionId() : value.summary.agentRef.agentId);
   const [chosenNode, setNodeId] = useState(value?.summary.agentRef.nodeId ?? initialNodeId);
@@ -65,8 +65,7 @@ export function AgentEditorDialog({ value, duplicate = false, initialNodeId, onS
   const effort = reasoningLevelForEffort(selection?.reasoningEffort ?? null);
   const save = useMutation({
     mutationFn: async () => {
-      const server = await getTalosClient({ service: "server" });
-      const api = server.agents;
+      const api = (await getTalosClient({ nodeId })).agents;
       const fields = { agentRef: { nodeId, agentId: id }, name: name.trim(), enabled: initial?.definition.enabled ?? true, description: initial?.definition.description ?? "", avatar, modelSelection: draftSelection ?? null };
       const saved = editing
         ? api.update({ ...fields, expectedDefinitionRevision: editing.definition.definitionRevision, expectedMetadataRevision: editing.summary.metadata?.metadataRevision ?? null })

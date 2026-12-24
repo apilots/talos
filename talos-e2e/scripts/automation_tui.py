@@ -30,11 +30,12 @@ def verify(connection, goal_marker, loop_marker):
     assert tasks["loop"]["stop_reason"] == "modelStopped", tasks["loop"]
     turns = {}
     events = read_events(connection, session_id)
-    with sqlite3.connect(f'file:{connection.parents[1] / "talos.db"}?mode=ro', uri=True) as product:
-        product_errors = [json.loads(row[0]) for row in product.execute(
-            "SELECT payload_json FROM agent_events WHERE session_id=? AND sequence IS NULL AND json_extract(payload_json,'$.content.type')='error' ORDER BY event_seq",
+    with sqlite3.connect(f'file:{connection}?mode=ro', uri=True) as db:
+        notices = [json.loads(row[0])["notice"] for row in db.execute(
+            "SELECT notice_json FROM timeline WHERE session_id=? AND notice_json IS NOT NULL ORDER BY event_seq",
             (session_id,))]
-    assert not product_errors, {"unexpectedProductErrors": product_errors}
+    errors = [notice for notice in notices if notice["content"]["type"] == "error"]
+    assert not errors, {"unexpectedProductErrors": errors}
     assert not any(row['payload']['type'] in ('turnFailed', 'turnCancelled') for row in events)
     for row in events:
         event = row['payload']

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { AppProtocol, TalosApiError } from "@talos/sdk-browser";
 import { createQueryWrapper } from "@/shared/test/query-wrapper";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -168,6 +169,26 @@ describe("useMemoryPage helpers", () => {
     });
   });
 
+  it("keeps the draft and reports a rejected document save without an unhandled rejection", async () => {
+    putMemoryFile.mockRejectedValueOnce(new Error("Dream Memory generated metadata is required"));
+    const { result } = renderHook(() => useMemoryPage(), {
+      wrapper: createQueryWrapper(),
+    });
+    await waitFor(() => expect(result.current.selectedDetail.version_token).toBe("token-1"));
+    const draft = "# Neon memory test\n\nComputer verification note";
+    act(() => result.current.setEditorContent(draft));
+
+    await act(async () => {
+      await expect(result.current.saveCurrent()).resolves.toBeUndefined();
+    });
+
+    await waitFor(() => expect(result.current.saveError).toBe("Dream Memory generated metadata is required"));
+    expect(result.current.editorContent).toBe(draft);
+    expect(result.current.selectedDetail.content).toBe("# Existing memory");
+    expect(result.current.isDirty).toBe(true);
+    expect(result.current.isSaving).toBe(false);
+  });
+
   it("loads a search result by memory id before opening its daily file", async () => {
     const { result } = renderHook(() => useMemoryPage(), {
       wrapper: createQueryWrapper(),
@@ -187,5 +208,67 @@ describe("useMemoryPage helpers", () => {
     });
 
     expect(result.current.selectedMemory).toBeNull();
+  });
+
+  it("surfaces list and detail offline errors with retry instead of masking them as empty", async () => {
+    const offlineError = new TalosApiError({
+      code: AppProtocol.ErrorCode.ServiceUnavailable,
+      message: "Selected Computer is offline.",
+      localization: null,
+    });
+    listMemoryFiles.mockRejectedValueOnce(offlineError);
+    getMemoryFile.mockRejectedValueOnce(offlineError);
+
+    const { result } = renderHook(() => useMemoryPage(), {
+      wrapper: createQueryWrapper(),
+    });
+
+    await waitFor(() => {
+      expect(result.current.listError).toBe("Selected Computer is offline.");
+      expect(result.current.detailError).toBe("Selected Computer is offline.");
+    });
+
+    await act(async () => {
+      await result.current.saveCurrent();
+    });
+    expect(putMemoryFile).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await result.current.retryList();
+      await result.current.retryDetail();
+    });
+
+    await waitFor(() => {
+      expect(result.current.listError).toBeNull();
+      expect(result.current.detailError).toBeNull();
+      expect(result.current.files).toHaveLength(1);
+      expect(result.current.selectedDetail.version_token).toBe("token-1");
+    });
+  });
+
+  it("keeps empty state error-free when the server genuinely returns no files and ResourceNotFound", async () => {
+    listMemoryFiles.mockResolvedValueOnce({ data: [] });
+    getMemoryFile.mockRejectedValueOnce(
+      new TalosApiError({
+        code: AppProtocol.ErrorCode.ResourceNotFound,
+        message: "Not found",
+        localization: null,
+      }),
+    );
+
+    const { result } = renderHook(() => useMemoryPage(), {
+      wrapper: createQueryWrapper(),
+    });
+
+    await waitFor(() => {
+      expect(result.current.isLoadingList).toBe(false);
+      expect(result.current.isLoadingDetail).toBe(false);
+    });
+
+    expect(result.current.listError).toBeNull();
+    expect(result.current.detailError).toBeNull();
+    expect(result.current.files).toEqual([]);
+    expect(result.current.selectedDetail.version_token).toBe("");
+    expect(result.current.selectedDetail.content).toBe("");
   });
 });

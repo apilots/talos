@@ -1,4 +1,4 @@
-//! Worker-local persisted catalog snapshot for ACP Providers.
+//! Local persisted catalog snapshot for ACP Providers.
 //!
 //! Stores only sanitized [`talos_types::ModelListResponse`] observations
 //! (model capabilities, permission modes, and redacted account/quota status)

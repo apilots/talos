@@ -3,7 +3,7 @@ use talos_app_server::BackgroundTaskDrain;
 use tokio::{io::AsyncReadExt, net::TcpListener, sync::oneshot};
 
 #[tokio::test]
-async fn stdio_delivery_drain_then_runtime_shutdown_closes_the_worker_once() {
+async fn stdio_delivery_drain_then_runtime_shutdown_closes_the_execution_once() {
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "stdio-shutdown");
     config.gateway.auth = false;
@@ -13,7 +13,7 @@ async fn stdio_delivery_drain_then_runtime_shutdown_closes_the_worker_once() {
         .await
         .unwrap();
     let drain = crate::ProductDeliveryDrain {
-        worker: runtime.worker.as_ref().unwrap().clone(),
+        execution: runtime.execution.as_ref().unwrap().clone(),
         service: runtime.service.clone(),
         automation: runtime.automation.clone(),
     };
@@ -31,8 +31,10 @@ async fn stdio_delivery_drain_then_runtime_shutdown_closes_the_worker_once() {
 
 #[tokio::test]
 async fn runtime_shutdown_stops_local_execution_before_draining_product_facts() {
-    use talos_store::session::AgentExecutionStore;
     use talos_types::{AgentUserContent, AgentUserInput, StartTurnRequest, UserPermissionMode};
+    let active_request = || talos_types::SessionActiveTurnRequest {
+        session_id: "shutdown-running-turn".into(),
+    };
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
     let (entered, running) = oneshot::channel();
@@ -73,7 +75,7 @@ async fn runtime_shutdown_stops_local_execution_before_draining_product_facts() 
                 session_id: session_id.into(),
                 input: AgentUserInput {
                     content: vec![AgentUserContent::Text {
-                        text: "Keep running until the Worker is stopped.".into(),
+                        text: "Keep running until the execution runtime is stopped.".into(),
                     }],
                 },
                 model_selection: None,
@@ -91,12 +93,11 @@ async fn runtime_shutdown_stops_local_execution_before_draining_product_facts() 
         .unwrap()
         .unwrap();
     assert!(runtime
-        .host
-        .stores
-        .sessions
-        .get_agent_active_turn(session_id)
+        .gateway
+        .get_active_turn(&talos_auth::Actor::auth_disabled(), active_request())
         .await
         .unwrap()
+        .active_turn
         .is_some());
     let stopped = tokio::time::timeout(Duration::from_secs(5), runtime.shutdown()).await;
     upstream.abort();
@@ -105,7 +106,7 @@ async fn runtime_shutdown_stops_local_execution_before_draining_product_facts() 
         .expect("local execution must settle before product delivery is drained")
         .unwrap();
     let terminal = runtime
-        .worker
+        .execution
         .as_ref()
         .unwrap()
         .execution_store()
@@ -117,21 +118,14 @@ async fn runtime_shutdown_stops_local_execution_before_draining_product_facts() 
         matches!(&terminal[0].1.payload, talos_agent_api::AgentEventPayload::TurnFailed(failure) if failure.error.code == talos_error::ErrorCode::Cancelled)
     );
     assert!(runtime
-        .host
-        .stores
-        .sessions
-        .get_agent_active_turn(session_id)
+        .execution
+        .as_ref()
+        .unwrap()
+        .execution_store()
+        .active_turn_state(session_id)
         .await
         .unwrap()
         .is_none());
-    assert!(runtime
-        .host
-        .stores
-        .sessions
-        .pending_worker_settlements(session_id)
-        .await
-        .unwrap()
-        .is_empty());
     runtime.shutdown_host().await.unwrap();
     runtime.auth_service.shutdown().await;
     drop(runtime);

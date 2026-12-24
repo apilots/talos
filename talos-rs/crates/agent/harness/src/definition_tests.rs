@@ -110,7 +110,7 @@ fn managed_personal_definition_keeps_implicit_default_dynamic() {
 }
 
 #[test]
-fn legacy_static_definition_keeps_its_explicit_list_when_personal_agents_exist() {
+fn legacy_static_definition_keeps_its_explicit_list_when_scoped_agents_exist() {
     let config = AgentConfig {
         agents: vec![
             AgentDefinitionConfig {

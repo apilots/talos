@@ -1,24 +1,8 @@
+use super::TurnService;
 use agent_protocol::AgentInputParams;
 use sha2::{Digest, Sha256};
-use talos_agent_api::{
-    ActiveTurnState, AgentTurnRef, SubmitTurnInput, SubmitTurnInputRequest, SubmitTurnInputResponse,
-};
+use talos_agent_api::{SubmitTurnInput, SubmitTurnInputRequest, SubmitTurnInputResponse};
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::session::{
-    CommandLease, CommandReservation, IdempotencyRecord, IdempotencyReservation, IdempotentCommand,
-};
-use talos_types::TurnCommandStatus;
-
-use super::{TurnService, TURN_SUBMISSION_LEASE_MS};
-
-enum TurnInputReservation {
-    Ready {
-        request_id: String,
-        message_id: String,
-        command: Option<CommandLease>,
-    },
-    Completed(SubmitTurnInputResponse),
-}
 
 impl TurnService {
     /// Deliver one typed input through the single running/waiting Turn boundary.
@@ -41,7 +25,7 @@ impl TurnService {
     ) -> TalosResult<SubmitTurnInputResponse> {
         let _admission_guard = self
             .execution_gate
-            .for_node(&session.execution_node_id)
+            .for_key(talos_types::LOCAL_COMPUTER_ID)
             .read_owned()
             .await;
         if session.id != request.identity.session_id {
@@ -51,213 +35,93 @@ impl TurnService {
             ));
         }
         validate_client_request_id(request.client_request_id.as_deref())?;
-        let scope = self
-            .execution
-            .sessions
-            .build_agent_session_context(&session)
-            .await?;
-        self.execution.project_worker(&scope).await?;
-
-        match request.input.clone() {
+        let proposed = match &request.input {
             SubmitTurnInput::Message { input } => {
-                super::super::validate_active_turn_input(&input)?;
-                let reservation = self
-                    .reserve_turn_input_command(
-                        &request,
-                        IdempotentCommand::TurnInput,
-                        format!("msg_input_{}", uuid::Uuid::new_v4()),
-                    )
-                    .await?;
-                let (request_id, message_id, command) = match reservation {
-                    TurnInputReservation::Ready {
-                        request_id,
-                        message_id,
-                        command,
-                    } => (request_id, message_id, command),
-                    TurnInputReservation::Completed(response) => return Ok(response),
-                };
-                let result = async {
-                    self.require_running_turn(&request.identity).await?;
-                    let message = crate::turn::completed_agent_user_input(
-                        &request.identity.turn_id,
-                        &message_id,
-                        input,
-                        command.as_ref().map_or_else(
-                            || chrono::Utc::now().timestamp(),
-                            |command| command.created_at / 1_000,
-                        ),
-                    )?;
-                    self.execution
-                        .admit_running_input(
-                            AgentInputParams {
-                                session_input: None,
-                                command: None,
-                                agent_id: session.agent_id.clone(),
-                                identity: request.identity.clone(),
-                                input: message,
-                            },
-                            command.clone(),
-                        )
-                        .await?;
-                    Ok(())
-                }
-                .await;
-                if let Err(error) = result {
-                    if !agent_protocol::AgentAdmissionUnconfirmed::contains(&error) {
-                        self.release_command(command).await;
-                    }
-                    return Err(error);
-                }
-                Ok(SubmitTurnInputResponse {
-                    request_id,
-                    identity: request.identity,
-                    message_id,
-                })
+                super::super::validate_active_turn_input(input)?;
+                format!("msg_input_{}", uuid::Uuid::new_v4())
             }
-            SubmitTurnInput::QueuedMessage { message_id } => {
-                let reservation = self
-                    .reserve_turn_input_command(
-                        &request,
-                        IdempotentCommand::TurnInput,
-                        message_id.clone(),
-                    )
-                    .await?;
-                let (request_id, message_id, command) = match reservation {
-                    TurnInputReservation::Ready {
-                        request_id,
-                        message_id,
-                        command,
-                    } => (request_id, message_id, command),
-                    TurnInputReservation::Completed(response) => return Ok(response),
-                };
-                if let Err(error) = self.require_running_turn(&request.identity).await {
-                    self.release_command(command).await;
-                    return Err(error);
-                }
-                if let Err(error) = self
-                    .steer_queued_message(
-                        session,
-                        &message_id,
-                        &request.identity.turn_id,
-                        command.clone(),
+            SubmitTurnInput::QueuedMessage { message_id } => message_id.clone(),
+            SubmitTurnInput::UserActionResponse { action_id, .. } => {
+                format!("msg_action_{action_id}")
+            }
+        };
+        let message_id = proposed;
+        let request_id = request
+            .client_request_id
+            .clone()
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let command = if let Some(key) = &request.client_request_id {
+            let command = agent_protocol::AgentCommandIdentity {
+                command: talos_types::IdempotentCommand::TurnInput,
+                idempotency_key: key.clone(),
+                request_id: request_id.clone(),
+                request_hash: turn_input_hash(&request)?,
+            };
+            if let Some(reply) = self.command_replay(&session, &command).await? {
+                return Ok(SubmitTurnInputResponse {
+                    request_id: reply.request_id,
+                    identity: request.identity,
+                    message_id: reply.message_id,
+                });
+            }
+            Some(command)
+        } else {
+            None
+        };
+        let identity = request.identity;
+        let replay = command.clone().map(|command| (session.clone(), command));
+        let result = match request.input {
+            SubmitTurnInput::Message { input } => {
+                let message = crate::turn::completed_agent_user_input(
+                    &identity.turn_id,
+                    &message_id,
+                    input,
+                    chrono::Utc::now().timestamp(),
+                )?;
+                self.execution
+                    .admit_running_input(
+                        &session,
+                        AgentInputParams {
+                            session_input: None,
+                            command,
+                            agent_id: session.agent_id.clone(),
+                            identity: identity.clone(),
+                            input: message,
+                        },
                     )
                     .await
-                {
-                    if !agent_protocol::AgentAdmissionUnconfirmed::contains(&error) {
-                        self.release_command(command).await;
-                    }
-                    return Err(error);
-                }
-                Ok(SubmitTurnInputResponse {
-                    request_id,
-                    identity: request.identity,
-                    message_id,
-                })
+            }
+            SubmitTurnInput::QueuedMessage { .. } => {
+                self.steer_queued_message(session, &message_id, &identity.turn_id, command)
+                    .await
             }
             SubmitTurnInput::UserActionResponse {
                 action_id,
                 response,
-            } => {
-                let reservation = self
-                    .reserve_turn_input_command(
-                        &request,
-                        IdempotentCommand::TurnInput,
-                        format!("msg_action_{action_id}"),
-                    )
-                    .await?;
-                let (request_id, message_id, command) = match reservation {
-                    TurnInputReservation::Ready {
-                        request_id,
-                        message_id,
-                        command,
-                    } => (request_id, message_id, command),
-                    TurnInputReservation::Completed(response) => return Ok(response),
-                };
-                let result = self
-                    .submit_user_action(
-                        session,
-                        &request.identity.turn_id,
-                        &action_id,
-                        response,
-                        command.clone(),
-                    )
-                    .await;
-                if let Err(error) = result {
-                    if !agent_protocol::AgentAdmissionUnconfirmed::contains(&error) {
-                        self.release_command(command).await;
-                    }
-                    return Err(error);
+            } => self
+                .submit_user_action(session, &identity.turn_id, &action_id, response, command)
+                .await
+                .map(|_| ()),
+        };
+        if let (Err(error), Some((session, command))) = (&result, replay) {
+            if super::admission_conflict(error) || error.is_code(ErrorCode::ResourceNotFound) {
+                drop(_admission_guard);
+                self.execution.wait_for_admission(&session.id).await;
+                if let Some(reply) = self.command_replay(&session, &command).await? {
+                    return Ok(SubmitTurnInputResponse {
+                        request_id: reply.request_id,
+                        identity,
+                        message_id: reply.message_id,
+                    });
                 }
-                Ok(SubmitTurnInputResponse {
-                    request_id,
-                    identity: request.identity,
-                    message_id,
-                })
             }
         }
-    }
-
-    async fn reserve_turn_input_command(
-        &self,
-        request: &SubmitTurnInputRequest,
-        command: IdempotentCommand,
-        proposed_message_id: String,
-    ) -> TalosResult<TurnInputReservation> {
-        let Some(idempotency_key) = request.client_request_id.as_ref() else {
-            return Ok(TurnInputReservation::Ready {
-                request_id: response_request_id(None),
-                message_id: proposed_message_id,
-                command: None,
-            });
-        };
-        let now = chrono::Utc::now().timestamp_millis();
-        let params = CommandReservation {
-            session_id: request.identity.session_id.clone(),
-            command,
-            idempotency_key: idempotency_key.clone(),
-            request_hash: turn_input_hash(request)?,
-            request_id: idempotency_key.clone(),
-            turn_id: request.identity.turn_id.clone(),
-            message_id: proposed_message_id,
-            lease_id: format!("lease_{}", uuid::Uuid::new_v4().simple()),
-            now,
-            lease_expires_at: now.saturating_add(TURN_SUBMISSION_LEASE_MS),
-            record_expires_at: Some(now.saturating_add(
-                (self.base_config.agent.command_idempotency_ttl_hours as i64) * 60 * 60 * 1000,
-            )),
-        };
-        match self.execution.reserve_command(params).await? {
-            IdempotencyReservation::Reserved(lease) => Ok(TurnInputReservation::Ready {
-                request_id: lease.request_id.clone(),
-                message_id: lease.message_id.clone(),
-                command: Some(lease),
-            }),
-            IdempotencyReservation::Completed(record) => Ok(TurnInputReservation::Completed(
-                turn_input_response(record)?,
-            )),
-            IdempotencyReservation::InProgress => Err(TalosError::new(
-                ErrorCode::Conflict,
-                "The idempotent Turn input is still in progress",
-            )),
-        }
-    }
-
-    async fn require_running_turn(&self, identity: &AgentTurnRef) -> TalosResult<()> {
-        let active = self.canonical_active_turn(&identity.session_id).await?;
-        if matches!(
-            active,
-            Some(ref active)
-                if active.identity == *identity && active.state == ActiveTurnState::Running && !active.cancellation_requested
-        ) {
-            return Ok(());
-        }
-        Err(TalosError::new(
-            ErrorCode::ResourceNotFound,
-            format!(
-                "running turn {} for session {}",
-                identity.turn_id, identity.session_id
-            ),
-        ))
+        result?;
+        Ok(SubmitTurnInputResponse {
+            request_id,
+            identity,
+            message_id,
+        })
     }
 }
 
@@ -271,10 +135,6 @@ fn validate_client_request_id(client_request_id: Option<&str>) -> TalosResult<()
     Ok(())
 }
 
-fn response_request_id(client_request_id: Option<String>) -> String {
-    client_request_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
-}
-
 fn turn_input_hash(request: &SubmitTurnInputRequest) -> TalosResult<String> {
     let bytes = serde_json::to_vec(request).map_err(|error| {
         TalosError::internal_with_source(
@@ -284,20 +144,4 @@ fn turn_input_hash(request: &SubmitTurnInputRequest) -> TalosResult<String> {
     })?;
     let digest = Sha256::digest(bytes);
     Ok(digest.iter().map(|byte| format!("{byte:02x}")).collect())
-}
-
-fn turn_input_response(record: IdempotencyRecord) -> TalosResult<SubmitTurnInputResponse> {
-    if record.outcome != Some(TurnCommandStatus::Accepted) {
-        return Err(TalosError::internal(
-            "completed Turn input idempotency record is not accepted",
-        ));
-    }
-    let message_id = record.message_id.ok_or_else(|| {
-        TalosError::internal("completed Turn input idempotency record is missing its message id")
-    })?;
-    Ok(SubmitTurnInputResponse {
-        request_id: record.request_id,
-        identity: AgentTurnRef::new(record.session_id, record.turn_id),
-        message_id,
-    })
 }

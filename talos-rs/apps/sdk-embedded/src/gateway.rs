@@ -8,12 +8,11 @@ talos_app_protocol::gateway_method_policy! {
     embedded_client_policy, standard;
     skip:
         Initialize, DesktopStreamOpen, DesktopStreamSend, DesktopStreamClose,
-        DesktopWorkerIdentity, DesktopWorkerEnroll,
+        DesktopComputerIdentity, DesktopComputerEnroll,
         FilePreviewPrepare, FilePreviewRead, FilePreviewClose, ComputerLocal,
-        ComputerReadManagedWorker, ComputerCreateManagedWorker, ProfileRead,
         TrajectoryCapabilities, TurnStart, EventUnsubscribe, FileUpload, FileContent,
         AuthLogout, AuthLoginStart, AuthLoginStatus, AuthSessionClear, UserCurrent;
-    control_plane:
+    connections:
         ComputerList, ComputerRead, ComputerCreate, ComputerRename, ComputerDelete,
         ComputerSetStatus, ComputerRotateCredential;
 }
@@ -26,26 +25,6 @@ macro_rules! impl_embedded_gateway_client {
 
             async fn local_computer(&mut self) -> TalosResult<talos_types::LocalComputerResponse> {
                 self.runtime.service.local_computer(&self.actor).await
-            }
-
-            async fn read_managed_worker(
-                &mut self,
-            ) -> TalosResult<talos_types::ManagedWorkerResponse> {
-                if let Some(remote) = &self.remote {
-                    return remote.lock().await.read_managed_worker().await;
-                }
-
-                self.gateway().read_managed_worker(&self.actor).await
-            }
-
-            async fn create_managed_worker(
-                &mut self,
-            ) -> TalosResult<talos_types::ManagedWorkerResponse> {
-                if let Some(remote) = &self.remote {
-                    return remote.lock().await.create_managed_worker().await;
-                }
-
-                self.gateway().create_managed_worker(&self.actor).await
             }
 
             async fn clear_auth_session(
@@ -89,13 +68,6 @@ macro_rules! impl_embedded_gateway_client {
                 request: UserCurrentRequest,
             ) -> TalosResult<UserCurrentResponse> {
                 self.gateway().current_user(&self.actor, request).await
-            }
-
-            async fn read_profile(
-                &mut self,
-                request: ProfileReadRequest,
-            ) -> TalosResult<ProfileReadResponse> {
-                self.gateway().read_profile(&self.actor, request).await
             }
 
             async fn trajectory_capabilities(
@@ -185,6 +157,9 @@ macro_rules! impl_embedded_gateway_client {
     (@policy standard [$($items:tt)*] req_node_id $fn:ident $req:ty => $resp:ty; $($rest:tt)*) => {
         impl_embedded_gateway_client!(@emit req_node [$($items)*] $fn $req => $resp; $($rest)*);
     };
+    (@policy standard [$($items:tt)*] agent_ref_node_id $fn:ident $req:ty => $resp:ty; $($rest:tt)*) => {
+        impl_embedded_gateway_client!(@emit agent_ref_node [$($items)*] $fn $req => $resp; $($rest)*);
+    };
     (@emit delegate [$($items:tt)*] $fn:ident $req:ty => $resp:ty; $($rest:tt)*) => {
         impl_embedded_gateway_client!(@accum [
             $($items)*
@@ -214,7 +189,7 @@ macro_rules! impl_embedded_gateway_client {
             async fn $fn(&mut self, mut request: $req) -> TalosResult<$resp> {
                 self.select_computer(&request.computer_id)?;
                 if self.remote.is_none() {
-                    request.computer_id = "embedded".into();
+                    request.computer_id = talos_types::LOCAL_COMPUTER_ID.into();
                 }
                 if let Some(remote) = &self.remote {
                     return remote.lock().await.$fn(request).await;
@@ -229,7 +204,7 @@ macro_rules! impl_embedded_gateway_client {
             async fn $fn(&mut self, mut request: $req) -> TalosResult<$resp> {
                 self.select_computer(&request.node_id)?;
                 if self.remote.is_none() {
-                    request.node_id = "embedded".into();
+                    request.node_id = talos_types::LOCAL_COMPUTER_ID.into();
                 }
                 if let Some(remote) = &self.remote {
                     return remote.lock().await.$fn(request).await;
@@ -238,11 +213,26 @@ macro_rules! impl_embedded_gateway_client {
             }
         ] $($rest)*);
     };
-    (@policy control_plane [$($items:tt)*] $target:ident $fn:ident $req:ty => $resp:ty; $($rest:tt)*) => {
+    (@emit agent_ref_node [$($items:tt)*] $fn:ident $req:ty => $resp:ty; $($rest:tt)*) => {
+        impl_embedded_gateway_client!(@accum [
+            $($items)*
+            async fn $fn(&mut self, mut request: $req) -> TalosResult<$resp> {
+                self.select_computer(&request.agent_ref.node_id)?;
+                if self.remote.is_none() {
+                    request.agent_ref.node_id = talos_types::LOCAL_COMPUTER_ID.into();
+                }
+                if let Some(remote) = &self.remote {
+                    return remote.lock().await.$fn(request).await;
+                }
+                self.gateway().$fn(&self.actor, request).await
+            }
+        ] $($rest)*);
+    };
+    (@policy connections [$($items:tt)*] $target:ident $fn:ident $req:ty => $resp:ty; $($rest:tt)*) => {
         impl_embedded_gateway_client!(@accum [
             $($items)*
             async fn $fn(&mut self, request: $req) -> TalosResult<$resp> {
-                if let Some(mut remote) = self.control_plane_client()? {
+                if let Some(mut remote) = self.connections_client()? {
                     return remote.$fn(request).await;
                 }
                 self.gateway().$fn(&self.actor, request).await

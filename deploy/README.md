@@ -1,9 +1,10 @@
-# Talos deployment
+# Talos Deployment
 
 [Chinese](README_zh.md)
 
-This directory owns deployment examples for `talos-server`, the standalone
-`talos-worker`, and installation assets for the released `talos` terminal bundle.
+This directory owns deployment examples for `talos-server`, `talos-connections`,
+and installation assets for the released `talos` TUI, Server, and Connections
+bundles.
 
 ## Layout
 
@@ -11,117 +12,68 @@ This directory owns deployment examples for `talos-server`, the standalone
 deploy/
 |-- caddy/          Caddy reverse-proxy example
 |-- docker/         Docker Compose deployment
-|-- install/        TUI release installer and documentation
-|-- kubernetes/     Kubernetes Server and Worker deployment
+|-- install/        Release bundle installer and documentation
+|-- kubernetes/     Kubernetes Server deployment
 `-- nginx/          Nginx reverse-proxy example
 ```
 
-## Server deployment
+## Server & Connections deployment
 
 Use the [Talos Cloud deployment guide](TALOS_CLOUD_DEPLOY.md) to choose a
-Runtime and locate the deployment and network instructions. The guide covers
-local loopback access and public Server ingress.
+topology and locate the deployment and network instructions. The guide covers
+local loopback access, `talos-connections` Relay ingress, and `talos-server`
+deployment.
 
-`talos-server` exposes HTTP APIs, the Web UI, and SSE Timeline streams. Reverse
-proxies must disable response buffering and compression for
-`/v1/sessions/*/events` so events are delivered incrementally.
-
-Deploy standalone Workers with the dedicated `ghcr.io/apilots/talos-worker`
-image, which uses outbound Connect and does not inherit the Server HTTP
-healthcheck. Supply its persistent home, node UUID/credential and TLS trust as
-described in the [Worker Compose example](docker/talos-worker/README.md) and
-[Worker image guide](../build/worker/README.md). Talos releases
-publish Server and Worker images for both `linux/amd64` and `linux/arm64`.
+- `talos-connections` owns Computer registration (`/v1/connections/*`), leases,
+  outbound WSS Relay (`/talos/product/connect`), Preview subdomain routing, OAuth
+  callback routing, and Remote Desktop media routing.
+- `talos-server` exposes HTTP APIs, the Web UI, SSE Timeline streams, and
+  connects **outbound over WSS** to `talos-connections` (`cloud.agent_base_url`,
+  default `https://connections.talos.love`). Reverse proxies must disable
+  response buffering and compression for `/v1/sessions/*/events` so events are
+  delivered incrementally.
+- Talos releases publish `talos-server` and `talos-connections` images for both
+  `linux/amd64` and `linux/arm64`.
 
 The examples under `caddy/`, `nginx/`, and `docker/` are the maintained starting
 points. Review authentication, TLS, persistence, resource limits, and secrets
 before production use.
 
-For Kubernetes, use the [namespaced deployment guide](kubernetes/README.md)
-for Server, manually registered Worker, managed Talo and the local k3d profile.
+For Kubernetes, use the [namespaced deployment guide](kubernetes/README.md) for
+`talos-server` and the local k3d profile.
 
 Start with the [basic Server Compose profile](docker/talos-server/README.md#basic-webapi-profile).
-Select a published image compatible with your SDK, UI and data. For the public
-Agent registration and RPC endpoint, use the
-[Docker production profile](TALOS_CLOUD_DEPLOY.md#docker-production-on-talos-host).
+For production, use the [Docker production profile](TALOS_CLOUD_DEPLOY.md#docker-production-on-talos-host).
 
-## Computer identity, transport and configuration access
+## Computer identity, transport, and configuration access
 
-One central Talos Server issues immutable node UUIDs and registration credentials.
-Every registered Computer belongs to a user, including embedded and standalone
-Workers. Administrator directory access does not grant product execution access
-to another user's Computer. The first administrator to sign in claims the Server's
-embedded Worker; later logins preserve that personal owner, independently of
-subsequent administrator role changes. It uses `direct` gRPC Connect on the
-existing Server TLS endpoint, and private loopback for its own local calls.
+`talos-connections` issues immutable node UUIDs and registration credentials.
+Every registered Computer belongs to a user. Each `talos-server` or Desktop
+`app-server` initiates an outbound WSS connection (`/talos/product/connect`) to
+`cloud.agent_base_url` (or `agent_node.runner.control_plane_endpoint`) and
+publishes execution capabilities only after the authenticated stream is ready. No
+public inbound execution listener is required on the Computer.
 
-Worker connection policy uses `agent_node.runner.transport` with exactly two
-values. `outbound` (the default) selects WSS; `direct` selects TLS gRPC Connect.
-Both register and open a Worker-initiated bidirectional task/event stream to
-`control_plane_endpoint`. The Server accepts both on its existing TLS listener
-and publishes execution capabilities only after the authenticated stream is ready.
-A Computer's directory `endpoint` and container packaging do not select transport.
-Neither carrier requires a reachable Worker listener. Transport is independent
-of Computer ownership and managed Talo Runtime selection.
-
-Configuration, models and MCP operations authorize the selected Computer owner.
+Configuration, models, and MCP operations authorize the selected Computer owner.
 Authentication is controlled by `gateway.auth`.
 
 Managed `$TALOS_HOME/conf/talos.yaml` is normalized against the bundled template
-before loading, with a backup before changes. Obsolete mode keys are removed;
-node identity and credentials are preserved. Obsolete Desktop recovery flags are
-removed without migrating their value. Explicit
-`TALOS_CONFIG` files are operator-owned and skip normalization: remove obsolete
-keys when updating those files, including the retired
-`agent_node.control_plane.trusted_node_ca_file` Server-dialback setting, keeping
-the existing runner and credential files.
-Registration and its control-plane TLS/authentication settings are validated together;
-an upgrade that cannot preserve a saved Worker identity stops without rewriting
-the configuration and requires an explicit repair.
-
-Worker enrollment recovery is internal state at `$TALOS_HOME/.worker-state.json`;
-`.worker-state.lock` serializes its updates under the existing configuration lock.
-Both files are removed after the identity and protected credential are durable,
-or after an existing saved identity successfully registers following interrupted
-cleanup. Unknown CreateNode outcomes retain the recovery barrier and use the
-existing owned-UUID recovery flow; known identities automatically register on
-restart without provisioning another Computer or rotating their credentials.
+before loading, with a backup before changes. Explicit `TALOS_CONFIG` files are
+operator-owned and skip normalization: remove obsolete keys such as the retired
+`agent_node.control_plane` and `agent_node.embedded_worker` blocks when
+updating those files, keeping any existing `agent_node.runner` and credential
+files intact.
 
 ## Data upgrades
 
 Check the [App Server protocol changelog](../talos-rs/crates/gateway/app-protocol/CHANGELOG.md)
 for the current protocol version and upgrade backend and affected clients
-together. The handshake checks protocol version. Protocol 0.4 introduced
-structured error envelopes, failed-Turn retry metadata, tagged Timeline payloads
-and history notices. TUI GatewayClient implementations use
-`subscribe_session_events` for queue updates and notices.
+together. The handshake checks protocol version.
 
-The [error migration](../conf/migrations/sqlite/202609060001_unified_error.sql)
-updates canonical events, preserves identity and retry metadata, and replaces
-legacy internal diagnostics with a reviewed public message. The
-[notice migration](../conf/migrations/sqlite/202609060002_timeline_notices.sql)
-preserves event IDs and cursor high water while adding independent product
-notices. SQLx records completion only after each migration commits. Malformed
-legacy payloads abort the transaction. Current History reads canonical events.
-
-Before migration, stop writers and verify a consistent SQLite backup with
-restricted access. Include required Workspace sources and Provider artifacts
-in the upgrade preflight. See the
-[migration tests](../talos-rs/crates/orchestration/store/src/error_migration_tests.rs).
-
-After a SQLite migration, reverting only the binary or image is unsafe.
-Stop writers before restoring the matching old home backup, configuration and
-image digest together, and keep the target instance stopped throughout the
-restore. Restoration loses writes made after the backup point.
-
-The 0.1.8 repair is part of the SQLite startup upgrade and covers the legacy
-Timeline tables, Provider JSONL artifacts, and `MEMORY.md` documents as one
-validated operation. It retains immutable database and file sources before
-removing legacy records, and its Product Upgrade task is retried after failure
-or skipped after recorded success. Do not edit released SQLx checksums or run
-this SQLite repair against another database backend. Validate an existing
-history, a continued turn, a new turn, memory reflection, and restart behavior
-before treating the upgrade as complete.
+Before SQLite upgrades, stop writers and verify a consistent SQLite backup with
+restricted access. After a SQLite migration, reverting only the binary or image
+is unsafe; stop writers and restore the matching old home backup,
+configuration, and image digest together while the target instance is stopped.
 
 ## Terminal installation
 

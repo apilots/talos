@@ -121,7 +121,7 @@ export class JsonRpcStdioTransport implements AppServerTransport {
     const child = this.child;
     if (!child) { return; }
     this.rejectPending(new Error("App-server connection is closing."));
-    // EOF lets the backend unregister the Worker and drain MCP before exiting.
+    // EOF lets the backend unregister the Computer and drain MCP before exiting.
     // The timeout covers the existing server shutdown budget, not a second lifecycle protocol.
     this.closing = new Promise<void>((resolve, reject) => {
       let forced = false;

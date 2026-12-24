@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen, waitFor, act } from "@testing-library/react";
-import { useQueries, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { AppProtocol, TalosApiError } from "@talos/sdk-browser";
+import type { TalosRuntimeState } from "@talos/sdk-app-server/desktop";
+import { QueryObserver, useQueries, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { useAppStore } from "@/shared/store/app-store";
 import { connectionScope } from "@/shared/store/connection-scope";
@@ -14,7 +16,7 @@ vi.mock("react-router-dom", () => ({ RouterProvider: () => <ActorSettings /> }))
 let client: QueryClient;
 const pending: Array<() => void> = [];
 function settingsKeys(scope: string) {
-  const environment = JSON.stringify([scope, "worker"]);
+  const environment = JSON.stringify([scope, "computer"]);
   return [llmConfigKey(environment), webSearchConfigKey(environment), profileKey(scope)];
 }
 function ActorSettings() {
@@ -44,4 +46,37 @@ it("clears old actor settings without cancelling the new actor's first requests"
     for (const key of oldKeys) expect(client.getQueryState(key)).toBeUndefined();
     for (const key of settingsKeys(connectionScope(useAppStore.getState().connection))) expect(client.getQueryData(key)).toBe("bob");
   });
+});
+
+it.each(["session", "session-history"])("recovers interrupted %s reads after a Desktop restart without retrying denied reads", async (resource) => {
+  let notify!: (state: TalosRuntimeState) => void;
+  vi.stubGlobal("talos", { onRuntimeState: (listener: typeof notify) => { notify = listener; } });
+  useAppStore.getState().setConnection({ userId: "alice" });
+  const scope = connectionScope(useAppStore.getState().connection);
+  const view = render(<AppProviders />);
+  const observe = (code: AppProtocol.ErrorCode) => {
+    const queryFn = vi.fn().mockRejectedValueOnce(new TalosApiError({ code, message: "Failed", localization: null }))
+      .mockResolvedValue("restored");
+    const observer = new QueryObserver(client, { queryKey: ["talos", scope, resource, code], queryFn, retry: false });
+    return { queryFn, observer, unsubscribe: observer.subscribe(() => {}) };
+  };
+  const interrupted = observe(AppProtocol.ErrorCode.InternalError);
+  const denied = observe(AppProtocol.ErrorCode.PermissionDenied);
+  try {
+    await waitFor(() => expect(interrupted.observer.getCurrentResult().isError).toBe(true));
+    const emit = (kind: TalosRuntimeState["kind"]) => act(() => notify({ kind, message: null }));
+    emit("ready");
+    emit("restarting");
+    emit("starting");
+    expect(interrupted.queryFn).toHaveBeenCalledTimes(1);
+    emit("ready");
+    await waitFor(() => expect(interrupted.observer.getCurrentResult().data).toBe("restored"));
+    expect(interrupted.queryFn).toHaveBeenCalledTimes(2);
+    expect(denied.queryFn).toHaveBeenCalledTimes(1);
+  } finally {
+    interrupted.unsubscribe();
+    denied.unsubscribe();
+    view.unmount();
+    vi.unstubAllGlobals();
+  }
 });

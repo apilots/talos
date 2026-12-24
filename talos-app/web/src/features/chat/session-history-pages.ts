@@ -4,7 +4,7 @@ import { getSessionHistory } from "./api";
 /** Preserve loaded Turns while refreshing only newly completed history. */
 export async function refreshSessionHistory(sessionId: string, computerId: string | undefined, cached: () => SessionHistoryResponse | undefined) {
   const previous = cached();
-  const firstPage = await getSessionHistory(sessionId, computerId);
+  const firstPage = await getSessionHistory(sessionId, computerId, null, true);
   let fresh = firstPage;
   if (!previous?.data.length) {
     const retained = cached();
@@ -16,7 +16,7 @@ export async function refreshSessionHistory(sessionId: string, computerId: strin
   const maxRefreshPages = 3;
   let pagesRead = 1;
   while (pagesRead < maxRefreshPages && fresh.nextCursor && fresh.data.at(-1)!.completedEventSeq > previousTail) {
-    const page = await getSessionHistory(sessionId, computerId, fresh.nextCursor);
+    const page = await getSessionHistory(sessionId, computerId, fresh.nextCursor, true);
     fresh = { ...fresh, data: [...fresh.data, ...page.data], nextCursor: page.nextCursor };
     pagesRead += 1;
   }

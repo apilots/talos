@@ -3,9 +3,10 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
 source "${SCRIPT_DIR}/../../scripts/common.sh"
-for command in cargo curl openssl protoc python3 pnpm; do require_command "${command}"; done
-python3 -c 'import grpc, yaml; from google.protobuf import descriptor_pool'
+for command in cargo curl openssl python3 pnpm; do require_command "${command}"; done
+python3 -c 'import yaml'
 build_binaries
+build_connections_binary
 build_app_server_binaries
 export TALOS_CLOUD_SERVER_BIN="$(resolve_cloud_server_binary)"
 export TALOS_SCENARIO_REPORT_DIR="${SCENARIO_REPORT_DIR}"

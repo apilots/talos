@@ -70,7 +70,7 @@ impl RequestClass {
             ClientMethod::EventSubscribe
             | ClientMethod::EventUnsubscribe
             | ClientMethod::ComputerLocal
-            | ClientMethod::DesktopWorkerIdentity
+            | ClientMethod::DesktopComputerIdentity
             | ClientMethod::AuthSessionRead
             | ClientMethod::SessionList
             | ClientMethod::SessionGet
@@ -90,7 +90,7 @@ impl RequestClass {
 
     fn cancel_on_disconnect(self) -> bool {
         // A client can close stdin and still read replies to accepted local
-        // queries. Remote inventory and deletion may be waiting on a Worker.
+        // queries. Remote inventory and deletion may be waiting on a remote host.
         matches!(self, Self::RemoteRead | Self::Deletion)
     }
 }

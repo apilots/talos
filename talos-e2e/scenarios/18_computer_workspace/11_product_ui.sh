@@ -4,10 +4,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../../scripts/common.sh"
 export TALOS_E2E_CADDY_BIN="${TALOS_E2E_CADDY_BIN:-caddy}"
 export TALOS_E2E_CHROME_BIN="${TALOS_E2E_CHROME_BIN:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}"
-for command in node pnpm protoc openssl python3 "${TALOS_E2E_CADDY_BIN}" "${TALOS_E2E_CHROME_BIN}"; do require_command "${command}"; done
+for command in node pnpm openssl python3 "${TALOS_E2E_CADDY_BIN}" "${TALOS_E2E_CHROME_BIN}"; do require_command "${command}"; done
 has_real_llm_key || { echo 'CASE ui_preflight FAIL real model key required'; exit 1; }
 build_server_binary
-build_worker_binary
+build_connections_binary
 export TALOS_CLOUD_SERVER_BIN="$(resolve_cloud_server_binary)"
 export TALOS_SCENARIO_REPORT_DIR="${SCENARIO_REPORT_DIR}"
 python3 "${SCRIPT_DIR}/../../scripts/computer_workspace/ui.py"

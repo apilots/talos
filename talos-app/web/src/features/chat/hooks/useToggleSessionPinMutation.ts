@@ -2,7 +2,7 @@ import { useRef } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { SessionListEntry } from "@talos/sdk-browser";
 
-import type { SessionDetail } from "@/shared/api/product-queries";
+import type { SessionDetail } from "@/shared/api/computer-queries";
 import { updateSessionPinned } from "../api";
 import { chatKeys, useConnectionKey } from "./useChatQueries";
 

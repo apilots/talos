@@ -1,4 +1,4 @@
-export type { AgentRef, AgentProviderKind, AgentProviderAvailability, AgentProviderListResponse, AgentAvatarShape, AgentAvatarColor, AgentAvatar, AgentDefinitionInfo, AgentMetadata, AgentSummary, PersonalAgentInfo, AgentCreateRequest, AgentUpdateRequest, AgentReadRequest, AgentDeleteRequest, AgentDeleteResponse, AgentListRequest, AgentListResponse } from "./generated/app-protocol";
+export type { AgentRef, AgentProviderKind, AgentProviderAvailability, AgentProviderListResponse, AgentAvatarShape, AgentAvatarColor, AgentAvatar, AgentDefinitionInfo, AgentMetadata, AgentSummary, AgentInfo, AgentCreateRequest, AgentUpdateRequest, AgentReadRequest, AgentDeleteRequest, AgentDeleteResponse, AgentListRequest, AgentListResponse } from "./generated/app-protocol";
 export type { PayloadRef, TrajectoryCapabilitiesResponse, TrajectoryReadTurnRequest, ClockSegment, ClockRelation, ToolExecutionMetrics, LlmCallMetrics, ModelCallState, ModelCallRecord, ModelRequestPurpose, ModelRequestTrace, TrajectoryTool, TrajectoryEntry, TrajectoryReadTurnResponse, TrajectoryReadModelRequestRequest, ModelCallOutput, TrajectoryReadModelRequestResponse, TrajectoryReadToolRequest, ToolInputUsageKind, ToolInputUsage, TrajectoryReadToolResponse, SnapshotAttachmentKind, SnapshotAvailability, SnapshotAttachment, SnapshotCacheControl, SnapshotToolCall, SnapshotInputKind, SnapshotInputSource, SnapshotInputAdmission, SnapshotInputOrigin, SnapshotRole, SnapshotMessage, SnapshotToolDefinition, SnapshotToolChoice, NormalizedRequestOptions, ResponsePart, TrajectoryPayload, TrajectoryReadPayloadRequest, TrajectoryReadPayloadResponse, TrajectoryPayloadEncoding } from "./generated/app-protocol";
 export type {
   FilePreviewDocument, FilePreviewDocumentUnavailable, FilePreviewSource, FilePreviewMetadata, FilePreviewPrepareRequest, FilePreviewDescriptor, FilePreviewReadRequest, FilePreviewContent, FilePreviewCloseRequest, FilePreviewCloseResponse,
@@ -398,15 +398,5 @@ export type FileDownloadResponse = {
 };
 
 export type { AutomationMode, LoopSchedule, GoalStatus, GoalPauseReason, LoopStatus, LoopStopReason, SessionGoal, SessionLoop, AutomationTurnOrigin, AutomationInputOrigin, SessionAutomationSnapshot, SessionAutomationReadRequest, AutomationListEntry, AutomationListScope, AutomationListRequest, AutomationListResponse, AutomationChangedNotification, AutomationAction, GoalAction, LoopAction, LoopWakeDecision, AutomationRequest, AutomationEffect, AutomationControlResult, AutomationObjectRef, AutomationCommandDescriptor, AutomationCommandCatalogRequest, AutomationCommandCatalogResponse, AutomationCommand, AutomationCommandResolveRequest, AutomationCommandResolveResponse, BuiltinJobId, BuiltinJobAction, BuiltinJobOutcome, BuiltinJobInfo, BuiltinJobListRequest, BuiltinJobListResponse, BuiltinJobControlRequest, QueuedMessageSource } from "./generated/app-protocol";
-export type {
-  WorkerKubeconfigAuthentication,
-  WorkerKubeconfigSource,
-  WorkerKubernetesSettings,
-  WorkerRuntimeBackend,
-  WorkerRuntimeCandidate,
-  WorkerRuntimeConnection,
-  WorkerRuntimeProfile,
-  WorkerRuntimeSettingsResponse,
-} from "./generated/app-protocol";
 
 export type SessionKind = import("./generated/app-protocol").SessionInfo["sessionKind"];

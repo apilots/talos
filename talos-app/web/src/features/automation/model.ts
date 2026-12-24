@@ -23,7 +23,7 @@ export function taskCanEdit(task: AutomationTask): boolean {
   return task.type === "goal" ? task.value.status === "active" || task.value.status === "paused" : task.value.status === "active";
 }
 
-/** Resolve the protected read-only System Skill on the Session's actual Worker. */
+/** Resolve the protected read-only System Skill on the Session's actual Computer. */
 export async function automationSkill(mode: AutomationMode, nodeId: string) {
   const { data } = await getTalosClient(nodeId).skills.list({ nodeId, include_disabled: false });
   const skill = data.find((entry) => entry.name === mode && entry.scope === "system" && entry.enabled && entry.read_only);

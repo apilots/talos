@@ -1,0 +1,212 @@
+import { describe, expect, it, vi } from "vitest";
+import { TalosClient } from "../client";
+import type { HttpAdapter, StreamAdapter } from "../adapters";
+
+function createClient(
+  request: HttpAdapter["request"],
+  capabilities?: { relay: boolean },
+) {
+  const stream: StreamAdapter = { stream: vi.fn().mockResolvedValue(undefined) };
+  return new TalosClient(
+    { request },
+    stream,
+    "https://talos.test",
+    undefined,
+    undefined,
+    undefined,
+    capabilities ? { capabilities } : undefined,
+  );
+}
+
+const mkAgent = (nodeId: string, agentId: string, lastActivityAt: number) => ({
+  agentRef: { nodeId, agentId },
+  name: `${nodeId}-${agentId}`,
+  enabled: true,
+  providerKind: "kernel" as const,
+  definitionRevision: 1,
+  system: false,
+  conversationSessionId: `s-${agentId}`,
+  metadata: null,
+  available: true,
+  activity: { lastActivityAt },
+});
+
+const mkProject = (nodeId: string, projectId: string, updatedAt: number) => ({
+  nodeId,
+  project_id: projectId,
+  name: `Project ${projectId}`,
+  directory: `/workspace/${projectId}`,
+  status: { state: "available" as const, reason: null },
+  created_at: updatedAt,
+  updated_at: updatedAt,
+  session_count: 1,
+});
+
+const mkSession = (nodeId: string, id: string, lastActivity: number) => ({
+  hasActiveTurn: false,
+  nodeId,
+  id,
+  sessionKind: "standard" as const,
+  title: `Session ${id}`,
+  userId: "user-1",
+  sourceType: "web" as const,
+  sourceProvider: "kernel" as const,
+  modelSelection: { modelRef: { provider: "openai", id: "gpt-4o" }, reasoningEffort: null },
+  effectiveMode: null,
+  createdAt: lastActivity,
+  lastActivity,
+  messageCount: 1,
+  usage: { tokens: { input: 1, output: 1, total: 2 }, context: null },
+  projectId: null,
+  currentDirectory: null,
+  pinned: false,
+});
+
+describe("TalosClient omitted-nodeId aggregation on relay connection planes", () => {
+  it("aggregates agents.list, projects.list, and sessions.list across online computers when relay === true", async () => {
+    const request = vi.fn<HttpAdapter["request"]>().mockImplementation((url, options) => {
+      if (url === "https://talos.test/v1/capabilities") {
+        return Promise.resolve({ relay: true });
+      }
+      if (url.startsWith("https://talos.test/v1/computers")) {
+        return Promise.resolve({
+          data: [
+            { nodeId: "comp-a", displayName: "Studio Mac", available: true },
+            { nodeId: "comp-b", displayName: "Cloud Box", available: true },
+            { nodeId: "comp-off", displayName: "Offline Box", available: false },
+          ],
+          nextCursor: null,
+          total: 3,
+        });
+      }
+      const target = options?.headers?.["x-talos-computer"];
+      if (!target) {
+        return Promise.reject(new Error(`Unexpected unscoped call to ${url}`));
+      }
+      if (url.startsWith("https://talos.test/v1/agents")) {
+        if (target === "comp-a") {
+          return Promise.resolve({ data: [mkAgent("comp-a", "a1", 200)], nextCursor: null });
+        }
+        return Promise.resolve({ data: [mkAgent("comp-b", "b1", 500)], nextCursor: null });
+      }
+      if (url.startsWith("https://talos.test/v1/projects")) {
+        if (target === "comp-a") {
+          return Promise.resolve({ projects: [mkProject("comp-a", "p1", 300), mkProject("comp-a", "p2", 100)] });
+        }
+        return Promise.resolve({ projects: [mkProject("comp-b", "p3", 450)] });
+      }
+      if (url.startsWith("https://talos.test/v1/sessions")) {
+        if (target === "comp-a") {
+          return Promise.resolve({ sessions: [mkSession("comp-a", "s1", 300), mkSession("comp-a", "s2", 100)] });
+        }
+        return Promise.resolve({ sessions: [mkSession("comp-b", "s3", 500), mkSession("comp-b", "s4", 200)] });
+      }
+      return Promise.reject(new Error(`Unhandled url ${url}`));
+    });
+
+    const client = createClient(request as HttpAdapter["request"]);
+
+    const agents = await client.agents.list({ limit: 10 });
+    expect(agents.data.map((item) => `${item.agentRef.nodeId}:${item.agentRef.agentId}`)).toEqual([
+      "comp-b:b1",
+      "comp-a:a1",
+    ]);
+    expect(agents.nextCursor).toBeNull();
+
+    const projects = await client.projects.list({});
+    expect(projects.projects.map((item) => `${item.nodeId}:${item.project_id}`)).toEqual([
+      "comp-b:p3",
+      "comp-a:p1",
+      "comp-a:p2",
+    ]);
+
+    const sessions = await client.sessions.list({ projectId: null, limit: 2, offset: 1, includeAgentIdentity: true });
+    expect(sessions.sessions.map((item) => `${item.nodeId}:${item.id}`)).toEqual([
+      "comp-a:s1",
+      "comp-b:s4",
+    ]);
+
+    const allSessions = await client.sessions.list();
+    expect(allSessions.sessions.map((item) => `${item.nodeId}:${item.id}`)).toEqual([
+      "comp-b:s3",
+      "comp-a:s1",
+      "comp-b:s4",
+      "comp-a:s2",
+    ]);
+
+    const capabilitiesCalls = request.mock.calls.filter(([url]) => url.endsWith("/v1/capabilities"));
+    expect(capabilitiesCalls).toHaveLength(1);
+  });
+
+  it("reports unavailable computers via listAllComputers helpers for projects and sessions", async () => {
+    const request = vi.fn<HttpAdapter["request"]>().mockImplementation((url, options) => {
+      if (url.startsWith("https://talos.test/v1/computers")) {
+        return Promise.resolve({
+          data: [
+            { nodeId: "comp-a", displayName: "Studio Mac", available: true },
+            { nodeId: "comp-b", displayName: "Flaky Box", available: true },
+            { nodeId: "comp-off", displayName: "Offline Box", available: false },
+          ],
+          nextCursor: null,
+          total: 3,
+        });
+      }
+      const target = options?.headers?.["x-talos-computer"];
+      if (target === "comp-b") {
+        return Promise.reject(new Error("503 Service Unavailable"));
+      }
+      if (url.startsWith("https://talos.test/v1/projects")) {
+        return Promise.resolve({ projects: [mkProject("comp-a", "p1", 300)] });
+      }
+      if (url.startsWith("https://talos.test/v1/sessions")) {
+        return Promise.resolve({ sessions: [mkSession("comp-a", "s1", 300)] });
+      }
+      return Promise.reject(new Error(`Unexpected ${url}`));
+    });
+
+    const client = createClient(request as HttpAdapter["request"], { relay: true });
+    const projects = await client.projects.listAllComputers();
+    expect(projects.items.map((entry) => entry.item.project_id)).toEqual(["p1"]);
+    expect(projects.unavailableComputers).toEqual([
+      { computerId: "comp-off", computerName: "Offline Box", reason: "offline" },
+      { computerId: "comp-b", computerName: "Flaky Box", reason: "unreachable", error: "503 Service Unavailable" },
+    ]);
+
+    const sessions = await client.sessions.listAllComputers({ limit: 10 });
+    expect(sessions.items.map((entry) => entry.item.id)).toEqual(["s1"]);
+    expect(sessions.unavailableComputers).toEqual([
+      { computerId: "comp-off", computerName: "Offline Box", reason: "offline" },
+      { computerId: "comp-b", computerName: "Flaky Box", reason: "unreachable", error: "503 Service Unavailable" },
+    ]);
+  });
+
+  it("preserves direct single-node calls when relay === false or when nodeId is explicit", async () => {
+    const request = vi.fn<HttpAdapter["request"]>().mockImplementation((url) => {
+      if (url === "https://talos.test/v1/capabilities") {
+        return Promise.resolve({ relay: false });
+      }
+      if (url.startsWith("https://talos.test/v1/agents")) {
+        return Promise.resolve({ data: [mkAgent("local", "a1", 100)], nextCursor: null });
+      }
+      if (url.startsWith("https://talos.test/v1/projects")) {
+        return Promise.resolve({ projects: [mkProject("local", "p1", 100)] });
+      }
+      if (url.startsWith("https://talos.test/v1/sessions")) {
+        return Promise.resolve({ sessions: [mkSession("local", "s1", 100)] });
+      }
+      return Promise.reject(new Error(`Unexpected ${url}`));
+    });
+
+    const localClient = createClient(request as HttpAdapter["request"]);
+    await expect(localClient.agents.list({})).resolves.toMatchObject({ data: [{ agentRef: { agentId: "a1" } }] });
+    await expect(localClient.projects.list({})).resolves.toMatchObject({ projects: [{ project_id: "p1" }] });
+    await expect(localClient.sessions.list()).resolves.toMatchObject({ sessions: [{ id: "s1" }] });
+
+    const relayClient = createClient(request as HttpAdapter["request"], { relay: true });
+    await relayClient.agents.list({ nodeId: "comp-a" });
+    await relayClient.projects.list({ nodeId: "comp-a" });
+    await relayClient.forComputer("comp-a").sessions.list();
+
+    expect(request.mock.calls.some(([url]) => url.startsWith("https://talos.test/v1/computers"))).toBe(false);
+  });
+});

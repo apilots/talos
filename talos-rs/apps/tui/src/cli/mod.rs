@@ -73,14 +73,11 @@ pub(crate) fn session_ownership(mode: &TerminalMode) -> talos_base::SessionOwner
     talos_base::SessionOwnershipPolicy { kind, scan_scope }
 }
 
-/// Only these management commands need the existing local Worker journal.
-pub(crate) fn needs_worker_management(command: &Commands) -> bool {
+/// Only these management commands need the existing local execution journal.
+pub(crate) fn needs_execution_management(command: &Commands) -> bool {
     matches!(
         command,
-        Commands::Goal(_)
-            | Commands::Loop(_)
-            | Commands::Automation(_)
-            | Commands::Session(types::SessionCommands::SetModel { .. })
+        Commands::Goal(_) | Commands::Loop(_) | Commands::Automation(_) | Commands::Session(_)
     )
 }
 
@@ -350,12 +347,13 @@ async fn execute_session_command(
 }
 
 async fn execute_status_command(
-    client: Arc<dyn TerminalGatewayClient>,
+    client: Arc<Mutex<EmbeddedServerClient>>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let sessions = client.list_sessions().await?;
+    // Status only needs the primary Session count, even when Server owns the execution runtime.
+    let session_count = client.lock().await.local_session_count().await?;
     let models = client.list_models(Default::default()).await?.models;
     println!("Status: Talos runtime accessible");
-    println!("Active sessions: {}", sessions.len());
+    println!("Active sessions: {session_count}");
     println!("Available models: {}", models.len());
     Ok(())
 }

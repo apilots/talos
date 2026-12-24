@@ -1,73 +1,70 @@
 use super::TalosService;
 use crate::Actor;
-use agent_protocol::WorkerEnvironment;
+use agent_protocol::NodeEnvironment;
 use std::sync::Arc;
-use talos_error::TalosResult;
-#[cfg(not(feature = "control-plane"))]
-use talos_error::{ErrorCode, TalosError};
-use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard};
+use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_types::LOCAL_COMPUTER_ID;
+use tokio::sync::OwnedRwLockWriteGuard;
 
 impl TalosService {
-    /// Refresh the embedded Worker's catalog at startup and after deployment changes.
-    /// The local Worker reads installation-wide definitions, independent of account metadata.
-    pub async fn refresh_embedded_agent_inventory(&self) -> TalosResult<()> {
-        let _inventory = self.lock_agent_inventory("embedded").await;
-        self.refresh_agent_inventory_locked("embedded").await
+    /// Refresh only the in-process Harness/Coordinator inventory without touching
+    /// persistent SQLite catalog state. Non-management hosts (such as TUI/CLI)
+    /// must use this path so they never clear active claims or retire Agents.
+    pub async fn refresh_local_harness_inventory(&self) -> TalosResult<()> {
+        let _inventory = self.lock_agent_inventory(LOCAL_COMPUTER_ID).await;
+        self.refresh_coordinator_agent_inventory_locked(LOCAL_COMPUTER_ID)
+            .await
+            .map(|_| ())
+    }
+
+    /// Refresh the local execution runtime's catalog and reconcile persistent SQLite
+    /// catalog state at startup and after definition-management changes.
+    pub async fn refresh_local_agent_inventory(&self) -> TalosResult<()> {
+        let _inventory = self.lock_agent_inventory(LOCAL_COMPUTER_ID).await;
+        self.refresh_agent_inventory_locked(LOCAL_COMPUTER_ID).await
     }
 
     pub(super) async fn lock_agent_inventory(&self, node_id: &str) -> OwnedRwLockWriteGuard<()> {
-        #[cfg(feature = "control-plane")]
-        if let Ok(server) = self.nodes.server() {
-            return server.lock_lifecycle(node_id).await;
-        }
-        self.execution_gate.for_node(node_id).write_owned().await
+        self.execution_gate.for_key(node_id).write_owned().await
     }
 
-    pub(super) async fn refresh_agent_inventory_locked(&self, node_id: &str) -> TalosResult<()> {
+    pub(super) async fn refresh_coordinator_agent_inventory_locked(
+        &self,
+        node_id: &str,
+    ) -> TalosResult<Vec<agent_protocol::AgentDefinitionObservation>> {
         let coordinator = self.access.coordinator();
-        if node_id != "embedded" {
-            #[cfg(feature = "control-plane")]
-            return self
-                .nodes
-                .server()?
-                .refresh_agent_inventory_locked(coordinator, node_id)
-                .await;
-            #[cfg(not(feature = "control-plane"))]
+        if node_id != LOCAL_COMPUTER_ID {
             return Err(TalosError::new(
                 ErrorCode::ServiceUnavailable,
-                "Remote Agent inventory requires the Server control plane.",
+                "Remote Agent inventory is not available in single-node mode.",
             ));
         }
-        let inventory = coordinator
-            .refresh_worker_inventory(
-                node_id,
-                crate::access::worker_environment_context(&Actor::auth_disabled()),
-            )
-            .await?;
-        self.agent_metadata_store()?
-            .observe(node_id, &inventory)
+        coordinator
+            .refresh_agent_inventory(crate::access::environment_context(&Actor::auth_disabled()))
             .await
     }
 
-    /// Managed wake must finish before taking the lifecycle guard. Resolve the
-    /// endpoint under that guard, then keep it through the Worker write and local
-    /// publication so an earlier full snapshot cannot overwrite the update.
+    pub(super) async fn refresh_agent_inventory_locked(&self, node_id: &str) -> TalosResult<()> {
+        let inventory = self
+            .refresh_coordinator_agent_inventory_locked(node_id)
+            .await?;
+        self.agent_metadata_store()?.observe(&inventory).await
+    }
+
+    /// Take the lifecycle guard before resolving the endpoint and keep it
+    /// through the write and local publication so an earlier full
+    /// snapshot cannot overwrite the update.
     pub(super) async fn active_agent_environment(
         &self,
         actor: &Actor,
         node_id: &str,
-    ) -> TalosResult<(
-        Option<OwnedRwLockReadGuard<()>>,
-        OwnedRwLockWriteGuard<()>,
-        Arc<dyn WorkerEnvironment>,
-    )> {
-        let admission = self.nodes.acquire_managed_worker(actor, node_id).await?;
+    ) -> TalosResult<(OwnedRwLockWriteGuard<()>, Arc<dyn NodeEnvironment>)> {
         let inventory = self.lock_agent_inventory(node_id).await;
         let environment = self
             .access
             .coordinator()
-            .worker_environment(node_id, &actor.user_id)
+            .local_environment(node_id, &actor.user_id)
             .await?;
-        Ok((admission, inventory, environment))
+        Ok((inventory, environment))
     }
 }

@@ -48,7 +48,6 @@ expected_checksum() {
 }
 
 source "$(dirname "${BASH_SOURCE[0]}")/service_fixture.sh"
-products=(TUI Worker)
 
 verify_asset() {
   local product="$1" target="$2"
@@ -70,10 +69,13 @@ verify_asset() {
   }
 }
 
-for product in "${products[@]}"; do
+for product in TUI Connections; do
   for target in linux-amd64 linux-arm64 macos-arm64; do
     verify_asset "${product}" "${target}"
   done
+done
+for target in linux-amd64 linux-arm64; do
+  verify_asset Server "${target}"
 done
 
 case "$(uname -s)" in
@@ -88,9 +90,11 @@ case "$(uname -m)" in
 esac
 
 asset_name="Talos-TUI-${VERSION}-${platform}-${arch}.tar.gz"
+connections_asset="Talos-Connections-${VERSION}-${platform}-${arch}.tar.gz"
 release_dir="${TEST_ROOT}/releases/download/v${VERSION}"
 mkdir -p "${release_dir}" "${TEST_ROOT}/home"
 cp "${ASSETS_DIR}/${asset_name}" "${release_dir}/${asset_name}"
+cp "${ASSETS_DIR}/${connections_asset}" "${release_dir}/${connections_asset}"
 cp "${ASSETS_DIR}/checksums.txt" "${release_dir}/checksums.txt"
 
 install_output="$(
@@ -121,13 +125,22 @@ local_version="$(HOME="${TEST_ROOT}/home" "${TEST_ROOT}/local-bin/talos" --versi
   exit 1
 }
 
-worker_asset="Talos-Worker-${VERSION}-${platform}-${arch}.tar.gz"
-cp "${ASSETS_DIR}/${worker_asset}" "${release_dir}/${worker_asset}"
 TALOS_INSTALL_ROOT="${TEST_ROOT}/install" \
   TALOS_BIN_DIR="${TEST_ROOT}/bin" \
   TALOS_RELEASE_BASE_URL="file://${TEST_ROOT}/releases" \
-  install_fixture_worker "${TEST_ROOT}" "${ASSETS_DIR}/install.sh" "${VERSION}"
-[[ "$("${TEST_ROOT}/bin/talos-worker" --version)" == "talos-worker ${VERSION}" ]]
+  install_fixture_connections "${TEST_ROOT}" "${ASSETS_DIR}/install.sh" "${VERSION}"
+[[ "$("${TEST_ROOT}/bin/talos-connections" --version)" == "talos-connections ${VERSION}" ]]
 [[ "$("${TEST_ROOT}/bin/talos" --version)" == "${version_output}" ]]
+
+if [[ "${platform}" == "linux" ]]; then
+  server_asset="Talos-Server-${VERSION}-${platform}-${arch}.tar.gz"
+  cp "${ASSETS_DIR}/${server_asset}" "${release_dir}/${server_asset}"
+  HOME="${TEST_ROOT}/home" \
+    TALOS_INSTALL_ROOT="${TEST_ROOT}/install" \
+    TALOS_BIN_DIR="${TEST_ROOT}/bin" \
+    TALOS_RELEASE_BASE_URL="file://${TEST_ROOT}/releases" \
+    "${ASSETS_DIR}/install.sh" --server --version "${VERSION}"
+  [[ "$("${TEST_ROOT}/bin/talos-server" --version)" == "talos-server ${VERSION}" ]]
+fi
 
 echo "Final release assets installation passed for ${platform}-${arch}."

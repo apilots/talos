@@ -1,4 +1,4 @@
-use crate::test_support::{last_projected_event, ProjectTestWorkerEvents, TestWorkerEvents};
+use crate::test_support::{last_projected_event, ProjectTestEvents, TestExecutionEvents};
 use std::sync::Arc;
 
 use talos_agent_api::{
@@ -6,7 +6,7 @@ use talos_agent_api::{
     AgentMessageBlockStatus, AgentMessageRole, AgentMessageStatus, AgentTurnRef,
 };
 use talos_storage::SqliteStorage;
-use talos_store::session::{AgentExecutionStore, DatabaseSessionStore};
+use talos_store::session::SqliteSessionStore;
 
 use super::SessionHistoryService;
 use crate::test_support::{
@@ -22,18 +22,22 @@ use test_support::CountingStorage;
 mod reset_race_tests;
 
 async fn fixture() -> (
-    Arc<DatabaseSessionStore>,
+    Arc<SqliteSessionStore>,
     SessionHistoryService,
-    Arc<CountingStorage>,
+    Arc<test_support::JournalProbe>,
 ) {
     let storage = CountingStorage::in_memory().await;
     let store = Arc::new(
-        DatabaseSessionStore::new(storage.clone())
+        SqliteSessionStore::new(storage.clone())
             .await
             .expect("Session Store should initialize"),
     );
     let event_service = Arc::new(TimelineEventService::new(store.clone()));
-    (store, SessionHistoryService::new(event_service), storage)
+    (
+        store,
+        SessionHistoryService::new(event_service.clone()),
+        event_service.probe.clone(),
+    )
 }
 
 #[tokio::test]
@@ -64,7 +68,7 @@ async fn completed_history_reads_terminal_metrics_beyond_the_first_event_page() 
         });
         if batch.len() == 256 || duration == 10_001 {
             store
-                .project_test_events(TestWorkerEvents::new(std::mem::take(&mut batch)))
+                .project_test_events(TestExecutionEvents::new(std::mem::take(&mut batch)))
                 .await
                 .unwrap();
         }
@@ -112,7 +116,7 @@ fn completed_message(
     }
 }
 
-async fn commit_completed_turn(store: &DatabaseSessionStore, identity: AgentTurnRef, suffix: &str) {
+async fn commit_completed_turn(store: &SqliteSessionStore, identity: AgentTurnRef, suffix: &str) {
     let user = completed_message(
         &identity,
         &format!("user-{suffix}"),
@@ -149,21 +153,28 @@ async fn commit_completed_turn(store: &DatabaseSessionStore, identity: AgentTurn
         + 1;
     for event in assistant_events {
         store
-            .project_test_events(TestWorkerEvents::new(vec![event]))
+            .project_test_events(TestExecutionEvents::new(vec![event]))
             .await
             .expect("assistant message lifecycle should commit");
     }
     let terminal = complete_test_turn(store, &identity, terminal_sequence, 13).await;
     store
-        .complete_worker_settlement(&terminal.cursor)
+        .test_journal()
+        .await
+        .timeline(
+            &terminal.cursor.session_id,
+            terminal.cursor.generation,
+            agent_protocol::SessionTimelineRequest {
+                delivery: true,
+                settled_offset: Some(terminal.cursor.offset),
+                ..Default::default()
+            },
+        )
         .await
         .expect("history fixture settlement should complete");
 }
 
-async fn complete_numbered_turns(
-    store: &DatabaseSessionStore,
-    turns: impl IntoIterator<Item = u32>,
-) {
+async fn complete_numbered_turns(store: &SqliteSessionStore, turns: impl IntoIterator<Item = u32>) {
     for turn in turns {
         commit_completed_turn(
             store,
@@ -252,7 +263,7 @@ async fn history_does_not_load_a_long_running_turn() {
     for duration in 1..=2050 {
         sequence += 1;
         store
-            .project_test_events(TestWorkerEvents::new(vec![AgentEvent {
+            .project_test_events(TestExecutionEvents::new(vec![AgentEvent {
                 identity: identity.clone(),
                 sequence,
                 occurred_at: 12,
@@ -287,7 +298,7 @@ async fn history_does_not_load_a_long_running_turn() {
     )
     .await;
     let terminal = store
-        .project_test_events(TestWorkerEvents::new(vec![AgentEvent {
+        .project_test_events(TestExecutionEvents::new(vec![AgentEvent {
             identity: identity.clone(),
             sequence: sequence + 1,
             occurred_at: 13,
@@ -373,28 +384,24 @@ async fn notice_batches_support_a_full_page_and_reject_oversized_requests() {
         .collect();
     identities.push(identity.clone());
     storage.take_reads();
-    assert!(store
-        .list_turn_notices(&[], warning.event_seq)
+    assert!(history
+        .event_service
+        .turn_notices(&[], warning.event_seq)
         .await
         .unwrap()
         .is_empty());
     assert_eq!(storage.take_reads(), 0);
-    let records = store
-        .list_turn_notices(&identities, warning.event_seq)
+    let records = history
+        .event_service
+        .turn_notices(&identities, warning.event_seq)
         .await
         .unwrap();
-    assert_eq!(
-        records,
-        vec![talos_store::session::TimelineEventRecord {
-            event_seq: warning.event_seq,
-            persisted_at: warning.persisted_at,
-            event: warning.event,
-        }]
-    );
+    assert_eq!(records, vec![warning.clone()]);
     assert_eq!(storage.take_reads(), 1);
     identities.push(identity);
-    let error = store
-        .list_turn_notices(&identities, warning.event_seq)
+    let error = history
+        .event_service
+        .turn_notices(&identities, warning.event_seq)
         .await
         .unwrap_err();
     assert_eq!(error.error_code(), talos_error::ErrorCode::InvalidRequest);

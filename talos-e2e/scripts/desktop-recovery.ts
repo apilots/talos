@@ -1,7 +1,8 @@
 /** Secretless public regression: real stdio authentication and backend replacement. */
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { createServer as createSocket } from "node:net";
+import { connect as connectSocket, createServer as createSocket, type Socket } from "node:net";
+import { createServer as createTlsServer, type Server as TlsServer } from "node:tls";
 import { spawn, execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -54,7 +55,10 @@ const auth = createServer(async (request, response) => {
 });
 await new Promise<void>((resolve) => auth.listen(0, "127.0.0.1", resolve));
 let controllerToClose: DesktopAppServerController | undefined;
+let connectionsToClose: ReturnType<typeof spawn> | undefined;
 let serverToClose: ReturnType<typeof spawn> | undefined;
+let tlsProxy: TlsServer | undefined;
+const tlsSockets = new Set<Socket>();
 try {
   const address = auth.address();
   assert(address && typeof address !== "string");
@@ -71,22 +75,49 @@ try {
   config.llm.deepseek.base_url = api;
   config.llm.deepseek.api_key = "controlled-fixture";
   config.llm.deepseek.models = [{ id: "deepseek-chat", name: "Controlled recovery", context_window: 65536, reasoning: false, input: ["text"], cost: {} }];
-  const rpcPort = await freePort();
+  const connectionsPort = await freePort();
+  const tlsPort = await freePort();
   const httpPort = await freePort();
   const cert = path.join(home, "tls.crt");
   const key = path.join(home, "tls.key");
   execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", cert, "-days", "1", "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1", "-addext", "basicConstraints=critical,CA:FALSE", "-addext", "keyUsage=critical,digitalSignature,keyEncipherment", "-addext", "extendedKeyUsage=serverAuth"], { stdio: "ignore" });
-  config.cloud.agent_base_url = `https://127.0.0.1:${rpcPort}`;
+  tlsProxy = createTlsServer({ key: await readFile(key), cert: await readFile(cert) }, (client) => {
+    const upstream = connectSocket(connectionsPort, "127.0.0.1");
+    tlsSockets.add(client);
+    tlsSockets.add(upstream);
+    const cleanup = () => {
+      tlsSockets.delete(client);
+      tlsSockets.delete(upstream);
+      client.destroy();
+      upstream.destroy();
+    };
+    client.on("error", cleanup);
+    upstream.on("error", cleanup);
+    client.pipe(upstream);
+    upstream.pipe(client);
+  });
+  await new Promise<void>((resolve) => tlsProxy!.listen(tlsPort, "127.0.0.1", resolve));
+  config.cloud.agent_base_url = `https://127.0.0.1:${tlsPort}`;
   config.cloud.agent_trusted_ca_file = cert;
   config.agent_node = {};
   // Existing installations may still have the retired section in their saved configuration.
   config.sync = { enabled: true };
   await writeFile(configPath, JSON.stringify(config));
+  const connectionsHome = path.join(home, "connections");
+  await mkdir(path.join(connectionsHome, "conf"), { recursive: true });
+  const connectionsConfig = structuredClone(config);
+  connectionsConfig.gateway.port = connectionsPort;
+  connectionsConfig.agent_node = { runner: null };
+  const connectionsPath = path.join(connectionsHome, "selected-config.yaml");
+  await writeFile(connectionsPath, JSON.stringify(connectionsConfig));
+  const connections = spawn(process.env.TALOS_CONNECTIONS_BIN!, [], { env: { ...process.env, TALOS_HOME: connectionsHome, TALOS_CONFIG: connectionsPath, TALOS_DESKTOP_HOSTNAME: undefined }, stdio: ["ignore", "ignore", "inherit"] });
+  connectionsToClose = connections;
+  await waitFor(async () => { try { return (await fetch(`http://127.0.0.1:${connectionsPort}/health`)).ok; } catch { return false; } });
   const serverHome = path.join(home, "server");
   await mkdir(path.join(serverHome, "conf"), { recursive: true });
   const serverConfig = structuredClone(config);
   serverConfig.gateway.port = httpPort;
-  serverConfig.agent_node = { control_plane: { bind_address: `127.0.0.1:${rpcPort}`, tls_certificate_file: cert, tls_private_key_file: key } };
+  serverConfig.agent_node = {};
   const serverPath = path.join(serverHome, "selected-config.yaml");
   await writeFile(serverPath, JSON.stringify(serverConfig));
   const server = spawn(process.env.TALOS_SERVER_BIN!, [], { env: { ...process.env, TALOS_HOME: serverHome, TALOS_CONFIG: serverPath, TALOS_DESKTOP_HOSTNAME: undefined }, stdio: ["ignore", "ignore", "inherit"] });
@@ -139,9 +170,11 @@ try {
   const computerId = await waitForOwnedComputer(controller, options);
   const local = await controller.invoke<AppProtocol.LocalComputerResponse>("computer/local", null, options);
   assert.equal(local.nodeId, computerId);
-  const retiredApi = await fetch(`http://127.0.0.1:${httpPort}/v1/sync/status`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
+  const httpOrigin = `http://127.0.0.1:${httpPort}`;
+  const connectionsOrigin = `http://127.0.0.1:${connectionsPort}`;
+  const headers = { Authorization: `Bearer ${token}` };
+  assert((await fetch(`${httpOrigin}/v1/user`, { headers })).ok);
+  const retiredApi = await fetch(`${httpOrigin}/v1/sync/status`, { headers });
   assert.equal(retiredApi.status, 404);
   console.log("CASE desktop_enrollment_from_legacy_config PASS");
   const turn = { sessionId: params.sessionId, input: { content: [{ type: "text", text: "before restart" }] }, modelSelection: null, userPermissionMode: "fullAccess", projectId: null, currentDirectory: null, clientRequestId: randomUUID() };
@@ -151,11 +184,11 @@ try {
   const subscribed = await controller.invoke<AppProtocol.SubscribeTimelineResponse>("event/subscribe", params, options);
   await waitFor(async () => events.some((event) => event.event.type === "agent" && event.event.data.payload.type === "turnCompleted"));
   const cursor = events.at(-1)!.eventId;
-  const identity = await controller.invoke<AppProtocol.DesktopWorkerIdentityResponse>("desktop/workerIdentity", null);
+  const identity = await controller.invoke<AppProtocol.DesktopComputerIdentityResponse>("desktop/computerIdentity", null);
   assert.equal(identity.nodeId, computerId);
   assert(identity.systemInfo?.architecture);
   assert(identity.systemInfo.logicalCpuCount > 0);
-  assert(identity.systemInfo.workerVersion);
+  assert(identity.systemInfo.runtimeVersion);
   const beforeIds = events.map((event) => event.eventId);
   assert(bridges[0]!.client.transport.terminate("SIGTERM"));
   const deadline = Date.now() + 30000;
@@ -163,19 +196,17 @@ try {
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   await controller.invoke("user/current", {}, options);
-  assert.deepEqual(await controller.invoke("desktop/workerIdentity", null), identity);
+  assert.deepEqual(await controller.invoke("desktop/computerIdentity", null), identity);
   assert.equal(await waitForOwnedComputer(controller, options), computerId);
-  const httpOrigin = `http://127.0.0.1:${httpPort}`;
-  const headers = { Authorization: `Bearer ${token}` };
   await waitFor(async () => {
-    const response = await fetch(`${httpOrigin}/v1/computers/${computerId}`, { headers });
+    const response = await fetch(`${connectionsOrigin}/v1/computers/${computerId}`, { headers });
     return (await response.json()).data?.available === true;
   });
-  const registered = await fetch(`${httpOrigin}/v1/computers/${computerId}`, { headers });
-  const registeredWorker = (await registered.json()).data as AppProtocol.NodeInfo;
-  assert.equal(registeredWorker.systemInfo?.architecture, identity.systemInfo.architecture);
-  assert.equal(registeredWorker.systemInfo?.workerVersion, identity.systemInfo.workerVersion);
-  assert.equal(typeof registeredWorker.lastHeartbeatAt, "number");
+  const registered = await fetch(`${connectionsOrigin}/v1/computers/${computerId}`, { headers });
+  const registeredComputer = (await registered.json()).data as AppProtocol.NodeInfo;
+  assert.equal(registeredComputer.systemInfo?.architecture, identity.systemInfo.architecture);
+  assert.equal(registeredComputer.systemInfo?.runtimeVersion, identity.systemInfo.runtimeVersion);
+  assert.equal(typeof registeredComputer.lastHeartbeatAt, "number");
   await controller.invoke("turn/start", { ...turn, input: { content: [{ type: "text", text: "after restart" }] }, clientRequestId: randomUUID() }, options);
   await waitFor(async () => events.filter((event) => event.event.type === "agent" && event.event.data.payload.type === "turnCompleted").length === 2);
   assert.equal(completions, 2);
@@ -198,7 +229,7 @@ try {
   const beforeOffline = { introspections, accountReads };
   cloudAvailable = false;
   const writer = new DatabaseSync(path.join(home, "data", "talos.db"));
-  assert.equal(writer.prepare("SELECT COUNT(*) AS count FROM resource_revisions").get()?.count, 0);
+  assert.equal(writer.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='resource_revisions'").get()?.count, 0);
   console.log("CASE desktop_execution_avoids_retired_capture_writes PASS");
   // Post-Turn effects may still own a short write transaction. Acquire the
   // fixture lock before timing reads, yielding so the HTTP fixture can settle.
@@ -235,8 +266,8 @@ try {
     writer.close();
   }
   await controller.invoke("session/delete", { sessionId: params.sessionId }, options);
-  assert.deepEqual(await controller.invoke("desktop/workerIdentity", null), identity);
-  console.log("CASE desktop_worker_hardware_survives_restart_and_cloud_outage PASS");
+  assert.deepEqual(await controller.invoke("desktop/computerIdentity", null), identity);
+  console.log("CASE desktop_computer_hardware_survives_restart_and_cloud_outage PASS");
   assert.deepEqual({ introspections, accountReads }, beforeOffline, "local reads/Live/deletion must not call Cloud");
   cloudAvailable = true;
   console.log(`CASE desktop_cloud_offline_local_reads_and_idle_delete PASS ${(performance.now() - started).toFixed(1)}ms`);
@@ -245,12 +276,20 @@ try {
 } finally {
   try { await controllerToClose?.close(); }
   finally {
-    if (serverToClose && serverToClose.exitCode === null && serverToClose.signalCode === null) {
-      const exited = new Promise<void>((resolve) => serverToClose!.once("exit", () => resolve()));
-      serverToClose.kill("SIGINT");
-      await exited;
-    }
+    await stopChild(serverToClose);
+    await stopChild(connectionsToClose);
+    for (const socket of tlsSockets) socket.destroy();
+    tlsSockets.clear();
+    if (tlsProxy) await new Promise<void>((resolve) => tlsProxy!.close(() => resolve()));
     await new Promise<void>((resolve, reject) => auth.close((error) => error ? reject(error) : resolve()));
+  }
+}
+
+async function stopChild(child: ReturnType<typeof spawn> | undefined): Promise<void> {
+  if (child && child.exitCode === null && child.signalCode === null) {
+    const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+    child.kill("SIGINT");
+    await exited;
   }
 }
 
@@ -270,7 +309,7 @@ async function waitForOwnedComputer(
   await waitFor(async () => {
     const status = await controller.invoke<AppProtocol.LocalComputerResponse>("computer/local", null, options);
     computerId = status.nodeId;
-    return computerId !== null && computerId !== "embedded";
+    return computerId !== null && computerId !== "local";
   });
   assert(computerId);
   return computerId;

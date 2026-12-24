@@ -16,14 +16,14 @@ use tokio::sync::Notify;
 #[derive(Default)]
 pub(crate) struct RecordingAgentExecution {
     pub(crate) extra_rich_input: Vec<agent_protocol::AgentUserContentKind>,
-    // The Worker owns this provider. A strong link back would leak the fixture.
-    pub(crate) worker: Mutex<std::sync::Weak<crate::test_worker::WorkerHandle>>,
-    pub(crate) worker_store: Mutex<Option<Arc<talos_agent_store::WorkerExecutionStore>>>,
+    // The execution runtime owns this provider. A strong link back would leak the fixture.
+    pub(crate) runtime: Mutex<std::sync::Weak<crate::test_runtime::TestRuntimeHandle>>,
+    pub(crate) execution_store: Mutex<Option<Arc<talos_store::SqliteExecutionStore>>>,
     pub(crate) stream_requests: Mutex<Vec<AgentRunParams>>,
     pub(crate) stream_request_received: Notify,
     pub(crate) input_delivery_error: Mutex<Option<talos_error::TalosError>>,
     pub(crate) provider_error: Mutex<Option<talos_error::TalosError>>,
-    pub(crate) admission_fault: Arc<Mutex<crate::test_worker::AdmissionFault>>,
+    pub(crate) admission_fault: Arc<Mutex<crate::test_runtime::AdmissionFault>>,
     pub(crate) hold_input_delivery: Mutex<bool>,
     pub(crate) input_delivery_started: Notify,
     pub(crate) input_delivery_release: Notify,
@@ -70,13 +70,27 @@ impl AgentCoordinator for RecordingAgentCoordinator {
     async fn resolve_agent(&self, _params: AgentSelectionParams) -> TalosResult<String> {
         Ok("default".to_string())
     }
-    async fn select_execution_node(
+    async fn ensure_new_session_eligible(
         &self,
         _agent_id: &str,
         _user_id: &str,
-        preferred_node_id: Option<&str>,
-    ) -> TalosResult<String> {
-        Ok(preferred_node_id.unwrap_or("embedded").to_string())
+        target_node_id: Option<&str>,
+    ) -> TalosResult<()> {
+        if let Some(node_id) = target_node_id {
+            if node_id.trim().is_empty() {
+                return Err(TalosError::new(
+                    talos_error::ErrorCode::InvalidRequest,
+                    "Node ID cannot be empty",
+                ));
+            }
+            if node_id != talos_types::LOCAL_COMPUTER_ID {
+                return Err(TalosError::new(
+                    talos_error::ErrorCode::ResourceNotFound,
+                    "Computer node was not found",
+                ));
+            }
+        }
+        Ok(())
     }
     async fn start(&self, _params: AgentRunParams) -> TalosResult<AgentRunExecution> {
         unreachable!("Harness owns execution")
@@ -171,7 +185,13 @@ impl AgentSession for RecordingProvider {
             return Err(error);
         }
         if turn.continuation.is_some() {
-            let journal = self.execution.worker_store.lock().unwrap().clone().unwrap();
+            let journal = self
+                .execution
+                .execution_store
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap();
             let checkpoint = journal.checkpoint(&turn.context.identity()).await?.unwrap();
             for message in checkpoint
                 .messages

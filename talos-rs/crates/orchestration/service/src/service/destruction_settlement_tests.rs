@@ -1,19 +1,18 @@
-//! Committed Worker settlements survive Timeline reads and protect destruction.
+//! Committed execution settlements survive Timeline reads and protect destruction.
 use super::*;
 use agent_protocol::{AgentExecutionCommand, AgentExecutionSettlement, AgentSessionEventsParams};
-use talos_agent_store::WorkerExecutionStore;
-use talos_store::session::WorkerProjectionParams;
+use talos_store::SqliteExecutionStore;
 
-#[path = "foreign_worker_ownership_tests.rs"]
-mod foreign_worker_ownership;
+#[path = "foreign_ownership_tests.rs"]
+mod foreign_execution_ownership;
 
 #[path = "destruction_retirement_tests.rs"]
 mod retirement;
 
 struct Fixture {
     service: TalosService,
-    product: Arc<DatabaseSessionStore>,
-    journal: Arc<WorkerExecutionStore>,
+    product: Arc<SqliteSessionStore>,
+    journal: Arc<SqliteExecutionStore>,
     storage: Arc<SqliteStorage>,
     actor: Actor,
 }
@@ -30,7 +29,11 @@ fn coordinator() -> Arc<TestAgentCoordinator> {
 
 impl Fixture {
     async fn new(coordinator: Arc<dyn AgentCoordinator>) -> Self {
-        let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
+        let storage = Arc::new(
+            SqliteStorage::new_with_max_connections(":memory:", 1)
+                .await
+                .unwrap(),
+        );
         Self::with_storage(coordinator, storage).await
     }
 
@@ -46,7 +49,7 @@ impl Fixture {
         storage: Arc<SqliteStorage>,
         mode: TestAgentExecutionMode,
     ) -> Self {
-        let (service, product, journal) = test_application_with_worker_storage(
+        let (service, product, journal) = test_application_with_execution_storage(
             Arc::new(TestAgentExecution { mode }),
             coordinator,
             configured_test_config(),
@@ -74,6 +77,17 @@ impl Fixture {
     }
 
     async fn finished_turn(&self, session_id: &str, turn_id: &str, input_id: &str) -> Source {
+        self.finished_turn_with_tree(session_id, turn_id, input_id, None)
+            .await
+    }
+
+    async fn finished_turn_with_tree(
+        &self,
+        session_id: &str,
+        turn_id: &str,
+        input_id: &str,
+        child: Option<(&str, talos_types::SubagentRef)>,
+    ) -> Source {
         if self
             .product
             .get_session_record(session_id)
@@ -87,18 +101,47 @@ impl Fixture {
                 .unwrap();
         }
         let record = self
-            .product
-            .get_session_record(session_id)
+            .service
+            .sessions
+            .load_record(session_id)
             .await
             .unwrap()
             .unwrap();
         let identity = AgentTurnRef::new(session_id, turn_id);
-        let context = self
-            .service
-            .sessions
-            .build_agent_context(&record, identity.clone())
-            .await
-            .unwrap();
+        let context = if let Some((root_id, child)) = child {
+            let root = self
+                .service
+                .sessions
+                .load_record(root_id)
+                .await
+                .unwrap()
+                .unwrap();
+            let mut context = self
+                .service
+                .sessions
+                .build_agent_context(&root, AgentTurnRef::new(root_id, turn_id))
+                .await
+                .unwrap();
+            context.session = AgentSessionContext::from_saved_ids(
+                record.agent_id.clone(),
+                record.id.clone(),
+                record.workspace_id.clone(),
+                record.user_id.clone(),
+            );
+            context.tree_identity = talos_types::SessionTreeIdentity::Subagent {
+                tree_root_session_id: root_id.into(),
+                parent: child.parent,
+                path: child.path,
+            };
+            context.history_cursor = None;
+            context
+        } else {
+            self.service
+                .sessions
+                .build_agent_context(&record, identity.clone())
+                .await
+                .unwrap()
+        };
         let scope = context.session.clone();
         let input = crate::turn::completed_agent_user_input(
             &identity.turn_id,
@@ -183,18 +226,14 @@ impl Fixture {
             })
             .await
             .unwrap();
-        self.product
-            .project_worker_events(WorkerProjectionParams {
-                execution_node_id: "embedded".into(),
-                session_id: source.identity.session_id.clone(),
-                after_cursor: None,
-                page,
-            })
+        talos_store::test_fixtures::acknowledge(&self.journal, &page)
             .await
             .unwrap();
         assert_eq!(
-            self.product
-                .pending_worker_settlements(&source.identity.session_id)
+            self.service
+                .events
+                .event_service()
+                .pending_settlements(&source.identity.session_id)
                 .await
                 .unwrap()
                 .len(),
@@ -203,8 +242,13 @@ impl Fixture {
     }
 
     async fn usage(&self, session_id: &str) -> (i64, i64) {
-        sqlx::query_as("SELECT COUNT(*), COALESCE(SUM(total_tokens),0) FROM profile_turn_usage WHERE session_id=?")
-            .bind(session_id).fetch_one(self.storage.pool()).await.unwrap()
+        sqlx::query_as(
+            "SELECT COUNT(*), COALESCE(SUM(total_tokens),0) FROM turn_usage WHERE session_id=?",
+        )
+        .bind(session_id)
+        .fetch_one(talos_store::test_fixtures::pool(&self.journal))
+        .await
+        .unwrap()
     }
 
     async fn destroy(&self, session_id: &str, delete: bool) -> TalosResult<()> {
@@ -271,22 +315,26 @@ async fn owned_destruction_refreshes_a_stale_active_projection_before_rejecting(
             .await
             .unwrap();
         assert!(page.has_more);
-        fixture
-            .product
-            .project_worker_events(WorkerProjectionParams {
-                execution_node_id: "embedded".into(),
-                session_id: id.into(),
-                after_cursor: None,
-                page,
-            })
+        let cursor = page.next_cursor.clone();
+        talos_store::test_fixtures::acknowledge(&fixture.journal, &page)
             .await
             .unwrap();
+        assert_eq!(
+            fixture
+                .service
+                .events
+                .event_service()
+                .delivery_cursor(id)
+                .await
+                .unwrap(),
+            Some(cursor)
+        );
         assert!(fixture
-            .product
-            .get_agent_active_turn(id)
+            .journal
+            .active_turn_state(id)
             .await
             .unwrap()
-            .is_some());
+            .is_none());
         let locks = tempfile::tempdir().unwrap();
         fixture
             .service
@@ -390,17 +438,19 @@ async fn timeline_reads_do_not_wait_for_pending_settlement_writes() {
             talos_agent_api::TimelineEventPayload::Agent(event)
                 if matches!(event.payload, CanonicalAgentEventPayload::TurnCompleted(_))
         )));
-        assert_eq!(fixture.usage(&source.identity.session_id).await, (0, 0));
+        assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
 
         fixture
             .service
             .turns
-            .reconcile_worker_events(&source.identity.session_id)
+            .reconcile_execution_events(&source.identity.session_id)
             .await
             .unwrap();
         assert!(fixture
-            .product
-            .pending_worker_settlements(&source.identity.session_id)
+            .service
+            .events
+            .event_service()
+            .pending_settlements(&source.identity.session_id)
             .await
             .unwrap()
             .is_empty());
@@ -408,7 +458,7 @@ async fn timeline_reads_do_not_wait_for_pending_settlement_writes() {
         fixture
             .service
             .turns
-            .reconcile_worker_events(&source.identity.session_id)
+            .reconcile_execution_events(&source.identity.session_id)
             .await
             .unwrap();
         assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
@@ -419,15 +469,24 @@ async fn profile_failure_blocks_destruction(delete: bool) {
     let fixture = Fixture::new(coordinator()).await;
     let source = fixture.finished_source("pending-billing").await;
     fixture.project(&source).await;
-    let events = fixture
-        .product
-        .list_agent_turn_events(&source.identity, 100)
+    let cursor = fixture
+        .service
+        .events
+        .event_service()
+        .delivery_cursor(&source.identity.session_id)
         .await
         .unwrap();
+    assert!(cursor.is_some());
     let checkpoint = fixture.journal.checkpoint(&source.identity).await.unwrap();
     let source_events = fixture.journal.turn_events(&source.identity).await.unwrap();
-    sqlx::query("CREATE TRIGGER reject_destruction_profile BEFORE INSERT ON profile_turn_usage BEGIN SELECT RAISE(FAIL,'profile-unavailable'); END")
-        .execute(fixture.storage.pool()).await.unwrap();
+    sqlx::query("DELETE FROM turn_usage WHERE session_id='pending-billing'")
+        .execute(talos_store::test_fixtures::pool(&fixture.journal))
+        .await
+        .unwrap();
+    sqlx::query("UPDATE execution_events SET usage_pending=1 WHERE session_id='pending-billing' AND settlement_json IS NOT NULL")
+        .execute(talos_store::test_fixtures::pool(&fixture.journal)).await.unwrap();
+    sqlx::query("CREATE TRIGGER reject_destruction_profile BEFORE INSERT ON turn_usage BEGIN SELECT RAISE(FAIL,'profile-unavailable'); END")
+        .execute(talos_store::test_fixtures::pool(&fixture.journal)).await.unwrap();
 
     fixture
         .destroy(&source.identity.session_id, delete)
@@ -449,23 +508,27 @@ async fn profile_failure_blocks_destruction(delete: bool) {
         .unwrap());
     assert_eq!(
         fixture
-            .product
-            .list_agent_turn_events(&source.identity, 100)
+            .service
+            .events
+            .event_service()
+            .delivery_cursor(&source.identity.session_id)
             .await
             .unwrap(),
-        events
+        cursor
     );
     assert_eq!(
         fixture
-            .product
-            .pending_worker_settlements(&source.identity.session_id)
+            .service
+            .events
+            .event_service()
+            .pending_settlements(&source.identity.session_id)
             .await
             .unwrap()
             .len(),
         1
     );
     sqlx::query("DROP TRIGGER reject_destruction_profile")
-        .execute(fixture.storage.pool())
+        .execute(talos_store::test_fixtures::pool(&fixture.journal))
         .await
         .unwrap();
 
@@ -485,25 +548,28 @@ async fn profile_failure_blocks_destruction(delete: bool) {
     } else {
         assert_eq!(
             fixture
-                .product
-                .get_history_cursor(&source.identity.session_id)
+                .service
+                .events
+                .event_service()
+                .history_generation(&source.identity.session_id)
                 .await
                 .unwrap()
-                .unwrap()
-                .history_generation,
+                .unwrap(),
             1
         );
         assert!(fixture
-            .product
-            .list_agent_turn_events(&source.identity, 100)
+            .service
+            .events
+            .event_service()
+            .delivery_cursor(&source.identity.session_id)
             .await
             .unwrap()
-            .is_empty());
+            .is_none());
     }
     fixture
         .service
         .turns
-        .reconcile_worker_events(&source.identity.session_id)
+        .reconcile_execution_events(&source.identity.session_id)
         .await
         .unwrap();
     assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
@@ -520,13 +586,15 @@ async fn delete_preserves_source_and_projection_until_profile_settlement_recover
 }
 
 #[tokio::test]
-async fn destruction_ingests_unseen_worker_terminal_before_clearing_or_deleting() {
+async fn destruction_ingests_unseen_execution_terminal_before_clearing_or_deleting() {
     for delete in [false, true] {
         let fixture = Fixture::new(coordinator()).await;
         let source = fixture.finished_source("unseen-terminal").await;
         assert!(fixture
-            .product
-            .worker_event_cursor(&source.identity.session_id)
+            .service
+            .events
+            .event_service()
+            .delivery_cursor(&source.identity.session_id)
             .await
             .unwrap()
             .is_none());
@@ -539,9 +607,147 @@ async fn destruction_ingests_unseen_worker_terminal_before_clearing_or_deleting(
         fixture
             .service
             .turns
-            .reconcile_worker_events(&source.identity.session_id)
+            .reconcile_execution_events(&source.identity.session_id)
             .await
             .unwrap();
         assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
     }
+}
+
+#[tokio::test]
+async fn policy_changes_do_not_write_server_settings() {
+    let fixture = Fixture::new(coordinator()).await;
+    let id = "binding-update";
+    let source = fixture.finished_source(id).await;
+    fixture.project(&source).await;
+    let columns: i64 = sqlx::query_scalar("SELECT count(*) FROM pragma_table_info('sessions') WHERE name IN ('conf_json','usage_json','current_directory','message_count','last_activity')")
+        .fetch_one(fixture.storage.pool()).await.unwrap();
+    assert_eq!(columns, 0);
+    let before = fixture
+        .product
+        .get_session_record(id)
+        .await
+        .unwrap()
+        .unwrap();
+    let mode = talos_types::UserPermissionMode::AskForApproval;
+    fixture
+        .service
+        .patch_session(
+            &fixture.actor,
+            id,
+            SessionPatch {
+                conf: Some(talos_types::SessionConf {
+                    user_permission_mode: Some(mode),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let automation = talos_store::SqliteExecutionAutomationStore::new(fixture.journal);
+    let (_, committed, _, _) = automation.binding(id).await.unwrap().unwrap();
+    assert_eq!(committed.permission_mode, Some(mode));
+    let projected = fixture
+        .product
+        .get_session_record(id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(projected, before);
+}
+
+#[tokio::test]
+async fn history_pages_replay_execution_messages_at_the_original_product_cursor() {
+    let f = Fixture::new(coordinator()).await;
+    let id = "history-source";
+    f.finished_turn(id, "first", "one").await;
+    f.finished_turn(id, "second", "two").await;
+    f.service
+        .turns
+        .reconcile_execution_events(id)
+        .await
+        .unwrap();
+    let indexes:i64=sqlx::query_scalar("SELECT count(*) FROM sqlite_master WHERE name IN ('agent_active_turns','worker_event_projection','worker_projection_cursors')").fetch_one(f.storage.pool()).await.unwrap();
+    assert_eq!(indexes, 0);
+    let replay = f
+        .service
+        .recover_timeline(
+            &f.actor,
+            talos_types::RecoverTimelineRequest {
+                session_id: id.into(),
+                after_event_id: None,
+                replay_limit: Some(2),
+            },
+        )
+        .await
+        .unwrap();
+    let next = f
+        .service
+        .recover_timeline(
+            &f.actor,
+            talos_types::RecoverTimelineRequest {
+                session_id: id.into(),
+                after_event_id: Some(replay.replay.next_cursor.unwrap()),
+                replay_limit: Some(64),
+            },
+        )
+        .await
+        .unwrap();
+    let body = serde_json::to_string(&next.replay.events).unwrap();
+    assert!(body.contains("committed work") && !body.contains("stale copy"));
+    use talos_types::SessionHistorySort::{Asc, Desc};
+    let page = |cursor, sort| {
+        f.service.get_session_history(
+            &f.actor,
+            talos_types::SessionHistoryRequest {
+                passive: false,
+                session_id: id.into(),
+                sort: Some(sort),
+                cursor,
+                limit: Some(1),
+            },
+        )
+    };
+    for (sort, expected) in [(Asc, ["first", "second"]), (Desc, ["second", "first"])] {
+        let mut cursor = None;
+        for turn_id in expected {
+            let result = page(cursor, sort).await.unwrap();
+            assert_eq!(result.data[0].identity.turn_id, turn_id);
+            let body = serde_json::to_string(&result.data).unwrap();
+            assert!(body.contains("committed work") && !body.contains("stale copy"));
+            cursor = result.next_cursor;
+        }
+        assert!(cursor.is_none());
+    }
+}
+
+#[tokio::test]
+async fn first_history_page_observes_execution_clear_before_server_acknowledgement() {
+    let f = Fixture::new(coordinator()).await;
+    let id = "clear-before-ack";
+    f.finished_turn(id, "first", "one").await;
+    let source = f.finished_turn(id, "second", "two").await;
+    let page = |cursor| {
+        f.service.get_session_history(
+            &f.actor,
+            talos_types::SessionHistoryRequest {
+                passive: false,
+                session_id: id.into(),
+                sort: None,
+                cursor,
+                limit: Some(1),
+            },
+        )
+    };
+    let cursor = page(None).await.unwrap().next_cursor.unwrap();
+    f.journal.clear(&source.scope, 0).await.unwrap();
+    let fresh = page(None).await.unwrap();
+    assert!(fresh.data.is_empty());
+    assert!(fresh.next_cursor.is_none());
+    assert!(fresh.last_stable_event_id.is_none());
+    assert!(page(Some(cursor))
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::EventCursorExpired));
 }

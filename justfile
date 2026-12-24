@@ -49,9 +49,9 @@ build *args:
 dev-server *args:
     TALOS_RESOURCE_DIR="$PWD/.." cargo run -p talos-server --bin talos-server "$@"
 
-# Run the standalone Agent worker with repository resources.
-dev-worker *args:
-    TALOS_RESOURCE_DIR="$PWD/.." cargo run -p talos-worker-bin --bin talos-worker "$@"
+# Run the development connections service with repository resources.
+dev-connections *args:
+    TALOS_RESOURCE_DIR="$PWD/.." cargo run -p talos-connections-bin --bin talos-connections "$@"
 
 # Run the development Web UI with repository resources in the process environment.
 dev-web *args:
@@ -145,9 +145,9 @@ docker-server-build image="talos-server:local":
     cd ..
     docker build -f build/server/Dockerfile -t "{{image}}" ..
 
-# Standalone execution image; no WebUI or Server process is included.
-docker-worker-build image="talos-worker:local":
+# Standalone connections plane image (Relay + Computer directory; zero business runtime).
+docker-connections-build image="talos-connections:local":
     #!/usr/bin/env bash
     set -euo pipefail
     cd ..
-    docker build -f build/worker/Dockerfile -t "{{image}}" ..
+    docker build -f build/connections/Dockerfile -t "{{image}}" ..

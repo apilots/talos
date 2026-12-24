@@ -31,16 +31,16 @@ impl TalosService {
             .to_string();
         let _fork = self
             .execution_gate
-            .for_node(&format!("fork:{id}"))
+            .for_key(&format!("fork:{id}"))
             .write_owned()
             .await;
-        let child_exists = self.sessions.load_record(&id).await?.is_some();
+        let child_exists = self.sessions.load_binding(&id).await?.is_some();
         let binding_id = if child_exists {
             &id
         } else {
             &request.session_id
         };
-        let binding = self.access.load_session(actor, binding_id).await?;
+        let binding = self.access.load_session_binding(actor, binding_id).await?;
         if binding.session_kind != talos_types::SessionKind::Standard {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
@@ -50,15 +50,13 @@ impl TalosService {
         self.sessions
             .ensure_execution_supported(&binding.id)
             .await?;
-        self.sessions
-            .ensure_execution_product_binding(&binding)
+        self.connect_selected_computer(actor, talos_types::LOCAL_COMPUTER_ID)
             .await?;
-        self.connect_selected_computer(actor, &binding.execution_node_id)
-            .await?;
+        let binding = self.sessions.resolve_settings(binding).await?;
         let _child = self.turns.pin_session(&id)?;
         let (child, cutoff) = self
             .sessions
-            .publish_fork_worker_copy(
+            .publish_fork_execution_copy(
                 &binding,
                 &request.session_id,
                 child_exists,

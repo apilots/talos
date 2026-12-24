@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-/// Completed history position for the immutable Session on its execution Worker.
+/// Completed history position for the immutable Session on its execution runtime.
 /// Generation changes when history is cleared. The event sequence is an offset
 /// within the completed Turn, never a global log offset or database Timeline cursor.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,7 +24,7 @@ impl SessionHistoryCursor {
         if self != expected {
             return Err(talos_error::TalosError::new(
                 talos_error::ErrorCode::EventCursorExpired,
-                "Worker maintenance targets another causal history cursor.",
+                "Execution maintenance targets another causal history cursor.",
             ));
         }
         Ok(())

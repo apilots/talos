@@ -3,12 +3,12 @@ use talos_agent_api::trajectory::*;
 
 async fn fixture() -> (
     TalosService,
-    Arc<DatabaseSessionStore>,
+    Arc<SqliteSessionStore>,
     Actor,
     AgentTurnRef,
-    Arc<talos_agent_store::WorkerExecutionStore>,
+    Arc<talos_store::SqliteExecutionStore>,
 ) {
-    let (service, store, journal) = test_application_with_worker(
+    let (service, store, journal) = test_application_with_execution(
         TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
         Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
@@ -27,7 +27,7 @@ async fn fixture() -> (
         1,
     )
     .unwrap();
-    crate::test_worker::seed_running_worker(
+    crate::test_runtime::seed_running_turn(
         service.sessions.as_ref(),
         store.as_ref(),
         journal.as_ref(),
@@ -55,9 +55,9 @@ fn request(id: &AgentTurnRef, n: u32) -> TrajectoryReadModelRequestResponse {
     }
 }
 async fn finish(
-    _store: &DatabaseSessionStore,
+    _store: &SqliteSessionStore,
     id: &AgentTurnRef,
-    journal: &talos_agent_store::WorkerExecutionStore,
+    journal: &talos_store::SqliteExecutionStore,
 ) {
     let checkpoint = journal.checkpoint(id).await.unwrap().unwrap();
     let mut reducer =
@@ -104,11 +104,6 @@ async fn tracing_reads_only_terminal_turns_and_preserves_old_null_and_original_a
         .unwrap_err()
         .is_code(talos_error::ErrorCode::ResourceNotFound));
     finish(&store, &id, journal.as_ref()).await;
-    service
-        .turns
-        .reconcile_worker_events(&id.session_id)
-        .await
-        .unwrap();
     let value = service
         .read_turn_trajectory(&actor, params.clone())
         .await
@@ -175,11 +170,6 @@ async fn terminal_pages_preserve_utf8_raw_arguments_scope_and_immutable_position
         .await
         .unwrap();
     finish(&store, &id, journal.as_ref()).await;
-    service
-        .turns
-        .reconcile_worker_events(&id.session_id)
-        .await
-        .unwrap();
     let mut cursor = None;
     let mut assembled = String::new();
     loop {
@@ -243,6 +233,25 @@ async fn terminal_pages_preserve_utf8_raw_arguments_scope_and_immutable_position
         )
         .await
         .is_err());
+    let history = service
+        .get_session_history(
+            &actor,
+            talos_types::SessionHistoryRequest {
+                passive: false,
+                session_id: id.session_id.clone(),
+                cursor: None,
+                limit: Some(1),
+                sort: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(history.data[0].identity, id);
+    service
+        .turns
+        .settle_product_before_destruction(&id.session_id)
+        .await
+        .unwrap();
     store.delete_session_record(&id.session_id).await.unwrap();
     assert!(service
         .read_trajectory_payload(

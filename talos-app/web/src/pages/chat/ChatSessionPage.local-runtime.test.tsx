@@ -17,16 +17,12 @@ vi.mock("@/shared/api/desktop-client", async (importOriginal) => ({
 }));
 vi.mock("@talos/sdk-app-server/desktop", async (importOriginal) => ({
   ...await importOriginal<typeof import("@talos/sdk-app-server/desktop")>(),
-  createElectronAppServerClient: () => ({ desktop: { workerIdentity: api.identity } }),
+  createElectronAppServerClient: () => ({ desktop: { computerIdentity: api.identity } }),
 }));
 vi.mock("@/features/chat", async (importOriginal) => {
   const support = await import("./ChatSessionPage.test-support");
   return support.createChatFeatureMock(importOriginal);
 });
-vi.mock("@/features/computers", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/features/computers")>(),
-  useManagedWorkerStatus: () => ({ status: {} }),
-}));
 vi.mock("@/shared/api/client", () => ({
   getTalosClient: () => ({
     computers: { read: api.read },
@@ -38,7 +34,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   resetChatSessionPageMocks();
   Element.prototype.scrollIntoView = vi.fn();
-  api.identity.mockResolvedValue({ nodeId: "desktop-worker", controlPlaneEndpoint: null });
+  api.identity.mockResolvedValue({ nodeId: "desktop-node", controlPlaneEndpoint: null });
   api.read.mockRejectedValue(new TypeError("Directory unavailable"));
   useAppStore.setState({
     selectedComputers: {},
@@ -46,23 +42,23 @@ beforeEach(() => {
       ...useAppStore.getInitialState().connection,
       authStatus: "authenticated",
       userId: "alice",
-      workerRuntimeState: { kind: "ready", message: null },
+      desktopRuntimeState: { kind: "ready", message: null },
     },
   });
 });
 afterEach(cleanup);
 
 it.each([
-  ["desktop-worker", "ready", false, "desktop-worker"],
-  ["embedded", "ready", false, null],
-  ["remote-worker", "ready", true, "desktop-worker"],
-  ["desktop-worker", "restarting", true, "desktop-worker"],
+  ["desktop-node", "ready", false, "desktop-node"],
+  ["local", "ready", false, null],
+  ["remote-node", "ready", true, "desktop-node"],
+  ["desktop-node", "restarting", true, "desktop-node"],
 ] as const)("offline directory: %s with local runtime %s has composer disabled=%s", async (nodeId, kind, disabled, identityNodeId) => {
   api.identity.mockResolvedValue({ nodeId: identityNodeId, controlPlaneEndpoint: null });
   const mocks = getChatSessionPageMocks();
   mocks.session = { ...mocks.session as object, nodeId, sessionKind: "standard" };
   useAppStore.setState({ connection: {
-    ...useAppStore.getState().connection, workerRuntimeState: { kind, message: null },
+    ...useAppStore.getState().connection, desktopRuntimeState: { kind, message: null },
   } });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}>

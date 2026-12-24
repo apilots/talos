@@ -9,6 +9,8 @@ const mocks = {
   sendTurn: vi.fn(),
   setDraft: vi.fn(),
   refetchProjects: vi.fn(),
+  refetchSession: vi.fn(),
+  refetchHistory: vi.fn(),
   catalog: vi.fn<(nodeId?: string, agentId?: string) => import("@talos/sdk-browser").ModelListResponse | undefined>(),
   mutateModel: vi.fn(),
   mutatePermissionMode: vi.fn(),
@@ -16,6 +18,7 @@ const mocks = {
   compactSession: vi.fn(),
   clearSession: vi.fn(),
   session: undefined as unknown,
+  catalogPending: false,
   catalogError: undefined as Error | undefined,
   sessionError: undefined as Error | undefined,
   sessionHistoryError: undefined as Error | undefined,
@@ -90,14 +93,16 @@ export async function createChatFeatureMock(
       },
       sessionHistoryQuery: {
         error: mocks.sessionHistoryError,
+        refetch: mocks.refetchHistory,
         isError: Boolean(mocks.sessionHistoryError),
         isLoading: false,
         isSuccess: mocks.sessionHistoryIsSuccess,
       },
     }),
     useModelsQuery: (nodeId?: string, agentId?: string) => ({
+      isPending: mocks.catalogPending,
       error: mocks.catalogError,
-      data: mocks.catalogError ? undefined : mocks.catalog(nodeId, agentId) ?? {
+      data: mocks.catalogPending || mocks.catalogError ? undefined : mocks.catalog(nodeId, agentId) ?? {
         defaultPermissionMode: "fullAccess",
         defaultModelSelection: {
           modelRef: { provider: "mock", id: "model-1" },
@@ -131,7 +136,7 @@ export async function createChatFeatureMock(
     useSessionQuery: (sessionId: string, enabled?: boolean, options?: { includeAgentIdentity?: boolean }) => {
       mocks.sessionQueryEnabled = enabled;
       if (mocks.realSessionQuery) return actual.useSessionQuery(sessionId, enabled, options);
-      return { data: mocks.session, error: mocks.sessionError };
+      return { data: mocks.session, error: mocks.sessionError, refetch: mocks.refetchSession, isFetchedAfterMount: true };
     },
     useUpdateSessionModelMutation: () => ({ mutate: mocks.mutateModel }),
     useUpdateSessionPermissionModeMutation: () => ({
@@ -162,7 +167,7 @@ export function createAppStoreMock() {
 export function resetChatSessionPageMocks() {
   mocks.session = {
     context: { session_id: "sess-1" },
-    nodeId: "embedded",
+    nodeId: "local",
     title: "Session 1",
     effectiveMode: null,
     projectId: null,
@@ -175,6 +180,7 @@ export function resetChatSessionPageMocks() {
   };
   mocks.realComposer = false;
   mocks.realSessionQuery = false;
+  mocks.catalogPending = false;
   mocks.catalog.mockReset();
   mocks.catalogError = undefined;
   mocks.mutatePermissionMode.mockReset();
@@ -182,6 +188,8 @@ export function resetChatSessionPageMocks() {
   mocks.sendTurn.mockReset();
   mocks.sendTurn.mockResolvedValue(undefined);
   mocks.sessionError = undefined;
+  mocks.refetchHistory.mockReset();
+  mocks.refetchSession.mockReset();
   mocks.sessionHistoryError = undefined;
   mocks.sessionHistoryIsSuccess = true;
   mocks.isStreaming = false;

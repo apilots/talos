@@ -28,7 +28,7 @@ mkdir -p -- "$(dirname "$destination")"
 staging="$(mktemp -d "$(dirname "$destination")/.talos-bench-install.XXXXXX")"
 trap 'rm -rf -- "$staging"' EXIT
 mkdir "$staging/source" "$staging/install"
-git -C "$repo_root" archive "$revision" -- talos-rs conf deploy/docker/talos-worker talos-bench/runtime \
+git -C "$repo_root" archive "$revision" -- talos-rs conf deploy/docker/talos-server/chromium-seccomp.json talos-bench/runtime \
   | tar -xf - -C "$staging/source"
 docker buildx build --platform "$native_platform" \
   -f "$staging/source/talos-bench/runtime/build.Dockerfile" \

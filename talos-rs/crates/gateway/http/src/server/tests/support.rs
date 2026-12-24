@@ -11,22 +11,19 @@ use talos_agent_api::{
 };
 use talos_app_protocol::requests::ClientRequestParams;
 use talos_app_server::{AppServerApplication, TalosApplicationAdapter};
-use talos_store::file::DatabaseFileStore;
-use talos_store::project::ProjectStore;
-use talos_store::session::{
-    DatabaseSessionStore, SessionRecord, SessionStore, SessionTreeIdentity,
-};
+use talos_service::manager::files::FileService;
+use talos_store::file::SqliteFileStore;
+use talos_store::session::{SessionRecord, SessionStore, SqliteSessionStore};
 use talos_types::talos::{SessionSourceProvider, SessionSourceType, TalosToolProgressKind};
-use talos_worker::manager::files::FileService;
 
 pub(super) fn test_router(state: Arc<HttpApiState>) -> Router {
-    HttpServer::product_routes()
+    HttpServer::computer_routes()
         .layer(axum::Extension(test_auth()))
         .with_state(state)
 }
 
 pub(super) fn auth_router(state: Arc<HttpApiState>) -> Router {
-    HttpServer::product_routes()
+    HttpServer::computer_routes()
         .with_state(state.clone())
         .layer(middleware::from_fn_with_state(state, auth_middleware))
 }
@@ -120,7 +117,7 @@ fn rpc_request(
 
 pub(crate) fn test_config_reload_hook(
     config: talos_types::TalosConfig,
-) -> talos_worker::config::ConfigReloadHook {
+) -> talos_service::config::ConfigReloadHook {
     let active = Arc::new(std::sync::RwLock::new(config));
     Arc::new(move |trigger| {
         let mut next = active
@@ -128,17 +125,17 @@ pub(crate) fn test_config_reload_hook(
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone();
         match trigger {
-            talos_worker::config::ConfigReloadTrigger::Llm(llm) => next.llm = *llm,
-            talos_worker::config::ConfigReloadTrigger::WebSearch(web_search) => {
+            talos_service::config::ConfigReloadTrigger::Llm(llm) => next.llm = *llm,
+            talos_service::config::ConfigReloadTrigger::WebSearch(web_search) => {
                 next.agent.kernel.tools.web_search = *web_search;
             }
-            talos_worker::config::ConfigReloadTrigger::AgentProviders(providers) => {
+            talos_service::config::ConfigReloadTrigger::AgentProviders(providers) => {
                 next.agent.providers = providers
             }
-            talos_worker::config::ConfigReloadTrigger::Explicit => {}
+            talos_service::config::ConfigReloadTrigger::Explicit => {}
         }
         let active = active.clone();
-        Ok(talos_worker::config::ConfigReloadPlan::new(move || {
+        Ok(talos_service::config::ConfigReloadPlan::new(move || {
             *active
                 .write()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()) = next;
@@ -147,15 +144,16 @@ pub(crate) fn test_config_reload_hook(
 }
 
 pub(crate) async fn test_file_service(
-    projects: std::sync::Arc<dyn ProjectStore>,
+    path: &std::path::Path,
     config: talos_config::FileStorageConfig,
 ) -> std::sync::Arc<FileService> {
-    let storage = talos_store::in_memory_storage().await.unwrap();
+    let storage = talos_storage::SqliteStorage::new(path.to_str().unwrap())
+        .await
+        .unwrap();
     let operator = Operator::new(Memory::default()).unwrap().finish();
     std::sync::Arc::new(
         FileService::new(
-            std::sync::Arc::new(DatabaseFileStore::new(&storage)),
-            projects,
+            std::sync::Arc::new(SqliteFileStore::new(&storage)),
             BTreeMap::from([("local".to_string(), operator)]),
             config,
             std::env::temp_dir().join("talos-test-uploads"),
@@ -164,52 +162,44 @@ pub(crate) async fn test_file_service(
     )
 }
 
-pub(crate) async fn test_database_stores() -> (
-    Arc<DatabaseSessionStore>,
-    talos_service::AgentNodeService,
-    Arc<DatabaseProfileStore>,
-) {
+pub(crate) async fn test_database_stores() -> (Arc<SqliteSessionStore>, talos_service::NodeAccess) {
     let storage = talos_store::in_memory_storage_with_max_connections(5)
         .await
         .unwrap();
-    let profile_store = Arc::new(DatabaseProfileStore::new(&storage));
-    let nodes = talos_service::AgentNodeService::new(Arc::new(
-        talos_store::node::DatabaseAgentNodeStore::new(&storage),
-    ));
-    nodes.register_embedded(true).await.unwrap();
+    let node_store = Arc::new(talos_store::node::SqliteNodeStore::new(&storage));
+    use talos_store::node::NodeStore;
+    node_store
+        .upsert_local(
+            talos_types::NodeStatus::Enabled,
+            chrono::Utc::now().timestamp(),
+        )
+        .await
+        .unwrap();
+    let nodes = talos_service::NodeAccess::local(node_store, Default::default());
     (
-        Arc::new(DatabaseSessionStore::new(storage).await.unwrap()),
+        Arc::new(SqliteSessionStore::new(storage).await.unwrap()),
         nodes,
-        profile_store,
     )
 }
 
-pub(crate) async fn test_session_store() -> (
-    Arc<DatabaseSessionStore>,
-    talos_service::AgentNodeService,
-    Arc<DatabaseProfileStore>,
-) {
-    let (store, nodes, profile_store) = test_database_stores().await;
+pub(crate) async fn test_session_store() -> (Arc<SqliteSessionStore>, talos_service::NodeAccess) {
+    let (store, nodes) = test_database_stores().await;
     store
         .insert_session_record(&SessionRecord {
             session_kind: talos_types::SessionKind::Standard,
             id: "mock-session".to_string(),
             agent_id: "default".to_string(),
-            execution_node_id: "embedded".to_string(),
-            tree_identity: SessionTreeIdentity::Primary,
+            tree_root_session_id: None,
             workspace_id: "default".to_string(),
             title: "Untitled Session".to_string(),
             user_id: "static-token".to_string(),
             source_type: SessionSourceType::Http,
             source_provider: SessionSourceProvider::Http,
-            channel_id: Some("test-channel".to_string()),
-            thread_id: None,
             environment: None,
             created_at: 0,
             last_activity: 0,
             message_count: 1,
             latest_turn_seq: 0,
-            memory_processed_until_event_seq: 0,
             usage: talos_types::SessionUsage {
                 tokens: TokenUsage {
                     input_tokens: 100,
@@ -234,15 +224,15 @@ pub(crate) async fn test_session_store() -> (
         })
         .await
         .unwrap();
-    (store, nodes, profile_store)
+    (store, nodes)
 }
 
-pub(crate) struct WorkerFixture {
+pub(crate) struct ExecutionEventFixture {
     pub events: Vec<CanonicalAgentEvent>,
     pub continuation: Option<talos_agent_api::AgentContinuationRef>,
 }
 
-pub(crate) async fn running_agent_events(session_id: &str, turn_id: &str) -> WorkerFixture {
+pub(crate) async fn running_agent_events(session_id: &str, turn_id: &str) -> ExecutionEventFixture {
     let identity = AgentTurnRef::new(session_id, turn_id);
     let (pipeline, _sink, _progress) = AgentEventPipeline::fresh(identity);
     let mut admission = vec![pipeline
@@ -263,7 +253,7 @@ pub(crate) async fn running_agent_events(session_id: &str, turn_id: &str) -> Wor
             .await
             .expect("test initial User message should be valid"),
     );
-    WorkerFixture {
+    ExecutionEventFixture {
         events: admission,
         continuation: None,
     }
@@ -273,7 +263,7 @@ pub(crate) async fn waiting_agent_events(
     session_id: &str,
     turn_id: &str,
     action: PendingUserAction,
-) -> WorkerFixture {
+) -> ExecutionEventFixture {
     let identity = AgentTurnRef::new(session_id, turn_id);
     let (pipeline, sink, mut progress) = AgentEventPipeline::fresh(identity.clone());
     let mut admission = vec![pipeline
@@ -331,7 +321,7 @@ pub(crate) async fn waiting_agent_events(
         .await
         .expect("test waiting event should be valid");
     admission.push(waiting);
-    WorkerFixture {
+    ExecutionEventFixture {
         events: admission,
         continuation: Some(talos_agent_api::AgentContinuationRef {
             opaque_id: "continuation-test".into(),
@@ -341,11 +331,11 @@ pub(crate) async fn waiting_agent_events(
 
 pub(crate) async fn mock_provider_turn(
     params: talos_agent::SessionTurnParams,
-    worker: Arc<talos_agent_store::WorkerExecutionStore>,
+    execution_store: Arc<talos_store::SqliteExecutionStore>,
 ) -> TalosResult<talos_agent::SessionTurnResult> {
     let identity = params.context.identity();
     let checkpoint = if params.continuation.is_some() {
-        worker.checkpoint(&identity).await?
+        execution_store.checkpoint(&identity).await?
     } else {
         None
     };

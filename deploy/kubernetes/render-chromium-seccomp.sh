@@ -31,4 +31,4 @@ jq -e --arg arch "$arch" --arg oci "$oci" --arg release "$release" '
       del(.includes, .excludes)
     ]}
   end
-' "$directory/../docker/talos-worker/chromium-seccomp.json"
+' "$directory/../docker/talos-server/chromium-seccomp.json"

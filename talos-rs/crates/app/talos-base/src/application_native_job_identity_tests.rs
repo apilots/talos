@@ -10,7 +10,7 @@ async fn enrolled_native_jobs_share_public_identity_across_local_entries() {
             &talos_config::AgentNodeRunnerConfig {
                 transport: Some(talos_config::AgentNodeTransport::Outbound),
                 node_id: computer.clone(),
-                control_plane_endpoint: config.cloud.agent_base_url.clone(),
+                connections_endpoint: config.cloud.agent_base_url.clone(),
                 credential_file: config
                     .source_path()
                     .parent()
@@ -23,13 +23,13 @@ async fn enrolled_native_jobs_share_public_identity_across_local_entries() {
         .unwrap();
     let host: Arc<dyn NativeJobHost> = fixture.host.clone();
     let service = NativeJobService::new(
-        Arc::new(DatabaseNativeJobControlStore::new(
-            fixture.storage.pool().clone(),
+        Arc::new(YamlNativeJobControlStore::new(
+            fixture.runtime.config.source_path(),
         )),
         Arc::downgrade(&host),
     );
     let owner = Actor::regular(OWNER);
-    for selected in [&computer, "embedded"] {
+    for selected in [&computer, &talos_types::LOCAL_COMPUTER_ID.to_string()] {
         let rows = service
             .list(
                 &owner,

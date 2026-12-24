@@ -61,7 +61,7 @@ build_tui_release_fixture() {
 
   if [[ -z "${TUI_INSTALL_PRODUCT_DIR:-}" ]]; then
     PROFILE=release PRODUCT_DIR="${product_dir}" "${REPO_ROOT}/build.sh" tui
-    PROFILE=release PRODUCT_DIR="${product_dir}" "${REPO_ROOT}/build.sh" worker
+    PROFILE=release PRODUCT_DIR="${product_dir}" "${REPO_ROOT}/build.sh" connections
   fi
   PROFILE=release PRODUCT_DIR="${product_dir}" \
     "${REPO_ROOT}/build/scripts/verify-release-artifacts.sh" tui
@@ -69,9 +69,9 @@ build_tui_release_fixture() {
   mkdir -p "${release_dir}"
   cp "${product_dir}/tui"/Talos-TUI-*.tar.gz "${release_dir}/"
   PROFILE=release PRODUCT_DIR="${product_dir}" \
-    "${REPO_ROOT}/build/scripts/verify-release-artifacts.sh" worker
-  cp "${product_dir}/worker"/Talos-Worker-*.tar.gz "${release_dir}/"
-  cat "${product_dir}/tui/SHA256SUMS" "${product_dir}/worker/SHA256SUMS" >"${release_dir}/checksums.txt"
+    "${REPO_ROOT}/build/scripts/verify-release-artifacts.sh" connections
+  cp "${product_dir}/connections"/Talos-Connections-*.tar.gz "${release_dir}/"
+  cat "${product_dir}/tui/SHA256SUMS" "${product_dir}/connections/SHA256SUMS" >"${release_dir}/checksums.txt"
 }
 
 run_installed_tui_acceptance() {
@@ -111,24 +111,15 @@ run_installed_tui_acceptance() {
   TALOS_INSTALL_ROOT="${install_root}" \
     TALOS_BIN_DIR="${bin_dir}" \
     TALOS_RELEASE_BASE_URL="file://${release_root}" \
-    install_fixture_worker "${scenario_root}" "${REPO_ROOT}/deploy/install/install.sh" "${TUI_INSTALL_E2E_VERSION}"
-  local worker_command="${bin_dir}/talos-worker"
-  [[ -L "${worker_command}" ]]
-  [[ "$("${worker_command}" --version)" == "talos-worker ${TUI_INSTALL_E2E_VERSION}" ]]
+    install_fixture_connections "${scenario_root}" "${REPO_ROOT}/deploy/install/install.sh" "${TUI_INSTALL_E2E_VERSION}"
+  local connections_command="${bin_dir}/talos-connections"
+  [[ -L "${connections_command}" ]]
+  [[ "$("${connections_command}" --version)" == "talos-connections ${TUI_INSTALL_E2E_VERSION}" ]]
+  [[ -f "${install_root}/connections/current/webui/index.html" ]]
   if [[ "${platform}" == linux ]]; then
-    "${install_root}/worker/current/bin/talos-linux-sandbox-launcher" --probe-seccomp
+    "${install_root}/connections/current/bin/talos-linux-sandbox-launcher" --probe-seccomp
   fi
-  local worker_home="${scenario_root}/worker-home"
-  local worker_log
-  worker_log="$(scenario_report_path "installed_worker_first_run.log")"
-  if env -u TALOS_RESOURCE_DIR -u TALOS_CONFIG HOME="${isolated_home}" TALOS_HOME="${worker_home}" \
-      "${worker_command}" >"${worker_log}" 2>&1; then
-    echo "A fresh Worker must require an explicit runner configuration" >&2
-    exit 1
-  fi
-  grep -Fq "agent_node.runner is required" "${worker_log}" || { cat "${worker_log}" >&2; exit 1; }
-  cmp "${worker_home}/conf/talos.yaml" "${install_root}/worker/current/conf/talos.yaml"
-  echo "CASE worker_install_first_run PASS platform=${platform} arch=${architecture} enrollment_required=true"
+  echo "CASE connections_install PASS platform=${platform} arch=${architecture} webui=true"
 
   local talos_command="${bin_dir}/talos"
   [[ -L "${talos_command}" ]] || {
@@ -215,7 +206,6 @@ run_installed_tui_acceptance() {
   cmp -s "${config_template_path}" "${resource_config_path}"
   [[ -f "${talos_home}/data/talos.db" ]]
   compgen -G "${talos_home}/conf/migrations/sqlite/*.sql" >/dev/null
-  [[ -f "${talos_home}/conf/migrations/postgres/README.md" ]]
   echo "CASE tui_install_resources PASS platform=${platform} arch=${architecture} database=true migrations=true"
 
   printf '\nlegacy_install_test: true\n' >>"${config_path}"

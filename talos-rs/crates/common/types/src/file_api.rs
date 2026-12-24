@@ -21,7 +21,7 @@ pub struct DocUpdateRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq, Default)]
 pub struct MemoryFileListRequest {
-    /// Omitted or null selects the embedded Worker.
+    /// Omitted or null selects the local Computer.
     #[serde(default, rename = "nodeId")]
     #[ts(rename = "nodeId", optional)]
     pub node_id: Option<String>,
@@ -47,7 +47,7 @@ pub struct MemoryFileListResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 pub struct MemoryFileReadRequest {
-    /// Omitted or null selects the embedded Worker.
+    /// Omitted or null selects the local Computer.
     #[serde(default, rename = "nodeId")]
     #[ts(rename = "nodeId", optional)]
     pub node_id: Option<String>,
@@ -62,7 +62,7 @@ pub struct MemoryFileReadResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 pub struct MemoryFileWriteRequest {
-    /// Omitted or null selects the embedded Worker.
+    /// Omitted or null selects the local Computer.
     #[serde(default, rename = "nodeId")]
     #[ts(rename = "nodeId", optional)]
     pub node_id: Option<String>,
@@ -82,7 +82,7 @@ pub struct MemoryFileWriteResponse {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct MemorySearchRequest {
-    /// Omitted or null selects the embedded Worker.
+    /// Omitted or null selects the local Computer.
     #[serde(default, rename = "nodeId")]
     #[ts(rename = "nodeId", optional)]
     pub node_id: Option<String>,
@@ -127,7 +127,7 @@ pub struct MemorySearchHit {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct MemoryGetRequest {
-    /// Omitted or null selects the embedded Worker.
+    /// Omitted or null selects the local Computer.
     #[serde(default, rename = "nodeId")]
     #[ts(rename = "nodeId", optional)]
     pub node_id: Option<String>,
@@ -154,7 +154,16 @@ pub struct MemoryInfo {
     pub source: MemorySourceInfo,
 }
 
-pub use agent_pb::MemoryRecordSource as MemorySourceInfo;
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct MemorySourceInfo {
+    pub date: String,
+    pub session_id: Option<String>,
+    #[ts(type = "number | null")]
+    pub from_seq: Option<u64>,
+    #[ts(type = "number | null")]
+    pub until_seq: Option<u64>,
+}
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -258,7 +267,7 @@ pub struct WorkspaceInfoRequest {
     pub node_id: Option<String>,
 }
 
-/// Read-only target Worker locations resolved by its configuration. Available to the
+/// Read-only target Computer locations resolved by its configuration. Available to the
 /// same authenticated actor as workspace documents; no filesystem write is implied.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -270,11 +279,11 @@ pub struct WorkspaceInfoResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq, Default)]
 pub struct WorkspaceDocListRequest {
-    /// Omitted or null selects the embedded Worker.
+    /// Omitted or null selects the local Computer.
     #[serde(default, rename = "nodeId")]
     #[ts(rename = "nodeId", optional)]
     pub node_id: Option<String>,
-    // Optional Agent scope is resolved by the Worker; callers never supply a path.
+    // Optional Agent scope is resolved by the execution runtime; callers never supply a path.
     #[serde(default, rename = "agentId", skip_serializing_if = "Option::is_none")]
     #[ts(rename = "agentId", optional)]
     pub agent_id: Option<String>,
@@ -287,11 +296,11 @@ pub struct WorkspaceDocListResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 pub struct WorkspaceDocReadRequest {
-    /// Omitted or null selects the embedded Worker.
+    /// Omitted or null selects the local Computer.
     #[serde(default, rename = "nodeId")]
     #[ts(rename = "nodeId", optional)]
     pub node_id: Option<String>,
-    // Optional Agent scope is resolved by the Worker; callers never supply a path.
+    // Optional Agent scope is resolved by the execution runtime; callers never supply a path.
     #[serde(default, rename = "agentId", skip_serializing_if = "Option::is_none")]
     #[ts(rename = "agentId", optional)]
     pub agent_id: Option<String>,
@@ -306,11 +315,11 @@ pub struct WorkspaceDocReadResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 pub struct WorkspaceDocWriteRequest {
-    /// Omitted or null selects the embedded Worker.
+    /// Omitted or null selects the local Computer.
     #[serde(default, rename = "nodeId")]
     #[ts(rename = "nodeId", optional)]
     pub node_id: Option<String>,
-    // Optional Agent scope is resolved by the Worker; callers never supply a path.
+    // Optional Agent scope is resolved by the execution runtime; callers never supply a path.
     #[serde(default, rename = "agentId", skip_serializing_if = "Option::is_none")]
     #[ts(rename = "agentId", optional)]
     pub agent_id: Option<String>,

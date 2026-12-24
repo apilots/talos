@@ -2,7 +2,7 @@
 
 [英文指南](DEVELOPMENT.md) · [工作树与协作规则](../../AGENTS.md) · [发布流程](RELEASE_zh.md)
 
-将 Python 3.11+ 和 `protoc` 加入 `PATH`，使用独立的 `TALOS_HOME`。在任务工作树根目录执行以下命令。
+将 Python 3.11+ 加入 `PATH`，使用独立的 `TALOS_HOME`。在任务工作树根目录执行以下命令。
 
 ```bash
 just install-tools

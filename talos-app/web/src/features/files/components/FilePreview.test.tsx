@@ -68,19 +68,19 @@ it("uses the same resource contract for a session path", async () => {
   expect(screen.getByRole("textbox", { name: "File location" })).toHaveValue("output/report.md");
   expect(api.prepare).toHaveBeenCalledWith({ source: session });
 });
-it.each(["worker-b", undefined])("keeps nested files on the original Computer for source node %s", async nodeId => {
-  useAppStore.getState().selectComputer("alice", nodeId ? "worker-a" : "worker-b");
+it.each(["computer-b", undefined])("keeps nested files on the original Computer for source node %s", async nodeId => {
+  useAppStore.getState().selectComputer("alice", nodeId ? "computer-a" : "computer-b");
   api.content.mockResolvedValue(new TextEncoder().encode("![Chart](talos-file://chart)\n\n[Report](talos-file://report)"));
   setup({ kind: "file", fileId: "notes", nodeId });
-  useAppStore.getState().selectComputer("alice", "worker-c");
+  useAppStore.getState().selectComputer("alice", "computer-c");
   fireEvent.click(await screen.findByRole("link", { name: "Report" }));
-  expect(api.prepare).toHaveBeenCalledWith({ source: { kind: "file", fileId: "notes", nodeId: "worker-b" } });
-  await waitFor(() => expect(api.prepare).toHaveBeenCalledWith({ source: { kind: "file", fileId: "chart", nodeId: "worker-b" } }));
-  expect(useAppStore.getState().workspaceWindows).toContainEqual({ kind: "file", fileId: "report", nodeId: "worker-b" });
+  expect(api.prepare).toHaveBeenCalledWith({ source: { kind: "file", fileId: "notes", nodeId: "computer-b" } });
+  await waitFor(() => expect(api.prepare).toHaveBeenCalledWith({ source: { kind: "file", fileId: "chart", nodeId: "computer-b" } }));
+  expect(useAppStore.getState().workspaceWindows).toContainEqual({ kind: "file", fileId: "report", nodeId: "computer-b" });
   fireEvent.click(screen.getByRole("button", { name: "Refresh webpage" }));
   await waitFor(() => expect(api.prepare).toHaveBeenCalledTimes(4));
-  expect(api.prepare).toHaveBeenNthCalledWith(3, { source: { kind: "file", fileId: "notes", nodeId: "worker-b" } });
-  expect(api.prepare).toHaveBeenLastCalledWith({ source: { kind: "file", fileId: "chart", nodeId: "worker-b" } });
+  expect(api.prepare).toHaveBeenNthCalledWith(3, { source: { kind: "file", fileId: "notes", nodeId: "computer-b" } });
+  expect(api.prepare).toHaveBeenLastCalledWith({ source: { kind: "file", fileId: "chart", nodeId: "computer-b" } });
 });
 it("uses the SDK URL for native HTML assets without eagerly copying their bytes", async () => {
   api.prepare.mockResolvedValue({ ...descriptor, metadata: { name: "report.html", mimeType: "text/html", sizeBytes: 12 * 1024 * 1024 } });

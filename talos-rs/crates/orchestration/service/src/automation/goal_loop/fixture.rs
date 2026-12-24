@@ -1,44 +1,48 @@
-//! Materialize fixture input on the same journal as real Worker admission.
+//! Materialize fixture input on the same journal as real execution admission.
 use super::*;
-use talos_worker::agent::automation::test_support::AutomationWorker;
+use crate::agent::automation::test_support::AutomationHarness;
 
 impl TalosService {
-    pub(super) fn automation_worker(&self) -> &AutomationWorker {
-        self.test_worker
+    pub(super) fn automation_harness(&self) -> &AutomationHarness {
+        self.test_runtime
             .get()
-            .expect("fixture Worker was not bound")
+            .expect("fixture execution harness was not bound")
     }
 }
 
 pub(super) struct AutomationStore {
-    product: Arc<DatabaseSessionStore>,
-    pub(super) journal: Arc<talos_agent_store::WorkerExecutionStore>,
+    product: Arc<SqliteSessionStore>,
+    pub(super) journal: Arc<talos_store::SqliteExecutionStore>,
     service: TalosService,
 }
 impl std::ops::Deref for AutomationStore {
-    type Target = DatabaseSessionStore;
+    type Target = SqliteSessionStore;
     fn deref(&self) -> &Self::Target {
         &self.product
     }
 }
 impl AutomationStore {
-    pub(super) fn automation_store(&self) -> talos_agent_store::WorkerAutomationStore {
-        self.service.automation_worker().store()
+    pub(super) fn automation_store(&self) -> talos_store::SqliteExecutionAutomationStore {
+        self.service.automation_harness().store()
     }
-    pub(super) async fn active_turn(&self) -> Option<talos_store::session::AgentActiveTurnRecord> {
+    pub(super) async fn active_turn(&self) -> Option<AgentTurnRef> {
         self.service
             .turns
-            .reconcile_worker_events("alice")
+            .reconcile_execution_events("alice")
             .await
             .unwrap();
-        self.product.get_agent_active_turn("alice").await.unwrap()
+        self.journal
+            .active_turn_state("alice")
+            .await
+            .unwrap()
+            .map(|(id, _)| id)
     }
     pub(super) async fn project_test_events(
         &self,
-        batch: TestWorkerEvents,
-    ) -> TalosResult<WorkerProjectionCommit> {
+        batch: TestExecutionEvents,
+    ) -> TalosResult<DeliveryCommit> {
         let id = batch.events[0].identity.session_id.clone();
-        let events = crate::test_worker::seed_worker_events_with_origin(
+        let events = crate::test_runtime::seed_execution_events_with_origin(
             &self.service.sessions,
             &self.product,
             &self.journal,
@@ -47,10 +51,12 @@ impl AutomationStore {
             batch.automation_origin,
         )
         .await;
-        Ok(WorkerProjectionCommit {
+        Ok(DeliveryCommit {
             events,
-            active_turn: self.product.get_agent_active_turn(&id).await?,
-            cursor: self.product.worker_event_cursor(&id).await?.unwrap(),
+            active_turn: None,
+            cursor: talos_store::test_fixtures::delivery_cursor(&self.journal, &id)
+                .await?
+                .unwrap(),
         })
     }
 }
@@ -58,7 +64,7 @@ impl AutomationStore {
 pub(super) async fn fixture_with_skills(
     skills: impl FnOnce(&TalosService) -> Arc<dyn AutomationSkillResolver>,
 ) -> (TalosService, Arc<AutomationStore>) {
-    let (service, product, journal) = test_application_with_worker(
+    let (service, product, journal) = test_application_with_execution(
         TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
         Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
@@ -76,7 +82,7 @@ pub(super) async fn fixture_with_skills(
             )
             .await
             .unwrap();
-        let record = product.get_session_record(id).await.unwrap().unwrap();
+        let record = service.sessions.load_record(id).await.unwrap().unwrap();
         let context = service
             .sessions
             .build_agent_context(&record, AgentTurnRef::new(id, "fixture"))
@@ -89,16 +95,16 @@ pub(super) async fn fixture_with_skills(
             .await
             .unwrap();
         if let Some(skills) = resolver.take() {
-            service.automation_worker().install(skills);
+            service.automation_harness().install(skills);
         }
         service
-            .automation_worker()
+            .automation_harness()
             .store()
             .register_session(
                 &record.user_id,
                 &context,
                 false,
-                service.automation_worker().coordinator_id(),
+                service.automation_harness().coordinator_id(),
             )
             .await
             .unwrap();

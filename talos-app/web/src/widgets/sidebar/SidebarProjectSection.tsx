@@ -3,6 +3,7 @@ import { ChevronRight, Edit3, Folder, MoreHorizontal } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { cn } from "@/shared/lib/cn";
+import { isProjectRemovalPending } from "@/shared/types/domain";
 import type { ProjectView } from "@/shared/types/ui";
 import { SidebarProjectActionsMenu } from "./SidebarProjectActionsMenu";
 import { SidebarProjectRemoveDialog } from "./SidebarProjectRemoveDialog";
@@ -91,6 +92,21 @@ export function SidebarProjectSection({
       {open ? (
         <div className="mt-1 space-y-1">
           {groups.map((group) => {
+            if (isProjectRemovalPending(group.project)) {
+              const label = t("projectRemovalPending", { name: group.project.name });
+              return (
+                <div key={group.project.id} className="flex h-9 items-center gap-2 px-3 text-sm text-muted">
+                  <span className="min-w-0 flex-1 truncate" title={group.project.directory || label}>{label}</span>
+                  <button
+                    className="text-danger hover:underline"
+                    type="button"
+                    onClick={() => setRemoveProject(group.project)}
+                  >
+                    {t("removeProject")}
+                  </button>
+                </div>
+              );
+            }
             const projectOpen = expandedProjectIds.has(group.project.id);
             return (
               <ProjectGroup

@@ -5,8 +5,7 @@ import { createElectronAppServerClient } from "@talos/sdk-app-server/desktop";
 import { TalosApiError, AppProtocol } from "@talos/sdk-core";
 import { getTalosClient } from "@/shared/api/client";
 import { getDesktopBridge } from "@/shared/api/desktop-client";
-import { withManagementTimeout } from "@/shared/api/desktop-product-owner";
-import { managedWorkerKey } from "@/shared/api/product-queries";
+import { withManagementTimeout } from "@/shared/api/desktop-owner";
 import { useAppStore } from "@/shared/store/app-store";
 import { connectionScope } from "@/shared/store/connection-scope";
 import { mergeLocalComputer } from "./computer-model";
@@ -22,55 +21,81 @@ export function useEnvironmentKey() {
 export function useSelectedComputerId() {
   return useAppStore((state) => state.selectedComputers[connectionScope(state.connection)]);
 }
+function useServerCapabilities(enabled: boolean) {
+  const scope = useProductScope();
+  return useQuery({
+    queryKey: ["talos", scope, "server-capabilities"],
+    queryFn: async (): Promise<AppProtocol.ServerCapabilities> => {
+      const server = await getTalosClient({ service: "server" });
+      if (typeof server.capabilities?.read !== "function") {
+        return { relay: false };
+      }
+      try {
+        return await server.capabilities.read();
+      } catch {
+        return { relay: false };
+      }
+    },
+    enabled,
+    staleTime: Infinity,
+    retry: false,
+  });
+}
+
 /** Read the authorized Web host identity independently of Desktop. */
 function useWebHostComputerId() {
   const scope = useProductScope();
   const auth = useAppStore((state) => state.connection.authStatus);
+  const webReady = !getDesktopBridge() && (auth === "authenticated" || auth === "open");
+  const capabilities = useServerCapabilities(webReady);
   const directory = useComputerList();
   const membership = directory.data?.pages.flatMap((page) => page.data.map((node) => node.nodeId)).sort().join(",");
   return useQuery({
     queryKey: ["talos", scope, "web-host-computer", membership],
-    queryFn: async () => (await (await getTalosClient({ service: "server" })).computers.local()).nodeId,
-    enabled: !getDesktopBridge() && membership !== undefined && (auth === "authenticated" || auth === "open"),
+    queryFn: async () => {
+      try {
+        return (await (await getTalosClient({ service: "server" })).computers.local()).nodeId;
+      } catch (error) {
+        if (error instanceof TalosApiError && error.code === AppProtocol.ErrorCode.ResourceNotFound) {
+          return null;
+        }
+        throw error;
+      }
+    },
+    enabled: webReady && membership !== undefined && capabilities.data?.relay === false,
     retry: false,
   }).data ?? undefined;
 }
 
+function useDirectoryPolling(queryKey: readonly unknown[]) {
+  const client = useQueryClient();
+  return {
+    queryKey,
+    refetchInterval: 5_000,
+    retryDelay: 0,
+    // Only absorb a missed refresh. Initial reads (including placeholders)
+    // and recovery from a failed read keep their single-request timeout.
+    retry: (failures: number, error: unknown) => {
+      if (failures || !(error instanceof TalosApiError) || error.code !== AppProtocol.ErrorCode.Timeout) return false;
+      const state = client.getQueryState(queryKey);
+      return state?.status === "success" && !state.fetchMeta?.fetchMore;
+    },
+  };
+}
+
 export function useComputerList(query = "") {
   const scope = useProductScope();
-  const queryClient = useQueryClient();
-  const managedNodeId = queryClient.getQueryData<AppProtocol.ManagedWorkerResponse>(managedWorkerKey(scope))?.instance?.nodeId;
   const list = useInfiniteQuery({
-    queryKey: ["talos", scope, "computers", query], initialPageParam: null as string | null,
+    ...useDirectoryPolling(["talos", scope, "computers", query]),
+    initialPageParam: null as string | null,
     queryFn: async ({ pageParam }) => {
       const server = await getTalosClient({ service: "server" });
       return withManagementTimeout((signal) => server.computers.list({ query: query || null, cursor: pageParam, limit: 20 }, signal));
     },
-    select: (data) => {
-      let removed = 0;
-      const pages = data.pages.map((page) => {
-        const filtered = page.data.filter((node) => isStandaloneNode(node, managedNodeId));
-        removed += page.data.length - filtered.length;
-        return filtered.length === page.data.length ? page : { ...page, data: filtered };
-      });
-      if (removed === 0) return data;
-      return {
-        ...data,
-        pages: pages.map((page, index) =>
-          index === 0 ? { ...page, total: Math.max(0, page.total - removed) } : page,
-        ),
-      };
-    },
-    getNextPageParam: (page) => page.nextCursor ?? undefined, refetchInterval: 5_000, retry: false,
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
   });
   // Directory observations are memory-only and unusable after a failed read.
   return { ...list, data: list.error ? undefined : list.data };
-}
-function isStandaloneNode(
-  node: AppProtocol.NodeInfo | null | undefined,
-  managedNodeId?: string,
-): node is AppProtocol.NodeInfo {
-  return node != null && node.managedWorkerPhase == null && (!managedNodeId || node.nodeId !== managedNodeId);
 }
 
 function isDirectoryMiss(error: unknown) {
@@ -84,12 +109,13 @@ function isDirectoryMiss(error: unknown) {
 export function useComputer(nodeId: string | undefined, listedNode?: AppProtocol.NodeInfo) {
   const scope = useProductScope();
   const listed = listedNode?.nodeId === nodeId ? listedNode : undefined;
-  const query = useQuery<AppProtocol.NodeInfo>({ queryKey: ["talos", scope, "computer", nodeId],
+  const query = useQuery<AppProtocol.NodeInfo>({
+    ...useDirectoryPolling(["talos", scope, "computer", nodeId]),
     placeholderData: listed,
     queryFn: async () => {
       const server = await getTalosClient({ service: "server" });
       return withManagementTimeout((signal) => server.computers.read({ nodeId: nodeId! }, signal));
-    }, enabled: Boolean(nodeId), refetchInterval: 5_000, retry: false });
+    }, enabled: Boolean(nodeId) });
   // Placeholders only bridge the initial read; failures withdraw cached detail.
   return { ...query, data: query.error ? undefined : query.data };
 }
@@ -98,10 +124,10 @@ export function useComputer(nodeId: string | undefined, listedNode?: AppProtocol
 export function useLocalComputer() {
   const scope = useProductScope();
   const bridge = getDesktopBridge();
-  const runtime = useAppStore((state) => state.connection.workerRuntimeState);
+  const runtime = useAppStore((state) => state.connection.desktopRuntimeState);
   const identity = useQuery({ queryKey: ["talos", scope, "local-computer"], enabled: Boolean(bridge),
-    queryFn: () => createElectronAppServerClient(getDesktopBridge()!).desktop.workerIdentity(), refetchInterval: 5_000, retry: false });
-  return { nodeId: bridge && identity.data ? identity.data.nodeId ?? "embedded" : undefined, runtime, identity };
+    queryFn: () => createElectronAppServerClient(getDesktopBridge()!).desktop.computerIdentity(), refetchInterval: 5_000, retry: false });
+  return { nodeId: bridge && identity.data ? identity.data.nodeId ?? "local" : undefined, runtime, identity };
 }
 
 export function useComputers() {
@@ -113,7 +139,7 @@ export function useComputers() {
   const { nodeId: desktopId, runtime, identity } = useLocalComputer();
   const webHostId = useWebHostComputerId();
   // Desktop identity is local process state, not a replicated Computer directory.
-  const localId = bridge ? desktopId ?? "embedded" : webHostId;
+  const localId = bridge ? desktopId ?? "local" : webHostId;
   const list = useComputerList();
   // This local observation is not cached as a directory record and grants no
   // registration/ownership rights. Desktop owns readiness and its current hardware report.
@@ -121,7 +147,7 @@ export function useComputers() {
     ? list.data?.pages.flatMap((page) => page.data).find((node) => node.nodeId === localId)
     : undefined;
   const local: AppProtocol.NodeInfo | undefined = bridge && localId ? mergeLocalComputer({
-    nodeId: localId, displayName: t("local"), mode: "embedded", endpoint: null,
+    nodeId: localId, displayName: t("local"), mode: "local",
     status: "enabled", health: "unknown", leaseExpiresAt: null, lastHeartbeatAt: null,
     createdAt: 0, updatedAt: 0, ownerUserId: null,
     credentialExpiresAt: null,
@@ -132,11 +158,10 @@ export function useComputers() {
   const nodes = local
     ? [local, ...directoryNodes.filter((node) => node.nodeId !== localId)]
     : directoryNodes;
-  const singleNode = nodes.length === 1 ? nodes[0] : undefined;
-  const singleNodeId = singleNode?.managedWorkerPhase == null ? singleNode?.nodeId : undefined;
+  const singleNodeId = nodes.length === 1 ? nodes[0].nodeId : undefined;
   useEffect(() => {
     if (selectedId === "") return;
-    if (selectedId && !(selectedId === "embedded" && localId && localId !== "embedded")) return;
+    if (selectedId && !(selectedId === "local" && localId && localId !== "local")) return;
     if (localId) {
       select(scope, localId);
     } else if (list.data?.pages[0]?.total === 1 && singleNodeId) {
@@ -145,36 +170,20 @@ export function useComputers() {
   }, [list.data, localId, singleNodeId, scope, select, selectedId]);
   const selected = useComputer(selectedId, directoryNodes.find((node) => node.nodeId === selectedId));
   const clear = useAppStore((state) => state.clearComputer);
-  const queryClient = useQueryClient();
-  const managedNodeId = queryClient.getQueryData<AppProtocol.ManagedWorkerResponse>(managedWorkerKey(scope))?.instance?.nodeId;
-  const selectedIsManaged = Boolean(
-    selectedId && ((managedNodeId && selectedId === managedNodeId) || selected.data?.managedWorkerPhase != null),
-  );
   useEffect(() => {
     if (!selectedId) return;
-    if (selectedIsManaged) {
-      if (localId && localId !== selectedId) {
-        select(scope, localId);
-      } else {
-        clear(scope, selectedId);
-      }
-      return;
-    }
     if (!(bridge && identity.isPending) && !list.error && selectedId !== localId && isDirectoryMiss(selected.error)) {
       clear(scope, selectedId);
     }
-  }, [bridge, clear, identity.isPending, list.error, localId, scope, select, selected.error, selectedId, selectedIsManaged]);
-  const selectedNode = selectedIsManaged
-    ? undefined
-    : selectedId === localId && local
-      ? mergeLocalComputer(local, !list.error ? selected.data : undefined)
-      : list.data ? selected.data : undefined;
-  const effectiveSelectedId = selectedIsManaged ? "" : selectedId;
+  }, [bridge, clear, identity.isPending, list.error, localId, scope, selected.error, selectedId]);
+  const selectedNode = selectedId === localId && local
+    ? mergeLocalComputer(local, !list.error ? selected.data : undefined)
+    : list.data ? selected.data : undefined;
   const quickNodes = [...new Map([selectedNode, ...nodes.filter((node) => node.nodeId !== selectedNode?.nodeId)]
-    .filter((node): node is AppProtocol.NodeInfo => isStandaloneNode(node, managedNodeId))
+    .filter((node): node is AppProtocol.NodeInfo => node != null)
     .map((node) => [node.nodeId, node])).values()]
     .sort((a, b) => Number(b.nodeId === localId) - Number(a.nodeId === localId)).slice(0, 3);
-  return { scope, selectedId: effectiveSelectedId, selected: selectedNode, localId, serverWorkerId: webHostId, localNode: local, nodes, quickNodes,
+  return { scope, selectedId, selected: selectedNode, localId, localNode: local, nodes, quickNodes,
     total: list.data?.pages[0]?.total ?? nodes.length, list, runtime, identity,
     error: list.error ?? selected.error ?? identity.error,
     select: (nodeId: string) => select(scope, nodeId),
@@ -192,11 +201,12 @@ export function useCanManageComputer() {
   if (nodeId && nodeId === desktop.nodeId) return true;
   if (getDesktopBridge() && desktop.identity.isPending) return undefined;
   if (isDirectoryMiss(query.error)) return false;
+  if (query.error) return { error: query.error, pending: query.isFetching, onRetry: () => void query.refetch() };
   if (query.isPending) return undefined;
   if (!data) return false;
   if (data.ownerUserId) return data.ownerUserId === connection.userId;
   // Only the backend's current-host identity grants access to an unregistered
-  // local Worker. Deployment mode is not an ownership or authorization proof.
-  if (data.nodeId !== "embedded") return false;
-  return connection.authStatus === "open" || connection.authRole === "admin" || webHostId === "embedded";
+  // local Computer. Deployment mode is not an ownership or authorization proof.
+  if (data.nodeId !== "local") return false;
+  return connection.authStatus === "open" || connection.authRole === "admin" || webHostId === "local";
 }

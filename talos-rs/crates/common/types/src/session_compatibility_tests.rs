@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 
 fn legacy_session() -> Value {
     json!({
-        "nodeId": "embedded", "id": "session-1", "sessionKind": "standard",
+        "nodeId": "local", "id": "session-1", "sessionKind": "standard",
         "title": "Legacy conversation", "userId": "user-1",
         "sourceType": "http", "sourceProvider": "sdk",
         "modelSelection": {"modelRef": {"provider": "mock", "id": "test"}, "reasoningEffort": null},
@@ -31,7 +31,7 @@ fn ordinary_session_get_and_list_preserve_legacy_wire_shape() {
 }
 
 #[test]
-fn personal_agent_identity_survives_session_wire_roundtrip() {
+fn agent_identity_survives_session_wire_roundtrip() {
     let mut wire = legacy_session();
     wire["agentId"] = json!("reviewer");
     let session: SessionInfo = serde_json::from_value(wire.clone()).unwrap();

@@ -1,8 +1,9 @@
+use agent_protocol::SessionTimelineRequest as Query;
 use std::sync::Arc;
 
 use talos_agent_api::{AgentTurnRef, TimelineEvent};
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::session::{AgentActiveTurnRecord, AgentEventRecord, AgentExecutionStore};
+use talos_store::session::AgentEventRecord;
 use tokio::sync::broadcast;
 
 use super::{mapping::map_timeline_record, TimelineEventId};
@@ -10,46 +11,47 @@ use super::{mapping::map_timeline_record, TimelineEventId};
 const MAX_TIMELINE_READ_LIMIT: usize = 10_000;
 
 /// Service-owned read and publication boundary for committed Agent facts.
-///
-/// This service never writes execution facts. `AgentExecutionStore` transactions
-/// are their unique durable owner; callers may publish only records returned by
-/// a successful commit. Gateway and clients receive the resulting
-/// `TimelineEvent` without another business-event envelope.
+/// The execution environment supplies both history and active state.
 #[derive(Clone)]
 pub struct TimelineEventService {
-    pub(super) execution_store: Arc<dyn AgentExecutionStore>,
+    pub(crate) sessions: Option<Arc<crate::session::SessionService>>,
+    pub(crate) source: Option<(
+        Arc<dyn crate::coordinator::AgentCoordinator>,
+        agent_protocol::AgentSessionContext,
+    )>,
+    #[cfg(test)]
+    pub(super) execution_store: Arc<talos_store::session::SqliteSessionStore>,
+    #[cfg(test)]
+    pub(crate) probe: Arc<crate::test_support::counting_storage::JournalProbe>,
     live_tx: broadcast::Sender<TimelineEvent>,
     pub(super) active_tx: broadcast::Sender<talos_agent_api::SessionActiveTurnChangedNotification>,
 }
 
 impl TimelineEventService {
     pub(crate) async fn history_generation(&self, session_id: &str) -> TalosResult<Option<u64>> {
-        self.execution_store.history_generation(session_id).await
+        if self.sessions.is_some() {
+            let (environment, _, scope) = self.local_timeline_target(session_id).await?;
+            return Ok(environment
+                .read_session_execution_state(scope)
+                .await?
+                .map(|state| state.history_cursor.history_generation));
+        }
+        let (environment, scope) = self.history_source(session_id).await?;
+        Ok(environment
+            .read_session_execution_state(scope)
+            .await?
+            .map(|state| state.history_cursor.history_generation))
     }
 
-    pub(crate) fn supports_history_supplements(&self) -> bool {
-        self.execution_store.supports_history_supplements()
-    }
-    pub(crate) async fn read_terminal_history_supplement(
-        &self,
-        identity: &AgentTurnRef,
-    ) -> TalosResult<Option<talos_agent_api::trajectory::SessionHistorySupplement>> {
-        self.execution_store
-            .read_terminal_history_supplement(identity)
-            .await
-    }
-
-    pub(crate) async fn read_execution_payload(
-        &self,
-        identity: &AgentTurnRef,
-        payload_id: &str,
-    ) -> TalosResult<Option<String>> {
-        self.execution_store
-            .read_execution_payload(identity, payload_id)
-            .await
-    }
-    pub fn new(execution_store: Arc<dyn AgentExecutionStore>) -> Self {
+    pub fn new(
+        #[cfg(test)] execution_store: Arc<talos_store::session::SqliteSessionStore>,
+    ) -> Self {
         Self {
+            #[cfg(test)]
+            probe: Default::default(),
+            source: None,
+            sessions: None,
+            #[cfg(test)]
             execution_store,
             live_tx: broadcast::channel(1_024).0,
             active_tx: broadcast::channel(128).0,
@@ -65,17 +67,9 @@ impl TimelineEventService {
         let after_event_seq = match after_event_id {
             Some(event_id) => {
                 let event_seq = event_id.event_seq()?;
-                let cursor_event = self
-                    .execution_store
-                    .get_timeline_event(event_seq)
+                self.get_event(session_id, event_seq)
                     .await?
                     .ok_or_else(expired_cursor_error)?;
-                if cursor_event.event.identity().session_id != session_id {
-                    return Err(TalosError::new(
-                        ErrorCode::InvalidCursor,
-                        "timeline cursor belongs to another Session",
-                    ));
-                }
                 Some(event_seq)
             }
             None => None,
@@ -90,17 +84,62 @@ impl TimelineEventService {
         consumed: i64,
         limit: usize,
     ) -> TalosResult<Vec<TimelineEvent>> {
-        self.execution_store
-            .list_timeline_events_after(
+        let limit = limit.clamp(1, MAX_TIMELINE_READ_LIMIT);
+        let (coordinator, scope) = self.history_source(session_id).await?;
+        let positions = self
+            .positions(
                 session_id,
-                consumed,
-                limit.clamp(1, MAX_TIMELINE_READ_LIMIT),
+                Query {
+                    after: Some(consumed),
+                    limit: Some(limit as u32),
+                    ..Default::default()
+                },
             )
+            .await?;
+        self.read_replay_bodies((coordinator.as_ref(), &scope), positions)
             .await
-            .map(|records| records.into_iter().map(map_timeline_record).collect())
     }
 
-    /// Reduce canonical facts through an exact durable Turn tail for history or recovery.
+    pub(crate) async fn history_source(
+        &self,
+        id: &str,
+    ) -> TalosResult<(
+        Arc<dyn crate::coordinator::AgentCoordinator>,
+        agent_protocol::AgentSessionContext,
+    )> {
+        if let Some(source) = &self.source {
+            if source.1.session_id != id {
+                return Err(TalosError::authorization_denied());
+            }
+            return Ok(source.clone());
+        }
+        if let Some(sessions) = &self.sessions {
+            let binding = sessions
+                .load_binding(id)
+                .await?
+                .ok_or_else(expired_cursor_error)?;
+            let scope = sessions.build_agent_session_context(&binding).await?;
+            return Ok((sessions.coordinator.clone(), scope));
+        }
+        #[cfg(test)]
+        if self.sessions.is_none() {
+            let journal = self.execution_store.test_journal().await;
+            return Ok((
+                Arc::new(crate::test_support::JournalCoordinator {
+                    delegate: crate::test_support::NoopAgentCoordinator,
+                    execution: journal.execution.clone(),
+                    probe: self.probe.clone(),
+                }),
+                agent_protocol::AgentSessionContext {
+                    session_id: id.into(),
+                    ..talos_store::test_fixtures::session()
+                },
+            ));
+        }
+        Err(expired_cursor_error())
+    }
+
+    #[cfg(test)]
     pub(crate) async fn turn_checkpoint(
         &self,
         identity: &AgentTurnRef,
@@ -122,28 +161,51 @@ impl TimelineEventService {
     )> {
         let mut pending_input = None;
         let mut reducer = agent_protocol::AgentEventReducer::new(identity.clone());
-        super::turn_events::scan_turn_events_through(
-            self.execution_store.as_ref(),
-            identity,
-            through_event_seq,
-            |record| {
-                if let talos_agent_api::AgentEventPayload::WaitingForInput(pending) =
-                    &record.event.payload
-                {
-                    pending_input = Some(pending.clone());
+        let mut apply = |event: talos_agent_api::AgentEvent| {
+            if let talos_agent_api::AgentEventPayload::WaitingForInput(pending) = &event.payload {
+                pending_input = Some(pending.clone());
+            }
+            reducer.apply(event)
+        };
+        let (coordinator, scope) = self.history_source(&identity.session_id).await?;
+        let sequence = self
+            .get_event(&identity.session_id, through_event_seq)
+            .await?
+            .filter(|row| &row.identity == identity)
+            .and_then(|row| row.sequence)
+            .ok_or_else(|| TalosError::internal("Active Turn position is missing."))?;
+        let complete = self
+            .scan_history((coordinator.as_ref(), &scope), identity, 1, |fact| {
+                if fact.event.identity != *identity {
+                    return Ok(false);
                 }
-                reducer.apply(record.event)
-            },
-        )
-        .await?;
+                let at_tail = fact.event.sequence == sequence;
+                apply(fact.event)?;
+                Ok(at_tail)
+            })
+            .await?;
+        if !complete {
+            return Err(TalosError::new(
+                ErrorCode::EventCursorExpired,
+                "Active Turn is no longer available.",
+            ));
+        }
         Ok((reducer.into_checkpoint(), pending_input))
     }
 
     pub async fn latest_event_id(&self, session_id: &str) -> TalosResult<Option<TimelineEventId>> {
-        self.execution_store
-            .get_latest_timeline_event_seq(session_id)
-            .await
-            .map(|event_seq| event_seq.map(TimelineEventId::from_seq))
+        Ok(self
+            .timeline(
+                session_id,
+                Query {
+                    latest: true,
+                    ..Default::default()
+                },
+            )
+            .await?
+            .positions
+            .first()
+            .map(|row| TimelineEventId::from_seq(row.event_seq)))
     }
 
     pub(crate) async fn turn_notices(
@@ -151,10 +213,29 @@ impl TimelineEventService {
         identities: &[AgentTurnRef],
         through_event_seq: i64,
     ) -> TalosResult<Vec<TimelineEvent>> {
-        self.execution_store
-            .list_turn_notices(identities, through_event_seq)
-            .await
-            .map(|records| records.into_iter().map(map_timeline_record).collect())
+        let Some(first) = identities.first() else {
+            return Ok(Vec::new());
+        };
+        if identities
+            .iter()
+            .any(|id| id.session_id != first.session_id)
+        {
+            return Err(TalosError::authorization_denied());
+        }
+        Ok(self
+            .positions(
+                &first.session_id,
+                Query {
+                    notices_only: true,
+                    through: Some(through_event_seq),
+                    turn_ids: identities.iter().map(|id| id.turn_id.clone()).collect(),
+                    ..Default::default()
+                },
+            )
+            .await?
+            .into_iter()
+            .filter_map(|row| row.notice.map(map_timeline_record))
+            .collect())
     }
 
     pub(crate) async fn unadmitted_placement_notices(
@@ -164,42 +245,45 @@ impl TimelineEventService {
         through_event_seq: i64,
         high_water: i64,
     ) -> TalosResult<Vec<TimelineEvent>> {
-        self.execution_store
-            .list_unadmitted_placement_notices(
+        Ok(self
+            .positions(
                 session_id,
-                after_event_seq,
-                through_event_seq,
-                high_water,
+                Query {
+                    notices_only: true,
+                    unadmitted_only: true,
+                    high_water: Some(high_water),
+                    after: Some(after_event_seq),
+                    through: Some(through_event_seq.min(high_water)),
+                    ..Default::default()
+                },
             )
-            .await
-            .map(|records| records.into_iter().map(map_timeline_record).collect())
+            .await?
+            .into_iter()
+            .filter_map(|row| row.notice.map(map_timeline_record))
+            .collect())
     }
 
-    pub(crate) async fn get_event(&self, event_seq: i64) -> TalosResult<Option<TimelineEvent>> {
-        self.execution_store
-            .get_timeline_event(event_seq)
-            .await
-            .map(|record| record.map(map_timeline_record))
+    pub(crate) async fn get_event(
+        &self,
+        session_id: &str,
+        event_seq: i64,
+    ) -> TalosResult<Option<talos_store::session::agent_execution::TimelinePosition>> {
+        Ok(self
+            .positions(
+                session_id,
+                Query {
+                    after: Some(event_seq.saturating_sub(1)),
+                    through: Some(event_seq),
+                    limit: Some(1),
+                    ..Default::default()
+                },
+            )
+            .await?
+            .pop())
     }
 
     pub fn subscribe_live_events(&self) -> broadcast::Receiver<TimelineEvent> {
         self.live_tx.subscribe()
-    }
-
-    /// Wake existing subscribers after synchronized facts commit. The durable
-    /// local Timeline remains authoritative; its existing gap replay fills all
-    /// intervening records instead of publishing a second business event model.
-    pub async fn publish_imported(&self, session_id: &str) -> TalosResult<()> {
-        if let Some(seq) = self
-            .execution_store
-            .get_latest_timeline_event_seq(session_id)
-            .await?
-        {
-            if let Some(record) = self.execution_store.get_timeline_event(seq).await? {
-                let _ = self.live_tx.send(map_timeline_record(record));
-            }
-        }
-        self.publish_active_turn(session_id).await
     }
 
     pub(crate) async fn publish_active_turn(&self, session_id: &str) -> TalosResult<()> {
@@ -231,71 +315,90 @@ impl TimelineEventService {
         &self,
         notice: talos_agent_api::TimelineSystemNotice,
     ) -> TalosResult<TimelineEvent> {
-        let record = self.execution_store.append_timeline_notice(notice).await?;
-        let event = map_timeline_record(record);
-        // No current subscribers is normal; replay retains the committed notice.
-        let _ = self.live_tx.send(event.clone());
+        let key = match &notice.notice.content {
+            talos_agent_api::SystemNoticeContent::GitPlacement(p) => Some(
+                if matches!(p.status, talos_agent_api::GitPlacementStatus::Started) {
+                    "placement-started"
+                } else {
+                    "placement-finished"
+                }
+                .into(),
+            ),
+            _ => None,
+        };
+        let (event, inserted) = self.append_notice(notice, key).await?;
+        if inserted {
+            let _ = self.live_tx.send(event.clone());
+        }
         Ok(event)
     }
 
     pub(crate) async fn publish_settlement_warning(
         &self,
-        fact: &talos_store::session::WorkerSettlementRecord,
+        fact: &crate::timeline::delivery::PendingEffect,
         warning: talos_agent_api::AgentSystemNotice,
     ) -> TalosResult<bool> {
-        let Some(record) = self
-            .execution_store
-            .append_settlement_warning(fact, warning)
-            .await?
-        else {
-            return Ok(false);
-        };
-        let _ = self.live_tx.send(map_timeline_record(record));
-        Ok(true)
+        if self.history_generation(&fact.identity.session_id).await? != Some(fact.cursor.generation)
+        {
+            return Err(expired_cursor_error());
+        }
+        let key = format!(
+            "warning:{}:{}",
+            fact.cursor.offset,
+            serde_json::to_string(&warning).map_err(|_| expired_cursor_error())?
+        );
+        let (event, inserted) = self
+            .append_notice(
+                talos_agent_api::TimelineSystemNotice {
+                    identity: fact.identity.clone(),
+                    occurred_at: fact.occurred_at,
+                    notice: warning,
+                },
+                Some(key),
+            )
+            .await?;
+        if inserted {
+            let _ = self.live_tx.send(event);
+        }
+        Ok(inserted)
     }
 
     /// Publish only the notice newly committed with this settlement receipt.
-    pub(crate) async fn complete_worker_settlement_with_notice(
+    pub(crate) async fn complete_settlement_with_notice(
         &self,
         cursor: &agent_protocol::AgentSessionEventCursor,
         notice: talos_agent_api::TimelineSystemNotice,
     ) -> TalosResult<bool> {
-        let Some(record) = self
-            .execution_store
-            .complete_worker_settlement_with_notice(cursor, notice)
-            .await?
-        else {
-            return Ok(false);
-        };
-        let _ = self.live_tx.send(map_timeline_record(record));
-        Ok(true)
+        if notice.identity.session_id != cursor.session_id
+            || self.history_generation(&cursor.session_id).await? != Some(cursor.generation)
+        {
+            return Err(expired_cursor_error());
+        }
+        let (event, inserted) = self
+            .append_notice(notice, Some(format!("settled:{}", cursor.offset)))
+            .await?;
+        self.complete_settlement(cursor).await?;
+        if inserted {
+            let _ = self.live_tx.send(event);
+        }
+        Ok(inserted)
     }
 
     pub(crate) async fn display_active_turn(
         &self,
         session_id: &str,
     ) -> TalosResult<Option<talos_agent_api::TimelineActiveTurn>> {
-        let mut active = self
-            .get_active_turn(session_id)
-            .await?
-            .map(super::mapping::map_timeline_active_turn);
-        if let Some(active) = active.as_mut() {
-            let mut origins = self
-                .read_input_origins(std::slice::from_ref(&active.identity))
-                .await?;
-            active.automation_input = origins.remove(&(
-                active.identity.session_id.clone(),
-                active.identity.turn_id.clone(),
-            ));
-        }
-        Ok(active)
-    }
-
-    pub(crate) async fn get_active_turn(
-        &self,
-        session_id: &str,
-    ) -> TalosResult<Option<AgentActiveTurnRecord>> {
-        self.execution_store.get_agent_active_turn(session_id).await
+        self.timeline(
+            session_id,
+            Query {
+                active: true,
+                ..Default::default()
+            },
+        )
+        .await?
+        .active_json
+        .map(|raw| serde_json::from_str(&raw).map_err(|_| expired_cursor_error()))
+        .transpose()
     }
 
     pub(crate) async fn list_latest_terminal_events(
@@ -303,14 +406,21 @@ impl TimelineEventService {
         session_id: &str,
         before_event_seq: Option<i64>,
         limit: usize,
-    ) -> TalosResult<Vec<AgentEventRecord>> {
-        self.execution_store
-            .list_latest_agent_terminal_events(
+    ) -> TalosResult<Vec<talos_store::session::agent_execution::TimelinePosition>> {
+        let mut rows = self
+            .positions(
                 session_id,
-                before_event_seq,
-                limit.clamp(1, MAX_TIMELINE_READ_LIMIT),
+                Query {
+                    terminals_only: true,
+                    descending: true,
+                    through: before_event_seq.map(|v| v.saturating_sub(1)),
+                    limit: Some(limit as u32),
+                    ..Default::default()
+                },
             )
-            .await
+            .await?;
+        rows.reverse();
+        Ok(rows)
     }
 
     pub(crate) async fn list_terminal_events_after(
@@ -319,15 +429,18 @@ impl TimelineEventService {
         after_event_seq: i64,
         through_event_seq: Option<i64>,
         limit: usize,
-    ) -> TalosResult<Vec<AgentEventRecord>> {
-        self.execution_store
-            .list_agent_terminal_events_after(
-                session_id,
-                after_event_seq,
-                through_event_seq,
-                limit.clamp(1, MAX_TIMELINE_READ_LIMIT),
-            )
-            .await
+    ) -> TalosResult<Vec<talos_store::session::agent_execution::TimelinePosition>> {
+        self.positions(
+            session_id,
+            Query {
+                terminals_only: true,
+                after: Some(after_event_seq),
+                through: through_event_seq,
+                limit: Some(limit as u32),
+                ..Default::default()
+            },
+        )
+        .await
     }
 
     /// Publish records returned by one successful Store commit.
@@ -346,7 +459,7 @@ impl TimelineEventService {
     }
 }
 
-fn expired_cursor_error() -> TalosError {
+pub(super) fn expired_cursor_error() -> TalosError {
     TalosError::new(
         ErrorCode::EventCursorExpired,
         "timeline cursor is not available in canonical Agent history",
@@ -356,3 +469,10 @@ fn expired_cursor_error() -> TalosError {
 #[cfg(test)]
 #[path = "event_log_tests.rs"]
 mod tests;
+
+#[cfg(not(test))]
+impl Default for TimelineEventService {
+    fn default() -> Self {
+        Self::new()
+    }
+}

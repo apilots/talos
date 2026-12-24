@@ -1,4 +1,4 @@
-//! Shared-home Session fence used by embedded coordination and Worker execution.
+//! Shared-home Session fence used by embedded coordination and execution runtime.
 //!
 //! The OS file lock is the source of truth. File contents exist only so a
 //! refused caller can say who holds the session. The kernel releases the lock

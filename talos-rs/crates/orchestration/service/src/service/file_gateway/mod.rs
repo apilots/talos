@@ -1,8 +1,8 @@
 //! Route authorized file operations to the owning Manager. This layer has no
 //! storage configuration, object keys, or filesystem access.
-use crate::access::{worker_environment_context as context, ResourceAccessService};
+use crate::access::{environment_context as context, ResourceAccessService};
 use crate::{Actor, FileByteStream, FileContent};
-use agent_protocol::{managed_files::*, WorkerEnvironment};
+use agent_protocol::{managed_files::*, NodeEnvironment};
 use std::{ops::Range, sync::Arc};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::*;
@@ -11,19 +11,6 @@ use talos_types::*;
 pub struct FileGateway {
     pub(super) limits: talos_config::FileStorageLimits,
     pub(super) access: ResourceAccessService,
-    pub(super) nodes: crate::ProductNodeAccess,
-}
-
-struct WorkerFiles {
-    worker: Arc<dyn WorkerEnvironment>,
-    _admission: Option<tokio::sync::OwnedRwLockReadGuard<()>>,
-}
-
-impl std::ops::Deref for WorkerFiles {
-    type Target = dyn WorkerEnvironment;
-    fn deref(&self) -> &Self::Target {
-        self.worker.as_ref()
-    }
 }
 
 impl FileGateway {
@@ -32,7 +19,10 @@ impl FileGateway {
     }
 
     pub(in crate::service) fn selected(actor: &Actor) -> &str {
-        actor.selected_computer.as_deref().unwrap_or("embedded")
+        actor
+            .selected_computer
+            .as_deref()
+            .unwrap_or(LOCAL_COMPUTER_ID)
     }
 
     async fn destination(
@@ -41,40 +31,29 @@ impl FileGateway {
         scope: Option<&FileScope>,
         session_id: Option<&str>,
     ) -> TalosResult<String> {
-        let project = match scope {
-            Some(FileScope::Project { project_id }) => Some(
-                self.access
-                    .get_project(actor, project_id)
-                    .await?
-                    .execution_node_id,
-            ),
-            _ => None,
+        let has_project = match scope {
+            Some(FileScope::Project { project_id }) => {
+                self.access.ensure_project_access(actor, project_id).await?;
+                true
+            }
+            _ => false,
         };
         if let Some(id) = session_id {
-            let session = self.access.load_history_session(actor, id).await?;
-            if project.is_some_and(|node| node != session.execution_node_id) {
-                return Err(TalosError::new(
-                    ErrorCode::ResourceNotFound,
-                    "Session unavailable.",
-                ));
-            }
-            return Ok(session.execution_node_id);
+            let _session = self.access.load_history_session(actor, id).await?;
+            return Ok(LOCAL_COMPUTER_ID.to_owned());
         }
-        Ok(project.unwrap_or_else(|| Self::selected(actor).to_owned()))
+        if has_project {
+            return Ok(LOCAL_COMPUTER_ID.to_owned());
+        }
+        Ok(Self::selected(actor).to_owned())
     }
 
-    async fn worker(&self, actor: &Actor, node: &str) -> TalosResult<WorkerFiles> {
-        self.access.ensure_worker_access(actor, node).await?;
-        let admission = self.nodes.acquire_managed_worker(actor, node).await?;
-        let worker = self
-            .access
-            .coordinator()
-            .worker_environment(node, &actor.user_id)
-            .await?;
-        Ok(WorkerFiles {
-            worker,
-            _admission: admission,
-        })
+    async fn environment(
+        &self,
+        actor: &Actor,
+        node: &str,
+    ) -> TalosResult<Arc<dyn NodeEnvironment>> {
+        self.access.local_environment(actor, node).await
     }
 
     pub async fn upload(
@@ -84,7 +63,7 @@ impl FileGateway {
         body: FileByteStream,
     ) -> TalosResult<FileUploadResponse> {
         let node = self.destination(actor, Some(&request.scope), None).await?;
-        self.worker(actor, &node)
+        self.environment(actor, &node)
             .await?
             .upload_file_stream(context(actor), request, body)
             .await
@@ -98,7 +77,7 @@ impl FileGateway {
         let node = self
             .destination(actor, request.scope.as_ref(), request.session_id.as_deref())
             .await?;
-        self.worker(actor, &node)
+        self.environment(actor, &node)
             .await?
             .list_files(context(actor), ManagedFileQuery { request })
             .await
@@ -111,7 +90,7 @@ impl FileGateway {
     ) -> TalosResult<FileReadResponse> {
         let id = request.file_id.clone();
         let file = self
-            .worker(actor, Self::selected(actor))
+            .environment(actor, Self::selected(actor))
             .await?
             .read_file(context(actor), request)
             .await?;
@@ -131,7 +110,7 @@ impl FileGateway {
     ) -> TalosResult<FileUpdateResponse> {
         Ok(FileUpdateResponse {
             file: self
-                .worker(actor, Self::selected(actor))
+                .environment(actor, Self::selected(actor))
                 .await?
                 .update_file(context(actor), request)
                 .await?,
@@ -143,26 +122,9 @@ impl FileGateway {
         actor: &Actor,
         request: FileDeleteRequest,
     ) -> TalosResult<FileDeleteResponse> {
-        self.worker(actor, Self::selected(actor))
+        self.environment(actor, Self::selected(actor))
             .await?
             .delete_file(context(actor), request)
-            .await
-    }
-
-    pub async fn ensure_project_has_no_files(
-        &self,
-        actor: &Actor,
-        project_id: &str,
-    ) -> TalosResult<()> {
-        let project = self.access.get_project(actor, project_id).await?;
-        self.worker(actor, &project.execution_node_id)
-            .await?
-            .check_project_files(
-                context(actor),
-                ManagedFileProject {
-                    project_id: project_id.to_owned(),
-                },
-            )
             .await
     }
 
@@ -172,8 +134,8 @@ impl FileGateway {
         id: &str,
         range: Range<u64>,
     ) -> TalosResult<FileContent> {
-        let worker = self.worker(actor, Self::selected(actor)).await?;
-        read_range(&*worker, context(actor), id, range, false).await
+        let environment = self.environment(actor, Self::selected(actor)).await?;
+        read_range(&*environment, context(actor), id, range, false).await
     }
 
     pub async fn read_content(
@@ -181,7 +143,7 @@ impl FileGateway {
         actor: &Actor,
         request: FileReadRequest,
     ) -> TalosResult<FileContent> {
-        self.worker(actor, Self::selected(actor))
+        self.environment(actor, Self::selected(actor))
             .await?
             .read_file_content(
                 context(actor),

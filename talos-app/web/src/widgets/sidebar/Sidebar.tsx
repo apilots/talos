@@ -24,6 +24,7 @@ type AuthConnectionState = {
 interface SidebarProps {
   computer?: import("@talos/sdk-core").AppProtocol.NodeInfo;
   computerEntry?: ReactNode;
+  workspaceError?: ReactNode;
   showAccount?: boolean;
   pinnedSessions?: SidebarSessionItem[];
   chats: SidebarSessionItem[];
@@ -46,6 +47,7 @@ interface SidebarProps {
 export function Sidebar({
   computer,
   computerEntry,
+  workspaceError,
   showAccount = true,
   pinnedSessions = [],
   chats,
@@ -170,34 +172,36 @@ export function Sidebar({
             {apiErrorMessage(pinError)}
           </div>
         ) : null}
-        <SidebarPinnedSection
-          currentPath={currentPath}
-          onDeleteSession={setSessionPendingDelete}
-          onSelectSession={onSelectThread}
-          onTogglePinSession={onTogglePinSession ? handleTogglePinSession : undefined}
-          pendingPinSessionIds={pendingPinSessionIds}
-          sessions={pinnedSessions}
-        />
-        <SidebarProjectSection
-          currentPath={currentPath}
-          groups={projectGroups}
-          onDeleteSession={setSessionPendingDelete}
-          onCreateProjectThread={onCreateProjectThread}
-          onRemoveProject={onRemoveProject}
-          onRenameProject={onRenameProject}
-          onSelectSession={onSelectThread}
-          onTogglePinSession={onTogglePinSession ? handleTogglePinSession : undefined}
-          pendingPinSessionIds={pendingPinSessionIds}
-          projectActionPending={projectActionPending}
-        />
-        <SidebarChatsSection
-          currentPath={currentPath}
-          onDeleteSession={setSessionPendingDelete}
-          onSelectSession={onSelectThread}
-          onTogglePinSession={onTogglePinSession ? handleTogglePinSession : undefined}
-          pendingPinSessionIds={pendingPinSessionIds}
-          sessions={chats}
-        />
+        {workspaceError ?? <>
+          <SidebarPinnedSection
+            currentPath={currentPath}
+            onDeleteSession={setSessionPendingDelete}
+            onSelectSession={onSelectThread}
+            onTogglePinSession={onTogglePinSession ? handleTogglePinSession : undefined}
+            pendingPinSessionIds={pendingPinSessionIds}
+            sessions={pinnedSessions}
+          />
+          <SidebarProjectSection
+            currentPath={currentPath}
+            groups={projectGroups}
+            onDeleteSession={setSessionPendingDelete}
+            onCreateProjectThread={onCreateProjectThread}
+            onRemoveProject={onRemoveProject}
+            onRenameProject={onRenameProject}
+            onSelectSession={onSelectThread}
+            onTogglePinSession={onTogglePinSession ? handleTogglePinSession : undefined}
+            pendingPinSessionIds={pendingPinSessionIds}
+            projectActionPending={projectActionPending}
+          />
+          <SidebarChatsSection
+            currentPath={currentPath}
+            onDeleteSession={setSessionPendingDelete}
+            onSelectSession={onSelectThread}
+            onTogglePinSession={onTogglePinSession ? handleTogglePinSession : undefined}
+            pendingPinSessionIds={pendingPinSessionIds}
+            sessions={chats}
+          />
+        </>}
       </div>
 
       {showAccount ? <SidebarAccountMenu

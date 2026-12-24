@@ -3,28 +3,13 @@ use talos_store::session::SessionRecord;
 
 use super::SessionService;
 
+#[derive(Default)]
 pub(super) struct SessionExecutionOwnership {
     peer_id: Option<String>,
-    node_type: talos_types::NodeType,
-}
-impl Default for SessionExecutionOwnership {
-    fn default() -> Self {
-        Self {
-            peer_id: None,
-            node_type: talos_types::NodeType::Managed,
-        }
-    }
 }
 
 impl SessionService {
-    pub(crate) fn set_node_type(&self, owner: talos_types::NodeType) {
-        self.ownership
-            .write()
-            .expect("Session execution ownership lock")
-            .node_type = owner;
-    }
-
-    pub(crate) async fn supports_worker_execution(&self, session_id: &str) -> TalosResult<bool> {
+    pub(crate) async fn supports_execution(&self, session_id: &str) -> TalosResult<bool> {
         match self.ensure_execution_supported(session_id).await {
             Ok(()) => Ok(true),
             Err(error) if error.is_code(ErrorCode::InvalidRequest) => Ok(false),
@@ -37,9 +22,7 @@ impl SessionService {
         actor: &crate::Actor,
         session_id: &str,
     ) -> TalosResult<()> {
-        if actor.request_origin == talos_auth::ProductRequestOrigin::RemoteProduct
-            && !self.supports_worker_execution(session_id).await?
-        {
+        if actor.request_origin.is_remote() && !self.supports_execution(session_id).await? {
             return Err(TalosError::new(
                 ErrorCode::ResourceNotFound,
                 "Session was not found.",
@@ -49,86 +32,40 @@ impl SessionService {
     }
 
     pub(crate) async fn product_history_generation(&self, session_id: &str) -> TalosResult<u64> {
+        let record = self.load_binding(session_id).await?.ok_or_else(|| {
+            TalosError::new(ErrorCode::ResourceNotFound, "Session was not found.")
+        })?;
+        let context = self.build_agent_session_context(&record).await?;
         Ok(self
-            .session_store
-            .get_history_cursor(session_id)
+            .coordinator
+            .read_session_execution_state(context)
             .await?
-            .unwrap_or_default()
-            .history_generation)
+            .map_or(0, |state| state.history_cursor.history_generation))
     }
 
     pub(crate) async fn ensure_execution_supported(&self, session_id: &str) -> TalosResult<()> {
         self.session_store
-            .ensure_worker_execution_session(session_id)
+            .ensure_execution_session(session_id)
             .await?;
         Ok(())
     }
 
-    pub(crate) async fn ensure_execution_product_binding(
+    pub(crate) async fn ensure_session_idle(
         &self,
         record: &SessionRecord,
-    ) -> TalosResult<()> {
-        if record.execution_node_id == "embedded" {
-            return Ok(());
-        }
-        let owner = self
-            .ownership
-            .read()
-            .expect("Session execution ownership lock")
-            .node_type;
-        if owner == talos_types::NodeType::Personal {
-            return Err(TalosError::new(
-                ErrorCode::PermissionDenied,
-                "Personal products execute only their embedded Worker.",
-            ));
-        }
-        let nodes = self.managed_nodes.as_ref().ok_or_else(|| {
-            TalosError::new(
-                ErrorCode::PermissionDenied,
-                "This product has no registered Worker authority.",
-            )
-        })?;
-        nodes
-            .ensure_execution_node_type(&record.execution_node_id, &record.user_id, owner)
-            .await
-    }
-
-    pub(crate) async fn execution_node_permanently_removed(
-        &self,
-        record: &SessionRecord,
-    ) -> TalosResult<bool> {
-        if record.execution_node_id == "embedded"
-            || self
-                .ownership
-                .read()
-                .expect("Session execution ownership lock")
-                .node_type
-                != talos_types::NodeType::Managed
-        {
-            return Ok(false);
-        }
-        match &self.managed_nodes {
-            Some(nodes) => {
-                nodes
-                    .execution_node_permanently_removed(&record.execution_node_id, &record.user_id)
-                    .await
-            }
-            None => Ok(false),
-        }
-    }
-
-    pub(crate) async fn ensure_worker_idle(
-        &self,
-        record: &SessionRecord,
-    ) -> TalosResult<talos_types::SessionHistoryCursor> {
-        self.ensure_execution_product_binding(record).await?;
+    ) -> TalosResult<(
+        agent_protocol::AgentSessionContext,
+        talos_types::SessionHistoryCursor,
+    )> {
         let session = self.build_agent_session_context(record).await?;
-        self.coordinator
-            .read_session_execution_state(session)
+        let cursor = self
+            .coordinator
+            .read_session_execution_state(session.clone())
             .await?
             .map(agent_protocol::SessionExecutionState::into_idle_cursor)
-            .transpose()
-            .map(Option::unwrap_or_default)
+            .transpose()?
+            .unwrap_or_default();
+        Ok((session, cursor))
     }
 
     pub(crate) fn set_coordinator_id(&self, peer_id: String) {
@@ -139,13 +76,12 @@ impl SessionService {
     }
 
     /// Product projections and replication acknowledgements cannot grant admission.
-    /// A different manager may continue only after the authoritative Worker is idle.
+    /// A different manager may continue only after the authoritative runtime is idle.
     pub(crate) async fn prepare_execution(
         &self,
         record: &SessionRecord,
     ) -> TalosResult<SessionRecord> {
         self.ensure_execution_supported(&record.id).await?;
-        self.ensure_execution_product_binding(record).await?;
         let session = self.build_agent_session_context(record).await?;
         if let Some(state) = self
             .coordinator
@@ -161,7 +97,7 @@ impl SessionService {
             if state.coordinator_id != manager && state.active_turn.is_some() {
                 return Err(TalosError::new(
                     ErrorCode::ActiveTurnRunning,
-                    "Session has a nonterminal Turn on its Worker.",
+                    "Session has a nonterminal Turn on its execution runtime.",
                 ));
             }
         }

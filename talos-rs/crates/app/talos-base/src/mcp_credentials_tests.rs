@@ -49,9 +49,9 @@ async fn manual_http_credentials_are_private_replaceable_and_bound_to_their_owne
         build_application_runtime_with_migration_dir(config.clone(), &test_migrations_dir())
             .await
             .unwrap();
-    let worker = runtime.worker.as_ref().unwrap();
-    let plugins = worker.plugin_manager();
-    let registry = worker.tool_registry();
+    let execution = runtime.execution.as_ref().unwrap();
+    let plugins = execution.plugin_manager();
+    let registry = execution.tool_registry();
     for invalid in [
         json!({"mcpServers": {"one": {"command": "npx"}, "two": {"command": "npx"}}}),
         json!({"name": "old", "type": "sse", "url": url}),

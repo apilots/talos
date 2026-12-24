@@ -40,7 +40,7 @@ jobs:
       - name: Prepare build prerequisites after restoring Rust dependencies
         if: steps.cache.outputs.hit != 'true'
         run: |
-          bash .github/scripts/ci_install_apt.sh protobuf-compiler libssl-dev pkg-config
+          bash .github/scripts/ci_install_apt.sh libssl-dev pkg-config
           cargo fetch --locked --manifest-path talos-rs/Cargo.toml
       - name: Compile selected binaries and shared tests through just
         if: steps.cache.outputs.hit != 'true'
@@ -67,11 +67,11 @@ jobs:
           compression-level: 0
           retention-days: 3
       - uses: actions/upload-artifact@v7
-        if: contains(fromJSON(inputs.task).binaries, 'worker')
+        if: contains(fromJSON(inputs.task).binaries, 'connections')
         with:
-          name: ci-binary-worker
+          name: ci-binary-connections
           overwrite: true
-          path: ${{ steps.cache.outputs.path }}/binary-worker.tar.gz*
+          path: ${{ steps.cache.outputs.path }}/binary-connections.tar.gz*
           if-no-files-found: error
           compression-level: 0
           retention-days: 3

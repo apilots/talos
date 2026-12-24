@@ -1,27 +1,27 @@
-//! Product title delivery consumes retained Worker facts, including optional failures.
+//! Product title delivery consumes retained execution facts, including optional failures.
 use super::*;
 use talos_storage::Storage;
 
 #[tokio::test]
-async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblocking() {
+async fn execution_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblocking() {
     for (outcome, paid, existing_title) in [
         (
             agent_protocol::AgentSessionTitleOutcome::Generated {
-                title: "Worker title".into(),
+                title: "Execution title".into(),
             },
             false,
             false,
         ),
         (
             agent_protocol::AgentSessionTitleOutcome::Generated {
-                title: "Worker title".into(),
+                title: "Execution title".into(),
             },
             true,
             false,
         ),
         (
             agent_protocol::AgentSessionTitleOutcome::Generated {
-                title: "Worker title".into(),
+                title: "Execution title".into(),
             },
             true,
             true,
@@ -45,15 +45,19 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
             false,
         ),
     ] {
-        let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
-        let (service, store, journal) = test_application_with_worker_storage(
+        let storage = Arc::new(
+            SqliteStorage::new_with_max_connections(":memory:", 1)
+                .await
+                .unwrap(),
+        );
+        let (service, store, journal) = test_application_with_execution_storage(
             TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
             Arc::new(TestAgentCoordinator {}),
             configured_test_config(),
             None,
             storage.clone(),
             Some(Arc::new(Mutex::new(
-                crate::test_worker::AdmissionFault::TitleDeliveryBusy(if existing_title {
+                crate::test_runtime::AdmissionFault::TitleDeliveryBusy(if existing_title {
                     talos_error::ErrorCode::Conflict
                 } else {
                     talos_error::ErrorCode::ActiveTurnRunning
@@ -85,7 +89,7 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
                 stop_reason: talos_agent_api::AgentStopReason::EndTurn,
             }),
         });
-        seed_worker_fixture(&service, &store, &journal, events, None).await;
+        seed_execution_fixture(&service, &store, &journal, events, None).await;
         let scope = journal.session_scope(session_id).await.unwrap().unwrap();
         let usage = TokenUsage {
             input_tokens: 2,
@@ -96,17 +100,17 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
         journal
             .save_session_title(
                 &agent_protocol::AgentSessionTitleParams {
-                    session: scope,
+                    session: scope.clone(),
                     identity: identity.clone(),
                     mode: agent_protocol::AgentSessionTitleMode::Generate,
                 },
                 &agent_protocol::AgentSessionTitleResult {
                     outcome: outcome.clone(),
                     model_usage: paid.then(|| agent_protocol::AgentMemoryModelUsage {
-                        request_id: "paid-worker-title".into(),
+                        request_id: "paid-execution-title".into(),
                         model_ref: talos_types::ModelRef {
-                            provider: "target-worker".into(),
-                            id: "worker-inner".into(),
+                            provider: "target-execution".into(),
+                            id: "execution-inner".into(),
                         },
                         usage: usage.clone(),
                         completed_at: 42,
@@ -117,19 +121,24 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
             .await
             .unwrap();
         if existing_title {
-            store
-                .set_generated_title(&identity, "User title")
+            storage
+                .execute(
+                    "UPDATE sessions SET title = 'User title' WHERE session_key = ?",
+                    &[session_id],
+                )
                 .await
                 .unwrap();
         }
         service
             .turns
-            .recover_worker_settlements(session_id)
+            .recover_pending_settlements(session_id)
             .await
             .unwrap();
         assert_eq!(
-            store
-                .pending_worker_settlements(session_id)
+            service
+                .events
+                .event_service()
+                .pending_settlements(session_id)
                 .await
                 .unwrap()
                 .len(),
@@ -139,40 +148,55 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
             outcome,
             agent_protocol::AgentSessionTitleOutcome::Failed { .. }
         ) {
-            storage.execute(
-                "CREATE TRIGGER reject_warning BEFORE INSERT ON agent_events WHEN NEW.sequence IS NULL
-                 BEGIN SELECT RAISE(FAIL,'warning unavailable'); END", &[],
-            ).await.unwrap();
+            let execution_storage = storage.clone();
+            execution_storage
+                .execute(
+                    "CREATE TRIGGER reject_warning BEFORE INSERT ON timeline
+                 WHEN json_extract(NEW.notice_json, '$.notice.content.type') = 'error'
+                 BEGIN SELECT RAISE(FAIL,'warning unavailable'); END",
+                    &[],
+                )
+                .await
+                .unwrap();
             service
                 .turns
-                .recover_worker_settlements(session_id)
+                .recover_pending_settlements(session_id)
                 .await
                 .unwrap_err();
             assert_eq!(
-                store
-                    .pending_worker_settlements(session_id)
+                service
+                    .events
+                    .event_service()
+                    .pending_settlements(session_id)
                     .await
                     .unwrap()
                     .len(),
                 1
             );
-            storage
+            execution_storage
                 .execute("DROP TRIGGER reject_warning", &[])
                 .await
                 .unwrap();
         }
         service
             .turns
-            .recover_worker_settlements(session_id)
+            .recover_pending_settlements(session_id)
             .await
             .unwrap();
         if let agent_protocol::AgentSessionTitleOutcome::Failed { error } = &outcome {
-            let notices = store
-                .list_turn_notices(&[identity], i64::MAX)
+            let replay = service
+                .recover_timeline(
+                    &actor,
+                    talos_types::RecoverTimelineRequest {
+                        session_id: session_id.into(),
+                        after_event_id: None,
+                        replay_limit: Some(64),
+                    },
+                )
                 .await
                 .unwrap();
             let expected = talos_agent_api::SystemNoticeContent::Error(error.clone());
-            let matching = notices.iter().filter(|n| {
+            let matching = replay.replay.events.iter().filter(|n| {
                 matches!(
                     &n.event, talos_agent_api::TimelineEventPayload::SystemNotice(notice)
                         if notice.notice.content == expected
@@ -187,18 +211,23 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
             outcome,
             agent_protocol::AgentSessionTitleOutcome::Generated { .. }
         ) {
-            "Worker title"
+            "Execution title"
         } else {
             talos_types::DEFAULT_SESSION_TITLE
         };
-        assert_eq!(record.title, expected_title);
-        let profile = service.profile.read_profile(&actor).await.unwrap();
+        assert_eq!(
+            service.get_session(&actor, &record.id).await.unwrap().title,
+            expected_title
+        );
+        let profile = service.read_profile(&actor).await.unwrap();
         assert_eq!(
             profile.usage,
             if paid { usage } else { TokenUsage::default() }
         );
-        assert!(store
-            .pending_worker_settlements(session_id)
+        assert!(service
+            .events
+            .event_service()
+            .pending_settlements(session_id)
             .await
             .unwrap()
             .is_empty());

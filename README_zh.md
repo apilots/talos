@@ -1,6 +1,6 @@
 # Talos
 
-**用 Rust 编写的开源 AI Agent 运行时。** 持久、可回放的会话，支持多种模型提供商、记忆、Skills、MCP、沙箱，以及本地 + 云端 Worker。一个运行时同时支撑 TUI、Web、Desktop 和 SDK。
+**用 Rust 编写的开源 AI Agent 运行时。** 持久、可回放的会话，支持多种模型提供商、记忆、Skills、MCP、沙箱，以及本地 + 远程 Computer。一个运行时同时支撑 TUI、Web、Desktop 和 SDK。
 
 [![License](https://img.shields.io/github/license/apilots/talos)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/apilots/talos)](https://github.com/apilots/talos/releases)
@@ -37,14 +37,14 @@ Computer 的所有权决定执行和环境配置的权限。详见[系统架构]
 
 ## 安装
 
-运行脚本，选择 TUI 或独立 Worker。
+运行脚本，选择 TUI、Server 或 Connections。
 
 ```bash
 curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh | sh
 ```
 
-也可在管道末尾使用 `sh -s -- --tui` 或 `sh -s -- --worker` 直接选择。
-首次安装 Worker 时，输入 **连接 Computer** 页面生成的一次性安装码，或直接运行页面生成的完整命令。
+也可在管道末尾使用 `sh -s -- --tui`、`sh -s -- --server` 或 `sh -s -- --connections` 直接选择。
+首次添加 Computer 时，可登录 Talos Desktop，或使用 **连接 Computer** 页面生成的一次性安装码和命令。
 支持 Linux AMD64/ARM64 和 Apple 芯片 Mac。详见[安装指南](deploy/install/README_zh.md)。
 
 ## 快速开始

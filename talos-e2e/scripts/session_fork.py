@@ -1,4 +1,4 @@
-"""Branch through the real HTTP Gateway, Worker store, and model context."""
+"""Branch through the real HTTP Gateway, execution store, and model context."""
 
 from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer

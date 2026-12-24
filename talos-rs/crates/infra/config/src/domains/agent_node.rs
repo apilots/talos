@@ -3,54 +3,28 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
-use super::network::GatewayConfig;
-
-/// Network configuration for the control plane and a standalone Agent node.
-/// Neither section is required for the existing embedded-only server.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Network configuration for a Talos Computer node.
+/// This section is optional for local-only deployments.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct AgentNodeConfig {
-    /// Assemble a local Worker in Talos Server. Personal products always own one.
-    pub embedded_worker: bool,
-    pub control_plane: Option<AgentNodeControlConfig>,
     pub runner: Option<AgentNodeRunnerConfig>,
 }
 
-impl Default for AgentNodeConfig {
-    fn default() -> Self {
-        Self {
-            embedded_worker: true,
-            control_plane: None,
-            runner: None,
-        }
-    }
-}
-
-/// TLS listener serving node registration and authenticated management.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AgentNodeControlConfig {
-    pub bind_address: String,
-    pub tls_certificate_file: PathBuf,
-    pub tls_private_key_file: PathBuf,
-}
-
-/// Stable identity and TLS endpoints for a standalone Agent node.
+/// Stable identity and TLS endpoints for a Talos Computer node.
 ///
 /// The registration credential is read from a protected file, not from the
 /// Workspace or the serialized configuration value.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentNodeRunnerConfig {
-    /// Omitted/null uses outbound WSS unless managed-home Upgrade fills an
-    /// explicit packaged YAML default (Docker: direct gRPC Connect).
-    /// Explicit values win; listener settings and image markers never select it.
+    /// Omitted/null uses outbound WSS.
     #[serde(default)]
     pub transport: Option<AgentNodeTransport>,
     pub node_id: String,
-    pub control_plane_endpoint: String,
+    pub connections_endpoint: String,
     pub credential_file: PathBuf,
-    /// Optional private CA for the control plane; omitted uses system roots.
+    /// Optional private CA for Connections; omitted uses system roots.
     #[serde(default)]
     pub trusted_ca_file: Option<PathBuf>,
 }
@@ -58,10 +32,8 @@ pub struct AgentNodeRunnerConfig {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentNodeTransport {
-    /// Personal computers: outbound authenticated WSS task/event stream.
+    /// Outbound authenticated WSS task/event stream to Talos Connections.
     Outbound,
-    /// Authenticated gRPC bidirectional task/event stream to the Server.
-    Direct,
 }
 
 impl AgentNodeRunnerConfig {
@@ -71,29 +43,12 @@ impl AgentNodeRunnerConfig {
 }
 
 impl AgentNodeConfig {
-    /// Reject node network surfaces without authentication and TLS material.
-    pub fn validate(&self, gateway: &GatewayConfig) -> TalosResult<()> {
-        if let Some(control) = &self.control_plane {
-            if !gateway.auth {
-                return Err(TalosError::new(
-                    ErrorCode::InvalidRequest,
-                    "agent_node.control_plane requires gateway.auth=true",
-                ));
-            }
-            if control.bind_address.trim().is_empty()
-                || control.tls_certificate_file.as_os_str().is_empty()
-                || control.tls_private_key_file.as_os_str().is_empty()
-            {
-                return Err(TalosError::new(
-                    ErrorCode::InvalidRequest,
-                    "agent_node.control_plane requires a bind address, TLS identity",
-                ));
-            }
-        }
+    /// Reject node network surfaces without an HTTPS control endpoint and credential file.
+    pub fn validate(&self) -> TalosResult<()> {
         if let Some(runner) = &self.runner {
             if runner.node_id.trim().is_empty()
-                || runner.node_id == "embedded"
-                || !runner.control_plane_endpoint.starts_with("https://")
+                || runner.node_id == "local"
+                || !runner.connections_endpoint.starts_with("https://")
                 || runner.credential_file.as_os_str().is_empty()
                 || runner
                     .trusted_ca_file

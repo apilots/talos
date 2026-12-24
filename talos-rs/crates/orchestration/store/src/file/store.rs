@@ -10,8 +10,7 @@ use super::{
     FileRecordUpdate, FileStatus,
 };
 use crate::sqlite_helpers::{
-    encode_json, sqlite_str_enum, storage_error, validate_positive_limit, with_write_tx,
-    SqliteRowExt,
+    encode_json, sqlite_str_enum, storage_error, validate_positive_limit, SqliteRowExt,
 };
 
 const FILE_COLUMNS: &str = "file_id, owner_user_id, project_id, storage_id, object_key, original_filename, mime_type, size_bytes, status, metadata_json, created_at, updated_at";
@@ -64,37 +63,18 @@ pub trait FileStore: Send + Sync {
         limit: usize,
     ) -> TalosResult<Vec<FileRecord>>;
 
-    async fn count_by_project(&self, project_id: &str) -> TalosResult<u64>;
-
     async fn list_storage_ids(&self) -> TalosResult<BTreeSet<String>>;
 }
 
 /// SQLite-backed file repository.
-pub struct DatabaseFileStore {
+pub struct SqliteFileStore {
     storage: talos_storage::SqliteStorage,
-    standalone: bool,
 }
 
-impl DatabaseFileStore {
-    /// Standalone Workers have no product database. Project grants arrive via
-    /// the authenticated gateway; the catalog still enforces actor and scope.
-    pub async fn standalone(storage: talos_storage::SqliteStorage) -> TalosResult<Self> {
-        sqlx::migrate!("./src/file/migrations/sqlite")
-            .run(storage.pool())
-            .await
-            .map_err(|error| {
-                TalosError::internal_with_source("Migrate Worker file catalog", error)
-            })?;
-        Ok(Self {
-            storage,
-            standalone: true,
-        })
-    }
-
+impl SqliteFileStore {
     pub fn new(storage: &talos_storage::SqliteStorage) -> Self {
         Self {
             storage: storage.clone(),
-            standalone: false,
         }
     }
 
@@ -162,39 +142,59 @@ impl DatabaseFileStore {
     }
 }
 
+#[cfg(test)]
+pub(crate) async fn project_file_count(
+    db: &mut sqlx::SqliteConnection,
+    id: &str,
+) -> TalosResult<u64> {
+    let count = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM files WHERE project_id = ?")
+        .bind(id)
+        .fetch_one(db)
+        .await
+        .map_err(storage_error("count project files"))?;
+    u64::try_from(count).map_err(|_| TalosError::internal("project file count is negative"))
+}
+
+async fn ensure_project_exists_for_owner(
+    db: &mut sqlx::SqliteConnection,
+    owner_user_id: &str,
+    project_id: &str,
+) -> TalosResult<()> {
+    let exists = sqlx::query_scalar::<_, i64>(
+        "SELECT 1 FROM projects WHERE project_id = ? AND user_id = ? LIMIT 1",
+    )
+    .bind(project_id)
+    .bind(owner_user_id)
+    .fetch_optional(db)
+    .await
+    .map_err(storage_error("verify project binding"))?
+    .is_some();
+    if !exists {
+        return Err(TalosError::new(
+            talos_error::ErrorCode::ResourceNotFound,
+            "Project not found.",
+        ));
+    }
+    Ok(())
+}
+
 #[async_trait]
-impl FileStore for DatabaseFileStore {
+impl FileStore for SqliteFileStore {
     async fn create_file(&self, record: FileRecord) -> TalosResult<()> {
         let metadata_json = encode_json(&record.metadata, "file metadata")?;
         let size_bytes = record.size_bytes.map(size_to_i64).transpose()?;
-        with_write_tx(&self.storage, async |transaction| {
-            let project = record.project_id.as_ref().filter(|_| !self.standalone);
-            let query = if project.is_some() {
+        self.storage
+            .with_write_tx(async |transaction| {
+                if let Some(id) = &record.project_id {
+                    ensure_project_exists_for_owner(transaction, &record.owner_user_id, id).await?;
+                }
                 sqlx::query(
-                    r#"
-                    INSERT INTO files (
-                        file_id, owner_user_id, project_id, storage_id, object_key,
-                        original_filename, mime_type, size_bytes, status, metadata_json,
-                        created_at, updated_at
-                    )
-                    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-                    FROM projects
-                    WHERE project_id = ?
-                    "#,
+                    "INSERT INTO files (
+                    file_id, owner_user_id, project_id, storage_id, object_key,
+                    original_filename, mime_type, size_bytes, status, metadata_json,
+                    created_at, updated_at
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 )
-            } else {
-                sqlx::query(
-                    r#"
-                    INSERT INTO files (
-                        file_id, owner_user_id, project_id, storage_id, object_key,
-                        original_filename, mime_type, size_bytes, status, metadata_json,
-                        created_at, updated_at
-                    )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    "#,
-                )
-            };
-            let query = query
                 .bind(&record.file_id)
                 .bind(&record.owner_user_id)
                 .bind(&record.project_id)
@@ -206,30 +206,18 @@ impl FileStore for DatabaseFileStore {
                 .bind(record.status.as_str())
                 .bind(&metadata_json)
                 .bind(record.created_at)
-                .bind(record.updated_at);
-            let query = match project {
-                Some(project_id) => query.bind(project_id),
-                None => query,
-            };
-            let result = query
+                .bind(record.updated_at)
                 .execute(&mut **transaction)
                 .await
                 .map_err(storage_error("insert file"))?;
-            if result.rows_affected() == 0 {
-                let project_id = record.project_id.as_deref().unwrap_or_default();
-                return Err(TalosError::new(
-                    talos_error::ErrorCode::ResourceNotFound,
-                    format!("Project {project_id} was not found."),
-                ));
-            }
-            Self::insert_tags(transaction, &record.file_id, &record.tags).await
-        })
-        .await
+                Self::insert_tags(transaction, &record.file_id, &record.tags).await
+            })
+            .await
     }
 
     async fn get_file_for_owner(&self, key: &FileOwnerKey) -> TalosResult<Option<FileRecord>> {
         let sql =
-            format!("SELECT {FILE_COLUMNS} FROM files WHERE storage_id IS NOT NULL AND file_id = ? AND owner_user_id = ?");
+            format!("SELECT {FILE_COLUMNS} FROM files WHERE file_id = ? AND owner_user_id = ?");
         Ok(self
             .load_records(
                 sqlx::query(&sql)
@@ -250,7 +238,7 @@ impl FileStore for DatabaseFileStore {
             return Ok(Vec::new());
         }
         let mut builder = QueryBuilder::<Sqlite>::new(format!(
-            "SELECT {FILE_COLUMNS} FROM files WHERE storage_id IS NOT NULL AND owner_user_id = "
+            "SELECT {FILE_COLUMNS} FROM files WHERE owner_user_id = "
         ));
         builder.push_bind(owner_user_id).push(" AND file_id IN (");
         let mut separated = builder.separated(", ");
@@ -263,8 +251,17 @@ impl FileStore for DatabaseFileStore {
 
     async fn list_files_for_owner(&self, query: FileListQuery) -> TalosResult<Vec<FileRecord>> {
         let limit = validate_positive_limit(query.limit, "file query limit")?;
+        if let Some(FileScope::Project { project_id }) = &query.scope {
+            let mut db = self
+                .storage
+                .pool()
+                .acquire()
+                .await
+                .map_err(storage_error("open file catalog"))?;
+            ensure_project_exists_for_owner(&mut db, &query.owner_user_id, project_id).await?;
+        }
         let mut builder = QueryBuilder::<Sqlite>::new(format!(
-            "SELECT {FILE_COLUMNS} FROM files WHERE storage_id IS NOT NULL AND owner_user_id = "
+            "SELECT {FILE_COLUMNS} FROM files WHERE owner_user_id = "
         ));
         builder.push_bind(&query.owner_user_id);
         builder.push(" AND status = 'ready'");
@@ -276,15 +273,9 @@ impl FileStore for DatabaseFileStore {
                 .push(" AND file_id IN (SELECT value FROM json_each(")
                 .push_bind(encode_json(ids, "Session file references")?)
                 .push("))");
-        } else if let Some(session_id) = &query.session_id {
-            if self.standalone {
-                return Ok(Vec::new());
-            }
-            builder.push(" AND EXISTS (SELECT 1 FROM agent_events e JOIN sessions s ON s.session_key=e.session_id JOIN json_tree(e.payload_json) j WHERE e.session_id=");
-            builder.push_bind(session_id);
-            builder.push(
-                " AND s.user_id=files.owner_user_id AND j.key='fileId' AND j.value=files.file_id)",
-            );
+        } else if query.session_id.is_some() {
+            // A Session filter requires references supplied by the owning execution runtime.
+            return Ok(Vec::new());
         }
         match query.scope {
             None => {}
@@ -319,7 +310,7 @@ impl FileStore for DatabaseFileStore {
 
     async fn mark_ready(&self, update: FileReadyUpdate) -> TalosResult<bool> {
         let size_bytes = size_to_i64(update.size_bytes)?;
-        with_write_tx(&self.storage, async |transaction| {
+        self.storage.with_write_tx(async |transaction| {
             let result = sqlx::query(
                 "UPDATE files SET mime_type = ?, size_bytes = ?, status = 'ready', updated_at = ? WHERE file_id = ? AND status = 'uploading'",
             )
@@ -345,11 +336,11 @@ impl FileStore for DatabaseFileStore {
             .as_ref()
             .map(|metadata| encode_json(metadata, "file metadata"))
             .transpose()?;
-        let updated = with_write_tx(&self.storage, async |transaction| {
+        let updated = self.storage.with_write_tx(async |transaction| {
             let result = match metadata_json {
                 Some(metadata_json) => {
                     sqlx::query(
-                        "UPDATE files SET metadata_json = ?, updated_at = ? WHERE storage_id IS NOT NULL AND file_id = ? AND owner_user_id = ? AND status = 'ready'",
+                        "UPDATE files SET metadata_json = ?, updated_at = ? WHERE file_id = ? AND owner_user_id = ? AND status = 'ready'",
                     )
                     .bind(metadata_json)
                     .bind(update.updated_at)
@@ -360,7 +351,7 @@ impl FileStore for DatabaseFileStore {
                 }
                 None => {
                     sqlx::query(
-                        "UPDATE files SET updated_at = ? WHERE storage_id IS NOT NULL AND file_id = ? AND owner_user_id = ? AND status = 'ready'",
+                        "UPDATE files SET updated_at = ? WHERE file_id = ? AND owner_user_id = ? AND status = 'ready'",
                     )
                     .bind(update.updated_at)
                     .bind(&key.file_id)
@@ -396,9 +387,9 @@ impl FileStore for DatabaseFileStore {
         key: &FileOwnerKey,
         updated_at: i64,
     ) -> TalosResult<Option<FileRecord>> {
-        with_write_tx(&self.storage, async |transaction| {
+        self.storage.with_write_tx(async |transaction| {
             sqlx::query(
-                "UPDATE files SET status = 'deleting', updated_at = ? WHERE storage_id IS NOT NULL AND file_id = ? AND owner_user_id = ? AND status = 'ready'",
+                "UPDATE files SET status = 'deleting', updated_at = ? WHERE file_id = ? AND owner_user_id = ? AND status = 'ready'",
             )
             .bind(updated_at)
             .bind(&key.file_id)
@@ -416,17 +407,18 @@ impl FileStore for DatabaseFileStore {
     }
 
     async fn delete_file_record(&self, file_id: &str) -> TalosResult<()> {
-        with_write_tx(&self.storage, async |transaction| {
-            sqlx::query(
-                "DELETE FROM files WHERE file_id = ? AND status IN ('uploading', 'deleting')",
-            )
-            .bind(file_id)
-            .execute(&mut **transaction)
+        self.storage
+            .with_write_tx(async |transaction| {
+                sqlx::query(
+                    "DELETE FROM files WHERE file_id = ? AND status IN ('uploading', 'deleting')",
+                )
+                .bind(file_id)
+                .execute(&mut **transaction)
+                .await
+                .map_err(storage_error("delete file record"))?;
+                Ok(())
+            })
             .await
-            .map_err(storage_error("delete file record"))?;
-            Ok(())
-        })
-        .await
     }
 
     async fn list_incomplete_files(
@@ -454,20 +446,9 @@ impl FileStore for DatabaseFileStore {
         self.load_records(builder.build()).await
     }
 
-    async fn count_by_project(&self, project_id: &str) -> TalosResult<u64> {
-        let count = sqlx::query_scalar::<_, i64>(
-            "SELECT COUNT(*) FROM files WHERE storage_id IS NOT NULL AND project_id = ?",
-        )
-        .bind(project_id)
-        .fetch_one(self.storage.pool())
-        .await
-        .map_err(storage_error("count project files"))?;
-        u64::try_from(count).map_err(|_| TalosError::internal("project file count is negative"))
-    }
-
     async fn list_storage_ids(&self) -> TalosResult<BTreeSet<String>> {
         let ids = sqlx::query_scalar::<_, String>(
-            "SELECT DISTINCT storage_id FROM files WHERE storage_id IS NOT NULL ORDER BY storage_id",
+            "SELECT DISTINCT storage_id FROM files ORDER BY storage_id",
         )
         .fetch_all(self.storage.pool())
         .await

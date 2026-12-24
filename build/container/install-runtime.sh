@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install one runtime contract for embedded and standalone container Workers.
+# Install container runtime dependencies for Talos Server.
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive TZ=Etc/UTC
 

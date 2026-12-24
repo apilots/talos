@@ -1,14 +1,14 @@
 use super::*;
 use agent_protocol::AgentDefinitionObservation;
-use talos_store::personal_agent::StorageAgentMetadataStore;
-use talos_types::{AgentProviderKind, AgentRef};
+use talos_store::agent::{AgentStore, SqliteAgentStore};
+use talos_types::{AgentProviderKind, AgentRef, LOCAL_COMPUTER_ID};
 
 #[tokio::test]
 async fn session_projection_preserves_ordinary_wire_and_retired_personal_identity() {
     let storage = talos_store::in_memory_storage().await.unwrap();
     let service = crate::test_support::session_service(
-        Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap()),
-        Arc::new(StorageProjectStore::new(storage.clone()).await.unwrap()),
+        Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap()),
+        Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap()),
         config_with_model("anthropic", "default-model"),
     )
     .await;
@@ -23,25 +23,22 @@ async fn session_projection_preserves_ordinary_wire_and_retired_personal_identit
         .get("agentId")
         .is_none());
 
-    let catalog = StorageAgentMetadataStore::new(storage);
+    let catalog = SqliteAgentStore::new(storage);
     let target = AgentRef {
-        node_id: session.execution_node_id.clone(),
+        node_id: LOCAL_COMPUTER_ID.into(),
         agent_id: session.agent_id.clone(),
     };
     catalog
-        .observe(
-            &target.node_id,
-            &[AgentDefinitionObservation {
-                agent_id: target.agent_id.clone(),
-                conversation_session_id: Some(session.id.clone()),
-                name: "Personal Agent".into(),
-                enabled: true,
-                provider_kind: AgentProviderKind::Kernel,
-                provider_available: true,
-                definition_revision: 1,
-                system: false,
-            }],
-        )
+        .observe(&[AgentDefinitionObservation {
+            agent_id: target.agent_id.clone(),
+            conversation_session_id: Some(session.id.clone()),
+            name: "Agent".into(),
+            enabled: true,
+            provider_kind: AgentProviderKind::Kernel,
+            provider_available: true,
+            definition_revision: 1,
+            system: false,
+        }])
         .await
         .unwrap();
     catalog.retire_definition(&target).await.unwrap();
@@ -52,14 +49,26 @@ async fn session_projection_preserves_ordinary_wire_and_retired_personal_identit
         .list_sessions(SessionQuery::default(), false)
         .await
         .unwrap();
-    assert_eq!(listed, vec![ordinary.clone()]);
+    assert_eq!(
+        listed,
+        vec![talos_types::SessionListEntry {
+            session: ordinary.clone(),
+            has_active_turn: false
+        }]
+    );
     let listed_with_identity = service
         .list_sessions(SessionQuery::default(), true)
         .await
         .unwrap();
     let mut expected = ordinary;
     expected.agent_id = Some(target.agent_id);
-    assert_eq!(listed_with_identity, vec![expected]);
+    assert_eq!(
+        listed_with_identity,
+        vec![talos_types::SessionListEntry {
+            session: expected,
+            has_active_turn: false
+        }]
+    );
 }
 
 #[test]

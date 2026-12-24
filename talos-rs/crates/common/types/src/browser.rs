@@ -224,9 +224,22 @@ pub struct DesktopOpenRequest {
 }
 
 /// Private media reservation for the trusted ingress, shared by local and RPC callers.
-pub use agent_pb::DesktopReservation;
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct DesktopReservation {
+    pub nonce: String,
+    pub ticket: String,
+    pub expires_at: i64,
+}
 
-/// Immutable Worker-side input authority. Never update an existing RFB stream's epoch.
+impl std::fmt::Debug for DesktopReservation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DesktopReservation")
+            .field("expires_at", &self.expires_at)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Immutable execution-side input authority. Never update an existing RFB stream's epoch.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DesktopStreamBinding {
@@ -239,11 +252,11 @@ pub struct DesktopStreamBinding {
     pub input_epoch: Option<u64>,
 }
 
-/// Private control-plane-to-Worker setup; the nonce only correlates the separate
-/// outbound media RPC at the Worker's preconfigured trusted ingress.
+/// Private desktop stream setup; the nonce correlates the outbound media
+/// session at the host's local desktop ingress.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct WorkerDesktopOpen {
+pub struct DesktopSessionOpen {
     pub binding: DesktopStreamBinding,
     pub nonce: String,
 }

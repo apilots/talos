@@ -2,22 +2,21 @@
   "default": {
     "commands": [
       "cargo",
-      "protoc",
       "curl",
       "openssl",
       "pnpm",
       "node"
     ],
     "python_modules": [
-      "yaml",
-      "grpc",
-      "google.protobuf"
+      "yaml"
     ],
     "checks": [
-      "cloud"
+      "cloud",
+      "caddy"
     ],
     "binaries": [
       "server",
+      "connections",
       "cli",
       "app_server",
       "test_client"

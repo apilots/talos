@@ -9,8 +9,8 @@ use talos_types::{
     PluginUpdateRequest, PluginWarningCode,
 };
 
+use talos_service::manager::plugins::PluginManagerService;
 use talos_types::PluginInstallId;
-use talos_worker::manager::plugins::PluginManagerService;
 
 pub(super) async fn disable(plugins: &PluginManagerService, id: &PluginInstallId) {
     plugins
@@ -52,7 +52,7 @@ pub(super) async fn inspect(
 pub(super) async fn available(runtime: &crate::TalosApplicationRuntime, server: &str) {
     tokio::time::timeout(Duration::from_secs(8), async {
         while !runtime
-            .worker
+            .execution
             .as_ref()
             .unwrap()
             .tool_registry()
@@ -64,7 +64,7 @@ pub(super) async fn available(runtime: &crate::TalosApplicationRuntime, server: 
     .await
     .unwrap_or_else(|_| {
         let listed = runtime
-            .worker
+            .execution
             .as_ref()
             .unwrap()
             .plugin_manager()
@@ -130,9 +130,9 @@ fn unreadable_credentials_publish_a_failed_server_status() {
         },
     };
     let runtime = talos_mcp::TalosMcpRuntime::new();
-    let credentials = talos_worker::manager::plugins::McpCredentialStore::new(credentials_root);
+    let credentials = talos_service::manager::plugins::McpCredentialStore::new(credentials_root);
 
-    talos_worker::prepare_mcp(&runtime, &config, vec![descriptor], &credentials)
+    talos_service::runtime::prepare_mcp(&runtime, &config, vec![descriptor], &credentials)
         .unwrap()
         .publish();
 
@@ -161,9 +161,9 @@ async fn application_plugin_changes_and_config_reload_publish_after_commit() {
         build_application_runtime_with_migration_dir(config.clone(), &test_migrations_dir())
             .await
             .unwrap();
-    let worker = runtime.worker.as_ref().unwrap();
-    let plugins = worker.plugin_manager();
-    let registry = worker.tool_registry();
+    let execution = runtime.execution.as_ref().unwrap();
+    let plugins = execution.plugin_manager();
+    let registry = execution.tool_registry();
     assert!(!registry
         .list_tool_names()
         .iter()
@@ -240,7 +240,7 @@ async fn application_plugin_changes_and_config_reload_publish_after_commit() {
         "broken manifest",
     )
     .unwrap();
-    worker
+    execution
         .manager()
         .config()
         .unwrap()

@@ -8,7 +8,7 @@ import sys
 
 import yaml
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'multi_node'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'multi_computer'))
 from fixture import Cluster, ROOT, REPORT, data, http, require, wait_for
 from registration import Desktop
 
@@ -18,7 +18,7 @@ def proof(case):
 
 
 def run(cluster):
-    cluster.start_control_plane()
+    cluster.start_connections()
     token = cluster.users['alice']['access_token']
     require(http(cluster.cloud_url + '/v1/auth/introspect', {'token': token})['active'], 'Real token was not active')
     require(http(cluster.url + '/health')['cloud_auth_url'] == cluster.cloud_url, 'Health advertised another Auth service')
@@ -45,16 +45,17 @@ def run(cluster):
         host.login('alice')
 
         def registered_host():
-            node_id = host.call('desktop/workerIdentity')['nodeId']
-            if node_id == 'embedded':
+            node_id = host.call('desktop/computerIdentity')['nodeId']
+            if node_id == 'local':
                 return None
-            node = cluster.manage('alice', 'GetNode', {'node_id': node_id}).get('node', {})
+            response = http(f'{cluster.url}/v1/computers/{node_id}', token=token)
+            node = response.get('data', {}) if response.get('status') == 'success' else {}
             return node_id if node.get('available') else None
 
         node_id = wait_for(registered_host, 'Owned host registration')
 
         def desktop_lease():
-            with sqlite3.connect(f'file:{cluster.server_home}/data/talos.db?mode=ro', uri=True) as db:
+            with sqlite3.connect(f'file:{cluster.connections_home}/data/connections.db?mode=ro', uri=True) as db:
                 return db.execute('SELECT lease_token_hash FROM agent_nodes WHERE node_id = ?', (node_id,)).fetchone()[0]
 
         # Plugin commands use the TUI execution runtime. A models query alone
@@ -65,12 +66,9 @@ def run(cluster):
         require(lease and desktop_lease() == lease and registered_host() == node_id,
                 'CLI replaced or disconnected the Desktop registration')
         proof('terminal_preserves_live_desktop_lease')
-        server = json.loads((cluster.server_home / 'upgrades/state.json').read_text())
         local = json.loads((home / 'upgrades/state.json').read_text())
-        require(server['products'] == ['server'], 'Server home recorded the wrong product')
         require(set(local['products']) == {'desktop', 'tui'}, 'Shared home lost a client')
-        require(server['product_version'] == local['product_version'], 'Unexpected product version mismatch')
-        require('pending_version' not in server and 'pending_version' not in local, 'Upgrade did not finish')
+        require('pending_version' not in local, 'Upgrade did not finish')
         proof('shared_home_records_participating_products')
     finally:
         host.close()
@@ -91,9 +89,9 @@ def run(cluster):
     result = command('cli-cache', cli)
     require(result.returncode == 0, 'Cached CLI authorization failed; inspect cli-cache.log')
     models = json.loads((REPORT / 'cli-cache.stdout').read_text())
-    require(isinstance(models, list) and models, 'CLI did not read the owned Worker model catalog')
+    require(isinstance(models, list) and models, 'CLI did not read the owned Computer model catalog')
     saved = yaml.safe_load(config_file.read_text())['agent_node']['runner']
-    require(saved['node_id'] == node_id and credential_file.read_bytes() == credential, 'Cache restoration replaced Worker identity')
+    require(saved['node_id'] == node_id and credential_file.read_bytes() == credential, 'Cache restoration replaced Computer identity')
     owned = data(http(cluster.url + '/v1/computers', token=token))['data']
     require([node['nodeId'] for node in owned] == [node_id], 'Cache restoration created duplicate Computers')
     proof('cli_existing_owned_session_preserves_identity')
@@ -103,7 +101,7 @@ def run(cluster):
     cluster.stop(cloud)
     offline = command('cli-cache-offline', cli)
     require(offline.returncode != 0, 'CLI authorized from cache while Auth was offline')
-    require(credential_file.read_bytes() == credential, 'Offline validation changed Worker credentials')
+    require(credential_file.read_bytes() == credential, 'Offline validation changed Computer credentials')
     proof('cli_cached_session_requires_cloud_validation')
     for path in REPORT.iterdir():
         if path.suffix not in ('.log', '.stdout'):

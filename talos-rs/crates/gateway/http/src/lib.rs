@@ -6,6 +6,6 @@ mod server;
 
 pub use server::{HttpServer, PersonalPreviewRoute, ServerLifecycle, ServerLifecycleState};
 
-pub use server::product_routing::{
+pub use server::computer_routing::{
     ProductRequestRouter, ProductRoute, ProductRouteFuture, SelectedComputer,
 };

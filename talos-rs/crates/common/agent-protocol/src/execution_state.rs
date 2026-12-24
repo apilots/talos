@@ -1,7 +1,7 @@
 use talos_types::AgentTurnRef;
 pub use talos_types::SessionHistoryCursor;
 
-/// Worker-owned execution boundary, not an execution record or history aggregate.
+/// Execution-owned boundary, not a history record or aggregate.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionExecutionState {
     pub history_cursor: SessionHistoryCursor,
@@ -15,7 +15,7 @@ impl SessionExecutionState {
         if self.active_turn.is_some() {
             return Err(talos_error::TalosError::new(
                 talos_error::ErrorCode::ActiveTurnRunning,
-                "Session has a nonterminal Turn on its Worker.",
+                "Session has a nonterminal Turn in its execution store.",
             ));
         }
         Ok(self.history_cursor)

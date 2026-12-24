@@ -19,10 +19,17 @@ import {
 } from "./generated/gateway-client";
 import type * as AppProtocol from "./generated/app-protocol";
 import { createTrajectoryClient } from "./trajectory";
+import { listAllComputersAgents, type ListAllComputersAgentsOptions } from "./all-computers-agents";
+import {
+  listAllComputersProjects,
+  listAllComputersSessions,
+  type ListAllComputersProjectsOptions,
+  type ListAllComputersSessionsOptions,
+} from "./all-computers-resources";
 import { createFilePreviewClient } from "./file-preview";
 import { decodeFileContent } from "./file-content";
 import type { DesktopStreamAdapter, FileUploadOptions, HttpAdapter, HttpMethod, HttpRequestOptions, StreamAdapter } from "./adapters";
-import { decodeManagedWorkerResponse, parseTalosJson, parseTimelineEvent } from "./adapters";
+import { parseTalosJson, parseTimelineEvent } from "./adapters";
 import type { FileDownloadResponse, FileUploadData } from "./types";
 
 interface RequestControlOptions {
@@ -52,7 +59,14 @@ export class TalosStreamTerminatedError extends Error {
   }
 }
 
+export interface TalosClientOptions {
+  capabilities?: AppProtocol.ServerCapabilities;
+}
+
 export class TalosClient {
+  private cachedCapabilities?: AppProtocol.ServerCapabilities;
+  private capabilitiesInFlight?: Promise<AppProtocol.ServerCapabilities | null>;
+
   constructor(
     private readonly http: HttpAdapter,
     private readonly streamAdapter: StreamAdapter,
@@ -60,7 +74,10 @@ export class TalosClient {
     private readonly desktopStream?: DesktopStreamAdapter,
     private readonly computerId?: string,
     private readonly routeRoot?: TalosClient,
-  ) {}
+    private readonly options?: TalosClientOptions,
+  ) {
+    this.cachedCapabilities = options?.capabilities;
+  }
 
   /** Scope every product request and stream to the authoritative Server route. */
   forComputer = (computerId: string): TalosClient => {
@@ -73,8 +90,24 @@ export class TalosClient {
       stream: (url, options, onMessage, onError) => this.streamAdapter.stream(
         url, { ...options, headers: headers(options.headers) }, onMessage, onError,
       ),
-    }, this.baseUrl, this.desktopStream, computerId, this);
+    }, this.baseUrl, this.desktopStream, computerId, this, this.options);
   };
+
+  private async isRelayPlane(): Promise<boolean> {
+    const root = this.routeRoot ?? this;
+    if (root.cachedCapabilities !== undefined) {
+      return root.cachedCapabilities.relay === true;
+    }
+    if (!root.capabilitiesInFlight) {
+      root.capabilitiesInFlight = root.capabilities.read()
+        .catch(() => null)
+        .finally(() => {
+          root.capabilitiesInFlight = undefined;
+        });
+    }
+    const caps = await root.capabilitiesInFlight;
+    return caps?.relay === true;
+  }
 
   private url(path: string): string {
     return `${this.baseUrl.replace(/\/$/, "")}${path}`;
@@ -136,7 +169,8 @@ export class TalosClient {
     signal?: AbortSignal,
   ): Promise<GatewayRpcMethodMap[M]["result"]> => {
     const [verb, template, mode, scope = "none"] = GATEWAY_HTTP_ROUTES[method];
-    const client = scope === "root" ? (this.routeRoot ?? this) : this;
+    const scopeKind = scope as "none" | "computer" | "root";
+    const client = scopeKind === "root" ? (this.routeRoot ?? this) : this;
     const payload = (params ?? {}) as Record<string, unknown>;
     const pathKeys = new Set<string>();
     const path = template.replace(/\{([^}]+)\}/g, (_match, expr: string) => {
@@ -158,7 +192,7 @@ export class TalosClient {
     if (mode === "query" || mode === "queryRest") {
       return client.httpRequest(verb, client.urlWithQuery(path, scoped(mode === "queryRest" ? stripPath() : payload)), signal);
     }
-    const body = scoped(mode === "emptyObj" ? {} : mode === "jsonRest" ? stripPath() : payload);
+    const body = scoped(mode === "jsonRest" ? stripPath() : payload);
     return client.jsonRequest(verb, path, body, signal);
   };
 
@@ -175,7 +209,12 @@ export class TalosClient {
   });
 
   capabilities = {
-    read: (): Promise<AppProtocol.ServerCapabilities> => this.getJson("/v1/capabilities"),
+    read: async (): Promise<AppProtocol.ServerCapabilities> => {
+      const root = this.routeRoot ?? this;
+      const caps = await root.getJson<AppProtocol.ServerCapabilities>("/v1/capabilities");
+      root.cachedCapabilities = caps;
+      return caps;
+    },
   };
 
   auth = {
@@ -184,21 +223,12 @@ export class TalosClient {
     },
   };
 
-  /** Server-owned administration. The selected Computer does not scope these calls. */
-  workerRuntime = {
-    read: (): Promise<AppProtocol.WorkerRuntimeSettingsResponse> => this.getJson("/v1/worker-runtime"),
-    validate: (candidate: AppProtocol.WorkerRuntimeCandidate): Promise<null> =>
-      this.jsonRequest("POST", "/v1/worker-runtime/validate", candidate),
-    update: (candidate: AppProtocol.WorkerRuntimeCandidate): Promise<AppProtocol.WorkerRuntimeSettingsResponse> =>
-      this.jsonRequest("PUT", "/v1/worker-runtime", candidate),
-  };
-
   user = {
     current: () => this.httpCall("user/current", {}),
   };
 
   profile = {
-    read: () => this.httpCall("profile/read", {}),
+    read: (request: import("./generated/app-protocol").ProfileReadRequest = {}) => this.httpCall("profile/read", request),
   };
 
   llm = {
@@ -260,8 +290,32 @@ export class TalosClient {
 
   sessions = {
     ...this.sessionRpc,
-    list: (query?: AppProtocol.SessionListRequest): Promise<AppProtocol.SessionListResponse> =>
-      this.httpCall("session/list", query ? { ...query, includeAgentIdentity: query.includeAgentIdentity || undefined } : {}),
+    list: async (query?: AppProtocol.SessionListRequest, signal?: AbortSignal): Promise<AppProtocol.SessionListResponse> => {
+      if (!query?.nodeId && !this.computerId && await this.isRelayPlane()) {
+        const result = await this.sessions.listAllComputers({
+          projectId: query?.projectId ?? null,
+          agentId: query?.agentId ?? null,
+          includeAgentIdentity: query?.includeAgentIdentity || undefined,
+          limit: query?.limit ?? null,
+          offset: query?.offset ?? null,
+          signal,
+        });
+        return { sessions: result.items.map((entry) => entry.item) };
+      }
+      return this.httpCall(
+        "session/list",
+        query ? { ...query, includeAgentIdentity: query.includeAgentIdentity || undefined } : {},
+        signal,
+      );
+    },
+    listAllComputers: (options: ListAllComputersSessionsOptions = {}) => {
+      const root = this.routeRoot ?? this;
+      return listAllComputersSessions({
+        listComputers: root.computers.list,
+        listComputerSessions: (computerId, request, signal) =>
+          root.forComputer(computerId).sessions.list(request, signal),
+      }, options);
+    },
     get: (request: AppProtocol.SessionGetRequest): Promise<AppProtocol.SessionGetResponse> =>
       this.httpCall("session/get", { ...request, includeAgentIdentity: request.includeAgentIdentity || undefined }),
     getById: (sessionId: string): Promise<AppProtocol.SessionGetResponse> =>
@@ -317,10 +371,31 @@ export class TalosClient {
 
   agents = {
     ...createAgentHttpRpc(this.httpCall),
-    list: (request: AppProtocol.AgentListRequest = {}, signal?: AbortSignal) =>
-      this.httpCall("agent/list", request, signal),
-    read: ({ agentRef }: AppProtocol.AgentReadRequest): Promise<AppProtocol.PersonalAgentInfo> =>
-      (this.routeRoot ?? this).getQueryJson(`/v1/agents/${encodeURIComponent(agentRef.agentId)}`, {
+    list: async (request: AppProtocol.AgentListRequest = {}, signal?: AbortSignal): Promise<AppProtocol.AgentListResponse> => {
+      if (!request.nodeId && !request.agentId && !this.computerId && await this.isRelayPlane()) {
+        const result = await this.agents.listAllComputers({
+          query: request.query,
+          cursor: request.cursor ?? undefined,
+          limit: request.limit ?? undefined,
+          signal,
+        });
+        return {
+          data: result.items.map((entry) => entry.item),
+          nextCursor: result.nextCursor ?? null,
+        };
+      }
+      return this.httpCall("agent/list", request, signal);
+    },
+    listAllComputers: (options: ListAllComputersAgentsOptions = {}) => {
+      const root = this.routeRoot ?? this;
+      return listAllComputersAgents({
+        listComputers: root.computers.list,
+        listComputerAgents: (computerId, request, signal) =>
+          root.forComputer(computerId).agents.list(request, signal),
+      }, options);
+    },
+    read: ({ agentRef }: AppProtocol.AgentReadRequest): Promise<AppProtocol.AgentInfo> =>
+      this.getQueryJson(`/v1/agents/${encodeURIComponent(agentRef.agentId)}`, {
         nodeId: agentRef.nodeId,
       }),
   };
@@ -329,39 +404,31 @@ export class TalosClient {
 
   computers = {
     ...this.computerRpc,
-    issueWorkerEnrollment: async (signal?: AbortSignal) => {
-      const grant = await (this.routeRoot ?? this).jsonRequest<{ code: string; expiresAt: number }>(
-        "POST", "/v1/computers/enrollment", undefined, signal,
-      );
-      // Only the fixed-length URL-safe alphabet can appear in a shell command.
-      if (typeof grant?.code !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(grant.code)
-        || !Number.isSafeInteger(grant.expiresAt) || grant.expiresAt <= Date.now() / 1000) {
-        throw new Error("Invalid or expired Worker enrollment response.");
-      }
-      return grant;
-    },
     list: (request: AppProtocol.ComputerListRequest = {}, signal?: AbortSignal) =>
       this.httpCall("computer/list", request, signal),
     read: (request: GatewayRpcMethodMap["computer/read"]["params"], signal?: AbortSignal) =>
       this.httpCall("computer/read", request, signal),
-    readManagedWorker: (signal?: AbortSignal) =>
-      this.httpCall("computer/readManagedWorker", {}, signal).then(decodeManagedWorkerResponse),
-    createManagedWorker: () =>
-      this.computerRpc.createManagedWorker({}).then(decodeManagedWorkerResponse),
-    startManagedWorker: (request: AppProtocol.ManagedWorkerActionRequest) =>
-      this.computerRpc.startManagedWorker(request).then(decodeManagedWorkerResponse),
-    stopManagedWorker: (request: AppProtocol.ManagedWorkerActionRequest) =>
-      this.computerRpc.stopManagedWorker(request).then(decodeManagedWorkerResponse),
-    resetManagedWorker: (request: AppProtocol.ManagedWorkerActionRequest) =>
-      this.computerRpc.resetManagedWorker(request).then(decodeManagedWorkerResponse),
-    deleteManagedWorker: (request: AppProtocol.DeleteManagedWorkerRequest) =>
-      this.computerRpc.deleteManagedWorker(request).then(decodeManagedWorkerResponse),
   };
 
   private readonly projectRpc = createProjectRpc(this.httpCall);
 
   projects = {
     ...this.projectRpc,
+    list: async (request: AppProtocol.ProjectListRequest = {}, signal?: AbortSignal): Promise<AppProtocol.ProjectListResponse> => {
+      if (!request.nodeId && !this.computerId && await this.isRelayPlane()) {
+        const result = await this.projects.listAllComputers({ signal });
+        return { projects: result.items.map((entry) => entry.item) };
+      }
+      return this.httpCall("project/list", request, signal);
+    },
+    listAllComputers: (options: ListAllComputersProjectsOptions = {}) => {
+      const root = this.routeRoot ?? this;
+      return listAllComputersProjects({
+        listComputers: root.computers.list,
+        listComputerProjects: (computerId, request, signal) =>
+          root.forComputer(computerId).projects.list(request, signal),
+      }, options);
+    },
     get: this.projectRpc.read,
     getById: (projectId: string) => this.projects.get({ project_id: projectId }),
     patchById: (projectId: string, patch: AppProtocol.ProjectPatch): Promise<AppProtocol.ProjectPatchResponse> =>
@@ -622,7 +689,7 @@ export class TalosClient {
           }
         },
         controller.signal,
-        // Worker admission can precede the first projected event. These
+        // Execution admission can precede the first projected event. These
         // ACK-bound streams still close on their exact Turn's terminal event.
         { turnId, persistent: justAdmitted },
       );

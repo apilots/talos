@@ -5,7 +5,7 @@ use std::sync::Weak;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::LocalComputerResponse;
 
-/// Installed by the management host. Pure Worker processes do not implement this port.
+/// Installed by the management host. Pure server processes do not implement this port.
 /// Credentials are verified by the original AuthService, using the current account.
 pub trait ManagementHost: Send + Sync {
     /// Resume the account's owned lifecycle after startup/login authentication.
@@ -69,7 +69,7 @@ impl super::TalosService {
         actor: &Actor,
         mut info: talos_types::SessionInfo,
     ) -> TalosResult<talos_types::SessionInfo> {
-        if info.node_id == "embedded" {
+        if info.node_id == talos_types::LOCAL_COMPUTER_ID {
             let host = self
                 .management_host
                 .read()
@@ -89,7 +89,7 @@ impl super::TalosService {
         actor: &Actor,
         mut info: talos_types::ProjectInfo,
     ) -> TalosResult<talos_types::ProjectInfo> {
-        if info.node_id == "embedded" {
+        if info.node_id == talos_types::LOCAL_COMPUTER_ID {
             let host = self
                 .management_host
                 .read()
@@ -141,10 +141,6 @@ impl super::TalosService {
         if let Some(host) = host {
             let mut data = Vec::new();
             for info in page.data {
-                if info.managed_worker_phase.is_some() {
-                    data.push(info);
-                    continue;
-                }
                 match host.computer_info(actor, info).await {
                     Ok(info) => data.push(info),
                     Err(error) if error.is_code(talos_error::ErrorCode::ResourceExpired) => {
@@ -172,11 +168,11 @@ impl super::TalosService {
             Some(host) => host.resolve_node(actor, computer_id).await?,
             None => computer_id.into(),
         };
-        self.access.ensure_worker_access(actor, &node_id).await?;
+        self.access.ensure_local_access(actor, &node_id).await?;
         Ok(node_id)
     }
     /// Resolve only the host-local alias for retained metadata. Ownership is
-    /// checked by the resource Store; offline/removed Workers need no connection.
+    /// checked by the resource Store; offline/removed computers need no connection.
     pub(crate) async fn resolve_computer_metadata_node(
         &self,
         actor: &Actor,
@@ -193,14 +189,18 @@ impl super::TalosService {
             Some(host) => host.local_computer(actor).await?,
             None => None,
         };
-        if computer_id == "embedded" && host.is_some() && local.is_none() && !actor.auth_disabled {
+        if computer_id == talos_types::LOCAL_COMPUTER_ID
+            && host.is_some()
+            && local.is_none()
+            && !actor.auth_disabled
+        {
             return Err(TalosError::new(
                 ErrorCode::PermissionDenied,
                 "This account does not own the management host's Computer.",
             ));
         }
         Ok(if local.as_deref() == Some(computer_id) {
-            "embedded".into()
+            talos_types::LOCAL_COMPUTER_ID.into()
         } else {
             computer_id.into()
         })
@@ -231,9 +231,6 @@ impl super::TalosService {
                 },
             )
             .await?;
-        if info.managed_worker_phase.is_some() {
-            return Ok((node_id, info));
-        }
         let host = self
             .management_host
             .read()
@@ -263,20 +260,6 @@ impl super::TalosService {
         actor: &Actor,
         computer_id: &str,
     ) -> TalosResult<String> {
-        if self.nodes.managed_worker_enabled()
-            && computer_id != "embedded"
-            && self.nodes.is_managed_worker_node(computer_id).await?
-        {
-            self.nodes
-                .read_computer(
-                    actor,
-                    talos_types::GetNodeRequest {
-                        node_id: computer_id.into(),
-                    },
-                )
-                .await?;
-            return Ok(computer_id.into());
-        }
         let host = self
             .management_host
             .read()
@@ -287,7 +270,7 @@ impl super::TalosService {
             Some(host) => host.connect_computer(actor, computer_id).await?,
             None => computer_id.into(),
         };
-        self.access.ensure_worker_access(actor, &node_id).await?;
+        self.access.ensure_local_access(actor, &node_id).await?;
         Ok(node_id)
     }
 }

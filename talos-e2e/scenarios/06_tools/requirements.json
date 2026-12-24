@@ -2,7 +2,6 @@
   "default": {
     "commands": [
       "cargo",
-      "protoc",
       "curl",
       "rg"
     ],
@@ -21,7 +20,7 @@
       "env": ["TALOS_LLM_DEEPSEEK_API_KEY"]
     },
     "output_logs.sh": {
-      "commands": ["cargo", "protoc", "just", "cargo-nextest", "python3", "rg"],
+      "commands": ["cargo", "just", "cargo-nextest", "python3", "rg"],
       "python_modules": [],
       "binaries": ["sandbox"],
       "checks": []

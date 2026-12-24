@@ -1,0 +1,40 @@
+[package]
+name = "talos-files"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Single-node file catalog, validation and object storage (FS & S3)"
+
+[dependencies]
+base64.workspace = true
+calamine.workspace = true
+csv.workspace = true
+infer.workspace = true
+opendal = { workspace = true, features = ["reqwest-rustls-tls", "services-fs", "services-s3"] }
+talos-storage.workspace = true
+zip = { version = "8.6", default-features = false, features = ["deflate"] }
+agent-protocol.workspace = true
+bytes.workspace = true
+chrono.workspace = true
+futures-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+talos-store.workspace = true
+talos-auth.workspace = true
+talos-config.workspace = true
+talos-error.workspace = true
+talos-fs.workspace = true
+talos-types.workspace = true
+tokio.workspace = true
+uuid = { workspace = true, features = ["v7"] }
+
+[dev-dependencies]
+flate2 = "1"
+sqlx.workspace = true
+tempfile = "3"
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

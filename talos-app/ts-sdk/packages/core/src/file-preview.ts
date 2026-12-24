@@ -85,7 +85,7 @@ function resolveFileCitationPath(fromPath: string, raw: string): string {
 
 export interface FilePreviewReference { path: string; line?: number }
 /** File citation syntax is resolved once for all shells. It never selects a
- * Worker or authorizes a root; those remain the saved session's responsibility. */
+ * Computer or authorizes a root; those remain the saved session's responsibility. */
 export function parseFilePreviewReference(reference: string, options: { fromPath?: string } = {}): FilePreviewReference {
   if (!isLocalFileReference(reference)) return { path: reference };
   let path = reference;

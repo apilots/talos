@@ -11,10 +11,11 @@ const mocks = vi.hoisted(() => ({
   summary: {} as Record<string, unknown>,
   detail: {} as Record<string, unknown>,
   session: {} as Record<string, unknown>,
-  computers: { scope: "test", list: { data: {} }, nodes: [] as Array<Pick<AppProtocol.NodeInfo, "nodeId" | "available" | "lastHeartbeatAt">> },
+  computers: { scope: "test", list: { data: {}, isPending: false } as Record<string, unknown>, nodes: [] as Array<Pick<AppProtocol.NodeInfo, "nodeId" | "available" | "lastHeartbeatAt">> },
   refetch: vi.fn(),
   useSessionQuery: vi.fn(),
   useAgent: vi.fn(),
+  useAgents: vi.fn(),
 }));
 
 vi.mock("@/features/agents", () => ({
@@ -23,9 +24,9 @@ vi.mock("@/features/agents", () => ({
   AgentEditorDialog: () => null,
   AgentDetails: () => null,
   defaultAgentAvatar: { type: "preset", shape: "orbit", color: "ink" },
-  agentPath: () => "/agents/worker/reviewer",
+  agentPath: () => "/agents/computer/reviewer",
   useAgent: (ref: unknown, enabled: boolean) => { mocks.useAgent(ref, enabled); return enabled ? mocks.detail : { data: undefined, error: null }; },
-  useAgents: () => ({ data: undefined }),
+  useAgents: (...args: unknown[]) => { mocks.useAgents(...args); return { data: undefined }; },
   useAgentSummary: () => mocks.summary,
 }));
 vi.mock("@/features/computers", () => ({ useProductScope: () => "test", useComputers: () => mocks.computers, useComputer: (nodeId: string) => ({ data: mocks.computers.nodes.find(node => node.nodeId === nodeId) }) }));
@@ -34,7 +35,7 @@ vi.mock("@/pages/chat/AgentChatHome", () => ({ AgentChatHome: ({ onStarted }: { 
 vi.mock("@/pages/chat/ChatSessionPage", () => ({ ChatSessionContent: () => <div>Bound agent conversation</div> }));
 vi.mock("@/shared/api/client", () => ({ getTalosClient: vi.fn() }));
 
-const ref = { nodeId: "worker", agentId: "reviewer" };
+const ref = { nodeId: "computer", agentId: "reviewer" };
 const agent: AppProtocol.AgentSummary = {
   activity: null,
   conversationSessionId: null,
@@ -52,13 +53,14 @@ beforeEach(() => {
   mocks.summary = { data: agent, error: null, isFetching: false };
   mocks.detail = { data: { summary: agent, definition: {} }, error: null };
   mocks.session = { data: undefined, error: null, refetch: mocks.refetch };
-  mocks.computers.nodes = [{ nodeId: "worker", available: true, lastHeartbeatAt: 1 }];
+  mocks.computers.list = { data: {}, isPending: false };
+  mocks.computers.nodes = [{ nodeId: "computer", available: true, lastHeartbeatAt: 1 }];
   Object.defineProperty(window, "matchMedia", { configurable: true, value: () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }) });
 });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 function renderPage(cache = new QueryClient()) {
-  const page = () => <QueryClientProvider client={cache}><MemoryRouter initialEntries={["/agents/worker/reviewer"]}><Routes><Route path="/agents/:nodeId/:agentId" element={<AgentsPage />} /></Routes></MemoryRouter></QueryClientProvider>;
+  const page = () => <QueryClientProvider client={cache}><MemoryRouter initialEntries={["/agents/computer/reviewer"]}><Routes><Route path="/agents/:nodeId/:agentId" element={<AgentsPage />} /></Routes></MemoryRouter></QueryClientProvider>;
   const result = render(page());
   return { ...result, update: () => result.rerender(page()) };
 }
@@ -70,23 +72,23 @@ it("shows a read-only state when an Agent has no bound conversation Session", ()
   expect(screen.queryByRole("button", { name: "Send agent message" })).toBeNull();
 });
 
-it("refreshes Agent availability when an observed Worker reconnects", () => {
-  const worker = { nodeId: "worker", available: false, lastHeartbeatAt: 1 };
-  const otherWorker = { nodeId: "other-worker", available: true, lastHeartbeatAt: 1 };
-  mocks.computers.nodes = [worker, otherWorker];
+it("refreshes Agent availability when an observed Computer reconnects", () => {
+  const computer = { nodeId: "computer", available: false, lastHeartbeatAt: 1 };
+  const otherComputer = { nodeId: "other-computer", available: true, lastHeartbeatAt: 1 };
+  mocks.computers.nodes = [computer, otherComputer];
   const cache = new QueryClient();
-  const catalogKey = ["talos", "test", "agents", "worker", "reviewer"];
+  const catalogKey = ["talos", "test", "agents", "computer", "reviewer"];
   const summaryKey = ["talos", "test", "agent-summary", ref];
   cache.setQueryData(catalogKey, [agent]);
   cache.setQueryData(summaryKey, agent);
   const page = renderPage(cache);
 
-  mocks.computers.nodes = [otherWorker, { ...worker, lastHeartbeatAt: 2 }];
+  mocks.computers.nodes = [otherComputer, { ...computer, lastHeartbeatAt: 2 }];
   page.update();
   expect(cache.getQueryState(catalogKey)?.isInvalidated).toBe(false);
   expect(cache.getQueryState(summaryKey)?.isInvalidated).toBe(false);
 
-  mocks.computers.nodes = [otherWorker, { ...worker, available: true, lastHeartbeatAt: 3 }];
+  mocks.computers.nodes = [otherComputer, { ...computer, available: true, lastHeartbeatAt: 3 }];
   page.update();
   expect(cache.getQueryState(catalogKey)?.isInvalidated).toBe(true);
   expect(cache.getQueryState(summaryKey)?.isInvalidated).toBe(true);
@@ -100,7 +102,7 @@ it("keeps the Agent composer mounted and inert while the first message materiali
     refetch: mocks.refetch,
   };
   const cache = new QueryClient();
-  const catalogKey = ["talos", "test", "agents", "worker", "reviewer"];
+  const catalogKey = ["talos", "test", "agents", "computer", "reviewer"];
   const summaryKey = ["talos", "test", "agent-summary", ref];
   cache.setQueryData(catalogKey, [agent]);
   cache.setQueryData(summaryKey, agent);
@@ -123,7 +125,7 @@ it("keeps the Agent composer mounted and inert while the first message materiali
 
 it("requests Agent identity before accepting a bound conversation", () => {
   mocks.summary = { data: { ...agent, conversationSessionId: "fixed-session" }, error: null, isFetching: false };
-  mocks.session = { data: { id: "fixed-session", nodeId: "worker", agentId: "reviewer" }, error: null };
+  mocks.session = { data: { id: "fixed-session", nodeId: "computer", agentId: "reviewer" }, error: null };
   renderPage();
   expect(mocks.useSessionQuery).toHaveBeenCalledWith("fixed-session", true, { includeAgentIdentity: true });
   expect(screen.getByText("Bound agent conversation")).toBeTruthy();
@@ -137,4 +139,15 @@ it("loads a disabled Agent definition while its Computer is reachable", () => {
   fireEvent.click(screen.getByRole("button", { name: "Reviewer" }));
   expect(mocks.useAgent).toHaveBeenCalledWith(ref, true);
   expect(screen.getByRole("button", { name: "Edit agent" })).toHaveProperty("disabled", false);
+});
+
+it("gates All Computers useAgents until computers.list finishes loading", () => {
+  mocks.computers.list = { data: undefined, isPending: true };
+  mocks.computers.nodes = [];
+  const page = renderPage();
+  expect(mocks.useAgents).toHaveBeenCalledWith(undefined, "", false, []);
+
+  mocks.computers.list = { data: { pages: [] }, isPending: false };
+  page.update();
+  expect(mocks.useAgents).toHaveBeenLastCalledWith(undefined, "", true, []);
 });

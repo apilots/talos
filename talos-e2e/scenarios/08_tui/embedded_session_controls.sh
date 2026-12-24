@@ -50,37 +50,7 @@ dump_failure_context() {
 
 read_session_state() {
   local session_id="$1"
-  python3 - "${DATABASE_PATH}" "${session_id}" "${SESSION_STATE_SNAPSHOT}" <<'PY'
-import json
-import sqlite3
-import sys
-from pathlib import Path
-
-database_path = Path(sys.argv[1])
-session_id = sys.argv[2]
-snapshot_path = Path(sys.argv[3])
-if not database_path.exists():
-    print("{}")
-    raise SystemExit(0)
-
-connection = sqlite3.connect(str(database_path))
-row = connection.execute(
-    "SELECT title, message_count, usage_json, conf_json FROM sessions WHERE session_key = ?",
-    (session_id,),
-).fetchone()
-if not row:
-    print("{}")
-    raise SystemExit(0)
-
-payload = {
-    "title": row[0],
-    "message_count": row[1],
-    "usage": json.loads(row[2] or "{}"),
-    "model_selection": (json.loads(row[3] or "{}").get("modelSelection")),
-}
-snapshot_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-print(json.dumps(payload))
-PY
+  python3 "${TALOS_E2E_DIR}/scripts/automation_observation.py" "${TALOS_HOME}" "${session_id}" "${SESSION_STATE_SNAPSHOT}"
 }
 
 session_model_selection() {
@@ -239,7 +209,7 @@ if [[ ! -d "${session_dir}" ]]; then
 fi
 initial_message_count="$(session_message_count "${session_id}")"
 initial_model_selection="$(session_model_selection "${session_id}")"
-if [[ "$(json_get "${initial_model_selection}" "modelRef.provider")" == "" || "$(json_get "${initial_model_selection}" "modelRef.id")" == "" ]]; then
+if [[ "$(json_get "${initial_model_selection}" "provider")" == "" || "$(json_get "${initial_model_selection}" "id")" == "" ]]; then
   dump_failure_context
   echo "CASE embedded_tui_session_controls_initial_turn FAIL missing_model_selection=${initial_model_selection}"
   exit 1

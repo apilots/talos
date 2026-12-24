@@ -8,7 +8,7 @@ import { useAppStore } from "@/shared/store/app-store";
 import { createDefaultProjects } from "@/shared/types/domain";
 import { createBrowserTalosClient } from "@talos/sdk-browser";
 import { setTalosClientFactory, type TalosWebClient } from "@/shared/api/client";
-import { render, composer, startTurn, computer, setActiveProjectIdMock } from "./ChatHomePage.test-support";
+import { render, composer, startTurn, setActiveProjectIdMock } from "./ChatHomePage.test-support";
 import { ChatHomePage } from "./ChatHomePage";
 
 function LocationStateProbe() {
@@ -35,7 +35,7 @@ describe("ChatHomePage", () => {
     expect(screen.getByTestId("composer-reasoning").textContent).toBe("high");
   });
 
-  it("shows Worker defaults without pinning a model or permissions for a new chat", async () => {
+  it("shows Computer defaults without pinning a model or permissions for a new chat", async () => {
     composer.real = true;
     render(<MemoryRouter initialEntries={[{ pathname: "/", state: { initialDraft: "Hello" } }]}>
       <ChatHomePage />
@@ -64,52 +64,11 @@ describe("ChatHomePage", () => {
 
     await waitFor(() => {
       expect(startTurn).toHaveBeenCalledWith(expect.objectContaining({
-        nodeId: "embedded", sessionId: "session-1", userPermissionMode: "approveForMe",
+        nodeId: "local", sessionId: "session-1", userPermissionMode: "approveForMe",
         input: { content: [{ type: "text", text: "hello" }] },
       }));
       expect(screen.getByTestId("location-state")).toHaveTextContent("null");
     });
-  });
-
-  it.each(["ready", "sleeping"] as const)("dispatches through a %s Talo's reserved Session and goes to its main page", async (phase) => {
-    computer.phase = phase;
-    useAppStore.setState({
-      activeProjectId: "project-1",
-      composerDrafts: {
-        [JSON.stringify(["test-scope", "embedded", "home"])]: "Local draft",
-        [JSON.stringify(["test-scope", "talo", "home"])]: "5m Check CI",
-      },
-    });
-    const commandCatalog = vi.fn().mockResolvedValue({ data: [{ mode: "goal" }, { mode: "loop" }] });
-    setTalosClientFactory(() => ({ turns: { start: startTurn }, automation: { commandCatalog } }) as unknown as TalosWebClient);
-    render(<MemoryRouter><Routes>
-      <Route path="/" element={<ChatHomePage />} />
-      <Route path="/talo" element={<div>Follow Talo progress</div>} />
-    </Routes></MemoryRouter>);
-    fireEvent.click(screen.getByRole("button", { name: "Switch to Cloud Talo" }));
-    await waitFor(() => expect(screen.getByTestId("composer-automation")).toHaveTextContent("goal, loop"));
-    fireEvent.click(screen.getByRole("button", { name: "Send Loop" }));
-    expect(await screen.findByText("Follow Talo progress")).toBeInTheDocument();
-    const request: unknown = startTurn.mock.calls[0][0];
-    expect(request).toMatchObject({
-      nodeId: "talo", sessionId: "reserved-talo-session",
-      input: { content: [{ type: "skillSelection", name: "loop", path: "" }, { type: "text", text: "5m Check CI" }] },
-    });
-    expect(request).not.toHaveProperty("projectId");
-    expect(request).not.toHaveProperty("currentDirectory");
-    expect(request).not.toHaveProperty("gitPlacement");
-    expect(useAppStore.getState().composerDrafts[JSON.stringify(["test-scope", "embedded", "home"])]).toBe("Local draft");
-  });
-
-  it("keeps Cloud Talo visible and disabled when the worker is unavailable", async () => {
-    composer.real = true;
-    render(<MemoryRouter><ChatHomePage /></MemoryRouter>);
-    const trigger = screen.getByRole("button", { name: "Computer Local" });
-    fireEvent.keyDown(trigger, { key: "Enter" });
-    const cloud = await screen.findByRole("menuitem", { name: "Cloud Talo" });
-    expect(cloud).toHaveAttribute("aria-disabled", "true");
-    fireEvent.keyDown(cloud, { key: "Escape" });
-    await waitFor(() => expect(trigger).toHaveFocus());
   });
 
   it("does not navigate back when a protected-Skill lookup resolves after leaving Home", async () => {
@@ -132,7 +91,7 @@ describe("ChatHomePage", () => {
   it.each(["goal", "loop"] as const)("admits the selected %s and exact prompt through the existing Turn API", async (mode) => {
     const list = vi.fn().mockResolvedValue({ data: [
       { name: mode, scope: "project", path: "/project/SKILL.md", enabled: true, read_only: false },
-      { name: mode, scope: "system", path: `/worker/${mode}/SKILL.md`, enabled: true, read_only: true },
+      { name: mode, scope: "system", path: `/computer/${mode}/SKILL.md`, enabled: true, read_only: true },
     ] });
     setTalosClientFactory(() => ({ skills: { list }, turns: { start: startTurn }, automation: { commandCatalog: vi.fn().mockResolvedValue({ data: [] }) } }) as unknown as TalosWebClient);
     render(<MemoryRouter initialEntries={[{ pathname: "/", state: { initialDraft: "Check original task" } }]}><Routes>
@@ -140,9 +99,9 @@ describe("ChatHomePage", () => {
     </Routes></MemoryRouter>);
     fireEvent.click(screen.getByRole("button", { name: mode === "goal" ? "Send Goal" : "Send Loop" }));
     await waitFor(() => expect(startTurn).toHaveBeenCalledWith(expect.objectContaining({
-      nodeId: "embedded", input: { content: [{ type: "skillSelection", name: mode, path: `/worker/${mode}/SKILL.md` }, { type: "text", text: "Check original task" }] },
+      nodeId: "local", input: { content: [{ type: "skillSelection", name: mode, path: `/computer/${mode}/SKILL.md` }, { type: "text", text: "Check original task" }] },
     })));
-    expect(list).toHaveBeenCalledWith({ nodeId: "embedded", include_disabled: false });
+    expect(list).toHaveBeenCalledWith({ nodeId: "local", include_disabled: false });
   });
 
   it("keeps the original input, attachment and Loop on rejected admission, then navigates after one manual retry", async () => {
@@ -155,7 +114,7 @@ describe("ChatHomePage", () => {
     setTalosClientFactory(() => ({
       turns: { start: startTurn },
       files: { upload: vi.fn().mockResolvedValue({ file }) },
-      skills: { list: vi.fn().mockResolvedValue({ data: [{ name: "loop", scope: "system", path: "/worker/loop/SKILL.md", enabled: true, read_only: true }] }) },
+      skills: { list: vi.fn().mockResolvedValue({ data: [{ name: "loop", scope: "system", path: "/computer/loop/SKILL.md", enabled: true, read_only: true }] }) },
       automation: { commandCatalog: vi.fn().mockResolvedValue({ data: [{ mode: "loop", command: "/loop", description: "Loop" }] }) },
     }) as unknown as TalosWebClient);
     const view = render(<MemoryRouter initialEntries={[{ pathname: "/", state: { initialDraft: "5m Check the original task" } }]}>
@@ -180,8 +139,8 @@ describe("ChatHomePage", () => {
     expect(screen.queryByTestId("location-state")).toBeNull();
     expect(startTurn.mock.calls[1][0]).toEqual(startTurn.mock.calls[0][0]);
     expect(startTurn.mock.calls[1][0]).toMatchObject({ sessionId: "session-1",
-      nodeId: "embedded", input: { content: [
-        { type: "skillSelection", name: "loop", path: "/worker/loop/SKILL.md" },
+      nodeId: "local", input: { content: [
+        { type: "skillSelection", name: "loop", path: "/computer/loop/SKILL.md" },
         { type: "text", text: "5m Check the original task" }, { type: "file", fileId: "image-1" },
       ] } });
     await act(() => { accept({ turnId: "turn-1", messageId: "message-1" });  return Promise.resolve(); });
@@ -243,7 +202,7 @@ describe("ChatHomePage", () => {
     });
     setTalosClientFactory(() => ({ ...createBrowserTalosClient({ baseUrl: "https://server.example", fetch: request }),
       files: { upload: vi.fn().mockResolvedValue({ file }), read: vi.fn().mockResolvedValue({ file }) },
-      skills: { list: vi.fn().mockResolvedValue({ data: [{ name: mode, scope: "system", path: `/worker/${mode}/SKILL.md`, enabled: true, read_only: true }] }) },
+      skills: { list: vi.fn().mockResolvedValue({ data: [{ name: mode, scope: "system", path: `/computer/${mode}/SKILL.md`, enabled: true, read_only: true }] }) },
       automation: { commandCatalog: vi.fn().mockResolvedValue({ data: [{ mode, command: `/${mode}`, description: title }] }) },
     }) as unknown as TalosWebClient);
     useAppStore.getState().setActiveProjectId("project-1");
@@ -303,7 +262,7 @@ describe("ChatHomePage", () => {
     </MemoryRouter>);
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(startTurn).toHaveBeenCalledOnce());
-    const key = JSON.stringify(["test-scope", "embedded", "home"]);
+    const key = JSON.stringify(["test-scope", "local", "home"]);
     expect(useAppStore.getState().composerDrafts[key]).toBe("Original task");
     expect(screen.queryByTestId("location-state")).toBeNull();
     fireEvent.click(screen.getByRole("link", { name: "Leave Home" }));

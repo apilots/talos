@@ -195,23 +195,21 @@ async fn open_test_application(database: &std::path::Path) -> TalosService {
             .await
             .unwrap(),
     );
-    let worker = Arc::new(
-        talos_agent_store::WorkerExecutionStore::open(&database.with_extension("worker.sqlite"))
-            .await
-            .unwrap(),
-    );
+    let execution_history = Arc::new(talos_store::test_fixtures::store_from_pool(
+        database,
+        storage.pool().clone(),
+    ));
     let config = configured_test_config();
     let environment = Arc::new(
-        talos_worker::manager::Manager::new(
+        crate::manager::Manager::new(
             Arc::new(std::sync::RwLock::new(config.clone())),
             Some(std::env::temp_dir()),
         )
-        .with_worktrees(Arc::new(
-            talos_worker::workspace::WorkerWorktreeService::new(
-                worker,
-                config.talos_paths().talos_home.clone(),
-            ),
-        )),
+        .with_execution_history(execution_history.clone())
+        .with_worktrees(Arc::new(crate::workspace::WorktreeService::new(
+            execution_history,
+            config.talos_paths().talos_home.clone(),
+        ))),
     );
     let (service, _) = test_application_with_storage(
         TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
@@ -225,7 +223,7 @@ async fn open_test_application(database: &std::path::Path) -> TalosService {
 }
 
 #[tokio::test]
-async fn worker_worktree_binding_survives_reopen_and_scopes_preview() {
+async fn execution_worktree_binding_survives_reopen_and_scopes_preview() {
     let temp = tempfile::tempdir().unwrap();
     let base = temp.path().canonicalize().unwrap();
     let repository = base.join("repository");

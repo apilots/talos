@@ -4,7 +4,7 @@ use super::*;
 async fn timeline_recovery_does_not_settle_this_process_admission() {
     let reached = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
-    let (service, store) = test_application_mode(TestAgentExecutionMode::AdmissionBlocked {
+    let (service, _) = test_application_mode(TestAgentExecutionMode::AdmissionBlocked {
         reached: reached.clone(),
         release: release.clone(),
     })
@@ -38,17 +38,13 @@ async fn timeline_recovery_does_not_settle_this_process_admission() {
         .await
         .expect("recovery should reuse the live admission owner");
 
-    let active_before = store
-        .get_agent_active_turn(session_id)
+    let active_before = service
+        .get_active_turn(&actor, session_id)
         .await
         .unwrap()
-        .expect("recovery must project the Worker admission while delivery remains blocked");
-    assert_eq!(
-        recovered.active_turn,
-        Some(crate::timeline::mapping::map_timeline_active_turn(
-            active_before
-        ))
-    );
+        .active_turn
+        .expect("the execution admission remains active while delivery is blocked");
+    assert_eq!(recovered.active_turn, Some(active_before.active_turn));
     assert!(recovered.replay.events.iter().all(|event| !matches!(
         event.event.agent_event().unwrap().payload,
         CanonicalAgentEventPayload::TurnFailed(_)
@@ -56,4 +52,67 @@ async fn timeline_recovery_does_not_settle_this_process_admission() {
 
     release.notify_one();
     start.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn unavailable_execution_cannot_serve_projected_timeline_or_active_turn() {
+    // Make the actual timeline API unavailable as well as the execution state RPC.
+    let config = configured_test_config();
+    let manager =
+        crate::manager::Manager::new(Arc::new(std::sync::RwLock::new(config.clone())), None);
+    let (service, store) = test_application_with_environment(
+        TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionStateUnavailable),
+        Arc::new(TestAgentCoordinator {}),
+        config,
+        Some(Arc::new(manager)),
+    )
+    .await;
+    let id = "offline-history";
+    let binding = crate::test_support::test_session_record(id);
+    let actor = Actor::regular(&binding.user_id);
+    store.insert_session_record(&binding).await.unwrap();
+    let error = service.get_active_turn(&actor, id).await.unwrap_err();
+    assert!(error.is_code(talos_error::ErrorCode::ServiceUnavailable));
+    let error = service
+        .recover_timeline(
+            &actor,
+            talos_types::RecoverTimelineRequest {
+                session_id: id.into(),
+                after_event_id: None,
+                replay_limit: Some(32),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(error.is_code(talos_error::ErrorCode::ServiceUnavailable));
+}
+
+#[tokio::test]
+async fn concurrent_snapshots_do_not_wait_for_execution_reconciliation() {
+    let (service, _) = test_application_mode(TestAgentExecutionMode::ExecutionStateBlocked).await;
+    let actor = Actor::regular("member-user");
+    let id = "concurrent-snapshots";
+    service.create_http_session(&actor, id).await.unwrap();
+    let (info, active, history) = tokio::time::timeout(Duration::from_secs(2), async {
+        tokio::try_join!(
+            service.get_session(&actor, id),
+            service.get_active_turn(&actor, id),
+            service.get_session_history(
+                &actor,
+                talos_types::SessionHistoryRequest {
+                    passive: false,
+                    session_id: id.into(),
+                    cursor: None,
+                    limit: None,
+                    sort: None,
+                }
+            ),
+        )
+    })
+    .await
+    .expect("snapshot reads must not start delivery")
+    .unwrap();
+    assert_eq!(info.id, id);
+    assert!(active.active_turn.is_none());
+    assert!(history.data.is_empty());
 }

@@ -8,8 +8,8 @@ impl ServiceGateway {
     pub(crate) async fn read_profile(
         &self,
         actor: &Actor,
-        _request: ProfileReadRequest,
+        request: ProfileReadRequest,
     ) -> TalosResult<ProfileReadResponse> {
-        self.service.read_profile(actor).await
+        self.service.read_computer_profile(actor, request).await
     }
 }

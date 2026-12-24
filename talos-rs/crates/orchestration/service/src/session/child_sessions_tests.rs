@@ -4,21 +4,20 @@ use crate::test_support::recording_provider::{
 };
 use std::sync::Arc;
 
+use crate::coordinator::AgentCoordinator;
 use crate::session::{CreateSessionParams, SessionService};
 use agent_protocol::AgentEventReducer;
 use talos_agent_api::{AgentEvent, AgentEventPayload, AgentStopReason, AgentTurnCompleted};
-use talos_coordinator::AgentCoordinator;
-use talos_store::project::{ProjectStore, StorageProjectStore};
-use talos_store::session::{DatabaseSessionStore, SessionRecord, SessionStore};
+use talos_store::project::{ProjectStore, SqliteProjectStore};
+use talos_store::session::{SessionRecord, SqliteSessionStore};
 use talos_types::talos::SessionSource;
 use talos_types::{
     AgentTurnRef, SessionConf, SessionTreeIdentity, SubagentRef, UserPermissionMode,
 };
 struct TestServices {
-    profile: Arc<talos_store::profile::DatabaseProfileStore>,
     sessions: Arc<SessionService>,
-    store: Arc<DatabaseSessionStore>,
-    journal: Arc<talos_agent_store::WorkerExecutionStore>,
+    store: Arc<SqliteSessionStore>,
+    journal: Arc<talos_store::SqliteExecutionStore>,
     project_id: String,
     _workspace: tempfile::TempDir,
 }
@@ -26,7 +25,7 @@ struct TestServices {
 async fn test_services() -> TestServices {
     let config = config_with_model("anthropic", "test-model");
     let storage = talos_store::in_memory_storage().await.unwrap();
-    let store = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
+    let store = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
     let workspace = tempfile::tempdir().unwrap();
     let config = config.with_workspace_definition(talos_config::WorkspaceDefinition::new(
         talos_config::DEFAULT_WORKSPACE_ID,
@@ -34,30 +33,42 @@ async fn test_services() -> TestServices {
     ));
     let executor = Arc::new(RecordingAgentExecution::default());
     let coordinator: Arc<dyn AgentCoordinator> = Arc::new(RecordingAgentCoordinator);
-    let (coordinator, journal) = crate::test_worker::durable_with_provider_and_fault_and_queue(
+    let (coordinator, journal) = crate::test_runtime::durable_with_provider_and_fault_and_queue(
+        storage.pool().clone(),
         crate::test_support::with_environment(coordinator, config.clone()).await,
         RecordingProvider::new(executor),
         Arc::default(),
-        talos_worker::agent::message_queue::SessionMessageQueueService::new(10).unwrap(),
+        crate::agent::message_queue::SessionMessageQueueService::new(10).unwrap(),
         config.clone(),
         Default::default(),
     )
     .await;
-    let profile = Arc::new(talos_store::profile::DatabaseProfileStore::new(&storage));
-    let projects = Arc::new(StorageProjectStore::new(storage).await.unwrap());
-    let project_id = projects
-        .create_project_on_node("Project", workspace.path(), "user-1", "embedded")
+    let coordinator = crate::test_support::with_local_environment(
+        coordinator,
+        Arc::new(
+            crate::manager::Manager::new(
+                Arc::new(std::sync::RwLock::new(config.clone())),
+                Some(workspace.path().to_path_buf()),
+            )
+            .with_execution_history(journal.clone())
+            .with_worktrees(Arc::new(crate::workspace::WorktreeService::new(
+                journal.clone(),
+                workspace.path().to_path_buf(),
+            ))),
+        ),
+    );
+    let projects = Arc::new(SqliteProjectStore::new(storage).await.unwrap());
+    let project = projects
+        .create_project_for_owner("Project", workspace.path(), "user-1")
         .await
-        .unwrap()
-        .project_id;
+        .unwrap();
+    let project_id = project.project_id;
     let sessions = Arc::new(SessionService::new(
         store.clone(),
         projects,
-        config.clone(),
         coordinator.clone(),
     ));
     TestServices {
-        profile,
         sessions,
         store,
         journal,
@@ -98,7 +109,7 @@ async fn create_parent(services: &TestServices, id: &str, turn: &str) -> AgentTu
         1,
     )
     .unwrap();
-    crate::test_worker::seed_running_worker(
+    crate::test_runtime::seed_running_turn(
         &services.sessions,
         &services.store,
         &services.journal,
@@ -169,7 +180,7 @@ async fn admit_child(
             }),
         });
     }
-    crate::test_worker::seed_journal(&services.journal, async { context }, events, None, None)
+    crate::test_runtime::seed_journal(&services.journal, async { context }, events, None, None)
         .await;
     child
 }
@@ -223,11 +234,16 @@ async fn session_page_lists_only_admitted_children_active_first_with_independent
         row.conf.model_selection.as_ref(),
         Some(&first.data[0].model_selection)
     );
+    assert_eq!(row.tree_root_session_id.as_ref(), Some(&root.id));
     assert_eq!(
-        row.tree_identity,
+        services
+            .sessions
+            .execution_tree_identity(&row)
+            .await
+            .unwrap(),
         SessionTreeIdentity::Subagent {
             tree_root_session_id: root.id.clone(),
-            parent: parent.clone(),
+            parent: running.parent.clone(),
             path: running.path
         }
     );
@@ -237,7 +253,7 @@ async fn session_page_lists_only_admitted_children_active_first_with_independent
 }
 
 #[tokio::test]
-async fn legacy_directory_import_preserves_children_without_a_turn() {
+async fn execution_directory_preserves_children_without_a_turn() {
     let services = test_services().await;
     let root = services
         .sessions
@@ -245,19 +261,30 @@ async fn legacy_directory_import_preserves_children_without_a_turn() {
         .await
         .unwrap();
     let parent = AgentTurnRef::new(&root.id, "turn-parent");
-    let child = services
-        .sessions
-        .create_subagent_session(
-            params(&services, "pending-child", "reviewer"),
-            parent.clone(),
-            root.id.clone(),
-            "/root/pending_child".parse().unwrap(),
-        )
-        .await
-        .unwrap();
     let scope = services
         .sessions
         .build_agent_session_context(&root)
+        .await
+        .unwrap();
+    let child = SubagentRef {
+        session_id: "pending-child".into(),
+        path: "/root/pending_child".parse().unwrap(),
+        parent: parent.clone(),
+    };
+    services
+        .journal
+        .import_subagents(
+            &scope,
+            None,
+            vec![agent_protocol::ChildSession {
+                subagent: child.clone(),
+                agent_id: "reviewer".into(),
+                model_selection: None,
+                created_at: 1,
+                last_activity: 1,
+            }],
+            true,
+        )
         .await
         .unwrap();
     let page = services
@@ -272,7 +299,6 @@ async fn legacy_directory_import_preserves_children_without_a_turn() {
         )
         .await
         .unwrap();
-    assert!(services.store.child_tree_imported(&root).await.unwrap());
     assert!(page.data.is_empty());
     let records = services
         .journal
@@ -280,7 +306,7 @@ async fn legacy_directory_import_preserves_children_without_a_turn() {
         .await
         .unwrap();
     assert_eq!(records.len(), 1);
-    assert_eq!(records[0].0.subagent.session_id, child.id);
+    assert_eq!(records[0].0.subagent.session_id, child.session_id);
     assert_eq!(records[0].0.subagent.parent, parent);
 }
 
@@ -290,7 +316,6 @@ async fn replayed_spawn_projects_child_history_before_the_first_page_request() {
         AgentMessage, AgentMessageBlock, AgentMessageBlockContent, AgentMessageBlockStatus,
         AgentMessageRole, AgentMessageStatus, AgentToolResult,
     };
-    use talos_store::session::AgentExecutionStore;
     use talos_types::{CollaborationToolResult, SubagentSpawnResult, TalosContentItem};
     let services = test_services().await;
     let parent = create_parent(&services, "parent-1", "turn-parent").await;
@@ -348,20 +373,16 @@ async fn replayed_spawn_projects_child_history_before_the_first_page_request() {
         .await
         .unwrap()
         .is_none());
+    let mut event_service = crate::TimelineEventService::new(services.store.clone());
+    event_service.sessions = Some(services.sessions.clone());
+    let event_service = Arc::new(event_service);
     let driver = crate::turn::AgentExecutionDriver::new(
         services.sessions.coordinator.clone(),
-        services.store.clone(),
-        Arc::new(crate::TimelineEventService::new(services.store.clone())),
+        event_service.clone(),
         services.sessions.clone(),
     );
-    let turns = crate::turn::TurnService::new(
-        driver.clone(),
-        services.profile.clone(),
-        config_with_model("anthropic", "test-model"),
-        Default::default(),
-    )
-    .shared();
-    driver.project_worker(&scope).await.unwrap();
+    let turns = crate::turn::TurnService::new(driver.clone(), Default::default()).shared();
+    driver.deliver_events(&scope).await.unwrap();
     let row = services.record(&child.session_id).await;
     assert_eq!(row.agent_id, scope.agent_id);
     tokio::time::timeout(
@@ -370,19 +391,37 @@ async fn replayed_spawn_projects_child_history_before_the_first_page_request() {
     )
     .await
     .unwrap();
-    assert!(services
-        .store
-        .pending_worker_settlements(&child.session_id)
+    assert!(event_service
+        .pending_settlements(&child.session_id)
         .await
         .unwrap()
         .is_empty());
-    let history = services
-        .store
-        .list_agent_turn_events(&turn, 64)
-        .await
-        .unwrap();
+    let history = services.journal.turn_events(&turn).await.unwrap();
     assert!(matches!(
-        history.last().unwrap().event.payload,
+        history.last().unwrap().payload,
         AgentEventPayload::TurnCompleted(_)
     ));
+    let child_scope = services
+        .journal
+        .session_scope(&child.session_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let page = services
+        .journal
+        .read_events(agent_protocol::AgentSessionEventsParams {
+            session: child_scope,
+            after_cursor: None,
+            limit: agent_protocol::MAX_EXECUTION_PAGE_EVENTS,
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        event_service
+            .delivery_cursor(&child.session_id)
+            .await
+            .unwrap()
+            .unwrap(),
+        page.next_cursor,
+    );
 }

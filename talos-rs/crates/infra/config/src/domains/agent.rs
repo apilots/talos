@@ -201,7 +201,7 @@ pub enum AgentWorkspaceScope {
     /// Existing Agents use the complete user workspace root.
     #[default]
     User,
-    /// Personal Agents use a dedicated immutable Agent-id child root.
+    /// Scoped Agents use a dedicated immutable Agent-id child root.
     Agent,
 }
 
@@ -310,9 +310,6 @@ pub struct AgentConfig {
     /// Maximum canonical events fetched for one replay page.
     pub timeline_replay_batch_size: usize,
 
-    /// Retention period for completed command idempotency facts.
-    pub command_idempotency_ttl_hours: u32,
-
     /// Default Kernel Provider settings.
     pub kernel: AgentKernelConfig,
 
@@ -325,7 +322,7 @@ fn default_agent_name() -> String {
 }
 
 impl AgentConfig {
-    /// Use the Worker-wide Kernel override, falling back to the selected Kernel's own policy.
+    /// Use the host-wide Kernel override, falling back to the selected Kernel's own policy.
     pub fn default_kernel_permission_mode<'a>(
         &'a self,
         kernel: &'a AgentKernelConfig,
@@ -347,7 +344,6 @@ impl Default for AgentConfig {
             message_queue: MessageQueueConfig::default(),
             subagent_admission: SubagentAdmissionConfig::default(),
             timeline_replay_batch_size: 1_024,
-            command_idempotency_ttl_hours: 24,
             kernel: AgentKernelConfig::default(),
             agents: Vec::new(),
         }

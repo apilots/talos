@@ -5,8 +5,8 @@ use agent_protocol::{AgentContext, AgentSessionContext};
 use async_trait::async_trait;
 use talos_agent_api::AgentTurnRef;
 use talos_error::TalosResult;
-use talos_store::project::{ProjectRecord, ProjectStore, StorageProjectStore};
-use talos_store::session::{DatabaseSessionStore, SessionQuery, SessionRecord, SessionStore};
+use talos_store::project::{ProjectRecord, ProjectStore, SqliteProjectStore};
+use talos_store::session::{SessionQuery, SessionRecord, SessionStore, SqliteSessionStore};
 use talos_types::talos::{SessionSource, SessionSourceProvider, SessionSourceType};
 use talos_types::{
     ContextUsage, ModelRef, ModelSelection, SessionConf, SessionPatch, UserPermissionMode,
@@ -17,11 +17,11 @@ use super::CreateSessionParams;
 #[path = "session_compatibility_tests.rs"]
 mod compatibility_tests;
 
-async fn sqlite_stores() -> (Arc<DatabaseSessionStore>, Arc<StorageProjectStore>) {
+async fn sqlite_stores() -> (Arc<SqliteSessionStore>, Arc<SqliteProjectStore>) {
     let storage = talos_store::in_memory_storage().await.unwrap();
     (
-        Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap()),
-        Arc::new(StorageProjectStore::new(storage).await.unwrap()),
+        Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap()),
+        Arc::new(SqliteProjectStore::new(storage).await.unwrap()),
     )
 }
 
@@ -30,14 +30,13 @@ async fn isolated_session_service(config: talos_types::TalosConfig) -> super::Se
     crate::test_support::session_service(sessions, projects, config).await
 }
 
-async fn seed_project(projects: &StorageProjectStore, user_id: &str) -> ProjectRecord {
+async fn seed_project(
+    _service: &super::SessionService,
+    projects: &SqliteProjectStore,
+    user_id: &str,
+) -> ProjectRecord {
     projects
-        .create_project_on_node(
-            "Project",
-            std::path::Path::new("/tmp/project"),
-            user_id,
-            "embedded",
-        )
+        .create_project_for_owner("Project", std::path::Path::new("/tmp/project"), user_id)
         .await
         .unwrap()
 }
@@ -83,7 +82,6 @@ pub(super) fn create_session_params(
         source,
         user_id: "user-1".to_string(),
         target_agent: target_agent.to_string(),
-        execution_node_id: "embedded".to_string(),
         model_selection,
         conf: None,
         workspace_id: "default".to_string(),
@@ -98,8 +96,8 @@ async fn agent_context_is_built_once_from_session_authorities() {
     let mut expected_workspace = config.resolve_workspace("default", "user-1").unwrap();
     expected_workspace.root.clear();
     let (sessions, projects) = sqlite_stores().await;
-    let project = seed_project(&projects, "user-1").await;
-    let service = crate::test_support::session_service(sessions, projects, config).await;
+    let service = crate::test_support::session_service(sessions, projects.clone(), config).await;
+    let project = seed_project(&service, &projects, "user-1").await;
     let mut session = service
         .create_session(create_session_params(source(), "agent-1", None))
         .await
@@ -249,18 +247,23 @@ async fn create_session_permission_override_wins_over_configured_default() {
 #[tokio::test]
 async fn runtime_config_reload_changes_new_session_default_model() {
     let base_config = config_with_model("anthropic", "old-model");
-    let worker_config = Arc::new(std::sync::RwLock::new(base_config.clone()));
-    let coordinator = crate::test_support::with_worker_environment(
+    let runtime_config = Arc::new(std::sync::RwLock::new(base_config.clone()));
+    let coordinator = crate::test_support::with_local_environment(
         Arc::new(crate::test_support::NoopAgentCoordinator),
-        Arc::new(talos_worker::manager::Manager::new(
-            worker_config.clone(),
-            Some(std::env::temp_dir()),
-        )),
+        Arc::new(
+            crate::manager::Manager::new(runtime_config.clone(), Some(std::env::temp_dir()))
+                .with_execution_history(Arc::new(
+                    talos_store::SqliteExecutionStore::open(
+                        &tempfile::tempdir().unwrap().path().join("execution.sqlite"),
+                    )
+                    .await
+                    .unwrap(),
+                )),
+        ),
     );
     let service = super::SessionService::new(
-        Arc::new(DatabaseSessionStore::in_memory().await.unwrap()),
-        Arc::new(StorageProjectStore::in_memory().await.unwrap()),
-        base_config,
+        Arc::new(SqliteSessionStore::in_memory().await.unwrap()),
+        Arc::new(SqliteProjectStore::in_memory().await.unwrap()),
         coordinator,
     );
     let llm = talos_config::LlmConfig {
@@ -275,7 +278,7 @@ async fn runtime_config_reload_changes_new_session_default_model() {
 
     let mut reloaded_config = config_with_model("openai", "new-model");
     reloaded_config.llm = llm;
-    *worker_config.write().unwrap() = reloaded_config.clone();
+    *runtime_config.write().unwrap() = reloaded_config.clone();
     let session = service
         .create_session(create_session_params(source(), "default", None))
         .await
@@ -296,18 +299,23 @@ async fn requested_session_model_wins_when_provider_is_unchanged() {
     base_config.llm.provider = "anthropic".to_string();
     base_config.llm.model = "old-default".to_string();
     base_config.llm.anthropic.models = vec![provider_model("old-default")];
-    let worker_config = Arc::new(std::sync::RwLock::new(base_config.clone()));
-    let coordinator = crate::test_support::with_worker_environment(
+    let runtime_config = Arc::new(std::sync::RwLock::new(base_config.clone()));
+    let coordinator = crate::test_support::with_local_environment(
         Arc::new(crate::test_support::NoopAgentCoordinator),
-        Arc::new(talos_worker::manager::Manager::new(
-            worker_config.clone(),
-            Some(std::env::temp_dir()),
-        )),
+        Arc::new(
+            crate::manager::Manager::new(runtime_config.clone(), Some(std::env::temp_dir()))
+                .with_execution_history(Arc::new(
+                    talos_store::SqliteExecutionStore::open(
+                        &tempfile::tempdir().unwrap().path().join("execution.sqlite"),
+                    )
+                    .await
+                    .unwrap(),
+                )),
+        ),
     );
     let service = super::SessionService::new(
-        Arc::new(DatabaseSessionStore::in_memory().await.unwrap()),
-        Arc::new(StorageProjectStore::in_memory().await.unwrap()),
-        base_config,
+        Arc::new(SqliteSessionStore::in_memory().await.unwrap()),
+        Arc::new(SqliteProjectStore::in_memory().await.unwrap()),
         coordinator,
     );
     let mut llm = talos_config::LlmConfig {
@@ -322,7 +330,7 @@ async fn requested_session_model_wins_when_provider_is_unchanged() {
 
     let mut reloaded_config = talos_types::TalosConfig::default();
     reloaded_config.llm = llm;
-    *worker_config.write().unwrap() = reloaded_config.clone();
+    *runtime_config.write().unwrap() = reloaded_config.clone();
     let session = service
         .create_session(create_session_params(
             source(),
@@ -376,12 +384,38 @@ async fn create_session_persists_one_model_selection_in_conf() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(saved.conf, session.conf);
+    assert_eq!(saved.id, session.id);
+    assert_eq!(saved.agent_id, session.agent_id);
+    assert_eq!(
+        service
+            .load_record(&session.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .conf,
+        session.conf
+    );
 }
 
 #[tokio::test]
 async fn existing_session_keeps_persisted_selection_when_default_changes() {
-    let mut service = isolated_session_service(config_with_model("anthropic", "old-default")).await;
+    let config = Arc::new(std::sync::RwLock::new(config_with_model(
+        "anthropic",
+        "old-default",
+    )));
+    let home = tempfile::tempdir().unwrap();
+    let manager = crate::manager::Manager::new(config.clone(), Some(home.path().to_owned()))
+        .with_execution_history(Arc::new(
+            talos_store::SqliteExecutionStore::open(&home.path().join("execution.sqlite"))
+                .await
+                .unwrap(),
+        ));
+    let initial = config.read().unwrap().clone();
+    let mut service = isolated_session_service(initial).await;
+    service.coordinator = crate::test_support::with_local_environment(
+        Arc::new(crate::test_support::NoopAgentCoordinator),
+        Arc::new(manager),
+    );
     let original = service
         .create_session(create_session_params(source(), "default", None))
         .await
@@ -399,12 +433,7 @@ async fn existing_session_keeps_persisted_selection_when_default_changes() {
     llm.anthropic.models = vec![provider_model("old-default"), provider_model("new-default")];
     let mut reloaded_config = config_with_model("anthropic", "new-default");
     reloaded_config.llm = llm;
-    service.coordinator = crate::test_support::with_environment(
-        Arc::new(crate::test_support::NoopAgentCoordinator),
-        reloaded_config,
-    )
-    .await;
-
+    *config.write().unwrap() = reloaded_config;
     let reloaded = service
         .load_record(&original.id)
         .await
@@ -427,6 +456,12 @@ async fn session_without_explicit_model_selection_is_rejected_without_writing() 
         .await
         .unwrap();
 
+    let before = service
+        .session_store
+        .get_session_record(&record.id)
+        .await
+        .unwrap()
+        .unwrap();
     let error = service
         .list_sessions(SessionQuery::default(), false)
         .await
@@ -441,9 +476,8 @@ async fn session_without_explicit_model_selection_is_rejected_without_writing() 
             .get_session_record(&record.id)
             .await
             .unwrap()
-            .unwrap()
-            .conf,
-        SessionConf::default(),
+            .unwrap(),
+        before,
         "failed reads must not mutate persisted session state"
     );
 }
@@ -479,7 +513,7 @@ async fn create_session_uses_a_non_default_configured_workspace_definition() {
     let session = service
         .create_session(CreateSessionParams {
             workspace_id: service
-                .worker_environment("embedded", "user-1")
+                .local_environment(talos_types::LOCAL_COMPUTER_ID, "user-1")
                 .await
                 .unwrap()
                 .workspace_info(super::SessionService::environment_context("user-1", None))
@@ -513,13 +547,13 @@ async fn create_session_rejects_an_empty_workspace_binding() {
 #[tokio::test]
 async fn create_session_persists_an_optional_owned_project_binding() {
     let (store, projects) = sqlite_stores().await;
-    let project = seed_project(&projects, "user-1").await;
     let service = crate::test_support::session_service(
         store.clone(),
-        projects,
+        projects.clone(),
         config_with_model("anthropic", "claude-3-5-sonnet"),
     )
     .await;
+    let project = seed_project(&service, &projects, "user-1").await;
     let mut params = create_session_params(source(), "default", None);
     params.project_id = Some(project.project_id.clone());
 
@@ -544,14 +578,14 @@ async fn create_session_persists_an_optional_owned_project_binding() {
 #[tokio::test]
 async fn create_session_rejects_missing_or_cross_user_project_bindings() {
     let (store, projects) = sqlite_stores().await;
-    let project = seed_project(&projects, "user-2").await;
     let service = crate::test_support::session_service(
         store.clone(),
-        projects,
+        projects.clone(),
         config_with_model("anthropic", "claude-3-5-sonnet"),
     )
     .await;
 
+    let project = seed_project(&service, &projects, "user-2").await;
     for project_id in ["missing", project.project_id.as_str()] {
         let mut params = create_session_params(source(), "default", None);
         params.project_id = Some(project_id.to_string());
@@ -567,7 +601,11 @@ async fn create_session_rejects_missing_or_cross_user_project_bindings() {
 
 async fn session_with_usage(
     config: talos_types::TalosConfig,
-) -> (super::SessionService, SessionRecord) {
+) -> (
+    super::SessionService,
+    SessionRecord,
+    Arc<talos_storage::SqliteStorage>,
+) {
     let mut record = test_session_record("with-usage");
     record.conf.model_selection = Some(ModelSelection::without_reasoning(ModelRef {
         provider: config.llm.provider.clone(),
@@ -576,10 +614,12 @@ async fn session_with_usage(
     record.title = "Previous conversation".to_string();
     record.message_count = 2;
     record.latest_turn_seq = 1;
-    record.memory_processed_until_event_seq = 3;
     record.usage.tokens.total_tokens = 40;
     record.usage.context = ContextUsage::new(20, 100, 80, 1);
-    let service = isolated_session_service(config).await;
+    let storage = talos_store::in_memory_storage().await.unwrap();
+    let sessions = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
+    let projects = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
+    let service = crate::test_support::session_service(sessions, projects, config).await;
     service
         .session_store
         .insert_session_record(&record)
@@ -587,38 +627,7 @@ async fn session_with_usage(
         .unwrap();
     let session = service.load_record(&record.id).await.unwrap().unwrap();
     assert_eq!(session.usage, record.usage);
-    (service, session)
-}
-
-#[tokio::test]
-async fn reset_clears_the_complete_session_history_summary() {
-    let (service, session) =
-        session_with_usage(config_with_model("anthropic", "current-model")).await;
-    let id = session.id.clone();
-    service.clear_session_history(session).await.unwrap();
-
-    let record = service
-        .session_store
-        .get_session_record(&id)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        (
-            record.title,
-            record.message_count,
-            record.latest_turn_seq,
-            record.memory_processed_until_event_seq,
-            record.usage,
-        ),
-        (
-            talos_types::DEFAULT_SESSION_TITLE.to_string(),
-            0,
-            0,
-            0,
-            talos_types::SessionUsage::default(),
-        )
-    );
+    (service, session, storage)
 }
 
 #[tokio::test]
@@ -628,18 +637,28 @@ async fn model_selection_change_preserves_usage() {
     use crate::test_support::recording_provider::{
         RecordingAgentCoordinator, RecordingAgentExecution, RecordingProvider,
     };
-    let (mut service, session) = session_with_usage(config.clone()).await;
-    let (coordinator, _journal) = crate::test_worker::durable_with_provider_and_fault_and_queue(
-        crate::test_support::with_environment(Arc::new(RecordingAgentCoordinator), config.clone())
-            .await,
+    let (mut service, session, storage) = session_with_usage(config.clone()).await;
+    let (coordinator, journal) = crate::test_runtime::durable_with_provider_and_fault_and_queue(
+        storage.pool().clone(),
+        Arc::new(RecordingAgentCoordinator),
         RecordingProvider::new(Arc::new(RecordingAgentExecution::default())),
         Default::default(),
         crate::SessionMessageQueueService::new(10).unwrap(),
-        config,
+        config.clone(),
         Default::default(),
     )
     .await;
-    service.coordinator = coordinator;
+    let environment = crate::manager::Manager::new(
+        Arc::new(std::sync::RwLock::new(config.clone())),
+        Some(std::env::temp_dir()),
+    )
+    .with_execution_history(journal.clone())
+    .with_worktrees(Arc::new(crate::workspace::WorktreeService::new(
+        journal,
+        config.talos_paths().talos_home.clone(),
+    )));
+    service.coordinator =
+        crate::test_support::with_local_environment(coordinator, Arc::new(environment));
     service
         .patch_session(
             session.clone(),
@@ -663,7 +682,17 @@ async fn model_selection_change_preserves_usage() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(record.usage, session.usage);
+    assert_eq!(record.id, session.id);
+    assert_eq!(record.created_at, session.created_at);
+    assert_eq!(
+        service
+            .load_record(&session.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .usage,
+        session.usage
+    );
 }
 
 #[tokio::test]
@@ -720,6 +749,195 @@ async fn existing_control_plane_workspace_is_not_an_implicit_working_directory()
     assert_eq!(context.session.workspace.user_id, workspace.user_id);
     assert!(context.session.workspace.root.as_os_str().is_empty());
     assert_eq!(context.working_directory, None);
+}
+
+#[tokio::test]
+async fn list_sessions_and_load_record_hydrate_unified_columns_without_execution_host() {
+    use talos_storage::Storage;
+    use talos_store::session::SessionPageCursor;
+
+    let storage = talos_store::in_memory_storage().await.unwrap();
+    let sessions = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
+    let projects = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
+    let service = super::SessionService::new(
+        sessions.clone(),
+        projects,
+        Arc::new(crate::test_support::NoopAgentCoordinator),
+    );
+    let model = ModelSelection::without_reasoning(ModelRef {
+        provider: "anthropic".to_string(),
+        id: "global-model".to_string(),
+    });
+    let mut first = test_session_record("s-first");
+    first.conf.model_selection = Some(model.clone());
+    first.title = talos_types::DEFAULT_SESSION_TITLE.to_string();
+    first.created_at = 100;
+    first.last_activity = 100;
+    let mut second = test_session_record("s-second");
+    second.conf.model_selection = Some(model.clone());
+    second.title = "Custom Title".to_string();
+    second.pinned = true;
+    second.created_at = 200;
+    second.last_activity = 200;
+
+    sessions.insert_session_record(&first).await.unwrap();
+    sessions.insert_session_record(&second).await.unwrap();
+
+    // Seed active turn, title result, and finished execution turn directly in unified SQLite.
+    storage
+        .execute(
+            "UPDATE sessions SET active_turn_id = 'turn-live',
+                binding_json = json_object('session_id', 's-first', 'agent_id', agent_id,
+                    'workspace', json_object('workspace_id', workspace_id, 'user_id', user_id, 'root', ''),
+                    '_execution_scope', json_object('tree_identity', json_object('type', 'primary'), 'last_activity', 300),
+                    '_cleared_context', json_object('tree_identity', json_object('type', 'primary'), 'project_id', NULL, 'working_directory', NULL, 'environment', NULL, 'model_selection', NULL, 'permission_mode', NULL))
+             WHERE session_key = 's-first'",
+            &[],
+        )
+        .await
+        .unwrap();
+    storage
+        .execute(
+            "INSERT INTO session_title_results(session_id, generation, turn_id, result_json)
+             VALUES('s-first', 0, 'turn-1', '{\"outcome\":{\"type\":\"generated\",\"title\":\"Generated Title\"}}')",
+            &[],
+        )
+        .await
+        .unwrap();
+    storage
+        .execute(
+            "INSERT INTO execution_events(session_id, generation, turn_id, sequence, event_kind, message_id, message_role)
+             VALUES('s-first', 0, 'turn-1', 1, 'messageCompleted', 'msg-1', 'user')",
+            &[],
+        )
+        .await
+        .unwrap();
+    let settlement = serde_json::to_string(&agent_protocol::AgentExecutionSettlement::Finished {
+        missing_registration: None,
+        memory_usage: vec![],
+        metrics: talos_agent_api::AgentRunMetrics {
+            model_rounds: 1,
+            usage: talos_types::TokenUsage {
+                input_tokens: 10,
+                output_tokens: 5,
+                total_tokens: 15,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    })
+    .unwrap();
+    storage
+        .execute(
+            "INSERT INTO execution_events(session_id, generation, turn_id, sequence, event_kind, settlement_json)
+             VALUES('s-first', 0, 'turn-1', 2, 'turnCompleted', ?)",
+            &[&settlement],
+        )
+        .await
+        .unwrap();
+
+    let entries = service
+        .list_sessions(SessionQuery::default(), false)
+        .await
+        .unwrap();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].session.id, "s-first");
+    assert_eq!(entries[0].session.title, "Generated Title");
+    assert_eq!(entries[0].session.last_activity, 300_000);
+    assert_eq!(entries[0].session.message_count, 2);
+    assert_eq!(entries[0].session.usage.tokens.total_tokens, 15);
+    assert!(entries[0].has_active_turn);
+    assert_eq!(entries[1].session.id, "s-second");
+    assert_eq!(entries[1].session.title, "Custom Title");
+    assert!(entries[1].session.pinned);
+    assert!(!entries[1].has_active_turn);
+
+    let paged = service
+        .list_sessions(
+            SessionQuery {
+                after: Some(SessionPageCursor {
+                    timestamp: 300_000,
+                    session_id: "s-first".to_string(),
+                }),
+                limit: Some(1),
+                ..Default::default()
+            },
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(paged.len(), 1);
+    assert_eq!(paged[0].session.id, "s-second");
+
+    let loaded = service.load_record("s-first").await.unwrap().unwrap();
+    assert_eq!(loaded.title, "Generated Title");
+    assert_eq!(loaded.message_count, 2);
+
+    let pinned = service
+        .patch_session(
+            loaded.clone(),
+            SessionPatch {
+                pinned: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(pinned.pinned);
+    assert!(
+        service
+            .load_record("s-first")
+            .await
+            .unwrap()
+            .unwrap()
+            .pinned
+    );
+
+    let updated = service
+        .patch_session(
+            pinned.clone(),
+            SessionPatch {
+                conf: Some(SessionConf {
+                    user_permission_mode: Some(UserPermissionMode::AskForApproval),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        updated.conf.user_permission_mode,
+        Some(UserPermissionMode::AskForApproval)
+    );
+    let binding_rows = storage
+        .query(
+            "SELECT json_extract(binding_json, '$._cleared_context.permission_mode') AS mode FROM sessions WHERE session_key = 's-first'",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        binding_rows[0].get_string("mode").as_deref(),
+        Some("askForApproval")
+    );
+
+    let conflict = service
+        .patch_session(
+            pinned,
+            SessionPatch {
+                conf: Some(SessionConf {
+                    user_permission_mode: Some(UserPermissionMode::FullAccess),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(conflict.is_code(talos_error::ErrorCode::Conflict));
 }
 
 #[path = "execution_boundary_tests.rs"]

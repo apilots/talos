@@ -6,8 +6,9 @@ async fn submit_start_turn_records_completed_turn_progress() {
     let agent_execution = Arc::new(RecordingAgentExecution::default());
     let (service, _event_service, store, _message_queue) =
         test_service(agent_execution.clone()).await;
-    create_test_session_record(store.clone()).await;
+    create_test_session_record(&service, store.clone()).await;
 
+    let before = store.get_session_record("s1").await.unwrap().unwrap();
     submit_test_start(
         &service,
         test_session(),
@@ -26,18 +27,21 @@ async fn submit_start_turn_records_completed_turn_progress() {
             .map(|request| request.context.session.agent_id.as_str()),
         Some("default")
     ));
-    let record = loop {
-        let record = store
-            .get_session_record("s1")
-            .await
-            .expect("session record should be readable")
-            .expect("session record should exist");
-        if record.latest_turn_seq == 1 {
-            break record;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    };
-    assert_eq!((record.message_count, record.latest_turn_seq), (2, 1));
+    assert_eq!(progress(&service, &store).await, 2);
+    let binding = store.get_session_record("s1").await.unwrap().unwrap();
+    assert_eq!(binding, before);
+}
+
+async fn progress(service: &TurnService, store: &SqliteSessionStore) -> u64 {
+    tokio::time::timeout(Duration::from_secs(5), service.drain_execution_delivery())
+        .await
+        .unwrap();
+    store
+        .load_hydrated_session("s1")
+        .await
+        .unwrap()
+        .unwrap()
+        .message_count
 }
 
 #[tokio::test]
@@ -48,8 +52,9 @@ async fn cancelled_turn_does_not_advance_session_progress() {
         .lock()
         .unwrap()
         .replace(StopReason::Cancelled);
-    let (service, _event_service, store, _message_queue) = test_service(agent_execution).await;
-    create_test_session_record(store.clone()).await;
+    let (service, _event_service, store, _message_queue) =
+        test_service(agent_execution.clone()).await;
+    create_test_session_record(&service, store.clone()).await;
 
     submit_test_start(
         &service,
@@ -60,10 +65,5 @@ async fn cancelled_turn_does_not_advance_session_progress() {
     .await
     .expect("cancelled turn should complete its command lifecycle");
 
-    let record = store
-        .get_session_record("s1")
-        .await
-        .expect("session record should be readable")
-        .expect("session record should exist");
-    assert_eq!((record.message_count, record.latest_turn_seq), (0, 0));
+    assert_eq!(progress(&service, &store).await, 0);
 }

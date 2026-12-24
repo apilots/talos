@@ -1,33 +1,33 @@
 //! Authorized transport to the bound automation owner. Product persistence
-//! contains migration acknowledgments and managed wake hints only.
+//! contains only managed wake hints and session bindings.
 use super::*;
 use agent_protocol::{
-    AgentContext, AgentHarness, WorkerAutomationAction as Action, WorkerAutomationCommand,
-    WorkerAutomationReply,
+    AgentContext, AutomationCommand, AutomationCommandAction as Action, AutomationReply,
 };
-use talos_store::automation::goal_loop::DatabaseAutomationStore;
+use talos_store::automation::goal_loop::SqliteAutomationStore;
 use talos_types::AutomationChangedNotification;
 use tokio::sync::broadcast;
 
 #[derive(Clone)]
 pub(crate) struct AutomationRoute {
     execution: AgentExecutionDriver,
-    pub(crate) store: DatabaseAutomationStore,
+    pub(crate) store: SqliteAutomationStore,
 }
 
 struct Target {
+    execution: AgentExecutionDriver,
     context: AgentContext,
-    harness: Arc<dyn AgentHarness>,
     owner: String,
 }
 
 impl Target {
-    async fn send(&self, action: Action) -> TalosResult<WorkerAutomationReply> {
+    async fn send(&self, action: Action) -> TalosResult<AutomationReply> {
         let reply = self
-            .harness
+            .execution
+            .coordinator
             .automation(
                 self.context.clone(),
-                WorkerAutomationCommand {
+                AutomationCommand {
                     owner: self.owner.clone(),
                     action,
                 },
@@ -51,12 +51,7 @@ impl TurnService {
         let Some(route) = self.automation.get() else {
             return;
         };
-        if session.execution_node_id != "embedded"
-            || !matches!(
-                session.tree_identity,
-                talos_types::SessionTreeIdentity::Primary
-            )
-        {
+        if session.tree_root_session_id.is_some() {
             return;
         }
         {
@@ -72,7 +67,7 @@ impl TurnService {
         }
     }
 
-    pub(crate) fn install_automation(&self, store: DatabaseAutomationStore) -> TalosResult<()> {
+    pub(crate) fn install_automation(&self, store: SqliteAutomationStore) -> TalosResult<()> {
         self.automation
             .set(AutomationRoute {
                 execution: self.execution.clone(),
@@ -88,33 +83,9 @@ impl TurnService {
             )
         })
     }
-
-    pub(crate) async fn import_before_admission(&self, session: &SessionRecord) -> TalosResult<()> {
-        if matches!(
-            session.tree_identity,
-            talos_types::SessionTreeIdentity::Primary
-        ) {
-            if let Some(route) = self.automation.get() {
-                route.import_legacy(session).await?;
-            }
-        }
-        Ok(())
-    }
 }
 
 impl AutomationRoute {
-    pub(crate) async fn import_legacy(&self, session: &SessionRecord) -> TalosResult<()> {
-        if let Some(legacy) = self
-            .store
-            .legacy_session(&session.user_id, &session.id)
-            .await?
-        {
-            let target = self.bind(session).await?;
-            self.import(session, &target, legacy).await?;
-        }
-        Ok(())
-    }
-
     async fn bind(&self, session: &SessionRecord) -> TalosResult<Target> {
         self.execution
             .sessions
@@ -125,45 +96,18 @@ impl AutomationRoute {
             .sessions
             .build_prepared_agent_context(session, AgentTurnRef::new(&session.id, ""), None)
             .await?;
-        let harness = self
-            .execution
-            .coordinator
-            .session_harness(&context.session)
-            .await?;
         Ok(Target {
+            execution: self.execution.clone(),
             context,
-            harness,
             owner: session.user_id.clone(),
         })
-    }
-    async fn import(
-        &self,
-        session: &SessionRecord,
-        target: &Target,
-        legacy: agent_protocol::AutomationImport,
-    ) -> TalosResult<()> {
-        target.send(Action::Import(legacy)).await?;
-        self.store
-            .acknowledge_import(&session.user_id, &session.id)
-            .await
-    }
-    async fn target(&self, session: &SessionRecord) -> TalosResult<Target> {
-        let target = self.bind(session).await?;
-        if let Some(legacy) = self
-            .store
-            .legacy_session(&session.user_id, &session.id)
-            .await?
-        {
-            self.import(session, &target, legacy).await?;
-        }
-        Ok(target)
     }
     pub(crate) async fn request(
         &self,
         session: &SessionRecord,
         action: Action,
-    ) -> TalosResult<WorkerAutomationReply> {
-        let target = self.target(session).await?;
+    ) -> TalosResult<AutomationReply> {
+        let target = self.bind(session).await?;
         target.send(action).await
     }
 
@@ -177,7 +121,7 @@ impl AutomationRoute {
     ) -> broadcast::Receiver<AutomationChangedNotification> {
         let route = self.clone();
         let (tx, rx) = broadcast::channel(8);
-        let mut target = self.target(&session).await.ok();
+        let mut target = self.bind(&session).await.ok();
         let initial = match &target {
             Some(bound) => bound.send(Action::Snapshot).await.ok(),
             None => None,
@@ -190,7 +134,7 @@ impl AutomationRoute {
                         Some(bound) => bound,
                         None => {
                             tokio::time::sleep(Duration::from_secs(5)).await;
-                            target.insert(route.target(&session).await?)
+                            target.insert(route.bind(&session).await?)
                         }
                     };
                     let action = previous
@@ -210,7 +154,7 @@ impl AutomationRoute {
                     .is_none_or(|(_, snapshot)| snapshot != &reply.snapshot)
                 {
                     if !turns.has_local_delivery(&session.id) {
-                        turns.observe_worker(&session, u64::MAX);
+                        turns.observe_execution(&session, u64::MAX);
                     }
                     let _ = tx.send(AutomationChangedNotification {
                         session_id: session.id.clone(),

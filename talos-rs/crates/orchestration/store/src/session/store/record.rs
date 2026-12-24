@@ -1,173 +1,260 @@
 //! Read and encode persisted Session records without exposing storage diagnostics to callers.
 
-use super::DatabaseSessionStore;
-use crate::session::{SessionRecord, SessionTreeIdentity};
-use crate::sqlite_helpers::{decode_json, non_negative_i64_as, StorageQueryExt, StorageRowExt};
-use talos_agent_api::AgentEventPayload;
+use std::path::PathBuf;
+
+use super::SqliteSessionStore;
+use crate::session::{SessionBinding, SessionRecord};
+use crate::sqlite_helpers::{
+    decode_json, encode_json, non_negative_i64_as, StorageQueryExt, StorageRowExt,
+};
+use agent_protocol::{SessionSettings, SessionStatistics};
 use talos_error::{TalosError, TalosResult};
-use talos_storage::{Row, StorageTransaction};
-use talos_types::{AgentPath, DEFAULT_SESSION_TITLE};
+use talos_storage::Row;
+use talos_types::{
+    ContextUsage, SessionConf, SessionKind, SessionUsage, TokenUsage, DEFAULT_SESSION_TITLE,
+};
 
-pub(super) const SESSION_COLUMNS: &str = "session_key, session_kind, agent_id, execution_node_id, parent_session_id, parent_turn_id, tree_root_session_id, agent_path, title, user_id, source_type, source_provider, channel_id, thread_id, environment_json, created_at, last_activity, message_count, latest_turn_seq, memory_processed_until_event_seq, usage_json, conf_json, workspace_id, project_id, current_directory, pinned";
+pub(super) const SESSION_COLUMNS: &str = "session_key, agent_id, tree_root_session_id, user_id, source_type, source_provider, created_at, workspace_id, project_id";
 
-impl DatabaseSessionStore {
+pub(super) const HYDRATED_SESSION_SELECT: &str = "sessions.session_key, sessions.agent_id, sessions.tree_root_session_id, sessions.user_id, sessions.source_type, sessions.source_provider, sessions.created_at, sessions.workspace_id, sessions.project_id,
+    COALESCE(sessions.workspace_user_id, sessions.user_id) AS namespace,
+    COALESCE(
+        NULLIF(sessions.title, ''),
+        (SELECT json_extract(t.result_json, '$.outcome.title')
+         FROM session_title_results t
+         WHERE t.session_id = sessions.session_key
+           AND t.generation = sessions.generation
+           AND json_extract(t.result_json, '$.outcome.type') = 'generated'
+         ORDER BY t.rowid LIMIT 1),
+        ''
+    ) AS resolved_title,
+    COALESCE(sessions.pinned, 0) AS pinned,
+    sessions.settings,
+    sessions.initial_statistics,
+    (sessions.active_turn_id IS NOT NULL) AS has_active_turn,
+    COALESCE(json_extract(sessions.binding_json, '$._execution_scope.last_activity'), 0) AS scope_last_activity,
+    EXISTS(
+        SELECT 1 FROM execution_events e
+        WHERE e.session_id = sessions.session_key
+          AND e.generation = sessions.generation
+          AND e.event_kind = 'turnCompleted'
+          AND json_extract(e.settlement_json, '$.type') = 'finished'
+    ) AS has_history,
+    (SELECT COUNT(*) * 2 FROM execution_events e
+     WHERE e.session_id = sessions.session_key
+       AND e.generation = sessions.generation
+       AND e.event_kind = 'turnCompleted'
+       AND json_extract(e.settlement_json, '$.type') = 'finished'
+       AND EXISTS(
+           SELECT 1 FROM execution_events u
+           WHERE u.session_id = e.session_id
+             AND u.generation = e.generation
+             AND u.turn_id = e.turn_id
+             AND u.event_kind = 'messageCompleted'
+             AND u.message_role = 'user'
+             AND u.event_offset < e.event_offset
+       )) AS live_message_count,
+    (SELECT json_extract(e.settlement_json, '$.metrics.context')
+     FROM execution_events e
+     WHERE e.session_id = sessions.session_key
+       AND e.generation = sessions.generation
+       AND e.event_kind = 'turnCompleted'
+       AND json_extract(e.settlement_json, '$.type') = 'finished'
+       AND json_extract(e.settlement_json, '$.metrics.context') IS NOT NULL
+     ORDER BY e.event_offset DESC LIMIT 1) AS live_context_json,
+    (SELECT json_group_array(json(json_extract(e.settlement_json, '$.metrics.usage')))
+     FROM execution_events e
+     WHERE e.session_id = sessions.session_key
+       AND e.generation = sessions.generation
+       AND e.event_kind = 'turnCompleted'
+       AND json_extract(e.settlement_json, '$.type') = 'finished'
+       AND (sessions.generation <> 0
+            OR sessions.forked_at_turn_id IS NULL
+            OR e.event_offset > COALESCE((
+                SELECT MAX(f.event_offset)
+                FROM execution_events f
+                WHERE f.session_id = sessions.session_key
+                  AND f.generation = 0
+                  AND f.turn_id = sessions.forked_at_turn_id
+                  AND json_extract(f.settlement_json, '$.type') = 'finished'
+            ), 0))
+     ORDER BY e.event_offset) AS live_usage_json";
+
+pub(super) fn encode_session_settings(record: &SessionRecord) -> TalosResult<String> {
+    let settings = SessionSettings {
+        model_selection: record.conf.model_selection.clone(),
+        permission_mode: record.conf.user_permission_mode,
+        current_directory: record
+            .current_directory
+            .as_deref()
+            .map(|p| {
+                p.to_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| TalosError::internal("Invalid Session directory."))
+            })
+            .transpose()?,
+        environment: record.environment.clone(),
+    };
+    encode_json(&settings, "Session settings")
+}
+
+pub(super) fn encode_initial_statistics(record: &SessionRecord) -> TalosResult<String> {
+    let stats = SessionStatistics {
+        tokens: (record.usage.tokens != TokenUsage::default()).then(|| record.usage.tokens.clone()),
+        context: record.usage.context.clone(),
+        message_count: record.message_count,
+        created_at: record.created_at,
+        last_activity: record.last_activity,
+    };
+    encode_json(&stats, "Session statistics")
+}
+
+pub(super) fn persisted_title(title: &str) -> &str {
+    if title.trim() == DEFAULT_SESSION_TITLE {
+        ""
+    } else {
+        title
+    }
+}
+
+impl SqliteSessionStore {
     #[cfg(test)]
     pub(crate) fn normalized_optional_string(value: Option<String>) -> Option<String> {
         crate::sqlite_helpers::normalized_optional_string(value)
     }
 
-    pub(crate) fn parse_session_record(row: &Row) -> TalosResult<SessionRecord> {
+    pub(crate) fn parse_session_record(row: &Row) -> TalosResult<SessionBinding> {
         let id = row.get_string("session_key").unwrap_or_default();
-        let agent_path = row
-            .opt_trimmed("agent_path")
-            .map(|path| {
-                path.parse::<AgentPath>().map_err(|error| {
-                    let diagnostic = format!("session '{id}' has invalid agent path: {error}");
-                    TalosError::internal_with_source(
-                        "Session has invalid agent path; technical details were withheld.",
-                        error,
-                    )
-                    .context(diagnostic)
-                })
-            })
-            .transpose()?;
-        let tree_identity = match (
-            row.opt_trimmed("parent_session_id"),
-            row.opt_trimmed("parent_turn_id"),
-            row.opt_trimmed("tree_root_session_id"),
-            agent_path,
-        ) {
-            (None, None, None, None) => SessionTreeIdentity::Primary,
-            (Some(session_id), Some(turn_id), Some(tree_root_session_id), Some(path)) => {
-                SessionTreeIdentity::Subagent {
-                    parent: talos_types::AgentTurnRef {
-                        session_id,
-                        turn_id,
-                    },
-                    tree_root_session_id,
-                    path,
-                }
-            }
-            _ => {
-                return Err(
-                    TalosError::internal("Session has incomplete subagent tree identity.").context(
-                        format!("session '{id}' has incomplete subagent tree identity"),
-                    ),
-                );
-            }
-        };
+        let tree_root_session_id = row.opt_trimmed("tree_root_session_id");
+        if tree_root_session_id.as_deref() == Some(id.as_str()) {
+            return Err(TalosError::internal("Session cannot be its own tree root."));
+        }
         let agent_id = row.opt_trimmed("agent_id").ok_or_else(|| {
             TalosError::internal("Session is missing its agent binding.")
                 .context(format!("session '{id}' is missing its agent binding"))
-        })?;
-        let execution_node_id = row.opt_trimmed("execution_node_id").ok_or_else(|| {
-            TalosError::internal("Session is missing its execution node binding.").context(format!(
-                "session '{id}' is missing its execution node binding"
-            ))
         })?;
         let workspace_id = row.opt_trimmed("workspace_id").ok_or_else(|| {
             TalosError::internal("Session is missing its workspace binding.")
                 .context(format!("session '{id}' is missing its workspace binding"))
         })?;
-        let environment = row
-            .json_col("environment_json", "session environment")
-            .map_err(|error| error.context(format!("parse session '{id}' environment_json")))?;
-        let usage = row
-            .json_col("usage_json", "session usage")
-            .map_err(|error| error.context(format!("parse session '{id}' usage_json")))?;
-        let conf = row
-            .json_col("conf_json", "session conf")
-            .map_err(|error| error.context(format!("parse session '{id}' conf_json")))?;
-        Ok(SessionRecord {
+        let created_at = non_negative_i64_as(row, "created_at");
+        Ok(SessionBinding {
             id,
-            session_kind: row.enum_col("session_kind", "session kind")?,
+            session_kind: SessionKind::Standard,
             agent_id,
-            execution_node_id,
-            tree_identity,
+            tree_root_session_id,
             workspace_id,
-            title: row
-                .opt_non_empty("title")
-                .unwrap_or_else(|| DEFAULT_SESSION_TITLE.to_string()),
             user_id: row.get_string("user_id").unwrap_or_default(),
             source_type: row.enum_col("source_type", "session source_type")?,
             source_provider: row.enum_col("source_provider", "session source_provider")?,
-            channel_id: row.opt_trimmed("channel_id"),
-            thread_id: row.opt_trimmed("thread_id"),
-            environment,
-            created_at: non_negative_i64_as(row, "created_at"),
-            last_activity: non_negative_i64_as(row, "last_activity"),
-            message_count: non_negative_i64_as(row, "message_count"),
-            latest_turn_seq: non_negative_i64_as(row, "latest_turn_seq"),
-            memory_processed_until_event_seq: non_negative_i64_as(
-                row,
-                "memory_processed_until_event_seq",
-            ),
-            usage,
-            conf,
+            created_at,
             project_id: row.opt_trimmed("project_id"),
-            current_directory: row
-                .opt_trimmed("current_directory")
-                .map(std::path::PathBuf::from),
-            pinned: row.bool_col("pinned"),
         })
     }
 
-    pub(super) async fn read_active_session_ids(
-        &self,
-        session_ids: &[String],
-    ) -> TalosResult<std::collections::BTreeSet<String>> {
-        let mut ids = std::collections::BTreeSet::new();
-        if session_ids.is_empty() {
-            return Ok(ids);
+    pub(super) fn parse_hydrated_session(row: &Row) -> TalosResult<(SessionRecord, bool, String)> {
+        let binding = Self::parse_session_record(row)?;
+        let namespace = row.get_string("namespace").unwrap_or_default();
+        let title = row
+            .get_string("resolved_title")
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| DEFAULT_SESSION_TITLE.to_string());
+        let pinned = row.get_i64("pinned").unwrap_or_default() != 0;
+        let settings: Option<SessionSettings> = row
+            .get_string("settings")
+            .as_deref()
+            .map(|raw| decode_json(raw, "Session settings"))
+            .transpose()?;
+        let mut conf = SessionConf::default();
+        let mut environment = None;
+        let mut current_directory = None;
+        if let Some(saved) = settings {
+            conf.model_selection = saved.model_selection;
+            conf.user_permission_mode = saved.permission_mode;
+            environment = saved.environment;
+            current_directory = saved.current_directory.map(PathBuf::from);
         }
-        let mut tx = self.storage.begin_read_transaction().await?;
-        // Stay below SQLite's bind limit; all batches share one committed cut.
-        for batch in session_ids.chunks(500) {
-            let placeholders = vec!["?"; batch.len()].join(", ");
-            let sql = format!(
-                r#"
-                SELECT s.session_key, a.session_id AS local_session_id, e.payload_json
-                FROM sessions s
-                LEFT JOIN agent_active_turns a ON a.session_id = s.session_key
-                LEFT JOIN visible_agent_events e ON a.session_id IS NULL
-                    AND s.execution_node_id != 'embedded' AND e.event_seq = (
-                        SELECT event_seq FROM visible_agent_events
-                        WHERE session_id = s.session_key AND sequence IS NOT NULL
-                        ORDER BY event_seq DESC LIMIT 1
-                    )
-                WHERE s.session_key IN ({placeholders})
-            "#
-            );
-            let params = batch.iter().map(String::as_str).collect::<Vec<_>>();
-            for row in tx.query(&sql, &params).await? {
-                let id = row.req_str("session_key", "Session activity identity is unavailable.")?;
-                let active = if row.get_string("local_session_id").is_some() {
-                    true
-                } else if let Some(raw) = row.get_string("payload_json") {
-                    !decode_json::<AgentEventPayload>(&raw, "Session activity fact")?.is_terminal()
-                } else {
-                    false
-                };
-                if active {
-                    ids.insert(id);
+        let mut stats: SessionStatistics = row
+            .get_string("initial_statistics")
+            .as_deref()
+            .map(|raw| decode_json(raw, "Session statistics"))
+            .transpose()?
+            .unwrap_or_default();
+        let scope_activity_secs = row.get_i64("scope_last_activity").unwrap_or_default();
+        let scope_activity_ms = (scope_activity_secs.max(0) as u64).saturating_mul(1000);
+        stats.last_activity = stats.last_activity.max(scope_activity_ms);
+        let has_history = row.get_i64("has_history").unwrap_or_default() != 0;
+        if has_history {
+            let mut live_tokens = TokenUsage::default();
+            if let Some(raw_usage) = row.get_string("live_usage_json") {
+                let usages: Vec<Option<TokenUsage>> =
+                    decode_json(&raw_usage, "Session live usage")?;
+                for item in usages.into_iter().flatten() {
+                    live_tokens.accumulate(&item);
                 }
             }
+            let live_context: Option<ContextUsage> = row
+                .get_string("live_context_json")
+                .as_deref()
+                .map(|raw| decode_json(raw, "Session live context"))
+                .transpose()?;
+            let live_messages = row.get_i64("live_message_count").unwrap_or_default().max(0) as u64;
+            stats.tokens = Some(live_tokens);
+            stats.context = live_context;
+            stats.message_count = stats.message_count.saturating_add(live_messages);
         }
-        tx.commit().await?;
-        Ok(ids)
+        let created_at = if stats.created_at != 0 {
+            stats.created_at
+        } else {
+            binding.created_at
+        };
+        let last_activity = if stats.last_activity == 0 {
+            created_at
+        } else {
+            stats.last_activity
+        };
+        let has_active_turn = row.get_i64("has_active_turn").unwrap_or_default() != 0;
+        let record = SessionRecord {
+            id: binding.id,
+            session_kind: binding.session_kind,
+            agent_id: binding.agent_id,
+            tree_root_session_id: binding.tree_root_session_id,
+            workspace_id: binding.workspace_id,
+            title,
+            user_id: binding.user_id,
+            source_type: binding.source_type,
+            source_provider: binding.source_provider,
+            environment,
+            created_at,
+            last_activity,
+            message_count: stats.message_count,
+            latest_turn_seq: stats.message_count / 2,
+            usage: SessionUsage {
+                tokens: stats.tokens.unwrap_or_default(),
+                context: stats.context,
+            },
+            conf,
+            project_id: binding.project_id,
+            current_directory,
+            pinned,
+        };
+        Ok((record, has_active_turn, namespace))
     }
 
     pub(super) async fn fetch_session_row(&self, session_key: &str) -> TalosResult<Option<Row>> {
-        let sql = format!("SELECT {SESSION_COLUMNS} FROM sessions WHERE session_key = ?");
+        let sql = format!(
+            "SELECT {SESSION_COLUMNS} FROM sessions WHERE session_key = ? AND settings IS NOT NULL"
+        );
         self.storage.query_opt(&sql, &[session_key]).await
     }
 
-    pub(super) async fn fetch_session_in_transaction(
-        transaction: &mut dyn StorageTransaction,
-        session_id: &str,
-    ) -> TalosResult<Option<SessionRecord>> {
-        let sql = format!("SELECT {SESSION_COLUMNS} FROM sessions WHERE session_key = ?");
-        let rows = transaction.query(&sql, &[session_id]).await?;
-        rows.first().map(Self::parse_session_record).transpose()
+    pub(super) async fn fetch_hydrated_session_row(
+        &self,
+        session_key: &str,
+    ) -> TalosResult<Option<Row>> {
+        let sql = format!(
+            "SELECT {HYDRATED_SESSION_SELECT} FROM sessions WHERE session_key = ? AND settings IS NOT NULL AND retired = 0"
+        );
+        self.storage.query_opt(&sql, &[session_key]).await
     }
 }

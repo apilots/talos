@@ -4,21 +4,27 @@ use crate::test_support::{
 };
 use std::sync::Arc;
 use talos_storage::Storage;
-use talos_store::project::StorageProjectStore;
-use talos_store::session::{DatabaseSessionStore, SessionRecord, SessionStore};
+use talos_store::project::SqliteProjectStore;
+use talos_store::session::{SessionRecord, SessionStore, SqliteSessionStore};
 use talos_types::talos::{SessionSource, SessionSourceProvider, SessionSourceType};
-use talos_types::{
-    AgentTurnRef, ModelRef, ModelSelection, SessionConf, SessionListRequest, TalosConfig,
-};
+use talos_types::{ModelRef, ModelSelection, SessionConf, SessionListRequest, TalosConfig};
 
 async fn access_service(
     records: impl IntoIterator<Item = SessionRecord>,
 ) -> (ResourceAccessService, Arc<CountingStorage>) {
+    let (access, storage, _) = access_service_with_store(records).await;
+    (access, storage)
+}
+
+async fn access_service_with_store(
+    records: impl IntoIterator<Item = SessionRecord>,
+) -> (
+    ResourceAccessService,
+    Arc<CountingStorage>,
+    Arc<SqliteSessionStore>,
+) {
     let storage = CountingStorage::in_memory().await;
-    let store = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
-    for record in records {
-        store.insert_session_record(&record).await.unwrap();
-    }
+    let store = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
     let mut config = TalosConfig::default();
     config.llm.model = "default".into();
     config.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
@@ -26,19 +32,22 @@ async fn access_service(
         context_window: 32_768,
         ..talos_config::ProviderModelConfig::new("default")
     }];
-    let project_store = Arc::new(StorageProjectStore::new(storage.clone()).await.unwrap());
+    let project_store = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
     let coordinator =
         crate::test_support::with_environment(Arc::new(NoopAgentCoordinator), config.clone()).await;
     let sessions = Arc::new(crate::session::SessionService::new(
-        store,
+        store.clone(),
         project_store.clone(),
-        config,
         coordinator.clone(),
     ));
+    for record in records {
+        store.insert_session_record(&record).await.unwrap();
+    }
     let projects = Arc::new(crate::project::ProjectService::new(project_store));
     (
-        ResourceAccessService::with_services(coordinator, sessions, projects, false, None),
+        ResourceAccessService::with_services(coordinator, sessions, projects, None),
         storage,
+        store,
     )
 }
 
@@ -54,7 +63,6 @@ fn record_for(user_id: &str, session_id: &str) -> SessionRecord {
         user_id: user_id.to_string(),
         source_type: SessionSourceType::Http,
         source_provider: SessionSourceProvider::Http,
-        channel_id: Some("web".to_string()),
         created_at: 0,
         last_activity: 0,
         conf,
@@ -85,7 +93,7 @@ async fn list_sessions_scopes_query_to_actor() {
         .expect("list_sessions should succeed");
 
     assert_eq!(sessions.len(), 1);
-    assert_eq!(sessions[0].user_id, "member-user");
+    assert_eq!(sessions[0].session.user_id, "member-user");
     assert_eq!(
         storage.session_list_user.lock().unwrap().as_deref(),
         Some("member-user")
@@ -104,35 +112,9 @@ async fn regular_actor_cannot_load_another_users_session() {
 }
 
 #[tokio::test]
-async fn retired_talo_history_uses_the_owners_current_cloud_access() {
-    let mut session = record_for("owner", "archive");
-    session.session_kind = talos_types::SessionKind::Talo;
-    session.execution_node_id = "retired-worker".into();
-    let (access, _) = access_service([session]).await;
-    let actor = Actor::regular("owner");
-    assert!(access
-        .load_session(&actor, "archive")
-        .await
-        .unwrap_err()
-        .is_code(talos_error::ErrorCode::PermissionDenied));
-    let actor = actor.with_user_type(talos_auth::UserType::Max);
-    assert_eq!(
-        access.load_session(&actor, "archive").await.unwrap().id,
-        "archive"
-    );
-}
-
-#[tokio::test]
 async fn child_session_rejects_ordinary_external_access() {
     let mut child = record_for("member-user", "child-1");
-    child.tree_identity = talos_store::session::SessionTreeIdentity::Subagent {
-        parent: AgentTurnRef {
-            session_id: "parent-1".to_string(),
-            turn_id: "turn-parent".to_string(),
-        },
-        tree_root_session_id: "parent-1".to_string(),
-        path: "/root/child_1".parse().unwrap(),
-    };
+    child.tree_root_session_id = Some("parent-1".to_string());
     let root = record_for("member-user", "parent-1");
     let (access, _) = access_service([root, child]).await;
     let actor = Actor::regular("member-user");
@@ -169,7 +151,7 @@ async fn open_mode_actor_only_sees_anonymous_sessions() {
         .expect("list should succeed");
 
     assert_eq!(sessions.len(), 1);
-    assert_eq!(sessions[0].id, "session-anonymous");
+    assert_eq!(sessions[0].session.id, "session-anonymous");
 }
 
 #[tokio::test]
@@ -195,7 +177,15 @@ async fn creating_session_uses_actor_user_id() {
         .expect("session should be created");
 
     assert_eq!(session.user_id, "member-user");
-    assert_eq!(session.execution_node_id, "embedded");
+    assert_eq!(
+        access
+            .sessions
+            .session_info(&session)
+            .await
+            .unwrap()
+            .node_id,
+        talos_types::LOCAL_COMPUTER_ID
+    );
     let saved = access
         .sessions
         .load_record(&session.id)
@@ -206,21 +196,100 @@ async fn creating_session_uses_actor_user_id() {
 }
 
 #[tokio::test]
-async fn legacy_history_is_local_only_even_for_the_same_authenticated_owner() {
+async fn read_only_history_is_local_only_even_for_the_same_authenticated_owner() {
     let (access, storage) = access_service([record_for("owner", "old")]).await;
     storage
         .execute(
-            "UPDATE sessions SET execution_architecture = 'legacy_read_only' WHERE session_key = ?",
+            "UPDATE sessions SET read_only = 1 WHERE session_key = ?",
             &["old"],
         )
         .await
         .unwrap();
     let local = Actor::regular("owner");
     assert_eq!(access.load_session(&local, "old").await.unwrap().id, "old");
-    let remote = local.with_request_origin(talos_auth::ProductRequestOrigin::RemoteProduct);
+    let remote = local.with_request_origin(talos_auth::RequestOrigin::Remote);
     assert!(access
         .load_session(&remote, "old")
         .await
         .unwrap_err()
         .is_code(talos_error::ErrorCode::ResourceNotFound));
+}
+
+#[tokio::test]
+async fn read_only_local_session_hydrates_persisted_display_and_falls_back_cleanly() {
+    let mut persisted = record_for("owner", "persisted-read-only");
+    persisted.conf.model_selection = Some(ModelSelection::without_reasoning(ModelRef {
+        provider: "anthropic".to_string(),
+        id: "claude-archive".to_string(),
+    }));
+    let expected_selection = persisted.conf.model_selection.clone().unwrap();
+
+    let (access, storage, store) = access_service_with_store([persisted]).await;
+    let legacy = record_for("owner", "legacy-read-only");
+    store.insert_session_record(&legacy).await.unwrap();
+    for id in ["persisted-read-only", "legacy-read-only"] {
+        storage
+            .execute(
+                "UPDATE sessions SET read_only = 1 WHERE session_key = ?",
+                &[id],
+            )
+            .await
+            .unwrap();
+    }
+
+    let local = Actor::regular("owner");
+    let hydrated = access
+        .load_session(&local, "persisted-read-only")
+        .await
+        .expect("persisted read-only local session should hydrate");
+    let info = access.sessions.session_info(&hydrated).await.unwrap();
+    assert_eq!(info.id, "persisted-read-only");
+    assert_eq!(info.title, talos_types::DEFAULT_SESSION_TITLE);
+    assert_eq!(info.model_selection, expected_selection);
+
+    let fallback = access
+        .load_session(&local, "legacy-read-only")
+        .await
+        .expect("read-only local session without display should fall back cleanly");
+    let fallback_info = access.sessions.session_info(&fallback).await.unwrap();
+    assert_eq!(fallback_info.id, "legacy-read-only");
+    assert_eq!(fallback_info.title, talos_types::DEFAULT_SESSION_TITLE);
+    assert_eq!(
+        fallback_info.model_selection,
+        ModelSelection::without_reasoning(ModelRef {
+            provider: "anthropic".to_string(),
+            id: "default".to_string(),
+        })
+    );
+
+    let remote = local.with_request_origin(talos_auth::RequestOrigin::Remote);
+    for id in ["persisted-read-only", "legacy-read-only"] {
+        assert!(access
+            .load_session(&remote, id)
+            .await
+            .unwrap_err()
+            .is_code(talos_error::ErrorCode::ResourceNotFound));
+    }
+}
+
+#[tokio::test]
+async fn session_list_respects_selected_computer_even_without_a_request_filter() {
+    let (access, _) = access_service([record_for("owner", "local-session")]).await;
+    let mut actor = Actor::regular("owner");
+    actor.selected_computer = Some(talos_types::LOCAL_COMPUTER_ID.into());
+    let entries = access
+        .list_sessions(&actor, Default::default())
+        .await
+        .unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].session.id, "local-session");
+    let foreign = SessionListRequest {
+        node_id: Some("remote".into()),
+        ..Default::default()
+    };
+    assert!(access
+        .list_sessions(&actor, foreign)
+        .await
+        .unwrap()
+        .is_empty());
 }

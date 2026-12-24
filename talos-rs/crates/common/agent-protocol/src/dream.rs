@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{AgentMemoryModelUsage, AgentSessionContext};
 
-/// Position in the Worker's retained Dream execution facts for one Session generation.
+/// Position in the runtime's retained Dream execution facts for one Session generation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DreamMemoryCursor {
@@ -15,9 +15,11 @@ pub struct DreamMemoryCursor {
 pub struct DreamMemoryParams {
     pub session: AgentSessionContext,
     pub after_cursor: Option<DreamMemoryCursor>,
+    pub managed: bool,
+    pub acknowledge: bool,
 }
 
-/// Worker execution facts retained independently of product accounting.
+/// Execution facts retained independently of product accounting.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DreamMemoryFormation {
@@ -30,6 +32,6 @@ pub struct DreamMemoryFormation {
 pub struct DreamMemoryResult {
     pub formation: Option<DreamMemoryFormation>,
     pub next_cursor: DreamMemoryCursor,
-    /// Current Worker progress; safe to consume only after all returned formation facts.
+    /// Current execution progress; safe to consume only after all returned formation facts.
     pub processed_until_seq: u64,
 }

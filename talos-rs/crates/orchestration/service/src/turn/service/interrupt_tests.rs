@@ -10,15 +10,16 @@ async fn waiting_interrupt_discards_usage_without_dispatching_the_queue() {
         storage.clone(),
     )
     .await;
-    create_test_session_record(store.clone()).await;
-    seed_worker_fixture(
+    create_test_session_record(&service, store.clone()).await;
+    seed_execution_fixture(
         &service,
         store.as_ref(),
         execution.as_ref(),
         pending_dynamic_action_events(None),
     )
     .await;
-    let profile = DatabaseProfileStore::new(&storage);
+    let journal = execution_journal(&execution);
+    let profile = journal.profile_store();
     let session = test_session();
     profile
         .record_turn_usage(talos_store::profile::TurnUsageUpdate {
@@ -45,11 +46,10 @@ async fn waiting_interrupt_discards_usage_without_dispatching_the_queue() {
         .interrupt_canonical_turn(&session, "turn-original")
         .await
         .unwrap();
-    let count: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM profile_turn_usage WHERE session_id = 's1'")
-            .fetch_one(storage.pool())
-            .await
-            .unwrap();
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM turn_usage WHERE session_id = 's1'")
+        .fetch_one(talos_store::test_fixtures::pool(&journal))
+        .await
+        .unwrap();
     assert_eq!(
         (
             outcome,
@@ -59,5 +59,9 @@ async fn waiting_interrupt_discards_usage_without_dispatching_the_queue() {
         ),
         (AgentInterruptOutcome::Cancelled, 0, 1, 0),
     );
-    assert!(store.get_agent_active_turn("s1").await.unwrap().is_none());
+    assert!(execution_journal(&execution)
+        .active_turn_state("s1")
+        .await
+        .unwrap()
+        .is_none());
 }

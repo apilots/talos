@@ -18,7 +18,7 @@ async fn test_get_active_turn_handler_returns_active_state() {
     assert_eq!(payload["activeTurn"]["identity"]["turnId"], "turn-1");
     assert_eq!(
         payload["activeTurn"]["lastEventId"],
-        "ev_00000000000000000001"
+        events::timeline_ids(&state).await[0]
     );
 }
 
@@ -59,7 +59,7 @@ async fn test_get_active_turn_handler_returns_waiting_state_without_a_second_act
 #[tokio::test]
 async fn test_interrupt_turn_handler_returns_success() {
     let started = Arc::new(tokio::sync::Notify::new());
-    let (state, execution_store) = state_with_store(TestStateConfig {
+    let (state, _execution_store, journal) = state_with_journal(TestStateConfig {
         held_turn: Some(started.clone()),
         ..Default::default()
     })
@@ -84,7 +84,7 @@ async fn test_interrupt_turn_handler_returns_success() {
         .expect("the admitted Provider must be running before interruption");
 
     let response = post_json(
-        app,
+        app.clone(),
         "/v1/turns/interrupt",
         serde_json::json!({
             "identity": { "sessionId": "mock-session", "turnId": turn_id }
@@ -100,21 +100,19 @@ async fn test_interrupt_turn_handler_returns_success() {
         data.outcome,
         talos_agent_api::AgentInterruptOutcome::Cancelled
     );
-    assert!(execution_store
-        .get_agent_active_turn("mock-session")
+    assert!(journal
+        .active_turn_state("mock-session")
         .await
         .unwrap()
         .is_none());
-    let events = execution_store
-        .list_agent_events_after("mock-session", None, 100)
-        .await
-        .unwrap();
+    let identity = AgentTurnRef::new("mock-session", turn_id);
+    let events = journal.turn_events(&identity).await.unwrap();
     let terminal = events
         .iter()
-        .filter(|event| event.event.payload.is_terminal())
+        .filter(|event| event.payload.is_terminal())
         .collect::<Vec<_>>();
     assert!(
-        matches!(terminal.as_slice(), [event] if matches!(&event.event.payload,
+        matches!(terminal.as_slice(), [event] if matches!(&event.payload,
             CanonicalAgentEventPayload::TurnFailed(failed) if failed.error.code == talos_error::ErrorCode::Cancelled
         ))
     );

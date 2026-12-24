@@ -164,7 +164,7 @@ async fn typed(
     } = command
     {
         let plugin = if let Some(path) = file {
-            let path = worker_path(path, node_id.as_deref())?;
+            let path = computer_path(path, node_id.as_deref())?;
             let added = client
                 .add_plugin_source(PluginSourceAddRequest {
                     node_id: node_id.clone(),
@@ -246,7 +246,7 @@ async fn typed(
                 PluginStatus::Conflict { install_id, .. } => install_id,
                 PluginStatus::NotInstalled => None,
             }),
-        "The named plugin is not installed on this Worker.",
+        "The named plugin is not installed on this computer.",
         "More than one installation has the selected name.",
     )?
     .0;
@@ -293,7 +293,7 @@ async fn marketplace(
                     .into());
                 }
                 MarketplaceSourceInput::LocalFolder {
-                    path: worker_path(location.into(), node_id.as_deref())?,
+                    path: computer_path(location.into(), node_id.as_deref())?,
                     sparse_paths: Vec::new(),
                 }
             };
@@ -353,14 +353,14 @@ async fn source_id(
     )?)
 }
 
-fn worker_path(path: PathBuf, node: Option<&str>) -> Result<PathBuf, Box<dyn std::error::Error>> {
+fn computer_path(path: PathBuf, node: Option<&str>) -> Result<PathBuf, Box<dyn std::error::Error>> {
     if path.is_absolute() {
         return Ok(path);
     }
-    if node.is_some_and(|node| node != "embedded") {
+    if node.is_some_and(|node| node != talos_types::LOCAL_COMPUTER_ID) {
         return Err(TalosError::new(
             ErrorCode::InvalidRequest,
-            "Use an absolute path on the selected Worker.",
+            "Use an absolute path on the selected computer.",
         )
         .into());
     }

@@ -101,12 +101,12 @@ impl ToolRegistry {
     pub fn tool_supports_parallel(&self, name: &str, workspace_roots: &[&std::path::Path]) -> bool {
         let catalog = self.tool_catalog();
         catalog.supports_parallel(name)
-            && !(self.worker_environment.ripgrep_recovery().is_some()
+            && !(self.tool_environment.ripgrep_recovery().is_some()
                 && catalog.find(name).is_some_and(|spec| {
                     spec.source == ToolSource::Local && spec.internal_name == "grep"
                 })
                 && self
-                    .worker_environment
+                    .tool_environment
                     .search_path(workspace_roots)
                     .resolve("rg")
                     .is_none())

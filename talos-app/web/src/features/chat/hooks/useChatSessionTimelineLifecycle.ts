@@ -92,8 +92,7 @@ export function useChatSessionTimelineLifecycle({
       history,
       stableEventSeq: history?.data.at(-1)?.completedEventSeq ?? 0,
       reloadHistory: async () => {
-        const result = await sessionHistoryQuery.refetch();
-        if (result.error) throw result.error;
+        const result = await sessionHistoryQuery.refetch({ throwOnError: true });
         return result.data!;
       },
     },

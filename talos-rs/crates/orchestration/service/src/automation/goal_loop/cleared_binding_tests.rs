@@ -45,7 +45,7 @@ async fn cleared_goal_read_retains_exact_registration_or_work_binding() {
         .await;
         assert!(db.snapshot("alice").await.unwrap().goal.is_none());
         let result = service
-            .automation_worker()
+            .automation_harness()
             .model(AutomationModelRequest {
                 caller: caller(&store, &identity).await,
                 call_id: "resumed-binding-read".into(),
@@ -68,7 +68,7 @@ async fn cleared_goal_read_retains_exact_registration_or_work_binding() {
         let event = normal_end(&store, identity, commit).await;
         assert_eq!(
             service
-                .automation_worker()
+                .automation_harness()
                 .settle(&event, None)
                 .await
                 .unwrap(),
@@ -101,8 +101,8 @@ async fn explicit_goal_waiting_for_clarification_does_not_report_missing_registr
             prompt: "Which repository should the Goal use?".into(),
         }),
     );
-    crate::test_worker::seed_worker_events(
-        (service.access.coordinator(), &service.test_worker),
+    crate::test_runtime::seed_execution_events(
+        (service.access.coordinator(), &service.test_runtime),
         service.sessions.as_ref(),
         &store,
         &store.journal,
@@ -114,7 +114,7 @@ async fn explicit_goal_waiting_for_clarification_does_not_report_missing_registr
     .await;
     assert_eq!(
         service
-            .automation_worker()
+            .automation_harness()
             .settle(&waiting, None)
             .await
             .unwrap(),
@@ -127,14 +127,14 @@ async fn successful_loop_registration_is_not_missing_after_completion_or_clear()
     for clear_before_completion in [false, true] {
         let (service, store) = fixture().await;
         let session = store.get_session_record("alice").await.unwrap().unwrap();
-        let automation = service.automation_worker();
+        let automation = service.automation_harness();
         let input = automation
             .skill_input(&session.id, AutomationMode::Loop, "Check CI".into())
             .await
             .unwrap();
         let (identity, commit) = admitted(&service, &store, None, input).await;
         let created = service
-            .automation_worker()
+            .automation_harness()
             .model(AutomationModelRequest {
                 caller: AgentCaller {
                     session_id: session.id.clone(),

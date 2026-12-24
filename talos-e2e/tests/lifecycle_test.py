@@ -312,10 +312,10 @@ s.bind(str(p/'default'))
                 return subprocess.CompletedProcess(args,0)
             raise AssertionError(args)
         with patch.object(lifecycle.subprocess,'run',side_effect=command):
-            self.assertEqual(lifecycle.build_image('worker','shared:fixed',[]),'shared:fixed')
+            self.assertEqual(lifecycle.build_image('server','shared:fixed',[]),'shared:fixed')
             self.assertFalse((lifecycle.root()/'resources.jsonl').exists())
-            first=lifecycle.build_image('worker','',['.'])
-            self.assertEqual(lifecycle.build_image('worker','',['.']),first)
+            first=lifecycle.build_image('server','',['.'])
+            self.assertEqual(lifecycle.build_image('server','',['.']),first)
         self.assertEqual(len(builds),1)
         self.assertEqual(json.loads((lifecycle.root()/'resources.jsonl').read_text())['scope'],'run')
 

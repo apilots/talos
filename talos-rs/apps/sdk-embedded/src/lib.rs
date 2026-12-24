@@ -6,7 +6,7 @@
 //! authentication, logging or runtime startup, the host must dispatch that
 //! argument to `talos_base::run_browser_mcp` and return when it finishes.
 //! This hidden stdio entrypoint negotiates MCP without an account or model and
-//! leaves browser execution and authorization with the existing Worker owner.
+//! leaves browser execution and authorization with the existing execution owner.
 //! `EmbeddedServerClient` only adapts an already composed runtime; it cannot
 //! install executable entrypoints on behalf of an embedding application.
 
@@ -31,8 +31,8 @@ use talos_service::{Actor, TimelineSubscriptionMessage};
 use talos_types::{
     AuthLogoutRequest, AuthLogoutResponse, AuthSessionClearRequest, AuthSessionClearResponse,
     EventUnsubscribeRequest, EventUnsubscribeResponse, FileReadRequest, FileUploadRequest,
-    FileUploadResponse, ProfileReadRequest, ProfileReadResponse, StartTurnRequest,
-    StartTurnResponse, SubscribeTimelineRequest, UserCurrentRequest, UserCurrentResponse,
+    FileUploadResponse, StartTurnRequest, StartTurnResponse, SubscribeTimelineRequest,
+    UserCurrentRequest, UserCurrentResponse,
 };
 use tokio::{sync::OnceCell, task::JoinHandle};
 
@@ -90,6 +90,11 @@ pub struct EmbeddedServerClient {
 }
 
 impl EmbeddedServerClient {
+    /// Local status must work while a separate Server owns the execution namespace.
+    pub async fn local_session_count(&self) -> TalosResult<usize> {
+        self.runtime.service.local_session_count(&self.actor).await
+    }
+
     pub async fn from_runtime(runtime: TalosApplicationRuntime) -> TalosResult<Self> {
         let auth_enabled = runtime.config.gateway.auth;
         Self::from_runtime_with_actor(
@@ -105,7 +110,7 @@ impl EmbeddedServerClient {
         .await
     }
 
-    /// Reuse the existing SDK/Gateway for definition-only management without a Worker host.
+    /// Reuse the existing SDK/Gateway for definition-only management without an execution host.
     pub async fn from_product_runtime(
         runtime: talos_base::TalosProductRuntime,
     ) -> TalosResult<Self> {
@@ -150,17 +155,16 @@ impl EmbeddedServerClient {
         })
     }
 
-    fn control_plane_client(&self) -> TalosResult<Option<talos_sdk::AppServerClient>> {
+    fn connections_client(&self) -> TalosResult<Option<talos_sdk::AppServerClient>> {
         let Some(token) = self.actor.access_token.clone() else {
             return Ok(None);
         };
         let config = self.runtime.config.reload()?;
-        let ca =
-            talos_service::read_worker_trusted_ca(config.cloud.agent_trusted_ca_file.as_deref())?;
-        talos_sdk::AppServerClient::connect_product_http(
+        let ca = talos_service::read_trusted_ca(config.cloud.agent_trusted_ca_file.as_deref())?;
+        talos_sdk::AppServerClient::connect_computer_http(
             &config.cloud.agent_base_url,
             token,
-            "embedded".into(),
+            talos_types::LOCAL_COMPUTER_ID.into(),
             ca.as_deref(),
         )
         .map(Some)
@@ -170,7 +174,7 @@ impl EmbeddedServerClient {
     /// into the local runtime. Embedded or this machine's registration selects local.
     pub fn select_computer(&mut self, computer_id: &str) -> TalosResult<()> {
         let config = self.runtime.config.reload()?;
-        let local = computer_id == "embedded"
+        let local = computer_id == talos_types::LOCAL_COMPUTER_ID
             || config
                 .agent_node
                 .runner
@@ -190,9 +194,8 @@ impl EmbeddedServerClient {
                 "Sign in before selecting a remote Computer.",
             )
         })?;
-        let ca =
-            talos_service::read_worker_trusted_ca(config.cloud.agent_trusted_ca_file.as_deref())?;
-        let client = talos_sdk::AppServerClient::connect_product_http(
+        let ca = talos_service::read_trusted_ca(config.cloud.agent_trusted_ca_file.as_deref())?;
+        let client = talos_sdk::AppServerClient::connect_computer_http(
             &config.cloud.agent_base_url,
             token,
             computer_id.into(),

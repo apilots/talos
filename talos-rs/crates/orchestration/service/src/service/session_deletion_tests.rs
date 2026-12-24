@@ -1,8 +1,6 @@
 use super::*;
 
-async fn deletion_fixture(
-    mode: TestAgentExecutionMode,
-) -> (TalosService, Arc<DatabaseSessionStore>) {
+async fn deletion_fixture(mode: TestAgentExecutionMode) -> (TalosService, Arc<SqliteSessionStore>) {
     let (service, store) = test_application_mode(mode).await;
     service
         .create_http_session(&Actor::regular("member-user"), "delete-target")
@@ -12,10 +10,10 @@ async fn deletion_fixture(
 }
 
 #[tokio::test]
-async fn unresponsive_worker_verification_or_cleanup_cannot_hang_or_delete_the_session() {
+async fn unresponsive_execution_verification_or_cleanup_cannot_hang_or_delete_the_session() {
     for mode in [
-        TestAgentExecutionMode::WorkerStateBlocked,
-        TestAgentExecutionMode::WorkerClearBlocked,
+        TestAgentExecutionMode::ExecutionStateBlocked,
+        TestAgentExecutionMode::ExecutionClearBlocked,
     ] {
         let (service, store) = deletion_fixture(mode).await;
         let actor = Actor::regular("member-user");
@@ -54,7 +52,10 @@ async fn unresponsive_worker_verification_or_cleanup_cannot_hang_or_delete_the_s
         // The timed-out operation must release the Computer admission lock.
         assert!(tokio::time::timeout(
             Duration::from_secs(1),
-            service.execution_gate.for_node("embedded").write_owned()
+            service
+                .execution_gate
+                .for_key(talos_types::LOCAL_COMPUTER_ID)
+                .write_owned()
         )
         .await
         .is_ok());
@@ -62,8 +63,13 @@ async fn unresponsive_worker_verification_or_cleanup_cannot_hang_or_delete_the_s
 }
 
 #[tokio::test]
-async fn worker_reported_active_turn_rejects_deletion_with_records_preserved() {
-    let (service, store) = deletion_fixture(TestAgentExecutionMode::WorkerStateActive).await;
+async fn execution_reported_active_turn_rejects_clear_and_deletion_with_records_preserved() {
+    let (service, store) = deletion_fixture(TestAgentExecutionMode::ExecutionStateActive).await;
+    let error = service
+        .clear_session(&Actor::regular("member-user"), "delete-target")
+        .await
+        .unwrap_err();
+    assert!(error.is_code(talos_error::ErrorCode::ActiveTurnRunning));
     let error = service
         .delete_session(&Actor::regular("member-user"), "delete-target")
         .await
@@ -80,28 +86,29 @@ async fn worker_reported_active_turn_rejects_deletion_with_records_preserved() {
 }
 
 #[tokio::test]
-async fn locally_known_parent_or_child_activity_rejects_deletion_before_worker_verification() {
+async fn stale_parent_or_child_activity_cannot_substitute_for_execution_verification() {
     for active_child in [false, true] {
-        let (service, store) = deletion_fixture(TestAgentExecutionMode::WorkerStateBlocked).await;
+        let (service, store, journal) = test_application_with_execution(
+            TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionStateUnavailable),
+            Arc::new(TestAgentCoordinator {}),
+            configured_test_config(),
+        )
+        .await;
+        service
+            .create_http_session(&Actor::regular("member-user"), "delete-target")
+            .await
+            .unwrap();
         let active_session = if active_child {
-            let mut child = store
-                .get_session_record("delete-target")
+            let mut child = service
+                .sessions
+                .load_record("delete-target")
                 .await
                 .unwrap()
                 .unwrap();
             child.id = "idle-child".into();
-            child.tree_identity = talos_store::session::SessionTreeIdentity::Subagent {
-                parent: AgentTurnRef::new("delete-target", "parent-turn"),
-                tree_root_session_id: "delete-target".into(),
-                path: "/root/child".parse().unwrap(),
-            };
+            child.tree_root_session_id = Some("delete-target".into());
             store.insert_session_record(&child).await.unwrap();
             child.id = "active-child".into();
-            if let talos_store::session::SessionTreeIdentity::Subagent { path, .. } =
-                &mut child.tree_identity
-            {
-                *path = "/root/active".parse().unwrap();
-            }
             store.insert_session_record(&child).await.unwrap();
             child.id
         } else {
@@ -115,25 +122,101 @@ async fn locally_known_parent_or_child_activity_rejects_deletion_before_worker_v
             1,
         )
         .unwrap();
-        crate::test_support::commit_test_running_turn(store.as_ref(), identity, message).await;
-        let error = tokio::time::timeout(
-            Duration::from_secs(1),
-            service.delete_session(&Actor::regular("member-user"), "delete-target"),
-        )
-        .await
-        .expect("known activity must reject without waiting for Worker")
-        .unwrap_err();
-        assert_eq!(
-            error.error_code(),
-            talos_error::ErrorCode::ActiveTurnRunning
+        let events =
+            crate::test_support::canonical_user_admission(identity.clone(), message, 1, true);
+        let record = store
+            .get_session_record(&active_session)
+            .await
+            .unwrap()
+            .unwrap();
+        let config = configured_test_config();
+        let session = AgentSessionContext::from_saved_ids(
+            record.agent_id.clone(),
+            record.id.clone(),
+            record.workspace_id.clone(),
+            record.user_id.clone(),
         );
+        let context = AgentContext {
+            tree_identity: if let Some(root) = record.tree_root_session_id {
+                talos_types::SessionTreeIdentity::Subagent {
+                    tree_root_session_id: root,
+                    parent: AgentTurnRef::new("delete-target", "parent-turn"),
+                    path: "/root/child".parse().unwrap(),
+                }
+            } else {
+                talos_types::SessionTreeIdentity::Primary
+            },
+            history_cursor: None,
+            session,
+            turn_id: identity.turn_id,
+            project_id: None,
+            working_directory: None,
+            environment: None,
+            model: None,
+            model_selection: talos_types::ModelSelection::without_reasoning(
+                talos_types::ModelRef {
+                    provider: config.llm.provider,
+                    id: config.llm.model,
+                },
+            ),
+            permission_mode: None,
+        };
+        if active_child {
+            let root_record = store
+                .get_session_record("delete-target")
+                .await
+                .unwrap()
+                .unwrap();
+            let root_id = AgentTurnRef::new("delete-target", "parent-turn");
+            let mut root_context = context.clone();
+            root_context.tree_identity = talos_types::SessionTreeIdentity::Primary;
+            root_context.turn_id = root_id.turn_id.clone();
+            root_context.session = AgentSessionContext::from_saved_ids(
+                root_record.agent_id,
+                root_record.id,
+                root_record.workspace_id,
+                root_record.user_id,
+            );
+            let input = crate::turn::completed_agent_user_input(
+                &root_id.turn_id,
+                "root-input",
+                crate::test_support::test_user_input("root"),
+                1,
+            )
+            .unwrap();
+            let mut root_events =
+                crate::test_support::canonical_user_admission(root_id.clone(), input, 1, true);
+            root_events.push(CanonicalAgentEvent {
+                identity: root_id,
+                sequence: root_events.last().unwrap().sequence + 1,
+                occurred_at: 2,
+                payload: CanonicalAgentEventPayload::TurnCompleted(AgentTurnCompleted {
+                    stop_reason: talos_agent_api::AgentStopReason::EndTurn,
+                }),
+            });
+            crate::test_runtime::seed_journal(
+                journal.as_ref(),
+                async { root_context },
+                root_events,
+                None,
+                None,
+            )
+            .await;
+        }
+        crate::test_runtime::seed_journal(journal.as_ref(), async { context }, events, None, None)
+            .await;
+        let error = service
+            .delete_session(&Actor::regular("member-user"), "delete-target")
+            .await
+            .unwrap_err();
+        assert!(error.is_code(talos_error::ErrorCode::ServiceUnavailable));
         assert!(store
             .get_session_record("delete-target")
             .await
             .unwrap()
             .is_some());
-        assert!(store
-            .get_agent_active_turn(&active_session)
+        assert!(journal
+            .active_turn_state(&active_session)
             .await
             .unwrap()
             .is_some());
@@ -142,7 +225,8 @@ async fn locally_known_parent_or_child_activity_rejects_deletion_before_worker_v
 
 #[tokio::test]
 async fn offline_verification_reports_the_deletion_protection_and_retains_its_typed_cause() {
-    let (service, store) = deletion_fixture(TestAgentExecutionMode::WorkerStateUnavailable).await;
+    let (service, store) =
+        deletion_fixture(TestAgentExecutionMode::ExecutionStateUnavailable).await;
     let error = service
         .delete_session(&Actor::regular("member-user"), "delete-target")
         .await

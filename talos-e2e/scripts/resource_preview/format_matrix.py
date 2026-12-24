@@ -24,12 +24,15 @@ for case in CASES:
 
 def verify_default_admission(cluster):
     """Exercise the real default FileService policy separately from opt-in UI tests."""
-    cluster.start_control_plane()
+    cluster.start_connections()
+    cluster.start_preview_node()
+    node = cluster.nodes['preview']['node_id']
     results = []
     for case in [row for row in CASES if row['admission'] == 'default'] + [row for row in CASES if row['name'] in ('matrix-content.html', 'matrix-bundle.zip')]:
         metadata = json.dumps({'filename': case['name'], 'scope': {'type': 'personal'}, 'tags': [], 'metadata': {}})
         response = subprocess.run(['curl', '--fail-with-body', '-sS', '--noproxy', '*', cluster.url + '/v1/files',
             '-H', 'Authorization: Bearer ' + cluster.users['alice']['access_token'],
+            '-H', 'x-talos-computer: ' + node,
             '-F', 'metadata=' + metadata + ';type=application/json',
             '-F', 'file=@' + str(FIXTURES / case['name']) + ';type=application/octet-stream'], capture_output=True)
         body = json.loads(response.stdout)
@@ -191,28 +194,28 @@ def assert_pdf(workspace, case, *, evidence_name=None):
 
 
 def verify_session_sources(cluster):
-    """Same fixtures enter via saved Worker paths, without Files upload/admission."""
+    """Same fixtures enter via saved Computer paths, without Files upload/admission."""
     token = cluster.users['alice']['access_token']
     node = cluster.nodes['preview']['node_id']
-    info = data(http(cluster.url + '/v1/workspace/info?' + urlencode({'nodeId': node}), token=token))
+    info = data(http(cluster.url + '/v1/workspace/info?' + urlencode({'nodeId': node}), token=token, computer_id=node))
     root = Path(info['userWorkspaceDir']) / 'formats'; root.mkdir(parents=True, exist_ok=True)
     for case in CASES: shutil.copyfile(FIXTURES / case['name'], root / case['name'])
     session = cluster.session('Session format preview\n\n[Session presentation](formats/matrix-slides.pptx)')
     results = []
     for case in CASES:
-        grant = data(http(cluster.url + '/v1/file-previews', {'source': {'kind': 'sessionPath', 'sessionId': session, 'path': 'formats/' + case['name']}}, token))
+        grant = data(http(cluster.url + '/v1/file-previews', {'source': {'kind': 'sessionPath', 'sessionId': session, 'path': 'formats/' + case['name']}}, token, computer_id=node))
         try:
             expected = 'image/svg+xml' if case['name'].endswith('.svg') else case['mime']
-            require(grant['metadata']['mimeType'] == expected, 'Worker metadata differs for ' + case['name'] + ': ' + repr(grant['metadata']))
+            require(grant['metadata']['mimeType'] == expected, 'Session source metadata differs for ' + case['name'] + ': ' + repr(grant['metadata']))
             pdf = case['viewer'] == 'pdf' and case['mime'] != 'application/pdf'
             if pdf:
                 require(grant['document']['kind'] == 'pdf', 'Session Office conversion failed for ' + case['name'] + ': ' + repr(grant['document']))
             path = grant['document']['resourcePath'] if pdf else grant['entryPath']
-            part = data(http(cluster.url + '/v1/file-previews/read', {'previewId': grant['previewId'], 'resourcePath': path, 'offset': 0, 'limit': 64}, token))
+            part = data(http(cluster.url + '/v1/file-previews/read', {'previewId': grant['previewId'], 'resourcePath': path, 'offset': 0, 'limit': 64}, token, computer_id=node))
             expected_bytes = b'%PDF' if pdf else (FIXTURES / case['name']).read_bytes()[:64]
             require(base64.b64decode(part['dataBase64']).startswith(expected_bytes), 'Session preview bytes differ for ' + case['name'])
             results.append({'name': case['name'], 'source': 'sessionPath', 'detectedMime': grant['metadata']['mimeType'], 'assertion': 'prepare/read + document capability (API)', 'status': 'passed'})
             (REPORT / 'session-format-sources.json').write_text(json.dumps(results, indent=2) + '\n')
         finally:
-            data(http(cluster.url + '/v1/file-previews/close', {'previewId': grant['previewId']}, token))
+            data(http(cluster.url + '/v1/file-previews/close', {'previewId': grant['previewId']}, token, computer_id=node))
     return session

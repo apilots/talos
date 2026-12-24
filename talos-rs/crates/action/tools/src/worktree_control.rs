@@ -1,4 +1,4 @@
-//! Worker-local worktree capability consumed by the built-in tool.
+//! Local worktree capability consumed by the built-in tool.
 use futures_util::stream::BoxStream;
 use std::{future::Future, path::PathBuf, pin::Pin};
 use talos_error::TalosResult;

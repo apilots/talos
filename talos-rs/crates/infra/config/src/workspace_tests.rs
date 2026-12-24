@@ -41,7 +41,7 @@ fn resolves_anonymous_as_a_regular_persistent_user_scope() {
 }
 
 #[test]
-fn personal_agent_binds_complete_workspace_below_the_user_container() {
+fn agent_binds_complete_workspace_below_the_user_container() {
     let config = crate::Config::default().with_runtime_paths(paths());
 
     assert_eq!(

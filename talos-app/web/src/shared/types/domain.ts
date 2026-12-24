@@ -63,6 +63,11 @@ export function describeProjectDirectory(directory?: string | null) {
   return normalizeProjectDirectory(directory) ?? i18n.t("common:noProject");
 }
 
+// Pending removals have no filesystem failure reason, even when directory details remain.
+export function isProjectRemovalPending(project: ProjectView) {
+  return project.status?.state === "missing" && project.status.reason === null;
+}
+
 export function getProjectViewKey(project: ProjectView) {
   return project.id;
 }

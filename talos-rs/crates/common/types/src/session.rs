@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use talos_error::TalosError;
 use ts_rs::TS;
 
-/// A linked Git checkout verified by the Session's execution Worker.
+/// A linked Git checkout verified by the Session's execution runtime.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SessionWorktreeBinding {
@@ -45,7 +45,7 @@ pub struct NativeHistoryMessage {
     pub text: String,
 }
 
-/// Public Session operations never accept a Worker, owner or Agent selector.
+/// Public Session operations never accept a Computer, owner or Agent selector.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SessionActivityParams {
@@ -66,7 +66,7 @@ pub enum SessionActivityAction {
     },
 }
 
-/// Worker request bound to the Agent in the authorized Session record.
+/// Execution request bound to the Agent in the authorized Session record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionActivityRequest {
     pub agent_id: String,
@@ -266,14 +266,12 @@ pub struct SessionListEntry {
 #[ts(rename_all = "camelCase")]
 pub enum SessionKind {
     Standard,
-    Talo,
 }
 
 impl SessionKind {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Standard => "standard",
-            Self::Talo => "talo",
         }
     }
 }
@@ -326,6 +324,10 @@ pub struct SessionInfo {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]
 pub struct SessionGetRequest {
+    /// Background refreshes may only read an already running execution runtime.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub passive: bool,
     pub session_id: String,
     // Opt in to the persisted Agent identity in this response.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -405,6 +407,10 @@ pub enum SessionHistorySort {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]
 pub struct SessionHistoryRequest {
+    /// Background refreshes may only read an already running execution runtime.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub passive: bool,
     /// Omitted or null selects ascending order. Keep the same sort across pages.
     #[ts(optional = nullable)]
     pub sort: Option<SessionHistorySort>,

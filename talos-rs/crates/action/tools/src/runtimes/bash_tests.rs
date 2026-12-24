@@ -25,14 +25,14 @@ fn bash_case_context() -> crate::ToolContext {
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[tokio::test]
-async fn login_bash_restores_worker_path_after_startup_files() {
+async fn login_bash_restores_tool_path_after_startup_files() {
     use std::os::unix::fs::PermissionsExt;
 
     let home = tempfile::tempdir().unwrap();
     let bin = home.path().join("preferred'bin");
     std::fs::create_dir(&bin).unwrap();
-    let program = bin.join("worker-fixture");
-    std::fs::write(&program, "#!/bin/sh\nprintf worker-path\n").unwrap();
+    let program = bin.join("tool-fixture");
+    std::fs::write(&program, "#!/bin/sh\nprintf tool-path\n").unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
     std::fs::write(
         home.path().join(".bash_profile"),
@@ -40,9 +40,9 @@ async fn login_bash_restores_worker_path_after_startup_files() {
     )
     .unwrap();
     let mut context = crate::test_support::full_access_process_context(
-        ToolContext::new("worker-path-login", "user").with_project_root(home.path()),
+        ToolContext::new("tool-path-login", "user").with_project_root(home.path()),
     );
-    context.bind_worker_environment(Arc::new(crate::WorkerToolEnvironment::assemble(
+    context.bind_tool_environment(Arc::new(crate::ToolEnvironment::assemble(
         &[bin],
         None,
         None,
@@ -51,7 +51,7 @@ async fn login_bash_restores_worker_path_after_startup_files() {
         &BashCommandRequest {
             shell: Some("/bin/bash".into()),
             login: true,
-            ..bash_case("printf '%s ' \"$LOGIN_MARKER\"; worker-fixture")
+            ..bash_case("printf '%s ' \"$LOGIN_MARKER\"; tool-fixture")
         },
         home.path(),
         &context,
@@ -87,42 +87,42 @@ async fn login_bash_restores_worker_path_after_startup_files() {
         .await
         .unwrap();
     assert!(child.wait().await.unwrap().success());
-    assert_eq!(output, "login worker-path");
+    assert_eq!(output, "login tool-path");
     assert!(!stderr.contains("preferred'bin"));
-    assert!(stderr.contains("worker-fixture"));
+    assert!(stderr.contains("tool-fixture"));
 }
 
 #[cfg(unix)]
 #[tokio::test]
-async fn worker_path_resolves_the_selected_shell_and_child_command() {
+async fn tool_path_resolves_the_selected_shell_and_child_command() {
     use std::os::unix::fs::{symlink, PermissionsExt};
 
     let workspace = tempfile::tempdir().unwrap();
     let bin = tempfile::tempdir().unwrap();
     let shell = bin.path().join("fixture-shell");
     symlink("/bin/sh", &shell).unwrap();
-    let helper = bin.path().join("worker-path-fixture");
-    std::fs::write(&helper, "#!/bin/sh\nprintf worker-path-ok\n").unwrap();
+    let helper = bin.path().join("tool-path-fixture");
+    std::fs::write(&helper, "#!/bin/sh\nprintf tool-path-ok\n").unwrap();
     std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut context = crate::test_support::full_access_process_context(
-        ToolContext::new("worker-path-bash", "user").with_project_root(workspace.path()),
+        ToolContext::new("tool-path-bash", "user").with_project_root(workspace.path()),
     );
-    let worker = Arc::new(crate::WorkerToolEnvironment::assemble(
+    let env = Arc::new(crate::ToolEnvironment::assemble(
         &[bin.path().to_path_buf()],
         None,
         None,
     ));
-    context.bind_worker_environment(Arc::clone(&worker));
+    context.bind_tool_environment(Arc::clone(&env));
     let mut request = BashCommandRequest {
         shell: Some("fixture-shell".into()),
         tty: true,
-        ..bash_case("worker-path-fixture")
+        ..bash_case("tool-path-fixture")
     };
     let command = build_command(&request, workspace.path(), &context).unwrap();
     assert_eq!(command.program, shell);
     assert_eq!(
         command.env.get("PATH").map(String::as_str),
-        Some(worker.search_path(&[]).as_str())
+        Some(env.search_path(&[]).as_str())
     );
     assert_eq!(command.env.get("HOME").cloned(), std::env::var("HOME").ok());
     assert_eq!(
@@ -132,7 +132,7 @@ async fn worker_path_resolves_the_selected_shell_and_child_command() {
 
     let response = run_bash_command(&request, &context).await.unwrap();
     assert_eq!(response.exit_code, Some(0));
-    assert_eq!(response.output, "worker-path-ok");
+    assert_eq!(response.output, "tool-path-ok");
 
     request.shell = Some("./fixture-shell".into());
     let Err(error) = build_command(&request, bin.path(), &context) else {

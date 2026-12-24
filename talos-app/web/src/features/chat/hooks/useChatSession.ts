@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from "react";
+import { sessionReadErrorMessage } from "../session-read";
 import { useTranslation } from "react-i18next";
-import { apiErrorMessage, userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
+import { apiErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import { AppProtocol, TalosApiError } from "@talos/sdk-browser";
 
 import { useSessionBlocks } from "./useSessionBlocks";
@@ -34,11 +35,10 @@ const ACTIVE_TURN_NOT_FOUND_CODES = [
 export function useChatSession(
   sessionId: string,
   serverMessageCount?: number,
-  managedWorkerPhase?: AppProtocol.NodeInfo["managedWorkerPhase"],
   sendPolicy: AppProtocol.SessionMessageSendPolicy = "queue",
   dynamicInput = true,
 ) {
-  useTranslation("errors");
+  const { t } = useTranslation("errors");
   const scope = useProductScope();
   const draftKey = JSON.stringify([scope, sessionId]);
   const draft = useAppStore((state) => state.composerDrafts[draftKey] ?? "");
@@ -53,7 +53,8 @@ export function useChatSession(
   );
   const activeTurn = activeTurnQuery.data?.activeTurn;
   const activeTurnReadError = sessionAvailable && !streamState?.isStreaming ? activeTurnQuery.error : null;
-  const messageQueue = useSessionMessageQueue(sessionId, sessionAvailable && !streamState?.isStreaming);
+  const pollQueue = sessionAvailable && !streamState?.isStreaming;
+  const messageQueue = useSessionMessageQueue(sessionId, pollQueue);
   const {
     contextCompaction,
     retryTimeline,
@@ -82,7 +83,6 @@ export function useChatSession(
   const blocks = useSessionBlocks({
     sessionId,
     streamState,
-    managedWorkerPhase,
     sessionHistory: sessionHistoryQuery.data,
   });
   const inputHistory = useMemo(
@@ -267,7 +267,7 @@ export function useChatSession(
     streamConnectionState: streamState?.connectionState ?? "idle",
     showReconnectControls: Boolean(activeTurnReadError) || (streamState?.showReconnectControls ?? false),
     streamError: activeTurnReadError
-      ? userVisibleErrorMessage(activeTurnReadError, "Running Turn query failed.")
+      ? sessionReadErrorMessage(activeTurnReadError, t("activeTurnFailed"))
       : streamState?.error ? apiErrorMessage(streamState.error) : undefined,
     sessionHistoryQuery,
   };

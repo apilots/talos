@@ -12,7 +12,7 @@ impl AutomationSkillResolver for EnqueueUserSkills {
     ) -> futures_util::future::BoxFuture<'a, TalosResult<SkillSelector>> {
         Box::pin(async move {
             // Reproduce User enqueue after the preliminary idle check but before
-            // automatic admission, while the Worker Skill request is in flight.
+            // automatic admission, while the execution Skill request is in flight.
             self.queue.add(
                 &session.session.session_id,
                 crate::test_support::test_user_input("New User work"),
@@ -38,7 +38,7 @@ async fn goal_continuation_does_not_jump_user_queued_during_skill_resolution() {
         .unwrap();
     let session = store.get_session_record("alice").await.unwrap().unwrap();
     let error = service
-        .automation_worker()
+        .automation_harness()
         .continue_goal(&session.id, false)
         .await
         .unwrap_err();
@@ -49,9 +49,13 @@ async fn goal_continuation_does_not_jump_user_queued_during_skill_resolution() {
         service.message_queue.list("alice").unwrap().messages.len(),
         1
     );
-    service.automation_worker().dispatch("alice").await.unwrap();
+    service
+        .automation_harness()
+        .dispatch("alice")
+        .await
+        .unwrap();
     let active = store.active_turn().await.unwrap();
-    assert_eq!(db.origin(&active.identity).await.unwrap(), None);
+    assert_eq!(db.origin(&active).await.unwrap(), None);
 }
 #[tokio::test]
 async fn loop_reservation_yields_to_user_queued_during_skill_resolution() {
@@ -70,7 +74,7 @@ async fn loop_reservation_yields_to_user_queued_during_skill_resolution() {
         )
         .unwrap();
     let error = service
-        .automation_worker()
+        .automation_harness()
         .dispatch("alice")
         .await
         .unwrap_err();
@@ -80,9 +84,13 @@ async fn loop_reservation_yields_to_user_queued_during_skill_resolution() {
     assert_eq!(queue.messages.len(), 2);
     assert_eq!(queue.messages[0].source, QueuedMessageSource::User);
     assert_eq!(db.loop_task("l").await.unwrap().status, LoopStatus::Active);
-    service.automation_worker().dispatch("alice").await.unwrap();
+    service
+        .automation_harness()
+        .dispatch("alice")
+        .await
+        .unwrap();
     let active = store.active_turn().await.unwrap();
-    assert_eq!(db.origin(&active.identity).await.unwrap(), None);
+    assert_eq!(db.origin(&active).await.unwrap(), None);
     assert_eq!(
         service.message_queue.list("alice").unwrap().messages.len(),
         1

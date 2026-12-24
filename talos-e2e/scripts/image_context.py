@@ -1,4 +1,4 @@
-"""Stage current-checkout inputs shared by the product Server and Worker images."""
+"""Stage current-checkout inputs shared by product Server image builds."""
 from pathlib import Path
 import shutil
 import subprocess
@@ -12,12 +12,12 @@ def prepare_context(repo, destination):
     paths = {Path(raw.decode()) for raw in listed.split(b'\0') if raw}
     for path in sorted(paths):
         if (path.parts[0] not in ('talos-rs', 'talos-app', 'conf')
-                and not path.is_relative_to('build/worker/browser')
+                and not path.is_relative_to('build/runtime/browser')
                 and not path.is_relative_to('build/container')
                 and not path.is_relative_to('build/plugins')
                 and str(path) not in ('LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES',
-                                      'deploy/docker/talos-worker/chromium-seccomp.json',
-                                      'build/worker/runner.yaml')):
+                                      'deploy/docker/talos-server/chromium-seccomp.json',
+                                      'build/runtime/runner.yaml')):
             continue
         source, target = repo / path, destination / path
         if source.is_file():

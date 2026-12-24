@@ -336,11 +336,11 @@ async fn requested_branch_placement_updates_the_session_checkout_on_send() {
         .unwrap();
     assert!(service
         .sessions
-        .worker_worktree_snapshot(&record)
+        .execution_worktree_snapshot(&record)
         .await
         .unwrap()
         .is_none());
-    let (notices, starts_with_notice) = git_timeline(&service, &record.id).await;
+    let (notices, starts_with_notice) = git_timeline(&service, &actor, &record.id).await;
     assert!(matches!(notices.as_slice(), [
         talos_agent_api::GitPlacementStatus::Started,
         talos_agent_api::GitPlacementStatus::Succeeded { branch, checkout: None },
@@ -375,6 +375,18 @@ async fn failed_branch_creation_keeps_checkout_and_one_terminal_notice_on_retry(
             .unwrap_err();
         assert!(error.is_code(talos_error::ErrorCode::Conflict));
         if attempt == 0 {
+            // The binding creator lost admission and resumed after the competing
+            // placement failed. Its rollback must preserve the original notices.
+            service
+                .rollback_first_turn(
+                    session_id,
+                    &talos_error::TalosError::new(
+                        talos_error::ErrorCode::ActiveTurnRunning,
+                        "Competing first send",
+                    ),
+                )
+                .await;
+            assert_eq!(git_timeline(&service, &actor, session_id).await.0.len(), 2);
             git(&repository, &["branch", "-d", "already-exists"]);
         }
     }
@@ -382,7 +394,7 @@ async fn failed_branch_creation_keeps_checkout_and_one_terminal_notice_on_retry(
         git(&repository, &["branch", "--show-current"]).trim(),
         "main"
     );
-    let (notices, _) = git_timeline(&service, session_id).await;
+    let (notices, _) = git_timeline(&service, &actor, session_id).await;
     assert!(matches!(
         notices.as_slice(),
         [
@@ -393,7 +405,7 @@ async fn failed_branch_creation_keeps_checkout_and_one_terminal_notice_on_retry(
 }
 
 #[tokio::test]
-async fn worker_receipt_recovers_a_missing_product_result_notice() {
+async fn execution_receipt_recovers_a_missing_product_result_notice() {
     use talos_agent_api::GitPlacementStatus;
     use talos_storage::Storage;
 
@@ -404,20 +416,32 @@ async fn worker_receipt_recovers_a_missing_product_result_notice() {
         initialize_repository(&repository);
         let config = configured_test_config()
             .with_runtime_paths(talos_config::TalosPaths::from_home(root.join(".talos")));
-        let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
-        let (service, _) = test_application_with_storage(
+        let storage = Arc::new(
+            SqliteStorage::new_with_max_connections(":memory:", 1)
+                .await
+                .unwrap(),
+        );
+        let (service, _, _journal) = test_application_with_execution_storage(
             TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
             Arc::new(TestAgentCoordinator {}),
             config,
             None,
             storage.clone(),
+            None,
         )
         .await;
-        storage
+        let execution_storage = storage.clone();
+        let status = if stage == "finished" {
+            "succeeded"
+        } else {
+            "started"
+        };
+        execution_storage
             .execute(
                 &format!(
-                    "CREATE TRIGGER fail_placement_result BEFORE INSERT ON agent_events
-         WHEN NEW.placement_stage = '{stage}'
+                    "CREATE TRIGGER fail_placement_result BEFORE INSERT ON timeline
+         WHEN json_extract(NEW.notice_json, '$.notice.content.type') = 'gitPlacement'
+          AND json_extract(NEW.notice_json, '$.notice.content.data.status.kind') = '{status}'
          BEGIN SELECT RAISE(FAIL, 'placement result unavailable'); END"
                 ),
                 &[],
@@ -446,7 +470,7 @@ async fn worker_receipt_recovers_a_missing_product_result_notice() {
             .start_turn(&actor, request_source(), request.clone(), Some(key.into()))
             .await
             .unwrap_err();
-        storage
+        execution_storage
             .execute("DROP TRIGGER fail_placement_result", &[])
             .await
             .unwrap();
@@ -476,7 +500,7 @@ async fn worker_receipt_recovers_a_missing_product_result_notice() {
                 .count(),
             2
         );
-        let (notices, _) = git_timeline(&service, session_id).await;
+        let (notices, _) = git_timeline(&service, &actor, session_id).await;
         assert!(matches!(notices.as_slice(), [
         GitPlacementStatus::Started,
         GitPlacementStatus::Succeeded { checkout: Some(path), .. },
@@ -542,17 +566,30 @@ async fn failed_execution_replays_the_committed_worktree_without_allocating_anot
             .count(),
         2
     );
-    assert_eq!(git_timeline(&service, &request.session_id).await.0.len(), 2);
+    assert_eq!(
+        git_timeline(&service, &actor, &request.session_id)
+            .await
+            .0
+            .len(),
+        2
+    );
 }
 
 async fn git_timeline(
     service: &TalosService,
+    actor: &Actor,
     session_id: &str,
 ) -> (Vec<talos_agent_api::GitPlacementStatus>, bool) {
     use talos_agent_api::{SystemNoticeContent, TimelineEventPayload};
     let recovery = service
-        .events
-        .recover_timeline(session_id, None, 32)
+        .recover_timeline(
+            actor,
+            talos_types::RecoverTimelineRequest {
+                session_id: session_id.into(),
+                after_event_id: None,
+                replay_limit: Some(32),
+            },
+        )
         .await
         .unwrap();
     let starts_with_notice = recovery
@@ -657,7 +694,7 @@ async fn typed_request_rebinds_an_idle_session_to_a_named_checkout_from_selected
         .unwrap();
     let binding = service
         .sessions
-        .worker_worktree_binding(&record)
+        .execution_worktree_binding(&record)
         .await
         .unwrap()
         .unwrap();
@@ -669,7 +706,7 @@ async fn typed_request_rebinds_an_idle_session_to_a_named_checkout_from_selected
         b"# Uncommitted old worktree"
     );
     let branch = git(&binding.checkout_root, &["branch", "--show-current"]);
-    let (notices, _) = git_timeline(&service, session_id).await;
+    let (notices, _) = git_timeline(&service, &actor, session_id).await;
     assert!(matches!(notices.as_slice(), [
         talos_agent_api::GitPlacementStatus::Started,
         talos_agent_api::GitPlacementStatus::Succeeded { branch: published, checkout: Some(path) },
@@ -686,7 +723,7 @@ async fn typed_request_rebinds_an_idle_session_to_a_named_checkout_from_selected
 }
 
 #[tokio::test]
-async fn registered_office_preview_rejects_an_unavailable_selected_worker() {
+async fn registered_office_preview_rejects_an_unavailable_selected_computer() {
     let (service, _) = test_application_mode(TestAgentExecutionMode::Accepted).await;
     let actor = Actor::regular("preview-owner");
     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -713,7 +750,7 @@ async fn registered_office_preview_rejects_an_unavailable_selected_worker() {
             FilePreviewPrepareRequest {
                 source: FilePreviewSource::File {
                     file_id: uploaded.file_id,
-                    node_id: Some("missing-worker".into()),
+                    node_id: Some("missing-computer".into()),
                 },
             },
         )

@@ -1,9 +1,14 @@
-# Personal product relay
+# Talos Relay Server
 
-`talos-relay-server` is an optional transport library assembled by Talos Server.
-It owns live connections and bounded HTTP delivery only. It has no product Store,
-execution engine, scheduler, replica, or content log. Cloud-owned products use
-Server Services directly and never pass through this library.
+Talos Relay Server provides a shared HTTP and Remote Desktop Media transport for Talos Server across features.
+The independent `talos-relay-server` crate manages live connections, bounded
+HTTP delivery, bidirectional `RelayLane::Media` streams, and flow control. Talos Server optionally assembles it via the `RelayAuthority` trait boundary. Callers
+choose the destination and authorize the operation. Feature handlers own
+business logic and persistence. Relay keeps only transient transport state.
+
+The current integration forwards requests to remote personal Computers.
+Cloud-owned resources use Server Services directly. The sections below describe
+the current connection protocol and its access restrictions.
 
 ## Authentication boundary
 
@@ -42,7 +47,7 @@ transport and can read relayed requests and responses.
   updates its deadline without interrupting existing requests. Host task abort,
   logout, retirement, and shutdown cancel all child delivery scopes.
 - Dropping delivery cancels only that HTTP stream. Already admitted Agent turns
-  retain the Worker execution lifetime and are observed through bounded cursor
+  retain the Computer execution lifetime and are observed through bounded cursor
   replay after reconnecting.
 - HTTP Upgrade and provisional responses are rejected. Existing permissioned
   node media transports retain WebSocket desktop/browser delivery.

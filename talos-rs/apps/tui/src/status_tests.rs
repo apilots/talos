@@ -14,7 +14,7 @@ fn session_info() -> SessionInfo {
     SessionInfo {
         agent_id: None,
         session_kind: talos_types::SessionKind::Standard,
-        node_id: "embedded".into(),
+        node_id: talos_types::LOCAL_COMPUTER_ID.into(),
         id: "sess-status".to_string(),
         title: "Status Session".to_string(),
         user_id: "status-user".to_string(),

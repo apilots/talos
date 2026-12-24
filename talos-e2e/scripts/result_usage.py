@@ -61,7 +61,7 @@ def collect_usage(*directories):
                                model_provider, model_id, usage_available, finalized,
                                input_tokens, output_tokens, total_tokens,
                                cache_read_input_tokens, cache_creation_input_tokens
-                        FROM profile_turn_usage
+                        FROM turn_usage
                     """).fetchall()
             except sqlite3.Error:
                 unreadable += 1

@@ -5,11 +5,11 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, HashRouter, Link, Route, Routes, useNavigate, useParams } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { useModelsQuery, useSessionQuery } from "@/features/chat/hooks/useChatQueries";
-import { getSession, listModels, listProjects, listSessions, updateSessionPermissionMode } from "@/features/chat/api";
+import { getSession, listModels, listProjects, listSessions, retryTimelineTurn, updateSessionPermissionMode } from "@/features/chat/api";
 import { useAppStore } from "@/shared/store/app-store";
 import { connectionScope } from "@/shared/store/connection-scope";
 import { getTalosClient } from "./client";
-import { managedWorkerKey, productQueries, sessionDetailKey } from "./product-queries";
+import { productQueries, sessionDetailKey } from "./computer-queries";
 import { sessionPath, sessionRouteComputer } from "./session-route";
 
 function requestUrl(url: Parameters<typeof fetch>[0] | undefined): string {
@@ -33,7 +33,7 @@ function account(desktop: boolean) {
   const http = vi.fn<typeof fetch>().mockImplementation((_url, init) => {
     const computer = new Headers(init?.headers).get("x-talos-computer");
     return Promise.resolve(Response.json({ status: "success", data: {
-      session: { id: "session", nodeId: computer === "talo" ? "talo" : "embedded", title: `Session on ${computer}` },
+      session: { id: "session", nodeId: "local", title: `Session on ${computer}` },
     } }));
   });
   vi.stubGlobal("fetch", http);
@@ -105,12 +105,46 @@ it.each([false, true])("opens and refreshes an explicit deep link before metadat
   expect(http.mock.calls.map(([, init]) => new Headers(init?.headers).get("x-talos-computer"))).toEqual(["computer-a", "computer-a"]);
 });
 
-it.each([false, true])("uses known Talo ownership while a personal Computer is selected (Desktop=%s)", async desktop => {
+it.each([false, true])("opens a remote session once without reopening it on reconnect (Desktop=%s)", async desktop => {
   const { scope, http } = account(desktop);
-  productQueries.setQueryData(managedWorkerKey(scope), { instance: { nodeId: "talo", conversationSessionId: "managed" } });
-  await getSession("managed");
-  await updateSessionPermissionMode("managed", "approveForMe");
-  expect(http.mock.calls.map(([, init]) => new Headers(init?.headers).get("x-talos-computer"))).toEqual(["talo", "talo"]);
+  window.history.replaceState(null, "", sessionPath("remote-session", "computer-a"));
+  productQueries.setQueryData(sessionDetailKey(scope, "remote-session", "computer-a", true), {
+    session: { id: "remote-session", nodeId: "computer-a" },
+  });
+  const { result } = renderHook(() => useSessionQuery("remote-session", true, { includeAgentIdentity: true }), {
+    wrapper: ({ children }) => <QueryClientProvider client={productQueries}>{children}</QueryClientProvider>,
+  });
+  await waitFor(() => expect(result.current.isFetchedAfterMount).toBe(true));
+  expect(result.current.data?.title).toBe("Session on computer-a");
+  act(() => productQueries.getQueryCache().onOnline());
+  expect(productQueries.isFetching()).toBe(0);
+  expect(http).toHaveBeenCalledOnce();
+  expect(requestUrl(http.mock.calls[0][0])).toContain("/v1/sessions/remote-session");
+  expect(new Headers(http.mock.calls[0][1]?.headers).get("x-talos-computer")).toBe("computer-a");
+  expect(requestUrl(http.mock.calls[0][0])).not.toContain("passive");
+  await act(async () => { await productQueries.invalidateQueries({ queryKey: sessionDetailKey(scope, "remote-session", "computer-a", true) }); });
+  expect(http).toHaveBeenCalledTimes(2);
+  expect(requestUrl(http.mock.calls[1][0])).toContain("passive=true");
+  await act(async () => { await result.current.refetch(); });
+  expect(http).toHaveBeenCalledTimes(3);
+  expect(requestUrl(http.mock.calls[2][0])).not.toContain("passive");
+});
+
+it.each([false, true])("retries on the routed Computer without loading Session details (Desktop=%s)", async desktop => {
+  const { http, invoke } = account(desktop);
+  window.history.replaceState(null, "", sessionPath("remote-session", "computer-a"));
+  http.mockResolvedValueOnce(Response.json({ status: "success", data: { turnId: "retry", messageId: "accepted" } }));
+  const request = {
+    sessionId: "remote-session", retryOfMessageId: "failed", clientMessageId: "client",
+    input: { content: [{ type: "text" as const, text: "Try again" }] },
+  };
+  await expect(retryTimelineTurn(request)).resolves.toBe("accepted");
+  expect(invoke.mock.calls.map(([method]) => String(method))).not.toContain("session/get");
+  expect(http).toHaveBeenCalledOnce();
+  const [url, init] = http.mock.calls[0];
+  expect(requestUrl(url)).toContain("/v1/turns/retry");
+  expect(new Headers(init?.headers).get("x-talos-computer")).toBe("computer-a");
+  expect(init?.body).toBe(JSON.stringify(request));
 });
 
 it("uses an explicit URL over cached or caller targets without probing another owner", async () => {
@@ -124,9 +158,9 @@ it("uses an explicit URL over cached or caller targets without probing another o
 
 it("keeps retained local history on its original Host and preserves its read-only rejection", async () => {
   const { invoke, http } = account(true);
-  window.history.replaceState(null, "", sessionPath("legacy", "embedded"));
+  window.history.replaceState(null, "", sessionPath("legacy", "local"));
   invoke.mockImplementation((method: string) => Promise.resolve(method === "session/get"
-    ? { status: "success", data: { session: { id: "legacy", nodeId: "embedded", title: "Retained history" } } }
+    ? { status: "success", data: { session: { id: "legacy", nodeId: "local", title: "Retained history" } } }
     : { status: "error", error: { code: "invalidRequest", message: "This Session is read-only.", localization: null } }));
   expect((await getSession("legacy")).session.title).toBe("Retained history");
   await expect(updateSessionPermissionMode("legacy", "approveForMe")).rejects.toMatchObject({ code: "invalidRequest" });
@@ -140,33 +174,33 @@ it("does not use a route's Computer for a different Session", () => {
 it.each([false, true])("keeps personal Session and Project display bindings outside the Host alias (Desktop=%s)", async desktop => {
   const { http } = account(desktop);
   http.mockImplementation(url => Promise.resolve(Response.json({ status: "success", data: requestUrl(url).includes("/projects")
-    ? { projects: [{ project_id: "project", nodeId: "embedded", name: "Project", directory: "/project" }] }
-    : { sessions: [{ id: "session", nodeId: "embedded" }] } })));
+    ? { projects: [{ project_id: "project", nodeId: "local", name: "Project", directory: "/project" }] }
+    : { sessions: [{ id: "session", nodeId: "local" }] } })));
   expect((await listSessions("computer-a"))[0].nodeId).toBe("computer-a");
   expect((await listProjects("computer-a"))[0].nodeId).toBe("computer-a");
 });
 
 it("keeps the current Host's registered UUID on local detail and mutation responses", async () => {
   const { invoke, http } = account(true);
-  invoke.mockImplementation((method: string) => Promise.resolve({ status: "success", data: method === "desktop/workerIdentity"
+  invoke.mockImplementation((method: string) => Promise.resolve({ status: "success", data: method === "desktop/computerIdentity"
     ? { nodeId: "own-registered-uuid" }
-    : { session: { id: "session", nodeId: "embedded" } } }));
+    : { session: { id: "session", nodeId: "local" } } }));
   window.history.replaceState(null, "", sessionPath("session", "own-registered-uuid"));
   expect((await getSession("session")).session.nodeId).toBe("own-registered-uuid");
   expect((await updateSessionPermissionMode("session", "approveForMe")).nodeId).toBe("own-registered-uuid");
   expect(http).not.toHaveBeenCalled();
 });
 
-it("preserves a cloud Worker's actual UUID in detail, list and Project responses", async () => {
+it("preserves a remote Computer's actual UUID in detail, list and Project responses", async () => {
   const { http } = account(true);
   http.mockImplementation(() => Promise.resolve(Response.json({ status: "success", data: {
-    session: { id: "session", nodeId: "cloud-worker-uuid" },
-    sessions: [{ id: "session", nodeId: "cloud-worker-uuid" }],
-    projects: [{ project_id: "project", nodeId: "cloud-worker-uuid", name: "Project", directory: "/project" }],
+    session: { id: "session", nodeId: "remote-computer-uuid" },
+    sessions: [{ id: "session", nodeId: "remote-computer-uuid" }],
+    projects: [{ project_id: "project", nodeId: "remote-computer-uuid", name: "Project", directory: "/project" }],
   } })));
-  expect((await getSession("session", "cloud-worker-uuid")).session.nodeId).toBe("cloud-worker-uuid");
-  expect((await listSessions("cloud-worker-uuid"))[0].nodeId).toBe("cloud-worker-uuid");
-  expect((await listProjects("cloud-worker-uuid"))[0].nodeId).toBe("cloud-worker-uuid");
+  expect((await getSession("session", "remote-computer-uuid")).session.nodeId).toBe("remote-computer-uuid");
+  expect((await listSessions("remote-computer-uuid"))[0].nodeId).toBe("remote-computer-uuid");
+  expect((await listProjects("remote-computer-uuid"))[0].nodeId).toBe("remote-computer-uuid");
 });
 
 it("keeps prepared preview URL and path helpers synchronous without resolving a Computer", () => {

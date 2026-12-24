@@ -2,15 +2,12 @@
   "default": {
     "commands": [
       "cargo",
-      "protoc",
       "curl",
       "openssl",
       "lsof"
     ],
     "python_modules": [
-      "yaml",
-      "grpc",
-      "google.protobuf"
+      "yaml"
     ],
     "checks": [
       "cloud",
@@ -18,16 +15,11 @@
     ],
     "binaries": [
       "server",
-      "worker",
+      "connections",
       "app_server"
     ]
   },
   "cases": {
-    "14_worker_enrollment.sh": {
-      "commands": ["cargo", "protoc", "openssl", "python3"],
-      "checks": ["cloud"],
-      "binaries": ["server", "worker"]
-    },
     "12_output_logs.sh": {
       "commands": [
         "docker",
@@ -39,19 +31,19 @@
       ],
       "checks": [
         "docker",
-        "worker_image"
+        "server_image"
       ],
       "env": [
-        "TALOS_E2E_WORKER_IMAGE"
+        "TALOS_E2E_SERVER_IMAGE"
       ],
       "binaries": [
-        "server"
+        "server",
+        "connections"
       ]
     },
     "01_registration.sh": {
       "commands": [
         "cargo",
-        "protoc",
         "curl",
         "openssl",
         "node",
@@ -63,6 +55,7 @@
       ],
       "binaries": [
         "server",
+        "connections",
         "app_server"
       ]
     },
@@ -76,7 +69,6 @@
     "11_product_ui.sh": {
       "commands": [
         "cargo",
-        "protoc",
         "curl",
         "openssl",
         "node",
@@ -92,7 +84,6 @@
     "13_local_without_cloud.sh": {
       "commands": [
         "cargo",
-        "protoc",
         "python3"
       ],
       "checks": [
@@ -103,9 +94,7 @@
         "Linux"
       ],
       "python_modules": [
-        "yaml",
-        "grpc",
-        "google.protobuf"
+        "yaml"
       ],
       "binaries": [
         "server"

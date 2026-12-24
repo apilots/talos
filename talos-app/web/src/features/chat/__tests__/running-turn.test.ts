@@ -112,7 +112,7 @@ describe("running Turn state and offset", () => {
     expect(tools).toEqual([expect.objectContaining({ kind: "tool_call", status: "running", output: "Partial output", completedAtMs: null }) as unknown]);
   });
 
-  it("updates a cancellation request at an unchanged Worker content offset", () => {
+  it("updates a cancellation request at an unchanged execution content offset", () => {
     restoreActiveTurn("sess-1", runningTurn());
     restoreActiveTurn("sess-1", runningTurn({ state: "running", cancellationRequested: true }));
     expect(answer()).toBe("base");

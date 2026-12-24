@@ -1,13 +1,14 @@
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use talos_automation::{Automation, AutomationJob, AutomationJobControl};
-use talos_config::{DreamMemoryMaintenanceConfig, ProfileUsageRetentionConfig, TalosTimezone};
+use talos_config::Config;
 use talos_error::TalosResult;
 #[cfg(feature = "server")]
 use talos_gateway_http::{ServerLifecycle, ServerLifecycleState};
 use talos_service::ProfileUsageRetention;
-use talos_store::profile::ProfileStore;
+use talos_store::node::NodeStore;
 #[cfg(feature = "server")]
 use tokio::signal;
 use tracing::error;
@@ -48,24 +49,28 @@ impl TalosApplicationRuntime {
     pub async fn shutdown(&self) -> TalosResult<()> {
         let automation_result = self.automation.shutdown().await;
         self.service.begin_execution_drain();
-        let execution_result = match &self.worker {
-            Some(worker) => worker.stop_execution(BACKGROUND_TASK_DRAIN_TIMEOUT).await,
+        let execution_result = match &self.execution {
+            Some(execution) => {
+                execution
+                    .stop_execution(BACKGROUND_TASK_DRAIN_TIMEOUT)
+                    .await
+            }
             None => Ok(()),
         };
         // Cursor recovery still needs the registered Harness until delivery finishes.
         let delivery_result =
-            drain_product_delivery(&self.service, BACKGROUND_TASK_DRAIN_TIMEOUT).await;
-        let registration_result = match self.worker_registration.lock().await.take() {
+            drain_execution_delivery(&self.service, BACKGROUND_TASK_DRAIN_TIMEOUT).await;
+        let registration_result = match self.connections_session.lock().await.take() {
             Some(registration) => registration.shutdown().await,
             None => Ok(()),
         };
-        let background_result = match &self.worker {
-            Some(worker) => worker.shutdown_background_tasks().await,
+        let background_result = match &self.execution {
+            Some(execution) => execution.shutdown_background_tasks().await,
             None => Ok(()),
         };
-        let drain_result = match &self.worker {
-            Some(worker) => {
-                worker
+        let drain_result = match &self.execution {
+            Some(execution) => {
+                execution
                     .shutdown_harnesses(BACKGROUND_TASK_DRAIN_TIMEOUT)
                     .await
             }
@@ -83,14 +88,14 @@ impl TalosApplicationRuntime {
         let result = combine(result, delivery_result);
         let result = combine(result, background_result);
         let result = combine(result, registration_result);
-        let result = if let Some(worker) = &self.worker {
-            let result = combine(result, worker.browser().shutdown().await);
-            combine(result, worker.plugin_manager().shutdown_mcp().await)
+        let result = if let Some(execution) = &self.execution {
+            let result = combine(result, execution.browser().shutdown().await);
+            combine(result, execution.plugin_manager().shutdown_mcp().await)
         } else {
             result
         };
-        let result = match &self.worker_rpc {
-            Some(rpc) => combine(result, rpc.shutdown().await),
+        let result = match &self.execution_host {
+            Some(host) => combine(result, host.shutdown().await),
             None => result,
         };
         {
@@ -102,23 +107,34 @@ impl TalosApplicationRuntime {
 
 /// Starts application-owned maintenance jobs from validated configuration.
 pub(super) async fn start_maintenance(
-    profiles: Arc<dyn ProfileStore>,
-    profile_config: ProfileUsageRetentionConfig,
+    nodes: Arc<dyn NodeStore>,
+    service: Arc<talos_service::TalosService>,
+    config: &Config,
     memory: DreamMemoryMaintenance,
-    memory_config: DreamMemoryMaintenanceConfig,
-    timezone: TalosTimezone,
     initial_paused: Vec<talos_types::BuiltinJobId>,
-    loop_service: Option<std::sync::Weak<talos_service::TalosService>>,
+    loop_scan_enabled: bool,
 ) -> TalosResult<Automation> {
-    let retention = ProfileUsageRetention::new(profiles, profile_config.clone());
-    let mut jobs = vec![
+    let timezone = talos_config::parse_timezone(&config.timezone)?;
+    if !loop_scan_enabled {
+        return Automation::start(Vec::new()).await;
+    }
+    let lock_path = maintenance_lock_path(config);
+    let profile_config = &config.automation.profile_usage_retention;
+    let retention = ProfileUsageRetention::new(nodes, service, profile_config.clone());
+    let retention_lock_path = lock_path.clone();
+    let jobs = vec![
         AutomationJob::cron_on_start(
             "profile-usage-retention",
-            profile_config.cron,
+            profile_config.cron.clone(),
             timezone,
             move || {
                 let retention = retention.clone();
-                async move { retention.run().await.map(|_| ()) }
+                let lock_path = retention_lock_path.clone();
+                run_with_maintenance_lock(
+                    lock_path,
+                    "profile-usage-retention",
+                    move || async move { retention.run().await.map(|_| ()) },
+                )
             },
         )
         .with_control(AutomationJobControl {
@@ -127,11 +143,16 @@ pub(super) async fn start_maintenance(
         }),
         AutomationJob::cron(
             "dream-memory-maintenance",
-            memory_config.cron,
+            config.automation.dream_memory_maintenance.cron.clone(),
             timezone,
             move || {
                 let memory = memory.clone();
-                async move { memory.run().await.map(|_| ()) }
+                let lock_path = lock_path.clone();
+                run_with_maintenance_lock(
+                    lock_path,
+                    "dream-memory-maintenance",
+                    move || async move { memory.run().await.map(|_| ()) },
+                )
             },
         )
         .with_control(AutomationJobControl {
@@ -139,28 +160,38 @@ pub(super) async fn start_maintenance(
             run_once: true,
         }),
     ];
-    if let Some(service) = loop_service {
-        jobs.push(AutomationJob::cron(
-            "managed-automation-wake",
-            "*/1 * * * * *",
-            timezone,
-            move || {
-                let service = service.clone();
-                async move {
-                    if let Some(service) = service.upgrade() {
-                        service
-                            .wake_managed_automation(chrono::Utc::now().timestamp())
-                            .await?;
-                    }
-                    Ok(())
-                }
-            },
-        ));
-    }
     Automation::start(jobs).await
 }
 
-pub(super) async fn drain_product_delivery(
+pub(super) fn maintenance_lock_path(config: &Config) -> PathBuf {
+    config.talos_paths().data_dir.join("maintenance.lock")
+}
+
+pub(super) async fn run_with_maintenance_lock<F, Fut>(
+    lock_path: PathBuf,
+    job_name: &'static str,
+    run: F,
+) -> TalosResult<()>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = TalosResult<()>>,
+{
+    use talos_fs::FileSystem;
+
+    let Some(lock) = talos_fs::std_fs().try_file_lock(&lock_path)? else {
+        tracing::debug!(
+            job = job_name,
+            lock_path = %lock_path.display(),
+            "Skipping maintenance job because another process holds the maintenance lock"
+        );
+        return Ok(());
+    };
+    let result = run().await;
+    drop(lock);
+    result
+}
+
+pub(super) async fn drain_execution_delivery(
     service: &talos_service::TalosService,
     timeout: Duration,
 ) -> TalosResult<()> {
@@ -190,7 +221,7 @@ pub(super) fn combine(
 
 #[cfg(feature = "server")]
 pub(super) async fn shutdown_server(
-    worker: Option<&talos_worker::TalosWorker>,
+    execution: Option<&talos_service::runtime::ExecutionRuntime>,
     automation: &Automation,
     service: &talos_service::TalosService,
     lifecycle: &Arc<ServerLifecycle>,
@@ -209,29 +240,39 @@ pub(super) async fn shutdown_server(
     );
     let result = automation.shutdown().await;
     service.begin_execution_drain();
-    let result = match worker {
-        Some(worker) => combine(
+    let result = match execution {
+        Some(execution) => combine(
             result,
-            worker.stop_execution(BACKGROUND_TASK_DRAIN_TIMEOUT).await,
+            execution
+                .stop_execution(BACKGROUND_TASK_DRAIN_TIMEOUT)
+                .await,
         ),
         None => result,
     };
     let result = combine(
         result,
-        drain_product_delivery(service, BACKGROUND_TASK_DRAIN_TIMEOUT).await,
+        drain_execution_delivery(service, BACKGROUND_TASK_DRAIN_TIMEOUT).await,
     );
-    if let Some(worker) = worker {
-        if let Err(err) = worker
+    if let Some(execution) = execution {
+        if let Err(err) = execution
             .shutdown_harnesses(BACKGROUND_TASK_DRAIN_TIMEOUT)
             .await
         {
             warn!(error = %err, "background task drain failed on shutdown");
         }
     }
-    let result = match worker {
-        Some(worker) => combine(result, worker.plugin_manager().shutdown_mcp().await),
+    let result = match execution {
+        Some(execution) => combine(result, execution.plugin_manager().shutdown_mcp().await),
         None => result,
     };
     lifecycle.store(ServerLifecycleState::Stopped);
     result
 }
+
+#[cfg(all(test, feature = "relay-client"))]
+#[path = "automation_e2e_tests.rs"]
+mod automation_e2e_tests;
+
+#[cfg(test)]
+#[path = "application_automation_tests.rs"]
+mod tests;

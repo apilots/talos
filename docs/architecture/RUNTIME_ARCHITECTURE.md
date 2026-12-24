@@ -15,14 +15,14 @@ Coordinator
     +-- resolves Routed or Exact Agent bindings
     |
     v
-Worker connection selected by the authorized Session binding
+Local execution target selected by the authorized Session binding
     |
-    +-- forwards the Agent ID to the Worker
+    +-- forwards the Agent ID to the Harness
     |
     v
 AgentHarness
     |
-    +-- owns Worker execution, durable admission, cancellation and event consistency
+    +-- owns local execution, durable admission, cancellation and event consistency
     |
     v
 AgentProvider SPI
@@ -38,7 +38,7 @@ AgentProvider SPI
 Agent progress + unique settlement
     |
     v
-Worker journal commit -> product Store projection -> Timeline -> SDK / client
+Execution journal commit -> product Store projection -> Timeline -> SDK / client
 ```
 
 `TalosService` is the product-facing facade. Protocol adapters call it instead
@@ -47,11 +47,12 @@ subsystem (`talos-agent-kernel`) is the private execution engine used by
 `KernelAgentProvider`; it is not the universal implementation behind every
 future Agent Provider.
 
-Each Worker host shares one `WorkerExecution` across Library, direct gRPC
-and reverse Connect. It owns the router, admission gates, lease checks and
-execution registry. Each published Agent retains its own Harness. The RPC
-adapter binds wire callbacks and translates errors. Local calls bind resource
-ports directly. Both paths use the same Session ownership and journal.
+Each Computer (`talos-server`, `app-server`, or `talos` TUI) runs one
+in-process `ExecutionEngine` across direct HTTP/SSE, `talos-connections` outbound
+WSS Relay, JSON-RPC stdio, and embedded library calls. It owns the router,
+admission gates, Session ownership, and execution registry, while each published
+Agent retains its own `AgentHarness`. Local and relayed paths share the same
+`talos-store` catalog and execution journal (`SqliteExecutionStore`).
 
 ## Multiple Agents and Agent Provider SPI
 
@@ -73,7 +74,7 @@ AgentDefinitionLoader
 Composition Root selects a ready AgentProvider from typed config
     |
     v
-Worker owns the local Agent definitions and Harnesses
+ExecutionEngine owns the local Agent definitions and Harnesses
     |
     v
 Router / Coordinator resolves the initial Session binding
@@ -83,7 +84,7 @@ Later Turns dispatch with that Session's exact Agent binding
 ```
 
 The owning product service authorizes the saved Agent and Workspace IDs,
-model selection, permissions and directory intent. Worker admission resolves
+model selection, permissions and directory intent. Execution admission resolves
 the effective Workspace and model before opening a Provider Session. The
 journal retains the resolved model for command comparison. Settings and
 creation still validate selections against the catalog. A historical product
@@ -104,13 +105,13 @@ until their Provider implementations, typed configs, capabilities, and
 composition-root branches exist; there is no fallback to Kernel.
 
 Host shutdown first stops product scheduling and new admission. The owning
-Worker stops its local Harness execution and joins its execution recorders while
+runtime stops its local Harness execution and joins its execution recorders while
 source registration and read authorization remain available for product delivery
 to drain. Coordinator then performs the single final Session/Provider teardown.
-Standalone Worker shutdown uses the same recorder-before-Provider ordering. The
+Standalone Server shutdown uses the same recorder-before-Provider ordering. The
 local `stop_execution` lifecycle port has no RPC counterpart.
 
-Closing a product host detaches observation of independently hosted Workers at
+Closing a product host detaches observation of independently hosted Computers at
 observation wait boundaries; it does not interrupt their admitted Turns or invent
 terminal events. In-flight admission, input and product transactions finish their
 existing handoff, preserving source cursors, command identities and unapplied
@@ -124,13 +125,13 @@ may use different private backends, but must return the same standardized Agent
 events, results, capabilities, cancellation behavior, and continuation behavior.
 
 ```text
-Client               Product Service              Worker / Harness / Provider
+Client               Product Service              Execution / Harness / Provider
   |                         |                                  |
   |-- Turn request -------->| validate product policy           |
   |                         |-- domain command --------------->|
   |                         |<-- paused execution -------------|
   |                         |-- commit original admission ---->|
-  |                         |                  Worker journal commits first
+  |                         |                  Execution journal commits first
   |                         |                  then releases Provider execution
   |                         |<-- admitted facts / receipt ------|
   |<-- accepted ACK --------|                                  |
@@ -144,7 +145,7 @@ Client               Product Service              Worker / Harness / Provider
 ```
 
 ACK confirms admission, not completion; events may race with ACK delivery.
-Execution starts only after the Worker commits its own durable admission. The
+Execution starts only after the execution journal commits its own durable admission. The
 product view may lag an already-running Provider and catches up from the same
 committed facts. Owned admission tasks prevent
 request cancellation from orphaning an accepted operation. Progress delivery
@@ -158,13 +159,13 @@ usage remains limited to observed token accounting. Settlement retains the
 original typed error and the latest canonical metrics.
 
 Management submits Start or RespondUserAction intent, never a Provider reference
-or checkpoint. The Worker resolves and validates its own waiting state, exact
+or checkpoint. The execution runtime resolves and validates its own waiting state, exact
 action and checkpoint before entering the Provider. Product data loss or stale
 continuation copies cannot become an execution prerequisite.
 
 Product cancellation requests are separate from observed execution state:
 cancellationRequested describes the management request; state and its event
-cursor remain projections of committed Worker facts. A rejected request clears
+cursor remain projections of committed execution facts. A rejected request clears
 only its matching management token.
 
 ## Settlement, state and recovery
@@ -172,7 +173,7 @@ only its matching management token.
 ```text
 Committed admission --> Running -- waiting settlement --> WaitingForInput
                            |                                    |
-                           |                          Worker-local validation + same-Turn resume
+                           |                          Execution-local validation + same-Turn resume
                            |<-----------------------------------+
                            |
                            +-- completion/failure --> terminal commit
@@ -199,11 +200,11 @@ Turn checkpoint for title and memory effects. A disconnect can use a ready
 receipt from that exact invocation to confirm cleanup after Harness removal.
 Report the original failure at its handling boundary; never reconstruct
 diagnostics from a persisted `ApiError`.
-Service consumes the Worker permit once. It keeps the last admitted sequence
+Service consumes the execution permit once. It keeps the last admitted sequence
 so recovery cannot take an earlier waiting receipt from the same Turn.
 An interrupt without a live writer waits for confirmed cleanup and a durable
 terminal fact. Live completion, interruption and restart apply product effects
-through the same receipt keyed by Session, history generation and Worker offset.
+through the same receipt keyed by Session, history generation and execution offset.
 
 History readers capture the exact Turn tail and page by Agent sequence within
 that bound. The Store filters out other Turns, invisible generations and product
@@ -217,15 +218,15 @@ Provider artifacts remain private execution material.
 | Waiting with an unclaimed continuation | Keep the pending input available |
 | Claimed continuation with no subsequent durable progress | Resume the same Turn from the supported continuation and committed response |
 | Another live process holds the session lock | Return `SessionHeld`. Do not settle, interrupt, or retry recovery. History stays readable |
-| Lock acquired with an orphaned Worker marker | Verify the exact Turn and coordinator and persist the cleanup confirmation under the Worker lock. Resume a durable continuation or fail the running Turn once with reason `owner process exited`. Keep the lease through terminal settlement |
+| Lock acquired with an orphaned execution marker | Verify the exact Turn and coordinator and persist the cleanup confirmation under the execution lock. Resume a durable continuation or fail the running Turn once with reason `owner process exited`. Keep the lease through terminal settlement |
 | Claimed continuation already advanced without a safe resume point | Do not replay old side effects; fail once after confirmed cleanup |
 | Orphaned nonterminal execution without continuation | Recover from durable facts and fail after confirmed cleanup |
 | Cleanup is still in flight in this process | `RunCleanupUnconfirmed`. Retain active isolation; do not fabricate completion |
 
 A finite, Turn-scoped Timeline subscription may end as interrupted after a
-current cleanup-unconfirmed notice. This ends the observation only: the Worker
+current cleanup-unconfirmed notice. This ends the observation only: the execution
 retains admission, the Session stream stays open, and the warning is not a
-terminal fact. A later Worker fact supersedes the old warning during replay. A valid resumed
+terminal fact. A later execution fact supersedes the old warning during replay. A valid resumed
 cursor receives the same typed close as a live observer; invalid cursors are
 rejected independently.
 CLI and channel callers must not report a successful reply merely because the
@@ -266,12 +267,12 @@ Agent progress / settlement             Service product-effect failure
 Only Agent facts --> Agent reducer / checkpoint / Provider continuation
 ```
 
-Eligible Memory reflection runs on the Worker before its terminal commit. Title
-generation is a Worker semantic operation over its retained successful Turn; the
+Eligible Memory reflection runs on the execution runtime before its terminal commit. Title
+generation is an execution semantic operation over its retained successful Turn; the
 product consumes the retained proposal and actual usage during completion. Both
-use the target Worker configuration. Auxiliary failures produce warnings without
+use the target Computer configuration. Auxiliary failures produce warnings without
 replacing the main execution result; product accounting retries read the same
-Worker result without another model call.
+execution result without another model call.
 Other completion effects, including usage and queue handling, have their own
 failure boundaries. Notices can therefore precede or follow the terminal fact.
 Interactive clients retain Session subscriptions; Turn-limited subscriptions
@@ -305,7 +306,7 @@ Child Timeline and result projection
 
 At creation, the child Session saves the spawning Session's effective model
 selection (including reasoning effort) and permission mode. It uses the same
-Worker, Agent, workspace, project and working directory. The Worker applies its
+Computer, Agent, workspace, project and working directory. The runtime applies its
 existing Sandbox policy for that Agent using the inherited permission mode.
 This applies at every level of the Session tree. Subsequent parent Session
 configuration changes apply to children spawned after the change. Cross-Agent
@@ -352,7 +353,7 @@ Execution plan and sandbox selection
       `-- MCP server tool
       |
       v
-Typed result -> Worker fact commit -> product projection -> Timeline
+Typed result -> execution fact commit -> product projection -> Timeline
       |
       `------> bounded next model input
 ```
@@ -366,9 +367,9 @@ policy decision.
 
 ## MCP implementation rules
 
-- MCP definitions and credentials belong to installed Plugins. YAML owns Plugin sources/roots and global MCP tool policy, not a second server list. The selected Worker loads enabled manifests and owns token/OAuth storage.
-- `talos plugin skill|mcp add <name[@marketplace]>` installs from a Marketplace source. `list`, `enable`, `disable`, `update`, and `remove` manage installations by type and name through the existing SDK and Service. `--node` selects a Worker. Omission uses the embedded Worker.
-- `talos plugin skill|mcp add --file <path>` registers a local package on the selected Worker. Use a ZIP with one plugin directory or a standalone MCP `mcp.json`. Replace a local package by adding a new file with `--replace`. The shared scanner reads `mcp.json` and existing `talos-mcp.json` manifests. See the [Plugin lifecycle spec](../../spec/feat-056-plugin-lifecycle-and-packages/design.md) for the package contract.
+- MCP definitions and credentials belong to installed Plugins. YAML owns Plugin sources/roots and global MCP tool policy, not a second server list. The selected Computer loads enabled manifests and owns token/OAuth storage.
+- `talos plugin skill|mcp add <name[@marketplace]>` installs from a Marketplace source. `list`, `enable`, `disable`, `update`, and `remove` manage installations by type and name through the existing SDK and Service. `--node` selects a Computer. Omission uses the local Computer.
+- `talos plugin skill|mcp add --file <path>` registers a local package on the selected Computer. Use a ZIP with one plugin directory or a standalone MCP `mcp.json`. Replace a local package by adding a new file with `--replace`. The shared scanner reads `mcp.json` and existing `talos-mcp.json` manifests. See the [Plugin lifecycle spec](../../spec/feat-056-plugin-lifecycle-and-packages/design.md) for the package contract.
 - Keep tool and call-state mutation in existing MCP connection/tool call manager boundaries. Do not thread mutation through unrelated function parameters.
 - Reuse connections according to incremental checks, lifecycle state, and negotiated capabilities; avoid unnecessary session or connection resets.
 - Strongly type servers, tools, resources, prompts, call results, capabilities, and transport configuration. Model user configuration, runtime state, source, installation/startup method, and errors separately.

@@ -28,13 +28,8 @@ async fn account_maintenance_reuses_auth_context_and_records_owned_lifetime() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mut config = snapshot_config(home.path());
     config.cloud.api_base_url = format!("http://{}", listener.local_addr().unwrap());
-    // A regular central-server account has no Worker to enroll:
+    // A regular central-server account has no local Computer to enroll:
     // successful initialization is observable without any external dependencies.
-    config.agent_node.control_plane = Some(talos_config::AgentNodeControlConfig {
-        bind_address: "127.0.0.1:0".into(),
-        tls_certificate_file: home.path().join("unused.crt"),
-        tls_private_key_file: home.path().join("unused.key"),
-    });
     crate::tests::persist_fixture_config(&config);
     let app = Router::new().route("/v1/auth/introspect", post(
         |State(fixture): State<CloudFixture>, Json(request): Json<Value>| async move {
@@ -56,12 +51,46 @@ async fn account_maintenance_reuses_auth_context_and_records_owned_lifetime() {
     let server = tokio::spawn(async move {
         axum::serve(listener, app).await.unwrap();
     });
-    let runtime = crate::build_application_runtime_with_migration_dir(
+    let runtime = crate::application_runtime::build_application_runtime_with_policy(
         config,
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite"),
+        Some(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite")),
+        Default::default(),
+        crate::LocalProduct::Server,
+        Default::default(),
     )
     .await
     .unwrap();
+    let foreign_runner = talos_config::AgentNodeRunnerConfig {
+        transport: None,
+        node_id: "foreign-node".into(),
+        connections_endpoint: runtime.config.cloud.agent_base_url.clone(),
+        credential_file: home.path().join("foreign.cred"),
+        trusted_ca_file: None,
+    };
+    let mut persisted_config = runtime.config.clone();
+    persisted_config.agent_node.runner = Some(foreign_runner);
+    crate::tests::persist_fixture_config(&persisted_config);
+    runtime
+        .host
+        .stores
+        .nodes
+        .confirm_remote_computer(&talos_types::NodeInfo {
+            node_id: "foreign-node".into(),
+            display_name: "Foreign Node".into(),
+            mode: talos_types::NodeMode::Remote,
+            status: talos_types::NodeStatus::Enabled,
+            health: talos_types::NodeHealth::Healthy,
+            lease_expires_at: None,
+            last_heartbeat_at: None,
+            created_at: 1,
+            updated_at: 1,
+            owner_user_id: Some("other-account".into()),
+            available: true,
+            credential_expires_at: None,
+            system_info: None,
+        })
+        .await
+        .unwrap();
     let actor = Actor::regular("idle-account").with_access_token("initial-credential");
     runtime.service.resume_account_host(&actor);
     assert_eq!(
@@ -116,7 +145,7 @@ async fn account_maintenance_reuses_auth_context_and_records_owned_lifetime() {
     );
     // Lifecycle events reuse Auth's verified context instead of revalidating Cloud.
     runtime.host.notify_refresh(&actor.user_id);
-    runtime.host.worker_failures.send_replace(None);
+    runtime.host.registration_failures.send_replace(None);
     let rejected = Actor::regular(&actor.user_id).with_access_token("rejected-credential");
     runtime.service.resume_account_host(&rejected);
     assert_eq!(
@@ -128,6 +157,8 @@ async fn account_maintenance_reuses_auth_context_and_records_owned_lifetime() {
     );
     assert!(tokio::time::timeout(Duration::from_secs(6), observed.recv()).await.is_err(),
         "known authentication/permission rejection must await changed credentials or account state, without polling");
+    // Clear the foreign runner to exercise an unowned local Computer with an uncertain enrollment barrier.
+    crate::tests::persist_fixture_config(&runtime.config);
     let store = talos_config::YamlConfigStore::new(runtime.config.source_path());
     store.begin_node_enrollment(None).unwrap();
     let pending = Actor::regular(&actor.user_id)
@@ -145,7 +176,7 @@ async fn account_maintenance_reuses_auth_context_and_records_owned_lifetime() {
         loop {
             if runtime
                 .host
-                .worker_failures
+                .registration_failures
                 .borrow()
                 .as_ref()
                 .is_some_and(|error| error.code == talos_error::ErrorCode::Conflict)
@@ -161,14 +192,14 @@ async fn account_maintenance_reuses_auth_context_and_records_owned_lifetime() {
     tokio::time::sleep(Duration::from_secs(6)).await;
     assert!(store.node_enrollment_pending().unwrap());
     store.cancel_node_creation().unwrap();
-    // Recovery publishes a cleared Worker failure through the existing watch.
+    // Recovery publishes a cleared registration failure through the existing watch.
     // The unavailable test Gateway proves reconciliation resumed immediately.
-    runtime.host.worker_failures.send_replace(None);
+    runtime.host.registration_failures.send_replace(None);
     tokio::time::timeout(Duration::from_secs(2), async {
         loop {
             if runtime
                 .host
-                .worker_failures
+                .registration_failures
                 .borrow()
                 .as_ref()
                 .is_some_and(|error| error.code == talos_error::ErrorCode::ServiceUnavailable)
@@ -181,6 +212,7 @@ async fn account_maintenance_reuses_auth_context_and_records_owned_lifetime() {
     .await
     .expect("explicit recovery must wake terminal initialization without polling");
     store.cancel_node_creation().unwrap();
+    crate::tests::persist_fixture_config(&persisted_config);
     runtime.service.resume_account_host(&refreshed);
     assert!(
         tokio::time::timeout(Duration::from_millis(200), observed.recv())
@@ -218,7 +250,7 @@ async fn account_maintenance_reuses_auth_context_and_records_owned_lifetime() {
     .expect("changed credentials must resume the original supervisor promptly");
     runtime.shutdown_host().await.unwrap();
     runtime
-        .worker_rpc
+        .execution_host
         .as_ref()
         .unwrap()
         .shutdown()
@@ -226,7 +258,13 @@ async fn account_maintenance_reuses_auth_context_and_records_owned_lifetime() {
         .unwrap();
     runtime.resource_stop.cancel();
     runtime.automation.shutdown().await.unwrap();
-    runtime.worker.as_ref().unwrap().shutdown().await.unwrap();
+    runtime
+        .execution
+        .as_ref()
+        .unwrap()
+        .shutdown()
+        .await
+        .unwrap();
     runtime.auth_service.shutdown().await;
     server.abort();
     drop(logging);
@@ -244,7 +282,7 @@ async fn account_maintenance_reuses_auth_context_and_records_owned_lifetime() {
     );
     assert!(log.contains("account_host_initialization_failed"));
     assert!(log.contains("phase=VerifyAccount"));
-    assert!(log.contains("phase=ReconcileWorker"));
+    assert!(log.contains("phase=ReconcileRegistration"));
     assert!(log.contains("wake_reason=TemporaryFailureRetry"));
     assert!(log.contains("elapsed_ms="));
     assert_eq!(
@@ -266,7 +304,7 @@ async fn account_maintenance_reuses_auth_context_and_records_owned_lifetime() {
 #[tokio::test]
 async fn status_snapshots_bypass_busy_lifecycles_and_maintenance_is_owned_and_coalesced() {
     let home = tempfile::Builder::new()
-        .prefix(".talos-worker-identity-")
+        .prefix(".talos-computer-identity-")
         .tempdir_in(std::env::var_os("HOME").unwrap())
         .unwrap();
     let config = snapshot_config(home.path());
@@ -346,13 +384,13 @@ async fn status_snapshots_bypass_busy_lifecycles_and_maintenance_is_owned_and_co
     );
     runtime.service.resume_account_host_after_login(&actor);
     assert_eq!(host.background.lock().unwrap().tasks.len(), 1);
-    // Reproduce enrollment holding the Worker lock while a remote RPC is stalled.
+    // Reproduce enrollment holding the connections lock while a remote RPC is stalled.
     let pause = host.pause_refresh(&actor.user_id).await;
     drop(pause);
-    let worker = runtime.worker_registration.clone();
+    let session = runtime.connections_session.clone();
     let (entered, ready) = tokio::sync::oneshot::channel();
     let task = tokio::spawn(async move {
-        let _guard = worker.lock().await;
+        let _guard = session.lock().await;
         entered.send(()).unwrap();
         std::future::pending::<()>().await;
     });
@@ -379,9 +417,9 @@ async fn status_snapshots_bypass_busy_lifecycles_and_maintenance_is_owned_and_co
         desktop.drain_background_tasks(Duration::from_secs(3)),
     )
     .await
-    .expect("Desktop shutdown must cancel enrollment before locking its Worker")
+    .expect("Desktop shutdown must cancel enrollment before locking its ConnectionsSession")
     .unwrap();
-    assert!(runtime.worker_registration.try_lock().is_ok());
+    assert!(runtime.connections_session.try_lock().is_ok());
     tokio::time::timeout(Duration::from_secs(3), runtime.shutdown_host())
         .await
         .expect("shutdown must cancel maintenance before draining Sync")
@@ -394,7 +432,7 @@ async fn status_snapshots_bypass_busy_lifecycles_and_maintenance_is_owned_and_co
     drop(retirement);
     drop(lifecycle);
     runtime
-        .worker_rpc
+        .execution_host
         .as_ref()
         .unwrap()
         .shutdown()
@@ -402,7 +440,13 @@ async fn status_snapshots_bypass_busy_lifecycles_and_maintenance_is_owned_and_co
         .unwrap();
     runtime.resource_stop.cancel();
     runtime.automation.shutdown().await.unwrap();
-    runtime.worker.as_ref().unwrap().shutdown().await.unwrap();
+    runtime
+        .execution
+        .as_ref()
+        .unwrap()
+        .shutdown()
+        .await
+        .unwrap();
     drop(desktop);
     drop(runtime);
 
@@ -441,7 +485,7 @@ async fn status_snapshots_bypass_busy_lifecycles_and_maintenance_is_owned_and_co
         .contains_key(&actor.user_id));
     restarted.shutdown_host().await.unwrap();
     restarted
-        .worker_rpc
+        .execution_host
         .as_ref()
         .unwrap()
         .shutdown()
@@ -449,7 +493,13 @@ async fn status_snapshots_bypass_busy_lifecycles_and_maintenance_is_owned_and_co
         .unwrap();
     restarted.resource_stop.cancel();
     restarted.automation.shutdown().await.unwrap();
-    restarted.worker.as_ref().unwrap().shutdown().await.unwrap();
+    restarted
+        .execution
+        .as_ref()
+        .unwrap()
+        .shutdown()
+        .await
+        .unwrap();
 }
 
 fn snapshot_config(home: &Path) -> Config {

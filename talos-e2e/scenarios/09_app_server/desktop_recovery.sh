@@ -4,6 +4,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
 source "${SCRIPT_DIR}/../../scripts/common.sh"
 build_server_binary
+build_connections_binary
 prepare_binary TALOS_E2E_APP_SERVER_BIN app-server app-server
 recovery_home="$(make_e2e_temp_dir desktop-recovery)"
 cleanup_recovery() {
@@ -26,6 +27,7 @@ from pathlib import Path
 Path(sys.argv[2]).write_text(json.dumps(yaml.safe_load(Path(sys.argv[1]).read_text())))
 PY
 export TALOS_SERVER_BIN="${TALOS_E2E_SERVER_BIN:-${TALOS_RS_DIR}/target/debug/talos-server}"
+export TALOS_CONNECTIONS_BIN="${TALOS_E2E_CONNECTIONS_BIN:-${TALOS_RS_DIR}/target/debug/talos-connections}"
 export TALOS_APP_SERVER_BIN="${TALOS_E2E_APP_SERVER_BIN:-${TALOS_RS_DIR}/target/debug/app-server}"
 export TALOS_SCENARIO_REPORT_DIR="${SCENARIO_REPORT_DIR}"
 pnpm --dir "${TALOS_APP_DIR}/desktop" exec vite build --config "${SCRIPT_DIR}/../../scripts/desktop-recovery.vite.config.ts"

@@ -1,7 +1,7 @@
 import { isLocalFileReference, parseFilePreviewReference } from "@talos/sdk-core";
 import { normalizeWorkspaceWebpageUrl, type WorkspaceWindow } from "@/shared/store/workspace-window";
 import { useAppStore } from "@/shared/store/app-store";
-import { productQueries, sessionComputer } from "@/shared/api/product-queries";
+import { productQueries, sessionComputer } from "@/shared/api/computer-queries";
 import { connectionScope } from "@/shared/store/connection-scope";
 import { openExternalUrl } from "./open-external";
 

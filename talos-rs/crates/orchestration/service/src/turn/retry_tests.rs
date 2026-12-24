@@ -5,7 +5,7 @@ async fn retry_accepts_the_exact_initial_message_of_a_failed_canonical_turn() {
     let agent_execution = Arc::new(RecordingAgentExecution::default());
     let (service, _event_service, store, _message_queue) =
         test_service(agent_execution.clone()).await;
-    create_test_session_record(store.clone()).await;
+    create_test_session_record(&service, store.clone()).await;
     commit_terminal_source(
         &service,
         &agent_execution,
@@ -22,10 +22,6 @@ async fn retry_accepts_the_exact_initial_message_of_a_failed_canonical_turn() {
     )
     .await;
 
-    service
-        .check_retry_wake_source("s1", "message-failed")
-        .await
-        .unwrap();
     let actor = crate::Actor::regular(test_session().user_id);
     let request = TurnRetryParams {
         input: test_user_input("retry"),
@@ -53,7 +49,7 @@ async fn retry_rejects_a_completed_canonical_turn() {
     let agent_execution = Arc::new(RecordingAgentExecution::default());
     let (service, _event_service, store, _message_queue) =
         test_service(agent_execution.clone()).await;
-    create_test_session_record(store.clone()).await;
+    create_test_session_record(&service, store.clone()).await;
     commit_terminal_source(
         &service,
         &agent_execution,
@@ -75,30 +71,25 @@ async fn retry_rejects_a_completed_canonical_turn() {
             talos_error::ErrorCode::RetrySourceCompleted,
         ),
     ] {
-        assert!(service
-            .check_retry_wake_source("s1", source)
+        let error = service
+            .submit_retry(
+                &crate::Actor::regular(test_session().user_id),
+                test_session(),
+                TurnRetryParams {
+                    input: test_user_input("retry"),
+                    client_message_id: "message-retry".to_string(),
+                    retry_of_message_id: source.to_string(),
+                },
+            )
             .await
-            .unwrap_err()
-            .is_code(code));
-    }
-    let error = service
-        .submit_retry(
-            &crate::Actor::regular(test_session().user_id),
-            test_session(),
-            TurnRetryParams {
-                input: test_user_input("retry"),
-                client_message_id: "message-retry".to_string(),
-                retry_of_message_id: "message-completed".to_string(),
-            },
-        )
-        .await
-        .expect_err("completed canonical Turn must not be retried");
+            .expect_err("completed canonical Turn must not be retried");
 
-    assert!(error.is_code(talos_error::ErrorCode::RetrySourceCompleted));
+        assert!(error.is_code(code));
+    }
 }
 
 #[tokio::test]
-async fn retry_observes_terminal_committed_by_targeted_worker_state_read() {
+async fn retry_uses_execution_terminal_while_product_still_shows_running() {
     let execution = Arc::new(RecordingAgentExecution::default());
     let (service, _, store, _) = test_service(execution.clone()).await;
     let locks = tempfile::tempdir().unwrap();
@@ -106,11 +97,11 @@ async fn retry_observes_terminal_committed_by_targeted_worker_state_read() {
         locks.path(),
         talos_error::SessionOwnerKind::Server,
     ));
-    create_test_session_record(store.clone()).await;
+    create_test_session_record(&service, store.clone()).await;
     let identity = talos_agent_api::AgentTurnRef::new("s1", "original");
     let message =
         completed_agent_user_input("original", "initial", test_user_input("work"), 1).unwrap();
-    seed_worker_fixture(
+    seed_execution_fixture(
         &service,
         &store,
         &execution,
@@ -129,13 +120,28 @@ async fn retry_observes_terminal_committed_by_targeted_worker_state_read() {
         .await
         .unwrap_err();
     assert!(err.is_code(talos_error::ErrorCode::ActiveTurnRunning));
-    let worker = execution.clone();
-    *execution.admission_fault.lock().unwrap() = crate::test_worker::AdmissionFault::OnStateRead {
-        session_id: "s1".into(),
-        effect: Box::pin(async move {
-            fail_worker_fixture(&worker, talos_error::ErrorCode::InternalError).await;
-        }),
-    };
+    let cursor = service
+        .execution
+        .event_service
+        .delivery_cursor("s1")
+        .await
+        .unwrap()
+        .unwrap();
+    fail_execution_fixture(&execution, talos_error::ErrorCode::InternalError).await;
+    assert!(execution_journal(&execution)
+        .active_turn_state("s1")
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        service
+            .execution
+            .event_service
+            .delivery_cursor("s1")
+            .await
+            .unwrap(),
+        Some(cursor)
+    );
     let response = service
         .submit_retry(&actor, test_session(), retry())
         .await
@@ -147,7 +153,7 @@ async fn retry_observes_terminal_committed_by_targeted_worker_state_read() {
 async fn commit_terminal_source(
     service: &TurnService,
     execution: &RecordingAgentExecution,
-    store: &DatabaseSessionStore,
+    store: &SqliteSessionStore,
     message_id: &str,
     payload: CanonicalAgentEventPayload,
 ) {
@@ -167,5 +173,5 @@ async fn commit_terminal_source(
         occurred_at: 2,
         payload,
     });
-    seed_worker_fixture(service, store, execution, events).await;
+    seed_execution_fixture(service, store, execution, events).await;
 }

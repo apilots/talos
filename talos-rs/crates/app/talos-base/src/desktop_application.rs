@@ -10,7 +10,7 @@ use talos_auth::AuthService;
 use talos_config::{Config, YamlConfigStore};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_service::{AccountService, Actor, TimelineSubscription};
-use talos_types::{DesktopWorkerIdentityResponse, StartTurnRequest, SubscribeTimelineRequest};
+use talos_types::{DesktopComputerIdentityResponse, StartTurnRequest, SubscribeTimelineRequest};
 use tokio::sync::Mutex;
 
 pub(crate) struct DesktopApplication {
@@ -21,11 +21,13 @@ pub(crate) struct DesktopApplication {
     pub(crate) store: YamlConfigStore,
     pub(crate) account: AccountService,
     pub(crate) auth: Arc<dyn AuthService>,
-    pub(crate) worker: Arc<Mutex<Option<talos_worker::RegisteredWorker>>>,
-    pub(crate) execution: talos_worker::TalosWorker,
-    pub(crate) rpc: Arc<talos_worker::WorkerRpcHost>,
+    pub(crate) connections_session:
+        Arc<Mutex<Option<crate::connections_session::ConnectionsSession>>>,
+    pub(crate) execution: talos_service::runtime::ExecutionRuntime,
+    #[cfg(all(test, feature = "relay-client"))]
+    pub(crate) execution_host: Arc<talos_service::runtime::ExecutionHost>,
     pub(crate) device_name: String,
-    pub(crate) worker_failures: tokio::sync::watch::Sender<Option<talos_error::ApiError>>,
+    pub(crate) registration_failures: tokio::sync::watch::Sender<Option<talos_error::ApiError>>,
     local: Arc<dyn AppServerApplication>,
     cloud: tokio::sync::OnceCell<DesktopCloud>,
     pub(crate) host: Arc<crate::application_host::ApplicationHost>,
@@ -47,17 +49,18 @@ impl DesktopApplication {
             config: runtime.config.clone(),
             account: runtime.service.account.clone(),
             auth: runtime.auth_service.clone(),
-            worker: runtime.worker_registration.clone(),
+            connections_session: runtime.connections_session.clone(),
             execution: runtime
-                .worker
+                .execution
                 .clone()
-                .expect("Desktop composition owns its embedded Worker"),
-            rpc: runtime
-                .worker_rpc
+                .expect("Desktop composition owns its embedded execution runtime"),
+            #[cfg(all(test, feature = "relay-client"))]
+            execution_host: runtime
+                .execution_host
                 .clone()
-                .expect("Desktop composition owns its embedded Worker"),
+                .expect("Desktop composition owns its embedded execution runtime"),
             device_name,
-            worker_failures: runtime.worker_failures.clone(),
+            registration_failures: runtime.registration_failures.clone(),
             local,
             cloud: Default::default(),
         }
@@ -88,8 +91,8 @@ impl DesktopApplication {
     pub(crate) async fn stop_registration(&self) -> TalosResult<()> {
         #[cfg(feature = "relay-client")]
         self.host.stop_product_relay().await;
-        if let Some(worker) = self.worker.lock().await.take() {
-            worker.shutdown().await?;
+        if let Some(session) = self.connections_session.lock().await.take() {
+            session.shutdown().await?;
         }
         Ok(())
     }
@@ -113,10 +116,12 @@ impl DesktopApplication {
                 self.media.close(actor, params)?;
                 value(())
             }
-            ClientRequestParams::DesktopWorkerIdentity(_) => value(self.worker_identity().await?),
-            ClientRequestParams::DesktopWorkerEnroll(params) => {
+            ClientRequestParams::DesktopComputerIdentity(_) => {
+                value(self.computer_identity().await?)
+            }
+            ClientRequestParams::DesktopComputerEnroll(params) => {
                 let _account_change = self.account_change.lock().await;
-                value(self.enroll_worker(params.node_id, Some(actor)).await?)
+                value(self.enroll_computer(params.node_id, Some(actor)).await?)
             }
             _ => Err(TalosError::new(
                 ErrorCode::InvalidRequest,
@@ -125,12 +130,12 @@ impl DesktopApplication {
         }
     }
 
-    async fn worker_identity(&self) -> TalosResult<DesktopWorkerIdentityResponse> {
-        Ok(DesktopWorkerIdentityResponse {
+    async fn computer_identity(&self) -> TalosResult<DesktopComputerIdentityResponse> {
+        Ok(DesktopComputerIdentityResponse {
             system_info: self.execution.system_info().clone(),
             node_id: Some(self.host.local_computer_id().await?),
             control_plane_endpoint: Some(self.config.cloud.agent_base_url.clone()),
-            control_plane_trusted_ca_pem: crate::desktop_worker::control_plane_trusted_ca_pem(
+            control_plane_trusted_ca_pem: crate::desktop_enrollment::control_plane_trusted_ca_pem(
                 &self.config.cloud,
             )?,
         })
@@ -174,10 +179,10 @@ impl AppServerApplication for DesktopApplication {
         self.media.close_all();
     }
 
-    fn subscribe_worker_failures(
+    fn subscribe_registration_failures(
         &self,
     ) -> Option<tokio::sync::watch::Receiver<Option<talos_error::ApiError>>> {
-        Some(self.worker_failures.subscribe())
+        Some(self.registration_failures.subscribe())
     }
 
     async fn dispatch(
@@ -211,7 +216,9 @@ impl AppServerApplication for DesktopApplication {
             });
         }
         // CloudCall has already resolved the host's public alias here.
-        request.computer_id = request.computer_id.map(|_| "embedded".into());
+        request.computer_id = request
+            .computer_id
+            .map(|_| talos_types::LOCAL_COMPUTER_ID.into());
         if let ClientRequestParams::Browser(params) = &request.params {
             if matches!(params.operation, talos_types::BrowserOperation::OpenLocal) {
                 let local_node = self.host.local_computer_id().await.map_err(project_error)?;
@@ -223,7 +230,7 @@ impl AppServerApplication for DesktopApplication {
                         },
                     )));
                 }
-                // Verify the same local Worker through the regular actor-scoped Service read.
+                // Verify the same local execution runtime through the regular actor-scoped Service read.
                 self.local
                     .dispatch(
                         actor,
@@ -231,7 +238,7 @@ impl AppServerApplication for DesktopApplication {
                             computer_id: None,
                             method: talos_app_protocol::ClientMethod::Browser,
                             params: ClientRequestParams::Browser(talos_types::BrowserRequest {
-                                node_id: Some("embedded".into()),
+                                node_id: Some(talos_types::LOCAL_COMPUTER_ID.into()),
                                 operation: talos_types::BrowserOperation::Read,
                             }),
                         },
@@ -255,15 +262,18 @@ impl AppServerApplication for DesktopApplication {
         let local_node = self.host.local_computer_id().await.map_err(project_error)?;
         request
             .params
-            .bind_computer_target_from_alias("embedded", Some(local_node.as_str()))
+            .bind_computer_target_from_alias(
+                talos_types::LOCAL_COMPUTER_ID,
+                Some(local_node.as_str()),
+            )
             .map_err(project_error)?;
         let host_method = matches!(
             request.params,
             ClientRequestParams::DesktopStreamOpen(_)
                 | ClientRequestParams::DesktopStreamSend(_)
                 | ClientRequestParams::DesktopStreamClose(_)
-                | ClientRequestParams::DesktopWorkerIdentity(_)
-                | ClientRequestParams::DesktopWorkerEnroll(_)
+                | ClientRequestParams::DesktopComputerIdentity(_)
+                | ClientRequestParams::DesktopComputerEnroll(_)
         );
         if !host_method {
             if matches!(
@@ -271,7 +281,7 @@ impl AppServerApplication for DesktopApplication {
                 ClientRequestParams::AuthLogout(_) | ClientRequestParams::AuthSessionClear(_)
             ) {
                 let _media_suspension = self.media.suspend();
-                // Enrollment may hold the Worker lock while G is unavailable.
+                // Enrollment may hold the connections lock while the server is unavailable.
                 // Cancel its account owner before taking that lock for logout.
                 let account = if matches!(request.params, ClientRequestParams::AuthSessionClear(_))
                 {
@@ -290,7 +300,7 @@ impl AppServerApplication for DesktopApplication {
                         .map_err(project_error)?;
                 }
                 // Keep explicit enrollment out until the account is cleared.
-                // Shared Sync can acquire the Worker lock under its own lifecycle.
+                // Shared Sync can acquire the connections lock under its own lifecycle.
                 let _account_change = self.account_change.lock().await;
                 let browser = self.execution.browser().reset_account(&actor.user_id).await;
                 let cleanup = self.stop_registration().await;
@@ -339,7 +349,10 @@ impl AppServerApplication for DesktopApplication {
         let local_node = self.host.local_computer_id().await.map_err(project_error)?;
         routed
             .params
-            .bind_computer_target_from_alias("embedded", Some(local_node.as_str()))
+            .bind_computer_target_from_alias(
+                talos_types::LOCAL_COMPUTER_ID,
+                Some(local_node.as_str()),
+            )
             .map_err(project_error)?;
         let ClientRequestParams::TurnStart(request) = routed.params else {
             return Err(project_error(TalosError::internal(
@@ -366,12 +379,16 @@ impl AppServerApplication for DesktopApplication {
         let Some(target) = computer_id else {
             return self.local.subscribe_timeline_events(actor, params).await;
         };
-        if target == "embedded"
+        if target == talos_types::LOCAL_COMPUTER_ID
             || target == self.host.local_computer_id().await.map_err(project_error)?
         {
             return self
                 .local
-                .subscribe_scoped_timeline_events(actor, params, Some("embedded".into()))
+                .subscribe_scoped_timeline_events(
+                    actor,
+                    params,
+                    Some(talos_types::LOCAL_COMPUTER_ID.into()),
+                )
                 .await;
         }
         use talos_sdk::GatewayClient;
@@ -381,11 +398,9 @@ impl AppServerApplication for DesktopApplication {
                 "Sign in to view a remote Computer.",
             ))
         })?;
-        let ca = talos_service::read_worker_trusted_ca(
-            self.config.cloud.agent_trusted_ca_file.as_deref(),
-        )
-        .map_err(project_error)?;
-        let mut client = talos_sdk::AppServerClient::connect_product_http(
+        let ca = talos_service::read_trusted_ca(self.config.cloud.agent_trusted_ca_file.as_deref())
+            .map_err(project_error)?;
+        let mut client = talos_sdk::AppServerClient::connect_computer_http(
             &self.config.cloud.agent_base_url,
             token,
             target,

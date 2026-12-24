@@ -153,6 +153,9 @@ export function useMemoryPage() {
 
   const saveMutation = useMutation({
     mutationFn: async () => {
+      if (detailQuery.error) {
+        throw detailQuery.error;
+      }
       const detail = detailQuery.data ?? buildMissingDetail(selectedDate);
       const response = await getTalosClient().memory.put({
         date: selectedDate,
@@ -198,6 +201,26 @@ export function useMemoryPage() {
     selectDate(getTodayDateString());
   }
 
+  async function retryList() {
+    await listQuery.refetch();
+  }
+
+  async function retryDetail() {
+    await detailQuery.refetch();
+  }
+
+  async function retrySearch() {
+    await searchQuery.refetch();
+  }
+
+  async function saveCurrent() {
+    try {
+      await saveMutation.mutateAsync();
+    } catch {
+      // Mutation state exposes the error in both editors; retain the draft for correction.
+    }
+  }
+
   return {
     query,
     setQuery,
@@ -212,14 +235,25 @@ export function useMemoryPage() {
     selectDate,
     selectMemory,
     openToday,
-    saveCurrent: () => saveMutation.mutateAsync(),
+    retryList,
+    retryDetail,
+    retrySearch,
+    saveCurrent,
     isDirty,
     isLoadingList: listQuery.isLoading,
+    isFetchingList: listQuery.isFetching,
     isLoadingDetail: detailQuery.isLoading,
+    isFetchingDetail: detailQuery.isFetching,
     isLoadingMemory: memoryEntryQuery.isLoading,
     isSearching: searchQuery.isFetching,
     isSearchPending,
     isSaving: saveMutation.isPending,
+    listError: listQuery.error
+      ? userVisibleErrorMessage(listQuery.error, "Failed to load memory files.")
+      : null,
+    detailError: detailQuery.error
+      ? userVisibleErrorMessage(detailQuery.error, "Failed to load memory file.")
+      : null,
     searchError: searchQuery.error
       ? userVisibleErrorMessage(searchQuery.error, "Memory search failed.")
       : null,

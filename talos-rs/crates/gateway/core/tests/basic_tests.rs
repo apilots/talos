@@ -4,22 +4,21 @@ use talos_agent::{AgentHarness, AgentSessionContext};
 use talos_agent_api::{AgentEventPayload, AgentTurnCompleted};
 use talos_auth::{AuthService, RequestIdentity, UserDto, UserRole, UserService};
 use talos_config::{InMemoryLlmConfigStore, ProviderModelConfig};
-use talos_coordinator::{AgentCoordinator, CoordinatorImpl, WorkerHarnessFactory};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_gateway::{Gateway, ServiceGateway};
+use talos_service::config::{ConfigReloadHook, ConfigReloadPlan, ConfigReloadTrigger};
+use talos_service::coordinator::{AgentCoordinator, Coordinator, HarnessFactory};
 use talos_service::TimelineEventService;
 use talos_service::{Actor, TalosService};
 use talos_storage::SqliteStorage;
-use talos_store::profile::{DatabaseProfileStore, ProfileStore};
-use talos_store::project::{ProjectStore, StorageProjectStore};
-use talos_store::session::{AgentExecutionStore, DatabaseSessionStore, SessionStore};
+use talos_store::project::{ProjectStore, SqliteProjectStore};
+use talos_store::session::{SessionStore, SqliteSessionStore};
 use talos_types::talos::SessionSource;
 use talos_types::{AgentUserContent, AgentUserInput};
 use talos_types::{
     ConfigGetRequest, ConfigPath, ConfigResponse, ConfigUpdateRequest, ConfigValue,
     SessionPatchRequest, StartTurnRequest, TalosConfig, TurnCommandStatus,
 };
-use talos_worker::config::{ConfigReloadHook, ConfigReloadPlan, ConfigReloadTrigger};
 
 #[derive(Clone)]
 struct RecordingProvider {
@@ -93,17 +92,22 @@ impl talos_agent::AgentSession for RecordingProvider {
     }
 }
 
-async fn test_worker_coordinator(
+async fn test_execution_coordinator(
     config: &TalosConfig,
     storage: &SqliteStorage,
-    store: Arc<DatabaseSessionStore>,
+    store: Arc<SqliteSessionStore>,
     agent_id: &str,
     harness: Arc<dyn AgentHarness>,
-    journal: Arc<talos_agent_store::WorkerExecutionStore>,
-) -> Arc<CoordinatorImpl> {
-    let nodes = Arc::new(talos_store::node::DatabaseAgentNodeStore::new(storage));
-    talos_service::AgentNodeService::new(nodes.clone())
-        .register_embedded(true)
+    journal: Arc<talos_store::SqliteExecutionStore>,
+) -> Arc<Coordinator> {
+    let nodes = Arc::new(talos_store::node::SqliteNodeStore::new(storage));
+    use talos_store::node::NodeStore;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    nodes
+        .upsert_local(talos_types::NodeStatus::Enabled, now)
         .await
         .unwrap();
     let router = talos_router::RouterImpl::new();
@@ -118,50 +122,48 @@ async fn test_worker_coordinator(
     )
     .await
     .unwrap();
-    let coordinator = Arc::new(CoordinatorImpl::new(Arc::new(router), store, nodes));
-    let settings = talos_worker::config::ConfigService::new(
+    let settings = talos_service::config::ConfigService::new(
         Arc::new(InMemoryLlmConfigStore::new(config.llm.clone())),
         Arc::new(tokio::sync::RwLock::new(())),
         test_config_reload_hook(config.clone()),
     );
     let environment = Arc::new(
-        talos_worker::manager::Manager::new(
+        talos_service::manager::Manager::new(
             Arc::new(std::sync::RwLock::new(config.clone())),
             Some(std::env::temp_dir()),
         )
-        .with_worktrees(Arc::new(
-            talos_worker::workspace::WorkerWorktreeService::new(
-                journal.clone(),
-                config.talos_paths().talos_home.clone(),
-            ),
-        ))
+        .with_worktrees(Arc::new(talos_service::workspace::WorktreeService::new(
+            journal.clone(),
+            config.talos_paths().talos_home.clone(),
+        )))
         .with_execution_history(journal.clone())
         .with_config_service(settings),
     );
     let local_harness = harness;
     let registered_agent = agent_id.to_owned();
-    let harness_factory: WorkerHarnessFactory = Arc::new(move |requested_agent| {
+    let harness_factory: HarnessFactory = Arc::new(move |requested_agent| {
         if requested_agent == registered_agent {
             Ok(local_harness.clone())
         } else {
             Err(TalosError::new(
                 ErrorCode::ResourceNotFound,
-                "Agent is not registered on this Worker",
+                "Agent is not registered on this execution runtime",
             ))
         }
     });
-    coordinator
-        .register_worker(
-            "embedded".into(),
-            harness_factory,
-            environment,
-            vec![agent_protocol::Deployment {
-                agent_id: agent_id.into(),
-            }],
+    Arc::new(
+        Coordinator::with_local_execution(
+            Arc::new(router),
+            store,
+            nodes,
+            talos_service::coordinator::LocalExecution::with_factory(
+                harness_factory,
+                Some(environment),
+                vec![talos_service::coordinator::LocalAgentAvailability::eligible(agent_id)],
+            ),
         )
-        .await
-        .unwrap();
-    coordinator
+        .unwrap(),
+    )
 }
 
 #[async_trait]
@@ -206,11 +208,11 @@ async fn test_gateway() -> ServiceGateway {
     let (storage, store) = test_session_storage().await;
     let directory = tempfile::tempdir().unwrap();
     let journal = Arc::new(
-        talos_agent_store::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+        talos_store::SqliteExecutionStore::open(&directory.path().join("execution.sqlite"))
             .await
             .unwrap(),
     );
-    let harness = talos_agent::create_agent_harness(
+    let harness = talos_service::create_agent_harness(
         "default".into(),
         RecordingProvider {
             _journal_home: Arc::new(directory),
@@ -219,7 +221,7 @@ async fn test_gateway() -> ServiceGateway {
         journal.clone(),
         talos_agent::AgentHarnessServices::default(),
     );
-    let coordinator = test_worker_coordinator(
+    let coordinator = test_execution_coordinator(
         &config,
         &storage,
         store.clone(),
@@ -231,28 +233,28 @@ async fn test_gateway() -> ServiceGateway {
     test_gateway_with_coordinator(config, storage, store, coordinator).await
 }
 
-async fn test_session_storage() -> (Arc<SqliteStorage>, Arc<DatabaseSessionStore>) {
+async fn test_session_storage() -> (Arc<SqliteStorage>, Arc<SqliteSessionStore>) {
     let storage = talos_store::in_memory_storage_with_max_connections(5)
         .await
         .unwrap();
-    let store = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
+    let store = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
     (storage, store)
 }
 
 async fn test_gateway_with_coordinator(
     config: TalosConfig,
     storage: Arc<SqliteStorage>,
-    store: Arc<DatabaseSessionStore>,
+    store: Arc<SqliteSessionStore>,
     coordinator: Arc<dyn AgentCoordinator>,
 ) -> ServiceGateway {
-    let profile_store: Arc<dyn ProfileStore> = Arc::new(DatabaseProfileStore::new(&storage));
-    let nodes = talos_service::AgentNodeService::new(Arc::new(
-        talos_store::node::DatabaseAgentNodeStore::new(&storage),
-    ));
-    let project_store_impl = Arc::new(StorageProjectStore::new(storage).await.unwrap());
+    let nodes = talos_service::NodeAccess::local(
+        Arc::new(talos_store::node::SqliteNodeStore::new(&storage)),
+        Default::default(),
+    );
+    let project_store_impl = Arc::new(SqliteProjectStore::new(storage).await.unwrap());
     let session_store: Arc<dyn SessionStore> = store.clone();
     let project_store: Arc<dyn ProjectStore> = project_store_impl.clone();
-    let event_service = Arc::new(TimelineEventService::new(store.clone()));
+    let event_service = Arc::new(TimelineEventService::new());
     let auth = Arc::new(TestAuthService);
     let auth_service: Arc<dyn AuthService> = auth.clone();
     let user_service: Arc<dyn UserService> = auth;
@@ -260,9 +262,7 @@ async fn test_gateway_with_coordinator(
         coordinator,
         nodes,
         session_store,
-        store.clone() as Arc<dyn AgentExecutionStore>,
         project_store,
-        profile_store,
         event_service,
         config,
         auth_service,
@@ -351,10 +351,10 @@ async fn gateway_start_turn_rejects_invalid_request() {
 }
 
 #[tokio::test]
-async fn gateway_config_allows_authorized_worker_owner() {
+async fn gateway_config_allows_authorized_owner() {
     let gateway = test_gateway().await;
 
-    // RecordingHandler grants access to the target Worker environment.
+    // RecordingHandler grants access to the target environment.
     // Configuration access follows the target Computer authorization.
     let config = gateway
         .get_config(
@@ -365,7 +365,7 @@ async fn gateway_config_allows_authorized_worker_owner() {
             },
         )
         .await
-        .expect("authorized owner should read Worker config");
+        .expect("authorized owner should read config");
     assert!(matches!(config, ConfigResponse::WebSearch { .. }));
 
     let expected = Box::<talos_types::WebSearchToolConfig>::default();
@@ -378,7 +378,7 @@ async fn gateway_config_allows_authorized_worker_owner() {
             },
         )
         .await
-        .expect("authorized owner should update Worker config");
+        .expect("authorized owner should update config");
     assert_eq!(updated, ConfigResponse::WebSearch { config: expected });
 }
 

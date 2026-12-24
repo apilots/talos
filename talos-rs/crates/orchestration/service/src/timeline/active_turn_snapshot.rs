@@ -5,7 +5,7 @@ use talos_agent_api::{
 };
 use talos_error::TalosResult;
 
-use super::{TimelineEventId, TimelineEventService, TimelineSubscriptionService};
+use super::{TimelineEventId, TimelineEventService};
 
 impl TimelineEventService {
     pub(crate) async fn read_active_turn(
@@ -84,15 +84,6 @@ impl TimelineEventService {
             pending_input,
             notices,
         })
-    }
-}
-
-impl TimelineSubscriptionService {
-    pub(crate) async fn read_active_turn(
-        &self,
-        session_id: &str,
-    ) -> TalosResult<SessionActiveTurnResponse> {
-        self.event_service().read_active_turn(session_id).await
     }
 }
 

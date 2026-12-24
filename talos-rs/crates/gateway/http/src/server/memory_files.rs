@@ -1,4 +1,4 @@
-use super::product_scope::ProductQuery;
+use super::request_scope::ProductQuery;
 use std::sync::Arc;
 
 use axum::extract::State;
@@ -34,10 +34,10 @@ pub(super) struct MemorySearchHttpQuery {
     until_at: Option<i64>,
 }
 
-impl super::product_scope::ScopedRequest for MemorySearchHttpQuery {
+impl super::request_scope::ScopedRequest for MemorySearchHttpQuery {
     fn bind(
         mut self,
-        scope: &super::product_routing::SelectedComputer,
+        scope: &super::computer_routing::SelectedComputer,
     ) -> talos_error::TalosResult<Self> {
         self.node_id = talos_types::WorkspaceInfoRequest {
             node_id: self.node_id,

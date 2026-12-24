@@ -210,9 +210,11 @@ pub(crate) async fn maintain(
             let Some(host) = host.upgrade() else {
                 return Ok(());
             };
-            if host.account_connections_allowed(&actor.user_id)
-                && host.node_type == talos_types::NodeType::Personal
-            {
+            let verified_locally = actor
+                .access_token
+                .as_deref()
+                .is_some_and(|token| host.auth_service.local_identity(token).is_ok());
+            if host.account_connections_allowed(&actor.user_id) && verified_locally {
                 host.refresh_computer_directory(&actor).await?;
             }
             Ok::<_, talos_error::TalosError>(())
@@ -250,9 +252,6 @@ impl ApplicationHost {
         if info.node_id != id || info.owner_user_id.as_deref() != Some(&actor.user_id) {
             return Err(TalosError::authorization_denied());
         }
-        if info.managed_worker_phase.is_some() {
-            return Ok(info.clone());
-        }
         let _publish = self.computer_directory.publish.lock().await;
         if !self.account_connections_allowed(&actor.user_id) {
             return Err(TalosError::new(
@@ -275,7 +274,7 @@ impl ApplicationHost {
                         "Computer management requires a signed-in account.",
                     )
                 })?;
-                self.gateway_client().await?.get_node(token, id).await
+                self.connections_client()?.get_computer(token, id).await
             })
             .await
             .map_err(|error| {
@@ -353,7 +352,7 @@ impl ApplicationHost {
     pub(crate) async fn refresh_computer_directory(&self, actor: &Actor) -> TalosResult<()> {
         let verified = self.verified_actor(actor).await?;
         let local = self.local_computer(actor).await?;
-        let client = self.gateway_client().await?;
+        let client = self.connections_client()?;
         let started = Instant::now();
         let mut cursor = None;
         let mut cursors = HashSet::new();
@@ -365,11 +364,16 @@ impl ApplicationHost {
                 .acquire()
                 .await
                 .expect("directory semaphore");
+            let request = talos_types::ComputerListRequest {
+                query: None,
+                cursor,
+                limit: None,
+            };
             let page = tokio::time::timeout(
                 RPC_TIMEOUT,
                 client.list_computers(
                     verified.access_token.as_deref().expect("verified token"),
-                    cursor,
+                    &request,
                 ),
             )
             .await
@@ -381,13 +385,10 @@ impl ApplicationHost {
                 )
             })??;
             for info in page.data {
-                if info.node_id == "embedded"
+                if info.node_id == talos_types::LOCAL_COMPUTER_ID
                     || info.owner_user_id.as_deref() != Some(&verified.user_id)
                 {
                     return Err(TalosError::authorization_denied());
-                }
-                if info.managed_worker_phase.is_some() {
-                    continue;
                 }
                 if incoming.insert(info.node_id.clone(), info).is_some() {
                     return Err(TalosError::new(
@@ -450,7 +451,8 @@ impl ApplicationHost {
             }
         }
         let removed_local = local.filter(|id| {
-            id != "embedded" && merged.get(id).is_none_or(|value| value.info.is_none())
+            id != talos_types::LOCAL_COMPUTER_ID
+                && merged.get(id).is_none_or(|value| value.info.is_none())
         });
         // Remote directory entries remain in the account cache. Persist only this
         // host's confirmed identity instead of copying other Computers locally.

@@ -195,7 +195,7 @@ describe("useChatSession", () => {
     mocks.activeTurn = { state: "running", identity: { sessionId: "session-1", turnId: "turn-1" } };
     const { result, rerender } = renderHook(
       ({ policy }: { policy?: AppProtocol.SessionMessageSendPolicy }) =>
-        useChatSession("session-1", 1, undefined, policy),
+        useChatSession("session-1", 1, policy),
       { initialProps: {} },
     );
     act(() => result.current.setDraft("Wait for the next turn"));
@@ -220,7 +220,7 @@ describe("useChatSession", () => {
     mocks.activeTurn = { state: "running", identity: { sessionId: "session-1", turnId: "turn-1" } };
     const failure = { code: AppProtocol.ErrorCode.ResourceNotFound };
     mocks.submitTurnInput.mockRejectedValue(failure);
-    const { result } = renderHook(() => useChatSession("session-1", 1, undefined, "steer"));
+    const { result } = renderHook(() => useChatSession("session-1", 1, "steer"));
     act(() => result.current.setDraft("Keep this follow-up"));
     await expect(result.current.sendTurn()).rejects.toBe(failure);
     expect(result.current.draft).toBe("Keep this follow-up");

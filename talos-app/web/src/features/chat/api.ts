@@ -18,14 +18,9 @@ import { deriveProjectName, isUnboundProject } from "@/shared/types/domain";
 import type { ProjectView } from "@/shared/types/ui";
 
 const ACTIVE_TURN_RUNNING_CODE = AppProtocol.ErrorCode.ActiveTurnRunning;
-const PROJECT_DELETE_CONFLICT_CODE = AppProtocol.ErrorCode.Conflict;
 
 export function isActiveTurnRunningError(error: unknown) {
   return error instanceof TalosApiError && error.code === ACTIVE_TURN_RUNNING_CODE;
-}
-
-export function isModelNotConfigured(error: unknown) {
-  return error instanceof TalosApiError && error.apiError.localization?.type === "modelNotConfigured";
 }
 
 export function isSessionNotFound(error: unknown) {
@@ -72,7 +67,7 @@ export async function listModels(
 }
 
 export async function listProjects(nodeId: string) {
-  const response = await (await getTalosClient({ nodeId, readOnly: "retainedProjects" })).projects.list({ nodeId });
+  const response = await (await getTalosClient({ nodeId, readOnly: true })).projects.list({ nodeId });
   return response.projects.map(mapProjectView);
 }
 
@@ -83,10 +78,11 @@ export async function listSessions(nodeId?: string) {
 export async function getSession(
   sessionId: string,
   computerId?: string,
-  options: Pick<AppProtocol.SessionGetRequest, "includeAgentIdentity"> = {},
+  options: Pick<AppProtocol.SessionGetRequest, "includeAgentIdentity" | "passive"> = {},
 ) {
   return (await readOnlyClient(sessionId, computerId)).sessions.get({
     sessionId,
+    ...(options.passive && { passive: true }),
     ...(options.includeAgentIdentity ? { includeAgentIdentity: true } : {}),
   });
 }
@@ -110,7 +106,7 @@ interface InitialTurnOptions {
 
 type ComposerInputOptions = Omit<InitialTurnOptions, "project" | "gitPlacement">;
 
-export function createTaloConversationTurnRequest(
+function createConversationTurnRequest(
   sessionId: string,
   text: string,
   options: ComposerInputOptions = {},
@@ -136,7 +132,7 @@ export function createInitialTurnRequest(
   options: InitialTurnOptions = {},
 ): StartTurnRequest {
   return {
-    ...createTaloConversationTurnRequest(sessionId, text, options),
+    ...createConversationTurnRequest(sessionId, text, options),
     nodeId: options.nodeId ?? options.project?.nodeId,
     ...(options.gitPlacement ? { gitPlacement: options.gitPlacement } : {}),
     projectId: options.project && !isUnboundProject(options.project.id) ? options.project.id : null,
@@ -156,7 +152,7 @@ export async function createProject(input: string | CreateProjectInput, nodeId?:
 }
 
 export async function readFsDirectory(path?: string | null, nodeId?: string) {
-  return (await (await clientFor(nodeId)).fs.directory.read({ path: path ?? null, wakeIfSleeping: true })).directory;
+  return (await (await clientFor(nodeId)).fs.directory.read({ path: path ?? null })).directory;
 }
 
 export async function createFsDirectory(parent: string, name: string, nodeId?: string) {
@@ -176,14 +172,7 @@ export async function clearSession(sessionId: string) {
 }
 
 export async function deleteProject(projectId: string) {
-  try {
-    await getTalosClient().projects.delete({ project_id: projectId });
-  } catch (error) {
-    if (error instanceof TalosApiError && error.code === PROJECT_DELETE_CONFLICT_CODE) {
-      throw new Error("PROJECT_DELETE_CONFLICT");
-    }
-    throw error;
-  }
+  await getTalosClient().projects.delete({ project_id: projectId });
 }
 
 export async function updateProjectName(projectId: string, name: string) {
@@ -228,8 +217,8 @@ export async function getActiveTurn(sessionId: string, computerId?: string) {
   return (await readOnlyClient(sessionId, computerId)).sessions.activeTurn({ sessionId });
 }
 
-export async function getSessionHistory(sessionId: string, computerId?: string, cursor: string | null = null) {
-  return (await readOnlyClient(sessionId, computerId)).sessions.history({ sessionId, cursor, limit: 20, sort: "desc" });
+export async function getSessionHistory(sessionId: string, computerId?: string, cursor: string | null = null, passive = false) {
+  return (await readOnlyClient(sessionId, computerId)).sessions.history({ sessionId, cursor, limit: 20, sort: "desc", ...(passive && { passive }) });
 }
 
 async function runTurnWithAck(

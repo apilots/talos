@@ -5,8 +5,8 @@ server-detected JSON/source MIME, CodeMirror text previews, archive metadata/dow
 download bytes, session-message image thumbnails that open the original image in
 a dialog on click, and non-image attachments in their session's right-workspace tabs,
 file references, Web link routing, session/Files tab restoration, retained HTML
-state, refresh, and narrow modal menu/reload behavior. It also covers the same 31 fixtures through sessionPath prepare/read, a real session presentation render, direct/outbound Worker file reads including an outbound absolute path outside its Workspace, a Git branch catalog from the
-project-owning outbound Worker, relative/root-relative HTML assets through a configured preview origin, source-line/encoding controls and real Office→PDF rendering with reading-position restoration. Auth and model upstreams
+state, refresh, and narrow modal menu/reload behavior. It also covers the same 31 fixtures through sessionPath prepare/read, a real session presentation render, outbound Computer file reads including an outbound absolute path outside its Workspace, a Git branch catalog from the
+project-owning outbound Computer, relative/root-relative HTML assets through a configured preview origin, source-line/encoding controls and real Office→PDF rendering with reading-position restoration. Auth and model upstreams
 are controlled loopback fixtures; product services, history and storage remain real.
 
 `02_desktop_preview` reuses the production main/preload/app-server harness and
@@ -22,7 +22,7 @@ worktree path must load its relative stylesheet and image inside the isolated
 Preview resource scope. After the linked checkout is removed,
 refreshing its relative file reports the missing directory, while refreshing
 the main-checkout file still succeeds. Live Computer media remains covered by
-group 23 Browser Worker scenarios; Computer lifecycle and original session image
+group 23 Browser Server scenarios; Computer lifecycle and original session image
 behavior also retain their owning component tests.
 
 The Desktop composer case uses a Git project whose main and fixture branches
@@ -50,7 +50,7 @@ alongside the cases; use system Chrome and an isolated Electron profile. Reports
 screenshots and logs are emitted by the runner under its configured output root.
 The disposable deployment explicitly enables HTML/ZIP/text/plain/application/json MIME types using existing configuration. Unrecognized UTF-8 source files use validated text/plain; recognized text types keep their detected MIME; the server ignores upload MIME claims. Product defaults are unchanged. No external model credentials, production account or product-state injection.
 
-Worker-local website services are outside this group: current access uses the existing Computer remote desktop. Future Web exposure requires service registration with a dedicated gateway; Talos Server is not an HTTP/port forwarding proxy. File-backed HTML/assets remain covered by the common preview API. OS-installed app rendering is local acceptance; deterministic native discovery/launch and owned-copy lifecycle are covered by owning tests.
+Computer-local website services are outside this group: current access uses the existing Computer remote desktop. Future Web exposure requires service registration with a dedicated gateway; Talos Server is not an HTTP/port forwarding proxy. File-backed HTML/assets remain covered by the common preview API. OS-installed app rendering is local acceptance; deterministic native discovery/launch and owned-copy lifecycle are covered by owning tests.
 
 
 ## Format-level acceptance and Files admission
@@ -81,7 +81,7 @@ renderer-only screenshot as the complete Desktop composition.
 HTML acceptance also switches the existing tab to CodeMirror source and back to browser presentation using the same prepared resource. Explicit view changes may recreate the browser surface; ordinary tab/context retention remains unchanged. Files actions use the neutral Open file label for both readable and information-only resources.
 
 Web acceptance also follows an absolute filesystem citation with a line anchor
-from a Worker Markdown document and decodes adjacent images whose names contain
+from a Computer Markdown document and decodes adjacent images whose names contain
 literal/encoded percent signs and spaces. File citations retain absolute paths;
 document assets keep browser URL-root semantics. Media assertions require actual
 decoding and advancing playback. CI selects official stable Chrome, including

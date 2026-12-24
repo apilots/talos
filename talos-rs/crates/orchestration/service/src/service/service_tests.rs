@@ -1,5 +1,6 @@
 use super::*;
 use crate::access::CreateSessionRequest;
+use crate::coordinator::{AgentCoordinator, AgentSelectionParams};
 use crate::test_support::{run_test_migrations, start_turn_request};
 use agent_protocol::{
     AgentAdmission, AgentContext, AgentInputParams, AgentInterruptParams, AgentRunExecution,
@@ -19,16 +20,11 @@ use talos_agent_api::{
     AgentMessageRole, AgentMessageStatus, AgentRunMetrics, AgentTurnCompleted, AgentTurnRef,
 };
 use talos_auth::{AuthService, RequestIdentity, UserDto, UserService};
-use talos_coordinator::{AgentCoordinator, AgentSelectionParams};
 use talos_error::{TalosError, TalosResult};
 use talos_storage::SqliteStorage;
-use talos_store::file::DatabaseFileStore;
-use talos_store::profile::{DatabaseProfileStore, ProfileStore};
-use talos_store::project::StorageProjectStore;
-use talos_store::session::{
-    AccumulateSessionUsageParams, AgentExecutionStore, CommandReservation, DatabaseSessionStore,
-    IdempotencyReservation, IdempotentCommand, SessionStore,
-};
+use talos_store::file::SqliteFileStore;
+use talos_store::project::SqliteProjectStore;
+use talos_store::session::{SessionStore, SqliteSessionStore};
 use talos_types::talos::{
     ContextCompactionOutcome, ContextCompactionStage, ContextCompactionTrigger, SessionSource,
     TokenUsage,
@@ -47,15 +43,15 @@ pub(super) enum TestAgentExecutionMode {
         usage: TokenUsage,
         error: Option<TalosError>,
     },
-    WorkerStateBlocked,
-    WorkerStateUnavailable,
-    WorkerStateActive,
-    WorkerClearBlocked,
+    ExecutionStateBlocked,
+    ExecutionStateUnavailable,
+    ExecutionStateActive,
+    ExecutionClearBlocked,
     ClearFailsOnSecondCall(Arc<std::sync::atomic::AtomicUsize>),
 }
 
-#[path = "personal_agent_catalog_tests.rs"]
-mod personal_agent_catalog_tests;
+#[path = "agent_catalog_tests.rs"]
+mod agent_catalog_tests;
 
 #[path = "session_compatibility_tests.rs"]
 mod compatibility_tests;
@@ -84,8 +80,6 @@ mod interrupt_queue_tests;
 mod maintenance_tests;
 #[path = "ownership_boundary_tests.rs"]
 mod ownership_boundary_tests;
-#[path = "view_rebuild_tests.rs"]
-mod view_rebuild_tests;
 
 #[derive(Clone)]
 pub(super) struct TestAgentExecution {
@@ -225,7 +219,7 @@ impl talos_agent::AgentSession for TestAgentSession {
 
     async fn clear(&self, _control: talos_agent::AgentOperationControl) -> TalosResult<()> {
         match &self.execution.mode {
-            TestAgentExecutionMode::WorkerClearBlocked => std::future::pending().await,
+            TestAgentExecutionMode::ExecutionClearBlocked => std::future::pending().await,
             TestAgentExecutionMode::ClearFailsOnSecondCall(calls)
                 if calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 1 =>
             {
@@ -243,7 +237,7 @@ impl talos_agent::AgentSession for TestAgentSession {
     }
 }
 
-struct WorkerStateFaultCoordinator {
+struct ExecutionStateFaultCoordinator {
     execution: Arc<TestAgentExecution>,
     delegate: Arc<dyn AgentCoordinator>,
 }
@@ -320,18 +314,18 @@ crate::test_support::impl_noop_agent_coordinator!(TestAgentCoordinator {
     }
 });
 
-crate::test_support::impl_delegate_agent_coordinator!(WorkerStateFaultCoordinator {
+crate::test_support::impl_delegate_agent_coordinator!(ExecutionStateFaultCoordinator {
     async fn read_session_execution_state(
         &self,
         session: AgentSessionContext,
     ) -> TalosResult<Option<agent_protocol::SessionExecutionState>> {
         match self.execution.mode {
-            TestAgentExecutionMode::WorkerStateBlocked => std::future::pending().await,
-            TestAgentExecutionMode::WorkerStateUnavailable => Err(TalosError::new(
+            TestAgentExecutionMode::ExecutionStateBlocked => std::future::pending().await,
+            TestAgentExecutionMode::ExecutionStateUnavailable => Err(TalosError::new(
                 talos_error::ErrorCode::ServiceUnavailable,
-                "injected Worker transport failure",
+                "injected execution transport failure",
             )),
-            TestAgentExecutionMode::WorkerStateActive => {
+            TestAgentExecutionMode::ExecutionStateActive => {
                 Ok(Some(agent_protocol::SessionExecutionState {
                     history_cursor: Default::default(),
                     active_turn: Some(AgentTurnRef::new(session.session_id, "remote-running")),
@@ -357,12 +351,12 @@ crate::test_support::impl_delegate_agent_coordinator!(WorkerStateFaultCoordinato
         self.delegate.read_session_events(params).await
     }
 
-    async fn worker_environment(
+    async fn local_environment(
         &self,
         node_id: &str,
         user_id: &str,
-    ) -> TalosResult<Arc<dyn agent_protocol::WorkerEnvironment>> {
-        self.delegate.worker_environment(node_id, user_id).await
+    ) -> TalosResult<Arc<dyn agent_protocol::NodeEnvironment>> {
+        self.delegate.local_environment(node_id, user_id).await
     }
 
 
@@ -420,14 +414,14 @@ impl UserService for TestAuthService {
 pub(super) async fn test_application(
     agent_execution: Arc<TestAgentExecution>,
     config: TalosConfig,
-) -> (TalosService, Arc<DatabaseSessionStore>) {
+) -> (TalosService, Arc<SqliteSessionStore>) {
     test_application_with_coordinator(agent_execution, Arc::new(TestAgentCoordinator {}), config)
         .await
 }
 
 pub(super) async fn test_application_mode(
     mode: TestAgentExecutionMode,
-) -> (TalosService, Arc<DatabaseSessionStore>) {
+) -> (TalosService, Arc<SqliteSessionStore>) {
     test_application(TestAgentExecution::fixture(mode), configured_test_config()).await
 }
 
@@ -435,7 +429,7 @@ async fn test_application_with_coordinator(
     agent_execution: Arc<TestAgentExecution>,
     coordinator: Arc<dyn AgentCoordinator>,
     config: TalosConfig,
-) -> (TalosService, Arc<DatabaseSessionStore>) {
+) -> (TalosService, Arc<SqliteSessionStore>) {
     test_application_with_environment(agent_execution, coordinator, config, None).await
 }
 
@@ -443,37 +437,24 @@ async fn test_application_with_environment(
     agent_execution: Arc<TestAgentExecution>,
     coordinator: Arc<dyn AgentCoordinator>,
     config: TalosConfig,
-    environment: Option<Arc<dyn agent_protocol::WorkerEnvironment>>,
-) -> (TalosService, Arc<DatabaseSessionStore>) {
-    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
+    environment: Option<Arc<dyn agent_protocol::NodeEnvironment>>,
+) -> (TalosService, Arc<SqliteSessionStore>) {
+    let storage = Arc::new(
+        SqliteStorage::new_with_max_connections(":memory:", 1)
+            .await
+            .unwrap(),
+    );
     test_application_with_storage(agent_execution, coordinator, config, environment, storage).await
-}
-
-async fn test_application_with_remote_worker(
-    storage: Arc<SqliteStorage>,
-) -> (TalosService, Arc<DatabaseSessionStore>) {
-    let config = configured_test_config();
-    let remote =
-        crate::test_support::with_environment(Arc::new(TestAgentCoordinator {}), config.clone())
-            .await;
-    test_application_with_storage(
-        TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
-        remote,
-        config,
-        None,
-        storage,
-    )
-    .await
 }
 
 async fn test_application_with_storage(
     agent_execution: Arc<TestAgentExecution>,
     coordinator: Arc<dyn AgentCoordinator>,
     config: TalosConfig,
-    environment: Option<Arc<dyn agent_protocol::WorkerEnvironment>>,
+    environment: Option<Arc<dyn agent_protocol::NodeEnvironment>>,
     storage: Arc<SqliteStorage>,
-) -> (TalosService, Arc<DatabaseSessionStore>) {
-    let (service, store, _) = test_application_with_worker_storage(
+) -> (TalosService, Arc<SqliteSessionStore>) {
+    let (service, store, _) = test_application_with_execution_storage(
         agent_execution,
         coordinator,
         config,
@@ -485,51 +466,50 @@ async fn test_application_with_storage(
     (service, store)
 }
 
-async fn test_application_with_worker(
+async fn test_application_with_execution(
     agent_execution: Arc<TestAgentExecution>,
     coordinator: Arc<dyn AgentCoordinator>,
     config: TalosConfig,
 ) -> (
     TalosService,
-    Arc<DatabaseSessionStore>,
-    Arc<talos_agent_store::WorkerExecutionStore>,
+    Arc<SqliteSessionStore>,
+    Arc<talos_store::SqliteExecutionStore>,
 ) {
-    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
-    test_application_with_worker_storage(agent_execution, coordinator, config, None, storage, None)
-        .await
+    let storage = Arc::new(
+        SqliteStorage::new_with_max_connections(":memory:", 1)
+            .await
+            .unwrap(),
+    );
+    test_application_with_execution_storage(
+        agent_execution,
+        coordinator,
+        config,
+        None,
+        storage,
+        None,
+    )
+    .await
 }
 
-async fn test_application_with_worker_storage(
+async fn test_application_with_execution_storage(
     agent_execution: Arc<TestAgentExecution>,
     coordinator: Arc<dyn AgentCoordinator>,
     config: TalosConfig,
-    environment: Option<Arc<dyn agent_protocol::WorkerEnvironment>>,
+    environment: Option<Arc<dyn agent_protocol::NodeEnvironment>>,
     storage: Arc<SqliteStorage>,
-    delivery_fault: Option<Arc<Mutex<crate::test_worker::AdmissionFault>>>,
+    delivery_fault: Option<Arc<Mutex<crate::test_runtime::AdmissionFault>>>,
 ) -> (
     TalosService,
-    Arc<DatabaseSessionStore>,
-    Arc<talos_agent_store::WorkerExecutionStore>,
+    Arc<SqliteSessionStore>,
+    Arc<talos_store::SqliteExecutionStore>,
 ) {
     run_test_migrations(storage.pool()).await;
-    let profile_store: Arc<dyn ProfileStore> = Arc::new(DatabaseProfileStore::new(&storage));
-    let store = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
-    let file_store = Arc::new(DatabaseFileStore::new(&storage));
-    let nodes = crate::AgentNodeService::new(Arc::new(
-        talos_store::node::DatabaseAgentNodeStore::new(&storage),
-    ));
-    let project_store = Arc::new(StorageProjectStore::new(storage).await.unwrap());
-    let file_operator = Operator::new(Memory::default()).unwrap().finish();
-    let files = Arc::new(
-        talos_worker::manager::files::FileService::new(
-            file_store,
-            project_store.clone(),
-            BTreeMap::from([("local".to_string(), file_operator)]),
-            talos_config::FileStorageConfig::default(),
-            std::env::temp_dir().join("talos-test-uploads"),
-        )
-        .unwrap(),
+    let store = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
+    let nodes = crate::NodeAccess::local(
+        Arc::new(talos_store::node::SqliteNodeStore::new(&storage)),
+        Default::default(),
     );
+    let project_store = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
     let event_service = Arc::new(TimelineEventService::new(store.clone()));
     let auth = Arc::new(TestAuthService);
     let auth_service: Arc<dyn AuthService> = auth.clone();
@@ -538,64 +518,76 @@ async fn test_application_with_worker_storage(
         agent_execution.mode,
         TestAgentExecutionMode::LostAcceptedConfirmation
     );
-    let fault_injected_worker = matches!(
+    let fault_injected_execution = matches!(
         agent_execution.mode,
-        TestAgentExecutionMode::WorkerStateBlocked
-            | TestAgentExecutionMode::WorkerStateUnavailable
-            | TestAgentExecutionMode::WorkerStateActive
-            | TestAgentExecutionMode::WorkerClearBlocked
+        TestAgentExecutionMode::ExecutionStateBlocked
+            | TestAgentExecutionMode::ExecutionStateUnavailable
+            | TestAgentExecutionMode::ExecutionStateActive
+            | TestAgentExecutionMode::ExecutionClearBlocked
     );
     let default_environment = environment.is_none();
     let coordinator = match environment {
-        Some(environment) => crate::test_support::with_worker_environment(coordinator, environment),
+        Some(environment) => crate::test_support::with_local_environment(coordinator, environment),
         None => coordinator,
     };
     let queue =
         crate::SessionMessageQueueService::new(config.agent.message_queue.max_messages_per_session)
             .unwrap();
-    let test_worker: crate::test_worker::WorkerSlot = Default::default();
-    let (durable, journal) = crate::test_worker::durable_with_provider_and_fault_and_queue(
+    let test_runtime: crate::test_runtime::TestRuntimeSlot = Default::default();
+    let (durable, journal) = crate::test_runtime::durable_with_provider_and_fault_and_queue(
+        storage.pool().clone(),
         coordinator.clone(),
         agent_execution.as_ref().clone(),
         delivery_fault.unwrap_or_else(|| {
             Arc::new(Mutex::new(if lose_confirmation {
-                crate::test_worker::AdmissionFault::AfterCommit
+                crate::test_runtime::AdmissionFault::AfterCommit
             } else {
-                crate::test_worker::AdmissionFault::None
+                crate::test_runtime::AdmissionFault::None
             }))
         }),
         queue.clone(),
         config.clone(),
-        test_worker.clone(),
+        test_runtime.clone(),
     )
     .await;
-    let worker_owner = durable.clone();
-    let coordinator: Arc<dyn AgentCoordinator> = if fault_injected_worker {
-        Arc::new(WorkerStateFaultCoordinator {
+    let runtime_owner = durable.clone();
+    let coordinator: Arc<dyn AgentCoordinator> = if fault_injected_execution {
+        Arc::new(ExecutionStateFaultCoordinator {
             execution: agent_execution,
             delegate: durable,
         })
     } else {
         durable
     };
+    let file_operator = Operator::new(Memory::default()).unwrap().finish();
+    let files = Arc::new(
+        crate::manager::files::FileService::new(
+            Arc::new(SqliteFileStore::new(&SqliteStorage::from_pool(
+                talos_store::test_fixtures::pool(&journal).clone(),
+            ))),
+            BTreeMap::from([("local".to_string(), file_operator)]),
+            talos_config::FileStorageConfig::default(),
+            std::env::temp_dir().join("talos-test-uploads"),
+        )
+        .unwrap(),
+    );
     files.set_history(journal.clone());
     let coordinator = if default_environment {
-        crate::test_support::with_retained_worker_environment(
+        crate::test_support::with_retained_local_environment(
             coordinator,
             Arc::new(
-                talos_worker::manager::Manager::new(
+                crate::manager::Manager::new(
                     Arc::new(std::sync::RwLock::new(config.clone())),
                     Some(std::env::temp_dir()),
                 )
                 .with_files(Some(files))
-                .with_worktrees(Arc::new(
-                    talos_worker::workspace::WorkerWorktreeService::new(
-                        journal.clone(),
-                        config.talos_paths().talos_home.clone(),
-                    ),
-                )),
+                .with_execution_history(journal.clone())
+                .with_worktrees(Arc::new(crate::workspace::WorktreeService::new(
+                    journal.clone(),
+                    config.talos_paths().talos_home.clone(),
+                ))),
             ),
-            worker_owner,
+            runtime_owner,
         )
     } else {
         coordinator
@@ -604,9 +596,7 @@ async fn test_application_with_worker_storage(
         coordinator,
         nodes,
         store.clone(),
-        store.clone(),
         project_store,
-        profile_store,
         event_service,
         config,
         auth_service,
@@ -614,7 +604,7 @@ async fn test_application_with_worker_storage(
     );
     let mut service = service;
     service.message_queue = queue;
-    service.test_worker = test_worker;
+    service.test_runtime = test_runtime;
     (service, store, journal)
 }
 
@@ -885,7 +875,7 @@ async fn existing_session_start_turn_rejects_a_project_override() {
     );
 }
 
-async fn assert_session_absent(store: &DatabaseSessionStore, session_id: &str) {
+async fn assert_session_absent(store: &SqliteSessionStore, session_id: &str) {
     assert!(store
         .get_session_record(session_id)
         .await
@@ -893,59 +883,25 @@ async fn assert_session_absent(store: &DatabaseSessionStore, session_id: &str) {
         .is_none());
 }
 
-fn turn_submission_reservation(
-    session_id: &str,
-    idempotency_key: &str,
-    request_hash: &str,
-) -> CommandReservation {
-    let now = chrono::Utc::now().timestamp_millis();
-    CommandReservation {
-        session_id: session_id.to_string(),
-        command: IdempotentCommand::TurnSubmission,
-        idempotency_key: idempotency_key.to_string(),
-        request_hash: request_hash.to_string(),
-        request_id: "request-test".to_string(),
-        turn_id: "turn-test".to_string(),
-        message_id: "message-test".to_string(),
-        lease_id: "lease-test".to_string(),
-        now,
-        lease_expires_at: now.saturating_add(30_000),
-        record_expires_at: None,
-    }
-}
-
 async fn assert_session_creation_rolled_back(
     service: &TalosService,
-    store: &DatabaseSessionStore,
+    store: &SqliteSessionStore,
     session_id: &str,
-    idempotency_key: Option<&str>,
 ) {
     assert_session_absent(store, session_id).await;
-    let recovery = service
+    let recovery_error = service
         .events
         .recover_timeline(session_id, None, 32)
         .await
-        .expect("recovery should succeed");
-    assert!(recovery.replay.events.is_empty());
-    assert_eq!(recovery.active_turn, None);
-    assert!(service
+        .expect_err("a missing binding must reject timeline recovery");
+    assert!(recovery_error.is_code(talos_error::ErrorCode::EventCursorExpired));
+    let active_error = service
         .events
+        .event_service()
         .read_active_turn(session_id)
         .await
-        .expect("active turn lookup should succeed")
-        .active_turn
-        .is_none());
-    if let Some(key) = idempotency_key {
-        let reservation = store
-            .reserve_command(turn_submission_reservation(
-                session_id,
-                key,
-                "new-request-hash",
-            ))
-            .await
-            .expect("idempotency key should be reusable after rollback");
-        assert!(matches!(reservation, IdempotencyReservation::Reserved(_)));
-    }
+        .expect_err("a missing binding must reject active turn lookup");
+    assert!(active_error.is_code(talos_error::ErrorCode::EventCursorExpired));
 }
 
 #[path = "session_deletion_tests.rs"]
@@ -970,15 +926,15 @@ mod automation_runtime_tests;
 #[path = "mcp_callback_tests.rs"]
 mod mcp_callback_tests;
 
-async fn seed_worker_fixture(
+async fn seed_execution_fixture(
     service: &TalosService,
-    product: &DatabaseSessionStore,
-    journal: &talos_agent_store::WorkerExecutionStore,
+    product: &SqliteSessionStore,
+    journal: &talos_store::SqliteExecutionStore,
     events: Vec<talos_agent_api::AgentEvent>,
     continuation: Option<talos_agent_api::AgentContinuationRef>,
 ) {
-    crate::test_worker::seed_worker_events(
-        (service.access.coordinator(), &service.test_worker),
+    crate::test_runtime::seed_execution_events(
+        (service.access.coordinator(), &service.test_runtime),
         service.sessions.as_ref(),
         product,
         journal,

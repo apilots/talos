@@ -39,9 +39,6 @@ impl TurnService {
         session: &SessionRecord,
         command: QueueCommand,
     ) -> TalosResult<QueueReply> {
-        if !matches!(command, QueueCommand::List | QueueCommand::Watch(_)) {
-            self.import_before_admission(session).await?;
-        }
         let steer = matches!(command, QueueCommand::Steer { .. });
         let id = &session.id;
         let context = self
@@ -49,31 +46,30 @@ impl TurnService {
             .sessions
             .build_prepared_agent_context(session, AgentTurnRef::new(id, ""), None)
             .await?;
-        let harness = self
+        let scope = context.session.clone();
+        let reply = self
             .execution
             .coordinator
-            .session_harness(&context.session)
+            .message_queue(context, command)
             .await?;
-        let scope = context.session.clone();
-        let reply = harness.message_queue(context, command).await?;
         self.message_queue.publish(id, reply.queue.revision);
         let observe = reply.started.is_some() || (reply.active && !reply.queue.messages.is_empty());
         if steer || observe {
-            let projection = self.execution.project_worker(&scope).await;
+            let delivery = self.execution.deliver_events(&scope).await;
             if observe {
-                self.observe_worker(session, reply.revision);
+                self.observe_execution(session, reply.revision);
             }
-            // A projection outage cannot undo acceptance or authorize a second enqueue.
+            // A delivery outage cannot undo acceptance or authorize a second enqueue.
             if steer {
-                projection.map_err(agent_protocol::AgentAdmissionUnconfirmed::wrap)?;
-            } else if let Err(error) = projection {
+                delivery.map_err(agent_protocol::AgentAdmissionUnconfirmed::wrap)?;
+            } else if let Err(error) = delivery {
                 talos_logging::report_error(&error);
             }
         }
         Ok(reply)
     }
 
-    pub(crate) fn settle_projected(&self, id: &str) {
+    pub(crate) fn settle_delivered(&self, id: &str) {
         let service = self.clone();
         let id = id.to_owned();
         self.execution.spawn_delivery(async move {
@@ -87,9 +83,9 @@ impl TurnService {
         self.execution.has_live_execution(id)
     }
 
-    // An admission arriving during the last projection must rearm the reader
-    // before it releases the Session. The Worker alone chooses and starts work.
-    pub(crate) fn observe_worker(&self, session: &SessionRecord, version: u64) {
+    // An admission arriving during the last delivery must rearm the reader
+    // before it releases the Session. The execution runtime alone chooses and starts work.
+    pub(crate) fn observe_execution(&self, session: &SessionRecord, version: u64) {
         let id = session.id.clone();
         {
             let mut watching = self.message_queue.watching.lock().expect("queue watches");
@@ -109,7 +105,7 @@ impl TurnService {
                     if error.is_code(talos_error::ErrorCode::ServiceUnavailable)
                         || error.is_code(talos_error::ErrorCode::Timeout)
                     {
-                        service.retry_worker_delivery(&id, true).await;
+                        service.retry_execution_delivery(&id, true).await;
                     }
                 }
                 let mut watching = service
@@ -138,12 +134,11 @@ impl TurnService {
             return;
         }
         if let Ok(Some(session)) = self.execution.sessions.load_record(id).await {
-            self.observe_worker(&session, u64::MAX);
+            self.observe_execution(&session, u64::MAX);
         }
     }
 
     async fn watch_queue(&self, session: &SessionRecord, mut revision: u64) -> TalosResult<()> {
-        let stop = self.execution.observation_stop(&session.execution_node_id);
         let id = &session.id;
         let context = self
             .execution
@@ -151,44 +146,40 @@ impl TurnService {
             .build_prepared_agent_context(session, AgentTurnRef::new(id, ""), None)
             .await?;
         let scope = context.session.clone();
-        let harness = self.execution.coordinator.session_harness(&scope).await?;
         let mut idle_with_pending = false;
         loop {
-            let reply = tokio::select! {
-                _=stop.cancelled()=>return Ok(()),
-                result=harness.message_queue(context.clone(), QueueCommand::Watch(revision))=>result?,
-            };
+            let reply = self
+                .execution
+                .coordinator
+                .message_queue(context.clone(), QueueCommand::Watch(revision))
+                .await?;
             self.message_queue.publish(id, reply.queue.revision);
             revision = reply.revision;
-            let projected = self.execution.project_worker(&scope).await;
-            if let Err(error) = projected {
+            let delivered = self.execution.deliver_events(&scope).await;
+            if let Err(error) = delivered {
                 talos_logging::report_error(&error);
-                self.retry_worker_delivery(id, true).await;
+                self.retry_execution_delivery(id, true).await;
                 return Ok(());
             }
             if !self.execution.has_live_execution(id) {
-                self.recover_worker_settlements(id).await?;
+                self.recover_pending_settlements(id).await?;
             }
             if !reply.active && !reply.queue.messages.is_empty() && !idle_with_pending {
                 idle_with_pending = true;
                 continue;
             }
-            if reply.active
-                && self.canonical_active_turn(id).await?.is_some_and(|turn| {
-                    turn.state == talos_agent_api::ActiveTurnState::WaitingForInput
-                })
-            {
+            if reply.waiting_for_input {
                 return Ok(());
             }
             if !reply.active {
                 if !self
                     .execution
-                    .execution_store
-                    .pending_worker_settlements(id)
+                    .event_service
+                    .pending_settlements(id)
                     .await?
                     .is_empty()
                 {
-                    self.retry_worker_delivery(id, false).await;
+                    self.retry_execution_delivery(id, false).await;
                 }
                 return Ok(());
             }
@@ -201,16 +192,14 @@ impl TurnService {
         session: SessionRecord,
         message_id: &str,
         turn_id: &str,
-        command: Option<CommandLease>,
+        command: Option<agent_protocol::AgentCommandIdentity>,
     ) -> TalosResult<()> {
         self.queue_command(
             &session,
             QueueCommand::Steer {
                 message_id: message_id.to_owned(),
                 turn_id: turn_id.to_owned(),
-                command: command
-                    .as_ref()
-                    .map(super::super::agent_execution::command_identity),
+                command,
             },
         )
         .await
@@ -218,7 +207,7 @@ impl TurnService {
     }
 }
 
-// Revisions belong to the current Worker process and may reset on restart.
+// Revisions belong to the current runtime process and may reset on restart.
 fn changed_revision(revisions: &mut HashMap<String, u64>, id: &str, revision: u64) -> bool {
     let previous = if revision == 0 {
         revisions.remove(id)

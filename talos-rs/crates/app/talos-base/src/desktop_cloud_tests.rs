@@ -51,7 +51,7 @@ async fn remote_job_retries_after_server_account_bootstrap() {
         computer_id: None,
         method: Method::POST,
         path: "/v1/builtin-job/list",
-        body: Some(json!({"computerId": "remote-worker"})),
+        body: Some(json!({"computerId": "remote-computer"})),
     };
     assert_eq!(cloud.send(&actor, call).await.unwrap(), json!({"data":[]}));
     server.abort();

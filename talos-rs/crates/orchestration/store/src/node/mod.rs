@@ -1,19 +1,12 @@
 mod cache;
-mod deletion;
-mod managed_worker;
-
-pub use managed_worker::{
-    ManagedWorkerAction, ManagedWorkerDeletion, ManagedWorkerDesired, ManagedWorkerRecord,
-    ManagedWorkerStep, ManagedWorkerWrite,
-};
+pub(crate) mod deletion;
 mod store;
 mod types;
 
-pub use store::{AgentNodeStore, DatabaseAgentNodeStore};
+pub use store::{NodeStore, SqliteNodeStore};
 pub use types::{
-    CreateNodeParams, HeartbeatNodeParams, LeaseCheck, ListNodesParams, NodeAuthenticationRecord,
-    NodeListScope, NodePageRecord, NodeRecord, RegisterNodeParams, RenameNodeParams,
-    RenewNodeParams, RotateCredentialParams, SetNodeStatusParams, UpdateNodeParams,
+    ListNodesParams, NodeListScope, NodePageRecord, NodeRecord, RenameNodeParams,
+    SetNodeStatusParams,
 };
 
 #[cfg(test)]

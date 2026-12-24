@@ -6,7 +6,8 @@ import { useSelectedComputerId } from "@/features/computers";
 import { useConnectionKey } from "@/features/chat/hooks/useChatQueries";
 import { getTalosClient } from "@/shared/api/client";
 import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
-import { fileListQueryKey, fileMetadataKey, uploadFile } from "../api";
+import { useAppStore } from "@/shared/store/app-store";
+import { fileListQueryKey, fileMetadataKey, fileMetadataPrefixKey, uploadFile } from "../api";
 
 export type FileView = "grid" | "list";
 export type FileCategory = "all" | "document" | "code" | "image" | "data";
@@ -114,8 +115,11 @@ export function useFilesPage() {
       if (selectedFileId === fileId) {
         setSelectedFileId(null);
       }
-      queryClient.removeQueries({ queryKey: fileMetadataKey(connectionKey, fileId, { nodeId }) });
-      await queryClient.invalidateQueries({ queryKey: listKey });
+      useAppStore.getState().closeWorkspaceFileWindows(fileId, nodeId);
+      const prefixKey = fileMetadataPrefixKey(connectionKey, fileId);
+      await queryClient.cancelQueries({ queryKey: prefixKey });
+      queryClient.removeQueries({ queryKey: prefixKey });
+      await queryClient.invalidateQueries({ queryKey: fileListQueryKey(connectionKey) });
     },
   });
 

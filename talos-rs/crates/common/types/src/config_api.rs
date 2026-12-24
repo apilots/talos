@@ -50,7 +50,10 @@ pub struct ConfigDeleteRequest {
     pub path: String,
 }
 
-pub use agent_pb::ConfigDeleted as ConfigDeleteResponse;
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+pub struct ConfigDeleteResponse {
+    pub success: bool,
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -60,7 +63,10 @@ pub struct ConfigReloadRequest {
     pub node_id: Option<String>,
 }
 
-pub use agent_pb::ConfigReloaded as ConfigReloadResponse;
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+pub struct ConfigReloadResponse {
+    pub success: bool,
+}
 
 // The public API uses product permissions. Keep YAML spellings and launch options private.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
@@ -146,7 +152,7 @@ pub enum ConfigValue {
 }
 
 impl ConfigValue {
-    /// Whether applying this update replaces live Worker components.
+    /// Whether applying this update replaces live execution runtime components.
     pub fn requires_runtime_reload(&self) -> bool {
         match self {
             Self::Llm(_) | Self::WebSearch(_) | Self::AgentProviders { .. } => true,

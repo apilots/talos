@@ -42,11 +42,11 @@ pub enum McpConnectionCredentials {
     OAuth(OAuthCredentialSource),
 }
 
-/// Builds the trusted fixed callback route from the configured product control-plane origin.
-pub fn mcp_relay_callback_uri(control_plane: &str) -> talos_error::TalosResult<String> {
+/// Builds the trusted fixed callback route from the configured Connections origin.
+pub fn mcp_relay_callback_uri(connections: &str) -> talos_error::TalosResult<String> {
     let value = format!(
         "{}/v1/mcp/oauth/callback",
-        control_plane.trim_end_matches('/')
+        connections.trim_end_matches('/')
     );
     let uri = url::Url::parse(&value).map_err(|_| {
         talos_error::TalosError::new(

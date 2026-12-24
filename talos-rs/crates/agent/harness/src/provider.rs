@@ -76,7 +76,7 @@ pub struct AgentOperationControl {
 
 impl AgentOperationControl {
     /// Borrow restricted Provider capabilities from one Harness lifecycle owner.
-    pub(crate) fn from_run_control(control: &ActiveRunControl) -> Self {
+    pub fn from_run_control(control: &ActiveRunControl) -> Self {
         Self {
             cancellation: control.cancellation(),
             tasks: control.tasks(),
@@ -102,13 +102,13 @@ impl std::fmt::Debug for AgentOperationControl {
 
 /// Harness-owned sender for accepted input targeting one live invocation.
 #[derive(Clone)]
-pub(crate) struct SessionTurnInputSender {
+pub struct SessionTurnInputSender {
     sender: mpsc::Sender<SessionTurnInputDelivery>,
 }
 
 impl SessionTurnInputSender {
     /// Deliver one already-admitted input message to the live Provider.
-    pub(crate) async fn send(&self, input: AgentMessage) -> AgentResult<()> {
+    pub async fn send(&self, input: AgentMessage) -> AgentResult<()> {
         let (accepted_tx, accepted_rx) = oneshot::channel();
         self.sender
             .send(SessionTurnInputDelivery { input, accepted_tx })
@@ -158,7 +158,7 @@ pub struct SessionTurnInputReceiver {
 
 impl SessionTurnInputReceiver {
     /// Create the bounded input channel shared by Harness and Provider.
-    pub(crate) fn channel() -> (SessionTurnInputSender, Self) {
+    pub fn channel() -> (SessionTurnInputSender, Self) {
         let (sender, receiver) = mpsc::channel(SESSION_TURN_INPUT_CAPACITY);
         (SessionTurnInputSender { sender }, Self { receiver })
     }

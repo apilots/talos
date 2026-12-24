@@ -7,9 +7,7 @@ The [justfile](../../justfile) runs Rust commands in `talos-rs`.
 
 ## Setup
 
-Put Python 3.11+ and `protoc` on `PATH` for Git hooks and Rust builds.
-Install `protoc` with `brew install protobuf` on macOS or
-`sudo apt-get install protobuf-compiler` on Debian/Ubuntu.
+Put Python 3.11+ on `PATH` for Git hooks.
 
 ```bash
 just install-tools
@@ -168,9 +166,8 @@ for protocol and migration changes.
 `data/talos.db` and `logs/talos.log`. Keep secrets in `.env` and reference
 them by name. Edit [repository templates](../../conf) for defaults.
 
-Development, production and default templates share one schema. Both Docker
-images package `talos-prod.yaml` as `conf/talos.yaml`. The entrypoint selects
-Server or Worker capabilities. Keep derived paths and private registration
+Development, production and default templates share one schema. The Docker
+image packages `talos-prod.yaml` as `conf/talos.yaml`. Keep derived paths and private registration
 state outside YAML.
 
 [Managed configuration](../../deploy/README.md#computer-identity-transport-and-configuration-access)

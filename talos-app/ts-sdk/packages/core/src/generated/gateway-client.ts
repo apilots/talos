@@ -9,9 +9,9 @@ export interface GatewayRpcTransport {
 interface GatewayRpcResults {
   "agentProvider/list": AppProtocol.AgentProviderListResponse;
   "agent/list": AppProtocol.AgentListResponse;
-  "agent/read": AppProtocol.PersonalAgentInfo;
-  "agent/create": AppProtocol.PersonalAgentInfo;
-  "agent/update": AppProtocol.PersonalAgentInfo;
+  "agent/read": AppProtocol.AgentInfo;
+  "agent/create": AppProtocol.AgentInfo;
+  "agent/update": AppProtocol.AgentInfo;
   "agent/delete": AppProtocol.AgentDeleteResponse;
   "automation/read": AppProtocol.SessionAutomationSnapshot;
   "automation/execute": AppProtocol.AutomationControlResult;
@@ -24,8 +24,8 @@ interface GatewayRpcResults {
   "desktop/streamOpen": null;
   "desktop/streamSend": null;
   "desktop/streamClose": null;
-  "desktop/workerIdentity": AppProtocol.DesktopWorkerIdentityResponse;
-  "desktop/workerEnroll": AppProtocol.DesktopWorkerIdentityResponse;
+  "desktop/computerIdentity": AppProtocol.DesktopComputerIdentityResponse;
+  "desktop/computerEnroll": AppProtocol.DesktopComputerIdentityResponse;
   "computer/local": AppProtocol.LocalComputerResponse;
   "computer/list": AppProtocol.ComputerListResponse;
   "computer/read": AppProtocol.NodeInfo;
@@ -34,12 +34,6 @@ interface GatewayRpcResults {
   "computer/delete": AppProtocol.DeleteComputerResponse;
   "computer/setStatus": AppProtocol.NodeInfo;
   "computer/rotateCredential": AppProtocol.NodeCredential;
-  "computer/readManagedWorker": AppProtocol.ManagedWorkerResponse;
-  "computer/createManagedWorker": AppProtocol.ManagedWorkerResponse;
-  "computer/startManagedWorker": AppProtocol.ManagedWorkerResponse;
-  "computer/stopManagedWorker": AppProtocol.ManagedWorkerResponse;
-  "computer/resetManagedWorker": AppProtocol.ManagedWorkerResponse;
-  "computer/deleteManagedWorker": AppProtocol.ManagedWorkerResponse;
   "profile/read": AppProtocol.ProfileReadResponse;
   "trajectory/capabilities": AppProtocol.TrajectoryCapabilitiesResponse;
   "trajectory/readTurn": AppProtocol.TrajectoryReadTurnResponse;
@@ -189,11 +183,11 @@ type GatewayHttpRoute = readonly [
 ];
 
 export const GATEWAY_HTTP_ROUTES = {
-  "agentProvider/list": ["GET", "/v1/computers/{nodeId}/agent-providers", "none", "root"],
-  "agent/list": ["GET", "/v1/agents", "query", "root"],
-  "agent/create": ["POST", "/v1/agents", "json", "root"],
-  "agent/update": ["PUT", "/v1/agents/{agentRef.agentId}", "json", "root"],
-  "agent/delete": ["DELETE", "/v1/agents/{agentRef.agentId}", "json", "root"],
+  "agentProvider/list": ["GET", "/v1/computers/{nodeId}/agent-providers", "none", "computer"],
+  "agent/list": ["GET", "/v1/agents", "query", "computer"],
+  "agent/create": ["POST", "/v1/agents", "json"],
+  "agent/update": ["PUT", "/v1/agents/{agentRef.agentId}", "json"],
+  "agent/delete": ["DELETE", "/v1/agents/{agentRef.agentId}", "json"],
   "automation/read": ["POST", "/v1/automation/read", "json"],
   "automation/execute": ["POST", "/v1/automation/execute", "json"],
   "automation/list": ["POST", "/v1/automation/list", "json"],
@@ -209,13 +203,7 @@ export const GATEWAY_HTTP_ROUTES = {
   "computer/delete": ["DELETE", "/v1/computers/{nodeId}", "none"],
   "computer/setStatus": ["PUT", "/v1/computers/{nodeId}/status", "json"],
   "computer/rotateCredential": ["POST", "/v1/computers/{nodeId}/credential", "json"],
-  "computer/readManagedWorker": ["GET", "/v1/computers/managed-worker", "none"],
-  "computer/createManagedWorker": ["POST", "/v1/computers/managed-worker", "emptyObj"],
-  "computer/startManagedWorker": ["POST", "/v1/computers/managed-worker/{instanceId}/start", "jsonRest"],
-  "computer/stopManagedWorker": ["POST", "/v1/computers/managed-worker/{instanceId}/stop", "jsonRest"],
-  "computer/resetManagedWorker": ["POST", "/v1/computers/managed-worker/{instanceId}/reset", "jsonRest"],
-  "computer/deleteManagedWorker": ["POST", "/v1/computers/managed-worker/{instanceId}/delete", "jsonRest"],
-  "profile/read": ["GET", "/v1/profile", "none"],
+  "profile/read": ["GET", "/v1/profile", "query", "computer"],
   "trajectory/capabilities": ["GET", "/v1/trajectory/capabilities", "none"],
   "trajectory/readTurn": ["POST", "/v1/trajectory/turn/read", "json"],
   "trajectory/readRequest": ["POST", "/v1/trajectory/request/read", "json"],
@@ -364,12 +352,12 @@ export abstract class GeneratedGatewayClient {
     return this.call("desktop/streamClose", request);
   }
 
-  protected desktopWorkerIdentity() {
-    return this.call("desktop/workerIdentity", null);
+  protected desktopComputerIdentity() {
+    return this.call("desktop/computerIdentity", null);
   }
 
-  protected desktopWorkerEnroll(request: GatewayRpcMethodMap["desktop/workerEnroll"]["params"]) {
-    return this.call("desktop/workerEnroll", request);
+  protected desktopComputerEnroll(request: GatewayRpcMethodMap["desktop/computerEnroll"]["params"]) {
+    return this.call("desktop/computerEnroll", request);
   }
 
   localComputer() {
@@ -402,30 +390,6 @@ export abstract class GeneratedGatewayClient {
 
   rotateComputerCredential(request: GatewayRpcMethodMap["computer/rotateCredential"]["params"]) {
     return this.call("computer/rotateCredential", request);
-  }
-
-  readManagedWorker(request: GatewayRpcMethodMap["computer/readManagedWorker"]["params"] = {}) {
-    return this.call("computer/readManagedWorker", request);
-  }
-
-  createManagedWorker(request: GatewayRpcMethodMap["computer/createManagedWorker"]["params"] = {}) {
-    return this.call("computer/createManagedWorker", request);
-  }
-
-  startManagedWorker(request: GatewayRpcMethodMap["computer/startManagedWorker"]["params"]) {
-    return this.call("computer/startManagedWorker", request);
-  }
-
-  stopManagedWorker(request: GatewayRpcMethodMap["computer/stopManagedWorker"]["params"]) {
-    return this.call("computer/stopManagedWorker", request);
-  }
-
-  resetManagedWorker(request: GatewayRpcMethodMap["computer/resetManagedWorker"]["params"]) {
-    return this.call("computer/resetManagedWorker", request);
-  }
-
-  deleteManagedWorker(request: GatewayRpcMethodMap["computer/deleteManagedWorker"]["params"]) {
-    return this.call("computer/deleteManagedWorker", request);
   }
 
   readProfile(request: GatewayRpcMethodMap["profile/read"]["params"] = {}) {
@@ -865,12 +829,6 @@ export function createComputerRpc(call: GatewayGroupCall<"computer">) {
     delete: (request: GatewayRpcMethodMap["computer/delete"]["params"]) => call("computer/delete", request),
     setStatus: (request: GatewayRpcMethodMap["computer/setStatus"]["params"]) => call("computer/setStatus", request),
     rotateCredential: (request: GatewayRpcMethodMap["computer/rotateCredential"]["params"]) => call("computer/rotateCredential", request),
-    readManagedWorker: (request: GatewayRpcMethodMap["computer/readManagedWorker"]["params"] = {}) => call("computer/readManagedWorker", request),
-    createManagedWorker: (request: GatewayRpcMethodMap["computer/createManagedWorker"]["params"] = {}) => call("computer/createManagedWorker", request),
-    startManagedWorker: (request: GatewayRpcMethodMap["computer/startManagedWorker"]["params"]) => call("computer/startManagedWorker", request),
-    stopManagedWorker: (request: GatewayRpcMethodMap["computer/stopManagedWorker"]["params"]) => call("computer/stopManagedWorker", request),
-    resetManagedWorker: (request: GatewayRpcMethodMap["computer/resetManagedWorker"]["params"]) => call("computer/resetManagedWorker", request),
-    deleteManagedWorker: (request: GatewayRpcMethodMap["computer/deleteManagedWorker"]["params"]) => call("computer/deleteManagedWorker", request),
   };
 }
 

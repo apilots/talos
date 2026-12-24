@@ -12,14 +12,14 @@ PRODUCT_DIR="${PRODUCT_DIR:-${REPO_ROOT}/dist/products/${PROFILE}}"
 
 usage() {
   cat <<'EOF'
-Usage: ./build.sh [all|server|server-bin|tui|worker|webui|desktop|desktop-mac|desktop-linux]
+Usage: ./build.sh [all|server|server-bin|tui|connections|webui|desktop|desktop-mac|desktop-linux]
 
 Targets:
-  all      Build deployable server+WebUI, TUI, Worker, and packaged Desktop products.
+  all      Build deployable server+WebUI, TUI, Connections, and packaged Desktop products.
   server   Build a deployable server+WebUI tarball, and optionally a Docker image.
-  server-bin  Build the Talos server and worker binaries.
+  server-bin  Build the Talos server and connections binaries.
   tui      Build the terminal UI bundle.
-  worker   Build the standalone personal Worker bundle.
+  connections  Build the standalone Talos Connections bundle.
   webui    Build the browser WebUI bundle.
   desktop      Build the unpackaged Electron Desktop shell for local debug.
   desktop-mac    Build the macOS Desktop DMG package.
@@ -131,7 +131,7 @@ desktop_version() {
 
 reset_product_dir() {
   case "${TARGET}" in
-    tui|worker) rm -rf "${PRODUCT_DIR:?}/${TARGET}" ;;
+    tui|connections) rm -rf "${PRODUCT_DIR:?}/${TARGET}" ;;
     all|server|server-bin|webui|desktop|desktop-mac|desktop-linux) rm -rf "${PRODUCT_DIR}" ;;
     *) return ;;
   esac
@@ -156,10 +156,15 @@ copy_linux_sandbox_runtime() {
   fi
 }
 
-copy_conf_resource() {
+copy_conf_template() {
   local output_dir="$1"
   mkdir -p "${output_dir}/conf"
   cp "${CONF_DIR}/talos-prod.yaml" "${output_dir}/conf/talos.yaml"
+}
+
+copy_conf_resource() {
+  local output_dir="$1"
+  copy_conf_template "${output_dir}"
   rm -rf "${output_dir}/conf/migrations"
   cp -R "${CONF_DIR}/migrations" "${output_dir}/conf/migrations"
 }
@@ -206,11 +211,11 @@ native_package_version() {
 }
 
 build_server() {
-  echo "Building Talos server and worker..."
+  echo "Building Talos server and connections..."
   cargo_build --manifest-path "${RUST_DIR}/Cargo.toml" -p talos-server --bin talos-server
-  cargo_build --manifest-path "${RUST_DIR}/Cargo.toml" -p talos-worker-bin --bin talos-worker
+  cargo_build --manifest-path "${RUST_DIR}/Cargo.toml" -p talos-connections-bin --bin talos-connections
   copy_rust_binary_as "talos-server" "${PRODUCT_DIR}/server/talos-server"
-  copy_rust_binary_as "talos-worker" "${PRODUCT_DIR}/server/talos-worker"
+  copy_rust_binary_as "talos-connections" "${PRODUCT_DIR}/server/talos-connections"
   copy_linux_sandbox_runtime "${PRODUCT_DIR}/server"
   copy_conf_resource "${PRODUCT_DIR}/server"
   copy_license_resources "${PRODUCT_DIR}/server"
@@ -220,7 +225,7 @@ build_server_webui() {
   echo "Building deployable Talos server+WebUI package..."
   require_pnpm
   cargo_build --manifest-path "${RUST_DIR}/Cargo.toml" -p talos-server --bin talos-server
-  cargo_build --manifest-path "${RUST_DIR}/Cargo.toml" -p talos-worker-bin --bin talos-worker
+  cargo_build --manifest-path "${RUST_DIR}/Cargo.toml" -p talos-connections-bin --bin talos-connections
   pnpm --dir "${REPO_ROOT}/talos-app" --filter talos-web build
 
   local version="${SERVER_PACKAGE_VERSION:-$(workspace_version)}"
@@ -236,7 +241,7 @@ build_server_webui() {
     rm -f "${staging_dir}/Dockerfile" "${staging_dir}/Dockerfile.dockerignore"
   fi
   copy_rust_binary_as "talos-server" "${staging_dir}/bin/talos-server"
-  copy_rust_binary_as "talos-worker" "${staging_dir}/bin/talos-worker"
+  copy_rust_binary_as "talos-connections" "${staging_dir}/bin/talos-connections"
   copy_linux_sandbox_runtime "${staging_dir}/bin"
   copy_conf_resource "${staging_dir}"
   copy_license_resources "${staging_dir}"
@@ -318,12 +323,25 @@ build_tui() {
   package_native tui TUI talos "${version}"
 }
 
-build_worker() {
+build_connections() {
   local version
-  version="$(native_package_version Worker "${WORKER_PACKAGE_VERSION:-}")"
-  echo "Building Talos Worker..."
-  cargo_build --manifest-path "${RUST_DIR}/Cargo.toml" -p talos-worker-bin --bin talos-worker --features acp
-  package_native worker Worker talos-worker "${version}"
+  version="$(native_package_version Connections "${CONNECTIONS_PACKAGE_VERSION:-}")"
+  echo "Building Talos Connections..."
+  require_pnpm
+  cargo_build --manifest-path "${RUST_DIR}/Cargo.toml" -p talos-connections-bin --bin talos-connections
+  pnpm --dir "${REPO_ROOT}/talos-app" --filter talos-web build
+  local package_dir="${PRODUCT_DIR}/connections"
+  local web_dist_dir="${TALOS_WEB_DIST_DIR:-${REPO_ROOT}/talos-app/web/dist}"
+  local archive_path
+  archive_path="${package_dir}/Talos-Connections-${version}-$(package_platform)-$(package_arch).tar.gz"
+  rm -rf "${package_dir}"
+  mkdir -p "${package_dir}/bin" "${package_dir}/webui"
+  copy_rust_binary_as "talos-connections" "${package_dir}/bin/talos-connections"
+  copy_conf_template "${package_dir}"
+  copy_license_resources "${package_dir}"
+  cp -R "${web_dist_dir}/." "${package_dir}/webui/"
+  tar -czf "${archive_path}" -C "${package_dir}" bin conf webui LICENSE NOTICE THIRD_PARTY_NOTICES
+  write_sha256sums "${package_dir}"
 }
 
 build_webui() {
@@ -376,7 +394,7 @@ case "${TARGET}" in
   all)
     build_server_product
     build_tui
-    build_worker
+    build_connections
     build_desktop_dmg
     build_desktop_linux
     ;;
@@ -389,8 +407,8 @@ case "${TARGET}" in
   tui)
     build_tui
     ;;
-  worker)
-    build_worker
+  connections)
+    build_connections
     ;;
   webui)
     build_webui

@@ -1,4 +1,4 @@
-import { sessionCheckoutKey } from "@/shared/api/product-queries";
+import { sessionCheckoutKey } from "@/shared/api/computer-queries";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { cancelActiveTurn, isActiveTurnRunningError, retryTimelineTurn, startTimelineTurn } from "../api";
@@ -138,6 +138,10 @@ export function useSessionStreaming(
   });
 
   const retryMutation = useMutation({
+    onMutate: () => {
+      const stream = useAppStore.getState().streams[sessionId];
+      return { activeMessageId: stream?.activeMessageId };
+    },
     mutationFn: async () => {
       const currentStream = useAppStore.getState().streams[sessionId];
       const input = currentStream?.activeInput;
@@ -176,8 +180,13 @@ export function useSessionStreaming(
         if (currentActor()) markPendingInputAccepted(sessionId, clientMessageId, messageId);
       });
     },
-    onError: async (error) => {
+    onError: (error, _, source) => {
       if (!currentActor()) return;
+      const state = useAppStore.getState();
+      const stream = state.streams[sessionId];
+      if (source?.activeMessageId && stream?.pendingInput?.phase === "local" && !stream.activeMessageId) {
+        state.setStreamMeta(sessionId, { activeMessageId: source.activeMessageId });
+      }
       useAppStore.getState().setPendingInput(sessionId, undefined);
       useAppStore.getState().setStreamError(
         sessionId,
@@ -188,7 +197,6 @@ export function useSessionStreaming(
         connectionState: "idle",
       });
       setSessionStatus(sessionId, "error");
-      await invalidateSessionQueries();
     },
   });
 

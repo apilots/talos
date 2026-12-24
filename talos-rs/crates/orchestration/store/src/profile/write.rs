@@ -3,7 +3,7 @@ use talos_storage::SqliteStorage;
 
 use super::usage::usage_from_row;
 use super::{ModelCallUsageUpdate, ProfileUsageUpdate, TurnUsageUpdate};
-use crate::sqlite_helpers::{storage_error, validate_positive_limit, with_write_tx, SqliteRowExt};
+use crate::sqlite_helpers::{storage_error, SqliteRowExt};
 
 /// Routes a shared Profile usage update to its lifecycle-specific persistence path.
 pub(super) async fn record_usage(
@@ -20,45 +20,53 @@ pub(super) async fn record_turn_usage(
     storage: &SqliteStorage,
     update: TurnUsageUpdate,
 ) -> TalosResult<()> {
-    with_write_tx(storage, async |transaction| {
-        let existing = sqlx::query(
-            "SELECT user_id, last_request_id, model_provider, model_id, input_tokens, output_tokens, total_tokens, cache_creation_input_tokens, cache_read_input_tokens, usage_available, finalized, timezone FROM profile_turn_usage WHERE usage_kind = 'turn' AND session_id = ? AND turn_id = ?",
+    storage
+        .with_write_tx(async |transaction| record_turn_usage_in(transaction, update).await)
+        .await
+}
+
+pub(crate) async fn record_turn_usage_in(
+    transaction: &mut sqlx::SqliteConnection,
+    update: TurnUsageUpdate,
+) -> TalosResult<()> {
+    let existing = sqlx::query(
+            "SELECT user_id, last_request_id, model_provider, model_id, input_tokens, output_tokens, total_tokens, cache_creation_input_tokens, cache_read_input_tokens, usage_available, finalized, timezone FROM turn_usage WHERE usage_kind = 'turn' AND session_id = ? AND turn_id = ?",
         )
         .bind(&update.session_id)
         .bind(&update.turn_id)
-        .fetch_optional(&mut **transaction)
+        .fetch_optional(&mut *transaction)
         .await
         .map_err(storage_error("read profile turn usage"))?;
 
-        if update.is_discarded() {
-            let finalized = existing
-                .as_ref()
-                .map(|row| row.bool_col("finalized"))
-                .transpose()?
-                .unwrap_or(false);
-            if !finalized {
-                sqlx::query("DELETE FROM profile_turn_usage WHERE usage_kind = 'turn' AND session_id = ? AND turn_id = ?")
+    if update.is_discarded() {
+        let finalized = existing
+            .as_ref()
+            .map(|row| row.bool_col("finalized"))
+            .transpose()?
+            .unwrap_or(false);
+        if !finalized {
+            sqlx::query("DELETE FROM turn_usage WHERE usage_kind = 'turn' AND session_id = ? AND turn_id = ?")
                     .bind(&update.session_id)
                     .bind(&update.turn_id)
-                    .execute(&mut **transaction)
+                    .execute(&mut *transaction)
                     .await
                     .map_err(storage_error("discard cancelled profile turn usage"))?;
-            }
+        }
+        return Ok(());
+    }
+
+    if let Some(row) = existing {
+        validate_existing_turn(&row, &update)?;
+        if row.col::<String>("last_request_id")? == update.request_id
+            || row.bool_col("finalized")?
+        {
             return Ok(());
         }
 
-        if let Some(row) = existing {
-            validate_existing_turn(&row, &update)?;
-            if row.col::<String>("last_request_id")? == update.request_id
-                || row.bool_col("finalized")?
-            {
-                return Ok(());
-            }
-
-            let usage = &update.usage;
-            sqlx::query(
+        let usage = &update.usage;
+        sqlx::query(
                 r#"
-                UPDATE profile_turn_usage
+                UPDATE turn_usage
                 SET last_request_id = ?, input_tokens = ?, output_tokens = ?, total_tokens = ?,
                     reasoning_tokens = ?, cache_creation_input_tokens = ?, cache_read_input_tokens = ?,
                     usage_available = ?, finalized = ?,
@@ -82,13 +90,13 @@ pub(super) async fn record_turn_usage(
             .bind(update.completed_at_ms)
             .bind(&update.session_id)
             .bind(&update.turn_id)
-            .execute(&mut **transaction)
+            .execute(&mut *transaction)
             .await
             .map_err(storage_error("update profile turn usage"))?;
-        } else {
-            sqlx::query(
+    } else {
+        sqlx::query(
                 r#"
-                INSERT INTO profile_turn_usage (
+                INSERT INTO turn_usage (
                     user_id, usage_kind, session_id, turn_id, last_request_id, model_provider, model_id,
                     input_tokens, output_tokens, total_tokens, reasoning_tokens,
                     cache_creation_input_tokens, cache_read_input_tokens, usage_available,
@@ -113,13 +121,11 @@ pub(super) async fn record_turn_usage(
             .bind(update.is_final().then_some(&update.usage_date))
             .bind(&update.timezone)
             .bind(update.is_final().then_some(update.completed_at_ms))
-            .execute(&mut **transaction)
+            .execute(&mut *transaction)
             .await
             .map_err(storage_error("insert profile turn usage"))?;
-        }
-        Ok(())
-    })
-    .await
+    }
+    Ok(())
 }
 
 pub(super) async fn discard_turn_usage(
@@ -127,13 +133,28 @@ pub(super) async fn discard_turn_usage(
     session_id: &str,
     turn_id: &str,
 ) -> TalosResult<()> {
-    let _writer = storage.lock_writer().await;
-    sqlx::query("DELETE FROM profile_turn_usage WHERE usage_kind = 'turn' AND session_id = ? AND turn_id = ?")
-        .bind(session_id)
-        .bind(turn_id)
-        .execute(storage.pool())
+    storage
+        .with_write_tx(async |transaction| {
+            discard_turn_usage_in(transaction, session_id, turn_id).await
+        })
         .await
-        .map_err(storage_error("discard failed profile turn usage"))?;
+}
+
+pub(crate) async fn discard_turn_usage_in(
+    transaction: &mut sqlx::SqliteConnection,
+    session_id: &str,
+    turn_id: &str,
+) -> TalosResult<()> {
+    sqlx::query(
+        "DELETE FROM turn_usage WHERE usage_kind = 'turn' AND session_id = ? AND turn_id = ?",
+    )
+    .bind(session_id)
+    .bind(turn_id)
+    .execute(&mut *transaction)
+    .await
+    .map_err(|error| {
+        storage_error("discard failed profile turn usage")(error).context("discard_turn_usage")
+    })?;
     Ok(())
 }
 
@@ -142,7 +163,15 @@ async fn record_model_call_usage(
     storage: &SqliteStorage,
     update: ModelCallUsageUpdate,
 ) -> TalosResult<()> {
-    let _writer = storage.lock_writer().await;
+    storage
+        .with_write_tx(async |transaction| record_model_call_usage_in(transaction, update).await)
+        .await
+}
+
+pub(crate) async fn record_model_call_usage_in(
+    transaction: &mut sqlx::SqliteConnection,
+    update: ModelCallUsageUpdate,
+) -> TalosResult<()> {
     if update.kind == talos_types::ModelUsageKind::Turn {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
@@ -154,14 +183,14 @@ async fn record_model_call_usage(
         SELECT session_id, model_provider, model_id, input_tokens, output_tokens, total_tokens,
                reasoning_tokens, cache_creation_input_tokens, cache_read_input_tokens,
                usage_available, timezone, completed_at_ms, usage_date
-        FROM profile_turn_usage
+        FROM turn_usage
         WHERE user_id = ? AND usage_kind = ? AND last_request_id = ?
         "#,
     )
     .bind(&update.user_id)
     .bind(update.kind.as_str())
     .bind(&update.request_id)
-    .fetch_optional(storage.pool())
+    .fetch_optional(&mut *transaction)
     .await
     .map_err(storage_error("read profile model-call usage"))?;
     if let Some(row) = existing {
@@ -185,7 +214,7 @@ async fn record_model_call_usage(
 
     sqlx::query(
         r#"
-        INSERT INTO profile_turn_usage (
+        INSERT INTO turn_usage (
             user_id, usage_kind, session_id, turn_id, last_request_id,
             model_provider, model_id, input_tokens, output_tokens, total_tokens, reasoning_tokens,
             cache_creation_input_tokens, cache_read_input_tokens, usage_available,
@@ -209,7 +238,7 @@ async fn record_model_call_usage(
     .bind(&update.usage_date)
     .bind(&update.timezone)
     .bind(update.completed_at_ms)
-    .execute(storage.pool())
+    .execute(&mut *transaction)
     .await
     .map_err(storage_error("insert profile model-call usage"))?;
     Ok(())
@@ -221,13 +250,13 @@ pub(super) async fn delete_finalized_before(
     limit: usize,
 ) -> TalosResult<u64> {
     let _writer = storage.lock_writer().await;
-    let limit = validate_positive_limit(limit, "profile usage retention batch size")?;
+    let limit = super::validate_positive_limit(limit, "profile usage retention batch size")?;
     let result = sqlx::query(
         r#"
-        DELETE FROM profile_turn_usage
+        DELETE FROM turn_usage
         WHERE id IN (
             SELECT id
-            FROM profile_turn_usage
+            FROM turn_usage
             WHERE finalized = 1 AND completed_at_ms < ?
             ORDER BY completed_at_ms ASC, id ASC
             LIMIT ?

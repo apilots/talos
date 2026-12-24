@@ -4,8 +4,24 @@ use talos_agent_api::{
     AgentStopReason, AgentTurnCompleted, AgentTurnRef, AgentTurnStarted,
 };
 
-fn event_id(event_seq: i64) -> String {
-    format!("ev_{event_seq:020}")
+pub(super) async fn timeline_ids(state: &HttpApiState) -> Vec<String> {
+    state
+        .app
+        .recover_timeline(
+            &talos_service::Actor::regular("static-token"),
+            talos_types::RecoverTimelineRequest {
+                session_id: "mock-session".into(),
+                after_event_id: None,
+                replay_limit: Some(64),
+            },
+        )
+        .await
+        .unwrap()
+        .replay
+        .events
+        .iter()
+        .map(|event| format!("ev_{:020}", event.event_seq))
+        .collect()
 }
 
 pub(super) fn turn_started(turn_id: &str) -> AgentEvent {
@@ -87,7 +103,8 @@ async fn test_subscribe_timeline_events_replays_after_cursor() {
         turn_completed("turn-1", 3),
     ])
     .await;
-    let cursor = event_id(1);
+    let ids = timeline_ids(&state).await;
+    let cursor = ids[0].clone();
     let params = talos_types::RecoverTimelineRequest {
         session_id: "mock-session".into(),
         after_event_id: Some(cursor.clone()),
@@ -100,7 +117,10 @@ async fn test_subscribe_timeline_events_replays_after_cursor() {
     )
     .await;
     assert_eq!(recovered.replay.events.len(), 1);
-    assert_eq!(recovered.replay.events[0].event_seq, 2);
+    assert_eq!(
+        format!("ev_{:020}", recovered.replay.events[0].event_seq),
+        ids[1]
+    );
     let resp = get_response(
         test_router(state),
         &format!("/v1/sessions/mock-session/events?after_event_id={cursor}&close_when_idle=true"),
@@ -112,7 +132,7 @@ async fn test_subscribe_timeline_events_replays_after_cursor() {
         .expect("event body should be readable");
     let body_text = String::from_utf8_lossy(&body);
     assert!(body_text.contains("event: timeline/message/block/delta"));
-    assert!(body_text.contains(&event_id(2)));
+    assert!(body_text.contains(&ids[1]));
     assert!(body_text.contains("delta after reconnect"));
     assert!(!body_text.contains("event: timeline/turn/started"));
 }
@@ -131,6 +151,7 @@ async fn two_turns(text: &str) -> Arc<HttpApiState> {
 #[tokio::test]
 async fn test_subscribe_timeline_events_replay_continues_after_historical_terminal() {
     let state = two_turns("second turn output").await;
+    let ids = timeline_ids(&state).await;
     let app = test_router(state);
     let resp = get_response(app, "/v1/sessions/mock-session/events?close_when_idle=true").await;
 
@@ -139,13 +160,14 @@ async fn test_subscribe_timeline_events_replay_continues_after_historical_termin
         .expect("event body should be readable");
     let body_text = String::from_utf8_lossy(&body);
     assert!(body_text.contains("event: timeline/turn/completed"));
-    assert!(body_text.contains(&event_id(4)));
+    assert!(body_text.contains(&ids[3]));
     assert!(body_text.contains("second turn output"));
 }
 
 #[tokio::test]
 async fn test_subscribe_timeline_events_filters_replay_by_turn() {
     let state = two_turns("target turn output").await;
+    let ids = timeline_ids(&state).await;
     let app = test_router(state);
     let resp = get_response(
         app,
@@ -157,8 +179,54 @@ async fn test_subscribe_timeline_events_filters_replay_by_turn() {
         .await
         .expect("event body should be readable");
     let body_text = String::from_utf8_lossy(&body);
-    assert!(body_text.contains(&event_id(4)));
-    assert!(body_text.contains(&event_id(5)));
+    assert!(body_text.contains(&ids[3]));
+    assert!(body_text.contains(&ids[4]));
     assert!(body_text.contains("target turn output"));
-    assert!(!body_text.contains(&event_id(2)));
+    assert!(!body_text.contains(&ids[1]));
+}
+
+#[tokio::test]
+async fn test_direct_self_hosted_http_and_sse_remain_usable() {
+    let state = two_turns("direct self-hosted sse").await;
+    let server = HttpServer::new(
+        state.app.clone(),
+        state.event_service.clone(),
+        state.auth_service.clone(),
+        test_config(),
+        "127.0.0.1",
+        0,
+    );
+
+    let http_resp = server
+        .router()
+        .oneshot(
+            Request::builder()
+                .uri("/v1/sessions")
+                .header(axum::http::header::AUTHORIZATION, "Bearer static-token")
+                .header(axum::http::header::ORIGIN, "http://localhost:5173")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(http_resp.status(), StatusCode::OK);
+
+    let sse_resp = server
+        .router()
+        .oneshot(
+            Request::builder()
+                .uri("/v1/sessions/mock-session/events?close_when_idle=true")
+                .header(axum::http::header::AUTHORIZATION, "Bearer static-token")
+                .header(axum::http::header::ORIGIN, "http://localhost:5173")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(sse_resp.status(), StatusCode::OK);
+    assert_sse_headers(&sse_resp);
+    let body = axum::body::to_bytes(sse_resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert!(String::from_utf8_lossy(&body).contains("direct self-hosted sse"));
 }

@@ -142,6 +142,29 @@ describe("useSessionStreaming", () => {
     expect(mocks.invalidateSessionQueries).toHaveBeenCalledOnce();
   });
 
+  it("reuses the failed source and client ID after a Retry admission timeout", async () => {
+    const state = useAppStore.getState();
+    state.setStreamMeta("sess-1", { activeMessageId: "failed", activeInput: { text: "Retry me", fileIds: [] } });
+    mocks.retryTimelineTurn.mockRejectedValueOnce(new Error("Timeout"));
+    const { result } = renderHook(() => useSessionStreaming("sess-1"), { wrapper: createQueryWrapper() });
+    await act(async () => { await expect(result.current.retryResponse()).rejects.toThrow("Timeout"); });
+    expect(result.current.canRetryResponse).toBe(true);
+    await act(() => result.current.retryResponse());
+    const [first, second] = mocks.retryTimelineTurn.mock.calls;
+    expect(second[0]).toEqual(first[0]);
+    expect(second[0]).toMatchObject({ retryOfMessageId: "failed" });
+  });
+
+  it("does not refresh the Session when Retry admission is rejected", async () => {
+    useAppStore.getState().setStreamMeta("sess-1", {
+      activeMessageId: "missing", activeInput: { text: "Retry me", fileIds: [] },
+    });
+    mocks.retryTimelineTurn.mockRejectedValueOnce(new Error("Missing source"));
+    const { result } = renderHook(() => useSessionStreaming("sess-1"), { wrapper: createQueryWrapper() });
+    await act(async () => { await expect(result.current.retryResponse()).rejects.toThrow("Missing source"); });
+    expect(mocks.invalidateSessionQueries).not.toHaveBeenCalled();
+  });
+
   it("does not inherit a selected source into the existing text-only Retry payload", async () => {
     const wrapper = createQueryWrapper(new QueryClient({ defaultOptions: { mutations: { retry: false } } }));
     useAppStore.getState().setStreamMeta("session-1", { activeMessageId: "original", activeInput: { text: "Original task", fileIds: [], activationMode: "goal" } });

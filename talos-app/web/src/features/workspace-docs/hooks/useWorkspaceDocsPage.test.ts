@@ -60,6 +60,16 @@ describe("useWorkspaceDocsPage", () => {
     });
   });
 
+  it("preserves rejected workspace drafts and surfaces the validation error", async () => {
+    putWorkspaceDoc.mockRejectedValueOnce(new Error("User Workspace Memory generated metadata is required"));
+    const { result } = renderHook(() => useWorkspaceDocsPage(), { wrapper: createQueryWrapper() });
+    await waitFor(() => expect(result.current.docDraft).toBe("# memory"));
+    act(() => result.current.setDocDraft("unfinished"));
+    act(() => result.current.saveCurrent());
+    await waitFor(() => expect(result.current.saveError).toBe("User Workspace Memory generated metadata is required"));
+    expect(result.current.docDraft).toBe("unfinished");
+  });
+
   it("saves the current workspace document with version matching", async () => {
     const { result } = renderHook(() => useWorkspaceDocsPage(), {
       wrapper: createQueryWrapper(),
@@ -73,16 +83,13 @@ describe("useWorkspaceDocsPage", () => {
       result.current.setDocDraft("# updated");
     });
 
-    await act(async () => {
-      await result.current.saveCurrent();
-    });
-
-    expect(putWorkspaceDoc).toHaveBeenCalledWith("memory", {
+    act(() => result.current.saveCurrent());
+    await waitFor(() => expect(putWorkspaceDoc).toHaveBeenCalledWith("memory", {
       content: "# updated",
       base_version: {
         mode: "match",
         version_token: "memory-token",
       },
-    });
+    }));
   });
 });

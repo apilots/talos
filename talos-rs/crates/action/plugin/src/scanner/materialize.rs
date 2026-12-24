@@ -104,7 +104,7 @@ fn git_output(args: &[&str], cwd: &Path, lease: &talos_fs::FileLock) -> TalosRes
 
 fn run_git_command(args: &[&str], cwd: &Path, lease: &talos_fs::FileLock) -> TalosResult<Output> {
     let mut command = git_command(args, cwd);
-    // Git and its pack helpers may outlive a killed Worker. Keep the
+    // Git and its pack helpers may outlive a killed runtime. Keep the
     // preparation leased until those writers exit, even if they redirect stdin.
     #[cfg(unix)]
     lease.inherit_on_spawn(&mut command)?;

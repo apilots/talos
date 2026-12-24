@@ -12,7 +12,7 @@ vi.mock("@/shared/api/client", () => ({ getTalosClient: getClient }));
 vi.mock("../computers/hooks", () => ({
   useProductScope: () => "test",
   useEnvironmentKey: () => "test",
-  useComputers: () => ({ localNode: { nodeId: "worker" }, nodes: [{ nodeId: "worker", displayName: "Worker", available: true }] }),
+  useComputers: () => ({ localNode: { nodeId: "computer" }, nodes: [{ nodeId: "computer", displayName: "Computer", available: true }] }),
 }));
 vi.mock("../chat", () => ({ useModelsQuery: models.query }));
 vi.mock("../chat/api", () => ({ generateSessionId: () => "new-agent" }));
@@ -28,13 +28,13 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
-const source: AppProtocol.PersonalAgentInfo = {
-  summary: { agentRef: { nodeId: "worker", agentId: "source" }, name: "Reviewer", enabled: true,
+const source: AppProtocol.AgentInfo = {
+  summary: { agentRef: { nodeId: "computer", agentId: "source" }, name: "Reviewer", enabled: true,
     providerKind: "kernel", available: true, definitionRevision: 3, conversationSessionId: "s1", system: false, activity: null, metadata: null },
   definition: { agentId: "source", name: "Reviewer", enabled: true, description: "", providerKind: "kernel", definitionRevision: 3, conversationSessionId: "s1", system: false },
 };
 
-it("uses Worker availability for Provider options and clears the old model when switching", async () => {
+it("uses Computer availability for Provider options and clears the old model when switching", async () => {
   const scroll = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
   Element.prototype.scrollIntoView = vi.fn();
   const modelSelection = { modelRef: { provider: "openai", id: "old-model" }, reasoningEffort: "high" as const };
@@ -58,7 +58,7 @@ it("uses Worker availability for Provider options and clears the old model when 
     models.query.mockReturnValue({ data: undefined });
     fireEvent.click(codex);
     expect(screen.getByRole("button", { name: "Provider default" })).toHaveProperty("disabled", true);
-    expect(models.query).toHaveBeenLastCalledWith("worker", undefined, "codex");
+    expect(models.query).toHaveBeenLastCalledWith("computer", undefined, "codex");
     fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
     await waitFor(() => expect(api.agents.create).toHaveBeenCalledWith(expect.objectContaining({ providerKind: "codex", modelSelection: null })));
   } finally {
@@ -70,7 +70,7 @@ it("uses Worker availability for Provider options and clears the old model when 
 });
 
 it("edits the default model without changing the bound Provider", async () => {
-  const original: AppProtocol.PersonalAgentInfo = {
+  const original: AppProtocol.AgentInfo = {
     ...source, summary: { ...source.summary, providerKind: "codex" }, definition: { ...source.definition, providerKind: "codex" },
   };
   const selection = { modelRef: { provider: "fixture", id: "a" }, reasoningEffort: null, agentOptions: {} };
@@ -82,7 +82,7 @@ it("edits the default model without changing the bound Provider", async () => {
   const cache = new QueryClient();
   render(<QueryClientProvider client={cache}><AgentEditorDialog value={original} onSaved={() => {}} onClose={() => {}} /></QueryClientProvider>);
   await screen.findByDisplayValue("# Identity");
-  await waitFor(() => expect(models.query).toHaveBeenCalledWith("worker", "source", undefined));
+  await waitFor(() => expect(models.query).toHaveBeenCalledWith("computer", "source", undefined));
   fireEvent.click(screen.getByRole("button", { name: /Alpha/ }));
   fireEvent.click(screen.getByRole("button", { name: /^Select model:/ }));
   fireEvent.click(screen.getByRole("button", { name: "Beta" }));
@@ -97,14 +97,14 @@ it("edits the default model without changing the bound Provider", async () => {
 it("edits an unavailable Provider definition without changing its binding", async () => {
   api.agentProviders.list.mockResolvedValue({ data: [{ providerKind: "kernel", available: true }, { providerKind: "codex", available: false }] });
   api.workspaceDocs.get.mockResolvedValue({ doc: { content: "# Identity", version_token: "v1" } });
-  const original: AppProtocol.PersonalAgentInfo = {
+  const original: AppProtocol.AgentInfo = {
     ...source, summary: { ...source.summary, providerKind: "codex", available: false }, definition: { ...source.definition, providerKind: "codex" },
   };
   api.agents.update.mockResolvedValue(original);
   const cache = new QueryClient();
   render(<QueryClientProvider client={cache}><AgentEditorDialog value={original} onSaved={() => {}} onClose={() => {}} /></QueryClientProvider>);
   await screen.findByDisplayValue("# Identity");
-  await waitFor(() => expect(api.agentProviders.list).toHaveBeenCalledWith({ nodeId: "worker" }));
+  await waitFor(() => expect(api.agentProviders.list).toHaveBeenCalledWith({ nodeId: "computer" }));
   const provider = screen.getByRole("combobox", { name: "Agent Provider" });
   expect(provider.textContent).toBe("Codex");
   expect(provider).toHaveProperty("disabled", true);
@@ -120,7 +120,7 @@ it.each(["create", "edit", "copy"] as const)("%s saves identity through the shar
     models: [{ provider: "fixture", id: "a", name: "Inherited", selection_capabilities: { reasoning: "none" } }],
     defaultModelSelection: { modelRef: { provider: "fixture", id: "a" }, reasoningEffort: null },
   } });
-  const created = { ...source, summary: { ...source.summary, agentRef: { nodeId: "worker", agentId: "new-agent" } }, definition: { ...source.definition, agentId: "new-agent" } };
+  const created = { ...source, summary: { ...source.summary, agentRef: { nodeId: "computer", agentId: "new-agent" } }, definition: { ...source.definition, agentId: "new-agent" } };
   api.agents.create.mockResolvedValue(created);
   api.agents.update.mockResolvedValue(source);
   api.workspaceDocs.put.mockResolvedValue({});
@@ -146,7 +146,7 @@ it.each(["create", "edit", "copy"] as const)("%s saves identity through the shar
   expect(api.workspaceDocs.put).toHaveBeenCalledWith("identity", {
     content: mode === "copy" ? "# Source identity" : "# New identity",
     base_version: mode === "edit" ? { mode: "match", version_token: "identity-v1" } : { mode: "must_not_exist" },
-  }, { nodeId: "worker", agentId: mode === "edit" ? "source" : "new-agent" });
+  }, { nodeId: "computer", agentId: mode === "edit" ? "source" : "new-agent" });
   cache.clear();
 });
 
@@ -168,15 +168,14 @@ it("keeps the confirmed management revision and draft when identity saving fails
   await waitFor(() => expect(saved).toHaveBeenCalled());
   expect(api.agents.update).toHaveBeenNthCalledWith(2, expect.objectContaining({ expectedMetadataRevision: 2 }));
   expect(api.workspaceDocs.put).toHaveBeenNthCalledWith(2, "identity", expect.objectContaining({ content: "# Retained draft" }), source.summary.agentRef);
-  expect(getClient).toHaveBeenCalledWith({ service: "server" });
-  expect(getClient).toHaveBeenCalledWith({ nodeId: "worker" });
+  expect(getClient).toHaveBeenCalledWith({ nodeId: "computer" });
   cache.clear();
 });
 
 it("uploads and reads a new agent's avatar on its Computer before a session exists", async () => {
   api.files.upload.mockResolvedValue({ file: { fileId: "avatar" } });
   api.files.content.mockRejectedValue(new Error("offline"));
-  render(<QueryClientProvider client={new QueryClient()}><AgentEditorDialog initialNodeId="worker" onSaved={() => {}} onClose={() => {}} /></QueryClientProvider>);
+  render(<QueryClientProvider client={new QueryClient()}><AgentEditorDialog initialNodeId="computer" onSaved={() => {}} onClose={() => {}} /></QueryClientProvider>);
   fireEvent.click(screen.getByRole("button", { name: "Choose avatar" }));
   fireEvent.click(screen.getByRole("tab", { name: "Upload" }));
   getClient.mockClear();
@@ -184,7 +183,7 @@ it("uploads and reads a new agent's avatar on its Computer before a session exis
     target: { files: [new File(["image"], "avatar.png", { type: "image/png" })] },
   });
   await waitFor(() => expect(api.files.content).toHaveBeenCalledWith({ fileId: "avatar" }));
-  expect(getClient).toHaveBeenNthCalledWith(1, { service: "files", nodeId: "worker" });
-  expect(getClient).toHaveBeenNthCalledWith(2, { service: "files", nodeId: "worker" });
+  expect(getClient).toHaveBeenNthCalledWith(1, { service: "files", nodeId: "computer" });
+  expect(getClient).toHaveBeenNthCalledWith(2, { service: "files", nodeId: "computer" });
   expect(api.files.content).toHaveBeenCalledTimes(1);
 });

@@ -6,9 +6,13 @@ from pathlib import Path
 
 
 WORKSPACE = Path(__file__).resolve().parents[1] / "talos-rs"
-SERVER_LIBRARIES = {"talos-control-plane", "talos-worker-runtime", "talos-relay-server"}
-PERSONAL_PRODUCTS = ("talos-worker", "talos-base", "talos-sdk-embedded", "talos-tui",
-                     "app-server", "talos-worker-bin")
+RETIRED_LIBRARIES = {"talos-control-plane", "agent-client", "agent-pb", "talos-coordinator",
+                     "talos-worker"}
+SERVER_LIBRARIES = {"talos-control-plane", "talos-relay-server"}
+PERSONAL_PRODUCTS = ("talos-service", "talos-base", "talos-sdk-embedded", "talos-tui",
+                     "app-server")
+CONNECTIONS_FORBIDDEN = RETIRED_LIBRARIES | {"talos-store", "talos-service",
+                                             "talos-tools"}
 ACP_VENDORS = ("codex", "antigravity", "pi", "claude")
 ACP_PROVIDERS = {"talos-agent-provider-acp"} | {
     f"talos-agent-provider-{vendor}" for vendor in ACP_VENDORS
@@ -40,11 +44,19 @@ def check_acp(package: str, graph: set[str], vendors: tuple[str, ...] = ()) -> N
         raise SystemExit(f"{package} must assemble selected ACP Providers through the shared SDK")
 
 
+def check_no_retired(package: str, graph: set[str]) -> None:
+    unexpected = graph & RETIRED_LIBRARIES
+    if unexpected:
+        raise SystemExit(f"{package} pulls in retired libraries: {', '.join(sorted(unexpected))}")
+
+
 def main() -> None:
     for package, forbidden in (
         ("talos-app-protocol", {"agent-protocol", "tonic", "talos-memory"}),
         ("talos-sdk", {"agent-protocol", "tonic", "talos-memory"}),
-        ("talos-service", {"agent-client", "talos-tools"}),
+        ("talos-service", RETIRED_LIBRARIES),
+        ("talos-agent", {"sqlx", "talos-store"}),
+        ("talos-agent-provider-kernel", {"sqlx", "talos-store"}),
     ):
         unexpected = dependencies(package) & forbidden
         if unexpected:
@@ -54,42 +66,74 @@ def main() -> None:
     for package in (*PERSONAL_PRODUCTS, "talos-sdk", "talos-app-server-test-client"):
         for options in ((), ("--no-default-features",)):
             graph = dependencies(package, *options)
+            check_no_retired(f"{package} {options}", graph)
             unexpected = graph & SERVER_LIBRARIES
             if unexpected:
                 raise SystemExit(f"{package} forces Server libraries: {', '.join(sorted(unexpected))}")
             check_acp(package, graph)
-            print(f"PASS {package} {options}: excludes Server and ACP libraries")
+            print(f"PASS {package} {options}: excludes Server, retired, and ACP libraries")
 
     for package in PERSONAL_PRODUCTS:
         for vendors in [(vendor,) for vendor in ACP_VENDORS] + [ACP_VENDORS]:
             features = "acp" if vendors == ACP_VENDORS else f"acp-{vendors[0]}"
             graph = dependencies(package, "--features", features)
+            check_no_retired(f"{package} {features}", graph)
             unexpected = graph & SERVER_LIBRARIES
             if unexpected:
                 raise SystemExit(f"{package} {features} forces Server libraries: {', '.join(sorted(unexpected))}")
             check_acp(f"{package} {features}", graph, vendors)
             print(f"PASS {package} {features}: only selected ACP Providers and the shared SDK")
 
-    server = dependencies("talos-server")
-    check_acp("talos-server", server)
-    if server & SERVER_LIBRARIES != SERVER_LIBRARIES:
-        raise SystemExit("Talos Server must explicitly assemble control plane, managed runtime and Relay")
-    minimal = dependencies("talos-server", "--no-default-features")
-    check_acp("talos-server --no-default-features", minimal)
-    if minimal & SERVER_LIBRARIES != {"talos-control-plane", "talos-worker-runtime"}:
-        raise SystemExit("Minimal Talos Server must retain authority without forcing Relay")
-    print("PASS talos-server: full and minimal cloud compositions exclude ACP")
+    for options, vendors in (
+        ((), ACP_VENDORS),
+        (("--no-default-features",), ()),
+    ):
+        label = " ".join(options) if options else "default"
+        server = dependencies("talos-server", *options)
+        check_acp(f"talos-server ({label})", server, vendors)
+        check_no_retired(f"talos-server ({label})", server)
+        unexpected = server & SERVER_LIBRARIES
+        if unexpected:
+            raise SystemExit(
+                f"Talos Server ({label}) must exclude retired control-plane and talos-relay-server: "
+                f"{sorted(unexpected)}"
+            )
+    print("PASS talos-server: bundles default ACP Providers and excludes talos-control-plane, agent-client, talos-relay-server")
 
-    for features in ("server", "server,relay"):
+    for features in ("", "relay-client"):
+        options = ("--no-default-features",) + (() if not features else ("--features", features))
+        graph = dependencies("talos-base", *options)
+        check_acp(f"talos-base {features or 'no-default'}", graph)
+        check_no_retired(f"talos-base {features or 'no-default'}", graph)
+        unexpected = graph & SERVER_LIBRARIES
+        if unexpected:
+            raise SystemExit(f"talos-base {features or 'no-default'} forces Server libraries: {', '.join(sorted(unexpected))}")
+        print(f"PASS talos-base {features or 'no-default'}: excludes control plane, agent-client, Relay server and ACP")
+
+    for features in ("server", "server,relay-client"):
         graph = dependencies("talos-base", "--no-default-features", "--features", features)
         check_acp(f"talos-base {features}", graph)
-        required = {"talos-control-plane", "talos-worker-runtime"}
-        if "relay" in features.split(","):
-            required.add("talos-relay-server")
+        check_no_retired(f"talos-base {features}", graph)
         actual = graph & SERVER_LIBRARIES
-        if actual != required:
-            raise SystemExit(f"Server {features}: expected {sorted(required)}, found {sorted(actual)}")
-        print(f"PASS Server {features}: explicit authority and Relay composition without ACP")
+        if actual:
+            raise SystemExit(
+                f"Server {features}: expected zero SERVER_LIBRARIES, found {sorted(actual)}"
+            )
+        print(f"PASS Server {features}: single-node without control plane, agent-client, Relay server or ACP")
+
+    for package in ("talos-connections", "talos-connections-bin"):
+        graph = dependencies(package)
+        check_acp(package, graph)
+        check_no_retired(package, graph)
+        if graph & SERVER_LIBRARIES != {"talos-relay-server"}:
+            raise SystemExit(
+                f"{package} must solely host talos-relay-server without control plane: "
+                f"{sorted(graph & SERVER_LIBRARIES)}"
+            )
+        unexpected = graph & CONNECTIONS_FORBIDDEN
+        if unexpected:
+            raise SystemExit(f"{package} pulls in business/execution crates: {', '.join(sorted(unexpected))}")
+        print(f"PASS {package}: solely hosts talos-relay-server without business crates, retired crates or ACP")
 
 
 if __name__ == "__main__":

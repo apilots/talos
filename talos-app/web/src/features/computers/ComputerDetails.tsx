@@ -4,7 +4,7 @@ import { computerPlatform } from "./computer-model";
 import { useTranslation } from "react-i18next";
 
 /** Read-only Computer metadata. Management actions remain owned by the page. */
-export function ComputerDetails({ node, controlPlane }: { node: AppProtocol.NodeInfo; controlPlane: string }) {
+export function ComputerDetails({ node, connectionsHub }: { node: AppProtocol.NodeInfo; connectionsHub: string }) {
   const { t, i18n } = useTranslation("computers");
   const info = node.systemInfo;
   const timestamp = (value: number | null) => value ? new Date(value * 1_000).toLocaleString(i18n.language) : undefined;
@@ -14,9 +14,9 @@ export function ComputerDetails({ node, controlPlane }: { node: AppProtocol.Node
     ["cpuCount", info?.logicalCpuCount || undefined],
     ["memory", info?.memoryBytes ? `${(info.memoryBytes / 1024 ** 3).toLocaleString(i18n.language, { maximumFractionDigits: 1 })} GiB` : undefined],
     ["board", info?.boardModel], ["graphics", info?.graphics.join(", ") || undefined],
-    ["workerVersion", info?.workerVersion], ["heartbeat", timestamp(node.lastHeartbeatAt)],
+    ["runtimeVersion", info?.runtimeVersion], ["heartbeat", timestamp(node.lastHeartbeatAt)],
     ["created", timestamp(node.createdAt)], ["updated", timestamp(node.updatedAt)],
-    ["owner", node.ownerUserId], ["controlPlane", controlPlane], ["nodeId", node.nodeId],
+    ["owner", node.ownerUserId], ["controlPlane", connectionsHub], ["nodeId", node.nodeId],
   ];
   return <div className="text-sm">
     <ComputerFacts

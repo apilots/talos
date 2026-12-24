@@ -1,9 +1,9 @@
-//! Observe durable removal independently of UI polling and close the local alias.
+//! Observe durable registration removal independently of UI polling without mutating business data.
 use super::application_host::ApplicationHost;
 use talos_auth::RequestIdentity;
 use talos_config::YamlConfigStore;
 use talos_error::TalosResult;
-use talos_store::node::AgentNodeStore;
+use talos_store::node::NodeStore;
 
 impl ApplicationHost {
     pub(crate) async fn refresh_removed_registration(
@@ -14,15 +14,7 @@ impl ApplicationHost {
         let Some(runner) = store.load_agent_node()?.runner else {
             return Ok(());
         };
-        if store.removed_registration_owner()?.as_deref() == Some(&actor.user_id)
-            || self
-                .stores
-                .nodes
-                .deletion_owner(&runner.node_id)
-                .await?
-                .as_deref()
-                == Some(&actor.user_id)
-        {
+        if store.removed_registration_owner()?.as_deref() == Some(&actor.user_id) {
             self.observe_registration_removal(actor, &runner.node_id)
                 .await?;
         }
@@ -48,23 +40,39 @@ impl ApplicationHost {
             {
                 return Ok(());
             }
-            if store.removed_registration_owner()?.as_deref() == Some(&actor.user_id)
-                && self
+            if self
+                .local_owner
+                .read()
+                .expect("local computer owner lock")
+                .as_deref()
+                .is_some_and(|owner| owner != actor.user_id)
+                || self
                     .stores
-                    .sessions
-                    .local_registration_retired(&actor.user_id, computer)
+                    .nodes
+                    .get(computer)
                     .await?
+                    .is_some_and(|record| {
+                        record.owner_user_id.as_deref() != Some(actor.user_id.as_str())
+                    })
             {
+                return Err(talos_error::TalosError::authorization_denied());
+            }
+            if store.removed_registration_owner()?.as_deref() == Some(&actor.user_id) {
                 return Ok(());
             }
-            // Snapshot first. New work created after this transaction is never part
-            // of the old identity, including if later cleanup has to be retried.
-            self.stores
-                .sessions
-                .record_local_registration_removal(&actor.user_id, computer)
-                .await?;
+            // Registration removal only marks the connection lifecycle and stops outbound WSS;
+            // local business rows (sessions, projects, agents) remain untouched.
             store.mark_registration_removed(computer, &actor.user_id)?;
-            self.retire_removed_local_registration(actor).await?;
+            if let Ok(mut guard) = self.connections_session.try_lock() {
+                if let Some(session) = guard.take() {
+                    session.cancel();
+                }
+            }
+            let _ = self
+                .stores
+                .nodes
+                .delete_owned(computer, &actor.user_id)
+                .await;
             Ok(())
         })
     }

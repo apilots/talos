@@ -1,7 +1,9 @@
 mod store;
 mod types;
+#[cfg(test)]
+pub(crate) use store::project_file_count;
 
-pub use store::{DatabaseFileStore, FileStore};
+pub use store::{FileStore, SqliteFileStore};
 pub use types::{
     FileIncompleteCursor, FileListCursor, FileListQuery, FileOwnerKey, FileReadyUpdate, FileRecord,
     FileRecordUpdate, FileStatus,

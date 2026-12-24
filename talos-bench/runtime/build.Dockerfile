@@ -21,14 +21,15 @@ ARG TARGETPLATFORM
 WORKDIR /workspace
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates libsqlite3-dev libssl-dev pkg-config protobuf-compiler \
+    ca-certificates libsqlite3-dev libssl-dev pkg-config \
     && rm -rf /var/lib/apt/lists/*
 
 COPY talos-rs ./talos/talos-rs
-COPY deploy/docker/talos-worker/chromium-seccomp.json ./talos/deploy/docker/talos-worker/chromium-seccomp.json
+COPY conf/migrations ./talos/conf/migrations
+COPY deploy/docker/talos-server/chromium-seccomp.json ./talos/deploy/docker/talos-server/chromium-seccomp.json
 
-RUN --mount=type=cache,id=talos-worker-target-${TARGETPLATFORM},target=/workspace/talos/talos-rs/target,sharing=locked \
-    --mount=type=cache,id=talos-worker-cargo-registry,target=/usr/local/cargo/registry \
+RUN --mount=type=cache,id=talos-server-target-${TARGETPLATFORM},target=/workspace/talos/talos-rs/target,sharing=locked \
+    --mount=type=cache,id=talos-server-cargo-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=talos-bench-cargo-git,target=/usr/local/cargo/git \
     cargo build --locked --release --manifest-path talos/talos-rs/Cargo.toml \
       -p talos-tui -p talos-linux-sandbox \

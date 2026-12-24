@@ -13,6 +13,8 @@ memory:
   file_list_max_limit: 90
 
 automation:
+  profile_usage_retention_paused_hosts: []
+  dream_memory_maintenance_paused_hosts: []
   profile_usage_retention:
     cron: "0 15 3 * * 1"
     retention_days: 366
@@ -30,24 +32,11 @@ gateway:
   auth: true
 
 agent_node:
-  embedded_worker: true
-  control_plane: null
   runner: null
-
-# Managed Talo Workers are opt-in on the authenticated Server.
-talos:
-  worker:
-    runtime: null
-  server:
-    runtime:
-      idle_timeout_seconds: 900
-      request_wait_seconds: 45
-      start_timeout_seconds: 120
-      wake_cooldown_seconds: 60
 
 cloud:
   api_base_url: "https://api.talos.love"
-  agent_base_url: https://agent.talos.love
+  agent_base_url: https://connections.talos.love
   agent_trusted_ca_file: null
   web_base_url: "https://cloud.talos.love"
   auth:
@@ -176,7 +165,6 @@ agent:
       compacted_retrieved_memory_max_chars: 800
       model: null
   agents: []
-  command_idempotency_ttl_hours: 24
   identity: null
   message_queue:
     max_messages_per_session: 10

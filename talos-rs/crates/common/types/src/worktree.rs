@@ -1,4 +1,4 @@
-//! Worker-owned checkout operations shared by product entrypoints and model tools.
+//! Execution-owned checkout operations shared by product entrypoints and model tools.
 use crate::{AgentCaller, GitPlacement, SessionWorktreeBinding};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -33,7 +33,7 @@ pub enum WorktreeAction {
     },
 }
 
-/// Worker API also serves programmatic composer placement and Session resolution.
+/// Execution runtime API also serves programmatic composer placement and Session resolution.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "action",
@@ -167,7 +167,7 @@ pub enum WorktreeUpdate {
     Completed(WorktreeResult),
 }
 
-/// Worker facts are projected into the existing product Timeline.
+/// Execution facts are projected into the existing product Timeline.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]

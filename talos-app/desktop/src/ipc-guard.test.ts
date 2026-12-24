@@ -10,16 +10,16 @@ describe("desktop IPC guard", () => {
     })).toThrow("Invalid desktop renderer params");
   });
   it("allows Computer metadata operations while keeping credentials in the trusted host", () => {
+    expect(() => assertDesktopRendererInvoke("desktop/computerIdentity", null)).not.toThrow();
+    expect(() => assertDesktopRendererInvoke("desktop/computerEnroll", {})).not.toThrow();
+    expect(isDesktopRendererMethod("desktop/workerIdentity")).toBe(false);
+    expect(isDesktopRendererMethod("desktop/workerEnroll")).toBe(false);
     expect(() => assertDesktopRendererInvoke("computer/list", { query: "laptop", limit: 50 })).not.toThrow();
     expect(() => assertDesktopRendererInvoke("computer/read", { nodeId: "node-1" })).not.toThrow();
     expect(() => assertDesktopRendererInvoke("computer/rename", { nodeId: "node-1", displayName: "Laptop" })).not.toThrow();
     expect(() => assertDesktopRendererInvoke("computer/setStatus", { nodeId: "node-1", status: "disabled" })).not.toThrow();
     expect(() => assertDesktopRendererInvoke("computer/create", { displayName: "Laptop", credentialExpiresAt: 2000000000 })).toThrow();
     expect(() => assertDesktopRendererInvoke("computer/rotateCredential", { nodeId: "node-1", expiresAt: 2000000000 })).toThrow();
-  });
-  it("keeps the managed Worker lifecycle on the Server SDK", () => {
-    expect(isDesktopRendererMethod("computer/readManagedWorker")).toBe(false);
-    expect(isDesktopRendererMethod("computer/createManagedWorker")).toBe(false);
   });
   it("only accepts saved project or Session identities for Git checkout inspection", () => {
     expect(() => assertDesktopRendererInvoke("git/checkout/read", {
@@ -180,7 +180,7 @@ describe("desktop IPC guard", () => {
     }
   });
 
-  it("allows supported Worker config methods", () => {
+  it("allows supported Computer config methods", () => {
     expect(isDesktopRendererMethod("config/get")).toBe(true);
     expect(isDesktopRendererMethod("config/reload")).toBe(true);
     expect(() => assertDesktopRendererInvoke("config/get", {
@@ -308,7 +308,7 @@ describe("desktop IPC guard", () => {
 });
 
 it("accepts read-only Desktop grants without a controller and rejects incomplete control grants",()=>{
- const admission={nodeId:"worker",targetId:"managed",viewerId:"viewer",generation:"generation",inputMode:"readOnly",controllerId:null,inputEpoch:null};
+ const admission={nodeId:"computer",targetId:"managed",viewerId:"viewer",generation:"generation",inputMode:"readOnly",controllerId:null,inputEpoch:null};
  expect(()=>assertDesktopRendererInvoke("desktop/open",admission)).not.toThrow();
  expect(()=>assertDesktopRendererInvoke("desktop/open",{...admission,inputMode:"control"})).toThrow();
  expect(()=>assertDesktopRendererInvoke("desktop/open",{...admission,inputMode:"control",controllerId:"controller",inputEpoch:2})).not.toThrow();

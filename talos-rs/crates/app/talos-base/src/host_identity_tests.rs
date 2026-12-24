@@ -24,14 +24,11 @@ async fn host_identity_survives_storage_reopen_without_a_second_identity() {
 #[tokio::test]
 async fn capability_discovery_reports_assembled_modules_without_starting_them() {
     use tower::ServiceExt;
-    for (owner, relay) in [
-        (
-            talos_types::NodeType::Personal,
-            cfg!(feature = "relay-client"),
-        ),
-        (talos_types::NodeType::Managed, cfg!(feature = "relay")),
+    for policy in [
+        talos_types::RuntimePolicy::PersonalDesktop,
+        talos_types::RuntimePolicy::SharedServer,
     ] {
-        let response = crate::product_capability_routes(owner)
+        let response = crate::product_capability_routes(policy)
             .oneshot(
                 axum::http::Request::builder()
                     .uri("/v1/capabilities")
@@ -45,9 +42,6 @@ async fn capability_discovery_reports_assembled_modules_without_starting_them() 
             .unwrap();
         let response: talos_types::ApiResponse<talos_app_protocol::requests::ServerCapabilities> =
             serde_json::from_slice(&bytes).unwrap();
-        assert!(
-            matches!(response, talos_types::ApiResponse::Success { data }
-            if data.relay == relay)
-        );
+        assert!(matches!(response, talos_types::ApiResponse::Success { data } if !data.relay));
     }
 }

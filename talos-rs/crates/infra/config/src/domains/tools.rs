@@ -37,12 +37,12 @@ impl Default for ToolsRuntimeConfig {
     }
 }
 
-/// Worker-local environment settings for Bash and Grep.
+/// Host-local environment settings for Bash and Grep.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct ToolEnvironmentConfig {
     /// Ordered absolute directories placed before discovered and inherited PATH entries.
-    /// Directories need not exist at configuration load time. Changes take effect on Worker restart.
+    /// Directories need not exist at configuration load time. Changes take effect on restart.
     pub path_prepend: Vec<PathBuf>,
 }
 

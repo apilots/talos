@@ -1,5 +1,5 @@
 import { selectionClasses } from "@/shared/ui/controlStyles";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ChevronDown, FolderOpen, FolderPlus, Plus, Search, TriangleAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -10,7 +10,6 @@ import { describeProjectDirectory, isUnboundProject } from "@/shared/types/domai
 import type { ProjectView } from "@/shared/types/ui";
 import { filterComposerProjects } from "./ChatComposer.utils";
 
-import { ComposerComputerPicker, type ComposerComputerPickerProps } from "./ComposerComputerPicker";
 import { ComposerGitSettings, type ComposerGitSettingsProps } from "./ComposerGitSettings";
 
 interface ComposerProjectContextProps {
@@ -21,7 +20,6 @@ interface ComposerProjectContextProps {
   onProjectChange: (projectId: string) => void;
   projects: ProjectView[];
   showProjectSelector: boolean;
-  computerPicker?: ComposerComputerPickerProps;
   gitSettings?: ComposerGitSettingsProps;
   gitPlacementBusy?: boolean;
 }
@@ -34,13 +32,14 @@ export function ComposerProjectContext({
   onProjectChange,
   projects,
   showProjectSelector,
-  computerPicker, gitSettings, gitPlacementBusy,
+  gitSettings, gitPlacementBusy,
 }: ComposerProjectContextProps) {
   const { t } = useTranslation(["chat", "common"]);
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [mode, setMode] = useState<"list" | "add_menu">("list");
   const [directoryDialogMode, setDirectoryDialogMode] = useState<ProjectDirectoryDialogMode | null>(null);
+  const readDirectory = useCallback((path?: string | null) => readFsDirectory(path, nodeId), [nodeId]);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
   const activeProject = projects.find((project) => project.id === activeProjectId);
@@ -76,7 +75,6 @@ export function ComposerProjectContext({
     <>
       <div className="mx-3 border-t border-border/50">
         <div className="flex flex-wrap items-center gap-1">
-          {computerPicker ? <ComposerComputerPicker {...computerPicker} /> : null}
           {collapsible ? (
             <button
               className="flex min-w-0 max-w-full items-center gap-2 py-2.5 text-[12px] text-muted outline-none transition hover:text-ink focus:outline-none"
@@ -138,7 +136,7 @@ export function ComposerProjectContext({
                       {unavailable ? (
                         <TriangleAlert className="ml-auto shrink-0 text-danger" size={12} />
                       ) : !isUnboundProject(project.id) && project.directory ? (
-                        <span className="ml-auto shrink-0 text-muted">{describeProjectDirectory(project.directory)}</span>
+                        <span className="ml-auto max-w-[55%] truncate text-muted">{describeProjectDirectory(project.directory)}</span>
                       ) : null}
                     </button>
                   );
@@ -179,7 +177,7 @@ export function ComposerProjectContext({
           mode={directoryDialogMode}
           onClose={() => setDirectoryDialogMode(null)}
           onCreateProject={onCreateProject}
-          readDirectory={path => readFsDirectory(path, nodeId)}
+          readDirectory={readDirectory}
         />
       ) : null}
     </>

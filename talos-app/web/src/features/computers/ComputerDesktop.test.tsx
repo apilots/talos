@@ -14,13 +14,13 @@ import { startTransition, Suspense, use, useRef, useState } from "react";
 import { MemoryRouter } from "react-router-dom";
 
 const fixture=vi.hoisted(()=>({scope:"alice",connectRfb:true,operate:vi.fn<TalosWebClient["browser"]["operate"]>(),open:vi.fn<TalosWebClient["desktop"]["open"]>(),socket:vi.fn<() => Pick<WebSocket, "binaryType" | "onopen" | "onerror" | "close">>(),rfbs:[] as Array<EventTarget & {disconnect:ReturnType<typeof vi.fn>;viewOnly:boolean;focus:ReturnType<typeof vi.fn>}>}));
-vi.mock("./hooks",()=>({useProductScope:()=>fixture.scope,useComputers:()=>({localId:"worker"}),useComputer:(nodeId:string)=>({data:{displayName:nodeId,available:true}}),useSelectedComputerId:()=>"worker"}));
+vi.mock("./hooks",()=>({useProductScope:()=>fixture.scope,useComputers:()=>({localId:"computer"}),useComputer:(nodeId:string)=>({data:{displayName:nodeId,available:true}}),useSelectedComputerId:()=>"computer"}));
 vi.mock("@/features/chat",()=>({useSessionQuery:()=>({data:undefined}),useProjectsQuery:()=>({data:[]})}));
 function WorkspaceHarness() {
  const windows=useAppStore(state=>state.workspaceWindows),expanded=useAppStore(state=>state.workspaceExpanded),visible=useAppStore(state=>state.workspaceOpen);
  const toggle=useRef<HTMLButtonElement>(null),sidebar=useRef<HTMLButtonElement>(null);
  const navigation=<AppNavigation sidebarVisible={false} sidebarAvailable={false} sidebarToggleRef={sidebar} onToggleSidebar={()=>{}}/>;
- return <MemoryRouter><ComputerDesktopButton nodeId="worker" online/>{!expanded?<AppTopBar>{navigation}{!visible?<WorkspaceControls toggleRef={toggle}/>:null}</AppTopBar>:null}{windows.length?<RightWorkspace modal={expanded} toggleRef={toggle} width={600} maxWidth={900}/>:null}</MemoryRouter>;
+ return <MemoryRouter><ComputerDesktopButton nodeId="computer" online/>{!expanded?<AppTopBar>{navigation}{!visible?<WorkspaceControls toggleRef={toggle}/>:null}</AppTopBar>:null}{windows.length?<RightWorkspace modal={expanded} toggleRef={toggle} width={600} maxWidth={900}/>:null}</MemoryRouter>;
 }
 vi.mock("@/shared/api/desktop-client",()=>({isDesktopRuntime:()=>true,getDesktopBridge:()=>null}));
 vi.mock("@/shared/api/client",()=>({
@@ -90,7 +90,7 @@ it("does not advertise or request a remote stream for a native Desktop",async()=
   const {query}=show(snapshot("desktop"));
   await waitFor(()=>expect(fixture.operate).toHaveBeenCalled());
   expect(screen.queryByRole("button",{name:"Desktop"})).not.toBeInTheDocument();
-  act(()=>useAppStore.getState().openWorkspaceWindow({kind:"computer",nodeId:"worker"}));
+  act(()=>useAppStore.getState().openWorkspaceWindow({kind:"computer",nodeId:"computer"}));
   await screen.findByText("Browser unavailable");
   expect(fixture.open).not.toHaveBeenCalled();query.clear();
 });
@@ -108,7 +108,7 @@ it("keeps the same read-only stream through a locale change and closes it on an 
   rerender(<QueryClientProvider client={query}><WorkspaceHarness/></QueryClientProvider>);
   await waitFor(()=>expect(useAppStore.getState().workspaceWindows).toHaveLength(0));
   expect(fixture.rfbs[0].disconnect).toHaveBeenCalledTimes(1);
-  expect(screen.queryByRole("dialog",{name:"Worker 电脑"})).not.toBeInTheDocument();query.clear();
+  expect(screen.queryByRole("dialog",{name:"电脑"})).not.toBeInTheDocument();query.clear();
 });
 it("requests a fresh immutable stream for takeover instead of upgrading the old RFB connection",async()=>{
   const value=snapshot();const {query}=show(value);
@@ -125,7 +125,7 @@ it("requests a fresh immutable stream for takeover instead of upgrading the old 
   fixture.open.mockImplementation((request)=>Promise.resolve(grant(request.inputMode,1)));
   fireEvent.click(screen.getByRole("button",{name:"Take control"}));
   await screen.findByRole("button",{name:"Return to agent"});
-  expect(fixture.open).toHaveBeenLastCalledWith(expect.objectContaining({nodeId:"worker",inputMode:"control",controllerId:"controller",inputEpoch:1}));
+  expect(fixture.open).toHaveBeenLastCalledWith(expect.objectContaining({nodeId:"computer",inputMode:"control",controllerId:"controller",inputEpoch:1}));
   expect(fixture.rfbs).toHaveLength(2);
   expect(fixture.rfbs[0].disconnect).toHaveBeenCalledTimes(1);
   expect(fixture.rfbs[0].viewOnly).toBe(true);
@@ -150,7 +150,7 @@ it("ignores an old generation grant that finishes after the current grant",async
  const {query}=show(first);const old=deferred<DesktopViewGrant>(),current=deferred<DesktopViewGrant>();
  fixture.open.mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise);
  fireEvent.click(await screen.findByRole("button",{name:"Desktop"}));await waitFor(()=>expect(fixture.open).toHaveBeenCalledTimes(1));
- fixture.operate.mockResolvedValue(second);act(()=>{ query.setQueryData(["talos","alice","browser","worker"],second); });
+ fixture.operate.mockResolvedValue(second);act(()=>{ query.setQueryData(["talos","alice","browser","computer"],second); });
  await waitFor(()=>expect(fixture.open).toHaveBeenCalledTimes(2));
  await act(()=>Promise.resolve(current.resolve({...grant("readOnly",2),generation:"new-generation"})));await screen.findByText("Agent can operate");
  await act(()=>Promise.resolve(old.resolve(grant("readOnly",1))));
@@ -159,18 +159,18 @@ it("ignores an old generation grant that finishes after the current grant",async
 it("retires a pending grant when Browser is disabled",async()=>{
  const value=snapshot();const {query}=show(value);const pending=deferred<DesktopViewGrant>();fixture.open.mockReturnValueOnce(pending.promise);
  fireEvent.click(await screen.findByRole("button",{name:"Desktop"}));await waitFor(()=>expect(fixture.open).toHaveBeenCalledTimes(1));
- const disabled={...value,enabled:false};fixture.operate.mockResolvedValue(disabled);act(()=>{ query.setQueryData(["talos","alice","browser","worker"],disabled); });
+ const disabled={...value,enabled:false};fixture.operate.mockResolvedValue(disabled);act(()=>{ query.setQueryData(["talos","alice","browser","computer"],disabled); });
  await screen.findByText("Desktop unavailable");await act(()=>Promise.resolve(pending.resolve(grant("readOnly"))));
  expect(fixture.socket).not.toHaveBeenCalled();query.clear();
 });
 it("keeps the same stream through expand/collapse and restores keyboard focus on close",async()=>{
  const {query}=show(snapshot());const trigger=await screen.findByRole("button",{name:"Desktop"});trigger.focus();fireEvent.click(trigger);
- await screen.findByText("Agent can operate");expect(screen.getByRole("tab",{name:"worker"})).toHaveFocus();
+ await screen.findByText("Agent can operate");expect(screen.getByRole("tab",{name:"computer"})).toHaveFocus();
  fireEvent.click(screen.getByRole("button",{name:"Expand workspace"}));
  expect(screen.getByRole("button",{name:"Restore workspace"})).toBeInTheDocument();
  fireEvent.click(screen.getByRole("button",{name:"Restore workspace"}));
  expect(fixture.rfbs).toHaveLength(1);expect(fixture.open).toHaveBeenCalledTimes(1);
- const remote=screen.getByRole("group",{name:"Remote Worker desktop"});expect(remote).toHaveAttribute("tabindex","0");
+ const remote=screen.getByRole("group",{name:"Remote desktop"});expect(remote).toHaveAttribute("tabindex","0");
  remote.focus();fireEvent.keyDown(remote,{key:"Escape",ctrlKey:true,altKey:true});
  expect(screen.getByRole("button",{name:"Hide workspace (1 open windows)"})).toHaveFocus();fireEvent.click(screen.getByRole("button",{name:"Hide workspace (1 open windows)"}));
  expect(screen.getByRole("button",{name:"Show workspace (1 open windows)"})).toHaveFocus();query.clear();
@@ -203,15 +203,15 @@ it("retires a pending stream on tab switch and reauthorizes the original Compute
  const {query}=show(snapshot());const old=deferred<DesktopViewGrant>();fixture.open.mockReturnValueOnce(old.promise);
  fireEvent.click(await screen.findByRole("button",{name:"Desktop"}));
  await waitFor(()=>expect(fixture.open).toHaveBeenCalledTimes(1));
- act(()=>useAppStore.getState().openWorkspaceWindow({kind:"computer",nodeId:"second-worker"}));
+ act(()=>useAppStore.getState().openWorkspaceWindow({kind:"computer",nodeId:"second-computer"}));
  await screen.findByText("Agent can operate");
  expect(fixture.rfbs).toHaveLength(1);expect(fixture.open).toHaveBeenCalledTimes(2);
  await act(()=>Promise.resolve(old.resolve(grant("readOnly",8))));
  expect(fixture.rfbs).toHaveLength(1);
- fireEvent.click(screen.getByRole("tab",{name:"worker"}));
+ fireEvent.click(screen.getByRole("tab",{name:"computer"}));
  await waitFor(()=>expect(fixture.rfbs).toHaveLength(2));
  expect(fixture.rfbs[0].disconnect).toHaveBeenCalledTimes(1);
- expect(fixture.open).toHaveBeenLastCalledWith(expect.objectContaining({nodeId:"worker",inputMode:"readOnly"}));
+ expect(fixture.open).toHaveBeenLastCalledWith(expect.objectContaining({nodeId:"computer",inputMode:"readOnly"}));
  expect(fixture.open.mock.calls[0][0].viewerId).not.toBe(fixture.open.mock.calls[2][0].viewerId);
  expect(fixture.operate.mock.calls.some(([request])=>request.operation.kind==="resume")).toBe(false);query.clear();
 });
@@ -245,7 +245,7 @@ it("renders secondary inspector button variants with localized labels and preser
   await act(() => i18n.changeLanguage("en"));
   fixture.operate.mockResolvedValue(snapshot());
   const thirdQuery = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={thirdQuery}><MemoryRouter><ComputerDesktopButton nodeId="worker" online shortcut /></MemoryRouter></QueryClientProvider>);
+  render(<QueryClientProvider client={thirdQuery}><MemoryRouter><ComputerDesktopButton nodeId="computer" online shortcut /></MemoryRouter></QueryClientProvider>);
   const shortcutButton = await screen.findByRole("button", { name: "View computer" });
   expect(shortcutButton).toHaveAttribute("title", "View computer");
   expect(shortcutButton).toHaveClass("size-7");
@@ -259,20 +259,20 @@ it("keeps a committed grant when another Computer render suspends", async () => 
   const { query, rerender } = show(value);
   const pending = deferred<DesktopViewGrant>();
   fixture.open.mockReturnValue(pending.promise);
-  query.setQueryData(["talos", "alice", "browser", "worker"], value);
-  query.setQueryData(["talos", "alice", "browser", "uncommitted-worker"], value);
+  query.setQueryData(["talos", "alice", "browser", "computer"], value);
+  query.setQueryData(["talos", "alice", "browser", "uncommitted-computer"], value);
   const suspended = new Promise<void>(() => undefined);
   let changeTarget!: (nodeId: string) => void;
   let attempted = false;
   function PendingComputer({ nodeId }: { nodeId: string }) {
-    if (nodeId === "uncommitted-worker") {
+    if (nodeId === "uncommitted-computer") {
       attempted = true;
       use(suspended);
     }
     return null;
   }
   function ConcurrentComputer() {
-    const [nodeId, setNodeId] = useState("worker");
+    const [nodeId, setNodeId] = useState("computer");
     changeTarget = setNodeId;
     return <Suspense fallback={<span>Loading Computer</span>}>
       <ComputerDesktop nodeId={nodeId} expanded={false} onExitInput={() => undefined} />
@@ -283,13 +283,13 @@ it("keeps a committed grant when another Computer render suspends", async () => 
     rerender(<QueryClientProvider client={query}><ConcurrentComputer /></QueryClientProvider>);
     await waitFor(() => expect(fixture.open).toHaveBeenCalledTimes(1));
     await act(async () => {
-      startTransition(() => changeTarget("uncommitted-worker"));
+      startTransition(() => changeTarget("uncommitted-computer"));
       await Promise.resolve();
     });
     expect(attempted).toBe(true);
     await act(() => Promise.resolve(pending.resolve(grant("readOnly"))));
     await waitFor(() => expect(fixture.rfbs).toHaveLength(1));
-    expect(fixture.open).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ nodeId: "worker" }));
+    expect(fixture.open).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ nodeId: "computer" }));
   } finally {
     query.clear();
   }

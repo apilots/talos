@@ -1,4 +1,4 @@
-import { sessionCheckoutKey } from "@/shared/api/product-queries";
+import { sessionCheckoutKey } from "@/shared/api/computer-queries";
 import { useMemo } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { chatKeys, useConnectionKey } from "./useChatQueries";

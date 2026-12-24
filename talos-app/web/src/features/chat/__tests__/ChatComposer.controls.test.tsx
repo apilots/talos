@@ -115,7 +115,7 @@ describe("ChatComposer controls", () => {
     expect(onPermissionModeChange).toHaveBeenCalledWith("approveForMe");
   });
 
-  it("does not present a guessed permission mode while the worker is offline", () => {
+  it("does not present a guessed permission mode while the computer is offline", () => {
     renderComposer({ disabled: true, defaultPermissionMode: "fullAccess", onPermissionModeChange: vi.fn() });
     expect(screen.getByText("Permissions unavailable")).toBeVisible();
     expect(screen.queryByText(/Full access/)).toBeNull();

@@ -1,18 +1,18 @@
-//! Worker-owned immutable desktop streams. Account/node routing stays outside this crate.
+//! Execution-owned immutable desktop streams. Account/node routing stays outside this crate.
 use super::*;
 use crate::rfb::RfbInput;
 use agent_protocol::DesktopTransport;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 pub type DesktopConnector =
-    Arc<dyn Fn(WorkerDesktopOpen) -> BrowserFuture<'static, DesktopTransport> + Send + Sync>;
+    Arc<dyn Fn(DesktopSessionOpen) -> BrowserFuture<'static, DesktopTransport> + Send + Sync>;
 pub(super) struct View {
     pub(super) binding: DesktopStreamBinding,
     user_id: String,
     pub(super) stop: CancellationToken,
 }
 
-/// Managed worker stop rejects active control. Idle sleep ignores stale input.
+/// Managed runtime stop rejects active control. Idle sleep ignores stale input.
 pub enum ManagedDesktopFence {
     Stop,
     Sleep { idle_before: i64 },
@@ -100,7 +100,7 @@ impl BrowserRuntime {
     pub async fn open_desktop(
         self: &Arc<Self>,
         user_id: String,
-        request: WorkerDesktopOpen,
+        request: DesktopSessionOpen,
     ) -> TalosResult<()> {
         self.require_desktop()?;
         let binding = request.binding.clone();

@@ -1,6 +1,7 @@
 """Record collaboration progress during an opt-in Talos Bench trial."""
 
 from collections import deque
+import hashlib
 import json
 from pathlib import Path
 import sqlite3
@@ -42,14 +43,16 @@ def worktree_signature(workspace, paths):
 def collaboration_snapshot(database):
     try:
         with sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True, timeout=1) as db:
-            if not db.execute("SELECT 1 FROM sqlite_schema WHERE name = 'agent_events'").fetchone():
+            if not db.execute("SELECT 1 FROM sqlite_schema WHERE name = 'execution_events'").fetchone():
                 return None
-            sessions = [row[0] for row in db.execute("SELECT agent_path FROM sessions WHERE agent_path IS NOT NULL")]
+            db.execute("BEGIN")
+            sessions = [row[0] for row in db.execute("SELECT agent_path FROM child_sessions")]
             turns = dict(db.execute("""
-                SELECT json_extract(e.payload_json, '$.type'), COUNT(*)
-                FROM agent_events e JOIN sessions s ON e.session_id = s.session_key
-                WHERE s.agent_path IS NOT NULL
-                  AND json_extract(e.payload_json, '$.type') IN ('turnCompleted', 'turnFailed')
+                SELECT CASE WHEN e.event_kind = 'turnCompleted' THEN 'turnCompleted' ELSE 'turnFailed' END,
+                       COUNT(*)
+                FROM execution_events e JOIN sessions s ON s.session_key = e.session_id AND s.generation = e.generation
+                JOIN child_sessions c USING(session_id)
+                WHERE s.retired = 0 AND json_extract(e.settlement_json, '$.type') = 'finished'
                 GROUP BY 1
             """))
     except sqlite3.OperationalError as error:
@@ -65,58 +68,84 @@ def should_stop(sample):
             and sample["childSessions"] >= 12 and sample["maxDepth"] >= 4 and sample["recentChildGrowth"] >= 3)
 
 
+def event_row(path, turn, sequence, occurred, payload, event_seq):
+    event_type = payload["type"]
+    data = payload.get("data", {})
+    block = data.get("block", {}).get("content", {})
+    block_type = block.get("type")
+    if event_type not in ("turnStarted", "messageCompleted", "turnCompleted", "turnFailed", "waitingForInput"):
+        if event_type != "messageBlockCompleted" or block_type not in ("toolCall", "toolResult"):
+            return None
+    tool = block.get("data", {})
+    metrics = tool.get("metrics") or {}
+    return [path, turn, sequence, occurred, event_type, block_type, tool.get("name"),
+            tool.get("callId"), int(tool["isError"]) if "isError" in tool else None,
+            data.get("error", {}).get("code"), event_seq,
+            metrics.get("executionDurationMs"), metrics.get("queueDurationMs")]
+
+
 def capture_events(database, destination, *, final=False):
     with sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True, timeout=1) as db:
-        if not db.execute("SELECT 1 FROM sqlite_schema WHERE name = 'agent_events'").fetchone():
+        if not db.execute("SELECT 1 FROM sqlite_schema WHERE name = 'execution_events'").fetchone():
             return
         db.execute("BEGIN")
-        events = db.execute("""
-            WITH events AS (
-                SELECT s.agent_path, e.turn_id, e.sequence, e.event_seq, e.occurred_at, e.payload_json,
-                       CASE WHEN e.sequence IS NULL AND json_extract(e.payload_json, '$.level') = 'warning'
-                            THEN 'warning' ELSE json_extract(e.payload_json, '$.type') END AS event_type,
-                       json_extract(e.payload_json, '$.data.block.content.type') AS block_type
-                FROM agent_events e JOIN sessions s ON e.session_id = s.session_key
-            )
-            SELECT agent_path, turn_id, sequence, occurred_at, event_type, block_type,
-                   json_extract(payload_json, '$.data.block.content.data.name'),
-                   json_extract(payload_json, '$.data.block.content.data.callId'),
-                   json_extract(payload_json, '$.data.block.content.data.isError'),
-                   CASE WHEN event_type = 'warning' THEN json_extract(payload_json, '$.content.data.code')
-                        ELSE json_extract(payload_json, '$.data.error.code') END, event_seq,
-                   json_extract(payload_json, '$.data.block.content.data.metrics.executionDurationMs'),
-                   json_extract(payload_json, '$.data.block.content.data.metrics.queueDurationMs')
-            FROM events
-            WHERE event_type IN ('turnStarted', 'messageCompleted', 'turnCompleted', 'turnFailed', 'warning', 'waitingForInput')
-               OR (event_type = 'messageBlockCompleted' AND block_type IN ('toolCall', 'toolResult'))
-            ORDER BY event_seq
-        """).fetchall()
+        events = []
+        latest_metrics = {}
+        rows = db.execute("""
+            SELECT c.agent_path, e.session_id, e.generation, e.turn_id, e.sequence,
+                   e.body_offset, e.body_bytes, t.event_seq
+            FROM execution_events e JOIN sessions s ON s.session_key = e.session_id AND s.generation = e.generation
+            JOIN timeline t ON t.worker_offset = e.event_offset
+            LEFT JOIN child_sessions c USING(session_id)
+            WHERE s.retired = 0 ORDER BY t.event_seq
+        """)
+        for path, session, generation, turn, sequence, offset, size, event_seq in rows:
+            digest = hashlib.sha256(session.encode()).hexdigest()
+            log_path = database.parent / "history" / f"{digest}-{generation}.jsonl"
+            with log_path.open("rb") as log:
+                log.seek(offset)
+                event = json.loads(log.read(size))
+            if event["identity"] != {"sessionId": session, "turnId": turn} or event["sequence"] != sequence:
+                raise ValueError("Worker event identity differs from its committed index")
+            payload = event["payload"]
+            row = event_row(path, turn, sequence, event["occurredAt"], payload, event_seq)
+            if row is not None:
+                events.append(row)
+            if payload["type"] == "metricsUpdated":
+                data = payload["data"]
+                latest_metrics[(session, turn)] = {"path": path, "turnId": turn, "eventSeq": event_seq,
+                                                 "modelRounds": data.get("modelRounds"), "usage": data.get("usage")}
+        for path, turn, event_seq, body in db.execute("""
+            SELECT c.agent_path, t.turn_id, t.event_seq, t.notice_json
+            FROM timeline t JOIN sessions s ON s.session_key = t.session_id AND s.generation = t.generation
+            LEFT JOIN child_sessions c USING(session_id)
+            WHERE s.retired = 0 AND t.notice_json IS NOT NULL ORDER BY t.event_seq
+        """):
+            notice = json.loads(body)
+            warning = notice["notice"]
+            if warning["level"] == "warning":
+                events.append([path, turn, None, notice["occurredAt"], "warning", None, None, None, None,
+                               warning["content"].get("data", {}).get("code"), event_seq, None, None])
+        events.sort(key=lambda row: row[10])
         active = [
             {"path": path, "turnId": turn, "state": state, "lastEventSeq": last_event}
             for path, turn, state, last_event in db.execute("""
-                SELECT s.agent_path, a.turn_id, a.state, a.last_event_seq
-                FROM agent_active_turns a JOIN sessions s ON a.session_id = s.session_key
-                ORDER BY a.last_event_seq
+                SELECT c.agent_path, s.active_turn_id,
+                       CASE WHEN p.cancellation_requested THEN 'cancelling'
+                            WHEN json_extract(e.settlement_json, '$.type') = 'waitingForInput'
+                            THEN 'waiting_for_input' ELSE 'running' END, t.event_seq
+                FROM sessions s JOIN execution_events e ON e.session_id = s.session_key AND e.generation = s.generation
+                JOIN timeline t ON t.worker_offset = e.event_offset
+                LEFT JOIN child_sessions c ON c.session_id = s.session_key
+                LEFT JOIN turn_checkpoints p ON p.session_id=s.session_key AND p.generation=s.generation
+                                           AND p.turn_id=s.active_turn_id
+                WHERE s.retired=0 AND e.turn_id=s.active_turn_id AND e.event_offset=(
+                    SELECT MAX(last.event_offset) FROM execution_events last
+                    WHERE last.session_id=s.session_key AND last.generation=s.generation AND last.turn_id=s.active_turn_id)
+                ORDER BY t.event_seq
             """)
         ]
-        observed_metrics = [
-            {"path": path, "turnId": turn, "eventSeq": sequence, "modelRounds": rounds,
-             "usage": json.loads(usage) if usage is not None else None}
-            for path, turn, sequence, rounds, usage in db.execute("""
-                WITH latest AS (
-                    SELECT MAX(event_seq) AS event_seq
-                    FROM agent_events
-                    WHERE json_extract(payload_json, '$.type') = 'metricsUpdated'
-                    GROUP BY session_id, turn_id
-                )
-                SELECT s.agent_path, e.turn_id, e.event_seq,
-                       json_extract(e.payload_json, '$.data.modelRounds'),
-                       json_extract(e.payload_json, '$.data.usage')
-                FROM latest JOIN agent_events e ON e.event_seq = latest.event_seq
-                JOIN sessions s ON s.session_key = e.session_id
-                ORDER BY e.event_seq
-            """)
-        ]
+        observed_metrics = sorted(latest_metrics.values(), key=lambda row: row["eventSeq"])
         child_usage = []
         if final:
             child_usage = [
@@ -128,15 +157,16 @@ def capture_events(database, destination, *, final=False):
                 for (path, turn, calls, measured, inputs, reads, total_inputs, total_reads,
                      requests, complete, observed, reported) in db.execute("""
                     WITH calls AS (
-                        SELECT s.agent_path, e.session_id, e.turn_id, e.event_seq, r.key AS request_index,
+                        SELECT child.agent_path, e.session_id, e.turn_id, e.event_offset AS event_seq, r.key AS request_index,
                                json_extract(c.value, '$.metrics.usage.input_tokens') AS inputs,
                                json_extract(c.value, '$.metrics.usage.output_tokens') AS outputs,
                                json_extract(c.value, '$.metrics.usage.cache_read_input_tokens') AS cached,
                                json_extract(c.value, '$.metrics.usage.cache_creation_input_tokens') AS written
-                        FROM agent_events e JOIN sessions s ON e.session_id = s.session_key,
-                             json_each(e.execution_capture_json, '$.requests') AS r,
+                        FROM execution_events e JOIN sessions s ON s.session_key = e.session_id AND s.generation = e.generation
+                        JOIN child_sessions child USING(session_id),
+                             json_each(e.capture_json, '$.requests') AS r,
                              json_each(r.value, '$.request.callRecords') AS c
-                        WHERE s.agent_path IS NOT NULL
+                        WHERE s.retired = 0
                     )
                     SELECT agent_path, calls.turn_id, COUNT(*), COUNT(cached),
                            SUM(CASE WHEN cached IS NOT NULL THEN inputs END), SUM(cached),
@@ -150,7 +180,7 @@ def capture_events(database, destination, *, final=False):
                            json_object('input_tokens', p.input_tokens, 'output_tokens', p.output_tokens,
                                        'cache_read_input_tokens', p.cache_read_input_tokens,
                                        'cache_creation_input_tokens', p.cache_creation_input_tokens)
-                    FROM calls LEFT JOIN profile_turn_usage p ON p.session_id = calls.session_id
+                    FROM calls LEFT JOIN turn_usage p ON p.session_id = calls.session_id
                         AND p.turn_id = calls.turn_id AND p.usage_kind = 'turn' AND p.finalized = 1
                         AND p.usage_available = 1
                     GROUP BY calls.session_id, calls.turn_id
@@ -177,6 +207,8 @@ def record_events(database, destination, evidence, *, final=False):
             capture_events(database, destination, final=final)
         except sqlite3.OperationalError as error:
             evidence.write(json.dumps({"captureError": error.sqlite_errorname}) + "\n")
+        except (ValueError, KeyError):
+            evidence.write(json.dumps({"captureError": "invalidWorkerEvent"}) + "\n")
         except OSError as error:
             evidence.write(json.dumps({"captureError": error.errno}) + "\n")
 

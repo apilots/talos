@@ -7,7 +7,7 @@ import tomllib
 import unittest
 
 from pr_change_scope import ROOT, SCOPES, VERSION_PATTERNS, is_document, should_run, version_change_only, version_files
-from ci_impact import impact, rust_graph, frontend_graph, client_group_targets, SERVER_TARGETS, CONTAINER_CASES, SERVER_CONTAINER_CASES, OWNER_CONTROLS_TARGET, TUI_TARGET, AUTOMATION_TARGET, AUTOMATION_WEB_TARGET, AUTOMATION_TUI_TARGET
+from ci_impact import impact, rust_graph, frontend_graph, client_group_targets, SERVER_TARGETS, CONTAINER_CASES, SERVER_CONTAINER_CASES, TUI_TARGET, AUTOMATION_TARGET, AUTOMATION_WEB_TARGET, AUTOMATION_TUI_TARGET
 from ci_plan import plan, task_roots
 
 
@@ -54,7 +54,7 @@ class ChangeScopeTests(unittest.TestCase):
             self.assertEqual(selected.targets[category], {target})
             self.assertEqual(sum(map(len, selected.targets.values())), 1)
         selected = plan(['talos-e2e/scripts/automation_model_fixture.py'])
-        expected = {'server': {'24_automation/01_session_automation.sh', '23_browser_container/03_managed_talo.sh'},
+        expected = {'server': {'24_automation/01_session_automation.sh'},
                     'webui': {'24_automation/02_web_entry.sh'}, 'tui': {'24_automation/03_tui_entry.sh'}}
         for category, cases in expected.items():
             tasks = selected['categories'][category]['scenarios']['include']
@@ -92,108 +92,27 @@ class ChangeScopeTests(unittest.TestCase):
                      'talos-rs/crates/common/fs/src/rooted.rs',
                      'talos-rs/crates/orchestration/service/src/fs/preview.rs',
                      'talos-rs/crates/orchestration/service/src/service/file_preview.rs',
-                     'talos-rs/crates/gateway/http/src/server/file_preview.rs',
-                     'talos-rs/crates/common/agent-client/src/environment.rs']:
+                     'talos-rs/crates/gateway/http/src/server/file_preview.rs']:
             selected = impact([path])
             self.assertIn('case:21_resource_preview/01_web_preview', selected.targets['webui'])
             self.assertIn('case:21_resource_preview/02_desktop_preview', selected.targets['desktop'])
     def test_server_container_case_selects_packaged_products_and_web_inputs(self):
         result = plan(['talos-e2e/scenarios/23_browser_container/02_docker_server.sh'])
         tasks = result['categories']['server']['scenarios']['include']
-        self.assertEqual(len(tasks), 2)
-        by_case = {tuple(task['cases']): task for task in tasks}
-        task = by_case[('23_browser_container/02_docker_server.sh',)]
-        managed = by_case[('23_browser_container/03_managed_talo.sh',)]
+        self.assertEqual(len(tasks), 1)
+        task = tasks[0]
+        self.assertEqual(task['cases'], ['23_browser_container/02_docker_server.sh'])
         self.assertEqual(task['images'], ['server'])
-        self.assertEqual(managed['images'], ['server', 'worker'])
-        self.assertTrue(managed['chrome'])
-        self.assertEqual(set(task['binaries']), {'server', 'cli', 'worker', 'sandbox'})
+        self.assertEqual(set(task['binaries']), {'server', 'cli', 'connections', 'sandbox'})
         self.assertTrue(task['docker'] and task['node'])
         self.assertIn('talos-app/web', task_roots(task))
-        self.assertEqual(result['categories']['desktop']['scenarios']['include'][0]['cases'],
-                         ['23_browser_container/01_docker_worker.sh'])
-        helper = impact(['talos-e2e/scripts/browser-worker/server.py'])
+        self.assertEqual(result['categories']['desktop']['scenarios']['include'], [])
+        helper = impact(['talos-e2e/scripts/browser-runtime/server.py'])
         self.assertEqual(helper.targets['server'], SERVER_CONTAINER_CASES)
         self.assertEqual(helper.targets['desktop'],
                          client_group_targets('20_browser_workspace')['desktop'] |
                          client_group_targets('23_browser_container')['desktop'])
         self.assertFalse(helper.rust or helper.frontend)
-
-    def test_native_talo_journey_follows_renderer_and_media_changes(self):
-        target = 'case:23_browser_container/03_managed_talo'
-        for path in ('talos-app/desktop/src/ipc-guard.ts', 'talos-app/desktop/src/desktop-server-requests.ts',
-                     'talos-app/desktop/src/desktop-ipc.ts', 'talos-app/desktop/src/control-plane.ts',
-                     'talos-app/desktop/src/file-preview-protocol.ts', 'talos-app/web/src/shared/api/product-queries.ts',
-                     'talos-app/web/src/shared/api/desktop-product-owner.ts', 'talos-app/web/src/shared/api/computer-target.ts',
-                     'talos-app/web/src/features/chat/api.ts', 'talos-app/web/src/features/automation/useSessionAutomation.ts',
-                     'talos-app/web/src/pages/home/TaloPage.tsx', 'talos-rs/crates/app/talos-base/src/desktop_cloud.rs',
-                     'talos-app/web/src/features/chat/hooks/useChatSession.ts', 'talos-app/web/src/features/chat/hooks/useSessionStreaming.ts',
-                     'talos-app/web/src/features/chat/components/useComposerAttachments.ts',
-                     'talos-app/web/src/features/files/api.ts', 'talos-app/web/src/shared/api/client.ts',
-                     'talos-app/web/src/features/files/components/FilePreview.tsx',
-                     'talos-app/web/src/features/files/hooks/useFileMetadata.ts',
-                     'talos-app/web/src/features/files/hooks/useFilesPage.ts', 'talos-app/web/src/pages/files/FilesPage.tsx',
-                     'talos-app/web/src/features/files/hooks/useFilePreview.ts', 'talos-app/web/src/shared/lib/open-resource.ts',
-                     'talos-app/web/src/pages/chat/useChatSessionComposer.ts',
-                     'talos-app/web/src/pages/chat/ChatHomePage.tsx',
-                     'talos-app/web/src/features/automation/composer-entry.ts',
-                     'talos-app/web/src/features/chat/components/ChatComposer.tsx',
-                     'talos-app/ts-sdk/packages/browser/src/index.ts', 'talos-app/ts-sdk/packages/core/src/file-preview.ts',
-                     'talos-app/ts-sdk/packages/core/src/client.ts',
-                     'talos-rs/crates/gateway/app-server/src/runtime/subscriptions.rs'):
-            self.assertIn(target, impact([path]).targets['server'], path)
-        self.assertEqual(impact(['talos-e2e/scripts/managed-talo/native_desktop.py']).targets['server'], {target})
-
-    def test_managed_talo_full_topology_stays_local(self):
-        result = plan([
-            'talos-e2e/scenarios/25_managed_talo/05_kubernetes_recovery_desktop.sh',
-            'talos-e2e/scripts/browser-worker/managed_talo.py',
-        ])
-        hosted = {case for category in result['categories'].values()
-                  for task in category['scenarios']['include'] for case in task['cases']}
-        self.assertIn('23_browser_container/03_managed_talo.sh', hosted)
-        self.assertFalse(any(case.startswith('25_managed_talo/') for case in hosted))
-
-    def test_authenticated_worker_owner_case_follows_cross_client_inputs_once(self):
-        paths = [
-            'talos-rs/crates/app/talos-base/src/application_native_jobs.rs',
-            'talos-rs/crates/app/talos-base/src/application_sync.rs',
-            'talos-rs/crates/infra/auth/src/cloud.rs',
-            'talos-rs/crates/infra/automation/src/lib.rs',
-            'talos-rs/crates/common/types/src/builtin_job.rs',
-            'talos-rs/crates/orchestration/store/src/node/store.rs',
-            'talos-app/web/src/pages/automation/AutomationPage.tsx',
-            'talos-app/web/src/pages/computers/ComputersPage.tsx',
-            'talos-app/web/src/features/computers/ComputerDesktop.tsx',
-            'talos-app/desktop/src/app-server-controller.ts',
-            'talos-app/ts-sdk/packages/browser/src/client.ts',
-            'talos-e2e/scripts/browser-worker/owner_controls_issuer.py',
-            'talos-e2e/scripts/computer_workspace/desktop-host.ts',
-            'deploy/docker/talos-worker/chromium-seccomp.json',
-        ]
-        for path in paths:
-            self.assertIn(OWNER_CONTROLS_TARGET, impact([path]).targets['server'], path)
-        result = plan(paths)
-        matching = [(category, task) for category, value in result['categories'].items()
-                    for task in value['scenarios']['include'] if task['targets'] == OWNER_CONTROLS_TARGET]
-        self.assertEqual(len(matching), 1)
-        category, task = matching[0]
-        self.assertEqual(category, 'server')
-        self.assertEqual(task['images'], ['server'])
-        self.assertEqual(set(task['binaries']), {'server', 'cli', 'worker', 'sandbox', 'app_server'})
-        self.assertTrue(task['chrome'] and task['caddy'] and task['node'] and task['docker'])
-        self.assertIn('deploy/docker/talos-worker/chromium-seccomp.json', task_roots(task))
-
-    def test_authenticated_worker_owner_case_ignores_unrelated_changes(self):
-        for path in [
-            'docs/architecture/CLIENT_ARCHITECTURE.md',
-            'talos-rs/apps/tui/src/input.rs',
-            'talos-app/web/src/features/settings/Appearance.tsx',
-            'talos-e2e/scenarios/23_browser_container/02_docker_server.sh',
-        ]:
-            self.assertNotIn(OWNER_CONTROLS_TARGET, impact([path]).targets['server'], path)
-        standalone = impact(['talos-e2e/scenarios/23_browser_container/04_authenticated_worker_owner.sh'])
-        self.assertEqual(standalone.targets['server'], {OWNER_CONTROLS_TARGET})
 
     def test_running_turn_snapshot_and_render_owners_select_the_json_browser_case(self):
         for path in ['talos-app/web/src/features/chat/hooks/useSessionTimelineEvents.ts',
@@ -258,11 +177,11 @@ class ChangeScopeTests(unittest.TestCase):
         for path in ['build/container/install-runtime.sh', 'build/container/prepare-browser.sh']:
             selected = impact([path])
             self.assertEqual(selected.targets['server'], CONTAINER_CASES['server'])
-            self.assertEqual(selected.targets['desktop'], {'case:23_browser_container/01_docker_worker'})
+            self.assertEqual(selected.targets['desktop'], CONTAINER_CASES['desktop'])
             self.assertFalse(selected.rust or selected.frontend or selected.installer)
-        for path in ['build/server/Dockerfile', 'build/worker/browser/desktop/start.sh',
+        for path in ['build/server/Dockerfile', 'build/runtime/browser/desktop/start.sh',
                      'talos-rs/crates/action/plugin/src/manager/mcp.rs',
-                     'talos-rs/crates/app/talos-worker/src/browser_host.rs',
+                     'talos-rs/crates/orchestration/service/src/runtime/browser_host.rs',
                      'talos-rs/apps/tui/src/input.rs']:
             self.assertTrue(SERVER_CONTAINER_CASES <= impact([path]).targets['server'], path)
 
@@ -303,16 +222,13 @@ class ChangeScopeTests(unittest.TestCase):
             case = next(task for task in tasks if '05_cli/exec_image_evidence.sh' in task['cases'])
             self.assertIn('cli', case['binaries'])
 
-    def test_shared_plugin_cli_fixture_selects_both_worker_consumers(self):
+    def test_shared_plugin_cli_fixture_selects_cli_consumer(self):
         result = plan(['talos-e2e/scripts/plugin_cli.py'])
-        for category, case, binaries in [
-            ('tui', '05_cli/plugin_lifecycle.sh', {'cli'}),
-            ('desktop', '23_browser_container/01_docker_worker.sh', {'server', 'cli'}),
-        ]:
-            tasks = result['categories'][category]['scenarios']['include']
-            task = next(task for task in tasks if case in task['cases'])
-            self.assertTrue(binaries <= set(task['binaries']))
-            self.assertEqual(task['docker'], category == 'desktop')
+        tasks = result['categories']['tui']['scenarios']['include']
+        task = next(task for task in tasks if '05_cli/plugin_lifecycle.sh' in task['cases'])
+        self.assertTrue({'cli'} <= set(task['binaries']))
+        self.assertFalse(task['docker'])
+        self.assertEqual(result['categories']['desktop']['scenarios']['include'], [])
 
     def test_tui_leaf_selects_only_tui(self):
         result = impact(['talos-rs/apps/tui/src/render/chat_lines.rs'])
@@ -378,7 +294,7 @@ class ChangeScopeTests(unittest.TestCase):
         result = impact(['talos-app/ts-sdk/packages/core/src/client.ts'])
         self.assertIn('talos-desktop', result.frontend)
         self.assertFalse(result.rust or result.installer)
-        self.assertIn('case:23_browser_container/01_docker_worker', result.targets['desktop'])
+        self.assertIn('case:20_browser_workspace/03_desktop_browser', result.targets['desktop'])
 
     def test_docs_templates_skip_heavy_but_unknown_product_does_not(self):
         for path in ['docs/guide.md', 'talos-rs/README.md', '.github/ISSUE_TEMPLATE/agent-task.yml']:
@@ -407,7 +323,7 @@ class ChangeScopeTests(unittest.TestCase):
         targets = {t['targets'] for c in selected['categories'].values() for t in c['scenarios']['include']}
         self.assertTrue(set(SERVER_TARGETS.values()) <= targets)
         self.assertIn(TUI_TARGET, targets)
-        self.assertEqual(set(selected['build']['binaries']), {'server','cli','app_server','test_client','worker','sandbox'})
+        self.assertEqual(set(selected['build']['binaries']), {'server','cli','app_server','test_client','connections','sandbox'})
         self.assertTrue(selected['installer'] and selected['mcp'])
 
     def test_only_owned_version_values_are_normalized(self):

@@ -1,6 +1,5 @@
 """Exercise sidebar pinning against the real Server while its Turn is running."""
 import json
-import sqlite3
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect
@@ -56,19 +55,14 @@ def capture_running_row_states(page, session_id, report):
     return result
 
 
-def verify_session_pinning(page, origin, database, session_id, project_name, report):
+def verify_session_pinning(page, origin, read_session, session_id, project_name, report):
     def record():
-        with sqlite3.connect(f'file:{database}?mode=ro', uri=True) as db:
-            row = db.execute(
-                'SELECT pinned, last_activity FROM sessions WHERE session_key = ?',
-                (session_id,),
-            ).fetchone()
-            active = db.execute(
-                'SELECT turn_id FROM agent_active_turns WHERE session_id = ?',
-                (session_id,),
-            ).fetchone()
-        assert row is not None and active is not None, 'Acceptance requires a running Turn'
-        return row
+        path = f'/v1/sessions/{session_id}'
+        session = read_session(path)['session']
+        active = read_session(path + '/active-turn')['activeTurn']
+        assert session['id'] == session_id and active is not None, 'Acceptance requires a running Turn'
+        assert active['identity']['sessionId'] == session_id
+        return session['pinned'], session['lastActivity']
 
     def patch_response(response):
         return response.request.method == 'PATCH' and urlsplit(response.url).path == f'/v1/sessions/{session_id}'

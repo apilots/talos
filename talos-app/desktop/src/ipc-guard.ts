@@ -1,12 +1,10 @@
 import type { AppProtocol } from "@talos/sdk-core";
 
 type ParamGuard = (params: unknown) => boolean;
-// The host owns enrollment and credential delivery. The Server SDK owns managed Worker lifecycle.
+// The host owns enrollment and credential delivery.
 export type DesktopRendererMethod = Exclude<
   AppProtocol.ClientMethod,
-  | "initialize" | "computer/local" | "computer/create" | "computer/rotateCredential"
-  | "computer/readManagedWorker" | "computer/createManagedWorker" | "computer/startManagedWorker" | "computer/stopManagedWorker"
-  | "computer/resetManagedWorker" | "computer/deleteManagedWorker"
+  "initialize" | "computer/local" | "computer/create" | "computer/rotateCredential"
 >;
 
 const mcpDefinitionRef = (value: unknown) => isRecord(value) && value.type === "plugin" && typeof value.installId === "string";
@@ -33,8 +31,7 @@ const gitWorktreeManageParams = (params: unknown) => {
   return (action === "status" || action === "list" || action === "unbind") && checkout === undefined;
 };
 const fsDirectoryReadParams = (params: unknown) =>
-  isRecord(params) && (params.path == null || typeof params.path === "string") &&
-  (params.wakeIfSleeping == null || typeof params.wakeIfSleeping === "boolean");
+  isRecord(params) && (params.path == null || typeof params.path === "string");
 const fsDirectoryCreateParams = (params: unknown) =>
   hasString(params, "parent") && hasString(params, "name");
 const fileUploadParams = (params: unknown) =>
@@ -198,8 +195,8 @@ const DESKTOP_RENDERER_METHOD_GUARDS = {
   "agent/create": agentCreateParams,
   "agent/update": agentUpdateParams,
   "agent/delete": agentDeleteParams,
-  "desktop/workerIdentity": (params) => params === null || params === undefined,
-  "desktop/workerEnroll": (params) => isRecord(params) && (params.nodeId === undefined || params.nodeId === null || typeof params.nodeId === "string"),
+  "desktop/computerIdentity": (params) => params === null || params === undefined,
+  "desktop/computerEnroll": (params) => isRecord(params) && (params.nodeId === undefined || params.nodeId === null || typeof params.nodeId === "string"),
   "computer/list": (params) => isRecord(params) &&
     [params.query, params.cursor].every((value) => value == null || typeof value === "string") &&
     (params.limit == null || (typeof params.limit === "number" && Number.isInteger(params.limit) && params.limit >= 0)),

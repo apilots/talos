@@ -42,7 +42,7 @@ async function show(locale = "en", props: Partial<ComponentProps<typeof Computer
   });
   const onOpen = vi.fn();
   const result = render(<QueryClientProvider client={queries}><I18nextProvider i18n={i18n}>
-    <ComputerInspector nodeId={node.nodeId} localId="manager-a" controlPlane="https://server.example" onOpen={onOpen} onDeleted={vi.fn()} {...props} />
+    <ComputerInspector nodeId={node.nodeId} localId="manager-a" connectionsHub="https://server.example" onOpen={onOpen} onDeleted={vi.fn()} {...props} />
   </I18nextProvider></QueryClientProvider>);
   return { ...result, onOpen };
 }
@@ -53,9 +53,9 @@ it("opens only the successfully loaded Computer and allows renaming", async () =
   expect(onOpen).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Open computer" }));
   expect(onOpen).toHaveBeenCalledExactlyOnceWith(node.nodeId);
-  fireEvent.change(screen.getByRole("textbox", { name: "Rename" }), { target: { value: "Renamed worker" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Rename" }), { target: { value: "Renamed computer" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  await vi.waitFor(() => expect(mocks.rename).toHaveBeenCalledExactlyOnceWith({ nodeId: node.nodeId, displayName: "Renamed worker" }));
+  await vi.waitFor(() => expect(mocks.rename).toHaveBeenCalledExactlyOnceWith({ nodeId: node.nodeId, displayName: "Renamed computer" }));
 });
 
 it("renders listed metadata while detail is pending without granting management actions", async () => {
@@ -108,7 +108,7 @@ it.each(["en", "zh-CN"])("keeps local hardware and runtime visible without grant
   const local = { ...topologyNodes[0], nodeId: node.nodeId, displayName: "Local hardware", ownerUserId: "alice",
     systemInfo: { os: "macOs" as const, osVersion: "macOS", architecture: "aarch64", hostname: "local-host",
       cpuModel: "Local CPU", logicalCpuCount: 8, memoryBytes: 16 * 1024 ** 3, boardModel: null,
-      graphics: [], networkInterfaces: [], workerVersion: "0.1.19" },
+      graphics: [], networkInterfaces: [], runtimeVersion: "0.1.19" },
   };
   const { onOpen } = await show(locale, { localId: node.nodeId, localNode: local, localRuntime: { kind: "ready", message: null } });
   const labels = computerResources[locale as keyof typeof computerResources];
@@ -122,10 +122,10 @@ it.each(["en", "zh-CN"])("keeps local hardware and runtime visible without grant
 });
 
 it("retains directory ownership and access status over a synthetic local row", async () => {
-  const local = { ...node, displayName: "This computer", mode: "embedded" as const, ownerUserId: null, status: "enabled" as const };
+  const local = { ...node, displayName: "This computer", mode: "local" as const, ownerUserId: null, status: "enabled" as const };
   const systemInfo: AppProtocol.NodeSystemInfo = { os: "macOs", osVersion: "macOS", architecture: "aarch64", hostname: "registered-host",
     cpuModel: null, logicalCpuCount: 8, memoryBytes: 16 * 1024 ** 3, boardModel: null,
-    graphics: [], networkInterfaces: [], workerVersion: "0.1.19" };
+    graphics: [], networkInterfaces: [], runtimeVersion: "0.1.19" };
   mocks.read.mockReturnValue({ data: { ...node, displayName: "Registered local", status: "disabled", systemInfo }, error: null, refetch: mocks.retry });
   await show("en", { localId: node.nodeId, localNode: local, localRuntime: { kind: "ready", message: null } });
   expect(screen.getByRole("heading", { name: "Registered local" })).toBeVisible();

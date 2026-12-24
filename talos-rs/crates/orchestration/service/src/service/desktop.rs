@@ -48,19 +48,18 @@ impl TalosService {
         actor: &Actor,
         request: DesktopOpenRequest,
     ) -> TalosResult<DesktopViewGrant> {
-        if actor.auth_disabled && request.node_id != "embedded" {
+        if actor.auth_disabled && request.node_id != LOCAL_COMPUTER_ID {
             return Err(denied());
         }
         let node_id = self
             .connect_selected_computer(actor, &request.node_id)
             .await?;
-        if actor.auth_disabled && node_id != "embedded" {
+        if actor.auth_disabled && node_id != LOCAL_COMPUTER_ID {
             return Err(denied());
         }
-        let _admission = self.nodes.acquire_managed_worker(actor, &node_id).await?;
         let environment = self.access.desktop_environment(actor, &node_id).await?;
         let snapshot = environment
-            .snapshot(crate::access::worker_environment_context(actor))
+            .snapshot(crate::access::environment_context(actor))
             .await?;
         if let BrowserDisplayCapability::Unavailable { reason } = snapshot.display {
             return Err(TalosError::localized(
@@ -88,7 +87,7 @@ impl TalosService {
             controller_id: request.controller_id,
             input_epoch: request.input_epoch,
         };
-        agent_protocol::desktop_pb::validate_binding(&binding)?;
+        agent_protocol::validate_binding(&binding)?;
         let ingress = self.desktop_ingress()?;
         let reservation = ingress
             .reserve(actor, node_id.clone(), binding.clone())
@@ -96,8 +95,8 @@ impl TalosService {
         let result = async {
             environment
                 .open(
-                    crate::access::worker_environment_context(actor),
-                    WorkerDesktopOpen {
+                    crate::access::environment_context(actor),
+                    DesktopSessionOpen {
                         binding: binding.clone(),
                         nonce: reservation.nonce,
                     },
@@ -177,7 +176,7 @@ impl TalosService {
             || actor.user_id != route.actor.user_id
             || expected_stream.is_some_and(|stream| stream != route.binding.stream_id)
             || actor.auth_disabled != route.actor.auth_disabled
-            || (actor.auth_disabled && route.node_id != "embedded")
+            || (actor.auth_disabled && route.node_id != LOCAL_COMPUTER_ID)
         {
             return Err(denied());
         }
@@ -186,7 +185,7 @@ impl TalosService {
             .desktop_environment(actor, &route.node_id)
             .await?;
         let snapshot = environment
-            .snapshot(crate::access::worker_environment_context(actor))
+            .snapshot(crate::access::environment_context(actor))
             .await?;
         if !snapshot.enabled
             || snapshot.control.generation != route.binding.generation

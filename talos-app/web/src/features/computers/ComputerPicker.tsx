@@ -13,7 +13,7 @@ export function ComputerPicker({ total, localNode, localRuntime, onSelect }: {
   const { t } = useTranslation(["computers", "common"]);
   const [search, setSearch] = useState("");
   const list = useComputerList(search.trim());
-  const directory = list.data?.pages.flatMap((page) => page.data).filter(node => node.managedWorkerPhase == null) ?? [];
+  const directory = list.data?.pages.flatMap((page) => page.data) ?? [];
   const nodes = localNode ? [localNode, ...directory.filter(node => node.nodeId !== localNode.nodeId)] : directory;
   const searchLabel = t("computers:home.searchPersonal");
 

@@ -54,7 +54,7 @@ pub struct KernelAgentProviderParams {
 }
 
 /// The existing product-owned ports bound for one invocation. Workspace files,
-/// model routing and private artifacts remain owned by the Worker.
+/// model routing and private artifacts remain owned by the execution runtime.
 #[derive(Clone)]
 pub struct KernelExecutionResources {
     pub session_history_reader: Arc<dyn SessionHistoryReader>,
@@ -62,7 +62,7 @@ pub struct KernelExecutionResources {
     pub attachment_reader: Arc<dyn AttachmentReader>,
     pub tool_executor: Arc<dyn ToolExecutorPort>,
 }
-/// A Worker resolves an immutable set of ports before each invocation. The
+/// The execution runtime resolves an immutable set of ports before each invocation. The
 /// Provider does not interpret RPC routes, credentials or coordinator identity.
 pub type KernelResourceResolver =
     Arc<dyn Fn(&AgentSessionContext) -> AgentResult<KernelExecutionResources> + Send + Sync>;
@@ -129,7 +129,7 @@ impl KernelAgentProvider {
         })
     }
 
-    /// Install the Worker's invocation resolver. Cached Session handles retain
+    /// Install the runtime's invocation resolver. Cached Session handles retain
     /// their binding and artifacts while each execution gets its own port handles.
     #[must_use]
     pub fn with_resource_resolver(mut self, resolver: KernelResourceResolver) -> Self {
@@ -137,7 +137,7 @@ impl KernelAgentProvider {
         self
     }
 
-    /// Snapshot the already-bound ports for this Session invocation. The Worker
+    /// Snapshot the already-bound ports for this Session invocation. The runtime
     /// resolver owns routing and reports failures; this Provider retains its
     /// original ports when no binding is configured and creates no transport.
     pub(crate) fn resources_for(&self, context: &AgentSessionContext) -> AgentResult<Self> {
@@ -152,7 +152,7 @@ impl KernelAgentProvider {
         Ok(provider)
     }
 
-    /// Bind the Worker's configured auxiliary model without exposing it to Harness.
+    /// Bind the runtime's configured auxiliary model without exposing it to Harness.
     #[must_use]
     pub fn with_memory_model(mut self, model: crate::dream_memory::MemoryModel) -> Self {
         self.memory_model = Some(model);
@@ -160,7 +160,7 @@ impl KernelAgentProvider {
     }
 
     /// Publishes a validated node-local configuration between invocations.
-    /// The Worker must hold its execution write gate across preparation and publication.
+    /// The runtime must hold its execution write gate across preparation and publication.
     /// Existing Session handles share this configuration; no Session history is replaced.
     pub fn reload_kernel_config(&self, config: AgentKernelConfig) {
         *self

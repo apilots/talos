@@ -1,13 +1,12 @@
 use talos_types::{ModelRef, ModelUsageKind, StopReason, TokenUsage};
 
 use super::{
-    DatabaseProfileStore, ModelCallUsageUpdate, ProfileModelUsageSummary, ProfileStore,
-    ProfileUsageUpdate, TurnUsageUpdate,
+    ModelCallUsageUpdate, ProfileModelUsageSummary, ProfileStore, ProfileUsageUpdate,
+    SqliteProfileStore, TurnUsageUpdate,
 };
 
-async fn store() -> DatabaseProfileStore {
-    let storage = crate::sqlite_helpers::in_memory_sqlite().await.unwrap();
-    DatabaseProfileStore::new(&storage)
+async fn store() -> SqliteProfileStore {
+    SqliteProfileStore::in_memory().await.unwrap()
 }
 
 fn usage(input_tokens: u32, output_tokens: u32) -> TokenUsage {
@@ -123,12 +122,11 @@ async fn model_call_usage_reuses_profile_aggregates_without_changing_session_cou
     let models = store.model_usage("user-1", 2).await.unwrap();
     assert_eq!(models.len(), 1);
     assert_eq!(models[0].usage, expected);
-    let kinds = sqlx::query_scalar::<_, String>(
-        "SELECT usage_kind FROM profile_turn_usage ORDER BY id ASC",
-    )
-    .fetch_all(store.storage.pool())
-    .await
-    .unwrap();
+    let kinds =
+        sqlx::query_scalar::<_, String>("SELECT usage_kind FROM turn_usage ORDER BY id ASC")
+            .fetch_all(store.storage.pool())
+            .await
+            .unwrap();
     assert_eq!(kinds, ["turn", "dream", "dream"]);
 }
 
@@ -391,16 +389,14 @@ async fn deletion_keeps_recent_and_unfinished_usage() {
     assert_eq!(store.delete_finalized_before(200, 1).await.unwrap(), 1);
     assert_eq!(store.delete_finalized_before(200, 10).await.unwrap(), 1);
 
-    let finalized: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM profile_turn_usage WHERE finalized = 1")
-            .fetch_one(store.storage.pool())
-            .await
-            .unwrap();
-    let unfinished: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM profile_turn_usage WHERE finalized = 0")
-            .fetch_one(store.storage.pool())
-            .await
-            .unwrap();
+    let finalized: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM turn_usage WHERE finalized = 1")
+        .fetch_one(store.storage.pool())
+        .await
+        .unwrap();
+    let unfinished: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM turn_usage WHERE finalized = 0")
+        .fetch_one(store.storage.pool())
+        .await
+        .unwrap();
     assert_eq!(finalized, 1);
     assert_eq!(unfinished, 1);
 }

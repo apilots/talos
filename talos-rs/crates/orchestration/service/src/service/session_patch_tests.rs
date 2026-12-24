@@ -1,4 +1,6 @@
 use super::*;
+use talos_storage::Storage;
+use talos_store::agent::AgentStore;
 
 #[tokio::test]
 async fn personal_conversation_rejects_directory_writes_before_persistence() {
@@ -18,20 +20,19 @@ async fn personal_conversation_rejects_directory_writes_before_persistence() {
         .await
         .unwrap();
     let original = store.get_session_record(session_id).await.unwrap().unwrap();
-    talos_store::personal_agent::StorageAgentMetadataStore::new(storage)
-        .observe(
-            &original.execution_node_id,
-            &[agent_protocol::AgentDefinitionObservation {
-                agent_id: original.agent_id.clone(),
-                conversation_session_id: Some(session_id.into()),
-                name: "Personal Agent".into(),
-                enabled: true,
-                provider_kind: talos_types::AgentProviderKind::Kernel,
-                provider_available: true,
-                definition_revision: 1,
-                system: false,
-            }],
-        )
+    let _ = original;
+    storage.execute("INSERT INTO agent_nodes(node_id,display_name,created_at,updated_at) VALUES('local','Local',0,0)", &[]).await.unwrap();
+    talos_store::agent::SqliteAgentStore::new(storage)
+        .observe(&[agent_protocol::AgentDefinitionObservation {
+            agent_id: original.agent_id.clone(),
+            conversation_session_id: Some(session_id.into()),
+            name: "Agent".into(),
+            enabled: true,
+            provider_kind: talos_types::AgentProviderKind::Kernel,
+            provider_available: true,
+            definition_revision: 1,
+            system: false,
+        }])
         .await
         .unwrap();
     let directory = tempfile::tempdir().unwrap();
@@ -74,10 +75,9 @@ async fn personal_conversation_rejects_directory_writes_before_persistence() {
         )
         .await
         .unwrap();
-    assert!(store
-        .get_session_record(session_id)
+    assert!(service
+        .get_session(&actor, session_id)
         .await
-        .unwrap()
         .unwrap()
         .current_directory
         .is_none());
@@ -154,35 +154,66 @@ async fn patch_session_updates_permission_mode_when_idle() {
 }
 
 #[tokio::test]
-async fn patch_session_rejects_running_active_turn() {
-    let (service, store) = test_application_mode(TestAgentExecutionMode::ExecutionFailed).await;
+async fn patch_session_uses_execution_activity_without_a_projection() {
+    let (service, _) = test_application_mode(TestAgentExecutionMode::ExecutionStateActive).await;
     let actor = Actor::regular("member-user");
     service
         .create_http_session(&actor, "session-patch-active")
         .await
-        .expect("session should be created");
-    let identity = talos_agent_api::AgentTurnRef::new("session-patch-active", "turn-existing");
-    let message = crate::turn::completed_agent_user_input(
-        &identity.turn_id,
-        "message-existing",
-        crate::test_support::test_user_input("active"),
-        1,
-    )
-    .expect("canonical User message should be valid");
-    crate::test_support::commit_test_running_turn(store.as_ref(), identity, message).await;
-
+        .unwrap();
     let error = service
         .patch_session(&actor, "session-patch-active", SessionPatch::default())
         .await
-        .expect_err("active session patch should be rejected");
-
+        .unwrap_err();
     assert!(error.is_code(talos_error::ErrorCode::ActiveTurnRunning));
+}
+
+#[tokio::test]
+async fn idle_execution_allows_binding_update() {
+    let (service, _store, journal) = test_application_with_execution(
+        TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
+        Arc::new(TestAgentCoordinator {}),
+        configured_test_config(),
+    )
+    .await;
+    let actor = Actor::regular("member-user");
+    service
+        .create_http_session(&actor, "session-patch-active")
+        .await
+        .unwrap();
+    assert!(journal
+        .active_turn_state("session-patch-active")
+        .await
+        .unwrap()
+        .is_none());
+
+    let mode = talos_types::UserPermissionMode::AskForApproval;
+    let updated = service
+        .patch_session(
+            &actor,
+            "session-patch-active",
+            SessionPatch {
+                conf: Some(talos_types::SessionConf {
+                    user_permission_mode: Some(mode),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.effective_mode, Some(mode));
 }
 
 #[tokio::test]
 async fn patch_session_toggles_pinned_while_active_turn_is_running_without_updating_last_activity()
 {
-    let (service, store) = test_application_mode(TestAgentExecutionMode::ExecutionFailed).await;
+    let (service, store, journal) = test_application_with_execution(
+        TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
+        Arc::new(TestAgentCoordinator {}),
+        configured_test_config(),
+    )
+    .await;
     let actor = Actor::regular("member-user");
     let created = service
         .create_http_session(&actor, "session-pin-active")
@@ -198,7 +229,17 @@ async fn patch_session_toggles_pinned_while_active_turn_is_running_without_updat
         1,
     )
     .expect("canonical User message should be valid");
-    crate::test_support::commit_test_running_turn(store.as_ref(), identity, message).await;
+    let events = crate::test_support::canonical_user_admission(identity.clone(), message, 1, true);
+    seed_execution_fixture(&service, store.as_ref(), journal.as_ref(), events, None).await;
+    assert_eq!(
+        journal
+            .active_turn_state(&identity.session_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .0,
+        identity
+    );
 
     let pinned = service
         .patch_session(

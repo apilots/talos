@@ -1,14 +1,19 @@
-import { selectionClasses } from "@/shared/ui/controlStyles";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Save, Search } from "lucide-react";
 
 import { useConnectionSettings } from "@/features/connection";
-import { formatMemoryDate, useMemoryPage } from "@/features/memory";
+import {
+  formatMemoryDate,
+  MemoryErrorAlert,
+  MemoryFileListPanel,
+  useMemoryPage,
+} from "@/features/memory";
 import { MarkdownRenderer } from "@/widgets/message-list/MarkdownRenderer";
 import { Button } from "@/shared/ui/Button";
 import { Input, Textarea } from "@/shared/ui/Input";
 import { Panel } from "@/shared/ui/Panel";
+import { selectionClasses } from "@/shared/ui/controlStyles";
 
 type MemoryViewMode = "preview" | "edit";
 
@@ -30,14 +35,21 @@ export function MemoryPage() {
     setEditorContent,
     selectDate,
     selectMemory,
+    retryList,
+    retryDetail,
+    retrySearch,
     saveCurrent,
     isDirty,
     isLoadingList,
+    isFetchingList,
     isLoadingDetail,
+    isFetchingDetail,
     isLoadingMemory,
     isSearching,
     isSearchPending,
     isSaving,
+    listError,
+    detailError,
     searchError,
     memoryError,
     saveError,
@@ -83,48 +95,34 @@ export function MemoryPage() {
                   {showingSearch
                     ? searchBusy
                       ? t("memory:searching")
-                      : t("memory:searchResultsCount", { count: searchResults.length })
-                    : t("memory:fileCount", { count: files.length })}
+                      : searchError
+                        ? "—"
+                        : t("memory:searchResultsCount", { count: searchResults.length })
+                    : isLoadingList
+                      ? t("common:loading")
+                      : listError
+                        ? "—"
+                        : t("memory:fileCount", { count: files.length })}
                 </div>
               </div>
             </div>
           </Panel>
 
           <div className="grid gap-6 xl:grid-cols-[348px_minmax(0,1fr)]">
-            <div className="space-y-4">
-              <Panel className="rounded-[var(--radius-panel)] border-border/70 bg-card/[0.78] p-2.5">
-                <div className="mb-2 flex items-center justify-between px-2 pt-2 text-[11px] uppercase tracking-[0.22em] text-muted/80">
-                  {showingSearch ? t("memory:matchingFiles") : t("memory:recentFiles")}
-                  <span className="rounded-[var(--radius-control)] border border-border/65 bg-background/65 px-2 py-0.5 text-[10px] tracking-[0.16em]">
-                    {listDates.length}
-                  </span>
-                </div>
-                <div className="space-y-1">
-                  {isLoadingList ? (
-                    <div className="px-3 py-4 text-sm text-muted">{t("common:loading")}</div>
-                  ) : listDates.length === 0 ? (
-                    <div className="px-3 py-4 text-sm text-muted">{t("memory:noMemoryDetail")}</div>
-                  ) : (
-                    listDates.map((date) => (
-                      <button
-                        className={[
-                          "w-full rounded-[var(--radius-control)] border px-3.5 py-3 text-left transition",
-                          selectedDate === date
-                            ? `shadow-none ${selectionClasses.selected} ${selectionClasses.border}`
-                            : `border-transparent hover:border-border/60 ${selectionClasses.idle}`,
-                        ].join(" ")}
-                        key={date}
-                        onClick={() => selectDate(date)}
-                        type="button"
-                      >
-                        <div className="font-medium">{date}</div>
-                        <div className="mt-1 text-xs text-muted">{t("memory:dailyMemory")}</div>
-                      </button>
-                    ))
-                  )}
-                </div>
-              </Panel>
-            </div>
+            <MemoryFileListPanel
+              isFetchingList={isFetchingList}
+              isLoadingList={isLoadingList}
+              isSearching={isSearching}
+              listDates={listDates}
+              listError={listError}
+              onRetryList={() => void retryList()}
+              onRetrySearch={() => void retrySearch()}
+              onSelectDate={selectDate}
+              searchBusy={searchBusy}
+              searchError={searchError}
+              selectedDate={selectedDate}
+              showingSearch={showingSearch}
+            />
 
             <Panel className="rounded-[var(--radius-panel)] border-border/75 bg-card/90 p-5">
               {showingSearch ? (
@@ -171,16 +169,19 @@ export function MemoryPage() {
                           </Button>
                         </div>
                         <div className="mt-3 text-sm leading-6 text-ink">
-                          <MarkdownRenderer className="markdown-body prose prose-sm max-w-none" text={selectedMemory.body} />
+                          <MarkdownRenderer hideMetadata className="markdown-body prose prose-sm max-w-none" text={selectedMemory.body} />
                         </div>
                       </div>
                     ) : null}
                     {searchError ? (
-                      <div className="rounded-[var(--radius-control)] border border-danger/20 bg-danger/5 px-3.5 py-3 text-sm text-danger">
-                        {searchError}
-                      </div>
+                      <MemoryErrorAlert
+                        disabled={isSearching}
+                        message={searchError}
+                        onRetry={() => void retrySearch()}
+                        retryLabel={t("common:retryNow")}
+                      />
                     ) : null}
-                    {searchResults.length === 0 && !searchBusy ? (
+                    {searchResults.length === 0 && !searchBusy && !searchError ? (
                       <div className="rounded-[var(--radius-control)] border border-dashed border-border/65 bg-background/[0.38] px-3.5 py-4 text-sm text-muted">
                         {t("memory:nothingMatched")}
                       </div>
@@ -206,6 +207,19 @@ export function MemoryPage() {
                     )}
                   </div>
                 </div>
+              ) : detailError ? (
+                <div>
+                  <div className="text-xs uppercase tracking-[0.22em] text-muted">{selectedDate}</div>
+                  <MemoryErrorAlert
+                    className="mt-4 space-y-3 rounded-[var(--radius-control)] border border-danger/20 bg-danger/5 px-4 py-4 text-sm text-danger"
+                    disabled={isFetchingDetail}
+                    message={detailError}
+                    onRetry={() => void retryDetail()}
+                    retryLabel={t("common:retryNow")}
+                  />
+                </div>
+              ) : isLoadingDetail ? (
+                <div className="px-3 py-4 text-sm text-muted">{t("common:loading")}</div>
               ) : (
                 <div>
                   <div className="flex flex-wrap items-start justify-between gap-4">
@@ -255,15 +269,18 @@ export function MemoryPage() {
                   </div>
 
                   {viewMode === "edit" && canEdit ? (
-                    <Textarea
-                      className="mt-4 min-h-[440px] rounded-[var(--radius-panel)] border-border bg-card font-mono text-sm leading-6 shadow-none"
-                      onChange={(event) => setEditorContent(event.target.value)}
-                      value={editorContent}
-                    />
+                    <>
+                      <p className="mt-4 text-sm text-muted">{t("memory:documentFormatHint")}</p>
+                      <Textarea
+                        className="mt-3 min-h-[440px] rounded-[var(--radius-panel)] border-border bg-card font-mono text-sm leading-6 shadow-none"
+                        onChange={(event) => setEditorContent(event.target.value)}
+                        value={editorContent}
+                      />
+                    </>
                   ) : (
                     <div className="mt-4 rounded-[var(--radius-panel)] border border-border/70 bg-background/[0.36] p-5">
                       {selectedDetail.content.trim() ? (
-                        <MarkdownRenderer className="markdown-body prose prose-sm max-w-none" text={selectedDetail.content} />
+                        <MarkdownRenderer hideMetadata className="markdown-body prose prose-sm max-w-none" text={selectedDetail.content} />
                       ) : (
                         <div className="text-sm text-muted">{t("memory:emptyPreview")}</div>
                       )}
@@ -271,7 +288,7 @@ export function MemoryPage() {
                   )}
 
                   {saveError ? (
-                    <div className="mt-3 rounded-[var(--radius-control)] border border-danger/20 bg-danger/5 px-3 py-2 text-sm text-danger">
+                    <div role="alert" className="mt-3 rounded-[var(--radius-control)] border border-danger/20 bg-danger/5 px-3 py-2 text-sm text-danger">
                       {saveError}
                     </div>
                   ) : null}

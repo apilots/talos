@@ -387,7 +387,7 @@ async fn test_submit_input_sends_model_and_directory_after_first_turn() {
 }
 
 #[tokio::test]
-async fn resumed_session_reads_permissions_from_its_worker() {
+async fn resumed_session_reads_permissions_from_its_execution_runtime() {
     let client = Arc::new(MockGatewayClient::new());
     let mut app = TuiApp::new_with_gateway_client(client.clone());
     let mut session = client.get_session("sess-test").await.unwrap();

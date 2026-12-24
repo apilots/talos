@@ -10,7 +10,7 @@ export const composerResources = {
     approveForMe: "Approve for me",
     approveForMeDescription: "Automatically run safe actions and ask before risky commands.",
     fullAccess: "Full access",
-    fullAccessDescription: "Allow network and file access within Worker policy.",
+    fullAccessDescription: "Allow network and file access within Computer policy.",
     providerFullAccessConfirmation: "Full access removes sandbox restrictions for chats that inherit this provider’s defaults on this computer. Continue?",
     fullAccessConfirmation: "Full access removes sandbox restrictions for this session. Continue?",
     worktree: {
@@ -38,7 +38,6 @@ export const composerResources = {
       label: "Computer",
       target: "Computer {{name}}",
       local: "Local",
-      cloudTalo: "Cloud Talo",
     },
     gitPlacement: {
       checkoutStarted: "Switching branch…",
@@ -209,7 +208,7 @@ export const composerResources = {
     approveForMe: "为我审批",
     approveForMeDescription: "安全操作自动执行，风险命令执行前询问。",
     fullAccess: "Full access",
-    fullAccessDescription: "允许在 Worker 策略范围内访问网络和文件。",
+    fullAccessDescription: "允许在 Computer 策略范围内访问网络和文件。",
     providerFullAccessConfirmation: "完全访问将移除这台电脑上使用此提供方默认设置的对话的沙箱限制，是否继续？",
     fullAccessConfirmation: "Full access 将移除此会话的沙箱限制，是否继续？",
     worktree: {
@@ -237,7 +236,6 @@ export const composerResources = {
       label: "\u7535\u8111",
       target: "\u7535\u8111 {{name}}",
       local: "\u672c\u673a",
-      cloudTalo: "Cloud Talo",
     },
     gitPlacement: {
       checkoutStarted: "\u5207\u6362\u5206\u652f\u4e2d\u2026",

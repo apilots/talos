@@ -21,7 +21,7 @@ from http.server import ThreadingHTTPServer
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "computer_workspace"))
 from deletion_auth_fixture import ContractAuthCluster
 from fixture import ROOT, REPORT, data, free_port, require, wait_for
-from registration import configure_desktop, start_ingress
+from registration import configure_desktop
 from resources import PreviewPage, sidebar_focus, observe_workspace_exit, verify_workspace_exit, settle_workspace
 from workspace_resources.desktop_runtime import cdp_ready, prepare_entry, prepare_renderer
 from playwright.sync_api import expect, sync_playwright
@@ -62,7 +62,7 @@ def exercise(page, token, destination, markdown, endpoint, *, disconnect_directo
     sidebar_focus(page, 'desktop')
     require(page.evaluate('typeof window.talos?.invoke') == 'function', 'Production preload bridge is missing')
     require(page.evaluate('typeof window.require') == 'undefined', 'Product renderer gained Node integration')
-    identity = data(page.evaluate('async () => window.talos.workerIdentity()'))
+    identity = data(page.evaluate('async () => window.talos.invoke("desktop/computerIdentity", null)'))
     node_id = identity['nodeId']
     local = page.locator('[data-computer-id=' + json.dumps(node_id) + '][aria-pressed=true]')
     expect(local).to_be_visible(timeout=45_000)
@@ -198,16 +198,16 @@ def exercise(page, token, destination, markdown, endpoint, *, disconnect_directo
 
 def exercise_computer_directory(page, token, node_id, disconnect_directory):
     # Read existing production Desktop observations, never host probes or fixtures.
-    identity = data(page.evaluate('async () => window.talos.workerIdentity()'))
+    identity = data(page.evaluate('async () => window.talos.invoke("desktop/computerIdentity", null)'))
     require(identity['nodeId'] == node_id, 'Desktop local identity changed before directory acceptance')
     system_info = identity.get('systemInfo')
     require(isinstance(system_info, dict), 'Production Desktop identity omitted systemInfo; rebuild app-server')
-    for field in ('os', 'architecture', 'hostname', 'logicalCpuCount', 'memoryBytes', 'workerVersion'):
+    for field in ('os', 'architecture', 'hostname', 'logicalCpuCount', 'memoryBytes', 'runtimeVersion'):
         require(bool(system_info.get(field)), 'Production Desktop systemInfo omitted ' + field)
     platform = system_info.get('osVersion') or {'macOs': 'macOS', 'linux': 'Linux'}[system_info['os']]
 
     def verify_local_observations():
-        current = data(page.evaluate('async () => window.talos.workerIdentity()'))
+        current = data(page.evaluate('async () => window.talos.invoke("desktop/computerIdentity", null)'))
         require(current['nodeId'] == node_id, 'Directory availability changed the native Desktop identity')
         require(current.get('systemInfo') == system_info, 'Directory availability changed native Desktop systemInfo')
         local_row = table.locator('tbody tr').filter(has=page.get_by_text(node_id, exact=True))
@@ -225,7 +225,7 @@ def exercise_computer_directory(page, token, node_id, disconnect_directory):
             'Logical CPUs': str(system_info['logicalCpuCount']), 'Memory': memory,
             'Mainboard': system_info.get('boardModel') or 'N/A',
             'Graphics': ', '.join(system_info['graphics']) or 'N/A',
-            'Worker version': system_info['workerVersion'], 'Node ID': node_id,
+            'Talos version': system_info['runtimeVersion'], 'Node ID': node_id,
         }
         for label, value in rows.items():
             row = inspector.locator('dl > div').filter(has=page.locator('dt').filter(has_text=re.compile('^' + re.escape(label) + '$')))
@@ -245,7 +245,7 @@ def exercise_computer_directory(page, token, node_id, disconnect_directory):
         const response = await fetch('talos-cloud://server/v1/computers', {
             method: 'POST',
             headers: {'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'},
-            body: JSON.stringify({displayName: 'Remote Build Worker', credentialExpiresAt: 2000000000}),
+            body: JSON.stringify({displayName: 'Remote Build Computer', credentialExpiresAt: 2000000000}),
         });
         return response.json();
     }''', {'token': token}))['node']
@@ -261,7 +261,7 @@ def exercise_computer_directory(page, token, node_id, disconnect_directory):
         page.goto(base_url + '#/computers')
         page.get_by_role('button', name='List', exact=True).click()
         table = page.locator('.cmp-table')
-        remote_row = table.get_by_role('button', name='Remote Build Worker', exact=True)
+        remote_row = table.get_by_role('button', name='Remote Build Computer', exact=True)
         expect(remote_row).to_be_visible(timeout=20_000)
         inspector = page.locator('.cmp-inspector')
         rail = page.get_by_role('complementary', name='Computers', exact=True)
@@ -271,7 +271,7 @@ def exercise_computer_directory(page, token, node_id, disconnect_directory):
         page.screenshot(path=str(REPORT / 'desktop-computers-local-inspector.png'), full_page=True)
         remote_row.click()
         expect(remote_row).to_have_attribute('aria-pressed', 'true')
-        expect(inspector.get_by_role('heading', name='Remote Build Worker', exact=True)).to_be_visible(timeout=20_000)
+        expect(inspector.get_by_role('heading', name='Remote Build Computer', exact=True)).to_be_visible(timeout=20_000)
         expect(inspector).to_contain_text(remote_id)
         expect(inspector).to_contain_text('Offline')
         expect(inspector).to_contain_text('N/A')
@@ -290,7 +290,7 @@ def exercise_computer_directory(page, token, node_id, disconnect_directory):
         for alert in (directory_alert, rail_alert):
             expect(alert).to_have_text(re.compile(re.escape(network_tip)), timeout=30_000)
             expect(alert).to_have_class(re.compile(r'\btext-danger\b'))
-        expect(inspector.get_by_role('heading', name='Remote Build Worker', exact=True)).to_have_count(0)
+        expect(inspector.get_by_role('heading', name='Remote Build Computer', exact=True)).to_have_count(0)
         verify_local_observations()
         expect(table.locator('tbody tr')).to_have_count(1)
         expect(table.get_by_role('button', name='This computer', exact=True)).to_be_visible()
@@ -310,7 +310,7 @@ def exercise_computer_directory(page, token, node_id, disconnect_directory):
         expect(table.get_by_role('button', name='This computer', exact=True)).to_be_visible()
         expect(rail.locator('[data-computer-id]')).to_have_count(1)
         expect(selected_local).to_be_visible()
-        expect(inspector.get_by_role('heading', name='Remote Build Worker', exact=True)).to_have_count(0)
+        expect(inspector.get_by_role('heading', name='Remote Build Computer', exact=True)).to_have_count(0)
         verify_local_observations()
         page.screenshot(path=str(REPORT / 'desktop-computers-directory-offline-reload.png'), full_page=True)
     finally:
@@ -323,8 +323,8 @@ def exercise_computer_directory(page, token, node_id, disconnect_directory):
 
 
 def run(cluster, exercise_resources=None, user='alice'):
-    cluster.start_control_plane()
-    start_ingress(cluster)
+    cluster.start_connections()
+    cluster.ingress = cluster.connections_url
     ingress = cluster.processes[-1]
     if exercise_resources is None:
         exercise_resources = lambda *args: exercise(*args, disconnect_directory=lambda: cluster.stop(ingress))
