@@ -183,14 +183,8 @@ fn memory_scope(workspace: &crate::workspace::EffectiveUserWorkspace) -> MemoryS
     }
 }
 
-fn supported_doc_kinds() -> [WorkspaceDocKind; 5] {
-    [
-        WorkspaceDocKind::Soul,
-        WorkspaceDocKind::Identity,
-        WorkspaceDocKind::User,
-        WorkspaceDocKind::Heartbeat,
-        WorkspaceDocKind::Memory,
-    ]
+fn supported_doc_kinds() -> [WorkspaceDocKind; 2] {
+    [WorkspaceDocKind::Identity, WorkspaceDocKind::Memory]
 }
 
 fn expected_version(value: Option<String>) -> ExpectedFileVersion {

@@ -30,7 +30,7 @@ MEMORY_FILE="${WORKSPACE_DIR}/memory/${MEMORY_DATE}.md"
 MEMORY_BUNDLE_INDEX="${WORKSPACE_DIR}/memory/index.md"
 MEMORY_BUNDLE_LOG="${WORKSPACE_DIR}/memory/log.md"
 MEMORY_INDEX="${TALOS_HOME}/data/memory-index.sqlite"
-SOUL_FILE="${WORKSPACE_DIR}/SOUL.md"
+IDENTITY_FILE="${WORKSPACE_DIR}/IDENTITY.md"
 MEMORY_DOC_FILE="${WORKSPACE_DIR}/MEMORY.md"
 MEMORY_MARKER="memory-api-marker-$(date '+%Y%m%d%H%M%S')-$$"
 DOC_MARKER="workspace-doc-marker-$(date '+%Y%m%d%H%M%S')-$$"
@@ -44,16 +44,16 @@ if [[ "${status}" != "200" ]]; then
   exit 1
 fi
 workspace_doc_count="$(python3 -c 'import json,sys; print(len(json.load(sys.stdin).get("data", [])))' <<< "$(api_data_json "${body}")")"
-if [[ "${workspace_doc_count}" != "5" ]]; then
-  echo "CASE list_workspace_docs FAIL expected=5 actual=${workspace_doc_count}"
+if [[ "${workspace_doc_count}" != "2" ]]; then
+  echo "CASE list_workspace_docs FAIL expected=2 actual=${workspace_doc_count}"
   exit 1
 fi
 echo "CASE list_workspace_docs PASS count=${workspace_doc_count}"
 
-parse_response "$(request_json GET "${GATEWAY_URL}/v1/workspace/docs/soul")"
+parse_response "$(request_json GET "${GATEWAY_URL}/v1/workspace/docs/identity")"
 status="${RESPONSE_STATUS}"
 body="${RESPONSE_BODY}"
-log_case_json "get_missing_workspace_doc" "{\"kind\":\"soul\"}" "${body}"
+log_case_json "get_missing_workspace_doc" "{\"kind\":\"identity\"}" "${body}"
 if [[ "${status}" != "200" ]]; then
   echo "CASE get_missing_workspace_doc FAIL status=${status} body=${body}"
   exit 1
@@ -71,12 +71,12 @@ echo "CASE get_missing_workspace_doc PASS exists=${doc_exists}"
 create_doc_payload="$(python3 - <<PY
 import json
 print(json.dumps({
-    "content": "# Soul\\n${DOC_MARKER}\\n",
+    "content": "# Identity\\n${DOC_MARKER}\\n",
     "base_version": {"mode": "must_not_exist"},
 }))
 PY
 )"
-parse_response "$(request_json PUT "${GATEWAY_URL}/v1/workspace/docs/soul" "${create_doc_payload}")"
+parse_response "$(request_json PUT "${GATEWAY_URL}/v1/workspace/docs/identity" "${create_doc_payload}")"
 status="${RESPONSE_STATUS}"
 body="${RESPONSE_BODY}"
 log_case_json "create_workspace_doc" "${create_doc_payload}" "${body}"
@@ -88,12 +88,12 @@ body_data="$(api_data_json "${body}")"
 doc_version_token="$(json_get "${body_data}" "doc.version_token")"
 doc_exists="$(json_get "${body_data}" "doc.exists")"
 doc_exists="$(printf '%s' "${doc_exists}" | tr '[:upper:]' '[:lower:]')"
-if [[ "${doc_exists}" != "true" || -z "${doc_version_token}" || ! -f "${SOUL_FILE}" ]]; then
-  echo "CASE create_workspace_doc FAIL exists=${doc_exists} version=${doc_version_token} path=${SOUL_FILE}"
+if [[ "${doc_exists}" != "true" || -z "${doc_version_token}" || ! -f "${IDENTITY_FILE}" ]]; then
+  echo "CASE create_workspace_doc FAIL exists=${doc_exists} version=${doc_version_token} path=${IDENTITY_FILE}"
   exit 1
 fi
-if ! grep -Fq "${DOC_MARKER}" "${SOUL_FILE}"; then
-  echo "CASE create_workspace_doc FAIL marker_missing path=${SOUL_FILE}"
+if ! grep -Fq "${DOC_MARKER}" "${IDENTITY_FILE}"; then
+  echo "CASE create_workspace_doc FAIL marker_missing path=${IDENTITY_FILE}"
   exit 1
 fi
 echo "CASE create_workspace_doc PASS version=${doc_version_token}"
@@ -101,12 +101,12 @@ echo "CASE create_workspace_doc PASS version=${doc_version_token}"
 conflict_doc_payload="$(python3 - <<PY
 import json
 print(json.dumps({
-    "content": "# Soul\\nshould-conflict\\n",
+    "content": "# Identity\\nshould-conflict\\n",
     "base_version": {"mode": "must_not_exist"},
 }))
 PY
 )"
-parse_response "$(request_json PUT "${GATEWAY_URL}/v1/workspace/docs/soul" "${conflict_doc_payload}")"
+parse_response "$(request_json PUT "${GATEWAY_URL}/v1/workspace/docs/identity" "${conflict_doc_payload}")"
 status="${RESPONSE_STATUS}"
 body="${RESPONSE_BODY}"
 log_case_json "reject_workspace_doc_blind_overwrite" "${conflict_doc_payload}" "${body}"

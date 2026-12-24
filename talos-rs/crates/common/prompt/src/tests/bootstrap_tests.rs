@@ -1,10 +1,15 @@
 use super::*;
 
 #[tokio::test]
-
-async fn test_prompt_builder_creates_and_injects_bootstrap_static_sections() {
+async fn test_prompt_builder_injects_bootstrap_static_sections_without_auto_creating() {
     let workspace_dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
     let project_root = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    std::fs::create_dir_all(&workspace_dir).expect("workspace dir should exist");
+    std::fs::write(
+        workspace_dir.join("IDENTITY.md"),
+        "# IDENTITY\n\n- Workspace identity guidance.\n",
+    )
+    .expect("identity file should write");
     std::fs::create_dir_all(&project_root).expect("project root should exist");
     std::fs::write(
         project_root.join("AGENTS.md"),
@@ -27,10 +32,10 @@ async fn test_prompt_builder_creates_and_injects_bootstrap_static_sections() {
         .await
         .expect("prompt build should succeed");
 
-    for name in ["SOUL.md", "USER.md"] {
+    for name in ["SOUL.md", "USER.md", "HEARTBEAT.md", "MEMORY.md"] {
         assert!(
-            workspace_dir.join(name).exists(),
-            "expected {} to exist",
+            !workspace_dir.join(name).exists(),
+            "expected {} not to be auto-created",
             name
         );
     }
@@ -42,8 +47,8 @@ async fn test_prompt_builder_creates_and_injects_bootstrap_static_sections() {
         .collect::<Vec<_>>()
         .join("\n\n");
     assert!(static_text.contains("# Bootstrap: AGENTS.md"));
-    assert!(static_text.contains("# Bootstrap: SOUL.md"));
-    assert!(!workspace_dir.join("MEMORY.md").exists());
+    assert!(static_text.contains("# Bootstrap: IDENTITY.md"));
+    assert!(!static_text.contains("# Bootstrap: SOUL.md"));
     assert!(!static_text.contains("# Bootstrap: MEMORY.md"));
     assert!(static_text.contains("# User Workspace Memory Policy"));
 }
@@ -83,10 +88,7 @@ async fn test_prompt_builder_minimal_mode_filters_bootstrap_files() {
         .collect::<Vec<_>>()
         .join("\n\n");
     assert!(static_text.contains("# Bootstrap: AGENTS.md"));
-    assert!(static_text.contains("# Bootstrap: SOUL.md"));
-    assert!(static_text.contains("# Bootstrap: USER.md"));
     assert!(!static_text.contains("# Bootstrap: MEMORY.md"));
-    assert!(!static_text.contains("# Bootstrap: HEARTBEAT.md"));
     assert!(!static_text.contains("# Bootstrap: IDENTITY.md"));
 }
 
@@ -141,12 +143,12 @@ async fn test_prompt_builder_uses_absent_placeholder_for_missing_bootstrap_slot(
         .await
         .expect("prompt assembly should succeed");
 
-    let heartbeat = assembly
+    let identity = assembly
         .static_prefix_sections
         .iter()
-        .find(|section| section.kind == PromptSectionKind::BootstrapHeartbeat)
-        .expect("heartbeat bootstrap slot should exist");
-    assert!(heartbeat.payload.contains("file_state: absent"));
+        .find(|section| section.kind == PromptSectionKind::BootstrapIdentity)
+        .expect("identity bootstrap slot should exist");
+    assert!(identity.payload.contains("file_state: absent"));
 }
 
 #[tokio::test]
@@ -233,7 +235,6 @@ async fn workspace_context_reuses_kernel_document_and_memory_rendering() {
         workspace_dir: workspace.to_string_lossy().into_owned(),
         ..PromptBuildConfig::default()
     };
-    config.prompt.bootstrap.auto_create_missing_files = false;
     config.prompt.bootstrap.max_chars_per_file = 32;
     let memory = UserWorkspaceMemoryPromptContext {
         file_state: UserWorkspaceMemoryPromptFileState::Valid,
@@ -260,11 +261,7 @@ async fn workspace_context_reuses_kernel_document_and_memory_rendering() {
         .filter(|section| {
             matches!(
                 section.kind,
-                PromptSectionKind::BootstrapSoul
-                    | PromptSectionKind::BootstrapIdentity
-                    | PromptSectionKind::BootstrapUser
-                    | PromptSectionKind::BootstrapHeartbeat
-                    | PromptSectionKind::BootstrapAgents
+                PromptSectionKind::BootstrapIdentity | PromptSectionKind::BootstrapAgents
             )
         })
         .chain(

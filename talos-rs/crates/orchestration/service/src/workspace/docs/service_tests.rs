@@ -21,9 +21,9 @@ async fn put_doc_creates_missing_doc() {
     let detail = service
         .put_doc(
             &Actor::regular("admin"),
-            WorkspaceDocKind::Soul,
+            WorkspaceDocKind::Identity,
             DocUpdateRequest {
-                content: "soul content".to_string(),
+                content: "identity content".to_string(),
                 base_version: ExpectedFileVersion::MustNotExist,
             },
         )
@@ -31,13 +31,13 @@ async fn put_doc_creates_missing_doc() {
         .expect("put workspace doc should succeed");
 
     assert!(detail.exists);
-    assert_eq!(detail.content, "soul content");
+    assert_eq!(detail.content, "identity content");
     assert_eq!(
-        talos_fs::read_file(&workspace_dir.join("admin").join("SOUL.md"))
+        talos_fs::read_file(&workspace_dir.join("admin").join("IDENTITY.md"))
             .await
             .expect("workspace doc should read")
             .expect("workspace doc should exist on disk"),
-        "soul content"
+        "identity content"
     );
     let _ = talos_fs::remove_directory(&workspace_dir).await;
 }
@@ -78,9 +78,9 @@ async fn list_docs_returns_supported_kinds() {
         .await
         .expect("list workspace docs should succeed");
 
-    assert_eq!(docs.len(), 5);
-    assert_eq!(docs[0].kind, WorkspaceDocKind::Soul);
-    assert_eq!(docs[4].kind, WorkspaceDocKind::Memory);
+    assert_eq!(docs.len(), 2);
+    assert_eq!(docs[0].kind, WorkspaceDocKind::Identity);
+    assert_eq!(docs[1].kind, WorkspaceDocKind::Memory);
     let _ = talos_fs::remove_directory(&workspace_dir).await;
 }
 
@@ -91,7 +91,7 @@ async fn put_doc_allows_regular_actor() {
     let detail = service
         .put_doc(
             &Actor::regular("member"),
-            WorkspaceDocKind::Soul,
+            WorkspaceDocKind::Identity,
             DocUpdateRequest {
                 content: "# Shared doc".to_string(),
                 base_version: ExpectedFileVersion::MustNotExist,

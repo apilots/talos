@@ -29,16 +29,12 @@ async fn test_run_general_turn_streams_prompt_warning_event() {
     let provider = Arc::new(NoopLlmProvider);
     let tool_registry = Arc::new(ToolRegistry::new());
     let workspace_dir = test_workspace_dir();
-    std::fs::write(
-        workspace_dir.join("SOUL.md"),
-        "# SOUL\n\n- Keep the run grounded in repo evidence.\n",
-    )
-    .expect("soul file should exist");
     let memory_store = Arc::new(TestMemoryStore::new());
     seed_recent_user_message(memory_store.as_ref()).await;
-    let mut config = AgentKernelConfig::default();
-    config.prompt.bootstrap.auto_create_missing_files = false;
-    config.workspace_dir = workspace_dir.to_string_lossy().to_string();
+    let mut config = AgentKernelConfig {
+        workspace_dir: workspace_dir.to_string_lossy().to_string(),
+        ..AgentKernelConfig::default()
+    };
     configure_test_skill_root(&mut config, &workspace_dir);
     let (tx, mut rx) = mpsc::channel(16);
     let mut ctx = build_ctx_with_stream(Some(tx));

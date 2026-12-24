@@ -88,7 +88,7 @@ own settings. Activity cancellation targets the Session and Turn shown in the ro
 
 New Agent private roots are
 `$TALOS_HOME/workspace-talos/<userId>/agents/<agentId>/`.
-They contain IDENTITY.md, SOUL.md, USER.md, memory and Session data using existing owners and
+They contain IDENTITY.md, memory and Session data using existing owners and
 lazy initialization conventions. Identity is created and edited through the existing Workspace Docs API,
 with an optional agentId resolved to an effective Workspace by the Worker. Ordinary user
 and Agent documents share the same reader, writer, optimistic file version and prompt loader.

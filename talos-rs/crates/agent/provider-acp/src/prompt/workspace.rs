@@ -29,14 +29,12 @@ pub(crate) async fn session_instructions(
     }
 }
 
-/// Native Agents own project rules. Scheduled checks and mutable Memory
-/// do not belong in the stable Session instructions.
+/// Native Agents own project rules; mutable Memory does not belong in stable Session instructions.
 async fn instructions(session: &AgentSessionContext) -> AgentResult<String> {
-    let mut config = talos_prompt::PromptBuildConfig {
+    let config = talos_prompt::PromptBuildConfig {
         workspace_dir: session.workspace.root.to_string_lossy().into_owned(),
         ..Default::default()
     };
-    config.prompt.bootstrap.include_heartbeat = false;
     talos_prompt::PromptBuilder::new()
         .config(config)
         .workspace_instructions()

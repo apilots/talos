@@ -412,18 +412,18 @@ async fn test_get_workspace_doc_handler_returns_exists_false_for_missing_file() 
 
     let data: talos_types::WorkspaceDocReadResponse = shared_get(
         &state,
-        "/v1/workspace/docs/soul",
+        "/v1/workspace/docs/identity",
         rpc_test_params!(
             read_workspace_doc,
             talos_types::WorkspaceDocReadRequest {
                 node_id: None,
                 agent_id: None,
-                kind: talos_types::WorkspaceDocKind::Soul,
+                kind: talos_types::WorkspaceDocKind::Identity,
             }
         ),
     )
     .await;
-    assert_eq!(data.doc.kind, talos_types::WorkspaceDocKind::Soul);
+    assert_eq!(data.doc.kind, talos_types::WorkspaceDocKind::Identity);
     assert!(!data.doc.exists);
     assert_eq!(data.doc.content, "");
     let _ = std::fs::remove_dir_all(workspace_dir);

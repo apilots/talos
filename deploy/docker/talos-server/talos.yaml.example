@@ -96,13 +96,9 @@ agent:
           url: https://github.com/apilots/skills
     prompt:
       bootstrap:
-        auto_create_missing_files: true
         enabled: true
         include_agents: true
-        include_heartbeat: true
         include_identity: true
-        include_soul: true
-        include_user: true
         max_chars_per_file: 8000
         warning_mode: once
       window:

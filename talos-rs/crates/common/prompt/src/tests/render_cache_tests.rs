@@ -196,8 +196,8 @@ async fn test_prompt_cache_break_reason_detects_bootstrap_changes() {
         .expect("prompt build should succeed");
 
     std::fs::write(
-        workspace_dir.join("SOUL.md"),
-        "# SOUL\n\n- Updated bootstrap guidance.\n",
+        workspace_dir.join("IDENTITY.md"),
+        "# IDENTITY\n\n- Updated bootstrap guidance.\n",
     )
     .expect("bootstrap file should write");
     let changed = PromptBuilder::new()
