@@ -5,7 +5,7 @@ use talos_types::{ProfileReadRequest, ProfileReadResponse};
 use crate::ServiceGateway;
 
 impl ServiceGateway {
-    pub(crate) async fn read_profile(
+    pub async fn read_profile(
         &self,
         actor: &Actor,
         request: ProfileReadRequest,

@@ -635,24 +635,31 @@ impl SessionService {
             return Ok(None);
         };
         record.pinned = pinned;
-        if changed
-            && self
-                .ensure_local_environment_available(talos_types::LOCAL_COMPUTER_ID, &record.user_id)
-                .await
-                .is_ok()
-        {
-            if let Some(turns) = self.turns.get().and_then(std::sync::Weak::upgrade) {
-                match turns
-                    .queue_command(&record, agent_protocol::QueueCommand::RefreshBinding)
-                    .await
-                {
-                    Ok(_) => {}
-                    Err(error) if error.is_code(talos_error::ErrorCode::ServiceUnavailable) => {}
-                    Err(error) => return Err(error),
-                }
+        if changed {
+            match self.refresh_settings_binding(&record).await? {
+                crate::turn::SettingsRefreshOutcome::Refreshed
+                | crate::turn::SettingsRefreshOutcome::Unsupported => {}
             }
         }
         Ok(Some(record))
+    }
+
+    pub(crate) async fn refresh_settings_binding(
+        &self,
+        record: &SessionRecord,
+    ) -> TalosResult<crate::turn::SettingsRefreshOutcome> {
+        if self.environment.is_none() {
+            return Ok(crate::turn::SettingsRefreshOutcome::Unsupported);
+        }
+        if let Some(nodes) = &self.nodes {
+            nodes
+                .validate_environment_node(talos_types::LOCAL_COMPUTER_ID)
+                .await?;
+        }
+        let Some(turns) = self.turns.get().and_then(std::sync::Weak::upgrade) else {
+            return Ok(crate::turn::SettingsRefreshOutcome::Unsupported);
+        };
+        turns.refresh_settings_binding(record).await
     }
 }
 
@@ -663,3 +670,7 @@ mod tests;
 #[cfg(test)]
 #[path = "binding_tests.rs"]
 mod binding_tests;
+
+#[cfg(test)]
+#[path = "settings_refresh_tests.rs"]
+mod settings_refresh_tests;

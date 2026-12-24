@@ -1,50 +1,17 @@
 //! The owner consumes committed execution facts even when no client is attached.
 use super::*;
 use crate::agent::session::BoundSession;
-use crate::runtime::ExecutionHost;
 use crate::turn::{LocalResourceBinder, QueueResourceBinder};
 use agent_protocol::SessionScanScope;
 
-impl ExecutionHost {
-    pub fn set_automation_scan_scope(&self, scope: SessionScanScope) {
-        *self.scan_scope.lock().expect("automation scan scope") = scope;
-        if let Some(driver) = self.driver.get() {
-            if let Ok(service) = driver.automation_service() {
-                *service.scope.lock().expect("automation scan scope") = (scope, None);
-            }
-        }
-    }
-    pub(crate) fn start_automation(self: &Arc<Self>) {
-        if self
-            .automation_started
-            .swap(true, std::sync::atomic::Ordering::AcqRel)
-        {
-            return;
-        }
-        let weak = Arc::downgrade(self);
-        let stopped = self.finished.clone();
-        tokio::spawn(async move {
-            let mut timer = tokio::time::interval(std::time::Duration::from_secs(1));
-            timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            timer.tick().await;
-            loop {
-                tokio::select! { _=stopped.cancelled()=>return,_=timer.tick()=>{} }
-                let Some(host) = weak.upgrade() else { return };
-                let Some(driver) = host.driver.get() else {
-                    continue;
-                };
-                if let Err(error) = driver
-                    .scan_automation_at(&host.binder, chrono::Utc::now().timestamp())
-                    .await
-                {
-                    talos_logging::report_error(&error);
-                }
-            }
-        });
-    }
-}
 impl AgentExecutionDriver {
-    pub(super) async fn scan_automation_at(
+    pub(crate) fn set_automation_scan_scope(&self, scope: SessionScanScope) {
+        if let Ok(service) = self.automation_service() {
+            *service.scope.lock().expect("automation scan scope") = (scope, None);
+        }
+    }
+
+    pub(crate) async fn scan_automation_at(
         &self,
         binder: &LocalResourceBinder,
         now: i64,

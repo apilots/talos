@@ -3,7 +3,7 @@ use talos_error::TalosResult;
 use talos_service::Actor;
 
 impl ServiceGateway {
-    pub(crate) async fn delete_computer(
+    pub async fn delete_computer(
         &self,
         actor: &Actor,
         request: talos_types::DeleteComputerRequest,
@@ -11,28 +11,28 @@ impl ServiceGateway {
         self.service.nodes.delete_computer(actor, request).await
     }
 
-    pub(crate) async fn create_computer(
+    pub async fn create_computer(
         &self,
         actor: &Actor,
         request: talos_types::CreateNodeRequest,
     ) -> TalosResult<talos_types::CreatedNode> {
         self.service.nodes.create_node(actor, request).await
     }
-    pub(crate) async fn rename_computer(
+    pub async fn rename_computer(
         &self,
         actor: &Actor,
         request: talos_types::RenameComputerRequest,
     ) -> TalosResult<talos_types::NodeInfo> {
         self.service.nodes.rename_computer(actor, request).await
     }
-    pub(crate) async fn set_computer_status(
+    pub async fn set_computer_status(
         &self,
         actor: &Actor,
         request: talos_types::SetComputerStatusRequest,
     ) -> TalosResult<talos_types::NodeInfo> {
         self.service.nodes.set_computer_status(actor, request).await
     }
-    pub(crate) async fn rotate_computer_credential(
+    pub async fn rotate_computer_credential(
         &self,
         actor: &Actor,
         request: talos_types::RotateCredentialRequest,

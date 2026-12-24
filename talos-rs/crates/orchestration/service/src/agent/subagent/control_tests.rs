@@ -103,10 +103,11 @@ async fn running_parent(
         turn_id: "parent".into(),
     };
     let parent = run_params(caller.turn_ref(), "p");
+    let host_port: Arc<dyn crate::turn::LocalExecutionPort> = host.clone();
     let service = SubagentService {
         session: parent.context.session.clone(),
         store: store.clone(),
-        execution: Some(Arc::downgrade(&host)),
+        execution: Some(Arc::downgrade(&host_port)),
     };
     let id = parent.context.identity();
     let _parent_settlement = host
@@ -154,16 +155,18 @@ async fn child_controls_steer_once_and_interrupt_only_the_selected_turn() {
     let accepted = AgentControl::send_message(&service, send).await.unwrap();
     assert_eq!(accepted.turn, AgentTurnRef::new("child", "first"));
     let _ = _first_settlement.await.unwrap();
-    let page = host
-        .execution()
-        .unwrap()
-        .read_session_events(agent_protocol::AgentSessionEventsParams {
+    let page = crate::turn::agent_execution::read_events_from(
+        Some(&store),
+        None,
+        None,
+        agent_protocol::AgentSessionEventsParams {
             session: params("first").context.session,
             after_cursor: None,
             limit: 64,
-        })
-        .await
-        .unwrap();
+        },
+    )
+    .await
+    .unwrap();
     assert!(!page.has_more);
     let events: Vec<_> = page.events.into_iter().map(|item| item.event).collect();
     assert_eq!(events, store.turn_events(&accepted.turn).await.unwrap());

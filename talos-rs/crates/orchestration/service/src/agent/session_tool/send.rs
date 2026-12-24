@@ -213,14 +213,13 @@ impl super::SessionToolControl {
             _ => {}
         }
         let host = self
-            .bindings
             .host
             .get()
             .and_then(std::sync::Weak::upgrade)
             .filter(|host| !host.is_finished())
             .ok_or_else(TalosError::authorization_denied)?;
         let caller = caller.binding;
-        let execution = host.execution()?;
+        let execution = host.driver()?;
         let peer = execution.active_caller_peer(&caller, &request.caller)?;
         let bind = host.local_resources();
         execution

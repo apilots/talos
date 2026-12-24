@@ -64,7 +64,7 @@ shape changes also require `just gen-app-protocol`.
 
 - Gateways map transports; `TalosService` owns product lifecycle semantics.
 - Store records do not cross service, protocol, SDK, or UI boundaries.
-- Multiple Agent definitions register separate Harnesses; Coordinator resolves one by Agent id.
+- Multiple Agent definitions register separate Harnesses; Session bindings resolve each Turn directly by Provider kind or Agent id.
 - Each Harness delegates through the `AgentProvider` SPI to a Provider-owned `AgentSession`.
 - Local composition registers `KernelAgentProvider`; additional Providers use the same SPI without changing Service or Gateway semantics.
 - Rust `AppServerClient` and `EmbeddedServerClient` implement the same `GatewayClient` capability contract.

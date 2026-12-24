@@ -5,7 +5,7 @@ use talos_agent_api::{AgentEventPayload, AgentTurnCompleted};
 use talos_auth::{AuthService, RequestIdentity, UserDto, UserRole, UserService};
 use talos_config::{InMemoryLlmConfigStore, ProviderModelConfig};
 use talos_error::TalosResult;
-use talos_gateway::{Gateway, ServiceGateway};
+use talos_gateway::ServiceGateway;
 use talos_service::config::{ConfigReloadHook, ConfigReloadPlan, ConfigReloadTrigger};
 use talos_service::{Actor, ExecutionCapabilities, TalosService, TimelineEventService};
 use talos_storage::SqliteStorage;

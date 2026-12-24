@@ -276,7 +276,7 @@ impl SessionGate {
         if uuid::Uuid::parse_str(peer).is_err() {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
-                "Coordinator identity is invalid",
+                "Session gate owner identity is invalid",
             ));
         }
         let mut state = self.lock_state();

@@ -3,7 +3,7 @@ use agent_protocol::AgentSessionContext;
 use talos_tools::{AutomationControl, AutomationControlFuture};
 
 pub(crate) struct ModelControl {
-    pub(crate) host: Weak<crate::runtime::ExecutionHost>,
+    pub(crate) host: Weak<dyn crate::turn::LocalExecutionPort>,
     pub(crate) session: AgentSessionContext,
     pub(crate) owner: Option<String>,
 }
@@ -15,7 +15,7 @@ impl AutomationControl for ModelControl {
                 .upgrade()
                 .filter(|h| !h.is_finished())
                 .ok_or_else(TalosError::authorization_denied)?;
-            let execution = host.execution()?;
+            let execution = host.driver()?;
             let caller = &request.caller;
             if self.session.provider_kind != caller.provider_kind
                 || self.session.bound_agent_id != caller.bound_agent_id
@@ -37,7 +37,7 @@ impl AutomationControl for ModelControl {
                 .await?;
             let result = policy
                 .execute(
-                    execution,
+                    &execution,
                     context,
                     request.action,
                     AutomationCaller::Model {

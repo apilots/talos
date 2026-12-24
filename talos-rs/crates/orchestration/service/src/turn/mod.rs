@@ -21,6 +21,12 @@ pub(crate) use service::{PlacementAccepted, TurnService};
 pub use session_gate::SessionGate;
 pub(crate) use types::{PreparedTurnSubmission, TurnRetryParams};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SettingsRefreshOutcome {
+    Refreshed,
+    Unsupported,
+}
+
 pub(crate) use agent_protocol::{validate_active_turn_input, validate_user_input};
 
 pub type ResourceGuardFuture = agent_protocol::AgentFuture<'static, TalosResult<Box<dyn Send>>>;
@@ -33,6 +39,14 @@ pub(crate) type QueueResourceBinder =
 pub(crate) type BeforeGateReleaseHook = Arc<
     dyn Fn(&talos_types::AgentTurnRef) -> agent_protocol::AgentFuture<'static, ()> + Send + Sync,
 >;
+
+pub(crate) trait LocalExecutionPort: Send + Sync {
+    fn is_finished(&self) -> bool;
+    fn driver(&self) -> TalosResult<AgentExecutionDriver>;
+    fn install_execution_driver(self: Arc<Self>, driver: AgentExecutionDriver);
+    fn local_resources(&self) -> LocalResourceBinder;
+    fn child_resources(&self, parent: agent_protocol::AgentSessionContext) -> LocalResourceBinder;
+}
 
 /// Injected optional execution capabilities for `TalosService`.
 /// When `execution_store` and `harnesses` are `None` (management-only mode),
@@ -48,7 +62,7 @@ pub struct ExecutionCapabilities {
     pub(crate) session_gate: Option<SessionGate>,
     pub(crate) session_owner: Option<talos_run_control::SessionOwner>,
     pub environment: Option<Arc<dyn agent_protocol::NodeEnvironment>>,
-    pub(crate) host: Option<Arc<crate::runtime::ExecutionHost>>,
+    pub(crate) host: Option<Arc<dyn LocalExecutionPort>>,
     pub(crate) peer_id: Option<String>,
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) message_queue: Option<crate::agent::message_queue::SessionMessageQueueService>,

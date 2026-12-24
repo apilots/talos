@@ -10,7 +10,7 @@ impl SubagentService {
     pub(super) fn execution(
         &self,
         caller: &AgentCaller,
-    ) -> TalosResult<(Arc<crate::runtime::ExecutionHost>, String)> {
+    ) -> TalosResult<(Arc<dyn crate::turn::LocalExecutionPort>, String)> {
         let host = self
             .execution
             .as_ref()
@@ -18,9 +18,7 @@ impl SubagentService {
         let host = host.upgrade().filter(|h| !h.is_finished()).ok_or_else(|| {
             TalosError::new(ErrorCode::ServiceUnavailable, "Execution runtime stopped")
         })?;
-        let peer = host
-            .execution()?
-            .active_caller_peer(&self.session, caller)?;
+        let peer = host.driver()?.active_caller_peer(&self.session, caller)?;
         Ok((host, peer))
     }
 
@@ -60,7 +58,7 @@ impl SubagentService {
             chrono::Utc::now().timestamp(),
         )?;
         let (host, peer) = self.execution(&request.caller)?;
-        host.execution()?
+        host.driver()?
             .admit_input(
                 AgentInputParams {
                     session_input: None,
@@ -103,7 +101,7 @@ impl SubagentService {
         let (host, peer) = self.execution(&request.caller)?;
         let events = self.store.subscribe_terminal_turns();
         let result = host
-            .execution()?
+            .driver()?
             .interrupt_turn(
                 AgentInterruptParams {
                     provider_kind: child.provider_kind,

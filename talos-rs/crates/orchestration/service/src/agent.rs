@@ -1,5 +1,6 @@
 //! Local Agent execution API backed by the same admission and execution contracts as RPC.
 pub mod automation;
+pub(crate) mod builtin_model;
 pub(crate) mod execution_history;
 pub(crate) mod memory_reflection;
 pub mod message_queue;
@@ -9,8 +10,6 @@ pub mod session;
 pub(crate) mod session_title;
 pub(crate) mod session_tool;
 pub(crate) mod subagent;
-pub use crate::manager::definitions::AgentDefinitions;
-use crate::runtime::ExecutionHost;
 use agent_protocol::AgentHarness;
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
@@ -86,32 +85,5 @@ impl InstanceHarnesses {
             *guard = Arc::new(next);
         }
         matches
-    }
-}
-
-impl crate::runtime::ExecutionRuntime {
-    pub(crate) fn agent_definitions(&self) -> AgentDefinitions {
-        self.agents.clone()
-    }
-
-    pub fn local_environment(
-        &self,
-        host: &ExecutionHost,
-    ) -> TalosResult<Arc<dyn agent_protocol::NodeEnvironment>> {
-        self.ensure_execution_host(host)?;
-        if host.is_finished() {
-            return Err(TalosError::new(
-                ErrorCode::ServiceUnavailable,
-                "Execution entry has stopped.",
-            ));
-        }
-        Ok(crate::runtime::environment::LocalEnvironment::build(
-            host.environment.clone(),
-            host.session_gate.clone(),
-            Some(self.execution_store.clone()),
-            host.session_owner(),
-            host.finished.clone(),
-            false,
-        ))
     }
 }

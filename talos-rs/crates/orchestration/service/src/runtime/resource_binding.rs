@@ -48,7 +48,7 @@ type LocalResolver = Arc<
 >;
 #[derive(Clone)]
 pub(crate) struct ResourceBindings {
-    pub(crate) host: Arc<std::sync::OnceLock<std::sync::Weak<crate::runtime::ExecutionHost>>>,
+    pub(crate) host: Arc<std::sync::OnceLock<std::sync::Weak<dyn crate::turn::LocalExecutionPort>>>,
     pub(crate) files: Arc<std::sync::OnceLock<Arc<crate::manager::files::FileService>>>,
     history: Arc<crate::agent::execution_history::ExecutionHistory>,
     active: Arc<RwLock<HashMap<Key, BoundResources>>>,
@@ -121,7 +121,7 @@ impl ResourceBindings {
         context: &AgentSessionContext,
     ) -> TalosResult<Box<dyn Send>> {
         if let Some(host) = self.host.get().and_then(std::sync::Weak::upgrade) {
-            host.execution()?.ensure_active()?;
+            host.driver()?.ensure_active()?;
         }
         let local = self
             .local

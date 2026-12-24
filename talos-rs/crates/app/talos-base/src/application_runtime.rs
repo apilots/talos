@@ -4,7 +4,7 @@ use std::sync::Arc;
 use talos_auth::{AuthService, CloudAuthService, OpenModeUserService, UserService};
 use talos_config::Config;
 use talos_error::TalosResult;
-use talos_gateway::{Gateway, ServiceGateway};
+use talos_gateway::ServiceGateway;
 use talos_service::manager::files::FileService;
 use talos_service::{ExecutionCapabilities, TalosService, TimelineEventService};
 use talos_store::node::SqliteNodeStore;
@@ -234,7 +234,7 @@ pub(crate) async fn build_application_runtime_with_policy(
         }
     }
 
-    let gateway: Arc<dyn Gateway> = Arc::new(ServiceGateway::new(service.clone()));
+    let gateway = Arc::new(ServiceGateway::new(service.clone()));
     let dream_memory_maintenance = crate::dream_memory_maintenance::DreamMemoryMaintenance::new(
         session_store_impl,
         service.clone(),
@@ -508,7 +508,7 @@ pub(crate) async fn build_product_runtime(
     }
     service.set_coordinator_id(stores.host_id);
     service.install_session_automation(stores.session_store_impl.automation_store())?;
-    let gateway: Arc<dyn Gateway> = Arc::new(ServiceGateway::new(service.clone()));
+    let gateway = Arc::new(ServiceGateway::new(service.clone()));
     Ok(super::TalosProductRuntime {
         config,
         service,

@@ -114,7 +114,7 @@ impl Manager {
         self
     }
 
-    pub fn agents(&self) -> TalosResult<&crate::agent::AgentDefinitions> {
+    pub fn agents(&self) -> TalosResult<&crate::manager::definitions::AgentDefinitions> {
         self.definitions.as_ref().ok_or_else(|| {
             TalosError::new(
                 ErrorCode::ServiceUnavailable,

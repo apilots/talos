@@ -1,21 +1,14 @@
-#![recursion_limit = "512"]
-
 mod automation;
 mod computers;
 mod file;
 mod fs;
-#[macro_use]
-mod gateway_defaults;
-pub mod gateway;
-pub mod gateway_service;
+mod gateway_service;
 mod profile;
 mod project;
 
 mod session;
 mod turn;
 mod user_auth;
-
-pub use gateway::Gateway;
 
 use std::sync::Arc;
 use talos_error::TalosResult;
@@ -30,7 +23,7 @@ impl ServiceGateway {
         Self { service }
     }
 
-    pub(crate) async fn start(&self) -> TalosResult<()> {
+    pub async fn start(&self) -> TalosResult<()> {
         tracing::info!("Starting gateway...");
         Ok(())
     }

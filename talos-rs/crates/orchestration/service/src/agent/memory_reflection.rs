@@ -135,7 +135,7 @@ impl UserWorkspaceMemoryReflection {
         let input = serde_json::to_string(&input).map_err(|error| {
             talos_error::TalosError::internal_with_source("Encode memory reflection input.", error)
         })?;
-        let call = crate::runtime::builtin_model::chat(
+        let call = crate::agent::builtin_model::chat(
             &self.config,
             &self.provider,
             vec![

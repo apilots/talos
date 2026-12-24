@@ -301,7 +301,7 @@ impl DefinitionFactory {
                 let config = config.clone();
                 let router = router.clone();
                 Box::pin(async move {
-                    crate::runtime::builtin_model::chat(&config, &router, messages).await
+                    crate::agent::builtin_model::chat(&config, &router, messages).await
                 })
             }
         }));

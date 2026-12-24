@@ -68,6 +68,19 @@ impl TurnService {
         Ok(reply)
     }
 
+    pub(crate) async fn refresh_settings_binding(
+        &self,
+        session: &SessionRecord,
+    ) -> TalosResult<crate::turn::SettingsRefreshOutcome> {
+        self.execution.ensure_active()?;
+        if !self.execution.supports_binding_refresh() {
+            return Ok(crate::turn::SettingsRefreshOutcome::Unsupported);
+        }
+        self.queue_command(session, QueueCommand::RefreshBinding)
+            .await?;
+        Ok(crate::turn::SettingsRefreshOutcome::Refreshed)
+    }
+
     pub(crate) fn settle_delivered(&self, id: &str) {
         let service = self.clone();
         let id = id.to_owned();

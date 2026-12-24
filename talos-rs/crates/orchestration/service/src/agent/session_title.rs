@@ -70,7 +70,7 @@ pub(crate) async fn generate_title(
     let input = serde_json::to_string(&input).map_err(|error| {
         TalosError::internal_with_source("Serialize Session title input.", error)
     })?;
-    let result = match crate::runtime::builtin_model::chat(
+    let result = match crate::agent::builtin_model::chat(
         config,
         model_router,
         vec![ChatMessage::system(TITLE_PROMPT), ChatMessage::user(input)],

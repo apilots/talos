@@ -3,7 +3,7 @@ use crate::ServiceGateway;
 use talos_error::TalosResult;
 use talos_service::Actor;
 impl ServiceGateway {
-    pub(crate) async fn session_automation(
+    pub async fn session_automation(
         &self,
         actor: &Actor,
         request: talos_types::SessionAutomationReadRequest,
@@ -12,7 +12,7 @@ impl ServiceGateway {
             .session_automation(actor, &request.session_id)
             .await
     }
-    pub(crate) async fn automation_command_catalog(
+    pub async fn automation_command_catalog(
         &self,
         actor: &Actor,
         request: talos_types::AutomationCommandCatalogRequest,
@@ -22,7 +22,7 @@ impl ServiceGateway {
             data: talos_types::automation_command_catalog(),
         })
     }
-    pub(crate) async fn resolve_automation_command(
+    pub async fn resolve_automation_command(
         &self,
         actor: &Actor,
         request: talos_types::AutomationCommandResolveRequest,

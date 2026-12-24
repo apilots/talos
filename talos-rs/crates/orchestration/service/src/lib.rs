@@ -1,4 +1,4 @@
-pub mod agent;
+mod agent;
 pub mod agent_harness;
 pub mod config;
 pub mod manager;
@@ -19,7 +19,7 @@ mod project;
 mod service;
 mod session;
 mod timeline;
-pub mod turn;
+mod turn;
 
 #[cfg(test)]
 mod test_support;

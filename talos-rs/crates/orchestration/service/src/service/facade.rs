@@ -244,7 +244,7 @@ impl TalosService {
             sessions.clone(),
         );
         if let Some(host) = execution_host {
-            host.install_driver(execution.clone());
+            host.install_execution_driver(execution.clone());
         }
         let turns = TurnService::new(execution, execution_gate.clone()).shared();
         let _ = sessions.turns.set(Arc::downgrade(&turns));

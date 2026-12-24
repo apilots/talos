@@ -28,7 +28,7 @@ impl SubagentService {
         let caller = self.authorize_caller(&request.caller).await?;
         let path = caller.path.join(&request.task_name)?;
         let (host, peer) = self.execution(&request.caller)?;
-        let execution = host.execution()?;
+        let execution = host.driver()?;
         let limit = execution.subagent_depth();
         if path.depth() > limit {
             return Err(TalosError::new(
@@ -38,7 +38,7 @@ impl SubagentService {
         }
         let parent = execution.child_parent(&self.session, &peer)?;
         let model_selection =
-            Self::child_model(execution, parent.context(), request.model_selection).await?;
+            Self::child_model(&execution, parent.context(), request.model_selection).await?;
         let root = self
             .store
             .session_scope(&caller.tree_root_session_id)
@@ -173,7 +173,7 @@ impl SubagentService {
     ) -> TalosResult<talos_types::AgentTurnRef> {
         let authorized = self.authorize_caller(caller).await?;
         let (host, peer) = self.execution(caller)?;
-        let execution = host.execution()?;
+        let execution = host.driver()?;
         let parent = execution.child_parent(&self.session, &peer)?;
         let mut context = parent.context().clone();
         context.session.session_id = child.subagent.session_id.clone();
@@ -208,7 +208,7 @@ impl SubagentService {
             Box::pin(async move { service.authorize_caller(&caller_ref).await.map(|_| ()) });
         let completion = binding
             .start(
-                execution,
+                &execution,
                 AgentRunParams {
                     session_input: None,
                     subagent_limit: execution.subagent_limit(&context),

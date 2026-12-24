@@ -9,7 +9,7 @@ use talos_types::{
 use crate::ServiceGateway;
 
 impl ServiceGateway {
-    pub(crate) async fn upload_file(
+    pub async fn upload_file(
         &self,
         actor: &Actor,
         request: FileUploadRequest,
@@ -18,7 +18,7 @@ impl ServiceGateway {
         self.service.files.upload(actor, request, body).await
     }
 
-    pub(crate) async fn list_files(
+    pub async fn list_files(
         &self,
         actor: &Actor,
         request: FileListRequest,
@@ -26,7 +26,7 @@ impl ServiceGateway {
         self.service.files.list(actor, request).await
     }
 
-    pub(crate) async fn read_file(
+    pub async fn read_file(
         &self,
         actor: &Actor,
         request: FileReadRequest,
@@ -34,7 +34,7 @@ impl ServiceGateway {
         self.service.files.read(actor, request).await
     }
 
-    pub(crate) async fn read_file_content(
+    pub async fn read_file_content(
         &self,
         actor: &Actor,
         request: FileReadRequest,
@@ -46,7 +46,7 @@ impl ServiceGateway {
         })
     }
 
-    pub(crate) async fn update_file(
+    pub async fn update_file(
         &self,
         actor: &Actor,
         request: FileUpdateRequest,
@@ -54,7 +54,7 @@ impl ServiceGateway {
         self.service.files.update(actor, request).await
     }
 
-    pub(crate) async fn delete_file(
+    pub async fn delete_file(
         &self,
         actor: &Actor,
         request: FileDeleteRequest,
@@ -64,7 +64,7 @@ impl ServiceGateway {
 }
 
 impl ServiceGateway {
-    pub(crate) async fn read_file_preview(
+    pub async fn read_file_preview(
         &self,
         actor: &Actor,
         request: talos_types::FilePreviewReadRequest,

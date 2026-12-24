@@ -241,6 +241,12 @@ impl AgentExecutionDriver {
         self.peer_id().ok_or_else(execution_unavailable)
     }
 
+    pub(crate) fn supports_binding_refresh(&self) -> bool {
+        self.execution_store.is_some()
+            && self.peer_id().is_some()
+            && (self.harnesses.is_some() || self.management_targets.is_some())
+    }
+
     pub(crate) fn begin_delivery_drain(&self) {
         self.remote_observation_stop.cancel();
         self.delivery_tasks.close();

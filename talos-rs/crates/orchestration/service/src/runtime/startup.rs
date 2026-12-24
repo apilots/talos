@@ -152,7 +152,7 @@ impl ExecutionManagement {
                 config.talos_paths().talos_home.clone(),
             )
             .with_branch_name_generator(
-                crate::runtime::builtin_model::worktree_name_generator(
+                crate::agent::builtin_model::worktree_name_generator(
                     settings.clone(),
                     crate::runtime::runtime::model_router(settings.clone()),
                 ),

@@ -3,10 +3,10 @@ use talos_service::Actor;
 use talos_types::{StartTurnRequest, StartTurnResponse};
 use tracing::info;
 
-use crate::gateway_service::ServiceGateway;
+use crate::ServiceGateway;
 
 impl ServiceGateway {
-    pub(crate) async fn start_turn(
+    pub async fn start_turn(
         &self,
         actor: &Actor,
         source: talos_types::talos::SessionSource,

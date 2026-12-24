@@ -19,7 +19,7 @@ use talos_auth::AuthService;
 use talos_automation::Automation;
 use talos_config::Config;
 use talos_error::{TalosError, TalosResult};
-use talos_gateway::Gateway;
+use talos_gateway::ServiceGateway;
 use talos_logging::LogGuard;
 use talos_service::{TalosService, TimelineEventService};
 
@@ -114,7 +114,7 @@ pub struct TalosProductRuntime {
     pub service: Arc<TalosService>,
     pub event_service: Arc<TimelineEventService>,
     pub auth_service: Arc<dyn AuthService>,
-    pub gateway: Arc<dyn Gateway>,
+    pub gateway: Arc<ServiceGateway>,
 }
 pub struct EmbeddedProductServer {
     pub log_guard: LogGuard,
@@ -136,7 +136,7 @@ pub struct TalosApplicationRuntime {
     pub service: Arc<TalosService>,
     pub event_service: Arc<TimelineEventService>,
     pub auth_service: Arc<dyn AuthService>,
-    pub gateway: Arc<dyn Gateway>,
+    pub gateway: Arc<ServiceGateway>,
     #[cfg(test)]
     #[cfg_attr(
         not(any(feature = "server", feature = "relay-client")),

@@ -117,12 +117,10 @@ impl ExecutionRuntime {
             execution_store.clone(),
             config.talos_paths().talos_home.clone(),
         )
-        .with_branch_name_generator(
-            crate::runtime::builtin_model::worktree_name_generator(
-                active_config.clone(),
-                llm_provider_router.clone(),
-            ),
-        );
+        .with_branch_name_generator(crate::agent::builtin_model::worktree_name_generator(
+            active_config.clone(),
+            llm_provider_router.clone(),
+        ));
         #[cfg(any(feature = "acp-provisioning", feature = "acp-antigravity"))]
         let worktrees = worktrees.with_directory_change_check({
             let bindings: Arc<dyn talos_agent_provider_acp::AcpBindingStore> = Arc::new(
@@ -268,7 +266,7 @@ impl ExecutionRuntime {
         tool_registry.set_session_control(Arc::new(
             crate::agent::session_tool::SessionToolControl {
                 store: execution_store.clone(),
-                bindings: resource_bindings.clone(),
+                host: resource_bindings.host.clone(),
             },
         ));
         let definition_factory = crate::runtime::definition_factory::DefinitionFactory {
@@ -520,6 +518,31 @@ impl ExecutionRuntime {
     /// Embedded hosts must call this before releasing Plugin resources or the data directory.
     pub async fn shutdown_background_tasks(&self) -> TalosResult<()> {
         self.background_tasks.shutdown().await
+    }
+
+    pub(crate) fn agent_definitions(&self) -> crate::manager::definitions::AgentDefinitions {
+        self.agents.clone()
+    }
+
+    pub fn local_environment(
+        &self,
+        host: &crate::runtime::ExecutionHost,
+    ) -> TalosResult<Arc<dyn agent_protocol::NodeEnvironment>> {
+        self.ensure_execution_host(host)?;
+        if host.is_finished() {
+            return Err(TalosError::new(
+                ErrorCode::ServiceUnavailable,
+                "Execution entry has stopped.",
+            ));
+        }
+        Ok(crate::runtime::environment::LocalEnvironment::build(
+            host.environment.clone(),
+            host.session_gate.clone(),
+            Some(self.execution_store.clone()),
+            host.session_owner(),
+            host.finished.clone(),
+            false,
+        ))
     }
 }
 

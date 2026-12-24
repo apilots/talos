@@ -258,7 +258,7 @@ pub fn validate_agent_id(id: &str) -> TalosResult<()> {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct AgentDefinitionConfig {
-    /// Stable Agent id used by Coordinator routing.
+    /// Stable Agent id for dedicated Agent binding and Harness lookup.
     pub id: String,
 
     /// Human-readable Agent name.

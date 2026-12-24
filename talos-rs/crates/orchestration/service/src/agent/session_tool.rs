@@ -22,16 +22,14 @@ const CURSOR_VERSION: u8 = 1;
 
 pub(crate) struct SessionToolControl {
     pub(crate) store: Arc<SqliteExecutionStore>,
-    pub(crate) bindings: crate::runtime::resource_binding::ResourceBindings,
+    pub(crate) host: Arc<std::sync::OnceLock<std::sync::Weak<dyn crate::turn::LocalExecutionPort>>>,
 }
 
 #[cfg(test)]
 impl SessionToolControl {
     pub(crate) fn for_test(store: Arc<SqliteExecutionStore>) -> Self {
         Self {
-            bindings: crate::runtime::resource_binding::ResourceBindings::new(Arc::new(
-                crate::agent::execution_history::ExecutionHistory(store.clone()),
-            )),
+            host: Arc::default(),
             store,
         }
     }

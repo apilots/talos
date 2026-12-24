@@ -13,11 +13,6 @@ impl AutomationHarness {
     pub(crate) fn new(execution: AgentExecutionDriver, peer: String) -> Self {
         Self { execution, peer }
     }
-    pub async fn seed_waiting_marker(&self, identity: &AgentTurnRef) -> TalosResult<()> {
-        self.execution
-            .seed_waiting_marker(identity, &self.peer)
-            .await
-    }
     pub fn install(&self, skills: Arc<dyn AutomationSkillResolver>) {
         let journal = self.execution.execution_store.clone().unwrap();
         assert!(self

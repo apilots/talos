@@ -246,7 +246,7 @@ impl AgentExecutionDriver {
         Ok(Some(self.durable_state(&session).await?))
     }
 
-    pub(crate) async fn read_session_events(
+    pub(super) async fn read_session_events(
         &self,
         mut params: AgentSessionEventsParams,
     ) -> TalosResult<AgentSessionEventsResult> {

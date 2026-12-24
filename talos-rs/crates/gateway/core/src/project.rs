@@ -9,7 +9,7 @@ use talos_types::{
 use crate::{require_non_empty, ServiceGateway};
 
 impl ServiceGateway {
-    pub(crate) async fn list_projects(
+    pub async fn list_projects(
         &self,
         actor: &Actor,
         request: ProjectListRequest,
@@ -20,7 +20,7 @@ impl ServiceGateway {
         })
     }
 
-    pub(crate) async fn get_project(
+    pub async fn get_project(
         &self,
         actor: &Actor,
         request: ProjectReadRequest,
@@ -30,7 +30,7 @@ impl ServiceGateway {
         Ok(ProjectReadResponse { project })
     }
 
-    pub(crate) async fn create_project(
+    pub async fn create_project(
         &self,
         actor: &Actor,
         request: ProjectCreateRequest,
@@ -39,7 +39,7 @@ impl ServiceGateway {
         Ok(ProjectCreateResponse { project })
     }
 
-    pub(crate) async fn patch_project(
+    pub async fn patch_project(
         &self,
         actor: &Actor,
         request: ProjectPatchRequest,
@@ -53,7 +53,7 @@ impl ServiceGateway {
         Ok(ProjectPatchResponse { project })
     }
 
-    pub(crate) async fn delete_project(
+    pub async fn delete_project(
         &self,
         actor: &Actor,
         request: ProjectDeleteRequest,

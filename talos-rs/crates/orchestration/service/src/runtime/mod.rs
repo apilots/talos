@@ -1,7 +1,6 @@
 //! Shared Talos Agent in-process execution runtime.
 
 mod browser_host;
-pub(crate) mod builtin_model;
 pub(crate) mod environment;
 pub(crate) mod host;
 pub(crate) mod mcp;

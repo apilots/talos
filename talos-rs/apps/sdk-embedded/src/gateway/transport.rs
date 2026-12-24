@@ -15,7 +15,7 @@ impl EmbeddedServerClient {
         Ok(())
     }
 
-    pub(super) fn gateway(&self) -> &dyn talos_gateway::Gateway {
+    pub(super) fn gateway(&self) -> &talos_gateway::ServiceGateway {
         self.runtime.gateway.as_ref()
     }
 

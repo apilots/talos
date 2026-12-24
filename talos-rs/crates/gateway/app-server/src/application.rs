@@ -8,7 +8,7 @@ use talos_agent_api::AgentTurnRef;
 use talos_app_protocol::errors::AppServerErrorBody;
 use talos_app_protocol::requests::{ClientRequest, ClientRequestParams, FileUploadParams};
 use talos_auth::CloudSessionCache;
-use talos_gateway::{Gateway, ServiceGateway};
+use talos_gateway::ServiceGateway;
 use talos_service::{Actor, TalosService, TimelineSubscription};
 use talos_types::{StartTurnRequest, SubscribeTimelineRequest};
 
@@ -132,14 +132,14 @@ pub trait AppServerApplication: Send + Sync + 'static {
 #[derive(Clone)]
 pub struct TalosApplicationAdapter {
     app: std::sync::Arc<TalosService>,
-    gateway: Arc<dyn Gateway>,
+    gateway: Arc<ServiceGateway>,
     replay_limit: usize,
     drain_provider: Arc<Option<Box<dyn BackgroundTaskDrain>>>,
 }
 
 impl TalosApplicationAdapter {
     pub fn new(app: std::sync::Arc<TalosService>, replay_limit: usize) -> Self {
-        let gateway: Arc<dyn Gateway> = Arc::new(ServiceGateway::new(app.clone()));
+        let gateway = Arc::new(ServiceGateway::new(app.clone()));
         Self {
             gateway,
             app,

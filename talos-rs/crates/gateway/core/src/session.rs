@@ -12,7 +12,7 @@ use talos_types::{
 use crate::{require_non_empty, ServiceGateway};
 
 impl ServiceGateway {
-    pub(crate) async fn get_session(
+    pub async fn get_session(
         &self,
         actor: &Actor,
         request: SessionGetRequest,
@@ -24,7 +24,7 @@ impl ServiceGateway {
         Ok(SessionGetResponse { session })
     }
 
-    pub(crate) async fn get_active_turn(
+    pub async fn get_active_turn(
         &self,
         actor: &Actor,
         request: SessionActiveTurnRequest,
@@ -34,7 +34,7 @@ impl ServiceGateway {
             .await
     }
 
-    pub(crate) async fn patch_session(
+    pub async fn patch_session(
         &self,
         actor: &Actor,
         request: SessionPatchRequest,
@@ -48,7 +48,7 @@ impl ServiceGateway {
         Ok(SessionUpdateResponse { session })
     }
 
-    pub(crate) async fn close_session(
+    pub async fn close_session(
         &self,
         actor: &Actor,
         request: SessionCloseRequest,
@@ -59,7 +59,7 @@ impl ServiceGateway {
         Ok(SessionCloseResponse { success: true })
     }
 
-    pub(crate) async fn delete_session(
+    pub async fn delete_session(
         &self,
         actor: &Actor,
         request: SessionDeleteRequest,
@@ -70,7 +70,7 @@ impl ServiceGateway {
             .map(|success| SessionDeleteResponse { success })
     }
 
-    pub(crate) async fn compact_session(
+    pub async fn compact_session(
         &self,
         actor: &Actor,
         request: SessionCompactRequest,
@@ -82,7 +82,7 @@ impl ServiceGateway {
         Ok(SessionCompactResponse { session })
     }
 
-    pub(crate) async fn clear_session(
+    pub async fn clear_session(
         &self,
         actor: &Actor,
         request: SessionClearRequest,
@@ -94,7 +94,7 @@ impl ServiceGateway {
         Ok(SessionClearResponse { session })
     }
 
-    pub(crate) async fn fork_session(
+    pub async fn fork_session(
         &self,
         actor: &Actor,
         request: SessionForkRequest,
@@ -105,7 +105,7 @@ impl ServiceGateway {
         self.service.fork_session(actor, request).await
     }
 
-    pub(crate) async fn send_session_message(
+    pub async fn send_session_message(
         &self,
         actor: &Actor,
         request: SessionSendRequest,
@@ -115,7 +115,7 @@ impl ServiceGateway {
         self.service.send_session_message(actor, request).await
     }
 
-    pub(crate) async fn rebuild_session_view(
+    pub async fn rebuild_session_view(
         &self,
         actor: &Actor,
         request: SessionRebuildViewRequest,

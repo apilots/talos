@@ -1,7 +1,10 @@
 //! In-process boundary lifecycle for an existing execution runtime.
 
 use crate::turn::session_gate::SessionGate;
-use crate::turn::{AgentExecutionDriver, ExecutionCapabilities, LocalResourceBinder};
+use crate::turn::{
+    AgentExecutionDriver, ExecutionCapabilities, LocalExecutionPort, LocalResourceBinder,
+};
+use agent_protocol::SessionScanScope;
 use std::sync::{Arc, Mutex, OnceLock};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use tokio_util::sync::CancellationToken;
@@ -82,6 +85,64 @@ impl ExecutionHost {
         self.finished.cancel();
         Ok(())
     }
+
+    pub fn set_automation_scan_scope(&self, scope: SessionScanScope) {
+        *self.scan_scope.lock().expect("automation scan scope") = scope;
+        if let Some(driver) = self.driver.get() {
+            driver.set_automation_scan_scope(scope);
+        }
+    }
+
+    pub(crate) fn start_automation(self: &Arc<Self>) {
+        if self
+            .automation_started
+            .swap(true, std::sync::atomic::Ordering::AcqRel)
+        {
+            return;
+        }
+        let weak = Arc::downgrade(self);
+        let stopped = self.finished.clone();
+        tokio::spawn(async move {
+            let mut timer = tokio::time::interval(std::time::Duration::from_secs(1));
+            timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            timer.tick().await;
+            loop {
+                tokio::select! { _=stopped.cancelled()=>return,_=timer.tick()=>{} }
+                let Some(host) = weak.upgrade() else { return };
+                let Some(driver) = host.driver.get() else {
+                    continue;
+                };
+                if let Err(error) = driver
+                    .scan_automation_at(&host.binder, chrono::Utc::now().timestamp())
+                    .await
+                {
+                    talos_logging::report_error(&error);
+                }
+            }
+        });
+    }
+}
+
+impl LocalExecutionPort for ExecutionHost {
+    fn is_finished(&self) -> bool {
+        ExecutionHost::is_finished(self)
+    }
+
+    fn driver(&self) -> TalosResult<AgentExecutionDriver> {
+        self.execution().cloned()
+    }
+
+    fn install_execution_driver(self: Arc<Self>, driver: AgentExecutionDriver) {
+        ExecutionHost::install_driver(&self, driver);
+    }
+
+    fn local_resources(&self) -> LocalResourceBinder {
+        ExecutionHost::local_resources(self)
+    }
+
+    fn child_resources(&self, parent: agent_protocol::AgentSessionContext) -> LocalResourceBinder {
+        ExecutionHost::child_resources(self, parent)
+    }
 }
 
 impl Drop for ExecutionHost {
@@ -138,9 +199,10 @@ impl crate::runtime::ExecutionRuntime {
             scan_scope: Mutex::new(agent_protocol::SessionScanScope::All),
             automation_started: std::sync::atomic::AtomicBool::new(false),
         });
+        let host_port: Arc<dyn LocalExecutionPort> = host.clone();
         self.resource_bindings
             .host
-            .set(Arc::downgrade(&host))
+            .set(Arc::downgrade(&host_port))
             .map_err(|_| TalosError::internal("Execution host already installed"))?;
         *host_slot = Some(host.clone());
         Ok(host)
