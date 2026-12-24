@@ -429,6 +429,207 @@ async fn preview_subdomain_allows_callback_origin_when_allowed_origins_empty() {
     host.cancel();
 }
 
+#[tokio::test]
+async fn preview_subdomain_allows_non_credentialed_null_origin_read_only_cors() {
+    let h = TestHarness::start(ConnectionsConfig {
+        preview_base_url: Some("https://preview.example.test/".into()),
+        callback_origin: Some("https://cloud.example.test".into()),
+        cloud_auth_url: None,
+        allowed_origins: vec![],
+        ..Default::default()
+    })
+    .await;
+
+    let comp = h.create_computer("alice-token", "OpaquePreviewBox").await;
+    let node_id = comp.node.node_id.clone();
+    let lease = h
+        .register_computer(&node_id, &comp.credential.token, None)
+        .await;
+    let host = connect_host_with_upstream_cors(
+        h.addr,
+        ConnectionAuth {
+            node_id: node_id.clone(),
+            token: lease.lease_token,
+        },
+    )
+    .await;
+
+    let preview_id = uuid::Uuid::new_v4().to_string();
+    let route = PreviewSubdomainRoute::new(&node_id, &preview_id).unwrap();
+    let preview_host = format!("{}.preview.example.test", route.host_label());
+
+    // 1. OPTIONS preflight with Origin: null on valid preview subdomain returns 200 non-credentialed wildcard CORS.
+    let preflight = h
+        .client
+        .request(Method::OPTIONS, format!("{}/sample.mp4", h.base_url))
+        .header(reqwest::header::HOST, &preview_host)
+        .header(reqwest::header::ORIGIN, "null")
+        .header(reqwest::header::ACCESS_CONTROL_REQUEST_METHOD, "GET")
+        .header(reqwest::header::ACCESS_CONTROL_REQUEST_HEADERS, "Range")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(preflight.status(), StatusCode::OK);
+    assert_eq!(
+        preflight
+            .headers()
+            .get(reqwest::header::ACCESS_CONTROL_ALLOW_ORIGIN)
+            .and_then(|v| v.to_str().ok()),
+        Some("*")
+    );
+    assert_eq!(
+        preflight
+            .headers()
+            .get(reqwest::header::ACCESS_CONTROL_ALLOW_METHODS)
+            .and_then(|v| v.to_str().ok()),
+        Some("GET, HEAD, OPTIONS")
+    );
+    assert_eq!(
+        preflight
+            .headers()
+            .get(reqwest::header::ACCESS_CONTROL_ALLOW_HEADERS)
+            .and_then(|v| v.to_str().ok()),
+        Some("Range")
+    );
+    assert_eq!(
+        preflight
+            .headers()
+            .get(reqwest::header::ACCESS_CONTROL_MAX_AGE)
+            .and_then(|v| v.to_str().ok()),
+        Some("600")
+    );
+    assert!(preflight
+        .headers()
+        .get(reqwest::header::ACCESS_CONTROL_ALLOW_CREDENTIALS)
+        .is_none());
+    assert!(preflight
+        .headers()
+        .get_all(reqwest::header::VARY)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .any(|v| v.eq_ignore_ascii_case("Origin")));
+
+    // 2. GET and HEAD with Origin: null (case-insensitive) get ACAO: * + Expose-Headers, and strip upstream ACAC.
+    for (method, origin_header) in [(Method::GET, "null"), (Method::HEAD, "Null")] {
+        let resp = h
+            .client
+            .request(method, format!("{}/sample.mp4", h.base_url))
+            .header(reqwest::header::HOST, &preview_host)
+            .header(reqwest::header::ORIGIN, origin_header)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            resp.headers()
+                .get(reqwest::header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .and_then(|v| v.to_str().ok()),
+            Some("*")
+        );
+        assert!(resp
+            .headers()
+            .get(reqwest::header::ACCESS_CONTROL_ALLOW_CREDENTIALS)
+            .is_none());
+        let exposed = resp
+            .headers()
+            .get(reqwest::header::ACCESS_CONTROL_EXPOSE_HEADERS)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default();
+        assert!(exposed.contains("Content-Length"), "exposed={exposed}");
+        assert!(exposed.contains("Content-Range"), "exposed={exposed}");
+        assert!(exposed.contains("Accept-Ranges"), "exposed={exposed}");
+        assert!(resp
+            .headers()
+            .get_all(reqwest::header::VARY)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .any(|v| v.eq_ignore_ascii_case("Origin")));
+    }
+
+    // 3. Unlisted third-party origin on valid preview subdomain is still denied.
+    let evil_preflight = h
+        .client
+        .request(Method::OPTIONS, format!("{}/sample.mp4", h.base_url))
+        .header(reqwest::header::HOST, &preview_host)
+        .header(reqwest::header::ORIGIN, "https://evil.example")
+        .header(reqwest::header::ACCESS_CONTROL_REQUEST_METHOD, "GET")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(evil_preflight.status(), StatusCode::FORBIDDEN);
+    assert!(evil_preflight
+        .headers()
+        .get(reqwest::header::ACCESS_CONTROL_ALLOW_ORIGIN)
+        .is_none());
+
+    let evil_get = h
+        .client
+        .get(format!("{}/sample.mp4", h.base_url))
+        .header(reqwest::header::HOST, &preview_host)
+        .header(reqwest::header::ORIGIN, "https://evil.example")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(evil_get.status(), StatusCode::OK);
+    assert!(evil_get
+        .headers()
+        .get(reqwest::header::ACCESS_CONTROL_ALLOW_ORIGIN)
+        .is_none());
+
+    // 4. Origin: null remains strictly 403 FORBIDDEN (no ACAO) on /v1/computers, /v1/desktop/stream, and /talos/product/connect.
+    let computers_preflight = h
+        .client
+        .request(Method::OPTIONS, format!("{}/v1/computers", h.base_url))
+        .header(reqwest::header::ORIGIN, "null")
+        .header(reqwest::header::ACCESS_CONTROL_REQUEST_METHOD, "GET")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(computers_preflight.status(), StatusCode::FORBIDDEN);
+    assert!(computers_preflight
+        .headers()
+        .get(reqwest::header::ACCESS_CONTROL_ALLOW_ORIGIN)
+        .is_none());
+
+    let mut desktop_req = format!("ws://{}/v1/desktop/stream?streamId=ds-1", h.addr)
+        .into_client_request()
+        .unwrap();
+    desktop_req
+        .headers_mut()
+        .insert("origin", "null".parse().unwrap());
+    let desktop_err = tokio_tungstenite::connect_async(desktop_req)
+        .await
+        .expect_err("desktop WS must reject Origin: null");
+    let tokio_tungstenite::tungstenite::Error::Http(desktop_resp) = desktop_err else {
+        panic!("expected HTTP 403, got {desktop_err:?}");
+    };
+    assert_eq!(desktop_resp.status(), StatusCode::FORBIDDEN);
+    assert!(desktop_resp
+        .headers()
+        .get(reqwest::header::ACCESS_CONTROL_ALLOW_ORIGIN)
+        .is_none());
+
+    let mut connect_req = format!("ws://{}/talos/product/connect", h.addr)
+        .into_client_request()
+        .unwrap();
+    connect_req
+        .headers_mut()
+        .insert("origin", "null".parse().unwrap());
+    let connect_err = tokio_tungstenite::connect_async(connect_req)
+        .await
+        .expect_err("host WSS must reject Origin: null");
+    let tokio_tungstenite::tungstenite::Error::Http(connect_resp) = connect_err else {
+        panic!("expected HTTP 403, got {connect_err:?}");
+    };
+    assert_eq!(connect_resp.status(), StatusCode::FORBIDDEN);
+    assert!(connect_resp
+        .headers()
+        .get(reqwest::header::ACCESS_CONTROL_ALLOW_ORIGIN)
+        .is_none());
+
+    host.cancel();
+}
+
 struct SimpleCorsHost {
     cancel: CancellationToken,
     task: tokio::task::JoinHandle<()>,

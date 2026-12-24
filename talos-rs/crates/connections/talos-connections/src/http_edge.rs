@@ -356,6 +356,43 @@ fn preflight_allowed_response(origin: HeaderValue, req_headers: &HeaderMap) -> R
     response
 }
 
+fn is_null_origin(headers: &HeaderMap) -> bool {
+    let mut values = headers.get_all(header::ORIGIN).iter();
+    let Some(first) = values.next() else {
+        return false;
+    };
+    if values.next().is_some() {
+        return false;
+    }
+    first
+        .to_str()
+        .ok()
+        .is_some_and(|raw| raw.trim().eq_ignore_ascii_case("null"))
+}
+
+fn opaque_preview_preflight_response() -> Response {
+    let mut response = StatusCode::OK.into_response();
+    let headers = response.headers_mut();
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_ORIGIN,
+        HeaderValue::from_static("*"),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_METHODS,
+        HeaderValue::from_static("GET, HEAD, OPTIONS"),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_HEADERS,
+        HeaderValue::from_static("Range"),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_MAX_AGE,
+        HeaderValue::from_static("600"),
+    );
+    append_vary(headers, "Origin");
+    response
+}
+
 fn preflight_denied_response() -> Response {
     let mut response = StatusCode::FORBIDDEN.into_response();
     append_vary(response.headers_mut(), "Origin");
@@ -446,7 +483,19 @@ pub(super) async fn preview_origin_isolation(
                 }
                 Err(error) => return ApiError(error).into_response(),
             };
-            let decision = classify_origin(&server, request.headers(), true);
+            let is_opaque_read_only = is_null_origin(request.headers())
+                && matches!(
+                    *request.method(),
+                    Method::GET | Method::HEAD | Method::OPTIONS
+                );
+            if is_opaque_read_only && request.method() == Method::OPTIONS {
+                return opaque_preview_preflight_response();
+            }
+            let decision = if is_opaque_read_only {
+                OriginDecision::Allowed(HeaderValue::from_static("*"))
+            } else {
+                classify_origin(&server, request.headers(), true)
+            };
             if request.method() == Method::OPTIONS {
                 match decision {
                     OriginDecision::Denied => return preflight_denied_response(),
