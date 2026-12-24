@@ -95,7 +95,7 @@ def oauth(cluster):
     # without observing handoff readiness can interrupt that legitimate settlement.
     cluster.wait_node_settlement('alice-a', session)
 
-    cluster.stop(a['process']);cluster.start_node('alice-a')
+    cluster.stop(a['process']);cluster.start_node('alice-a');a=cluster.nodes['alice-a']
     wait_for(lambda:cluster.info('alice-a').get('available'),'OAuth Computer UUID restart')
     require(api('/v1/mcp/servers/auth/read',{'server':owner})['state']['type']=='authenticated','Restart lost OAuth credential')
     passed('real_mcp_tool_and_restart_use_node_owned_oauth_bundle')
@@ -108,7 +108,7 @@ def oauth(cluster):
     cluster.stop(a['process'])
     wait_for(lambda:not cluster.info('alice-a').get('available'),'OAuth connection withdrawn')
     require(deliver({'state':second_state,'code':'unused','iss':issuer})[0] in (404,503),'Disconnected attempt was redirected to another connection')
-    cluster.start_node('alice-a');wait_for(lambda:cluster.info('alice-a').get('available'),'OAuth reconnect')
+    cluster.start_node('alice-a');a=cluster.nodes['alice-a'];wait_for(lambda:cluster.info('alice-a').get('available'),'OAuth reconnect')
     require(api('/v1/mcp/servers/auth/read',{'server':owner})['state']['type']=='authenticated','Uncompleted attempt overwrote original credential')
     passed('superseded_and_disconnected_callbacks_never_replay_or_change_credentials')
 
@@ -134,7 +134,7 @@ def oauth(cluster):
         wait_for(lambda:not cluster.info('alice-a').get('available'),'Disconnect during exchange')
         require(delivered.result(timeout=60)[0]!=200,'Disconnected grant falsely reported completion')
         (peer_home/'hold-exchange').unlink()
-    cluster.start_node('alice-a');wait_for(lambda:cluster.info('alice-a').get('available'),'Reconnect after uncertain exchange')
+    cluster.start_node('alice-a');a=cluster.nodes['alice-a'];wait_for(lambda:cluster.info('alice-a').get('available'),'Reconnect after uncertain exchange')
     require(int((peer_home/'exchange-count').read_text())==before+1,'Reconnect replayed authorization code')
     require(api('/v1/mcp/servers/auth/read',{'server':owner})['state']['type']=='authenticated','Interrupted grant overwrote prior bundle')
     passed('disconnect_during_real_exchange_never_replays_or_publishes_the_interrupted_grant')

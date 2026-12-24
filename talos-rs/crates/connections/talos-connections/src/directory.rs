@@ -393,7 +393,8 @@ impl ConnectionsDirectory {
         health: NodeHealth,
     ) -> TalosResult<ConnectionHeartbeatResponse> {
         let _guard = self.acquire_lifecycle_lock(&lease.node_id).await;
-        let (node, _lease_hash, now) = self.authenticate_db_lease(lease).await?;
+        let (node, lease_hash, now) = self.authenticate_db_lease(lease).await?;
+        let (_cancellation, _deadline) = self.lookup_live_lease(&node.node_id, &lease_hash).await?;
         let lease_expires_at = node.lease_expires_at.ok_or_else(unauthenticated)?;
         self.store
             .record_heartbeat(&node.node_id, health, now)

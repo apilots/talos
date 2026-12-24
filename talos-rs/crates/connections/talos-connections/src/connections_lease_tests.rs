@@ -589,3 +589,100 @@ async fn circular_ownership_removed_weak_directory_and_relay_expire_after_shutdo
     .await
     .expect("both Weak<ConnectionsDirectory> and Weak<RelayInner> must expire");
 }
+
+#[tokio::test]
+async fn restart_with_empty_live_leases_rejects_heartbeat_until_reregistered() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("connections.db");
+    let db_str = db_path.to_str().unwrap();
+
+    let storage1 = SqliteStorage::new(db_str).await.unwrap();
+    run_migrations(storage1.pool()).await.unwrap();
+    let store1 = ConnectionsStore::new(storage1.pool().clone());
+    let dir1 = ConnectionsDirectory::new(store1, talos_relay_server::RelayPresence::new());
+
+    let owner = Actor::regular("alice");
+    let created = dir1
+        .create_computer(
+            &owner,
+            CreateNodeRequest {
+                display_name: "RestartBox".into(),
+                owner_user_id: None,
+                credential_expires_at: chrono::Utc::now().timestamp() + 3600,
+            },
+        )
+        .await
+        .unwrap();
+    let cred = ConnectionAuth {
+        node_id: created.credential.node_id.clone(),
+        token: created.credential.token.clone(),
+    };
+    let lease1 = dir1
+        .register(&cred, ConnectionRegisterRequest { system_info: None })
+        .await
+        .unwrap();
+    let auth1 = ConnectionAuth {
+        node_id: cred.node_id.clone(),
+        token: lease1.lease_token.clone(),
+    };
+
+    dir1.heartbeat(&auth1, NodeHealth::Healthy).await.unwrap();
+    dir1.authenticate_lease(&auth1).await.unwrap();
+    let pre_restart_hb = dir1
+        .get_computer(&owner, &cred.node_id)
+        .await
+        .unwrap()
+        .last_heartbeat_at;
+    assert!(pre_restart_hb.is_some());
+
+    // Simulate process restart: new storage/store/directory on the same SQLite DB with empty in-memory leases.
+    drop(dir1);
+    drop(storage1);
+
+    let storage2 = SqliteStorage::new(db_str).await.unwrap();
+    let store2 = ConnectionsStore::new(storage2.pool().clone());
+    let dir2 = ConnectionsDirectory::new(store2, talos_relay_server::RelayPresence::new());
+
+    assert!(!dir2.has_live_lease_for_test(&cred.node_id).await);
+    let relay_err = dir2.authenticate_lease(&auth1).await.err().unwrap();
+    assert!(relay_err.is_code(ErrorCode::Unauthenticated));
+
+    let hb_err = dir2
+        .heartbeat(&auth1, NodeHealth::Healthy)
+        .await
+        .unwrap_err();
+    assert!(hb_err.is_code(ErrorCode::Unauthenticated));
+    assert!(!dir2.has_live_lease_for_test(&cred.node_id).await);
+    assert_eq!(
+        dir2.get_computer(&owner, &cred.node_id)
+            .await
+            .unwrap()
+            .last_heartbeat_at,
+        pre_restart_hb
+    );
+
+    // Re-registration restores both heartbeat and relay authentication with the new lease.
+    let lease2 = dir2
+        .register(&cred, ConnectionRegisterRequest { system_info: None })
+        .await
+        .unwrap();
+    let auth2 = ConnectionAuth {
+        node_id: cred.node_id.clone(),
+        token: lease2.lease_token.clone(),
+    };
+    dir2.heartbeat(&auth2, NodeHealth::Healthy).await.unwrap();
+    dir2.authenticate_lease(&auth2).await.unwrap();
+
+    // Old pre-restart lease remains invalid for both heartbeat and relay auth.
+    assert!(dir2
+        .heartbeat(&auth1, NodeHealth::Healthy)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::Unauthenticated));
+    assert!(dir2
+        .authenticate_lease(&auth1)
+        .await
+        .err()
+        .unwrap()
+        .is_code(ErrorCode::Unauthenticated));
+}

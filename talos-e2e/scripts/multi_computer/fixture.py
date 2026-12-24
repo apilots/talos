@@ -157,12 +157,14 @@ class Cluster:
         node_transport="outbound",
         certificate_san="IP:127.0.0.1",
         node_names=("talos-a", "talos-b"),
+        connections_allowed_origins=(),
     ):
         require(node_transport == "outbound", "Only outbound WSS Relay transport is supported")
         self.node_transport = node_transport
         self.dream_maintenance = dream_maintenance
         self.certificate_san = certificate_san
         self.node_names = tuple(node_names)
+        self.connections_allowed_origins = list(connections_allowed_origins)
         REPORT.mkdir(parents=True, exist_ok=True)
         temporary = Path(os.environ.get("TALOS_E2E_TMP_ROOT", ROOT / "talos-e2e/.tmp"))
         temporary.mkdir(parents=True, exist_ok=True)
@@ -321,6 +323,10 @@ class Cluster:
             port=self.connections_port,
             copy_env=False,
         )
+        if self.connections_allowed_origins:
+            self.connections_env["TALOS_CONNECTIONS_ALLOWED_ORIGINS"] = ",".join(
+                self.connections_allowed_origins
+            )
         self.server_env = self.connections_env
         connections_bin = _resolve_binary(
             "TALOS_E2E_CONNECTIONS_BIN",

@@ -86,6 +86,8 @@ def finish_ui_turn(cluster, session, marker, expected_turns=1, user='alice', nod
 
 
 def run(cluster):
+    web_port = free_port()
+    cluster.connections_allowed_origins = [f'http://127.0.0.1:{web_port}']
     cluster.start()
     start_ingress(cluster)
     cert_public = subprocess.run(['openssl', 'x509', '-in', str(cluster.cert), '-pubkey', '-noout'], capture_output=True, check=True).stdout
@@ -97,7 +99,6 @@ def run(cluster):
     with (REPORT / 'web-build.log').open('w') as log:
         subprocess.run(['pnpm', '--dir', str(ROOT / 'talos-app/web'), 'exec', 'vite', 'build', '--outDir', str(web_dir), '--emptyOutDir'],
                        env=dict(os.environ, VITE_API_BASE_URL=cluster.ingress, VITE_TALOS_DESKTOP='0'), stdout=log, check=True)
-    web_port = free_port()
     cluster.start_process('web-static', ['python3', str(Path(__file__).with_name('web_static.py')), str(web_port), str(web_dir)])
     driver = Driver(cluster)
     primary, remote = [cluster.nodes[name] for name in ('alice-a', 'alice-b')]
