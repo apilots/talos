@@ -869,6 +869,7 @@ async fn cors_allows_cross_origin_control_plane_requests_while_preserving_previe
         callback_origin: None,
         cloud_auth_url: None,
         allowed_origins: vec!["http://localhost:3000".into()],
+        ..Default::default()
     })
     .await;
 

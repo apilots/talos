@@ -1,7 +1,7 @@
 use super::{
     actor_from_identity, ApiError, ConnectionsServer, COMPUTER_HEADER, MAX_DESKTOP_FRAME_BYTES,
     MAX_DESKTOP_TICKET_BYTES, MAX_OAUTH_QUERY_BYTES, MAX_OAUTH_STATE_BYTES,
-    MAX_PRODUCT_OP_BODY_BYTES, PRODUCT_OPERATION_HEADER, RETIRED_SOURCE_PEER_HEADER,
+    RETIRED_SOURCE_PEER_HEADER,
 };
 use crate::tickets::PreviewSubdomainRoute;
 use axum::body::Body;
@@ -13,12 +13,9 @@ use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use std::path::Path as FsPath;
 use std::time::Duration;
-use talos_app_protocol::relay::{RelayCallbackOrigin, RelayMediaKind};
+use talos_app_protocol::relay::{RelayCallbackOrigin, RelayMediaKind, RelayPreviewOrigin};
 use talos_auth::Actor;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_types::{
-    ApiResponse, DesktopViewGrant, FilePreviewDescriptor, McpAuthenticationStartResponse,
-};
 use tower::ServiceExt;
 use tower_http::services::{ServeDir, ServeFile};
 
@@ -465,15 +462,13 @@ pub(super) async fn relay_fallback(
             .extensions_mut()
             .insert(RelayCallbackOrigin(origin.clone()));
     }
+    if let Some(preview_origin) = &server.config.preview_base_url {
+        request
+            .extensions_mut()
+            .insert(RelayPreviewOrigin(preview_origin.clone()));
+    }
     let mut response = server.relay.forward(&actor, &computer_id, request).await?;
     strip_cors_headers(response.headers_mut());
-    let operation = response.headers_mut().remove(PRODUCT_OPERATION_HEADER);
-    if response.status().is_success() {
-        if let Some(op) = operation.as_ref().and_then(|v| v.to_str().ok()) {
-            response =
-                handle_product_operation(&server, &actor, &computer_id, op, response).await?;
-        }
-    }
     Ok(response)
 }
 
@@ -550,71 +545,6 @@ fn extract_computer_header(headers: &mut HeaderMap) -> TalosResult<String> {
     Ok(value.to_owned())
 }
 
-async fn handle_product_operation(
-    server: &ConnectionsServer,
-    actor: &Actor,
-    computer_id: &str,
-    operation: &str,
-    response: Response,
-) -> TalosResult<Response> {
-    if !matches!(
-        operation,
-        "file-preview-prepare" | "mcp-authentication-start" | "desktop-open"
-    ) {
-        return Ok(response);
-    }
-    let (mut parts, body) = response.into_parts();
-    let bytes = axum::body::to_bytes(body, MAX_PRODUCT_OP_BODY_BYTES)
-        .await
-        .map_err(|e| {
-            TalosError::internal_with_source("Read bounded product operation response.", e)
-        })?;
-    let out_bytes: axum::body::Bytes = match operation {
-        "file-preview-prepare" => {
-            let mut env: ApiResponse<FilePreviewDescriptor> = serde_json::from_slice(&bytes)
-                .map_err(|e| TalosError::internal_with_source("Decode preview descriptor.", e))?;
-            if let ApiResponse::Success { data } = &mut env {
-                data.resource_base_url = rewrite_preview_base_url(
-                    server.config.preview_base_url.as_deref(),
-                    computer_id,
-                    &data.preview_id,
-                )?;
-            }
-            parts.headers.remove(header::CONTENT_LENGTH);
-            parts.headers.remove(header::ETAG);
-            serde_json::to_vec(&env)
-                .map_err(|e| TalosError::internal_with_source("Encode preview descriptor.", e))?
-                .into()
-        }
-        "mcp-authentication-start" => {
-            let env: ApiResponse<McpAuthenticationStartResponse> = serde_json::from_slice(&bytes)
-                .map_err(|e| {
-                TalosError::internal_with_source("Decode MCP authorization response.", e)
-            })?;
-            if let ApiResponse::Success { data } = env {
-                server.oauth_callbacks.remember_from_url(
-                    computer_id,
-                    &actor.user_id,
-                    &data.authorization_url,
-                )?;
-            }
-            bytes
-        }
-        "desktop-open" => {
-            let env: ApiResponse<DesktopViewGrant> = serde_json::from_slice(&bytes)
-                .map_err(|e| TalosError::internal_with_source("Decode desktop view grant.", e))?;
-            if let ApiResponse::Success { data } = env {
-                server
-                    .desktop_tickets
-                    .remember(computer_id, &actor.user_id, &data)?;
-            }
-            bytes
-        }
-        _ => bytes,
-    };
-    Ok(Response::from_parts(parts, Body::from(out_bytes)))
-}
-
 fn should_serve_webui(request: &Request<Body>) -> bool {
     if request.method() != Method::GET || request.headers().contains_key(COMPUTER_HEADER) {
         return false;
@@ -670,28 +600,4 @@ fn decode_percent_utf8(input: &str) -> Option<String> {
         }
     }
     String::from_utf8(out).ok()
-}
-
-fn rewrite_preview_base_url(
-    preview_base_url: Option<&str>,
-    computer_id: &str,
-    preview_id: &str,
-) -> TalosResult<Option<String>> {
-    let Some(base) = preview_base_url else {
-        return Ok(None);
-    };
-    let mut origin = url::Url::parse(base)
-        .map_err(|e| TalosError::internal_with_source("Resolve preview base URL.", e))?;
-    let host = origin
-        .host_str()
-        .ok_or_else(|| TalosError::internal("Preview base URL has no host."))?
-        .to_owned();
-    let route = PreviewSubdomainRoute::new(computer_id, preview_id)?;
-    origin
-        .set_host(Some(&format!("{}.{host}", route.host_label())))
-        .map_err(|e| TalosError::internal_with_source("Resolve isolated preview host.", e))?;
-    origin.set_path("/");
-    origin.set_query(None);
-    origin.set_fragment(None);
-    Ok(Some(origin.to_string()))
 }

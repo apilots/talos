@@ -7,7 +7,8 @@ use std::{
     },
 };
 use talos_app_protocol::relay::{
-    ReceiveWindow, RelayLane, RelayResponseHead, RelayToHost, SendWindow, RELAY_WINDOW_FRAMES,
+    ReceiveWindow, RelayLane, RelayNegotiated, RelayResponseHead, RelayToHost, SendWindow,
+    RELAY_WINDOW_FRAMES,
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::ConnectionAuth;
@@ -173,18 +174,20 @@ impl Receivers {
 pub(crate) struct Connection {
     pub(crate) id: uuid::Uuid,
     pub(crate) auth: ConnectionAuth,
+    pub(crate) negotiated: RelayNegotiated,
     pub(crate) streams: Mutex<HashMap<u64, Arc<Stream>>>,
     pub(crate) outgoing: Outbox,
     pub(crate) cancel: CancellationToken,
 }
 impl Connection {
-    pub(crate) fn new(auth: ConnectionAuth) -> (Arc<Self>, Receivers) {
+    pub(crate) fn new(auth: ConnectionAuth, negotiated: RelayNegotiated) -> (Arc<Self>, Receivers) {
         let cancel = CancellationToken::new();
         let (outgoing, receivers) = Outbox::new(cancel.clone());
         (
             Arc::new(Self {
                 id: uuid::Uuid::new_v4(),
                 auth,
+                negotiated,
                 streams: Default::default(),
                 outgoing,
                 cancel,

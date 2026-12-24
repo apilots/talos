@@ -14,7 +14,9 @@ use std::{
     },
     time::Duration,
 };
-use talos_app_protocol::relay::{HostToRelay, RelayToHost, RELAY_MAX_FRAME_BYTES, RELAY_VERSION};
+use talos_app_protocol::relay::{
+    validate_host_ready, HostToRelay, RelayHandshakePolicy, RelayToHost, RELAY_MAX_FRAME_BYTES,
+};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::ConnectionAuth;
 use tokio::{sync::watch, task::JoinHandle};
@@ -186,9 +188,32 @@ pub(crate) fn spawn(
 pub fn spawn_with_media(
     endpoint: String,
     trust: RelayTlsTrust,
+    leases: watch::Receiver<Option<ConnectionLeaseUpdate>>,
+    router: Router,
+    media: Option<RelayMediaHandler>,
+    stop: tokio_util::sync::CancellationToken,
+) -> JoinHandle<()> {
+    spawn_with_policy(
+        endpoint,
+        trust,
+        leases,
+        router,
+        media,
+        RelayHandshakePolicy::default(),
+        None,
+        stop,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn spawn_with_policy(
+    endpoint: String,
+    trust: RelayTlsTrust,
     mut leases: watch::Receiver<Option<ConnectionLeaseUpdate>>,
     router: Router,
     media: Option<RelayMediaHandler>,
+    policy: RelayHandshakePolicy,
+    failure_tx: Option<watch::Sender<Option<talos_error::ApiError>>>,
     stop: tokio_util::sync::CancellationToken,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
@@ -197,6 +222,9 @@ pub fn spawn_with_media(
             Ok(value) => value,
             Err(error) => {
                 talos_logging::report_error(&error);
+                if let Some(tx) = &failure_tx {
+                    tx.send_replace(Some(error.to_api_error()));
+                }
                 return;
             }
         };
@@ -204,6 +232,9 @@ pub fn spawn_with_media(
             Ok(endpoint) => endpoint,
             Err(error) => {
                 talos_logging::report_error(&error);
+                if let Some(tx) = &failure_tx {
+                    tx.send_replace(Some(error.to_api_error()));
+                }
                 return;
             }
         };
@@ -234,6 +265,7 @@ pub fn spawn_with_media(
                 &endpoint,
                 lease.auth.clone(),
                 &host_id,
+                &policy,
                 HostDispatch {
                     router: router.clone(),
                     media: media.clone(),
@@ -242,6 +274,7 @@ pub fn spawn_with_media(
                 receivers,
             );
             tokio::pin!(session);
+            let mut fatal_protocol_mismatch = false;
             loop {
                 tokio::select! {
                     _ = stop.cancelled() => break,
@@ -265,14 +298,27 @@ pub fn spawn_with_media(
                     },
                     _ = tokio::time::sleep_until(deadline) => break,
                     result = &mut session => {
-                        if let Err(error) = result {
-                            talos_logging::report_error(&error);
+                        match result {
+                            Ok(()) => {}
+                            Err(ConnectError::Fatal(error)) => {
+                                talos_logging::report_error(&error);
+                                if let Some(tx) = &failure_tx {
+                                    tx.send_replace(Some(error.to_api_error()));
+                                }
+                                fatal_protocol_mismatch = true;
+                            }
+                            Err(ConnectError::Retryable(error)) => {
+                                talos_logging::report_error(&error);
+                            }
                         }
                         break;
                     },
                 }
             }
             connection.fail_all().await;
+            if fatal_protocol_mismatch {
+                break;
+            }
             tokio::select! {
                 _ = stop.cancelled() => break,
                 changed = leases.changed() => if changed.is_err() { break },
@@ -319,15 +365,22 @@ fn client(trust: &RelayTlsTrust) -> TalosResult<reqwest::Client> {
         .build()
         .map_err(|error| TalosError::internal_with_source("Configure product relay TLS.", error))
 }
+enum ConnectError {
+    Fatal(TalosError),
+    Retryable(TalosError),
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn connected(
     http: &reqwest::Client,
     endpoint: &str,
     auth: ConnectionAuth,
     host_id: &str,
+    policy: &RelayHandshakePolicy,
     dispatch: HostDispatch,
     connection: Arc<Connection>,
     mut receivers: state::Receivers,
-) -> TalosResult<()> {
+) -> Result<(), ConnectError> {
     let mut socket = tokio::time::timeout(Duration::from_secs(10), async {
         http.get(endpoint)
             .upgrade()
@@ -343,44 +396,58 @@ async fn connected(
     })
     .await
     .map_err(|error| {
-        TalosError::from_source(
+        ConnectError::Retryable(TalosError::from_source(
             ErrorCode::Timeout,
             "Product relay handshake timed out.",
             error,
-        )
-    })?
-    .map_err(socket_error)?;
-    socket
-        .send(Message::Text(
-            serde_json::to_string(&HostToRelay::Hello {
-                version: RELAY_VERSION,
-                auth,
-                host_id: host_id.to_owned(),
-            })
-            .map_err(|error| {
-                TalosError::internal_with_source("Encode product relay authentication.", error)
-            })?,
         ))
+    })?
+    .map_err(|error| ConnectError::Retryable(socket_error(error)))?;
+    let hello_payload = serde_json::to_string(&HostToRelay::hello_with_policy(
+        host_id, auth, policy,
+    ))
+    .map_err(|error| {
+        ConnectError::Fatal(TalosError::internal_with_source(
+            "Encode product relay authentication.",
+            error,
+        ))
+    })?;
+    socket
+        .send(Message::Text(hello_payload))
         .await
-        .map_err(socket_error)?;
+        .map_err(|error| ConnectError::Retryable(socket_error(error)))?;
     let first = tokio::time::timeout(Duration::from_secs(10), socket.next())
         .await
         .map_err(|error| {
-            TalosError::from_source(
+            ConnectError::Retryable(TalosError::from_source(
                 ErrorCode::Timeout,
                 "Product relay readiness timed out.",
                 error,
-            )
+            ))
         })?
-        .ok_or_else(state::unavailable)?
-        .map_err(socket_error)?;
-    if !matches!(
-        decode(first)?,
+        .ok_or_else(|| ConnectError::Retryable(state::unavailable()))?
+        .map_err(|error| ConnectError::Retryable(socket_error(error)))?;
+    match decode(first).map_err(ConnectError::Fatal)? {
         Some(RelayToHost::Ready {
-            version: RELAY_VERSION
-        })
-    ) {
-        return Err(invalid("Product relay readiness is required."));
+            version,
+            agreed_capabilities,
+        }) => {
+            let negotiated = validate_host_ready(policy, version, &agreed_capabilities)
+                .map_err(ConnectError::Fatal)?;
+            connection.set_agreed_capabilities(negotiated.agreed_capabilities);
+        }
+        Some(RelayToHost::Error { error }) => {
+            let err: TalosError = error.into();
+            if err.is_code(ErrorCode::InvalidRequest) || err.is_code(ErrorCode::PermissionDenied) {
+                return Err(ConnectError::Fatal(err));
+            }
+            return Err(ConnectError::Retryable(err));
+        }
+        _ => {
+            return Err(ConnectError::Fatal(invalid(
+                "Product relay readiness is required.",
+            )))
+        }
     }
     let (mut sink, mut source) = socket.split();
     let received_pong = AtomicU64::new(0);
@@ -450,7 +517,11 @@ async fn connected(
         }
         Ok(())
     };
-    tokio::select! {_=connection.cancel.cancelled()=>Ok(()),r=writer=>r,r=reader=>r}
+    tokio::select! {
+        _ = connection.cancel.cancelled() => Ok(()),
+        r = writer => r.map_err(ConnectError::Retryable),
+        r = reader => r.map_err(ConnectError::Retryable),
+    }
 }
 fn decode(message: Message) -> TalosResult<Option<RelayToHost>> {
     let bytes = match message {

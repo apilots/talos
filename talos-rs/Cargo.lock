@@ -5818,11 +5818,13 @@ dependencies = [
  "schemars 0.8.22",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "talos-agent-api",
  "talos-auth",
  "talos-error",
  "talos-types",
  "ts-rs",
+ "url",
 ]
 
 [[package]]

@@ -26,6 +26,36 @@ struct Ticket {
     access_token: Option<String>,
 }
 
+pub(super) async fn open_desktop_response(
+    state: &HttpApiState,
+    actor: &talos_auth::Actor,
+    delegated: bool,
+    request: talos_types::DesktopOpenRequest,
+) -> Result<Response, ApiError> {
+    let grant = state
+        .gateway
+        .open_desktop(actor, request)
+        .await
+        .map_err(ApiError::from_talos_error)?;
+    let registration = if delegated {
+        Some(
+            talos_app_protocol::relay::RelayRouteRegistration::from_desktop_grant(&grant)
+                .map_err(ApiError::from_talos_error)?,
+        )
+    } else {
+        None
+    };
+    let mut response = (
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        api_success(grant),
+    )
+        .into_response();
+    if let Some(registration) = registration {
+        response.extensions_mut().insert(registration);
+    }
+    Ok(response)
+}
+
 pub(super) async fn open(
     State(state): State<Arc<HttpApiState>>,
     auth: axum::extract::Extension<RequestIdentity>,
@@ -33,22 +63,7 @@ pub(super) async fn open(
     ProductJson(request): ProductJson<talos_types::DesktopOpenRequest>,
 ) -> Result<Response, ApiError> {
     let actor = delegated_actor(&auth.0, delegated.as_ref().map(|ext| &ext.0));
-    let grant = state
-        .gateway
-        .open_desktop(&actor, request)
-        .await
-        .map_err(ApiError::from_talos_error)?;
-    Ok((
-        [
-            (axum::http::header::CACHE_CONTROL, "no-store"),
-            (
-                axum::http::header::HeaderName::from_static("x-talos-product-operation"),
-                "desktop-open",
-            ),
-        ],
-        api_success(grant),
-    )
-        .into_response())
+    open_desktop_response(&state, &actor, delegated.is_some(), request).await
 }
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]

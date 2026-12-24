@@ -24,7 +24,7 @@ talos_app_protocol::gateway_api_manifest!(declare_http_dto_types);
 /// Declarative HTTP handler generators for standard gateway-delegating endpoints.
 ///
 /// Handlers needing custom response headers (`Cache-Control: no-store`,
-/// `x-talos-product-operation`), idempotency extraction, or non-JSON bodies
+/// typed relay route registration), idempotency extraction, or non-JSON bodies
 /// stay custom in their respective modules.
 macro_rules! gateway_http_handler {
     (@respond $state:ident, $actor:ident, $gw:ident $(, $request:expr)?) => {

@@ -1,3 +1,4 @@
+use talos_app_protocol::relay::RelayRouteRegistration;
 use talos_auth::Actor;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::ConnectionAuth;
@@ -26,6 +27,17 @@ pub trait RelayAuthority: Send + Sync {
     /// Authorize a caller to relay HTTP or Media traffic to `computer_id`.
     /// Must enforce strict owner isolation (non-owners / Admins rejected) and relay eligibility.
     async fn authorize_target(&self, actor: &Actor, computer_id: &str) -> TalosResult<()>;
+
+    /// Validate and register a transient route derived from `RelayResponseHead`
+    /// before releasing a `2xx` response to the HTTP caller.
+    async fn register_response_route(
+        &self,
+        _actor: &Actor,
+        _computer_id: &str,
+        _registration: &RelayRouteRegistration,
+    ) -> TalosResult<()> {
+        Ok(())
+    }
 
     /// Read-only periodic validation of an attached Host connection.
     async fn revalidate_connection(

@@ -85,19 +85,12 @@ async fn stale_read_cannot_install_lease_cancel_replacement_or_extend_deadline()
         tokio_tungstenite::connect_async(format!("ws://{addr}/talos/product/connect"))
             .await
             .unwrap();
-    send_host_frame(
-        &mut socket,
-        HostToRelay::Hello {
-            version: RELAY_VERSION,
-            host_id: "host-race".into(),
-            auth: auth2.clone(),
-        },
-    )
-    .await;
+    send_host_frame(&mut socket, HostToRelay::hello("host-race", auth2.clone())).await;
     assert!(matches!(
         next_relay_frame(&mut socket).await,
         Some(RelayToHost::Ready {
-            version: RELAY_VERSION
+            version: RELAY_VERSION,
+            ..
         })
     ));
 
@@ -184,19 +177,12 @@ async fn connect_streaming_host(addr: SocketAddr, auth: ConnectionAuth) -> Activ
         tokio_tungstenite::connect_async(format!("ws://{addr}/talos/product/connect"))
             .await
             .unwrap();
-    send_host_frame(
-        &mut socket,
-        HostToRelay::Hello {
-            version: RELAY_VERSION,
-            host_id: "host-streams".into(),
-            auth,
-        },
-    )
-    .await;
+    send_host_frame(&mut socket, HostToRelay::hello("host-streams", auth)).await;
     assert!(matches!(
         next_relay_frame(&mut socket).await,
         Some(RelayToHost::Ready {
-            version: RELAY_VERSION
+            version: RELAY_VERSION,
+            ..
         })
     ));
 
@@ -226,7 +212,7 @@ async fn connect_streaming_host(addr: SocketAddr, auth: ConnectionAuth) -> Activ
                 continue;
             };
             match msg {
-                RelayToHost::Request { head } => {
+                RelayToHost::RequestHead { head } => {
                     if head.path_and_query.contains("/events") {
                         sse_id = Some(head.stream_id);
                         send_host_frame(
@@ -239,6 +225,7 @@ async fn connect_streaming_host(addr: SocketAddr, auth: ConnectionAuth) -> Activ
                                         name: "content-type".into(),
                                         value: "text/event-stream".into(),
                                     }],
+                                    route_registration: None,
                                 },
                             },
                         )
@@ -264,6 +251,7 @@ async fn connect_streaming_host(addr: SocketAddr, auth: ConnectionAuth) -> Activ
                                         name: "content-type".into(),
                                         value: "application/octet-stream".into(),
                                     }],
+                                    route_registration: None,
                                 },
                             },
                         )
@@ -488,15 +476,7 @@ async fn all_revocation_transitions_cancel_active_http_sse_media_streams_under_1
                 .await
                 .unwrap();
         let mut ws_old = ws_res;
-        send_host_frame(
-            &mut ws_old,
-            HostToRelay::Hello {
-                version: RELAY_VERSION,
-                host_id: "old-host".into(),
-                auth,
-            },
-        )
-        .await;
+        send_host_frame(&mut ws_old, HostToRelay::hello("old-host", auth)).await;
         assert!(next_relay_frame(&mut ws_old).await.is_none());
 
         let _ = host.task.await;
@@ -538,14 +518,13 @@ async fn circular_ownership_removed_weak_directory_and_relay_expire_after_shutdo
             .unwrap();
     send_host_frame(
         &mut ws1,
-        HostToRelay::Hello {
-            version: RELAY_VERSION,
-            host_id: "h1".into(),
-            auth: ConnectionAuth {
+        HostToRelay::hello(
+            "h1",
+            ConnectionAuth {
                 node_id: node_id.clone(),
                 token: lease1.lease_token,
             },
-        },
+        ),
     )
     .await;
     assert!(matches!(
@@ -563,14 +542,13 @@ async fn circular_ownership_removed_weak_directory_and_relay_expire_after_shutdo
             .unwrap();
     send_host_frame(
         &mut ws2,
-        HostToRelay::Hello {
-            version: RELAY_VERSION,
-            host_id: "h2".into(),
-            auth: ConnectionAuth {
+        HostToRelay::hello(
+            "h2",
+            ConnectionAuth {
                 node_id: node_id.clone(),
                 token: lease2.lease_token,
             },
-        },
+        ),
     )
     .await;
     assert!(matches!(

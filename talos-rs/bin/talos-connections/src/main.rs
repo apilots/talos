@@ -134,6 +134,7 @@ async fn run(cli_allowed_origins: Vec<String>) -> TalosResult<()> {
             callback_origin,
             cloud_auth_url,
             allowed_origins,
+            ..Default::default()
         },
     )
     .with_user_service(user_service)

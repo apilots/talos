@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 use talos_app_protocol::relay::{
-    HostToRelay, RelayLane, RelayToHost, RELAY_MAX_FRAME_BYTES, RELAY_VERSION,
+    negotiate_relay_handshake, HostToRelay, RelayLane, RelayToHost, RELAY_MAX_FRAME_BYTES,
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use tokio_util::sync::CancellationToken;
@@ -20,17 +20,58 @@ impl RelayServer {
         mut socket: WebSocket,
         shutdown: CancellationToken,
     ) -> TalosResult<()> {
-        let hello = tokio::time::timeout(Duration::from_secs(10), socket.recv())
-            .await
-            .map_err(|_| invalid("Product relay authentication timed out."))?
-            .ok_or_else(state::unavailable)?
-            .map_err(|error| {
-                TalosError::internal_with_source("Read product relay authentication.", error)
-            })?;
-        let HostToRelay::Hello { auth, .. } =
-            decode(hello)?.ok_or_else(|| invalid("Product relay authentication is required."))?
+        let hello = match tokio::time::timeout(Duration::from_secs(10), socket.recv()).await {
+            Ok(Some(Ok(message))) => message,
+            Ok(Some(Err(error))) => {
+                return Err(TalosError::internal_with_source(
+                    "Read product relay authentication.",
+                    error,
+                ));
+            }
+            Ok(None) => return Err(state::unavailable()),
+            Err(_) => {
+                let err = invalid("Product relay authentication timed out.");
+                send_handshake_error(&mut socket, &err).await;
+                return Err(err);
+            }
+        };
+        let hello_frame = match decode(hello) {
+            Ok(Some(frame)) => frame,
+            Ok(None) => {
+                let err = invalid("Product relay authentication is required.");
+                send_handshake_error(&mut socket, &err).await;
+                return Err(err);
+            }
+            Err(err) => {
+                send_handshake_error(&mut socket, &err).await;
+                return Err(err);
+            }
+        };
+        let HostToRelay::Hello {
+            version,
+            min_version,
+            auth,
+            supported_capabilities,
+            required_capabilities,
+            ..
+        } = hello_frame
         else {
-            return Err(invalid("Product relay authentication is required."));
+            let err = invalid("Product relay authentication is required.");
+            send_handshake_error(&mut socket, &err).await;
+            return Err(err);
+        };
+        let negotiated = match negotiate_relay_handshake(
+            &self.handshake_policy,
+            version,
+            min_version,
+            &supported_capabilities,
+            &required_capabilities,
+        ) {
+            Ok(negotiated) => negotiated,
+            Err(err) => {
+                send_handshake_error(&mut socket, &err).await;
+                return Err(err);
+            }
         };
         let guard = self.inner.authority.lock_lifecycle(&auth.node_id).await;
         let principal = self.inner.authority.revalidate_connection(&auth).await?;
@@ -42,7 +83,7 @@ impl RelayServer {
                 "Product relay lease has expired.",
             ));
         }
-        let (connection, receivers) = Connection::new(auth);
+        let (connection, receivers) = Connection::new(auth, negotiated.clone());
         let previous = {
             let mut connections = self.inner.connections.write().await;
             let previous = connections.insert(connection.auth.node_id.clone(), connection.clone());
@@ -60,7 +101,8 @@ impl RelayServer {
             .send(
                 RelayLane::Control,
                 RelayToHost::Ready {
-                    version: RELAY_VERSION,
+                    version: negotiated.version,
+                    agreed_capabilities: negotiated.agreed_capabilities,
                 },
             )
             .await?;
@@ -348,4 +390,14 @@ async fn dispatch(connection: &Connection, frame: HostToRelay) -> TalosResult<()
 }
 fn invalid(message: &'static str) -> TalosError {
     TalosError::new(ErrorCode::InvalidRequest, message)
+}
+
+async fn send_handshake_error(socket: &mut WebSocket, error: &TalosError) {
+    if let Ok(payload) = serde_json::to_string(&RelayToHost::Error {
+        error: error.to_api_error(),
+    }) {
+        let _ =
+            tokio::time::timeout(Duration::from_secs(2), socket.send(Message::Text(payload))).await;
+    }
+    let _ = tokio::time::timeout(Duration::from_millis(250), socket.close()).await;
 }

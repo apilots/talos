@@ -117,7 +117,7 @@ impl ApplicationHost {
                 .or(config.cloud.agent_trusted_ca_file.as_deref()),
         )?;
         let stop = tokio_util::sync::CancellationToken::new();
-        let handle = crate::relay_host::spawn_with_media(
+        let handle = crate::relay_host::spawn_with_policy(
             runner.control_plane_endpoint,
             tls,
             leases,
@@ -125,6 +125,8 @@ impl ApplicationHost {
             Some(crate::relay_host::desktop_media_handler(
                 self.service.clone(),
             )),
+            talos_app_protocol::relay::RelayHandshakePolicy::default(),
+            Some(self.registration_failures.clone()),
             stop.clone(),
         );
         *task = Some(ProductRelayTask { handle, stop });

@@ -23,6 +23,7 @@ use std::{
     sync::{atomic::AtomicU64, Arc},
     time::Duration,
 };
+use talos_app_protocol::relay::RelayHandshakePolicy;
 use tokio::sync::RwLock;
 use tokio_util::sync::CancellationToken;
 
@@ -32,6 +33,7 @@ pub const DEFAULT_FALLBACK_VALIDATION_INTERVAL: Duration = Duration::from_secs(3
 pub struct RelayServer {
     inner: Arc<Inner>,
     validation_interval: Duration,
+    handshake_policy: RelayHandshakePolicy,
 }
 struct Inner {
     authority: Arc<dyn RelayAuthority>,
@@ -53,7 +55,14 @@ impl RelayServer {
                 next_stream: AtomicU64::new(1),
             }),
             validation_interval: DEFAULT_FALLBACK_VALIDATION_INTERVAL,
+            handshake_policy: RelayHandshakePolicy::default(),
         }
+    }
+
+    #[must_use]
+    pub fn with_handshake_policy(mut self, policy: RelayHandshakePolicy) -> Self {
+        self.handshake_policy = policy;
+        self
     }
 
     #[must_use]

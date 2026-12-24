@@ -157,10 +157,12 @@ async fn desktop_open_handler(Json(req): Json<DesktopOpenRequest>) -> impl IntoR
         input_epoch: req.input_epoch,
         expires_at: chrono::Utc::now().timestamp() + 30,
     };
-    (
-        [("x-talos-product-operation", "desktop-open")],
-        Json(ApiResponse::success(grant)),
-    )
+    let registration =
+        talos_app_protocol::relay::RelayRouteRegistration::from_desktop_grant(&grant)
+            .expect("valid test desktop grant");
+    let mut response = Json(ApiResponse::success(grant)).into_response();
+    response.extensions_mut().insert(registration);
+    response
 }
 
 #[tokio::test]

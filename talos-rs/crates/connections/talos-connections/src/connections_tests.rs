@@ -4,14 +4,17 @@ mod edge_tests;
 #[path = "connections_lifecycle_tests.rs"]
 mod lifecycle_tests;
 
-#[path = "connections_lease_v1_tests.rs"]
-mod lease_v1_tests;
+#[path = "connections_lease_tests.rs"]
+mod lease_tests;
 
 #[path = "connections_scale_tests.rs"]
 mod scale_tests;
 
 #[path = "connections_origin_tests.rs"]
 mod origin_tests;
+
+#[path = "connections_route_quota_tests.rs"]
+mod route_quota_tests;
 
 use super::*;
 use axum::http::StatusCode;
@@ -265,17 +268,15 @@ impl TestHarness {
                 .unwrap();
         send_host_frame(
             &mut socket,
-            HostToRelay::Hello {
-                version: RELAY_VERSION,
-                host_id: format!("host-{label}"),
-                auth,
-            },
+            HostToRelay::hello(format!("host-{label}"), auth.clone()),
         )
         .await;
+        let computer_id = auth.node_id.clone();
         assert!(matches!(
             next_relay_frame(&mut socket).await,
             Some(RelayToHost::Ready {
-                version: RELAY_VERSION
+                version: RELAY_VERSION,
+                ..
             })
         ));
 
@@ -303,7 +304,7 @@ impl TestHarness {
                         };
                         let Ok(relay_msg) = serde_json::from_slice::<RelayToHost>(&raw) else { continue; };
                         match relay_msg {
-                            RelayToHost::Request { head } => { pending_http.insert(head.stream_id, head); }
+                            RelayToHost::RequestHead { head } => { pending_http.insert(head.stream_id, head); }
                             RelayToHost::Data { stream_id, sequence, data } => {
                                 send_host_frame(&mut socket, HostToRelay::Window { stream_id, acknowledged: sequence }).await;
                                 if let Some(seq) = media_seq.get_mut(&stream_id) {
@@ -313,7 +314,7 @@ impl TestHarness {
                             }
                             RelayToHost::End { stream_id } => {
                                 if let Some(head) = pending_http.remove(&stream_id) {
-                                    handle_mock_http(&mut socket, label, &preview_id_for_task, &oauth_counter, head).await;
+                                    handle_mock_http(&mut socket, label, &computer_id, &preview_id_for_task, &oauth_counter, head).await;
                                 } else { media_seq.remove(&stream_id); }
                             }
                             RelayToHost::MediaOpen { open } => {
@@ -324,7 +325,10 @@ impl TestHarness {
                                 send_host_frame(&mut socket, HostToRelay::MediaReady { stream_id: open.stream_id }).await;
                             }
                             RelayToHost::Cancel { stream_id } => { pending_http.remove(&stream_id); media_seq.remove(&stream_id); }
-                            RelayToHost::Window { .. } | RelayToHost::Failure { .. } | RelayToHost::Ready { .. } => {}
+                            RelayToHost::Window { .. }
+                            | RelayToHost::Failure { .. }
+                            | RelayToHost::Ready { .. }
+                            | RelayToHost::Error { .. } => {}
                         }
                     }
                 }
@@ -342,10 +346,12 @@ impl TestHarness {
 async fn handle_mock_http(
     socket: &mut WsSocket,
     label: &str,
+    computer_id: &str,
     preview_id: &str,
     oauth_counter: &AtomicUsize,
     head: talos_app_protocol::relay::RelayRequestHead,
 ) {
+    use talos_app_protocol::relay::{build_preview_resource_base_url, RelayRouteRegistration};
     let stream_id = head.stream_id;
     let json_ct = || RelayHeader {
         name: "content-type".into(),
@@ -355,11 +361,7 @@ async fn handle_mock_http(
         name: "content-type".into(),
         value: "text/plain".into(),
     };
-    let op = |v: &str| RelayHeader {
-        name: "x-talos-product-operation".into(),
-        value: v.into(),
-    };
-    let (status, headers, body) = match head.path_and_query.as_str() {
+    let (status, headers, route_registration, body) = match head.path_and_query.as_str() {
         "/v1/workspace/info" => {
             assert!(
                 head.identity.0.user_id == "alice"
@@ -369,14 +371,18 @@ async fn handle_mock_http(
             (
                 200,
                 vec![json_ct()],
+                None,
                 serde_json::to_vec(&ApiResponse::success(json!({ "computer": label }))).unwrap(),
             )
         }
         "/v1/file-previews" => {
+            let resource_base_url = head.preview_origin.as_deref().map(|origin| {
+                build_preview_resource_base_url(origin, computer_id, preview_id).unwrap()
+            });
             let desc = FilePreviewDescriptor {
                 preview_id: preview_id.to_owned(),
                 entry_path: "index.html".into(),
-                resource_base_url: None,
+                resource_base_url,
                 metadata: FilePreviewMetadata {
                     name: "index.html".into(),
                     mime_type: "text/html".into(),
@@ -387,13 +393,15 @@ async fn handle_mock_http(
             };
             (
                 200,
-                vec![json_ct(), op("file-preview-prepare")],
+                vec![json_ct()],
+                None,
                 serde_json::to_vec(&ApiResponse::success(desc)).unwrap(),
             )
         }
         p if p.starts_with("/v1/file-previews/resources/") => (
             200,
             vec![text_ct()],
+            None,
             format!("preview-bytes-{label}").into_bytes(),
         ),
         "/v1/mcp/servers/auth/start" => {
@@ -414,9 +422,11 @@ async fn handle_mock_http(
                 authorization_url: format!("https://idp.test/auth?state={state}"),
                 expires_at: chrono::Utc::now().timestamp() + 300,
             };
+            let reg = RelayRouteRegistration::from_mcp_oauth(&started).unwrap();
             (
                 200,
-                vec![json_ct(), op("mcp-authentication-start")],
+                vec![json_ct()],
+                Some(reg),
                 serde_json::to_vec(&ApiResponse::success(started)).unwrap(),
             )
         }
@@ -425,6 +435,7 @@ async fn handle_mock_http(
             (
                 200,
                 vec![text_ct()],
+                None,
                 format!("oauth-ok-{label}").into_bytes(),
             )
         }
@@ -439,13 +450,15 @@ async fn handle_mock_http(
                 input_epoch: Some(1),
                 expires_at: chrono::Utc::now().timestamp() + 30,
             };
+            let reg = RelayRouteRegistration::from_desktop_grant(&grant).unwrap();
             (
                 200,
-                vec![json_ct(), op("desktop-open")],
+                vec![json_ct()],
+                Some(reg),
                 serde_json::to_vec(&ApiResponse::success(grant)).unwrap(),
             )
         }
-        _ => (404, vec![text_ct()], b"not found".to_vec()),
+        _ => (404, vec![text_ct()], None, b"not found".to_vec()),
     };
     send_host_frame(
         socket,
@@ -454,6 +467,7 @@ async fn handle_mock_http(
                 stream_id,
                 status,
                 headers,
+                route_registration,
             },
         },
     )

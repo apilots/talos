@@ -1,10 +1,14 @@
 //! Bounded HTTP and media transport envelopes for relay connections.
 //! These messages carry existing product HTTP requests and isolated desktop media streams.
+#[path = "relay_capabilities.rs"]
+mod capabilities;
+pub use capabilities::*;
+
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use talos_error::{ApiError, ErrorCode, TalosError, TalosResult};
 use talos_types::ConnectionAuth;
 
-pub const RELAY_VERSION: u16 = 1;
 pub const RELAY_FILE_TRANSFER_HEADER: &str = "x-talos-file-transfer";
 pub const RELAY_CHUNK_BYTES: usize = 64 * 1024;
 pub const RELAY_WINDOW_FRAMES: u64 = 8;
@@ -48,6 +52,8 @@ pub struct RelayHeader {
 }
 #[derive(Clone)]
 pub struct RelayCallbackOrigin(pub String);
+#[derive(Clone)]
+pub struct RelayPreviewOrigin(pub String);
 
 /// Authentication delegated by the trusted Server, restricted to the attached lease owner.
 /// Credentials and authentication bypass flags never cross this envelope.
@@ -88,6 +94,8 @@ pub struct RelayRequestHead {
     pub headers: Vec<RelayHeader>,
     pub lane: RelayLane,
     pub callback_origin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_origin: Option<String>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -113,6 +121,8 @@ pub struct RelayResponseHead {
     pub stream_id: u64,
     pub status: u16,
     pub headers: Vec<RelayHeader>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route_registration: Option<RelayRouteRegistration>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -125,8 +135,13 @@ pub struct RelayResponseHead {
 pub enum RelayToHost {
     Ready {
         version: u16,
+        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+        agreed_capabilities: BTreeSet<RelayCapability>,
     },
-    Request {
+    Error {
+        error: ApiError,
+    },
+    RequestHead {
         head: RelayRequestHead,
     },
     MediaOpen {
@@ -163,8 +178,14 @@ pub enum RelayToHost {
 pub enum HostToRelay {
     Hello {
         version: u16,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        min_version: Option<u16>,
         host_id: String,
         auth: ConnectionAuth,
+        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+        supported_capabilities: BTreeSet<RelayCapability>,
+        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+        required_capabilities: BTreeSet<RelayCapability>,
     },
     ResponseHead {
         head: RelayResponseHead,
@@ -193,6 +214,35 @@ pub enum HostToRelay {
         error: ApiError,
     },
 }
+impl HostToRelay {
+    pub fn hello(host_id: impl Into<String>, auth: ConnectionAuth) -> Self {
+        Self::hello_with_policy(host_id, auth, &RelayHandshakePolicy::default())
+    }
+
+    pub fn hello_v1(host_id: impl Into<String>, auth: ConnectionAuth) -> Self {
+        Self::hello_with_policy(host_id, auth, &RelayHandshakePolicy::v1())
+    }
+
+    pub fn hello_with_policy(
+        host_id: impl Into<String>,
+        auth: ConnectionAuth,
+        policy: &RelayHandshakePolicy,
+    ) -> Self {
+        let legacy_v1 = policy.min_version == 1
+            && policy.max_version == 1
+            && policy.supported_capabilities.is_empty()
+            && policy.required_capabilities.is_empty();
+        Self::Hello {
+            version: policy.max_version,
+            min_version: (!legacy_v1).then_some(policy.min_version),
+            host_id: host_id.into(),
+            auth,
+            supported_capabilities: policy.supported_capabilities.clone(),
+            required_capabilities: policy.required_capabilities.clone(),
+        }
+    }
+}
+
 fn validate_identity(identity: &RelayRequestIdentity) -> TalosResult<()> {
     if identity.0.user_id.is_empty()
         || identity.0.user_id.len() > 256
@@ -218,6 +268,13 @@ impl RelayRequestHead {
             .is_some_and(|value| value.len() > 2048)
         {
             return Err(invalid("Product callback origin exceeds its limit."));
+        }
+        if self
+            .preview_origin
+            .as_ref()
+            .is_some_and(|value| value.len() > 2048)
+        {
+            return Err(invalid("Product preview origin exceeds its limit."));
         }
         if self.stream_id == 0
             || self.method.is_empty()
@@ -256,6 +313,9 @@ impl RelayResponseHead {
         if self.stream_id == 0 || !(100..=599).contains(&self.status) {
             return Err(invalid("Invalid product relay response head."));
         }
+        if let Some(registration) = &self.route_registration {
+            registration.validate()?;
+        }
         validate_headers(&self.headers)
     }
 }
@@ -271,14 +331,25 @@ fn validate_headers(headers: &[RelayHeader]) -> TalosResult<()> {
 impl RelayToHost {
     pub fn validate(&self) -> TalosResult<()> {
         match self {
-            Self::Ready { version } => {
-                if *version == RELAY_VERSION {
+            Self::Ready {
+                version,
+                agreed_capabilities,
+            } => {
+                if *version >= RELAY_MIN_VERSION && *version <= RELAY_VERSION {
+                    if *version < 2
+                        && agreed_capabilities.contains(&RelayCapability::ResponseRouteRegistration)
+                    {
+                        return Err(invalid(
+                            "Relay capability responseRouteRegistration requires protocol version 2 or newer.",
+                        ));
+                    }
                     Ok(())
                 } else {
                     Err(invalid("Unsupported product relay version."))
                 }
             }
-            Self::Request { head } => head.validate(),
+            Self::Error { .. } => Ok(()),
+            Self::RequestHead { head } => head.validate(),
             Self::MediaOpen { open } => open.validate(),
             Self::Data {
                 stream_id,
@@ -297,12 +368,19 @@ impl HostToRelay {
         match self {
             Self::Hello {
                 version,
+                min_version,
                 auth,
                 host_id,
+                supported_capabilities,
+                required_capabilities,
             } => {
+                let effective_min = min_version.unwrap_or(*version);
                 if host_id.is_empty()
                     || host_id.len() > 128
-                    || *version != RELAY_VERSION
+                    || *version < 1
+                    || effective_min < 1
+                    || effective_min > *version
+                    || !required_capabilities.is_subset(supported_capabilities)
                     || auth.node_id.is_empty()
                     || auth.node_id.len() > 256
                     || auth.token.is_empty()

@@ -127,7 +127,7 @@ async fn renewal_extends_live_socket_deadline_without_reconnecting() {
     let frame = tokio::time::timeout(Duration::from_secs(2), next(&mut host))
         .await
         .unwrap();
-    let RelayToHost::Request { head } = frame else {
+    let RelayToHost::RequestHead { head } = frame else {
         panic!("expected forwarded request");
     };
     send(
@@ -137,6 +137,7 @@ async fn renewal_extends_live_socket_deadline_without_reconnecting() {
                 stream_id: head.stream_id,
                 status: 200,
                 headers: vec![],
+                route_registration: None,
             },
         },
     )
@@ -166,19 +167,12 @@ async fn replacing_and_closing_older_socket_preserves_replacement_presence_and_d
     let (mut new_host, _) = tokio_tungstenite::connect_async(&fx.endpoint)
         .await
         .unwrap();
-    send(
-        &mut new_host,
-        HostToRelay::Hello {
-            version: RELAY_VERSION,
-            host_id: "host-2".into(),
-            auth: new_auth,
-        },
-    )
-    .await;
+    send(&mut new_host, HostToRelay::hello("host-2", new_auth)).await;
     assert!(matches!(
         next(&mut new_host).await,
         RelayToHost::Ready {
-            version: RELAY_VERSION
+            version: RELAY_VERSION,
+            ..
         }
     ));
 

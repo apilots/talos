@@ -1,3 +1,5 @@
+#[path = "relay_handshake_tests.rs"]
+mod handshake_tests;
 #[path = "relay_lease_tests.rs"]
 mod lease_tests;
 
@@ -196,19 +198,12 @@ impl Fixture {
         let (mut socket, _) = tokio_tungstenite::connect_async(&self.endpoint)
             .await
             .unwrap();
-        send(
-            &mut socket,
-            HostToRelay::Hello {
-                version: RELAY_VERSION,
-                host_id: "host".into(),
-                auth: self.auth.clone(),
-            },
-        )
-        .await;
+        send(&mut socket, HostToRelay::hello("host", self.auth.clone())).await;
         assert!(matches!(
             next(&mut socket).await,
             RelayToHost::Ready {
-                version: RELAY_VERSION
+                version: RELAY_VERSION,
+                ..
             }
         ));
         socket
@@ -264,7 +259,7 @@ async fn next(socket: &mut HostSocket) -> RelayToHost {
 }
 async fn next_request(socket: &mut HostSocket) -> u64 {
     loop {
-        if let RelayToHost::Request { head } = next(socket).await {
+        if let RelayToHost::RequestHead { head } = next(socket).await {
             return head.stream_id;
         }
     }
@@ -287,6 +282,7 @@ async fn reply(socket: &mut HostSocket, id: u64, body: &[u8]) {
                     name: "content-type".into(),
                     value: "text/plain".into(),
                 }],
+                route_registration: None,
             },
         },
     )
@@ -359,6 +355,7 @@ async fn slow_file_response_does_not_block_an_independent_interactive_request() 
                 stream_id: first_id,
                 status: 200,
                 headers: vec![],
+                route_registration: None,
             },
         },
     )
@@ -502,7 +499,7 @@ async fn generic_file_hint_uses_file_lane_without_forwarding_account_credentials
                 .await
         });
         let head = loop {
-            if let RelayToHost::Request { head } = next(&mut host).await {
+            if let RelayToHost::RequestHead { head } = next(&mut host).await {
                 break head;
             }
         };
@@ -925,6 +922,7 @@ async fn media_protocol_rejects_data_before_ready_and_mismatched_stream_kinds() 
                 stream_id: open.stream_id,
                 status: 200,
                 headers: vec![],
+                route_registration: None,
             },
         },
     )

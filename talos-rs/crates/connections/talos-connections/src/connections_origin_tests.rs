@@ -8,6 +8,7 @@ async fn default_empty_allowed_origins_denies_cross_origin_and_strips_upstream_w
         callback_origin: None,
         cloud_auth_url: None,
         allowed_origins: vec![],
+        ..Default::default()
     })
     .await;
 
@@ -103,6 +104,7 @@ async fn configured_allowed_origins_normalize_echo_exact_origin_and_enforce_ws_p
             "https://App.Example.Test:443/".into(),
             "http://localhost:3000".into(),
         ],
+        ..Default::default()
     })
     .await;
 
@@ -259,15 +261,7 @@ async fn connect_host_with_upstream_cors(addr: SocketAddr, auth: ConnectionAuth)
         tokio_tungstenite::connect_async(format!("ws://{addr}/talos/product/connect"))
             .await
             .unwrap();
-    send_host_frame(
-        &mut socket,
-        HostToRelay::Hello {
-            version: RELAY_VERSION,
-            host_id: "cors-host".into(),
-            auth,
-        },
-    )
-    .await;
+    send_host_frame(&mut socket, HostToRelay::hello("cors-host", auth)).await;
     assert!(matches!(
         next_relay_frame(&mut socket).await,
         Some(RelayToHost::Ready { .. })
@@ -286,7 +280,7 @@ async fn connect_host_with_upstream_cors(addr: SocketAddr, auth: ConnectionAuth)
                         Message::Ping(p) => { let _ = socket.send(Message::Pong(p)).await; continue; }
                         _ => continue,
                     };
-                    if let Ok(RelayToHost::Request { head }) = serde_json::from_slice::<RelayToHost>(&raw) {
+                    if let Ok(RelayToHost::RequestHead { head }) = serde_json::from_slice::<RelayToHost>(&raw) {
                         send_host_frame(&mut socket, HostToRelay::ResponseHead {
                             head: RelayResponseHead {
                                 stream_id: head.stream_id,
@@ -296,6 +290,7 @@ async fn connect_host_with_upstream_cors(addr: SocketAddr, auth: ConnectionAuth)
                                     RelayHeader { name: "access-control-allow-origin".into(), value: "*".into() },
                                     RelayHeader { name: "access-control-allow-credentials".into(), value: "true".into() },
                                 ],
+                                route_registration: None,
                             },
                         }).await;
                         send_host_frame(&mut socket, HostToRelay::Data {

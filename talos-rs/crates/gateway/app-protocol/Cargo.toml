@@ -6,10 +6,12 @@ authors.workspace = true
 license.workspace = true
 
 [features]
-relay = ["dep:base64"]
+relay = ["dep:base64", "dep:sha2", "dep:url"]
 
 [dependencies]
 base64 = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+url = { version = "2", optional = true }
 talos-agent-api = { workspace = true }
 talos-error = { workspace = true }
 talos-auth = { workspace = true }

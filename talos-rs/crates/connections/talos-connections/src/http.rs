@@ -5,7 +5,7 @@ mod edge;
 
 use crate::directory::ConnectionsDirectory;
 use crate::store::ConnectionsStore;
-use crate::tickets::{DesktopTicketRouter, OAuthCallbackRouter};
+use crate::tickets::{DesktopTicketRouter, OAuthCallbackRouter, TicketRouterLimits};
 use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -35,12 +35,10 @@ use talos_types::{
 };
 use tokio_util::sync::CancellationToken;
 
-const MAX_PRODUCT_OP_BODY_BYTES: usize = 64 * 1024;
 const MAX_DESKTOP_FRAME_BYTES: usize = 64 * 1024;
 const MAX_DESKTOP_TICKET_BYTES: usize = 8 * 1024;
 const MAX_OAUTH_QUERY_BYTES: usize = 8 * 1024;
 const MAX_OAUTH_STATE_BYTES: usize = 4 * 1024;
-const PRODUCT_OPERATION_HEADER: &str = "x-talos-product-operation";
 const COMPUTER_HEADER: &str = "x-talos-computer";
 const RETIRED_SOURCE_PEER_HEADER: &str = "x-talos-source-peer";
 
@@ -50,6 +48,7 @@ pub struct ConnectionsConfig {
     pub callback_origin: Option<String>,
     pub cloud_auth_url: Option<String>,
     pub allowed_origins: Vec<String>,
+    pub ticket_limits: TicketRouterLimits,
 }
 
 #[derive(Clone)]
@@ -66,14 +65,76 @@ pub struct ConnectionsServer {
     allowed_origins: Arc<HashSet<String>>,
 }
 
+struct ConnectionsRelayAuthority {
+    directory: Arc<ConnectionsDirectory>,
+    desktop_tickets: Arc<DesktopTicketRouter>,
+    oauth_callbacks: Arc<OAuthCallbackRouter>,
+}
+
+#[async_trait::async_trait]
+impl talos_relay_server::RelayAuthority for ConnectionsRelayAuthority {
+    async fn authenticate_lease(
+        &self,
+        auth: &ConnectionAuth,
+    ) -> TalosResult<talos_relay_server::RelayLeasePrincipal> {
+        self.directory.authenticate_lease(auth).await
+    }
+
+    async fn revalidate_connection(
+        &self,
+        auth: &ConnectionAuth,
+    ) -> TalosResult<talos_relay_server::RelayLeasePrincipal> {
+        self.directory.revalidate_connection(auth).await
+    }
+
+    async fn lock_lifecycle(&self, node_id: &str) -> Box<dyn Send + Sync> {
+        self.directory.lock_lifecycle(node_id).await
+    }
+
+    async fn authorize_target(&self, actor: &Actor, computer_id: &str) -> TalosResult<()> {
+        self.directory.authorize_target(actor, computer_id).await
+    }
+
+    async fn register_response_route(
+        &self,
+        actor: &Actor,
+        computer_id: &str,
+        registration: &talos_app_protocol::relay::RelayRouteRegistration,
+    ) -> TalosResult<()> {
+        self.directory.authorize_target(actor, computer_id).await?;
+        match registration {
+            talos_app_protocol::relay::RelayRouteRegistration::McpOAuthCallback {
+                state_digest,
+                expires_at,
+            } => self.oauth_callbacks.remember_digest(
+                computer_id,
+                &actor.user_id,
+                state_digest,
+                *expires_at,
+            ),
+            talos_app_protocol::relay::RelayRouteRegistration::DesktopMedia {
+                ticket_digest,
+                media_stream_id,
+                expires_at,
+            } => self.desktop_tickets.remember_digest(
+                computer_id,
+                &actor.user_id,
+                ticket_digest,
+                media_stream_id,
+                *expires_at,
+            ),
+        }
+    }
+}
+
 impl ConnectionsServer {
     pub fn new(
         store: ConnectionsStore,
         auth: Arc<dyn AuthService>,
         config: ConnectionsConfig,
     ) -> Self {
-        let desktop_tickets = Arc::new(DesktopTicketRouter::new());
-        let oauth_callbacks = Arc::new(OAuthCallbackRouter::new());
+        let desktop_tickets = Arc::new(DesktopTicketRouter::with_limits(config.ticket_limits));
+        let oauth_callbacks = Arc::new(OAuthCallbackRouter::with_limits(config.ticket_limits));
         let tickets = Arc::clone(&desktop_tickets);
         let callbacks = Arc::clone(&oauth_callbacks);
         let presence = RelayPresence::new();
@@ -85,7 +146,12 @@ impl ConnectionsServer {
                 },
             )),
         );
-        let relay = RelayServer::with_presence(directory.clone(), presence);
+        let authority = Arc::new(ConnectionsRelayAuthority {
+            directory: directory.clone(),
+            desktop_tickets: desktop_tickets.clone(),
+            oauth_callbacks: oauth_callbacks.clone(),
+        });
+        let relay = RelayServer::with_presence(authority, presence);
         let allowed_origins = Arc::new(
             config
                 .allowed_origins
@@ -110,6 +176,15 @@ impl ConnectionsServer {
     #[must_use]
     pub fn with_relay_validation_interval(mut self, interval: Duration) -> Self {
         self.relay = self.relay.with_validation_interval(interval);
+        self
+    }
+
+    #[must_use]
+    pub fn with_relay_handshake_policy(
+        mut self,
+        policy: talos_app_protocol::relay::RelayHandshakePolicy,
+    ) -> Self {
+        self.relay = self.relay.with_handshake_policy(policy);
         self
     }
 

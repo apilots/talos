@@ -1,7 +1,10 @@
 use axum::body::Bytes;
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::{Arc, RwLock},
+};
 use talos_app_protocol::relay::{
-    HostToRelay, ReceiveWindow, RelayLane, SendWindow, RELAY_WINDOW_FRAMES,
+    HostToRelay, ReceiveWindow, RelayCapability, RelayLane, SendWindow, RELAY_WINDOW_FRAMES,
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use tokio::sync::{mpsc, Mutex, Notify};
@@ -113,6 +116,7 @@ impl Receivers {
 pub(crate) struct Connection {
     pub(crate) node_id: String,
     pub(crate) owner_user_id: String,
+    agreed_capabilities: RwLock<BTreeSet<RelayCapability>>,
     pub(crate) streams: Mutex<HashMap<u64, Arc<Stream>>>,
     pub(crate) outgoing: Outbox,
     pub(crate) cancel: CancellationToken,
@@ -125,12 +129,25 @@ impl Connection {
             Arc::new(Self {
                 node_id,
                 owner_user_id,
+                agreed_capabilities: RwLock::new(BTreeSet::new()),
                 streams: Default::default(),
                 outgoing,
                 cancel,
             }),
             receivers,
         )
+    }
+
+    pub(crate) fn set_agreed_capabilities(&self, capabilities: BTreeSet<RelayCapability>) {
+        if let Ok(mut guard) = self.agreed_capabilities.write() {
+            *guard = capabilities;
+        }
+    }
+
+    pub(crate) fn supports_capability(&self, capability: RelayCapability) -> bool {
+        self.agreed_capabilities
+            .read()
+            .is_ok_and(|guard| guard.contains(&capability))
     }
     pub(crate) async fn admit(&self, id: u64) -> TalosResult<(Arc<Stream>, mpsc::Receiver<Chunk>)> {
         let (pending, receiver) = Stream::new();

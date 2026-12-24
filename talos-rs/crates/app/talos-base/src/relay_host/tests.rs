@@ -1,4 +1,6 @@
 use super::*;
+#[path = "handshake_tests.rs"]
+mod handshake_tests;
 use axum::{
     body::{to_bytes, Body},
     http::Request,
@@ -192,7 +194,7 @@ async fn host_rejects_delegated_identity_outside_its_current_lease_owner() {
         &connection,
         &Router::new(),
         None,
-        RelayToHost::Request {
+        RelayToHost::RequestHead {
             head: RelayRequestHead {
                 stream_id: 1,
                 identity: RelayRequestIdentity(talos_auth::Actor::regular("another-account")),
@@ -201,6 +203,7 @@ async fn host_rejects_delegated_identity_outside_its_current_lease_owner() {
                 headers: vec![],
                 lane: RelayLane::Interactive,
                 callback_origin: None,
+                preview_origin: None,
             },
         },
     )

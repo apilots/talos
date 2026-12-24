@@ -14,7 +14,7 @@ pub use store::{
 };
 pub use tickets::{
     DesktopTicketRoute, DesktopTicketRouter, OAuthCallbackRoute, OAuthCallbackRouter,
-    PreviewSubdomainRoute,
+    PreviewSubdomainRoute, TicketRouterLimits,
 };
 
 #[cfg(test)]

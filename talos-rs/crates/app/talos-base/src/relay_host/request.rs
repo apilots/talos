@@ -11,8 +11,9 @@ use axum::{
 use futures_util::{stream, StreamExt};
 use std::sync::Arc;
 use talos_app_protocol::relay::{
-    HostToRelay, RelayHeader, RelayLane, RelayMediaOpen, RelayRequestHead, RelayRequestIdentity,
-    RelayResponseHead, RelayToHost, RELAY_CHUNK_BYTES, RELAY_WINDOW_FRAMES,
+    HostToRelay, RelayCapability, RelayHeader, RelayLane, RelayMediaOpen, RelayPreviewOrigin,
+    RelayRequestHead, RelayRequestIdentity, RelayResponseHead, RelayRouteRegistration, RelayToHost,
+    RELAY_CHUNK_BYTES, RELAY_WINDOW_FRAMES,
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use tokio::sync::mpsc;
@@ -34,7 +35,7 @@ pub(super) async fn dispatch(
     media: Option<&RelayMediaHandler>,
     frame: RelayToHost,
 ) -> TalosResult<()> {
-    if let RelayToHost::Request { head } = frame {
+    if let RelayToHost::RequestHead { head } = frame {
         head.validate()?;
         authorize_owner(connection, &head.identity)?;
         let id = head.stream_id;
@@ -95,7 +96,10 @@ pub(super) async fn dispatch(
         return Ok(());
     }
     let id = match &frame {
-        RelayToHost::Ready { .. } | RelayToHost::Request { .. } | RelayToHost::MediaOpen { .. } => {
+        RelayToHost::Ready { .. }
+        | RelayToHost::Error { .. }
+        | RelayToHost::RequestHead { .. }
+        | RelayToHost::MediaOpen { .. } => {
             return Err(invalid("Product relay readiness cannot be repeated."))
         }
         RelayToHost::Data { stream_id, .. }
@@ -208,6 +212,11 @@ async fn serve(
             .extensions_mut()
             .insert(talos_app_protocol::relay::RelayCallbackOrigin(origin));
     }
+    if let Some(preview_origin) = head.preview_origin {
+        request
+            .extensions_mut()
+            .insert(RelayPreviewOrigin(preview_origin));
+    }
     for header in head.headers {
         if hop_header(&header.name) {
             continue;
@@ -228,13 +237,19 @@ async fn serve(
         })?;
         request.headers_mut().append(name, value);
     }
-    let response = match router.oneshot(request).await {
+    let mut response = match router.oneshot(request).await {
         Ok(response) => response,
         Err(never) => match never {},
     };
     if response.status().as_u16() < 200 {
         return Err(invalid("HTTP upgrades are not product body streams."));
     }
+    let route_registration =
+        if connection.supports_capability(RelayCapability::ResponseRouteRegistration) {
+            response.extensions_mut().remove::<RelayRouteRegistration>()
+        } else {
+            None
+        };
     let excluded: Vec<String> = response
         .headers()
         .get_all("connection")
@@ -266,6 +281,7 @@ async fn serve(
             stream_id: id,
             status: response.status().as_u16(),
             headers,
+            route_registration,
         },
     })?;
     let mut chunks = response.into_body().into_data_stream();

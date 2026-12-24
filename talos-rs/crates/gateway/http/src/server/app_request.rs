@@ -5,7 +5,9 @@ use super::{
     errors::{api_success, ApiError},
     state::HttpApiState,
 };
-use axum::extract::{Extension, State};
+use axum::async_trait;
+use axum::extract::{FromRequestParts, State};
+use axum::http::request::Parts;
 use axum::http::HeaderMap;
 use axum::Json;
 use std::sync::Arc;
@@ -13,33 +15,83 @@ use talos_app_protocol::requests::{ClientRequest, ClientRequestParams};
 use talos_app_server::{AppServerApplication, TalosApplicationAdapter};
 use talos_auth::RequestIdentity;
 
+pub(super) struct DispatchContext {
+    identity: RequestIdentity,
+    delegated: Option<RelayDelegatedAuth>,
+    callback_origin: Option<talos_app_protocol::relay::RelayCallbackOrigin>,
+    preview_origin: Option<talos_app_protocol::relay::RelayPreviewOrigin>,
+    scope: Option<super::product_routing::SelectedComputer>,
+}
+
+#[async_trait]
+impl<S: Send + Sync> FromRequestParts<S> for DispatchContext {
+    type Rejection = axum::http::StatusCode;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        let identity = parts
+            .extensions
+            .get::<RequestIdentity>()
+            .cloned()
+            .ok_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
+        Ok(Self {
+            identity,
+            delegated: parts.extensions.get::<RelayDelegatedAuth>().copied(),
+            callback_origin: parts
+                .extensions
+                .get::<talos_app_protocol::relay::RelayCallbackOrigin>()
+                .cloned(),
+            preview_origin: parts
+                .extensions
+                .get::<talos_app_protocol::relay::RelayPreviewOrigin>()
+                .cloned(),
+            scope: parts
+                .extensions
+                .get::<super::product_routing::SelectedComputer>()
+                .cloned(),
+        })
+    }
+}
+
 pub(super) async fn dispatch(
     State(state): State<Arc<HttpApiState>>,
-    Extension(identity): Extension<RequestIdentity>,
-    delegated: Option<Extension<RelayDelegatedAuth>>,
+    ctx: DispatchContext,
     headers: HeaderMap,
-    origin: Option<Extension<talos_app_protocol::relay::RelayCallbackOrigin>>,
-    scope: Option<Extension<super::product_routing::SelectedComputer>>,
     Json(mut params): Json<ClientRequestParams>,
 ) -> Result<axum::response::Response, ApiError> {
     use axum::response::IntoResponse;
-    if let Some(Extension(scope)) = &scope {
+    if let Some(scope) = &ctx.scope {
         params
             .bind_computer_target_from_alias(&scope.computer_id, scope.requested_alias.as_deref())
             .map_err(ApiError::from_talos_error)?;
     }
-    let actor = selected_delegated_actor(
-        &identity,
-        scope.as_deref(),
-        delegated.as_ref().map(|ext| &ext.0),
-    );
-    let params = match (origin.as_ref(), params) {
-        (Some(_), ClientRequestParams::McpAuthenticationStart(request)) => {
-            return super::plugin::start_mcp_authentication_handler(
-                State(state),
-                Extension(identity),
-                origin,
-                super::product_scope::ProductJson(request),
+    let actor = selected_delegated_actor(&ctx.identity, ctx.scope.as_ref(), ctx.delegated.as_ref());
+    let params = match (ctx.callback_origin.as_ref(), params) {
+        (Some(origin), ClientRequestParams::McpAuthenticationStart(request)) => {
+            return super::plugin::start_mcp_authentication_response(
+                &state,
+                &actor,
+                Some(origin),
+                request,
+            )
+            .await;
+        }
+        (_, ClientRequestParams::DesktopOpen(request)) => {
+            return super::desktop::open_desktop_response(
+                &state,
+                &actor,
+                ctx.delegated.is_some(),
+                request,
+            )
+            .await;
+        }
+        (_, ClientRequestParams::FilePreviewPrepare(request)) => {
+            return super::file_preview::prepare_file_preview_response(
+                &state,
+                &actor,
+                ctx.delegated.is_some(),
+                ctx.preview_origin.as_ref(),
+                ctx.scope.as_ref(),
+                request,
             )
             .await;
         }
@@ -62,8 +114,6 @@ pub(super) async fn dispatch(
         }
         (_, params) => params,
     };
-    let preview = matches!(params, ClientRequestParams::FilePreviewPrepare(_));
-    let desktop_open = matches!(params, ClientRequestParams::DesktopOpen(_));
     let method = params.method();
     let adapter = TalosApplicationAdapter::new(
         state.app.clone(),
@@ -80,17 +130,5 @@ pub(super) async fn dispatch(
         )
         .await
         .map_err(|error| ApiError::from_talos_error(error.into()))?;
-    let mut response = api_success(response.body).into_response();
-    if preview {
-        response.headers_mut().insert(
-            "x-talos-product-operation",
-            axum::http::HeaderValue::from_static("file-preview-prepare"),
-        );
-    } else if desktop_open {
-        response.headers_mut().insert(
-            "x-talos-product-operation",
-            axum::http::HeaderValue::from_static("desktop-open"),
-        );
-    }
-    Ok(response)
+    Ok(api_success(response.body).into_response())
 }

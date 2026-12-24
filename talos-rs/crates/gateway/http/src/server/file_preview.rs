@@ -16,22 +16,55 @@ use std::sync::Arc;
 use talos_error::{ErrorCode, TalosError};
 use talos_types::*;
 
+pub(super) async fn prepare_file_preview_response(
+    state: &HttpApiState,
+    actor: &talos_auth::Actor,
+    delegated: bool,
+    preview_origin: Option<&talos_app_protocol::relay::RelayPreviewOrigin>,
+    scope: Option<&super::product_routing::SelectedComputer>,
+    request: FilePreviewPrepareRequest,
+) -> Result<Response, ApiError> {
+    let mut descriptor = state
+        .gateway
+        .prepare_file_preview(actor, request)
+        .await
+        .map_err(ApiError::from_talos_error)?;
+    if delegated {
+        descriptor.resource_base_url = match (
+            preview_origin,
+            scope.and_then(|s| s.requested_alias.as_deref()),
+        ) {
+            (Some(origin), Some(computer_id)) => Some(
+                talos_app_protocol::relay::build_preview_resource_base_url(
+                    &origin.0,
+                    computer_id,
+                    &descriptor.preview_id,
+                )
+                .map_err(ApiError::from_talos_error)?,
+            ),
+            _ => None,
+        };
+    }
+    Ok(api_success(descriptor).into_response())
+}
+
 pub(super) async fn prepare(
     State(state): State<Arc<HttpApiState>>,
     SelectedActor(actor): SelectedActor,
+    delegated: Option<axum::extract::Extension<super::auth::RelayDelegatedAuth>>,
+    preview_origin: Option<axum::extract::Extension<talos_app_protocol::relay::RelayPreviewOrigin>>,
+    scope: Option<axum::extract::Extension<super::product_routing::SelectedComputer>>,
     ProductJson(request): ProductJson<FilePreviewPrepareRequest>,
 ) -> Result<Response, ApiError> {
-    let descriptor = state
-        .gateway
-        .prepare_file_preview(&actor, request)
-        .await
-        .map_err(ApiError::from_talos_error)?;
-    let mut response = api_success(descriptor).into_response();
-    response.headers_mut().insert(
-        "x-talos-product-operation",
-        axum::http::HeaderValue::from_static("file-preview-prepare"),
-    );
-    Ok(response)
+    prepare_file_preview_response(
+        &state,
+        &actor,
+        delegated.is_some(),
+        preview_origin.as_deref(),
+        scope.as_deref(),
+        request,
+    )
+    .await
 }
 
 gateway_http_handlers! {

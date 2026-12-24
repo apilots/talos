@@ -756,6 +756,10 @@ mod mcp_oauth_tests;
 #[path = "product_relay_tests.rs"]
 mod product_relay_tests;
 
+#[cfg(all(feature = "server", feature = "relay-client"))]
+#[path = "relay_routing_tests.rs"]
+mod relay_routing_tests;
+
 #[tokio::test]
 async fn product_management_assembly_does_not_open_the_live_execution_namespace() {
     use talos_fs::FileSystem;
