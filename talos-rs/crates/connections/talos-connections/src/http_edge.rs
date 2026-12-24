@@ -239,16 +239,38 @@ pub(super) fn normalize_origin(raw: &str) -> Option<String> {
     Some(parsed.origin().ascii_serialization())
 }
 
-fn allowed_origin_header(server: &ConnectionsServer, headers: &HeaderMap) -> Option<HeaderValue> {
+fn parse_origin_header(headers: &HeaderMap) -> Option<(String, HeaderValue)> {
     let raw = headers.get(header::ORIGIN)?.to_str().ok()?.trim();
     if raw.ends_with('/') {
         return None;
     }
     let normalized = normalize_origin(raw)?;
-    if !server.allowed_origins.contains(&normalized) {
-        return None;
+    let value = HeaderValue::from_str(raw).ok()?;
+    Some((normalized, value))
+}
+
+fn allowed_origin_header(server: &ConnectionsServer, headers: &HeaderMap) -> Option<HeaderValue> {
+    let (normalized, value) = parse_origin_header(headers)?;
+    server
+        .allowed_origins
+        .contains(&normalized)
+        .then_some(value)
+}
+
+fn allowed_preview_origin_header(
+    server: &ConnectionsServer,
+    headers: &HeaderMap,
+) -> Option<HeaderValue> {
+    let (normalized, value) = parse_origin_header(headers)?;
+    if server.allowed_origins.contains(&normalized) {
+        return Some(value);
     }
-    HeaderValue::from_str(raw).ok()
+    let callback_origin = server
+        .config
+        .callback_origin
+        .as_deref()
+        .and_then(normalize_origin);
+    (callback_origin.as_deref() == Some(normalized.as_str())).then_some(value)
 }
 
 enum OriginDecision {
@@ -258,14 +280,23 @@ enum OriginDecision {
     Denied,
 }
 
-fn classify_origin(server: &ConnectionsServer, headers: &HeaderMap) -> OriginDecision {
+fn classify_origin(
+    server: &ConnectionsServer,
+    headers: &HeaderMap,
+    allow_callback_origin: bool,
+) -> OriginDecision {
     if !headers.contains_key(header::ORIGIN) {
         return OriginDecision::NoOrigin;
     }
     if same_origin(headers) {
         return OriginDecision::SameOrigin;
     }
-    match allowed_origin_header(server, headers) {
+    let allowed = if allow_callback_origin {
+        allowed_preview_origin_header(server, headers)
+    } else {
+        allowed_origin_header(server, headers)
+    };
+    match allowed {
         Some(value) => OriginDecision::Allowed(value),
         None => OriginDecision::Denied,
     }
@@ -331,7 +362,11 @@ fn preflight_denied_response() -> Response {
     response
 }
 
-fn finalize_origin_response(decision: OriginDecision, mut response: Response) -> Response {
+fn finalize_origin_response(
+    decision: OriginDecision,
+    expose_preview_headers: bool,
+    mut response: Response,
+) -> Response {
     strip_cors_headers(response.headers_mut());
     match decision {
         OriginDecision::NoOrigin => response,
@@ -341,9 +376,14 @@ fn finalize_origin_response(decision: OriginDecision, mut response: Response) ->
         }
         OriginDecision::Allowed(origin) => {
             append_vary(response.headers_mut(), "Origin");
-            response
-                .headers_mut()
-                .insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+            let headers = response.headers_mut();
+            headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+            if expose_preview_headers {
+                headers.insert(
+                    header::ACCESS_CONTROL_EXPOSE_HEADERS,
+                    HeaderValue::from_static("Content-Length, Content-Range, Accept-Ranges"),
+                );
+            }
             response
         }
     }
@@ -361,7 +401,7 @@ pub(super) async fn edge_origin_policy(
         return next.run(request).await;
     }
 
-    let decision = classify_origin(&server, request.headers());
+    let decision = classify_origin(&server, request.headers(), false);
     let is_preflight =
         request.method() == Method::OPTIONS && !request.headers().contains_key(header::UPGRADE);
     if is_preflight {
@@ -379,7 +419,7 @@ pub(super) async fn edge_origin_policy(
     }
 
     let response = next.run(request).await;
-    finalize_origin_response(decision, response)
+    finalize_origin_response(decision, false, response)
 }
 
 pub(super) async fn preview_origin_isolation(
@@ -406,7 +446,7 @@ pub(super) async fn preview_origin_isolation(
                 }
                 Err(error) => return ApiError(error).into_response(),
             };
-            let decision = classify_origin(&server, request.headers());
+            let decision = classify_origin(&server, request.headers(), true);
             if request.method() == Method::OPTIONS {
                 match decision {
                     OriginDecision::Denied => return preflight_denied_response(),
@@ -432,7 +472,7 @@ pub(super) async fn preview_origin_isolation(
                 Ok(response) => response,
                 Err(error) => ApiError(error).into_response(),
             };
-            finalize_origin_response(decision, response)
+            finalize_origin_response(decision, true, response)
         }
     }
 }

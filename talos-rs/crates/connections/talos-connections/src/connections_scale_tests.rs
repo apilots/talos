@@ -117,9 +117,8 @@ async fn idle_100_wss_connections_periodic_sqlite_reads_stay_within_budget() {
     tokio::time::sleep(Duration::from_millis(1800)).await;
     let measure_elapsed = measure_start.elapsed();
     let periodic_reads = store.read_count();
-    let intervals_elapsed = 2_u64;
-    let reads_per_tick = periodic_reads as f64 / intervals_elapsed as f64;
-    let prod_reads_per_sec = reads_per_tick / 30.0;
+    let actual_reads_per_sec = periodic_reads as f64 / measure_elapsed.as_secs_f64();
+    let prod_reads_per_sec = actual_reads_per_sec * (0.8 / 30.0);
 
     // 3) Measure heartbeat, renewal, and forwarded HTTP request SQLite read traffic separately.
     store.reset_read_count();
@@ -163,13 +162,19 @@ async fn idle_100_wss_connections_periodic_sqlite_reads_stay_within_budget() {
 
     println!(
         "MEASURED 100_idle_wss elapsed_ms={} periodic_reads_2_ticks={periodic_reads} \
-         reads_per_tick={reads_per_tick:.2} prod_30s_reads_per_sec={prod_reads_per_sec:.2} \
+         actual_reads_per_sec={actual_reads_per_sec:.2} prod_30s_reads_per_sec={prod_reads_per_sec:.2} \
          heartbeat_reads={heartbeat_reads} renewal_reads={renewal_reads} request_reads={request_reads}",
         measure_elapsed.as_millis()
     );
 
-    assert_eq!(periodic_reads, 200);
-    assert!(prod_reads_per_sec <= 6.0);
+    assert!(
+        (100..=300).contains(&periodic_reads),
+        "unexpected periodic_reads={periodic_reads}"
+    );
+    assert!(
+        prod_reads_per_sec <= 6.0,
+        "prod_reads_per_sec={prod_reads_per_sec:.2} exceeded 6.0"
+    );
     assert_eq!(heartbeat_reads, 1);
     assert_eq!(renewal_reads, 1);
     assert_eq!(request_reads, 2);

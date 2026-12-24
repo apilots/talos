@@ -242,6 +242,190 @@ async fn configured_allowed_origins_normalize_echo_exact_origin_and_enforce_ws_p
         .unwrap();
     assert_eq!(preview_preflight.status(), StatusCode::FORBIDDEN);
 
+    // 6. Allowed origin on a valid preview subdomain gets ACAO + Expose-Headers + Range preflight.
+    let preview_allowed_preflight = h
+        .client
+        .request(Method::OPTIONS, format!("{}/report.pdf", h.base_url))
+        .header(reqwest::header::HOST, &preview_host)
+        .header(reqwest::header::ORIGIN, "https://app.example.test")
+        .header(reqwest::header::ACCESS_CONTROL_REQUEST_METHOD, "GET")
+        .header(reqwest::header::ACCESS_CONTROL_REQUEST_HEADERS, "Range")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(preview_allowed_preflight.status(), StatusCode::OK);
+    assert_eq!(
+        preview_allowed_preflight
+            .headers()
+            .get(reqwest::header::ACCESS_CONTROL_ALLOW_ORIGIN)
+            .and_then(|v| v.to_str().ok()),
+        Some("https://app.example.test")
+    );
+    assert_eq!(
+        preview_allowed_preflight
+            .headers()
+            .get(reqwest::header::ACCESS_CONTROL_ALLOW_HEADERS)
+            .and_then(|v| v.to_str().ok()),
+        Some("Range")
+    );
+
+    let preview_allowed = h
+        .client
+        .get(format!("{}/report.pdf", h.base_url))
+        .header(reqwest::header::HOST, &preview_host)
+        .header(reqwest::header::ORIGIN, "https://app.example.test")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(preview_allowed.status(), StatusCode::OK);
+    assert_eq!(
+        preview_allowed
+            .headers()
+            .get(reqwest::header::ACCESS_CONTROL_ALLOW_ORIGIN)
+            .and_then(|v| v.to_str().ok()),
+        Some("https://app.example.test")
+    );
+    let exposed = preview_allowed
+        .headers()
+        .get(reqwest::header::ACCESS_CONTROL_EXPOSE_HEADERS)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    assert!(exposed.contains("Content-Length"), "exposed={exposed}");
+    assert!(exposed.contains("Content-Range"), "exposed={exposed}");
+    assert!(exposed.contains("Accept-Ranges"), "exposed={exposed}");
+
+    host.cancel();
+}
+
+#[tokio::test]
+async fn preview_subdomain_allows_callback_origin_when_allowed_origins_empty() {
+    let h = TestHarness::start(ConnectionsConfig {
+        preview_base_url: Some("https://preview.example.test/".into()),
+        callback_origin: Some("https://Cloud.Example.Test:443/".into()),
+        cloud_auth_url: None,
+        allowed_origins: vec![],
+        ..Default::default()
+    })
+    .await;
+
+    let comp = h.create_computer("alice-token", "CallbackBox").await;
+    let node_id = comp.node.node_id.clone();
+    let lease = h
+        .register_computer(&node_id, &comp.credential.token, None)
+        .await;
+    let host = connect_host_with_upstream_cors(
+        h.addr,
+        ConnectionAuth {
+            node_id: node_id.clone(),
+            token: lease.lease_token,
+        },
+    )
+    .await;
+
+    let preview_id = uuid::Uuid::new_v4().to_string();
+    let route = PreviewSubdomainRoute::new(&node_id, &preview_id).unwrap();
+    let preview_host = format!("{}.preview.example.test", route.host_label());
+
+    let preflight = h
+        .client
+        .request(Method::OPTIONS, format!("{}/media.mp4", h.base_url))
+        .header(reqwest::header::HOST, &preview_host)
+        .header(reqwest::header::ORIGIN, "https://cloud.example.test")
+        .header(reqwest::header::ACCESS_CONTROL_REQUEST_METHOD, "GET")
+        .header(reqwest::header::ACCESS_CONTROL_REQUEST_HEADERS, "Range")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(preflight.status(), StatusCode::OK);
+    assert_eq!(
+        preflight
+            .headers()
+            .get(reqwest::header::ACCESS_CONTROL_ALLOW_ORIGIN)
+            .and_then(|v| v.to_str().ok()),
+        Some("https://cloud.example.test")
+    );
+    assert_eq!(
+        preflight
+            .headers()
+            .get(reqwest::header::ACCESS_CONTROL_ALLOW_HEADERS)
+            .and_then(|v| v.to_str().ok()),
+        Some("Range")
+    );
+
+    let allowed = h
+        .client
+        .get(format!("{}/media.mp4", h.base_url))
+        .header(reqwest::header::HOST, &preview_host)
+        .header(reqwest::header::ORIGIN, "https://cloud.example.test")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(allowed.status(), StatusCode::OK);
+    assert_eq!(
+        allowed
+            .headers()
+            .get(reqwest::header::ACCESS_CONTROL_ALLOW_ORIGIN)
+            .and_then(|v| v.to_str().ok()),
+        Some("https://cloud.example.test")
+    );
+    let exposed = allowed
+        .headers()
+        .get(reqwest::header::ACCESS_CONTROL_EXPOSE_HEADERS)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    assert!(exposed.contains("Content-Length"), "exposed={exposed}");
+    assert!(exposed.contains("Content-Range"), "exposed={exposed}");
+    assert!(exposed.contains("Accept-Ranges"), "exposed={exposed}");
+
+    // Unlisted origin is still denied on preview subdomain.
+    let denied = h
+        .client
+        .get(format!("{}/media.mp4", h.base_url))
+        .header(reqwest::header::HOST, &preview_host)
+        .header(reqwest::header::ORIGIN, "https://evil.example")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), StatusCode::OK);
+    assert!(denied
+        .headers()
+        .get(reqwest::header::ACCESS_CONTROL_ALLOW_ORIGIN)
+        .is_none());
+    assert!(denied
+        .headers()
+        .get(reqwest::header::ACCESS_CONTROL_EXPOSE_HEADERS)
+        .is_none());
+
+    // Malformed preview subdomain remains 400 with no ACAO even for callback_origin.
+    let malformed = h
+        .client
+        .get(format!("{}/media.mp4", h.base_url))
+        .header(reqwest::header::HOST, "evil.preview.example.test")
+        .header(reqwest::header::ORIGIN, "https://cloud.example.test")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(malformed.status(), StatusCode::BAD_REQUEST);
+    assert!(malformed
+        .headers()
+        .get(reqwest::header::ACCESS_CONTROL_ALLOW_ORIGIN)
+        .is_none());
+
+    // Non-preview endpoints still enforce allowed_origins (empty) rather than implicitly allowing callback_origin.
+    let api_denied = h
+        .client
+        .get(format!("{}/v1/computers", h.base_url))
+        .bearer_auth("alice-token")
+        .header(reqwest::header::ORIGIN, "https://cloud.example.test")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(api_denied.status(), StatusCode::OK);
+    assert!(api_denied
+        .headers()
+        .get(reqwest::header::ACCESS_CONTROL_ALLOW_ORIGIN)
+        .is_none());
+
     host.cancel();
 }
 

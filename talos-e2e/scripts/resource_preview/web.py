@@ -29,8 +29,7 @@ def upload(page, name, mime, body, expected_mime=None):
     return file['fileId']
 
 
-def start_web_ui(cluster):
-    port = free_port()
+def start_web_ui(cluster, port):
     renderer = cluster.root / 'web-renderer'
     env = dict(os.environ, VITE_API_PROXY_TARGET=cluster.url, TALOS_WEB_BASE='/', VITE_TALOS_DESKTOP='0')
     with (REPORT / 'web-preview-build.log').open('wb') as output:
@@ -42,9 +41,11 @@ def start_web_ui(cluster):
 
 
 def run(cluster):
+    web_port = free_port()
+    cluster.connections_allowed_origins = [f'http://127.0.0.1:{web_port}']
     cluster.start_connections()
     cluster.start_preview_node()
-    url = start_web_ui(cluster)
+    url = start_web_ui(cluster, web_port)
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=os.environ.get('TALOS_E2E_CHROME_BIN', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'), headless=True)
         context = browser.new_context(viewport={'width': 1560, 'height': 1000}, locale='en-US', accept_downloads=True)
