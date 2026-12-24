@@ -70,18 +70,18 @@ def environment(cluster):
         query = urlencode(target)
         info = data(http(f'{cluster.url}/v1/workspace/info?{query}', token=token, computer_id=node_id))
         marker = 'DOC_' + node['home'].name
-        written = data(http(f'{cluster.url}/v1/workspace/docs/soul?{query}', {
+        written = data(http(f'{cluster.url}/v1/workspace/docs/identity?{query}', {
             'content': f'The Computer document marker is {marker}.',
             'base_version': {'mode': 'must_not_exist'}}, token, method='PUT', computer_id=node_id))['doc']
-        read = data(http(f'{cluster.url}/v1/workspace/docs/soul?{query}', token=token, computer_id=node_id))['doc']
+        read = data(http(f'{cluster.url}/v1/workspace/docs/identity?{query}', token=token, computer_id=node_id))['doc']
         require(read == written, 'Document write/read changed its version or fields')
         summaries = data(http(f'{cluster.url}/v1/workspace/docs?{query}', token=token, computer_id=node_id))['data']
-        require(next(doc for doc in summaries if doc['kind'] == 'soul')['version_token'] == written['version_token'], 'Document list lost its version')
-        stale = http(f'{cluster.url}/v1/workspace/docs/soul?{query}', {
+        require(next(doc for doc in summaries if doc['kind'] == 'identity')['version_token'] == written['version_token'], 'Document list lost its version')
+        stale = http(f'{cluster.url}/v1/workspace/docs/identity?{query}', {
             'content': 'stale overwrite', 'base_version': {'mode': 'match', 'version_token': 'stale'}}, token, method='PUT', computer_id=node_id)
         require(stale.get('error', {}).get('code') == 'conflict', 'Stale document version overwrote Computer data')
         root = Path(info['userWorkspaceDir'])
-        require(marker in (root / 'SOUL.md').read_text(), 'Document was not saved on selected Computer')
+        require(marker in (root / 'IDENTITY.md').read_text(), 'Document was not saved on selected Computer')
         documents.append((query, root, marker, read))
 
         content = memory_document(info['workspaceId'], memory_id, 'MEMORY_' + node['home'].name)
@@ -127,7 +127,7 @@ def environment(cluster):
     passed('version_conflicts_and_index_replacement_preserve_existing_semantics')
 
     for node, (_, _, marker, _) in zip(nodes, documents):
-        _, answer, _ = cluster.turn('alice', 'Read the Computer document marker from your SOUL instructions and reply with just that marker.', node_id=node['node_id'])
+        _, answer, _ = cluster.turn('alice', 'Read the Computer document marker from your IDENTITY instructions and reply with just that marker.', node_id=node['node_id'])
         require(marker in answer, 'Harness did not use the Computer-managed document')
     passed('real_harness_consumes_selected_node_documents')
     server_after = {str(path.relative_to(server_workspace)): path.read_bytes() for path in server_workspace.rglob('*') if path.is_file()}
@@ -142,13 +142,13 @@ def environment(cluster):
     node_id = node['node_id']
     cluster.stop(node['process'])
     query, root, _, saved = documents[0]
-    for path in ('workspace/docs/soul', 'memory/files', 'skills'):
+    for path in ('workspace/docs/identity', 'memory/files', 'skills'):
         failed = http(f'{cluster.url}/v1/{path}?{query}', token=token, computer_id=node_id)
         require(failed.get('error', {}).get('code') == 'serviceUnavailable', 'Offline node used Connections environment')
-    require((root / 'SOUL.md').read_text() == saved['content'], 'Offline read modified node data')
+    require((root / 'IDENTITY.md').read_text() == saved['content'], 'Offline read modified node data')
     cluster.start_node('alice-a')
     wait_for(lambda: cluster.info('alice-a').get('available'), 'same UUID environment restart')
-    require(data(http(f'{cluster.url}/v1/workspace/docs/soul?{query}', token=token, computer_id=node_id))['doc'] == saved, 'Restart lost document/version')
+    require(data(http(f'{cluster.url}/v1/workspace/docs/identity?{query}', token=token, computer_id=node_id))['doc'] == saved, 'Restart lost document/version')
     hits = data(http(f'{cluster.url}/v1/memory/search?{urlencode({"nodeId": node_id, "query": "UPDATED_"})}', token=token, computer_id=node_id))['data']
     require(hits and hits[0]['memoryId'] == memory_id, 'Computer restart lost/reused another index')
     passed('offline_rejection_and_restart_restore_the_original_node_files')

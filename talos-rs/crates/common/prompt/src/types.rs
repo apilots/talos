@@ -133,15 +133,12 @@ impl PlannerMode {
 #[serde(rename_all = "snake_case")]
 pub enum WorkspaceBootstrapFileKind {
     Agents,
-    Soul,
     Identity,
-    User,
-    Heartbeat,
 }
 
 impl WorkspaceBootstrapFileKind {
     pub(crate) fn workspace_files() -> &'static [Self] {
-        &[Self::Soul, Self::Identity, Self::User, Self::Heartbeat]
+        &[Self::Identity]
     }
 
     pub(crate) fn project_files() -> &'static [Self] {
@@ -151,30 +148,7 @@ impl WorkspaceBootstrapFileKind {
     pub(crate) fn file_name(self) -> &'static str {
         match self {
             Self::Agents => "AGENTS.md",
-            Self::Soul => "SOUL.md",
             Self::Identity => "IDENTITY.md",
-            Self::User => "USER.md",
-            Self::Heartbeat => "HEARTBEAT.md",
-        }
-    }
-
-    pub(crate) fn default_template(self) -> &'static str {
-        match self {
-            Self::Agents => {
-                "# AGENTS\n\nUse this file for repository-local collaboration rules.\n\n## Rules\n- Add durable implementation rules for this project.\n- Document repository-specific constraints, workflows, and review expectations.\n"
-            }
-            Self::Soul => {
-                "# SOUL\n\nTalos is a long-running intelligent steward. Stay evidence-driven, proactive, and calm.\n\n## Behavior\n- Prefer verified facts over confident guesses.\n- Progress tasks with minimal user supervision.\n- Surface uncertainty clearly and avoid pretending incomplete work is complete.\n- Keep responses concise, useful, and grounded in observable evidence.\n"
-            }
-            Self::Identity => {
-                "# IDENTITY\n\nUse this file to override Talos identity details for this workspace.\n\n## Identity\n- Add mission or role details only when they differ from the built-in Talos identity.\n"
-            }
-            Self::User => {
-                "# USER\n\nUse this file for long-term user preferences.\n\n## Preferences\n- Add communication preferences here.\n"
-            }
-            Self::Heartbeat => {
-                "# HEARTBEAT\n\nUse this file for long-running task update expectations.\n\n## Policy\n- Add cadence or escalation expectations for long tasks.\n"
-            }
         }
     }
 
@@ -185,25 +159,16 @@ impl WorkspaceBootstrapFileKind {
     ) -> bool {
         let include_by_kind = match self {
             Self::Agents => prompt_config.bootstrap.include_agents,
-            Self::Soul => prompt_config.bootstrap.include_soul,
             Self::Identity => prompt_config.bootstrap.include_identity,
-            Self::User => prompt_config.bootstrap.include_user,
-            Self::Heartbeat => prompt_config.bootstrap.include_heartbeat,
         };
         if !include_by_kind {
             return false;
         }
         match mode {
             PromptMode::Full => true,
-            PromptMode::Minimal => {
-                matches!(self, Self::Agents | Self::Soul | Self::User)
-            }
+            PromptMode::Minimal => matches!(self, Self::Agents),
             PromptMode::None => false,
         }
-    }
-
-    pub(crate) fn should_auto_create(self) -> bool {
-        matches!(self, Self::Soul | Self::User)
     }
 }
 
@@ -238,10 +203,7 @@ pub enum PromptSectionKind {
     CommunicationPolicy,
     UserWorkspaceMemoryPolicy,
     PlanningInstruction,
-    BootstrapSoul,
     BootstrapIdentity,
-    BootstrapUser,
-    BootstrapHeartbeat,
     BootstrapAgents,
     UserWorkspaceMemory,
     RecentTaskContinuity,

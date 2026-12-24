@@ -130,14 +130,10 @@ agent:
         compaction_buffer_tokens: 4096
       bootstrap:
         enabled: true
-        auto_create_missing_files: true
         max_chars_per_file: 8000
         warning_mode: "once"
         include_agents: true
-        include_soul: true
         include_identity: true
-        include_user: true
-        include_heartbeat: true
     output:
       max_tokens: 32000
       upper_limit: 64000
