@@ -17,6 +17,10 @@ ACP_VENDORS = ("codex", "antigravity", "pi", "claude")
 ACP_PROVIDERS = {"talos-agent-provider-acp"} | {
     f"talos-agent-provider-{vendor}" for vendor in ACP_VENDORS
 }
+CONCRETE_LLM_PROVIDERS = {
+    f"talos-llm-{vendor}"
+    for vendor in ("anthropic", "bailian", "deepseek", "ollama", "openai", "openrouter")
+}
 
 
 def dependencies(package: str, *options: str) -> set[str]:
@@ -54,7 +58,7 @@ def main() -> None:
     for package, forbidden in (
         ("talos-app-protocol", {"agent-protocol", "tonic", "talos-memory"}),
         ("talos-sdk", {"agent-protocol", "tonic", "talos-memory"}),
-        ("talos-service", RETIRED_LIBRARIES),
+        ("talos-service", RETIRED_LIBRARIES | CONCRETE_LLM_PROVIDERS),
         ("talos-agent", {"sqlx", "talos-store"}),
         ("talos-agent-provider-kernel", {"sqlx", "talos-store"}),
     ):
@@ -71,6 +75,13 @@ def main() -> None:
             if unexpected:
                 raise SystemExit(f"{package} forces Server libraries: {', '.join(sorted(unexpected))}")
             check_acp(package, graph)
+            if package == "talos-service":
+                unexpected_llm = graph & CONCRETE_LLM_PROVIDERS
+                if unexpected_llm:
+                    raise SystemExit(
+                        f"{package} {options} pulls in concrete LLM providers: "
+                        f"{', '.join(sorted(unexpected_llm))}"
+                    )
             print(f"PASS {package} {options}: excludes Server, retired, and ACP libraries")
 
     for package in PERSONAL_PRODUCTS:

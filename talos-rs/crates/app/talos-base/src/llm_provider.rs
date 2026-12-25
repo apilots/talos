@@ -11,6 +11,10 @@ use talos_llm_openrouter::{OpenRouterConfig, OpenRouterProtocol, OpenRouterProvi
 use talos_llm_provider::{ChatRequest, ChatResponse, ChatStream, LlmProvider};
 use tracing::warn;
 
+pub(crate) fn llm_provider_factory() -> talos_service::LlmProviderFactory {
+    Arc::new(create_llm_provider)
+}
+
 pub fn create_llm_provider(config: &Config) -> TalosResult<Arc<dyn LlmProvider>> {
     let readiness = config.model_readiness();
     if !readiness.ready {
@@ -54,7 +58,7 @@ pub fn create_llm_provider(config: &Config) -> TalosResult<Arc<dyn LlmProvider>>
         create_adapter(config)?
     };
     Ok(Arc::new(
-        crate::model::configured_provider::ConfiguredProvider::new(
+        crate::configured_provider::ConfiguredProvider::new(
             config.llm.provider.clone(),
             inner,
             selected,

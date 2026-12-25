@@ -130,7 +130,21 @@ pub struct ExecutionManagement {
 }
 
 impl ExecutionManagement {
-    pub async fn open(config: &Config, coordinator: String) -> TalosResult<Option<Self>> {
+    #[cfg(test)]
+    pub(crate) async fn open(config: &Config, coordinator: String) -> TalosResult<Option<Self>> {
+        Self::open_with_provider(
+            config,
+            coordinator,
+            crate::computer::runtime::test_llm_provider_factory(),
+        )
+        .await
+    }
+
+    pub async fn open_with_provider(
+        config: &Config,
+        coordinator: String,
+        llm_provider_factory: crate::computer::LlmProviderFactory,
+    ) -> TalosResult<Option<Self>> {
         let path = config.talos_paths().sqlite_db.clone();
         if !tokio::fs::try_exists(&path)
             .await
@@ -149,7 +163,7 @@ impl ExecutionManagement {
         let worktrees = crate::computer::runtime::build_worktree_service(
             store.clone(),
             settings.clone(),
-            crate::computer::runtime::model_router(settings.clone()),
+            crate::computer::runtime::model_router(settings.clone(), llm_provider_factory),
         );
         let session_owner = talos_run_control::SessionOwner::new(
             data_dir.join("session-locks"),

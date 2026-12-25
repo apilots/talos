@@ -212,7 +212,7 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
     // The control plane need not instantiate the Agent that owns this Session.
     config.agent.agents.clear();
     config.agent.kernel.timezone = "Pacific/Honolulu".into();
-    let execution = talos_service::ExecutionRuntime::build(
+    let execution = talos_service::ExecutionRuntime::build_with_browser_host(
         exec_config
             .clone()
             .with_runtime_paths(talos_config::TalosPaths::from_home(
@@ -225,6 +225,9 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
             ),
             session_owner: None,
         },
+        talos_types::BrowserHostKind::Native,
+        None,
+        crate::llm_provider::llm_provider_factory(),
     )
     .await
     .unwrap();

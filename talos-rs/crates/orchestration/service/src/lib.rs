@@ -29,8 +29,8 @@ pub use automation::{
 };
 pub use computer::{
     read_trusted_ca, ComputerManagement, CreateNodeRequest, ExecutionHost, ExecutionManagement,
-    ExecutionRuntime, GetNodeRequest, ManagementHost, NodeAccess, RotateCredentialRequest,
-    SessionResources,
+    ExecutionRuntime, GetNodeRequest, LlmProviderFactory, ManagementHost, NodeAccess,
+    RotateCredentialRequest, SessionResources,
 };
 pub use desktop::DesktopIngress;
 pub use file::FileGateway;
@@ -46,5 +46,3 @@ pub use turns::{ExecutionCapabilities, LocalResourceBinder};
 
 #[cfg(test)]
 pub(crate) use turns::SessionMessageQueueService;
-
-pub use talos_browser::run_stdio as run_browser_mcp;

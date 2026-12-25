@@ -16,8 +16,10 @@ use talos_tools::{
 };
 use talos_tools_sandbox::{SandboxRuntimePaths, ToolSandbox};
 
-use crate::model::create_llm_provider;
 use crate::plugins::mcp::prepare as prepare_mcp;
+
+pub type LlmProviderFactory =
+    Arc<dyn Fn(&Config) -> TalosResult<Arc<dyn talos_llm_provider::LlmProvider>> + Send + Sync>;
 
 #[derive(Clone)]
 pub struct SessionResources {
@@ -51,7 +53,10 @@ pub struct ExecutionRuntime {
         Arc<std::sync::Mutex<Option<Arc<crate::computer::host::ExecutionHost>>>>,
 }
 
-pub(crate) fn model_router(config: Arc<RwLock<Config>>) -> Arc<ReloadableLlmProviderRouter> {
+pub(crate) fn model_router(
+    config: Arc<RwLock<Config>>,
+    llm_provider_factory: LlmProviderFactory,
+) -> Arc<ReloadableLlmProviderRouter> {
     Arc::new(ReloadableLlmProviderRouter::new(Arc::new(
         move |model_ref: &ModelRef| {
             let mut config = config
@@ -60,7 +65,7 @@ pub(crate) fn model_router(config: Arc<RwLock<Config>>) -> Arc<ReloadableLlmProv
                 .clone();
             config.llm.provider = model_ref.provider.trim().to_ascii_lowercase();
             config.llm.model = model_ref.id.clone();
-            create_llm_provider(&config)
+            llm_provider_factory(&config)
         },
     )))
 }
@@ -100,19 +105,36 @@ pub(crate) fn build_worktree_service(
 }
 
 impl ExecutionRuntime {
-    pub async fn build(config: Config, resources: SessionResources) -> TalosResult<Self> {
-        Self::build_with_browser_host(config, resources, talos_types::BrowserHostKind::Native).await
+    #[cfg(test)]
+    pub(crate) async fn build(config: Config, resources: SessionResources) -> TalosResult<Self> {
+        Self::build_with_browser_host(
+            config,
+            resources,
+            talos_types::BrowserHostKind::Native,
+            std::env::var_os("TALOS_RESOURCE_DIR").map(std::path::PathBuf::from),
+            test_llm_provider_factory(),
+        )
+        .await
     }
 
-    /// The composition root selects the unbundled host policy. Protected packaged
-    /// resources extend Server and Native hosts; Desktop keeps its injected backend.
+    /// The composition root selects the host policy and supplies packaged resources.
     pub async fn build_with_browser_host(
         config: Config,
         resources: SessionResources,
         host: talos_types::BrowserHostKind,
+        resource_dir: Option<std::path::PathBuf>,
+        llm_provider_factory: LlmProviderFactory,
     ) -> TalosResult<Self> {
         let startup = crate::computer::ExecutionStartup::exclusive(&config)?;
-        let execution = Self::build_with_startup(config, resources, host, startup).await?;
+        let execution = Self::build_with_startup(
+            config,
+            resources,
+            host,
+            resource_dir,
+            llm_provider_factory,
+            startup,
+        )
+        .await?;
         execution.start_acp_provisioning();
         Ok(execution)
     }
@@ -121,9 +143,19 @@ impl ExecutionRuntime {
         config: Config,
         resources: SessionResources,
         host: talos_types::BrowserHostKind,
+        resource_dir: Option<std::path::PathBuf>,
+        llm_provider_factory: LlmProviderFactory,
     ) -> TalosResult<Self> {
         let startup = crate::computer::ExecutionStartup::personal(&config).await?;
-        let execution = Self::build_with_startup(config, resources, host, startup).await?;
+        let execution = Self::build_with_startup(
+            config,
+            resources,
+            host,
+            resource_dir,
+            llm_provider_factory,
+            startup,
+        )
+        .await?;
         execution.start_acp_provisioning();
         Ok(execution)
     }
@@ -137,16 +169,16 @@ impl ExecutionRuntime {
         config: Config,
         resources: SessionResources,
         host: talos_types::BrowserHostKind,
+        resource_dir: Option<std::path::PathBuf>,
+        llm_provider_factory: LlmProviderFactory,
         startup: crate::computer::ExecutionStartup,
     ) -> TalosResult<Self> {
         let (execution_namespace, execution_store) = startup.initialize().await?;
         let local_history = Arc::new(crate::turns::history::ExecutionHistory(
             execution_store.clone(),
         ));
-        let resource_dir = std::env::var_os("TALOS_RESOURCE_DIR").map(std::path::PathBuf::from);
-        let host = crate::computer::browser_host::select_host(host, resource_dir.as_deref());
         let active_config = Arc::new(RwLock::new(config.clone()));
-        let provider_router = model_router(active_config.clone());
+        let provider_router = model_router(active_config.clone(), llm_provider_factory.clone());
         let llm_provider_router: Arc<dyn LlmProviderRouter> = provider_router.clone();
         let worktrees = build_worktree_service(
             execution_store.clone(),
@@ -334,6 +366,7 @@ impl ExecutionRuntime {
             mcp_credentials.clone(),
             agents.clone(),
             output_logs_changed.clone(),
+            llm_provider_factory,
         );
         Ok(Self {
             execution_store,
@@ -682,6 +715,50 @@ impl talos_guard_task::GuardTask for OfficialBrowserBootstrap {
             }
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) fn test_llm_provider_factory() -> LlmProviderFactory {
+    struct TestLlmProvider(String);
+
+    #[async_trait::async_trait]
+    impl talos_llm_provider::LlmProvider for TestLlmProvider {
+        fn name(&self) -> &str {
+            "test-stub"
+        }
+        fn default_model(&self) -> String {
+            self.0.clone()
+        }
+        async fn chat(
+            &self,
+            _: talos_llm_provider::ChatRequest,
+        ) -> TalosResult<talos_llm_provider::ChatResponse> {
+            Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "test stub LLM provider",
+            ))
+        }
+        async fn stream(
+            &self,
+            _: talos_llm_provider::ChatRequest,
+        ) -> TalosResult<talos_llm_provider::ChatStream> {
+            Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "test stub LLM provider",
+            ))
+        }
+        async fn stream_model_blocks(
+            &self,
+            _: talos_llm_provider::ChatRequest,
+        ) -> TalosResult<talos_llm_provider::ModelBlockStream> {
+            Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "test stub LLM provider",
+            ))
+        }
+    }
+
+    Arc::new(|config| Ok(Arc::new(TestLlmProvider(config.llm.model.clone()))))
 }
 
 #[cfg(test)]

@@ -1,5 +1,4 @@
 //! Computer access, local environment, execution runtime, startup, and TLS trust.
-mod browser_host;
 mod environment;
 mod history;
 pub(crate) mod host;
@@ -18,7 +17,7 @@ pub use management::ComputerManagement;
 pub use management_host::ManagementHost;
 pub use manager::Manager;
 pub use node_access::NodeAccess;
-pub use runtime::{ExecutionRuntime, SessionResources};
+pub use runtime::{ExecutionRuntime, LlmProviderFactory, SessionResources};
 pub use startup::ExecutionManagement;
 pub(crate) use startup::ExecutionStartup;
 pub use talos_types::{CreateNodeRequest, GetNodeRequest, RotateCredentialRequest};

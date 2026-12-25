@@ -9,6 +9,7 @@ use crate::plugins::{McpCredentialStore, PluginManagerService};
 pub use service::ConfigService;
 pub use types::{ConfigReloadHook, ConfigReloadPlan, ConfigReloadTrigger};
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn service(
     active: Arc<RwLock<Config>>,
     router: Arc<ReloadableLlmProviderRouter>,
@@ -17,6 +18,7 @@ pub(crate) fn service(
     credentials: McpCredentialStore,
     agents: crate::agents::AgentDefinitions,
     output_logs_changed: talos_guard_task::GuardTaskHandle,
+    create_llm_provider: crate::LlmProviderFactory,
 ) -> ConfigService {
     let initial = active
         .read()
@@ -56,7 +58,7 @@ pub(crate) fn service(
         candidate.validate_runtime()?;
         crate::workspace::MemoryService::validate_config(&candidate)?;
         let agent_plan = agents.prepare_config(candidate.clone())?;
-        crate::model::create_llm_provider(&candidate)?;
+        (create_llm_provider)(&candidate)?;
         let update = crate::plugins::prepare_mcp(
             &mcp,
             &candidate.agent.kernel,

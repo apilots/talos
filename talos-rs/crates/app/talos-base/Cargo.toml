@@ -51,6 +51,13 @@ talos-app-server = { workspace = true }
 talos-gateway = { path = "../../gateway/core" }
 talos-gateway-http = { path = "../../gateway/http" }
 talos-logging = { workspace = true }
+talos-llm-anthropic = { workspace = true }
+talos-llm-bailian = { workspace = true }
+talos-llm-deepseek = { workspace = true }
+talos-llm-ollama = { workspace = true }
+talos-llm-openai = { workspace = true }
+talos-llm-openrouter = { workspace = true }
+talos-llm-provider = { workspace = true }
 talos-memory = { workspace = true }
 talos-store = { workspace = true }
 talos-storage = { workspace = true }
@@ -67,9 +74,11 @@ talos-store = { workspace = true, features = ["test-support"] }
 talos-service = { workspace = true, features = ["test-support"] }
 tower = { version = "0.4", features = ["util"] }
 tokio = { workspace = true, features = ["test-util"] }
+tracing-subscriber = { workspace = true }
 talos-plugin = { workspace = true }
 bytes = { workspace = true }
 rcgen = "0.14"
+tokio-rustls = "0.26"
 talos-mcp = { workspace = true }
 tempfile = "3"
 

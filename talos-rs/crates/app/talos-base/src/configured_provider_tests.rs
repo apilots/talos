@@ -81,7 +81,7 @@ async fn custom_protocol_sends_session_thinking_controls_without_auth() {
                 .insert("reasoning_effort".into(), serde_json::json!(effort));
         }
         config.llm.validate_providers().unwrap();
-        let provider = crate::model::create_llm_provider(&config).unwrap();
+        let provider = crate::llm_provider::create_llm_provider(&config).unwrap();
         assert_eq!(provider.name(), "llm-gateway");
         if static_effort.is_some() {
             let mut invalid = ChatRequest::new_user("unsupported", "model");
@@ -204,7 +204,7 @@ async fn native_connections_allow_progress_beyond_nonstream_deadline() {
         )
         .await;
         let config = native_config(provider, protocol, &url);
-        let provider = crate::model::create_llm_provider(&config).unwrap();
+        let provider = crate::llm_provider::create_llm_provider(&config).unwrap();
         let mut events = provider
             .stream_model_blocks(ChatRequest::new_user("hello", "model"))
             .await
@@ -264,7 +264,7 @@ async fn native_connections_report_request_body_and_idle_timeouts() {
             )
             .await;
             let config = native_config(provider_name, protocol, &url);
-            let provider = crate::model::create_llm_provider(&config).unwrap();
+            let provider = crate::llm_provider::create_llm_provider(&config).unwrap();
             let request = ChatRequest::new_user("loopback-only-prompt", "model");
             let error = tokio::time::timeout(Duration::from_secs(3), async {
                 if stream {
@@ -324,7 +324,7 @@ async fn native_connections_log_rejections_without_replacing_typed_errors() {
             (Duration::ZERO, r#"{"error":{"code":"context_length_exceeded","message":"private upstream detail"}}"#),
         ]).await;
         let config = native_config(provider, protocol, &url);
-        let provider = crate::model::create_llm_provider(&config).unwrap();
+        let provider = crate::llm_provider::create_llm_provider(&config).unwrap();
         let error = provider
             .chat(ChatRequest::new_user("hello", "model"))
             .await
@@ -379,7 +379,7 @@ async fn alternate_protocols_route_stream_diagnostics_with_wire_identity() {
             .unwrap();
             config
         };
-        let provider = crate::model::create_llm_provider(&config).unwrap();
+        let provider = crate::llm_provider::create_llm_provider(&config).unwrap();
         let mut stream = provider
             .stream_model_blocks(ChatRequest::new_user("hello", "model"))
             .await
@@ -428,7 +428,7 @@ async fn openai_keeps_retry_attempt_identity_when_the_accepted_stream_stalls() {
         });
         let mut config = native_config("openai", "responses", &url);
         config.logging.upstream_request_id = log_request_id;
-        let provider = crate::model::create_llm_provider(&config).unwrap();
+        let provider = crate::llm_provider::create_llm_provider(&config).unwrap();
         let mut stream = provider
             .stream_model_blocks(ChatRequest::new_user("hello", "wire-model"))
             .await
@@ -560,7 +560,7 @@ async fn native_maximum_selections_survive_configuration_and_request_binding() {
         );
         let restored: ModelSelection =
             serde_json::from_value(serde_json::to_value(&selection).unwrap()).unwrap();
-        let provider = crate::model::create_llm_provider(&config).unwrap();
+        let provider = crate::llm_provider::create_llm_provider(&config).unwrap();
         let mut request = ChatRequest::new_user("selected effort", model_id);
         request.reasoning_effort = restored.reasoning_effort;
         let bound = provider.bind_request(request).unwrap();
@@ -590,7 +590,7 @@ async fn missing_model_configuration_rejects_model_block_requests() {
     config.llm.provider = "openai".into();
     config.llm.model = "missing-model".into();
     config.llm.openai.api_key = None;
-    let provider = crate::model::create_llm_provider(&config).unwrap();
+    let provider = crate::llm_provider::create_llm_provider(&config).unwrap();
     let error = match provider
         .stream_model_blocks(ChatRequest::new_user("hello", "missing-model"))
         .await
@@ -623,7 +623,7 @@ async fn native_provider_defaults_preserve_identity_and_protocol() {
             (name): {"api_key":"loopback-only-key", "base_url":url, "models":[{"id":"model"}]}
         }))
         .unwrap();
-        let provider = crate::model::create_llm_provider(&config).unwrap();
+        let provider = crate::llm_provider::create_llm_provider(&config).unwrap();
         assert_eq!(provider.name(), name);
         assert_eq!(provider.default_model(), "model");
         let response = provider
@@ -735,7 +735,7 @@ async fn exercise_provider_https_verification() {
             let mut config = Config::default();
             config.llm = serde_json::from_value(llm).unwrap();
             let provider_name = provider;
-            let provider = crate::model::create_llm_provider(&config).unwrap();
+            let provider = crate::llm_provider::create_llm_provider(&config).unwrap();
             let error = tokio::time::timeout(
                 Duration::from_secs(10),
                 provider.chat(ChatRequest::new_user("hello", "model")),

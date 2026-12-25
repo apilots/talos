@@ -68,15 +68,32 @@ pub(crate) async fn build_application_runtime_with_policy(
         tool_image_store: talos_service::file::InvocationFiles::for_execution(file_service.clone()),
         session_owner: None,
     };
-    let host = if std::env::var_os("TALOS_DESKTOP_HOSTNAME").is_some() {
+    let resource_dir = std::env::var_os("TALOS_RESOURCE_DIR").map(std::path::PathBuf::from);
+    let fallback = if std::env::var_os("TALOS_DESKTOP_HOSTNAME").is_some() {
         talos_types::BrowserHostKind::Desktop
     } else {
         talos_types::BrowserHostKind::Server
     };
+    let host = crate::browser_host::select_host(fallback, resource_dir.as_deref());
+    let llm_provider_factory = crate::llm_provider::llm_provider_factory();
     let runtime = if personal {
-        ExecutionRuntime::build_personal(config.clone(), resources, host).await?
+        ExecutionRuntime::build_personal(
+            config.clone(),
+            resources,
+            host,
+            resource_dir,
+            llm_provider_factory,
+        )
+        .await?
     } else {
-        ExecutionRuntime::build_with_browser_host(config.clone(), resources, host).await?
+        ExecutionRuntime::build_with_browser_host(
+            config.clone(),
+            resources,
+            host,
+            resource_dir,
+            llm_provider_factory,
+        )
+        .await?
     };
     file_service.reconcile_incomplete().await?;
     let execution = runtime.with_files(file_service.clone())?;
@@ -432,7 +449,12 @@ pub(crate) async fn build_product_runtime(
         Arc::new(agent_protocol::KeyedLocks::default()),
     );
     let management = if manage_execution {
-        talos_service::ExecutionManagement::open(&config, stores.host_id.clone()).await?
+        talos_service::ExecutionManagement::open_with_provider(
+            &config,
+            stores.host_id.clone(),
+            crate::llm_provider::llm_provider_factory(),
+        )
+        .await?
     } else {
         None
     };

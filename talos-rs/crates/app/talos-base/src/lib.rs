@@ -40,7 +40,9 @@ mod application_host;
 mod application_native_jobs;
 mod application_runtime;
 mod application_storage;
+mod browser_host;
 mod computer_management;
+mod configured_provider;
 pub mod connections_client;
 #[cfg(all(test, feature = "relay-client"))]
 mod connections_e2e_tests;
@@ -52,6 +54,7 @@ mod desktop_media;
 mod desktop_relay;
 mod dream_memory_maintenance;
 mod host_identity;
+mod llm_provider;
 mod management_host;
 mod native_job_controls;
 #[cfg(feature = "relay-client")]
@@ -449,4 +452,4 @@ mod tests;
 #[cfg(test)]
 mod agent_inventory_isolation_tests;
 
-pub use talos_service::run_browser_mcp;
+pub use talos_browser::run_stdio as run_browser_mcp;
