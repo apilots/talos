@@ -73,7 +73,7 @@ pub(crate) fn test_run_tasks() -> talos_run_control::RunTaskGroup {
 }
 pub use artifacts::{
     KernelArtifactHeader, KernelMemoryProgressStore, KernelSessionArtifactStore,
-    KernelSessionSummary,
+    KernelSessionSummary, KernelWorkingMemory,
 };
 
 pub mod trajectory;

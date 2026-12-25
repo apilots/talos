@@ -42,6 +42,7 @@ pub use types::{
     SessionHistoryCompactionOutcome, SessionHistoryCompactionTrigger, SessionPromptContext,
     SessionPromptEntryHeader, SessionPromptMessage, SessionPromptSummary,
     SessionToolExchangeContext, SessionToolExchangeOutcome, SessionToolResultContext,
-    TalosMessageRole, UserWorkspaceMemoryPromptContext, UserWorkspaceMemoryPromptFileState,
-    VerifiedPathEvidence, WorkspaceBootstrapFile, WorkspaceBootstrapFileKind,
+    SessionWorkingMemory, TalosMessageRole, UserWorkspaceMemoryPromptContext,
+    UserWorkspaceMemoryPromptFileState, VerifiedPathEvidence, WorkspaceBootstrapFile,
+    WorkspaceBootstrapFileKind,
 };

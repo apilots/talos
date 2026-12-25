@@ -114,6 +114,9 @@ impl SessionPromptContextSource for KernelSessionPromptContextSource {
                         covers_until_seq: summary.covers_until_seq,
                         source_turn_count: summary.source_turn_count,
                         content: truncate_chars(&summary.content, config.summary_max_chars),
+                        working_memory: summary
+                            .working_memory
+                            .and_then(talos_agent_kernel::KernelWorkingMemory::normalized),
                     })
                     .collect()
             } else {

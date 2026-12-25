@@ -462,6 +462,7 @@ async fn request_compaction_output(
     llm_provider: Arc<dyn LlmProvider>,
     transcript: &str,
     snapshot: &talos_memory::DreamMemoryDaySnapshot,
+    previous_working_memory: Option<&crate::KernelWorkingMemory>,
 ) -> TalosResult<(CompactionMemoryOutput, Usage)> {
     let response = llm_provider
         .chat(
@@ -473,6 +474,7 @@ async fn request_compaction_output(
                         DreamMemoryFormationMode::Compaction,
                         transcript,
                         snapshot,
+                        previous_working_memory,
                     )?),
                 ])
                 .build(),
@@ -490,6 +492,7 @@ async fn request_compaction_output(
         preferences,
         open_tasks,
         risks,
+        working_memory,
         memory_candidates,
     } = parsed
     else {
@@ -503,6 +506,7 @@ async fn request_compaction_output(
         preferences,
         open_tasks,
         risks,
+        working_memory: working_memory.and_then(|wm| (*wm).normalized()),
         memory_candidates,
     };
     if parsed.title.trim().is_empty() {
@@ -525,19 +529,16 @@ fn compaction_summary_error(context: impl std::fmt::Display) -> TalosError {
     .context(context)
 }
 
-async fn latest_summary_compact_cursor(
+async fn latest_summary(
     session_artifact_store: &dyn crate::KernelSessionArtifactStore,
     workspace_root: &std::path::Path,
     session_id: &str,
-) -> TalosResult<Option<talos_prompt::CompactPromptCursor>> {
+) -> TalosResult<Option<crate::KernelSessionSummary>> {
     Ok(session_artifact_store
         .load_summaries(workspace_root, session_id, 1)
         .await?
         .into_iter()
-        .last()
-        .map(|summary| talos_prompt::CompactPromptCursor {
-            covers_until_seq: summary.covers_until_seq,
-        }))
+        .last())
 }
 
 pub async fn compact_session_memory(
@@ -557,12 +558,21 @@ pub async fn compact_session_memory(
         ..
     } = params;
     let mut usage_report = MemoryFormationReport::default();
-    let compact_cursor = latest_summary_compact_cursor(
+    let previous_summary = latest_summary(
         session_artifact_store,
         std::path::Path::new(&kernel_config.workspace_dir),
         session_id,
     )
     .await?;
+    let compact_cursor =
+        previous_summary
+            .as_ref()
+            .map(|summary| talos_prompt::CompactPromptCursor {
+                covers_until_seq: summary.covers_until_seq,
+            });
+    let previous_working_memory = previous_summary
+        .as_ref()
+        .and_then(|summary| summary.working_memory.as_ref());
     let previous_covers_until_seq = compact_cursor
         .map(|cursor| cursor.covers_until_seq)
         .unwrap_or_default();
@@ -616,6 +626,7 @@ pub async fn compact_session_memory(
         llm_provider,
         &history.transcript,
         &snapshot,
+        previous_working_memory,
     )
     .await?;
     usage_report.record_usage(&summary_usage);
@@ -638,6 +649,7 @@ pub async fn compact_session_memory(
         covers_until_seq = coverage.covers_until_seq,
         source_turn_count = coverage.source_turn_count,
         compacted_unit_count = history.unit_count,
+        has_working_memory = summary.working_memory.is_some(),
         "compact summary coverage advanced"
     );
     usage_report.covers_from_seq = Some(coverage.covers_from_seq);
@@ -656,6 +668,7 @@ pub async fn compact_session_memory(
                 covers_until_seq: coverage.covers_until_seq,
                 source_turn_count: coverage.source_turn_count,
                 content: session_summary_content,
+                working_memory: summary.working_memory,
             },
         )
         .await?;

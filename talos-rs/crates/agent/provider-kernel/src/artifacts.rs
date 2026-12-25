@@ -11,7 +11,8 @@ use talos_error::{TalosError, TalosResult};
 #[path = "artifact_reader.rs"]
 mod artifact_reader;
 
-use artifact_reader::load_recent_artifacts;
+use artifact_reader::{load_recent_artifacts, repair_partial_tail_before_append};
+use tokio::io::{AsyncSeekExt, AsyncWriteExt, SeekFrom};
 
 const DAILY_FILE_NAME_LEN: usize = 16;
 const LEGACY_ARTIFACT_SCHEMA_VERSION: u8 = 1;
@@ -32,7 +33,7 @@ impl std::fmt::Debug for FileKernelSessionArtifactStore {
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum SessionArtifactRecord {
     Transcript { record: Box<KernelTranscriptEvent> },
-    Summary { record: KernelSessionSummary },
+    Summary { record: Box<KernelSessionSummary> },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -132,11 +133,59 @@ async fn append_artifact(
             error,
         )
     })?;
-    talos_fs::append_file(
-        &day_file(workspace_root, session_id, timestamp),
-        &format!("{line}\n"),
-    )
-    .await
+    let path = day_file(workspace_root, session_id, timestamp);
+    if let Some(parent) = path.parent() {
+        talos_fs::create_directory(parent, true)?;
+    }
+    let mut file = tokio::fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(&path)
+        .await
+        .map_err(|error| {
+            let diagnostic = format!(
+                "open session artifact {} for append: {error}",
+                path.display()
+            );
+            TalosError::internal_with_source(
+                "Open session artifact for append; technical details were withheld.",
+                error,
+            )
+            .context(diagnostic)
+        })?;
+    repair_partial_tail_before_append(&mut file, &path, session_id).await?;
+    file.seek(SeekFrom::End(0)).await.map_err(|error| {
+        let diagnostic = format!(
+            "seek session artifact {} for append: {error}",
+            path.display()
+        );
+        TalosError::internal_with_source(
+            "Seek session artifact for append; technical details were withheld.",
+            error,
+        )
+        .context(diagnostic)
+    })?;
+    file.write_all(format!("{line}\n").as_bytes())
+        .await
+        .map_err(|error| {
+            let diagnostic = format!("write session artifact {}: {error}", path.display());
+            TalosError::internal_with_source(
+                "Write session artifact; technical details were withheld.",
+                error,
+            )
+            .context(diagnostic)
+        })?;
+    file.sync_data().await.map_err(|error| {
+        let diagnostic = format!("sync session artifact {}: {error}", path.display());
+        TalosError::internal_with_source(
+            "Sync session artifact; technical details were withheld.",
+            error,
+        )
+        .context(diagnostic)
+    })?;
+    Ok(())
 }
 
 async fn load_artifacts(
@@ -145,35 +194,99 @@ async fn load_artifacts(
 ) -> TalosResult<Vec<SessionArtifactRecord>> {
     let mut records = Vec::new();
     for path in list_day_files(workspace_root, session_id).await? {
-        let content = talos_fs::read_file(&path).await?.ok_or_else(|| {
-            TalosError::internal("session artifact file missing; technical details were withheld.")
-                .context(format!("session artifact file missing: {}", path.display()))
+        let bytes = tokio::fs::read(&path).await.map_err(|error| {
+            let diagnostic = format!("read session artifact {}: {error}", path.display());
+            TalosError::internal_with_source(
+                "Read session artifact; technical details were withheld.",
+                error,
+            )
+            .context(diagnostic)
         })?;
-        for (line_index, line) in content.lines().enumerate() {
-            if line.trim().is_empty() {
+        let file_ends_with_newline = bytes.last() == Some(&b'\n');
+        let raw_lines: Vec<&[u8]> = bytes.split(|byte| *byte == b'\n').collect();
+        let last_non_empty_index = raw_lines
+            .iter()
+            .rposition(|line| !line.iter().all(|byte| byte.is_ascii_whitespace()));
+        for (line_index, raw_line) in raw_lines.into_iter().enumerate() {
+            if raw_line.iter().all(|byte| byte.is_ascii_whitespace()) {
                 continue;
             }
-            records.push(parse_artifact_line(&path, line_index, line, session_id)?);
+            let is_file_tail = last_non_empty_index == Some(line_index);
+            let line_is_newline_terminated = !is_file_tail || file_ends_with_newline;
+            if let Some(record) = parse_artifact_bytes(
+                &path,
+                &format!("line {}", line_index.saturating_add(1)),
+                raw_line,
+                session_id,
+                is_file_tail,
+                line_is_newline_terminated,
+            )? {
+                records.push(record);
+            }
         }
     }
     records.sort_by_key(SessionArtifactRecord::timestamp);
     Ok(records)
 }
 
-fn parse_artifact_line(
+fn parse_artifact_bytes(
     path: &Path,
-    line_index: usize,
-    line: &str,
+    location: &str,
+    raw_line: &[u8],
     session_id: &str,
-) -> TalosResult<SessionArtifactRecord> {
-    parse_artifact_record(
-        path,
-        &format!("line {}", line_index.saturating_add(1)),
-        line,
-        session_id,
-    )
+    is_file_tail: bool,
+    line_is_newline_terminated: bool,
+) -> TalosResult<Option<SessionArtifactRecord>> {
+    let line = match std::str::from_utf8(raw_line) {
+        Ok(line) => line,
+        Err(error) if is_file_tail && !line_is_newline_terminated => {
+            tracing::warn!(
+                path = %path.display(),
+                location,
+                error = %error,
+                "ignoring partial non-utf8 trailing session artifact record"
+            );
+            return Ok(None);
+        }
+        Err(error) => {
+            let diagnostic = format!(
+                "decode session artifact {} at {location}: {error}",
+                path.display()
+            );
+            return Err(TalosError::internal_with_source(
+                "Decode session artifact; technical details were withheld.",
+                error,
+            )
+            .context(diagnostic));
+        }
+    };
+    let value = match serde_json::from_str(line) {
+        Ok(value) => value,
+        Err(error) if is_file_tail && (!line_is_newline_terminated || error.is_eof()) => {
+            tracing::warn!(
+                path = %path.display(),
+                location,
+                error = %error,
+                "ignoring partial trailing session artifact record"
+            );
+            return Ok(None);
+        }
+        Err(error) => {
+            let diagnostic = format!(
+                "parse session artifact {} at {location}: {error}",
+                path.display(),
+            );
+            return Err(TalosError::internal_with_source(
+                "Parse session artifact; technical details were withheld.",
+                error,
+            )
+            .context(diagnostic));
+        }
+    };
+    parse_artifact_value(path, location, value, session_id).map(Some)
 }
 
+#[cfg(test)]
 fn parse_artifact_record(
     path: &Path,
     location: &str,
@@ -191,6 +304,15 @@ fn parse_artifact_record(
         )
         .context(diagnostic)
     })?;
+    parse_artifact_value(path, location, value, session_id)
+}
+
+fn parse_artifact_value(
+    path: &Path,
+    location: &str,
+    value: serde_json::Value,
+    session_id: &str,
+) -> TalosResult<SessionArtifactRecord> {
     let value = migrate_artifact_value(value).map_err(|error| {
         let diagnostic = format!(
             "migrate session artifact {} at {location}: {error}",
@@ -415,7 +537,7 @@ impl KernelSessionArtifactStore for FileKernelSessionArtifactStore {
             &record.header.session_id,
             record.header.timestamp,
             &SessionArtifactRecord::Summary {
-                record: record.clone(),
+                record: Box::new(record.clone()),
             },
         )
         .await
@@ -441,7 +563,7 @@ impl KernelSessionArtifactStore for FileKernelSessionArtifactStore {
                 .await?;
             for artifact in recent {
                 if let SessionArtifactRecord::Summary { record } = artifact {
-                    records.push(record);
+                    records.push(*record);
                 }
             }
             if records.len() == limit {
