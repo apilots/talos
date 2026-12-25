@@ -238,12 +238,7 @@ impl TurnService {
                     talos_logging::report_error(&error);
                 }
             } else {
-                if let Err(error) = self
-                    .execution
-                    .event_service
-                    .complete_settlement(&fact.cursor)
-                    .await
-                {
+                if let Err(error) = self.execution.complete_settlement(&fact.cursor).await {
                     self.execution
                         .report_settlement_warning(&fact, error)
                         .await?;

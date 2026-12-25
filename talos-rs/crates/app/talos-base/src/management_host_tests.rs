@@ -63,6 +63,8 @@ async fn test_host(
         tokens: Default::default(),
         lifecycle: Default::default(),
         agent_inventory: Default::default(),
+        reconciliation_stop: Default::default(),
+        reconciliation_task: Default::default(),
         background: Default::default(),
     });
     (host, stop)

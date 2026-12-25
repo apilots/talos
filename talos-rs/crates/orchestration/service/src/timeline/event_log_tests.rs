@@ -14,8 +14,10 @@ async fn product_notices_share_replay_without_advancing_agent_state() {
     let (store, service) = timeline_fixture().await;
     let identity = AgentTurnRef::new("session-1", "turn-1");
     let commit = admit_empty_user_turn(&store, &identity, "message-1").await;
-    let notice = service
-        .publish_notice(TimelineSystemNotice {
+    let notice = crate::test_support::publish_test_notice(
+        &store,
+        &service,
+        TimelineSystemNotice {
             identity: identity.clone(),
             occurred_at: 11,
             notice: AgentSystemNotice {
@@ -24,9 +26,10 @@ async fn product_notices_share_replay_without_advancing_agent_state() {
                     talos_error::TalosError::internal("Usage update failed.").to_api_error(),
                 ),
             },
-        })
-        .await
-        .unwrap();
+        },
+        None,
+    )
+    .await;
     assert_eq!(
         service.display_active_turn("session-1").await.unwrap(),
         commit.active_turn

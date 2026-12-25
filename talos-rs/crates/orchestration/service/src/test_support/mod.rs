@@ -80,6 +80,59 @@ mod unit_helpers {
         (store, service)
     }
 
+    pub(crate) async fn publish_test_notice(
+        store: &talos_store::session::SqliteSessionStore,
+        events: &crate::TimelineEventService,
+        notice: talos_agent_api::TimelineSystemNotice,
+        key: Option<String>,
+    ) -> talos_agent_api::TimelineEvent {
+        let scope = events
+            .history_source(&notice.identity.session_id)
+            .await
+            .unwrap();
+        let journal = store.test_journal().await;
+        let generation = journal
+            .execution
+            .history_generation(&scope)
+            .await
+            .unwrap()
+            .unwrap_or_default();
+        talos_store::test_fixtures::seed_events(
+            &journal.execution,
+            &scope.session_id,
+            generation,
+            &[],
+        )
+        .await
+        .unwrap();
+        let mut reply = journal
+            .timeline(
+                &scope.session_id,
+                generation,
+                agent_protocol::SessionTimelineRequest {
+                    notice_key: key,
+                    notice_json: Some(serde_json::to_string(&notice).unwrap()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let row = reply.positions.pop().unwrap();
+        let stored: talos_agent_api::TimelineSystemNotice =
+            serde_json::from_str(row.notice_json.as_deref().unwrap()).unwrap();
+        let event = crate::timeline::mapping::map_timeline_record(
+            talos_store::session::TimelineEventRecord {
+                event_seq: row.event_seq,
+                persisted_at: row.persisted_at,
+                event: talos_agent_api::TimelineEventPayload::SystemNotice(stored),
+            },
+        );
+        if reply.inserted {
+            events.broadcast_committed(event.clone());
+        }
+        event
+    }
+
     pub(crate) async fn admit_empty_user_turn(
         store: &talos_store::session::SqliteSessionStore,
         identity: &talos_agent_api::AgentTurnRef,

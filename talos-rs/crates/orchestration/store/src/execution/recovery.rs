@@ -15,7 +15,50 @@ const INTERRUPTED: &str = "
         ORDER BY e.event_offset DESC LIMIT 1
     ), '') <> 'waitingForInput')";
 
+const NEEDS_RECONCILIATION: &str = "
+    s.binding_json IS NOT NULL AND s.retired = 0 AND (
+        s.delivered_offset < COALESCE((
+            SELECT MAX(e.event_offset) FROM execution_events e
+            WHERE e.session_id = s.session_key AND e.generation = s.generation
+        ), 0)
+        OR EXISTS (
+            SELECT 1 FROM execution_events e
+            WHERE e.session_id = s.session_key AND e.generation = s.generation
+              AND e.settlement_json IS NOT NULL AND e.settled = 0
+        )
+        OR (s.active_turn_id IS NOT NULL AND EXISTS (
+            SELECT 1 FROM turn_checkpoints c
+            WHERE c.session_id = s.session_key AND c.generation = s.generation
+              AND c.turn_id = s.active_turn_id
+              AND (c.cancellation_requested = 1 OR COALESCE((
+                  SELECT json_extract(e.settlement_json, '$.type') FROM execution_events e
+                  WHERE e.session_id = s.session_key AND e.generation = s.generation
+                    AND e.turn_id = s.active_turn_id
+                  ORDER BY e.event_offset DESC LIMIT 1
+              ), '') <> 'waitingForInput')
+        ))
+    )";
+
 impl SqliteExecutionStore {
+    pub async fn sessions_needing_reconciliation(&self) -> TalosResult<Vec<String>> {
+        sqlx::query_scalar(&format!(
+            "SELECT s.session_key FROM sessions s WHERE {NEEDS_RECONCILIATION} LIMIT 256"
+        ))
+        .fetch_all(&self.pool)
+        .await
+        .map_err(database_error)
+    }
+
+    pub async fn session_needs_reconciliation(&self, session_id: &str) -> TalosResult<bool> {
+        sqlx::query_scalar(&format!(
+            "SELECT EXISTS(SELECT 1 FROM sessions s WHERE s.session_key = ? AND {NEEDS_RECONCILIATION})"
+        ))
+        .bind(session_id)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(database_error)
+    }
+
     pub async fn active_session_ids(&self) -> TalosResult<Vec<String>> {
         sqlx::query_scalar(
             "SELECT session_key FROM sessions WHERE binding_json IS NOT NULL AND retired=0 AND active_turn_id IS NOT NULL",

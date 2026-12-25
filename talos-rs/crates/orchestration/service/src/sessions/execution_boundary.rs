@@ -136,30 +136,4 @@ impl SessionService {
         }
         Ok(record.clone())
     }
-
-    pub(crate) async fn read_session_events(
-        &self,
-        params: agent_protocol::AgentSessionEventsParams,
-    ) -> TalosResult<agent_protocol::AgentSessionEventsResult> {
-        crate::turns::driver::read_events_from(
-            self.execution_store.as_ref(),
-            self.environment.as_ref(),
-            #[cfg(any(test, feature = "test-support"))]
-            self.test_faults.as_ref(),
-            params,
-        )
-        .await
-    }
-
-    pub(crate) async fn read_execution_payload(
-        &self,
-        params: agent_protocol::AgentExecutionPayloadParams,
-    ) -> TalosResult<agent_protocol::AgentExecutionPayloadResult> {
-        crate::turns::driver::read_payload_from(
-            self.execution_store.as_ref(),
-            self.environment.as_ref(),
-            params,
-        )
-        .await
-    }
 }

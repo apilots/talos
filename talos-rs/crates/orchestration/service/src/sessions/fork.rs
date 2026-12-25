@@ -83,6 +83,9 @@ impl TalosService {
             let _second_pin = self.turns.pin_session(second_id)?;
             self.turns
                 .run_fork_maintenance(first_id, second_id, || async {
+                    self.turns
+                        .reconcile_session_if_needed(&request.session_id)
+                        .await?;
                     let (child, cutoff) = self
                         .turns
                         .fork_session_history(

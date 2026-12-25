@@ -212,6 +212,13 @@ async fn native_history_and_native_fork_source_exclude_via_session_gate() {
             self.inner.read_session_execution_state(session)
         }
 
+        fn history_generation(
+            &self,
+            session: AgentSessionContext,
+        ) -> agent_protocol::AgentFuture<'_, AgentResult<Option<u64>>> {
+            self.inner.history_generation(session)
+        }
+
         fn worktree(
             &self,
             context: agent_protocol::EnvironmentContext,

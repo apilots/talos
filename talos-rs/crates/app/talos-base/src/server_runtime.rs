@@ -165,10 +165,13 @@ impl TalosServerRuntime {
         signal_task.abort();
         quiesce_task.abort();
 
+        let reconciliation_result = host.stop_background_reconciliation().await;
         let scheduler_result = match &execution_host {
             Some(host) => host.stop_automation().await,
             None => Ok(()),
         };
+        let scheduler_result =
+            application_automation::combine(scheduler_result, reconciliation_result);
         let background_result = match &host.execution {
             Some(execution) => execution.shutdown_background_tasks().await,
             None => Ok(()),

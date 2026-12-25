@@ -10,6 +10,7 @@ impl TurnService {
         turn_id: &str,
     ) -> TalosResult<AgentInterruptOutcome> {
         let _ownership = self.pin_session(&session.id)?;
+        self.reconcile_session_on_acquisition(&session.id).await?;
         let identity = AgentTurnRef::new(&session.id, turn_id);
         let terminal_waiter = self.execution.terminal_commit_waiter(&identity);
         let cleanup = match self
@@ -49,6 +50,12 @@ impl TurnService {
                     {
                         if error.is_code(talos_error::ErrorCode::RunCleanupUnconfirmed) {
                             return Err(error);
+                        }
+                        if let Err(reconcile_error) = self
+                            .reconcile_session_on_acquisition(&identity.session_id)
+                            .await
+                        {
+                            talos_logging::report_error(&reconcile_error);
                         }
                         return Ok(AgentInterruptOutcome::Completed);
                     }

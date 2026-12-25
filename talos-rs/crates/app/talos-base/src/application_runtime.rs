@@ -209,6 +209,9 @@ pub(crate) async fn build_application_runtime_with_policy(
             }
         });
     }
+    if execution_host.is_some() {
+        service.reconcile_interrupted_deliveries().await?;
+    }
     let resource_stop = tokio_util::sync::CancellationToken::new();
     let resource_stop_guard = std::sync::Arc::new(resource_stop.clone().drop_guard());
     let media = super::desktop_relay::DesktopRelay::new(resource_stop.clone());
@@ -316,7 +319,12 @@ pub(crate) async fn build_application_runtime_with_policy(
         lifecycle: Default::default(),
         background: Default::default(),
         agent_inventory: Default::default(),
+        reconciliation_stop: Default::default(),
+        reconciliation_task: Default::default(),
     });
+    if host_maintenance_enabled && execution_host.is_some() {
+        host.start_background_reconciliation().await;
+    }
     if let Some(mut updates) = embedded_inventory_updates {
         let stop = resource_stop.clone();
         let service = service.clone();

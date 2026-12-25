@@ -94,16 +94,7 @@ impl TurnService {
         Ok(crate::turns::SettingsRefreshOutcome::Refreshed)
     }
 
-    pub(crate) fn settle_delivered(&self, id: &str) {
-        let service = self.clone();
-        let id = id.to_owned();
-        self.execution.spawn_delivery(async move {
-            if let Err(error) = service.settle_pending_if_idle(&id).await {
-                talos_logging::report_error(&error);
-            }
-        });
-    }
-
+    #[cfg(test)]
     pub(crate) fn has_local_delivery(&self, id: &str) -> bool {
         self.execution.has_delivery_stream(id)
     }

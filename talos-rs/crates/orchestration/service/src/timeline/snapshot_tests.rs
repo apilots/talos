@@ -106,9 +106,10 @@ async fn running_snapshot_covers_unadmitted_placement_notices_before_its_cursor(
         SystemNoticeContent, TimelineSystemNotice,
     };
     let mut f = Fixture::new().await;
-    let notice = f
-        .service
-        .publish_notice(TimelineSystemNotice {
+    let notice = crate::test_support::publish_test_notice(
+        &f.store,
+        &f.service,
+        TimelineSystemNotice {
             identity: AgentTurnRef::new("session-1", "unadmitted"),
             occurred_at: 11,
             notice: AgentSystemNotice {
@@ -121,9 +122,10 @@ async fn running_snapshot_covers_unadmitted_placement_notices_before_its_cursor(
                     },
                 }),
             },
-        })
-        .await
-        .unwrap();
+        },
+        Some("placement-finished".into()),
+    )
+    .await;
     f.start_text().await;
 
     let active = f

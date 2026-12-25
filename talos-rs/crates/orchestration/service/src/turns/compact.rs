@@ -45,6 +45,7 @@ impl TurnService {
         identity: AgentTurnRef,
     ) -> TalosResult<SessionInfo> {
         let session_id = session.id.clone();
+        self.reconcile_session_on_acquisition(&session_id).await?;
         let sessions = &self.execution.sessions;
         let outcome = self
             .execution

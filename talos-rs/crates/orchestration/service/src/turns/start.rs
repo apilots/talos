@@ -540,6 +540,7 @@ impl TurnService {
     ) -> TalosResult<StartTurnResponse> {
         let ownership = self.pin_session(&session.id)?;
         let session_id = session.id.clone();
+        self.reconcile_session_on_acquisition(&session_id).await?;
         let PreparedTurnSubmission {
             request_id,
             turn_id,

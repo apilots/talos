@@ -37,6 +37,35 @@ impl SqliteExecutionStore {
         Ok(exists != 0)
     }
 
+    pub async fn history_generation(
+        &self,
+        session: &AgentSessionContext,
+    ) -> TalosResult<Option<u64>> {
+        let _reader = self.session_gate(&session.session_id)?.read_owned().await;
+        let row: Option<(String, i64)> = sqlx::query_as(
+            "SELECT binding_json, generation FROM sessions WHERE session_key = ? AND binding_json IS NOT NULL",
+        )
+        .bind(&session.session_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(database_error)?;
+        let Some((binding, generation)) = row else {
+            return Ok(None);
+        };
+        let saved: AgentSessionContext = decode(&binding)?;
+        if saved.provider_kind != session.provider_kind
+            || saved.bound_agent_id != session.bound_agent_id
+            || saved.workspace.workspace_id != session.workspace.workspace_id
+            || saved.workspace.user_id != session.workspace.user_id
+        {
+            return Err(TalosError::new(
+                ErrorCode::PermissionDenied,
+                "Execution Session binding does not match the authorized scope.",
+            ));
+        }
+        Ok(Some(generation as u64))
+    }
+
     pub async fn execution_state(
         &self,
         session: &AgentSessionContext,

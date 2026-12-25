@@ -227,6 +227,17 @@ impl NodeEnvironment for LocalEnvironment {
         })
     }
 
+    fn history_generation(
+        &self,
+        session: agent_protocol::AgentSessionContext,
+    ) -> AgentFuture<'_, TalosResult<Option<u64>>> {
+        Box::pin(async move {
+            let environment = self.environment.as_ref();
+            self.invoke_environment(false, || environment.history_generation(session))
+                .await
+        })
+    }
+
     agent_protocol::for_each_environment_method!(expand_local_environment_method);
 
     fn upload_file_stream(

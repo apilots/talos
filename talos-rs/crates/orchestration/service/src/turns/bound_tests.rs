@@ -53,8 +53,11 @@ async fn bound_driver(
         None,
         &capabilities,
     ));
-    let mut events = TimelineEventService::new(store.clone());
-    events.sessions = Some(sessions.clone());
+    let events = TimelineEventService::new(store.clone()).with_readers(
+        store.clone(),
+        capabilities.execution_store.clone(),
+        capabilities.environment.clone(),
+    );
     sessions.set_coordinator_id(peer.clone());
     let driver = AgentExecutionDriver::new(capabilities, Arc::new(events), sessions.clone());
     let turns = crate::turns::TurnService::new(

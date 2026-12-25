@@ -21,7 +21,7 @@ impl TalosService {
         request: SubscribeTimelineRequest,
     ) -> ServiceResult<TimelineSubscription> {
         let (session, events) = self
-            .prepare_timeline_observation(actor, &request.session_id)
+            .history_reader_with_session(actor, &request.session_id)
             .await?;
         let after_event_id = parse_timeline_event_id(request.since_event_id)?;
         let command = TimelineSubscribeCommand {
@@ -61,13 +61,11 @@ impl TalosService {
         actor: &Actor,
         session_id: &str,
     ) -> ServiceResult<crate::timeline::TimelineSubscriptionService> {
-        let session = self.access.load_history_session(actor, session_id).await?;
-        self.sessions.ensure_execution_supported(session_id).await?;
-        let scope = self.sessions.build_agent_session_context(&session).await?;
-        Ok(self.events.for_session(scope))
+        let (_, events) = self.history_reader_with_session(actor, session_id).await?;
+        Ok(events)
     }
 
-    async fn prepare_timeline_observation(
+    async fn history_reader_with_session(
         &self,
         actor: &Actor,
         session_id: &str,
@@ -76,43 +74,9 @@ impl TalosService {
         crate::timeline::TimelineSubscriptionService,
     )> {
         let session = self.access.load_history_session(actor, session_id).await?;
-        self.sessions
-            .ensure_execution_supported(&session.id)
-            .await?;
-        let session =
-            if self.product_automation.get().is_some() && session.tree_root_session_id.is_none() {
-                self.sessions.resolve_settings(session).await?
-            } else {
-                session
-            };
-        let scope = self.prepare_execution_timeline_read(&session).await?;
+        self.sessions.ensure_execution_supported(session_id).await?;
+        let scope = self.sessions.build_agent_session_context(&session).await?;
         Ok((session, self.events.for_session(scope)))
-    }
-
-    async fn prepare_execution_timeline_read(
-        &self,
-        session: &talos_store::session::SessionRecord,
-    ) -> ServiceResult<agent_protocol::AgentSessionContext> {
-        let _refresh_lease = match self.turns.pin_session(&session.id) {
-            Ok(lease) => lease,
-            // Peers may read the authorized journal but must not drive delivery or automation.
-            Err(error) if error.is_code(talos_error::ErrorCode::SessionHeld) => {
-                return self.sessions.build_agent_session_context(session).await;
-            }
-            Err(error) => return Err(error),
-        };
-        let (scope, state) = self.turns.refresh_execution_state(session).await?;
-        if !self.turns.has_local_delivery(&session.id) {
-            if state
-                .as_ref()
-                .is_some_and(|state| state.active_turn.is_some())
-            {
-                self.turns.observe_execution(session, u64::MAX);
-            } else if state.is_some() {
-                self.turns.settle_delivered(&session.id);
-            }
-        }
-        Ok(scope)
     }
 
     pub async fn get_active_turn(
@@ -129,9 +93,7 @@ impl TalosService {
         actor: &Actor,
         request: RecoverTimelineRequest,
     ) -> ServiceResult<talos_agent_api::RecoverTimelineResponse> {
-        let (_, events) = self
-            .prepare_timeline_observation(actor, &request.session_id)
-            .await?;
+        let events = self.history_reader(actor, &request.session_id).await?;
         let after_event_id = parse_timeline_event_id(request.after_event_id)?;
         events
             .recover_timeline(

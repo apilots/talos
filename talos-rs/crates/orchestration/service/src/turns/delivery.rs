@@ -177,7 +177,7 @@ impl AgentExecutionDriver {
                 }
             }
             let more = page.has_more;
-            let positions = if self.event_service.sessions.is_some() && !page.events.is_empty() {
+            let positions = if self.event_service.has_timeline_store() && !page.events.is_empty() {
                 let rows = self
                     .event_service
                     .timeline(
@@ -218,9 +218,8 @@ impl AgentExecutionDriver {
                 return Ok(());
             }
             let progress = match self
-                .event_service
-                .timeline(
-                    &session.session_id,
+                .write_timeline(
+                    session,
                     agent_protocol::SessionTimelineRequest {
                         delivery: true,
                         generation,

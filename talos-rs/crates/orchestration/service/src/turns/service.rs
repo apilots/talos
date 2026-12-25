@@ -16,6 +16,7 @@ pub(crate) struct TurnService {
     pub(crate) execution: AgentExecutionDriver,
     pub(crate) message_queue: QueueRoute,
     pub(super) execution_gate: Arc<KeyedLocks>,
+    pub(super) reconcile_locks: Arc<KeyedLocks>,
     session_owner: Arc<std::sync::RwLock<Option<talos_run_control::SessionOwner>>>,
 }
 
@@ -156,6 +157,7 @@ impl TurnService {
             message_queue: QueueRoute::new(),
             execution,
             execution_gate,
+            reconcile_locks: Arc::new(KeyedLocks::default()),
             session_owner,
         }
     }

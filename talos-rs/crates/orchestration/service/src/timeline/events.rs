@@ -10,14 +10,15 @@ use super::{mapping::map_timeline_record, TimelineEventId};
 
 const MAX_TIMELINE_READ_LIMIT: usize = 10_000;
 
-/// Service-owned read and publication boundary for committed Agent facts.
-/// The execution environment supplies both history and active state.
+/// Service-owned read and post-commit broadcast boundary for committed Agent facts.
 #[derive(Clone)]
 pub struct TimelineEventService {
-    pub(crate) sessions: Option<Arc<crate::sessions::SessionService>>,
     pub(crate) source: Option<agent_protocol::AgentSessionContext>,
+    pub(crate) session_store: Option<Arc<dyn talos_store::session::SessionStore>>,
+    pub(crate) execution_store: Option<Arc<talos_store::SqliteExecutionStore>>,
+    pub(crate) environment: Option<Arc<dyn agent_protocol::NodeEnvironment>>,
     #[cfg(test)]
-    pub(super) execution_store: Arc<talos_store::session::SqliteSessionStore>,
+    pub(super) test_session_store: Option<Arc<talos_store::session::SqliteSessionStore>>,
     #[cfg(test)]
     pub(crate) probe: Arc<crate::test_support::counting_storage::JournalProbe>,
     live_tx: broadcast::Sender<TimelineEvent>,
@@ -26,24 +27,18 @@ pub struct TimelineEventService {
 
 impl TimelineEventService {
     pub(crate) async fn history_generation(&self, session_id: &str) -> TalosResult<Option<u64>> {
-        if self.sessions.is_some() {
-            let (environment, _, scope) = self.local_timeline_target(session_id).await?;
-            return Ok(environment
-                .read_session_execution_state(scope)
-                .await?
-                .map(|state| state.history_cursor.history_generation));
+        let scope = self.history_source(session_id).await?;
+        if let Some(environment) = &self.environment {
+            return environment.history_generation(scope).await;
+        }
+        if let Some(store) = &self.execution_store {
+            return store.history_generation(&scope).await;
         }
         #[cfg(test)]
-        {
-            let scope = self.history_source(session_id).await?;
-            let journal = self.execution_store.test_journal().await;
-            return Ok(journal
-                .execution
-                .execution_state(&scope)
-                .await?
-                .map(|state| state.history_cursor.history_generation));
+        if let Some(store) = &self.test_session_store {
+            let journal = store.test_journal().await;
+            return journal.execution.history_generation(&scope).await;
         }
-        #[cfg(not(test))]
         Err(expired_cursor_error())
     }
 
@@ -54,12 +49,53 @@ impl TimelineEventService {
             #[cfg(test)]
             probe: Default::default(),
             source: None,
-            sessions: None,
+            session_store: None,
+            execution_store: None,
+            environment: None,
             #[cfg(test)]
-            execution_store,
+            test_session_store: Some(execution_store),
             live_tx: broadcast::channel(1_024).0,
             active_tx: broadcast::channel(128).0,
         }
+    }
+
+    pub(crate) fn with_readers(
+        &self,
+        session_store: Arc<dyn talos_store::session::SessionStore>,
+        execution_store: Option<Arc<talos_store::SqliteExecutionStore>>,
+        environment: Option<Arc<dyn agent_protocol::NodeEnvironment>>,
+    ) -> Self {
+        Self {
+            source: self.source.clone(),
+            session_store: Some(session_store),
+            execution_store,
+            environment,
+            #[cfg(test)]
+            test_session_store: self.test_session_store.clone(),
+            #[cfg(test)]
+            probe: self.probe.clone(),
+            live_tx: self.live_tx.clone(),
+            active_tx: self.active_tx.clone(),
+        }
+    }
+
+    pub(crate) fn with_source(&self, scope: agent_protocol::AgentSessionContext) -> Self {
+        Self {
+            source: Some(scope),
+            session_store: self.session_store.clone(),
+            execution_store: self.execution_store.clone(),
+            environment: self.environment.clone(),
+            #[cfg(test)]
+            test_session_store: self.test_session_store.clone(),
+            #[cfg(test)]
+            probe: self.probe.clone(),
+            live_tx: self.live_tx.clone(),
+            active_tx: self.active_tx.clone(),
+        }
+    }
+
+    pub(crate) fn has_timeline_store(&self) -> bool {
+        self.environment.is_some() || self.execution_store.is_some()
     }
 
     pub async fn list_events_after(
@@ -105,19 +141,42 @@ impl TimelineEventService {
 
     pub(crate) async fn read_session_events(
         &self,
-        params: agent_protocol::AgentSessionEventsParams,
+        mut params: agent_protocol::AgentSessionEventsParams,
     ) -> TalosResult<agent_protocol::AgentSessionEventsResult> {
-        if let Some(sessions) = &self.sessions {
-            return sessions.read_session_events(params).await;
+        if let Some(environment) = &self.environment {
+            return environment.read_session_events(params).await;
+        }
+        if let Some(store) = &self.execution_store {
+            params.session = store
+                .saved_session(&params.session)
+                .await?
+                .unwrap_or(params.session);
+            return store.read_events(params).await;
         }
         #[cfg(test)]
-        {
-            let journal = self.execution_store.test_journal().await;
+        if let Some(store) = &self.test_session_store {
+            let journal = store.test_journal().await;
             let page = journal.execution.read_events(params).await?;
             self.probe.read_events(page.events.len());
-            Ok(page)
+            return Ok(page);
         }
-        #[cfg(not(test))]
+        Err(expired_cursor_error())
+    }
+
+    pub(crate) async fn read_execution_payload(
+        &self,
+        mut params: agent_protocol::AgentExecutionPayloadParams,
+    ) -> TalosResult<agent_protocol::AgentExecutionPayloadResult> {
+        if let Some(environment) = &self.environment {
+            return environment.read_execution_payload(params).await;
+        }
+        if let Some(store) = &self.execution_store {
+            params.session = store
+                .saved_session(&params.session)
+                .await?
+                .unwrap_or(params.session);
+            return store.read_payload(params).await;
+        }
         Err(expired_cursor_error())
     }
 
@@ -131,15 +190,32 @@ impl TimelineEventService {
             }
             return Ok(scope.clone());
         }
-        if let Some(sessions) = &self.sessions {
-            let binding = sessions
-                .load_binding(id)
+        if let Some(session_store) = &self.session_store {
+            let binding = session_store
+                .get_session_record(id)
                 .await?
                 .ok_or_else(expired_cursor_error)?;
-            return sessions.build_agent_session_context(&binding).await;
+            if binding
+                .bound_agent_id
+                .as_deref()
+                .is_some_and(|agent_id| agent_id.trim().is_empty())
+            {
+                return Err(TalosError::internal("Session is missing its Agent binding"));
+            }
+            let namespace = session_store
+                .get_workspace_user_id(&binding.id)
+                .await?
+                .unwrap_or_else(|| binding.user_id.clone());
+            return Ok(agent_protocol::AgentSessionContext::from_saved_ids(
+                binding.provider_kind,
+                binding.bound_agent_id,
+                binding.id,
+                binding.workspace_id,
+                namespace,
+            ));
         }
         #[cfg(test)]
-        if self.sessions.is_none() {
+        if self.test_session_store.is_some() {
             return Ok(agent_protocol::AgentSessionContext {
                 session_id: id.into(),
                 ..talos_store::test_fixtures::session()
@@ -319,80 +395,6 @@ impl TimelineEventService {
         })
     }
 
-    /// Commit a product notice before publishing it on the existing Session stream.
-    pub(crate) async fn publish_notice(
-        &self,
-        notice: talos_agent_api::TimelineSystemNotice,
-    ) -> TalosResult<TimelineEvent> {
-        let key = match &notice.notice.content {
-            talos_agent_api::SystemNoticeContent::GitPlacement(p) => Some(
-                if matches!(p.status, talos_agent_api::GitPlacementStatus::Started) {
-                    "placement-started"
-                } else {
-                    "placement-finished"
-                }
-                .into(),
-            ),
-            _ => None,
-        };
-        let (event, inserted) = self.append_notice(notice, key).await?;
-        if inserted {
-            let _ = self.live_tx.send(event.clone());
-        }
-        Ok(event)
-    }
-
-    pub(crate) async fn publish_settlement_warning(
-        &self,
-        fact: &crate::timeline::delivery::PendingEffect,
-        warning: talos_agent_api::AgentSystemNotice,
-    ) -> TalosResult<bool> {
-        if self.history_generation(&fact.identity.session_id).await? != Some(fact.cursor.generation)
-        {
-            return Err(expired_cursor_error());
-        }
-        let key = format!(
-            "warning:{}:{}",
-            fact.cursor.offset,
-            serde_json::to_string(&warning).map_err(|_| expired_cursor_error())?
-        );
-        let (event, inserted) = self
-            .append_notice(
-                talos_agent_api::TimelineSystemNotice {
-                    identity: fact.identity.clone(),
-                    occurred_at: fact.occurred_at,
-                    notice: warning,
-                },
-                Some(key),
-            )
-            .await?;
-        if inserted {
-            let _ = self.live_tx.send(event);
-        }
-        Ok(inserted)
-    }
-
-    /// Publish only the notice newly committed with this settlement receipt.
-    pub(crate) async fn complete_settlement_with_notice(
-        &self,
-        cursor: &agent_protocol::AgentSessionEventCursor,
-        notice: talos_agent_api::TimelineSystemNotice,
-    ) -> TalosResult<bool> {
-        if notice.identity.session_id != cursor.session_id
-            || self.history_generation(&cursor.session_id).await? != Some(cursor.generation)
-        {
-            return Err(expired_cursor_error());
-        }
-        let (event, inserted) = self
-            .append_notice(notice, Some(format!("settled:{}", cursor.offset)))
-            .await?;
-        self.complete_settlement(cursor).await?;
-        if inserted {
-            let _ = self.live_tx.send(event);
-        }
-        Ok(inserted)
-    }
-
     pub(crate) async fn display_active_turn(
         &self,
         session_id: &str,
@@ -452,6 +454,11 @@ impl TimelineEventService {
         .await
     }
 
+    /// Broadcast one already-committed Timeline event in-memory without touching storage.
+    pub(crate) fn broadcast_committed(&self, event: TimelineEvent) {
+        let _ = self.live_tx.send(event);
+    }
+
     /// Publish records returned by one successful Store commit.
     pub(crate) fn publish_committed(
         &self,
@@ -461,7 +468,7 @@ impl TimelineEventService {
             .into_iter()
             .map(|record| {
                 let event = map_timeline_record(record);
-                let _ = self.live_tx.send(event.clone());
+                self.broadcast_committed(event.clone());
                 event
             })
             .collect()

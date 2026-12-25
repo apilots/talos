@@ -86,6 +86,14 @@ impl SessionOwner {
         Ok(self.lease(session_id))
     }
 
+    pub fn try_pin(&self, session_id: &str) -> TalosResult<Option<SessionLease>> {
+        match self.pin(session_id) {
+            Ok(lease) => Ok(Some(lease)),
+            Err(error) if error.is_code(ErrorCode::SessionHeld) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Snapshot the exact Turns whose settlement is still this runtime's responsibility.
     pub fn retained_turns(&self) -> Vec<talos_types::AgentTurnRef> {
         let state = self.inner.state.lock().expect("session owner lock");

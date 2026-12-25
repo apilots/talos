@@ -371,9 +371,13 @@ async fn replayed_spawn_projects_child_history_before_the_first_page_request() {
         .await
         .unwrap()
         .is_none());
-    let mut event_service = crate::TimelineEventService::new(services.store.clone());
-    event_service.sessions = Some(services.sessions.clone());
-    let event_service = Arc::new(event_service);
+    let event_service = Arc::new(
+        crate::TimelineEventService::new(services.store.clone()).with_readers(
+            services.store.clone(),
+            services.capabilities.execution_store.clone(),
+            services.capabilities.environment.clone(),
+        ),
+    );
     let driver = crate::turns::AgentExecutionDriver::new(
         services.capabilities.clone(),
         event_service.clone(),

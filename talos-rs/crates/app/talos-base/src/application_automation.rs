@@ -47,11 +47,15 @@ pub(super) async fn shutdown_signal() {
 
 impl TalosApplicationRuntime {
     pub async fn shutdown(&self) -> TalosResult<()> {
+        let reconciliation_result = self.host.stop_background_reconciliation().await;
         let scheduler_result = match &self.execution_host {
             Some(host) => host.stop_automation().await,
             None => Ok(()),
         };
-        let automation_result = combine(self.automation.shutdown().await, scheduler_result);
+        let automation_result = combine(
+            combine(self.automation.shutdown().await, scheduler_result),
+            reconciliation_result,
+        );
         self.service.begin_execution_drain();
         let execution_result = match &self.execution {
             Some(execution) => {

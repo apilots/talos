@@ -746,3 +746,140 @@ async fn first_history_page_observes_execution_clear_before_server_acknowledgeme
         .unwrap_err()
         .is_code(talos_error::ErrorCode::EventCursorExpired));
 }
+
+#[tokio::test]
+async fn owner_timeline_and_history_reads_leave_pending_title_and_orphan_turn_untouched() {
+    use talos_store::profile::ProfileStore;
+    let f = Fixture::new().await;
+    let id = "owner-readonly";
+    let first = f.finished_source(id).await;
+    f.project(&first).await;
+    f.finished_turn(id, "second", "second-input").await;
+
+    let locks = tempfile::tempdir().unwrap();
+    f.service
+        .set_session_owner(talos_run_control::SessionOwner::new(
+            locks.path(),
+            talos_error::SessionOwnerKind::Server,
+        ));
+    let pool = talos_store::test_fixtures::pool(&f.journal);
+    let before_cursor = f
+        .service
+        .events
+        .event_service()
+        .delivery_cursor(id)
+        .await
+        .unwrap();
+    let before_pending = f
+        .service
+        .events
+        .event_service()
+        .pending_settlements(id)
+        .await
+        .unwrap()
+        .len();
+    let before_events: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM execution_events WHERE session_id = ?")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    let before_usage = f
+        .journal
+        .profile_store()
+        .model_usage(&f.actor.user_id, 10)
+        .await
+        .unwrap();
+
+    for _ in 0..3 {
+        let recovered = f
+            .service
+            .recover_timeline(
+                &f.actor,
+                talos_types::RecoverTimelineRequest {
+                    session_id: id.into(),
+                    after_event_id: None,
+                    replay_limit: Some(64),
+                },
+            )
+            .await
+            .unwrap();
+        let sub = f
+            .service
+            .open_timeline_subscription(
+                &f.actor,
+                talos_types::SubscribeTimelineRequest {
+                    session_id: id.into(),
+                    turn_id: None,
+                    since_event_id: None,
+                    replay_limit: Some(64),
+                    close_when_idle: Some(true),
+                    close_on_terminal: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(sub.replay, recovered.replay);
+        f.service.get_active_turn(&f.actor, id).await.unwrap();
+        f.service
+            .get_session_history(
+                &f.actor,
+                talos_types::SessionHistoryRequest {
+                    passive: false,
+                    session_id: id.into(),
+                    cursor: None,
+                    limit: Some(32),
+                    sort: None,
+                },
+            )
+            .await
+            .unwrap();
+    }
+
+    assert_eq!(
+        f.service
+            .events
+            .event_service()
+            .delivery_cursor(id)
+            .await
+            .unwrap(),
+        before_cursor
+    );
+    assert_eq!(
+        f.service
+            .events
+            .event_service()
+            .pending_settlements(id)
+            .await
+            .unwrap()
+            .len(),
+        before_pending
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM session_title_results WHERE session_id = ?",
+        )
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap(),
+        0
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM execution_events WHERE session_id = ?",)
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap(),
+        before_events
+    );
+    assert_eq!(
+        f.journal
+            .profile_store()
+            .model_usage(&f.actor.user_id, 10)
+            .await
+            .unwrap(),
+        before_usage
+    );
+    assert!(!f.service.turns().has_local_delivery(id));
+}

@@ -68,6 +68,10 @@ impl TalosService {
         self.turns.drain_execution_delivery().await;
     }
 
+    pub async fn reconcile_interrupted_deliveries(&self) -> ServiceResult<usize> {
+        self.turns.reconcile_interrupted_deliveries().await
+    }
+
     pub fn set_coordinator_id(&self, peer_id: String) {
         self.sessions.set_coordinator_id(peer_id.clone());
         self.turns.execution.set_peer_id(peer_id);
@@ -174,8 +178,11 @@ impl TalosService {
             Some(nodes.clone()),
             &capabilities,
         ));
-        let mut event_service = event_service;
-        Arc::make_mut(&mut event_service).sessions = Some(sessions.clone());
+        let event_service = Arc::new(event_service.with_readers(
+            session_store.clone(),
+            capabilities.execution_store.clone(),
+            capabilities.environment.clone(),
+        ));
         let execution_gate = nodes.admission_gates();
         let projects = Arc::new(ProjectService::new(project_store.clone()));
         let access = ResourceAccessService::with_services(

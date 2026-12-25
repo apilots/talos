@@ -20,7 +20,7 @@ use tokio_util::sync::CancellationToken;
 use super::{ExecutionCapabilities, LocalResourceBinder};
 use crate::timeline::TimelineEventService;
 
-pub(crate) use super::recovery::{durable_state_with, read_events_from, read_payload_from};
+pub(crate) use super::recovery::durable_state_with;
 
 type TurnKey = (ProviderInstanceKey, String, String);
 pub(super) type Preflight<T> = TalosResult<TalosResult<T>>;

@@ -546,9 +546,6 @@ impl SessionAutomationService {
                     continue;
                 };
                 if previous.as_ref().is_none_or(|prev| prev != &current) {
-                    if !automation.turns.has_local_delivery(&session.id) {
-                        automation.turns.observe_execution(&session, u64::MAX);
-                    }
                     let _ = tx.send(AutomationChangedNotification {
                         session_id: session.id.clone(),
                     });

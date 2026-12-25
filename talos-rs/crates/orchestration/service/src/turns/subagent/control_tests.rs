@@ -158,7 +158,7 @@ async fn child_controls_steer_once_and_interrupt_only_the_selected_turn() {
     let accepted = AgentControl::send_message(&service, send).await.unwrap();
     assert_eq!(accepted.turn, AgentTurnRef::new("child", "first"));
     let _ = _first_settlement.await.unwrap();
-    let page = crate::turns::driver::read_events_from(
+    let page = crate::turns::recovery::read_events_from(
         Some(&store),
         None,
         None,

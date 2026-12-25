@@ -657,3 +657,223 @@ async fn tui_role_does_not_implicitly_trigger_goal_on_turn_completion_or_queue_a
     runtime.shutdown_host().await.unwrap();
     runtime.auth_service.shutdown().await;
 }
+
+#[tokio::test]
+async fn desktop_background_reconciliation_settles_orphaned_session_after_tui_lock_drops() {
+    use talos_error::SessionOwnerKind;
+    use talos_types::{AgentProviderKind, AgentUserContent, AgentUserInput};
+
+    let migrations =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite");
+    let home = tempfile::tempdir().unwrap();
+    let paths = TalosPaths::from_home(home.path().to_path_buf());
+    paths.ensure_base_dirs().unwrap();
+    let mut config = Config::default().with_runtime_paths(paths.clone());
+    config.apply_derived_paths();
+    config.gateway.auth = false;
+    config.storage.connection_string = home.path().join("product.sqlite").to_string_lossy().into();
+    config.agent.kernel.plugins.sources.clear();
+    config.agent.kernel.plugins.roots.clear();
+    config.llm = serde_json::from_value(serde_json::json!({
+        "provider":"local-test","model":"review","custom_providers":{
+            "local-test":{"name":"Local test","protocol":"chat","base_url":"http://127.0.0.1:1/v1","models":[{"id":"review"}]}
+        }
+    }))
+    .unwrap();
+    std::fs::create_dir_all(config.source_path().parent().unwrap()).unwrap();
+    crate::tests::persist_fixture_config(&config);
+
+    let session_id = "handoff-e2e";
+    let actor = talos_service::Actor::auth_disabled();
+
+    // Start TUI runtime and pin `session_id` before Desktop starts.
+    let tui = crate::application_runtime::build_application_runtime_with_policy(
+        config.clone(),
+        Some(&migrations),
+        crate::SessionOwnershipPolicy {
+            kind: SessionOwnerKind::Tui,
+        },
+        crate::LocalProduct::Tui,
+        crate::ComputerRegistration::LocalOnly,
+    )
+    .await
+    .unwrap();
+    let tui_lease = tui
+        .execution_host
+        .as_ref()
+        .unwrap()
+        .session_owner()
+        .pin(session_id)
+        .unwrap();
+
+    // Start Desktop while TUI holds the session lock; startup skips `session_id` without blocking.
+    let desktop = crate::application_runtime::build_application_runtime_with_policy(
+        config.clone(),
+        Some(&migrations),
+        crate::SessionOwnershipPolicy {
+            kind: SessionOwnerKind::Desktop,
+        },
+        crate::LocalProduct::Desktop,
+        crate::ComputerRegistration::LocalOnly,
+    )
+    .await
+    .unwrap();
+
+    let model_selection = talos_types::resolve_default_model_selection(&config.llm).unwrap();
+    let record = talos_store::session::SessionRecord {
+        session_kind: talos_types::SessionKind::Standard,
+        id: session_id.into(),
+        provider_kind: AgentProviderKind::Kernel,
+        bound_agent_id: None,
+        tree_root_session_id: None,
+        workspace_id: "default".into(),
+        title: talos_types::DEFAULT_SESSION_TITLE.into(),
+        user_id: actor.user_id.clone(),
+        source_type: talos_types::talos::SessionSourceType::System,
+        source_provider: talos_types::talos::SessionSourceProvider::Http,
+        environment: None,
+        created_at: 1,
+        last_activity: 1,
+        message_count: 0,
+        latest_turn_seq: 0,
+        usage: Default::default(),
+        conf: talos_types::SessionConf {
+            model_selection: Some(model_selection.clone()),
+            ..Default::default()
+        },
+        project_id: None,
+        current_directory: None,
+        pinned: false,
+    };
+    desktop
+        .session_store
+        .insert_session_record(&record)
+        .await
+        .unwrap();
+    let exec_store = desktop.execution.as_ref().unwrap().execution_store();
+    let scope = agent_protocol::AgentSessionContext::from_saved_ids(
+        AgentProviderKind::Kernel,
+        None,
+        session_id.to_string(),
+        "default".to_string(),
+        actor.user_id.clone(),
+    );
+    let identity = talos_agent_api::AgentTurnRef::new(session_id, "tui-turn-1");
+    let mut context = agent_protocol::AgentContext {
+        tree_identity: talos_types::SessionTreeIdentity::Primary,
+        history_cursor: Some(talos_types::SessionHistoryCursor::default()),
+        session: scope.clone(),
+        turn_id: identity.turn_id.clone(),
+        project_id: None,
+        working_directory: None,
+        environment: None,
+        model: None,
+        model_selection: talos_types::ModelSelection::without_reasoning(talos_types::ModelRef {
+            provider: "anthropic".into(),
+            id: "claude-sonnet-4-5".into(),
+        }),
+        permission_mode: None,
+    };
+    let input = agent_protocol::completed_agent_user_input(
+        &identity.turn_id,
+        "msg-tui-1",
+        AgentUserInput {
+            content: vec![AgentUserContent::Text {
+                text: "from tui".into(),
+            }],
+        },
+        1_700_000_000,
+    )
+    .unwrap();
+    let start_event = talos_agent_api::AgentEvent {
+        identity: identity.clone(),
+        sequence: 1,
+        occurred_at: 1_700_000_000,
+        payload: talos_agent_api::AgentEventPayload::TurnStarted(
+            talos_agent_api::AgentTurnStarted {},
+        ),
+    };
+    let mut reducer = agent_protocol::AgentEventReducer::new(identity.clone());
+    reducer.apply(start_event.clone()).unwrap();
+    let command = agent_protocol::AgentExecutionCommand::Run {
+        params: Box::new(agent_protocol::AgentRunParams {
+            session_input: None,
+            context: context.clone(),
+            input,
+            subagent_limit: None,
+            command: None,
+            automation_origin: None,
+            intent: agent_protocol::AgentRunIntent::Start,
+        }),
+    };
+    context.turn_id.clear();
+    exec_store
+        .admit(&scope, &command, vec![start_event], &reducer.checkpoint())
+        .await
+        .unwrap();
+    let done_event = talos_agent_api::AgentEvent {
+        identity: identity.clone(),
+        sequence: reducer.next_sequence(),
+        occurred_at: 1_700_000_001,
+        payload: talos_agent_api::AgentEventPayload::TurnCompleted(
+            talos_agent_api::AgentTurnCompleted {
+                stop_reason: talos_agent_api::AgentStopReason::EndTurn,
+            },
+        ),
+    };
+    reducer.apply(done_event.clone()).unwrap();
+    exec_store
+        .append(
+            &scope,
+            vec![done_event],
+            &reducer.checkpoint(),
+            Some(agent_protocol::AgentExecutionSettlement::Finished {
+                missing_registration: None,
+                metrics: talos_agent_api::AgentRunMetrics {
+                    usage: talos_types::TokenUsage {
+                        input_tokens: 2,
+                        output_tokens: 3,
+                        total_tokens: 5,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                memory_usage: vec![],
+            }),
+        )
+        .await
+        .unwrap();
+
+    // While TUI still holds the lock, Desktop's background loop skips it.
+    tokio::time::sleep(Duration::from_millis(1_300)).await;
+    assert!(exec_store
+        .session_needs_reconciliation(session_id)
+        .await
+        .unwrap());
+
+    // Once TUI drops the lock, Desktop's periodic background pass reconciles without any read!
+    drop(tui_lease);
+    tui.shutdown().await.unwrap();
+    tui.shutdown_host().await.unwrap();
+    tui.auth_service.shutdown().await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while exec_store
+            .session_needs_reconciliation(session_id)
+            .await
+            .unwrap()
+        {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("Desktop periodic background reconciliation must settle orphaned session");
+
+    let _ = desktop
+        .session_store
+        .get_session_record(session_id)
+        .await
+        .unwrap();
+    desktop.shutdown().await.unwrap();
+    desktop.shutdown_host().await.unwrap();
+    desktop.auth_service.shutdown().await;
+}

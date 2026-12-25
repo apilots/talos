@@ -212,7 +212,8 @@ impl TalosService {
         )?;
         let scope = self.sessions.build_agent_session_context(&session).await?;
         let chunk = self
-            .sessions
+            .events
+            .event_service()
             .read_execution_payload(agent_protocol::AgentExecutionPayloadParams {
                 session: scope,
                 identity: request.identity.clone(),

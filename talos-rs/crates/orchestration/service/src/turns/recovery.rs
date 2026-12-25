@@ -1,8 +1,7 @@
 use agent_protocol::{
-    AgentExecutionPayloadParams, AgentExecutionPayloadResult, AgentSessionContext,
-    AgentSessionEventsParams, AgentSessionEventsResult, AgentSessionForkParams,
-    AgentSessionTitleParams, AgentSessionTitleResult, DreamMemoryParams, DreamMemoryResult,
-    NodeEnvironment, SessionExecutionState,
+    AgentSessionContext, AgentSessionEventsParams, AgentSessionEventsResult,
+    AgentSessionForkParams, AgentSessionTitleParams, AgentSessionTitleResult, DreamMemoryParams,
+    DreamMemoryResult, NodeEnvironment, SessionExecutionState,
 };
 use talos_agent_api::AgentTurnRef;
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -160,24 +159,6 @@ pub(crate) async fn read_events_from(
         faults.maybe_pause_delivery(&result).await;
     }
     Ok(result)
-}
-
-pub(crate) async fn read_payload_from(
-    execution_store: Option<&std::sync::Arc<SqliteExecutionStore>>,
-    environment: Option<&std::sync::Arc<dyn NodeEnvironment>>,
-    mut params: AgentExecutionPayloadParams,
-) -> TalosResult<AgentExecutionPayloadResult> {
-    if let Some(store) = execution_store {
-        params.session = store
-            .saved_session(&params.session)
-            .await?
-            .unwrap_or(params.session);
-        store.read_payload(params).await
-    } else if let Some(environment) = environment {
-        environment.read_execution_payload(params).await
-    } else {
-        Err(execution_unavailable())
-    }
 }
 
 impl AgentExecutionDriver {
@@ -486,5 +467,101 @@ impl AgentExecutionDriver {
             &peer,
         )?;
         harness.fork_session_history(params).await
+    }
+}
+
+impl super::TurnService {
+    async fn session_needs_reconciliation(&self, session_id: &str) -> TalosResult<bool> {
+        let Some(store) = &self.execution.execution_store else {
+            return Ok(false);
+        };
+        store.session_needs_reconciliation(session_id).await
+    }
+
+    async fn reconcile_session_owned(&self, session_id: &str) -> TalosResult<bool> {
+        if self.is_management_only()
+            || self.execution.has_delivery_stream(session_id)
+            || !self.session_needs_reconciliation(session_id).await?
+        {
+            return Ok(false);
+        }
+        let Some(record) = self.execution.sessions.load_binding(session_id).await? else {
+            return Ok(false);
+        };
+        if self
+            .execution
+            .sessions
+            .ensure_execution_supported(&record.id)
+            .await
+            .is_err()
+        {
+            return Ok(false);
+        }
+        self.refresh_execution_state(&record).await?;
+        self.settle_pending_if_idle(session_id).await?;
+        Ok(true)
+    }
+
+    /// Reconcile pending delivery or settlements when caller holds `SessionOwner` and `SessionGate`.
+    pub(crate) async fn reconcile_session_if_needed(&self, session_id: &str) -> TalosResult<bool> {
+        let _reconcile_guard = self.reconcile_locks.for_key(session_id).write_owned().await;
+        self.reconcile_session_owned(session_id).await
+    }
+
+    /// Reconcile on mutating ownership acquisition when no local Turn holds `SessionGate`.
+    pub(crate) async fn reconcile_session_on_acquisition(
+        &self,
+        session_id: &str,
+    ) -> TalosResult<bool> {
+        let _reconcile_guard = self.reconcile_locks.for_key(session_id).write_owned().await;
+        if self.execution.has_delivery_stream(session_id)
+            || self.execution.session_gate().is_reserved(session_id)
+        {
+            return Ok(false);
+        }
+        self.reconcile_session_owned(session_id).await
+    }
+
+    /// Non-blocking owner reconciliation for one session (`try_pin` skips foreign-held sessions).
+    pub(crate) async fn reconcile_session_delivery_if_owned(
+        &self,
+        session_id: &str,
+    ) -> TalosResult<bool> {
+        let _lease = if let Some(owner) = self.session_owner() {
+            let Some(lease) = owner.try_pin(session_id)? else {
+                return Ok(false);
+            };
+            if !lease.can_reconcile() {
+                return Ok(false);
+            }
+            Some(lease)
+        } else {
+            None
+        };
+        let _reconcile_guard = self.reconcile_locks.for_key(session_id).write_owned().await;
+        if self.execution.has_delivery_stream(session_id)
+            || self.execution.session_gate().is_reserved(session_id)
+        {
+            return Ok(false);
+        }
+        self.reconcile_session_owned(session_id).await
+    }
+
+    /// Bounded sweep across sessions with undelivered events, unsettled effects, or orphaned turns.
+    pub(crate) async fn reconcile_interrupted_deliveries(&self) -> TalosResult<usize> {
+        let Some(store) = &self.execution.execution_store else {
+            return Ok(0);
+        };
+        let candidates = store.sessions_needing_reconciliation().await?;
+        let mut reconciled = 0usize;
+        for session_id in candidates {
+            match self.reconcile_session_delivery_if_owned(&session_id).await {
+                Ok(true) => reconciled += 1,
+                Ok(false) => {}
+                Err(error) if error.is_code(ErrorCode::SessionHeld) => {}
+                Err(error) => talos_logging::report_error(&error),
+            }
+        }
+        Ok(reconciled)
     }
 }

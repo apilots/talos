@@ -926,6 +926,8 @@ async fn desktop_relay_delegated_auth_works_end_to_end_with_real_host() {
         tokens: Default::default(),
         lifecycle: Default::default(),
         agent_inventory: Default::default(),
+        reconciliation_stop: Default::default(),
+        reconciliation_task: Default::default(),
         background: Default::default(),
     });
     host.refresh_product_relay().await.unwrap();

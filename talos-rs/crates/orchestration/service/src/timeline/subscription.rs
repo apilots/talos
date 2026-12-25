@@ -27,9 +27,10 @@ impl TimelineSubscriptionService {
     }
 
     pub(crate) fn for_session(&self, scope: agent_protocol::AgentSessionContext) -> Self {
-        let mut events = self.clone();
-        Arc::make_mut(&mut events.inner).source = Some(scope);
-        events
+        Self {
+            inner: Arc::new(self.inner.with_source(scope)),
+            shared_home: self.shared_home,
+        }
     }
 
     pub(crate) fn set_shared_home(&mut self, shared_home: bool) {

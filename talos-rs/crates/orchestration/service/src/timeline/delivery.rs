@@ -72,21 +72,4 @@ impl TimelineEventService {
             })
             .collect()
     }
-
-    pub(crate) async fn complete_settlement(
-        &self,
-        cursor: &AgentSessionEventCursor,
-    ) -> TalosResult<()> {
-        self.timeline(
-            &cursor.session_id,
-            Query {
-                delivery: true,
-                generation: cursor.generation,
-                settled_offset: Some(cursor.offset),
-                ..Default::default()
-            },
-        )
-        .await?;
-        Ok(())
-    }
 }

@@ -339,6 +339,49 @@ impl AgentExecutionDriver {
                 .get_or_insert(error);
         }
     }
+
+    pub(super) async fn complete_settlement(
+        &self,
+        cursor: &agent_protocol::AgentSessionEventCursor,
+    ) -> TalosResult<()> {
+        let scope = self.timeline_scope(&cursor.session_id).await?;
+        self.write_timeline(
+            &scope,
+            agent_protocol::SessionTimelineRequest {
+                delivery: true,
+                generation: cursor.generation,
+                settled_offset: Some(cursor.offset),
+                ..Default::default()
+            },
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Publish only the notice newly committed with this settlement receipt.
+    pub(super) async fn complete_settlement_with_notice(
+        &self,
+        cursor: &agent_protocol::AgentSessionEventCursor,
+        notice: talos_agent_api::TimelineSystemNotice,
+    ) -> TalosResult<bool> {
+        if notice.identity.session_id != cursor.session_id
+            || self
+                .event_service
+                .history_generation(&cursor.session_id)
+                .await?
+                != Some(cursor.generation)
+        {
+            return Err(super::notice::expired_notice_error());
+        }
+        let (event, inserted) = self
+            .persist_notice(notice, Some(format!("settled:{}", cursor.offset)), false)
+            .await?;
+        self.complete_settlement(cursor).await?;
+        if inserted {
+            self.event_service.broadcast_committed(event);
+        }
+        Ok(inserted)
+    }
 }
 
 pub(super) fn confirms_cleanup(settlement: &AgentRunSettlement) -> bool {

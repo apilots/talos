@@ -170,8 +170,11 @@ async fn test_service_with_storage(
         .build_agent_session_context(&test_session())
         .await
         .unwrap();
-    let mut events = TimelineEventService::new(store.clone());
-    events.sessions = Some(sessions.clone());
+    let events = TimelineEventService::new(store.clone()).with_readers(
+        store.clone(),
+        capabilities.execution_store.clone(),
+        capabilities.environment.clone(),
+    );
     sessions.set_coordinator_id(peer.clone());
     let event_service = Arc::new(events);
     let execution =

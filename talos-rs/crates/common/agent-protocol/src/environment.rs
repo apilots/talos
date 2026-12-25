@@ -180,6 +180,17 @@ pub trait NodeEnvironment: Send + Sync {
             ))
         })
     }
+    fn history_generation(
+        &self,
+        _session: crate::AgentSessionContext,
+    ) -> AgentFuture<'_, AgentResult<Option<u64>>> {
+        Box::pin(async {
+            Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::ServiceUnavailable,
+                "Execution history generation is unavailable.",
+            ))
+        })
+    }
 
     // Inventory reads observe earlier definition writes on the same Connect stream,
     // including writes whose replies were lost.

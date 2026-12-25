@@ -217,14 +217,14 @@ async fn history_notice_reads_do_not_grow_per_turn() {
     let single_turn_reads = storage.take_notice_reads();
 
     complete_numbered_turns(&store, [2, 3]).await;
-    let warning = publish_warning(&history, AgentTurnRef::new("session-1", "turn-2")).await;
+    let warning = publish_warning(&store, &history, AgentTurnRef::new("session-1", "turn-2")).await;
     commit_completed_turn(
         store.as_ref(),
         AgentTurnRef::new("foreign", "turn-2"),
         "foreign",
     )
     .await;
-    publish_warning(&history, AgentTurnRef::new("foreign", "turn-2")).await;
+    publish_warning(&store, &history, AgentTurnRef::new("foreign", "turn-2")).await;
     storage.take_notice_reads();
     let page = history.read("session-1", None, Some(100)).await.unwrap();
     let page_reads = storage.take_notice_reads();
@@ -350,10 +350,12 @@ async fn history_does_not_load_a_long_running_turn() {
 async fn history_notice_limits_apply_per_turn_without_poisoning_the_previous_page() {
     let (store, history, _) = fixture().await;
     complete_numbered_turns(&store, [1, 2]).await;
-    let first = publish_warning(&history, AgentTurnRef::new("session-1", "turn-1")).await;
+    let first = publish_warning(&store, &history, AgentTurnRef::new("session-1", "turn-1")).await;
     let mut second = Vec::new();
     for _ in 0..1024 {
-        second.push(publish_warning(&history, AgentTurnRef::new("session-1", "turn-2")).await);
+        second.push(
+            publish_warning(&store, &history, AgentTurnRef::new("session-1", "turn-2")).await,
+        );
     }
     let full = history.read("session-1", None, Some(10)).await.unwrap();
     assert_eq!(
@@ -363,7 +365,7 @@ async fn history_notice_limits_apply_per_turn_without_poisoning_the_previous_pag
             .collect::<Vec<_>>(),
         vec![vec![first.clone()], second]
     );
-    publish_warning(&history, AgentTurnRef::new("session-1", "turn-2")).await;
+    publish_warning(&store, &history, AgentTurnRef::new("session-1", "turn-2")).await;
     let page = history.read("session-1", None, Some(1)).await.unwrap();
     assert_eq!(page.data[0].notices, vec![first]);
     let error = history
@@ -378,7 +380,7 @@ async fn notice_batches_support_a_full_page_and_reject_oversized_requests() {
     let (store, history, storage) = fixture().await;
     let identity = AgentTurnRef::new("session-1", "turn-1");
     commit_completed_turn(store.as_ref(), identity.clone(), "1").await;
-    let warning = publish_warning(&history, identity.clone()).await;
+    let warning = publish_warning(&store, &history, identity.clone()).await;
     let mut identities: Vec<_> = (0..999)
         .map(|index| AgentTurnRef::new("session-1", format!("missing-{index}")))
         .collect();
@@ -408,12 +410,14 @@ async fn notice_batches_support_a_full_page_and_reject_oversized_requests() {
 }
 
 async fn publish_warning(
+    store: &SqliteSessionStore,
     history: &SessionHistoryService,
     identity: AgentTurnRef,
 ) -> talos_agent_api::TimelineEvent {
-    history
-        .event_service
-        .publish_notice(talos_agent_api::TimelineSystemNotice {
+    crate::test_support::publish_test_notice(
+        store,
+        &history.event_service,
+        talos_agent_api::TimelineSystemNotice {
             identity,
             occurred_at: 14,
             notice: talos_agent_api::AgentSystemNotice {
@@ -422,9 +426,10 @@ async fn publish_warning(
                     talos_error::ErrorCode::InternalError,
                 )),
             },
-        })
-        .await
-        .unwrap()
+        },
+        None,
+    )
+    .await
 }
 
 #[tokio::test]
@@ -436,9 +441,10 @@ async fn failed_git_placement_survives_later_completed_turns_and_pagination() {
     let (store, history, _) = fixture().await;
     let session = "placement-history";
     commit_completed_turn(store.as_ref(), AgentTurnRef::new(session, "first"), "1").await;
-    let failed = history
-        .event_service
-        .publish_notice(TimelineSystemNotice {
+    let failed = crate::test_support::publish_test_notice(
+        store.as_ref(),
+        &history.event_service,
+        TimelineSystemNotice {
             identity: AgentTurnRef::new(session, "unadmitted"),
             occurred_at: 14,
             notice: AgentSystemNotice {
@@ -451,9 +457,10 @@ async fn failed_git_placement_survives_later_completed_turns_and_pagination() {
                     },
                 }),
             },
-        })
-        .await
-        .unwrap();
+        },
+        Some("placement-finished".into()),
+    )
+    .await;
     // While the failure is later than stable history, recovery owns its replay.
     assert!(history.read(session, None, Some(1)).await.unwrap().data[0]
         .preceding_notices
@@ -506,7 +513,8 @@ async fn history_cursor_keeps_a_fixed_high_water_mark() {
         .next_cursor
         .as_deref()
         .expect("another completed Turn should produce a cursor");
-    let late_warning = publish_warning(&history, AgentTurnRef::new("session-1", "turn-2")).await;
+    let late_warning =
+        publish_warning(&store, &history, AgentTurnRef::new("session-1", "turn-2")).await;
     complete_numbered_turns(&store, [3]).await;
 
     let second = history
@@ -608,7 +616,7 @@ async fn descending_history_keeps_snapshot_and_newest_replay_boundary() {
             .error_code(),
         talos_error::ErrorCode::InvalidRequest
     );
-    publish_warning(&history, AgentTurnRef::new("session-1", "turn-1")).await;
+    publish_warning(&store, &history, AgentTurnRef::new("session-1", "turn-1")).await;
     complete_numbered_turns(&store, [4]).await;
     let older = history
         .read_sorted("session-1", Some(&cursor), Some(2), Desc)

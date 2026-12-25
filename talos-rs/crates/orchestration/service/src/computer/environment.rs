@@ -254,6 +254,15 @@ impl NodeEnvironment for Manager {
             self.execution_store()?.execution_state(&session).await
         })
     }
+    fn history_generation(
+        &self,
+        session: agent_protocol::AgentSessionContext,
+    ) -> AgentFuture<'_, TalosResult<Option<u64>>> {
+        Box::pin(async move {
+            let session = self.history_scope(session).await?;
+            self.execution_store()?.history_generation(&session).await
+        })
+    }
 
     fn list_agent_definitions(
         &self,
