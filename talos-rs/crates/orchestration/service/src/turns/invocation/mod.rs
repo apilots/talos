@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -80,6 +80,7 @@ const RUN_CANCELLATION_POLICY: CancellationPolicy = CancellationPolicy {
 #[derive(Clone)]
 struct ActiveInvocation {
     identity: AgentTurnRef,
+    invocation_id: u64,
     control: Arc<ActiveRunControl>,
     input: SessionTurnInputSender,
     pipeline: AgentEventPipeline,
@@ -90,21 +91,37 @@ struct ActiveInvocation {
 enum ActiveOperation {
     Reserved {
         identity: AgentTurnRef,
+        invocation_id: u64,
         control: Arc<ActiveRunControl>,
     },
     Running(ActiveInvocation),
     CleanupPending {
         identity: AgentTurnRef,
+        invocation_id: u64,
         control: Arc<ActiveRunControl>,
         task_count: u32,
     },
     Maintenance {
         operation_id: String,
+        invocation_id: u64,
         control: Arc<ActiveRunControl>,
     },
     MaintenanceCleanupPending {
+        invocation_id: u64,
         control: Arc<ActiveRunControl>,
     },
+}
+
+impl ActiveOperation {
+    fn invocation_id(&self) -> u64 {
+        match self {
+            Self::Reserved { invocation_id, .. }
+            | Self::CleanupPending { invocation_id, .. }
+            | Self::Maintenance { invocation_id, .. }
+            | Self::MaintenanceCleanupPending { invocation_id, .. } => *invocation_id,
+            Self::Running(invocation) => invocation.invocation_id,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -171,6 +188,7 @@ struct DefaultAgentHarnessInner<P: AgentProvider> {
     shutdown_lock: tokio::sync::Mutex<()>,
     shutdown_done: AtomicBool,
     services: AgentHarnessServices,
+    next_invocation_id: AtomicU64,
     active: DashMap<SessionCacheKey, ActiveOperation>,
     active_changed: Notify,
     sessions: DashMap<SessionCacheKey, CachedSession<P::Session>>,
@@ -213,6 +231,7 @@ where
                 shutdown_lock: tokio::sync::Mutex::new(()),
                 shutdown_done: AtomicBool::new(false),
                 services: Default::default(),
+                next_invocation_id: AtomicU64::new(1),
                 active: DashMap::new(),
                 active_changed: Notify::new(),
                 sessions: DashMap::new(),
@@ -230,7 +249,7 @@ where
         &self,
         context: AgentSessionContext,
     ) -> AgentResult<()> {
-        self.session(context, &self.inner.provider_control)
+        self.session(context, &self.inner.provider_control, None)
             .await
             .map(|_| ())
     }
@@ -262,50 +281,80 @@ where
         self.validate_session_binding(session.provider_kind, session.bound_agent_id.as_deref())
     }
 
+    fn allocate_invocation_id(&self) -> u64 {
+        self.inner
+            .next_invocation_id
+            .fetch_add(1, Ordering::Relaxed)
+    }
+
     fn reserve(
         &self,
         key: &SessionCacheKey,
         identity: &AgentTurnRef,
         control: Arc<ActiveRunControl>,
-    ) -> AgentResult<()> {
+    ) -> AgentResult<u64> {
         if !self.inner.accepting.load(Ordering::Acquire) {
             return Err(TalosError::new(
                 talos_error::ErrorCode::InternalError,
                 "Agent Harness is shutting down",
             ));
         }
+        let invocation_id = self.allocate_invocation_id();
         match self.inner.active.entry(key.clone()) {
-            Entry::Occupied(_) => Err(TalosError::new(
-                talos_error::ErrorCode::ActiveTurnRunning,
-                format!(
-                    "session `{}` already has an active Agent operation",
-                    identity.session_id
-                ),
-            )),
+            Entry::Occupied(entry) => {
+                if matches!(
+                    entry.get(),
+                    ActiveOperation::CleanupPending { .. }
+                        | ActiveOperation::MaintenanceCleanupPending { .. }
+                ) {
+                    Err(TalosError::new(
+                        talos_error::ErrorCode::RunCleanupUnconfirmed,
+                        format!(
+                            "session `{}` has unconfirmed Agent cleanup",
+                            identity.session_id
+                        ),
+                    ))
+                } else {
+                    Err(TalosError::new(
+                        talos_error::ErrorCode::InternalError,
+                        format!(
+                            "session `{}` unexpectedly has an active Agent operation without SessionGate exclusion",
+                            identity.session_id
+                        ),
+                    ))
+                }
+            }
             Entry::Vacant(entry) => {
                 entry.insert(ActiveOperation::Reserved {
                     identity: identity.clone(),
+                    invocation_id,
                     control: control.clone(),
                 });
                 if !self.inner.accepting.load(Ordering::Acquire)
-                    && self.inner.active.get(key).is_some_and(|active| {
-                        matches!(
-                            active.value(),
-                            ActiveOperation::Reserved {
-                                identity: active_identity,
-                                control: active_control,
-                            } if active_identity == identity && Arc::ptr_eq(active_control, &control)
-                        )
-                    })
+                    && self
+                        .inner
+                        .active
+                        .remove_if(key, |_, active| {
+                            matches!(
+                                active,
+                                ActiveOperation::Reserved {
+                                    identity: active_identity,
+                                    invocation_id: active_id,
+                                    control: active_control,
+                                } if active_identity == identity
+                                    && *active_id == invocation_id
+                                    && Arc::ptr_eq(active_control, &control)
+                            )
+                        })
+                        .is_some()
                 {
-                    self.inner.active.remove(key);
                     self.inner.active_changed.notify_waiters();
                     return Err(TalosError::new(
                         talos_error::ErrorCode::InternalError,
                         "Agent Harness is shutting down",
                     ));
                 }
-                Ok(())
+                Ok(invocation_id)
             }
         }
     }
@@ -313,7 +362,13 @@ where
     fn activate(&self, key: &SessionCacheKey, invocation: ActiveInvocation) -> AgentResult<()> {
         match self.inner.active.entry(key.clone()) {
             Entry::Occupied(mut entry) => match entry.get() {
-                ActiveOperation::Reserved { identity, .. } if identity == &invocation.identity => {
+                ActiveOperation::Reserved {
+                    identity,
+                    invocation_id,
+                    ..
+                } if identity == &invocation.identity
+                    && *invocation_id == invocation.invocation_id =>
+                {
                     entry.insert(ActiveOperation::Running(invocation));
                     Ok(())
                 }
@@ -329,15 +384,19 @@ where
         }
     }
 
-    fn remove_exact(&self, key: &SessionCacheKey, identity: &AgentTurnRef) {
+    fn remove_exact(&self, key: &SessionCacheKey, identity: &AgentTurnRef, invocation_id: u64) {
         if self
             .inner
             .active
             .remove_if(key, |_, active| match active {
                 ActiveOperation::Reserved {
-                    identity: current, ..
-                } => current == identity,
-                ActiveOperation::Running(invocation) => invocation.identity == *identity,
+                    identity: current,
+                    invocation_id: current_id,
+                    ..
+                } => current == identity && *current_id == invocation_id,
+                ActiveOperation::Running(invocation) => {
+                    invocation.identity == *identity && invocation.invocation_id == invocation_id
+                }
                 ActiveOperation::CleanupPending { .. }
                 | ActiveOperation::Maintenance { .. }
                 | ActiveOperation::MaintenanceCleanupPending { .. } => false,
@@ -352,16 +411,33 @@ where
         &self,
         key: &SessionCacheKey,
         identity: &AgentTurnRef,
+        invocation_id: u64,
         control: Arc<ActiveRunControl>,
         settlement: &talos_run_control::Settlement,
     ) {
         if let Entry::Occupied(mut entry) = self.inner.active.entry(key.clone()) {
-            entry.insert(ActiveOperation::CleanupPending {
-                identity: identity.clone(),
-                control,
-                task_count: cleanup_task_count(settlement),
-            });
-            self.inner.active_changed.notify_waiters();
+            let matches_current = match entry.get() {
+                ActiveOperation::Reserved {
+                    identity: current,
+                    invocation_id: current_id,
+                    ..
+                } => current == identity && *current_id == invocation_id,
+                ActiveOperation::Running(invocation) => {
+                    invocation.identity == *identity && invocation.invocation_id == invocation_id
+                }
+                ActiveOperation::CleanupPending { .. }
+                | ActiveOperation::Maintenance { .. }
+                | ActiveOperation::MaintenanceCleanupPending { .. } => false,
+            };
+            if matches_current {
+                entry.insert(ActiveOperation::CleanupPending {
+                    identity: identity.clone(),
+                    invocation_id,
+                    control,
+                    task_count: cleanup_task_count(settlement),
+                });
+                self.inner.active_changed.notify_waiters();
+            }
         }
     }
 }

@@ -92,25 +92,34 @@ impl crate::TalosService {
             .load_session_binding(actor, &params.session_id)
             .await?;
         self.ensure_session_execution_ready(&session).await?;
-        let environment = self
-            .access
-            .local_environment(actor, talos_types::LOCAL_COMPUTER_ID)
-            .await?;
-        environment
-            .session_activity(
-                agent_protocol::EnvironmentContext {
-                    user_id: self.sessions.workspace_user_id(&session).await?,
-                    username: actor.username.clone(),
-                    workspace_id: Some(session.workspace_id),
-                },
-                talos_types::SessionActivityRequest {
-                    session_id: session.id,
-                    provider_kind: session.provider_kind,
-                    bound_agent_id: session.bound_agent_id,
-                    action: params.action,
-                },
-            )
-            .await
+        let workspace_user_id = self.sessions.workspace_user_id(&session).await?;
+        let run = || async {
+            let environment = self
+                .access
+                .local_environment(actor, talos_types::LOCAL_COMPUTER_ID)
+                .await?;
+            environment
+                .session_activity(
+                    agent_protocol::EnvironmentContext {
+                        user_id: workspace_user_id,
+                        username: actor.username.clone(),
+                        workspace_id: Some(session.workspace_id.clone()),
+                    },
+                    talos_types::SessionActivityRequest {
+                        session_id: session.id.clone(),
+                        provider_kind: session.provider_kind,
+                        bound_agent_id: session.bound_agent_id.clone(),
+                        action: params.action.clone(),
+                    },
+                )
+                .await
+        };
+        if params.action == talos_types::SessionActivityAction::NativeHistory {
+            let _ownership = self.turns.pin_session(&session.id)?;
+            self.turns.run_session_maintenance(&session.id, run).await
+        } else {
+            run().await
+        }
     }
 
     pub async fn get_session_subagents(

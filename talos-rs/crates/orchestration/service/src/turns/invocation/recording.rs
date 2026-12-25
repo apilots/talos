@@ -231,6 +231,7 @@ impl<P: AgentProvider> DefaultAgentHarness<P> {
         &self,
         pipeline: &AgentEventPipeline,
         admitted_control: &std::sync::Arc<talos_run_control::ActiveRunControl>,
+        expected_invocation_id: u64,
         session: &AgentSessionContext,
         command: &AgentExecutionCommand,
         events: Vec<AgentEvent>,
@@ -257,9 +258,11 @@ impl<P: AgentProvider> DefaultAgentHarness<P> {
             .is_some_and(|active| match active.value() {
                 super::ActiveOperation::Reserved {
                     identity: reserved,
+                    invocation_id,
                     control,
                 } => {
                     reserved == &identity
+                        && *invocation_id == expected_invocation_id
                         && std::sync::Arc::ptr_eq(control, admitted_control)
                         && !control.cancellation().is_requested()
                 }

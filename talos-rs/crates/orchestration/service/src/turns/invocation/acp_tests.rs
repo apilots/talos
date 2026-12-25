@@ -1104,7 +1104,7 @@ async fn agy_v1_rejects_dynamic_input_without_recording_or_stopping_the_prompt()
         )
         .await
         .unwrap_err();
-    assert!(err.is_code(ErrorCode::ActiveTurnRunning));
+    assert!(err.is_code(ErrorCode::InternalError));
     fixture.run_ok("session-2", "release", "finish-input").await;
     drain_finished(execution.events, execution.settlement)
         .await

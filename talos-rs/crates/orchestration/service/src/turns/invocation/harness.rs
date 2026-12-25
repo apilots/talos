@@ -26,11 +26,35 @@ use talos_agent::{
 };
 
 pub(super) struct PausedExecution {
+    pub(super) invocation_id: u64,
     pub(super) control: Arc<ActiveRunControl>,
     pub(super) pipeline: AgentEventPipeline,
     pub(super) provider_sink: AgentEventSink,
     pub(super) start_rx: oneshot::Receiver<()>,
     pub(super) settlement_tx: oneshot::Sender<AgentResult<AgentRunSettlement>>,
+}
+
+struct ReservedInvocationGuard<P: AgentProvider> {
+    harness: DefaultAgentHarness<P>,
+    cache_key: SessionCacheKey,
+    identity: AgentTurnRef,
+    invocation_id: u64,
+    armed: bool,
+}
+
+impl<P: AgentProvider> ReservedInvocationGuard<P> {
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl<P: AgentProvider> Drop for ReservedInvocationGuard<P> {
+    fn drop(&mut self) {
+        if self.armed {
+            self.harness
+                .remove_exact(&self.cache_key, &self.identity, self.invocation_id);
+        }
+    }
 }
 
 impl PausedExecution {
@@ -119,7 +143,7 @@ where
     ) -> AgentResult<(PausedExecution, AgentRunExecution)> {
         let identity = context.identity();
         let cache_key = SessionCacheKey::from(&context.session);
-        self.reserve(&cache_key, &identity, control.clone())?;
+        let invocation_id = self.reserve(&cache_key, &identity, control.clone())?;
         let (pipeline, provider_sink, progress, events) = async {
             let fresh = checkpoint.is_none();
             let (pipeline, sink, progress) = match checkpoint {
@@ -140,11 +164,12 @@ where
             AgentResult::Ok((pipeline, sink, progress, events))
         }
         .await
-        .inspect_err(|_| self.remove_exact(&cache_key, &identity))?;
+        .inspect_err(|_| self.remove_exact(&cache_key, &identity, invocation_id))?;
 
         let (start_tx, start_rx) = oneshot::channel();
         let (settlement_tx, settlement_rx) = oneshot::channel();
         let paused = PausedExecution {
+            invocation_id,
             control: control.clone(),
             pipeline: pipeline.clone(),
             provider_sink,
@@ -154,10 +179,24 @@ where
         let harness = self.clone();
         let session = context.session.clone();
         let persisted = events.clone();
+        let mut release_guard = ReservedInvocationGuard {
+            harness: self.clone(),
+            cache_key,
+            identity,
+            invocation_id,
+            armed: true,
+        };
         let permit = AgentAdmissionPermit::new(async move {
             let _gate = harness.inner.admission_gate.lock().await;
             harness
-                .admit_execution(&pipeline, &control, &session, &command, persisted)
+                .admit_execution(
+                    &pipeline,
+                    &control,
+                    invocation_id,
+                    &session,
+                    &command,
+                    persisted,
+                )
                 .await?;
             start_tx.send(()).map_err(|_| {
                 let message = match command {
@@ -167,7 +206,9 @@ where
                     _ => "admitted Agent run is no longer active",
                 };
                 TalosError::new(ErrorCode::ResourceNotFound, message)
-            })
+            })?;
+            release_guard.disarm();
+            Ok(())
         });
         Ok((
             paused,
@@ -195,6 +236,7 @@ where
                 ActiveOperation::Reserved {
                     identity: active_identity,
                     control,
+                    ..
                 } if *active_identity == identity => Some((control.clone(), None)),
                 ActiveOperation::Running(invocation) if invocation.identity == identity => {
                     Some((invocation.control.clone(), None))
@@ -203,6 +245,7 @@ where
                     identity: active_identity,
                     control,
                     task_count,
+                    ..
                 } if *active_identity == identity => Some((control.clone(), Some(*task_count))),
                 _ => None,
             })
@@ -314,15 +357,17 @@ where
             .map(|observer| (&observer_context, observer));
         let session_context = params.context.session.clone();
         let cache_key = SessionCacheKey::from(&session_context);
+        let invocation_id = paused.invocation_id;
         if let Err(error) = paused.wait_for_start().await {
             // No admission: the original waiting action still belongs to its caller.
-            let _ = paused
-                .settlement_tx
-                .send(settle_failure(&paused.pipeline, error, observer).await);
-            self.remove_exact(&cache_key, &identity);
+            let result = settle_failure(&paused.pipeline, error, observer).await;
+            drop(paused.pipeline);
+            self.remove_exact(&cache_key, &identity, invocation_id);
+            let _ = paused.settlement_tx.send(result);
             return;
         }
         let PausedExecution {
+            invocation_id,
             control,
             pipeline,
             provider_sink,
@@ -339,6 +384,7 @@ where
                 &cache_key,
                 ActiveInvocation {
                     identity: identity.clone(),
+                    invocation_id,
                     control: control.clone(),
                     input: input_sender,
                     pipeline: pipeline.clone(),
@@ -346,7 +392,7 @@ where
                 },
             )?;
             let session = self
-                .session(session_context.clone(), &control)
+                .session(session_context.clone(), &control, Some(invocation_id))
                 .await?
                 .session;
             let turn = SessionTurnParams {
@@ -376,16 +422,16 @@ where
             Err(error) => {
                 let result = self
                     .settle_execution_failure(
-                        &cache_key,
-                        &identity,
+                        (&cache_key, &identity, invocation_id),
                         &pipeline,
                         continuation,
                         error,
                         observer,
                     )
                     .await;
+                drop(pipeline);
+                self.remove_exact(&cache_key, &identity, invocation_id);
                 let _ = settlement_tx.send(result);
-                self.remove_exact(&cache_key, &identity);
                 return;
             }
         };
@@ -439,7 +485,8 @@ where
                 }
                 Ok(Ok(_)) => {}
             }
-            self.mark_cleanup_pending(&cache_key, &identity, control, &lifecycle);
+            drop(pipeline);
+            self.mark_cleanup_pending(&cache_key, &identity, invocation_id, control, &lifecycle);
             let _ = settlement_tx.send(Err(cleanup_error(&lifecycle)));
             return;
         }
@@ -490,7 +537,12 @@ where
                 {
                     Ok(settlement) => Ok(settlement),
                     Err(error) => self
-                        .cancel_abandoned_waiting(&cache_key, &identity, continuation)
+                        .cancel_abandoned_waiting(
+                            &cache_key,
+                            &identity,
+                            invocation_id,
+                            continuation,
+                        )
                         .await
                         .and(Err(error)),
                 }
@@ -498,8 +550,7 @@ where
             // A live approval can race interruption or an input delivery failure.
             (Some(error), Ok(SessionTurnResult::WaitingForInput { continuation, .. })) => {
                 self.settle_execution_failure(
-                    &cache_key,
-                    &identity,
+                    (&cache_key, &identity, invocation_id),
                     &pipeline,
                     Some(continuation),
                     error,
@@ -517,7 +568,7 @@ where
             &result,
             Ok(AgentRunSettlement::Finished { result: Ok(()), .. })
         );
-        self.remove_exact(&cache_key, &identity);
+        self.remove_exact(&cache_key, &identity, invocation_id);
         let _ = settlement_tx.send(result);
         // A lost Server connection must not suppress a local title or delay the next Turn.
         if completed {
@@ -537,8 +588,7 @@ where
 
     async fn settle_execution_failure(
         &self,
-        cache_key: &SessionCacheKey,
-        identity: &AgentTurnRef,
+        target: (&SessionCacheKey, &AgentTurnRef, u64),
         pipeline: &AgentEventPipeline,
         continuation: Option<AgentContinuationRef>,
         error: TalosError,
@@ -548,7 +598,8 @@ where
             return Err(error);
         }
         if let Some(continuation) = continuation {
-            self.cancel_abandoned_waiting(cache_key, identity, continuation)
+            let (cache_key, identity, invocation_id) = target;
+            self.cancel_abandoned_waiting(cache_key, identity, invocation_id, continuation)
                 .await?;
         }
         settle_failure(pipeline, error, observer).await

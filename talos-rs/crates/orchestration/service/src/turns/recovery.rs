@@ -314,11 +314,18 @@ impl AgentExecutionDriver {
         let bind = self.default_binder();
         let _resources = bind(&session).await?;
         let harness = self.harness(&session_instance_key(&session))?;
-        tokio::select! {
+        let result = tokio::select! {
             biased;
             _ = self.stopped.cancelled() => Err(execution_unavailable()),
             result = harness.form_dream_memory(params) => result,
+        };
+        if let Err(error) = &result {
+            if error.is_code(ErrorCode::RunCleanupUnconfirmed) {
+                self.session_gate
+                    .mark_maintenance_cleanup_unconfirmed(&session.session_id)?;
+            }
         }
+        result
     }
 
     pub(crate) async fn reserve_binding_update(
@@ -399,6 +406,12 @@ impl AgentExecutionDriver {
             }
             (_, Err(error)) => return Err(error),
         };
+        if let Err(error) = &result {
+            if error.is_code(ErrorCode::RunCleanupUnconfirmed) {
+                self.session_gate
+                    .mark_maintenance_cleanup_unconfirmed(&session.session_id)?;
+            }
+        }
         result?;
         if matches!(operation, SessionMaintenance::Retire) {
             self.forget_queue(&session.session_id)?;
@@ -446,22 +459,48 @@ impl AgentExecutionDriver {
             faults.maybe_pause_fork(&params.target.session_id).await;
         }
         let harness = self.harness(&session_instance_key(&params.source))?;
+        let target_exists = match &self.execution_store {
+            Some(store) => store.saved_session(&params.target).await?.is_some(),
+            None => false,
+        };
+        let lock_source = harness.capabilities().native_sessions && !target_exists;
         let owner = self.session_owner_opt();
-        let _source = harness
-            .capabilities()
-            .native_sessions
-            .then(|| {
+        let (_first_owner, _second_owner) = if lock_source {
+            let (first_id, second_id) = if params.source.session_id < params.target.session_id {
+                (
+                    params.source.session_id.as_str(),
+                    params.target.session_id.as_str(),
+                )
+            } else {
+                (
+                    params.target.session_id.as_str(),
+                    params.source.session_id.as_str(),
+                )
+            };
+            (
                 owner
                     .as_ref()
-                    .map(|owner| owner.pin(&params.source.session_id))
-            })
-            .flatten()
-            .transpose()?;
-        let _owner = owner
-            .as_ref()
-            .map(|owner| owner.pin(&params.target.session_id))
-            .transpose()?;
-        let _reservation = self.session_gate.fork_target(&params.target, &peer)?;
+                    .map(|owner| owner.pin(first_id))
+                    .transpose()?,
+                owner
+                    .as_ref()
+                    .map(|owner| owner.pin(second_id))
+                    .transpose()?,
+            )
+        } else {
+            (
+                owner
+                    .as_ref()
+                    .map(|owner| owner.pin(&params.target.session_id))
+                    .transpose()?,
+                None,
+            )
+        };
+        let _reservations = self.session_gate.fork_sessions(
+            lock_source.then_some(&params.source),
+            &params.target,
+            &peer,
+        )?;
         harness.fork_session_history(params).await
     }
 }

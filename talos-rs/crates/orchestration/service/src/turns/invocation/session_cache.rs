@@ -40,6 +40,7 @@ where
         &self,
         context: AgentSessionContext,
         operation_control: &ActiveRunControl,
+        owner_invocation_id: Option<u64>,
     ) -> AgentResult<CachedSession<P::Session>> {
         let cache_key = SessionCacheKey::from(&context);
         if let Some(cached) = self.inner.sessions.get(&cache_key) {
@@ -85,7 +86,12 @@ where
                     })
                     .await;
                 if !cleanup_confirmed(&settlement) {
-                    self.retain_session_cleanup(&cache_key, control, &settlement);
+                    self.retain_session_cleanup(
+                        &cache_key,
+                        owner_invocation_id,
+                        control,
+                        &settlement,
+                    );
                     return Err(cleanup_error(&settlement));
                 }
                 return Err(error);
@@ -96,6 +102,7 @@ where
         {
             self.release_session_handle(
                 &cache_key,
+                owner_invocation_id,
                 session,
                 control,
                 tokio::time::Instant::now() + RUN_COMPLETION_TIMEOUT,
@@ -120,6 +127,7 @@ where
                     });
                     self.release_session_handle(
                         &cache_key,
+                        owner_invocation_id,
                         cached.session,
                         cached.control,
                         tokio::time::Instant::now() + RUN_COMPLETION_TIMEOUT,
@@ -136,6 +144,7 @@ where
         }
         self.release_session_handle(
             &cache_key,
+            owner_invocation_id,
             session,
             control,
             tokio::time::Instant::now() + RUN_COMPLETION_TIMEOUT,
@@ -150,6 +159,7 @@ where
     pub(super) async fn release_session_handle(
         &self,
         cache_key: &SessionCacheKey,
+        owner_invocation_id: Option<u64>,
         session: Arc<P::Session>,
         session_control: Arc<ActiveRunControl>,
         deadline: tokio::time::Instant,
@@ -173,11 +183,21 @@ where
             })
             .await;
         if !cleanup_confirmed(&outcome.settlement) {
-            self.retain_session_cleanup(cache_key, control, &outcome.settlement);
+            self.retain_session_cleanup(
+                cache_key,
+                owner_invocation_id,
+                control,
+                &outcome.settlement,
+            );
             return Err(cleanup_error(&outcome.settlement));
         }
         if !cleanup_confirmed(&session_settlement) {
-            self.retain_session_cleanup(cache_key, session_control, &session_settlement);
+            self.retain_session_cleanup(
+                cache_key,
+                owner_invocation_id,
+                session_control,
+                &session_settlement,
+            );
             return Err(cleanup_error(&session_settlement));
         }
         outcome.result
@@ -187,25 +207,38 @@ where
     fn retain_session_cleanup(
         &self,
         cache_key: &SessionCacheKey,
+        owner_invocation_id: Option<u64>,
         control: Arc<ActiveRunControl>,
         settlement: &talos_run_control::Settlement,
     ) {
+        let Some(expected_id) = owner_invocation_id else {
+            return;
+        };
         if let Entry::Occupied(mut entry) = self.inner.active.entry(cache_key.clone()) {
-            let identity = match entry.get() {
-                ActiveOperation::Reserved { identity, .. }
-                | ActiveOperation::CleanupPending { identity, .. } => Some(identity.clone()),
-                ActiveOperation::Running(invocation) => Some(invocation.identity.clone()),
-                ActiveOperation::Maintenance { .. }
-                | ActiveOperation::MaintenanceCleanupPending { .. } => None,
-            };
-            entry.insert(match identity {
-                Some(identity) => ActiveOperation::CleanupPending {
-                    identity,
+            if entry.get().invocation_id() != expected_id {
+                return;
+            }
+            let next = match entry.get() {
+                ActiveOperation::Reserved { identity, .. } => ActiveOperation::CleanupPending {
+                    identity: identity.clone(),
+                    invocation_id: expected_id,
                     control,
                     task_count: super::settlement::cleanup_task_count(settlement),
                 },
-                None => ActiveOperation::MaintenanceCleanupPending { control },
-            });
+                ActiveOperation::Running(invocation) => ActiveOperation::CleanupPending {
+                    identity: invocation.identity.clone(),
+                    invocation_id: expected_id,
+                    control,
+                    task_count: super::settlement::cleanup_task_count(settlement),
+                },
+                ActiveOperation::Maintenance { .. } => ActiveOperation::MaintenanceCleanupPending {
+                    invocation_id: expected_id,
+                    control,
+                },
+                ActiveOperation::CleanupPending { .. }
+                | ActiveOperation::MaintenanceCleanupPending { .. } => return,
+            };
+            entry.insert(next);
             self.inner.active_changed.notify_waiters();
         }
     }
@@ -226,6 +259,7 @@ where
         &self,
         cache_key: &SessionCacheKey,
         identity: &AgentTurnRef,
+        invocation_id: u64,
         continuation: AgentContinuationRef,
     ) -> AgentResult<()> {
         let Some(session) = self
@@ -249,7 +283,13 @@ where
             )
             .await;
         if !cleanup_confirmed(&outcome.settlement) {
-            self.mark_cleanup_pending(cache_key, identity, cleanup, &outcome.settlement);
+            self.mark_cleanup_pending(
+                cache_key,
+                identity,
+                invocation_id,
+                cleanup,
+                &outcome.settlement,
+            );
             return Err(cleanup_error(&outcome.settlement));
         }
         if let Err(error) = outcome.result {

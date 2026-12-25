@@ -23,12 +23,15 @@ impl<P: AgentProvider> AgentHarness for DefaultAgentHarness<P> {
                     "No admitted Session for this Agent.",
                 )
             })?;
-            let _replay = if action == talos_types::SessionActivityAction::NativeHistory {
+            let replay = if action == talos_types::SessionActivityAction::NativeHistory {
                 Some(self.reserve_native_replay(&saved).await?)
             } else {
                 None
             };
-            let handle = self.session(saved, &self.inner.provider_control).await?;
+            let owner_invocation_id = replay.as_ref().map(|replay| replay.invocation_id);
+            let handle = self
+                .session(saved, &self.inner.provider_control, owner_invocation_id)
+                .await?;
             handle.session.activity(action).await
         })
     }
@@ -264,12 +267,15 @@ impl<P: AgentProvider> AgentHarness for DefaultAgentHarness<P> {
             }
             target.definition = source.definition.clone();
             target.workspace = source.workspace.clone();
-            let _replay = if self.inner.capabilities.native_sessions {
+            let store = &self.inner.execution_store;
+            let replay = if self.inner.capabilities.native_sessions
+                && store.session_scope(&target.session_id).await?.is_none()
+            {
                 Some(self.reserve_native_replay(&source).await?)
             } else {
                 None
             };
-            let store = &self.inner.execution_store;
+            let owner_invocation_id = replay.as_ref().map(|replay| replay.invocation_id);
             store
                 .fork_session_history(&source, &target, &params.at_turn_id, async {
                     if !self.inner.capabilities.native_sessions {
@@ -287,7 +293,11 @@ impl<P: AgentProvider> AgentHarness for DefaultAgentHarness<P> {
                         ));
                     }
                     let cached = self
-                        .session(source.clone(), &self.inner.provider_control)
+                        .session(
+                            source.clone(),
+                            &self.inner.provider_control,
+                            owner_invocation_id,
+                        )
                         .await?;
                     cached.session.fork(&target, &params.at_turn_id).await
                 })

@@ -131,6 +131,28 @@ impl LocalEnvironment {
 }
 
 macro_rules! local_environment {
+    (session_activity, ($param:ident: $ty:ty), $result:ty, $reserve:expr) => {
+        fn session_activity(
+            &self,
+            context: EnvironmentContext,
+            $param: $ty,
+        ) -> AgentFuture<'_, AgentResult<$result>> {
+            Box::pin(async move {
+                let environment = self.authorized_environment(&context)?;
+                let _maintenance =
+                    if $param.action == talos_types::SessionActivityAction::NativeHistory {
+                        self.session_gate
+                            .reserve_native_history_ingress(&$param.session_id)?
+                    } else {
+                        None
+                    };
+                self.invoke_environment(($reserve)(&$param), || {
+                    environment.session_activity(context, $param)
+                })
+                .await
+            })
+        }
+    };
     ($method:ident, ($($param:ident: $ty:ty)?), $result:ty, $reserve:expr) => {
         fn $method(
             &self,

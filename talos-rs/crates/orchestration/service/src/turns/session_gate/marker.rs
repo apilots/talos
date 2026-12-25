@@ -129,6 +129,53 @@ impl SessionGate {
         )))
     }
 
+    pub(crate) fn mark_maintenance_cleanup_unconfirmed(&self, session_id: &str) -> TalosResult<()> {
+        let mut state = self.lock_state();
+        if let Some(mut marker) = self.load(&state, session_id)? {
+            marker.cleanup_confirmed = false;
+            self.save_and_sync(&mut state, session_id, marker)?;
+        }
+        Ok(())
+    }
+
+    /// Reserve the SessionGate while cancelling a non-local WaitingForInput Turn.
+    pub(crate) fn reserve_cancel_waiting(
+        &self,
+        provider_kind: AgentProviderKind,
+        bound_agent_id: Option<&str>,
+        identity: &AgentTurnRef,
+        peer: &str,
+        can_confirm: impl FnOnce() -> bool,
+    ) -> TalosResult<Reservation> {
+        let mut state = self.lock_state();
+        let mut marker = self
+            .load(&state, &identity.session_id)?
+            .ok_or_else(cleanup_unconfirmed)?;
+        if marker.binding.provider_kind != provider_kind
+            || marker.binding.bound_agent_id.as_deref() != bound_agent_id
+            || marker.active.as_ref() != Some(identity)
+            || marker.coordinator_id != peer
+        {
+            return Err(conflict());
+        }
+        if state.configuration_reserved || state.is_locally_reserved(&identity.session_id) {
+            return Err(busy());
+        }
+        if !marker.cleanup_confirmed {
+            if !can_confirm() {
+                return Err(cleanup_unconfirmed());
+            }
+            marker.cleanup_confirmed = true;
+            self.save(&identity.session_id, &marker)?;
+        }
+        let token = self.allocate_token();
+        state.reservations.insert(
+            identity.session_id.clone(),
+            ActiveReservation { marker, token },
+        );
+        Ok(self.reservation(Some(identity.session_id.clone()), token, true, None))
+    }
+
     /// The caller holds the execution session lease. Reconcile only the marker
     /// authorized for this coordinator and exact Turn.
     pub(crate) fn confirm_orphan_cleanup(
@@ -520,6 +567,96 @@ impl SessionGate {
         self.reserve_maintenance(context, peer, Maintenance::ForkTarget)
     }
 
+    pub(crate) fn fork_sessions(
+        &self,
+        source: Option<&AgentSessionContext>,
+        target: &AgentSessionContext,
+        peer: &str,
+    ) -> TalosResult<(Option<Reservation>, Reservation)> {
+        let Some(source) = source else {
+            return self
+                .fork_target(target, peer)
+                .map(|reservation| (None, reservation));
+        };
+        if uuid::Uuid::parse_str(peer).is_err() {
+            return Err(conflict());
+        }
+        if source.session_id == target.session_id {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Fork requires distinct source and target Sessions.",
+            ));
+        }
+        let mut state = self.lock_state();
+        if state.configuration_reserved {
+            return Err(busy());
+        }
+        let ordered = if source.session_id < target.session_id {
+            [
+                (source, Maintenance::ForkSource),
+                (target, Maintenance::ForkTarget),
+            ]
+        } else {
+            [
+                (target, Maintenance::ForkTarget),
+                (source, Maintenance::ForkSource),
+            ]
+        };
+        let mut prepared = Vec::with_capacity(2);
+        for (context, operation) in ordered {
+            if state.reservations.contains_key(&context.session_id) {
+                return Err(busy());
+            }
+            if let Some(ingress) = state.ingress.get(&context.session_id) {
+                let matched = matches!(ingress.kind, IngressKind::Maintenance)
+                    && current_maintenance_token() == Some(ingress.token);
+                if !matched {
+                    return Err(busy());
+                }
+            }
+            let marker = self
+                .load(&state, &context.session_id)?
+                .unwrap_or_else(|| Marker {
+                    binding: Binding::from(context),
+                    history_cursor: Default::default(),
+                    coordinator_id: peer.into(),
+                    active: None,
+                    cleanup_confirmed: true,
+                });
+            binding(&marker, context)?;
+            if !marker.cleanup_confirmed {
+                if marker.active.is_some() {
+                    return Err(busy());
+                }
+                return Err(cleanup_unconfirmed());
+            }
+            if marker.active.is_some() {
+                return Err(busy());
+            }
+            prepared.push((context, operation, marker));
+        }
+        state.bindings.remove(&target.session_id);
+        let mut source_reservation = None;
+        let mut target_reservation = None;
+        for (context, operation, marker) in prepared {
+            let token = self.allocate_token();
+            state.reservations.insert(
+                context.session_id.clone(),
+                ActiveReservation { marker, token },
+            );
+            let reservation = self.reservation(Some(context.session_id.clone()), token, true, None);
+            match operation {
+                Maintenance::ForkSource => source_reservation = Some(reservation),
+                Maintenance::ForkTarget => target_reservation = Some(reservation),
+                _ => unreachable!(),
+            }
+        }
+        Ok((
+            source_reservation,
+            target_reservation.expect("fork target reservation"),
+        ))
+    }
+
     pub(crate) fn reflection(
         &self,
         context: &AgentSessionContext,
@@ -556,7 +693,9 @@ impl SessionGate {
                     Maintenance::Idle(expected) | Maintenance::Binding(expected) => {
                         expected.clone()
                     }
-                    Maintenance::Reflection | Maintenance::ForkTarget => Default::default(),
+                    Maintenance::Reflection | Maintenance::ForkSource | Maintenance::ForkTarget => {
+                        Default::default()
+                    }
                 },
                 coordinator_id: peer.into(),
                 active: None,
@@ -568,9 +707,14 @@ impl SessionGate {
                 return Err(conflict());
             }
         }
-        if !marker.cleanup_confirmed
-            || marker.active.is_some()
-                && !(matches!(operation, Maintenance::Reflection) && marker.coordinator_id == peer)
+        if !marker.cleanup_confirmed {
+            if marker.active.is_some() && !matches!(operation, Maintenance::Reflection) {
+                return Err(busy());
+            }
+            return Err(cleanup_unconfirmed());
+        }
+        if marker.active.is_some()
+            && !(matches!(operation, Maintenance::Reflection) && marker.coordinator_id == peer)
         {
             return Err(busy());
         }
@@ -578,7 +722,7 @@ impl SessionGate {
             state.bindings.remove(&context.session_id);
         }
         // A rejected fork must not create a durable binding for a fresh target.
-        if !matches!(operation, Maintenance::ForkTarget) {
+        if !matches!(operation, Maintenance::ForkSource | Maintenance::ForkTarget) {
             marker.coordinator_id = peer.into();
             self.save(&context.session_id, &marker)?;
         }

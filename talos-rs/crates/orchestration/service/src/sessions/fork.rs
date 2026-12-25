@@ -35,59 +35,86 @@ impl TalosService {
             .for_key(&format!("fork:{id}"))
             .write_owned()
             .await;
-        let _child = self.turns.pin_session(&id)?;
-        self.turns
-            .run_session_maintenance(&id, || async {
-                let child_exists = self.sessions.load_binding(&id).await?.is_some();
-                let binding_id = if child_exists {
-                    &id
-                } else {
-                    &request.session_id
-                };
-                let binding = self.access.load_session_binding(actor, binding_id).await?;
-                if binding.session_kind != talos_types::SessionKind::Standard {
-                    return Err(TalosError::new(
-                        ErrorCode::InvalidRequest,
-                        "Fork is available for standard Sessions only.",
-                    ));
-                }
-                if binding.tree_root_session_id.is_some() {
-                    return Err(TalosError::new(
-                        ErrorCode::InvalidRequest,
-                        "Fork is available for primary Sessions only.",
-                    ));
-                }
-                if binding.bound_agent_id.is_some()
-                    || self
-                        .sessions
-                        .find_agent_conversation(&binding.id)
-                        .await?
-                        .is_some()
-                {
-                    return Err(TalosError::new(
-                        ErrorCode::InvalidRequest,
-                        "Fork is available for ordinary Provider Sessions only.",
-                    ));
-                }
-                self.sessions
-                    .ensure_execution_supported(&binding.id)
-                    .await?;
-                self.connect_selected_computer(actor, talos_types::LOCAL_COMPUTER_ID)
-                    .await?;
-                let binding = self.sessions.resolve_settings(binding).await?;
-                let (child, cutoff) = self
-                    .turns
-                    .fork_session_history(
-                        &binding,
-                        &request.session_id,
-                        child_exists,
-                        &id,
-                        request.at_turn_id,
-                    )
-                    .await?;
-                self.turns.project_fork_history(&child, cutoff).await?;
-                self.get_session(actor, &id).await
-            })
-            .await
+        let child_exists = self.sessions.load_binding(&id).await?.is_some();
+        let binding_id = if child_exists {
+            &id
+        } else {
+            &request.session_id
+        };
+        let binding = self.access.load_session_binding(actor, binding_id).await?;
+        if binding.session_kind != talos_types::SessionKind::Standard {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Fork is available for standard Sessions only.",
+            ));
+        }
+        if binding.tree_root_session_id.is_some() {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Fork is available for primary Sessions only.",
+            ));
+        }
+        if binding.bound_agent_id.is_some()
+            || self
+                .sessions
+                .find_agent_conversation(&binding.id)
+                .await?
+                .is_some()
+        {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Fork is available for ordinary Provider Sessions only.",
+            ));
+        }
+        self.sessions
+            .ensure_execution_supported(&binding.id)
+            .await?;
+        self.connect_selected_computer(actor, talos_types::LOCAL_COMPUTER_ID)
+            .await?;
+        let binding = self.sessions.resolve_settings(binding).await?;
+        let lock_source = !child_exists && self.turns.uses_native_sessions(&binding);
+        if lock_source {
+            let (first_id, second_id) = if request.session_id < id {
+                (request.session_id.as_str(), id.as_str())
+            } else {
+                (id.as_str(), request.session_id.as_str())
+            };
+            let _first_pin = self.turns.pin_session(first_id)?;
+            let _second_pin = self.turns.pin_session(second_id)?;
+            self.turns
+                .run_fork_maintenance(first_id, second_id, || async {
+                    let (child, cutoff) = self
+                        .turns
+                        .fork_session_history(
+                            &binding,
+                            &request.session_id,
+                            child_exists,
+                            &id,
+                            request.at_turn_id,
+                        )
+                        .await?;
+                    self.turns.project_fork_history(&child, cutoff).await?;
+                    self.get_session(actor, &id).await
+                })
+                .await
+        } else {
+            let _child = self.turns.pin_session(&id)?;
+            self.turns
+                .run_session_maintenance(&id, || async {
+                    let (child, cutoff) = self
+                        .turns
+                        .fork_session_history(
+                            &binding,
+                            &request.session_id,
+                            child_exists,
+                            &id,
+                            request.at_turn_id,
+                        )
+                        .await?;
+                    self.turns.project_fork_history(&child, cutoff).await?;
+                    self.get_session(actor, &id).await
+                })
+                .await
+        }
     }
 }

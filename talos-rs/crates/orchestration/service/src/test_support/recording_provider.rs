@@ -37,6 +37,17 @@ pub(crate) struct RecordingAgentExecution {
     pub(crate) provider_reached: Notify,
     pub(crate) provider_release: Notify,
     pub(crate) finish_turn: Notify,
+    pub(crate) hold_compaction: AtomicBool,
+    pub(crate) compaction_reached: Notify,
+    pub(crate) compaction_release: Notify,
+    pub(crate) hold_clear: AtomicBool,
+    pub(crate) unconfirmed_clear: AtomicBool,
+    pub(crate) clear_reached: Notify,
+    pub(crate) clear_release: Notify,
+    pub(crate) pending_waiting_input: Mutex<Option<talos_agent_api::AgentPendingInput>>,
+    pub(crate) hold_cancel_waiting: AtomicBool,
+    pub(crate) cancel_waiting_reached: Notify,
+    pub(crate) cancel_waiting_release: Notify,
 }
 
 async fn wait_for_records<T>(
@@ -85,7 +96,7 @@ impl RecordingProvider {
                     agent_protocol::AgentUserActionKind::DynamicToolResult,
                     agent_protocol::AgentUserActionKind::SandboxApproval,
                 ],
-                context_compaction: false,
+                context_compaction: true,
                 native_sessions: false,
             },
         }
@@ -228,6 +239,14 @@ impl AgentSession for RecordingProvider {
                 }
             }
         }
+        if let Some(pending) = self.execution.pending_waiting_input.lock().unwrap().take() {
+            return Ok(SessionTurnResult::WaitingForInput {
+                pending: Box::new(pending),
+                continuation: talos_agent_api::AgentContinuationRef {
+                    opaque_id: "waiting-token".into(),
+                },
+            });
+        }
         Ok(SessionTurnResult::Completed {
             stop_reason: AgentStopReason::EndTurn,
         })
@@ -236,12 +255,47 @@ impl AgentSession for RecordingProvider {
         &self,
         _: talos_agent::SessionCompactionParams,
     ) -> TalosResult<talos_agent::SessionCompactionResult> {
-        unreachable!("Recording Provider does not compact")
+        if self.execution.hold_compaction.load(Ordering::SeqCst) {
+            self.execution.compaction_reached.notify_one();
+            self.execution.compaction_release.notified().await;
+        }
+        Ok(talos_agent::SessionCompactionResult {
+            usage: Default::default(),
+        })
     }
-    async fn clear(&self, _: AgentOperationControl) -> TalosResult<()> {
+    async fn clear(&self, control: AgentOperationControl) -> TalosResult<()> {
+        if self.execution.hold_clear.load(Ordering::SeqCst) {
+            self.execution.clear_reached.notify_one();
+            self.execution.clear_release.notified().await;
+        }
+        if self.execution.unconfirmed_clear.load(Ordering::SeqCst) {
+            control
+                .tasks()
+                .spawn(|_| async { talos_run_control::RunTaskCompletion::CleanupUnconfirmed(()) })
+                .expect("spawn unconfirmed clear task")
+                .await
+                .expect("finish unconfirmed clear task");
+        }
         Ok(())
     }
     async fn close(&self, _: AgentOperationControl) -> TalosResult<()> {
+        Ok(())
+    }
+    fn has_live_continuation(
+        &self,
+        _: &talos_agent_api::AgentContinuationRef,
+    ) -> TalosResult<bool> {
+        Ok(self.execution.hold_cancel_waiting.load(Ordering::SeqCst))
+    }
+    async fn cancel_waiting(
+        &self,
+        _: talos_agent_api::AgentContinuationRef,
+        _: AgentOperationControl,
+    ) -> TalosResult<()> {
+        if self.execution.hold_cancel_waiting.load(Ordering::SeqCst) {
+            self.execution.cancel_waiting_reached.notify_one();
+            self.execution.cancel_waiting_release.notified().await;
+        }
         Ok(())
     }
 }

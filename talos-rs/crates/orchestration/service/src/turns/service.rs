@@ -224,6 +224,16 @@ impl TurnService {
         self.execution.session_gate()
     }
 
+    pub(crate) fn uses_native_sessions(&self, session: &SessionRecord) -> bool {
+        let key = talos_agent::ProviderInstanceKey::for_session(
+            session.provider_kind,
+            session.bound_agent_id.as_deref(),
+        );
+        self.execution
+            .harness(&key)
+            .is_ok_and(|harness| harness.capabilities().native_sessions)
+    }
+
     pub(crate) async fn run_session_maintenance<T, F, Fut>(
         &self,
         session_id: &str,
@@ -240,6 +250,28 @@ impl TurnService {
         let token = reservation.token();
         super::session_gate::with_maintenance_token(token, async move {
             let _reservation = reservation;
+            operation().await
+        })
+        .await
+    }
+
+    pub(crate) async fn run_fork_maintenance<T, F, Fut>(
+        &self,
+        first_id: &str,
+        second_id: &str,
+        operation: F,
+    ) -> TalosResult<T>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = TalosResult<T>>,
+    {
+        let (first, second) = self
+            .execution
+            .session_gate()
+            .reserve_maintenance_pair(first_id, second_id)?;
+        let token = first.token();
+        super::session_gate::with_maintenance_token(token, async move {
+            let _reservations = (first, second);
             operation().await
         })
         .await

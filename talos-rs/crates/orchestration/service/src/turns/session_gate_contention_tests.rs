@@ -65,6 +65,7 @@ impl UserService for TestAuthService {
 #[derive(Default)]
 struct CoordinatorBarriers {
     pause_read_state_for_session: Mutex<Option<String>>,
+    require_gate_reserved: AtomicBool,
     read_state_entered: Notify,
     read_state_release: Notify,
     pause_fork_for_target: Mutex<Option<String>>,
@@ -82,6 +83,7 @@ struct ContentionHarness {
     barriers: Arc<CoordinatorBarriers>,
     actor: Actor,
     locks_dir: tempfile::TempDir,
+    gate_dir: std::path::PathBuf,
 }
 
 async fn build_contention_harness(
@@ -137,8 +139,11 @@ async fn build_contention_harness(
         ..Default::default()
     };
     let read_barriers = barriers.clone();
+    let expected_gate = capabilities.session_gate.clone().unwrap();
+    let gate_for_read = expected_gate.clone();
     faults.pause_read_state = Some(Arc::new(move |session: &AgentSessionContext| {
         let barriers = read_barriers.clone();
+        let gate = gate_for_read.clone();
         let session_id = session.session_id.clone();
         Box::pin(async move {
             let should_pause = barriers
@@ -146,8 +151,13 @@ async fn build_contention_harness(
                 .lock()
                 .unwrap()
                 .as_deref()
-                == Some(session_id.as_str());
+                == Some(session_id.as_str())
+                && (!barriers.require_gate_reserved.load(Ordering::SeqCst)
+                    || gate.is_reserved(&session_id));
             if should_pause {
+                barriers
+                    .require_gate_reserved
+                    .store(false, Ordering::SeqCst);
                 *barriers.pause_read_state_for_session.lock().unwrap() = None;
                 barriers.read_state_entered.notify_one();
                 barriers.read_state_release.notified().await;
@@ -185,8 +195,13 @@ async fn build_contention_harness(
             }
         })
     }));
+    let gate_dir = base_faults
+        ._directory
+        .as_ref()
+        .unwrap()
+        .path()
+        .join("execution-admission");
     capabilities.test_faults = Some(Arc::new(faults));
-    let expected_gate = capabilities.session_gate.clone().unwrap();
     let event_service = Arc::new(TimelineEventService::new(store.clone()));
     let auth = Arc::new(TestAuthService);
     let service = Arc::new(TalosService::with_execution_capabilities(
@@ -227,6 +242,7 @@ async fn build_contention_harness(
         barriers,
         actor,
         locks_dir,
+        gate_dir,
     }
 }
 
@@ -826,3 +842,18 @@ async fn second_process_session_owner_exclusion_with_deterministic_barriers() {
     .await
     .unwrap();
 }
+
+async fn wait_gate_idle(service: &TalosService, session_id: &str) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while service.turns().session_gate().is_reserved(session_id) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("SessionGate must become idle");
+}
+
+#[path = "session_gate_barrier_tests.rs"]
+mod barrier_tests;
+#[path = "session_gate_native_contention_tests.rs"]
+mod native_contention_tests;

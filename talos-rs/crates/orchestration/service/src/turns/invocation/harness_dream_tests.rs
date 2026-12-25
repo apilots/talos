@@ -178,12 +178,12 @@ async fn memory_cancellation_keeps_usage_and_excludes_session_maintenance() {
             .clear_session(session_params())
             .await
             .unwrap_err()
-            .is_code(ErrorCode::ActiveTurnRunning));
+            .is_code(ErrorCode::InternalError));
         assert!(raw
             .close_session(session_params())
             .await
             .unwrap_err()
-            .is_code(ErrorCode::ActiveTurnRunning));
+            .is_code(ErrorCode::InternalError));
         let result = if shutdown {
             raw.shutdown(std::time::Duration::from_secs(2))
                 .await

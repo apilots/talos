@@ -230,3 +230,76 @@ async fn waiting_result_requires_an_advertised_user_action() {
         }
     ));
 }
+
+#[tokio::test]
+async fn stale_invocation_id_cannot_remove_or_overwrite_live_handle_and_duplicate_returns_internal_error(
+) {
+    use super::test_support::session_params;
+    use super::{ActiveOperation, SessionCacheKey};
+    use talos_run_control::{ActiveRunControl, RunControlScope, RunTermination};
+
+    let provider = FakeProvider::new(FakeMode::Release);
+    let (_journal_directory, harness) = harness_fixture(provider.clone()).await;
+    let identity = AgentTurnRef::new("session-1", "reused-turn");
+    let cache_key = SessionCacheKey::from(&session_params());
+    let (_progress, settlement) = harness.begin_turn(identity.clone()).await;
+    provider.wait_started().await;
+
+    let live_invocation_id = match harness.inner.active.get(&cache_key).as_deref() {
+        Some(ActiveOperation::Running(invocation)) if invocation.identity == identity => {
+            invocation.invocation_id
+        }
+        other => panic!("expected live Running invocation, got {}", other.is_some()),
+    };
+    let stale_invocation_id = live_invocation_id + 100;
+
+    // A late remove_exact with a stale invocation_id for the same AgentTurnRef must be ignored.
+    harness.remove_exact(&cache_key, &identity, stale_invocation_id);
+    assert!(matches!(
+        harness.inner.active.get(&cache_key).as_deref(),
+        Some(ActiveOperation::Running(invocation))
+            if invocation.identity == identity && invocation.invocation_id == live_invocation_id
+    ));
+
+    // A late mark_cleanup_pending with a stale invocation_id must not overwrite the live handle.
+    let stale_control =
+        std::sync::Arc::new(ActiveRunControl::new(RunControlScope::SessionOperation {
+            session_id: "session-1".into(),
+            operation_id: "stale-cleanup".into(),
+        }));
+    let stale_settlement = stale_control
+        .settle(RunTermination::Completed {
+            timeout: std::time::Duration::from_secs(1),
+        })
+        .await;
+    harness.mark_cleanup_pending(
+        &cache_key,
+        &identity,
+        stale_invocation_id,
+        stale_control.clone(),
+        &stale_settlement,
+    );
+    assert!(matches!(
+        harness.inner.active.get(&cache_key).as_deref(),
+        Some(ActiveOperation::Running(invocation))
+            if invocation.identity == identity && invocation.invocation_id == live_invocation_id
+    ));
+
+    // Forced duplicate registration returns InternalError without overwriting the live handle.
+    let duplicate_err = harness
+        .reserve(&cache_key, &identity, stale_control)
+        .expect_err("duplicate registration without SessionGate must return InternalError");
+    assert!(duplicate_err.is_code(talos_error::ErrorCode::InternalError));
+    assert!(matches!(
+        harness.inner.active.get(&cache_key).as_deref(),
+        Some(ActiveOperation::Running(invocation))
+            if invocation.identity == identity && invocation.invocation_id == live_invocation_id
+    ));
+
+    provider.release.notify_waiters();
+    assert!(matches!(
+        settlement.recv().await.unwrap(),
+        AgentRunSettlement::Finished { .. }
+    ));
+    assert!(harness.inner.active.is_empty());
+}

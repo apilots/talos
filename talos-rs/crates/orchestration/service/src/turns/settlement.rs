@@ -215,7 +215,7 @@ impl AgentExecutionDriver {
                 .session_owner_opt()
                 .map(|owner| owner.pin(&params.identity.session_id))
                 .transpose()?;
-            self.session_gate.confirm_orphan_cleanup(
+            let _reservation = self.session_gate.reserve_cancel_waiting(
                 params.provider_kind,
                 params.bound_agent_id.as_deref(),
                 &params.identity,
@@ -227,11 +227,37 @@ impl AgentExecutionDriver {
                 params.bound_agent_id.as_deref(),
             );
             let identity = params.identity.clone();
-            let outcome = self.harness(&key)?.interrupt(params).await?;
-            if outcome == AgentInterruptOutcome::Cancelled {
-                self.release_turn(&identity);
+            let outcome = self.harness(&key)?.interrupt(params).await;
+            match &outcome {
+                Ok(AgentInterruptOutcome::Cancelled) => {
+                    self.release_turn(&identity);
+                    if let Some(store) = &self.execution_store {
+                        if let Ok(Some(scope)) = store.session_scope(&identity.session_id).await {
+                            if let Ok(Some(state)) = store.execution_state(&scope).await {
+                                if state.active_turn.is_none() {
+                                    let _ = self.session_gate.settled(
+                                        &scope,
+                                        &identity,
+                                        state.history_cursor,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+                Ok(AgentInterruptOutcome::CleanupUnconfirmed { .. }) => {
+                    let _ = self
+                        .session_gate
+                        .mark_maintenance_cleanup_unconfirmed(&identity.session_id);
+                }
+                Err(error) if error.is_code(ErrorCode::RunCleanupUnconfirmed) => {
+                    let _ = self
+                        .session_gate
+                        .mark_maintenance_cleanup_unconfirmed(&identity.session_id);
+                }
+                _ => {}
             }
-            Ok(outcome)
+            outcome
         }
     }
 

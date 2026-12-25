@@ -331,9 +331,9 @@ async fn session_maintenance_conflicts_with_a_live_turn() {
         harness
             .clear_session(session_params())
             .await
-            .expect_err("clear must conflict with live Turn")
+            .expect_err("clear without SessionGate must fail with InternalError")
             .error_code(),
-        talos_error::ErrorCode::ActiveTurnRunning
+        talos_error::ErrorCode::InternalError
     );
     provider.release.notify_waiters();
     settlement.recv().await.expect("settle run");

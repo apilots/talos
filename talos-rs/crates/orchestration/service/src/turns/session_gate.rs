@@ -144,6 +144,7 @@ pub(crate) enum RunAdmission {
 enum Maintenance {
     Idle(SessionHistoryCursor),
     Binding(SessionHistoryCursor),
+    ForkSource,
     ForkTarget,
     Reflection,
 }
@@ -400,6 +401,123 @@ impl SessionGate {
         self.reserve_maintenance_with_token(session_id, token)
     }
 
+    pub(crate) fn reserve_native_history_ingress(
+        &self,
+        session_id: &str,
+    ) -> TalosResult<Option<IngressReservation>> {
+        if session_id.is_empty() {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Session identity is invalid",
+            ));
+        }
+        let mut state = self.lock_state();
+        if state.configuration_reserved || state.reservations.contains_key(session_id) {
+            return Err(busy());
+        }
+        if let Some(ingress) = state.ingress.get(session_id) {
+            let matched = matches!(ingress.kind, IngressKind::Maintenance)
+                && current_maintenance_token() == Some(ingress.token);
+            if !matched {
+                return Err(busy());
+            }
+            if let Some(marker) = self.load(&state, session_id)? {
+                if marker.active.is_some() {
+                    return Err(busy());
+                }
+                if !marker.cleanup_confirmed {
+                    return Err(cleanup_unconfirmed());
+                }
+            }
+            return Ok(None);
+        }
+        if let Some(marker) = self.load(&state, session_id)? {
+            if marker.active.is_some() {
+                return Err(busy());
+            }
+            if !marker.cleanup_confirmed {
+                return Err(cleanup_unconfirmed());
+            }
+        }
+        let token = self.allocate_token();
+        state.ingress.insert(
+            session_id.to_owned(),
+            IngressLock {
+                token,
+                kind: IngressKind::Maintenance,
+                notify: watch::channel(()).0,
+                handed_off: false,
+            },
+        );
+        Ok(Some(IngressReservation {
+            gate: self.clone(),
+            session_id: session_id.to_owned(),
+            token,
+            released: false,
+        }))
+    }
+
+    pub(crate) fn reserve_maintenance_pair(
+        &self,
+        first_id: &str,
+        second_id: &str,
+    ) -> TalosResult<(IngressReservation, IngressReservation)> {
+        if first_id.is_empty() || second_id.is_empty() || first_id == second_id {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Session identity is invalid",
+            ));
+        }
+        let (min_id, max_id) = if first_id < second_id {
+            (first_id, second_id)
+        } else {
+            (second_id, first_id)
+        };
+        let mut state = self.lock_state();
+        if state.configuration_reserved {
+            return Err(busy());
+        }
+        for session_id in [min_id, max_id] {
+            if state.is_locally_reserved(session_id) {
+                return Err(busy());
+            }
+            if let Some(marker) = self.load(&state, session_id)? {
+                if marker.active.is_some() {
+                    return Err(busy());
+                }
+                if !marker.cleanup_confirmed {
+                    return Err(cleanup_unconfirmed());
+                }
+            }
+        }
+        let token = self.allocate_token();
+        for session_id in [min_id, max_id] {
+            state.ingress.insert(
+                session_id.to_owned(),
+                IngressLock {
+                    token,
+                    kind: IngressKind::Maintenance,
+                    notify: watch::channel(()).0,
+                    handed_off: false,
+                },
+            );
+        }
+        Ok((
+            IngressReservation {
+                gate: self.clone(),
+                session_id: min_id.to_owned(),
+                token,
+                released: false,
+            },
+            IngressReservation {
+                gate: self.clone(),
+                session_id: max_id.to_owned(),
+                token,
+                released: false,
+            },
+        ))
+    }
+
     pub(crate) fn reserve_maintenance_with_token(
         &self,
         session_id: &str,
@@ -416,8 +534,11 @@ impl SessionGate {
             return Err(busy());
         }
         if let Some(marker) = self.load(&state, session_id)? {
-            if !marker.cleanup_confirmed || marker.active.is_some() {
+            if marker.active.is_some() {
                 return Err(busy());
+            }
+            if !marker.cleanup_confirmed {
+                return Err(cleanup_unconfirmed());
             }
         }
         state.ingress.insert(

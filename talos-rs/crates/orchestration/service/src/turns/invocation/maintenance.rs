@@ -27,12 +27,17 @@ pub(super) struct ReplayReservation<'a, P: AgentProvider> {
     harness: &'a DefaultAgentHarness<P>,
     cache_key: SessionCacheKey,
     operation_id: String,
+    pub(super) invocation_id: u64,
 }
 
 impl<P: AgentProvider> Drop for ReplayReservation<'_, P> {
     fn drop(&mut self) {
-        self.harness
-            .finish_session_operation(&self.cache_key, &self.operation_id, None);
+        self.harness.finish_session_operation(
+            &self.cache_key,
+            &self.operation_id,
+            self.invocation_id,
+            None,
+        );
     }
 }
 
@@ -47,11 +52,13 @@ where
         session: &AgentSessionContext,
     ) -> AgentResult<ReplayReservation<'_, P>> {
         let cache_key = SessionCacheKey::from(session);
-        let (operation_id, _, _) = self.reserve_session_operation(&cache_key, false)?;
+        let (operation_id, invocation_id, _, _) =
+            self.reserve_session_operation(&cache_key, false)?;
         let reservation = ReplayReservation {
             harness: self,
             cache_key,
             operation_id,
+            invocation_id,
         };
         if self
             .inner
@@ -61,8 +68,8 @@ where
             .is_some_and(|state| state.active_turn.is_some())
         {
             return Err(TalosError::new(
-                talos_error::ErrorCode::ActiveTurnRunning,
-                "Native replay requires an idle Session.",
+                talos_error::ErrorCode::InternalError,
+                "Native replay unexpectedly observed an active Turn without SessionGate exclusion.",
             ));
         }
         Ok(reservation)
@@ -378,12 +385,15 @@ where
     async fn drive_compaction(self, mut paused: PausedExecution, context: AgentContext) {
         let identity = context.identity();
         let cache_key = SessionCacheKey::from(&context.session);
+        let invocation_id = paused.invocation_id;
         if let Err(error) = paused.wait_for_start().await {
+            drop(paused.pipeline);
+            self.remove_exact(&cache_key, &identity, invocation_id);
             let _ = paused.settlement_tx.send(Err(error));
-            self.remove_exact(&cache_key, &identity);
             return;
         }
         let PausedExecution {
+            invocation_id,
             control,
             pipeline,
             provider_sink,
@@ -395,7 +405,7 @@ where
                 return Err(cancelled_before_start());
             }
             let session = self
-                .session(context.session.clone(), &control)
+                .session(context.session.clone(), &control, Some(invocation_id))
                 .await?
                 .session;
             let params = SessionCompactionParams {
@@ -428,7 +438,8 @@ where
             if let Err(error) = compaction {
                 talos_logging::report_error(&error);
             }
-            self.mark_cleanup_pending(&cache_key, &identity, control, &lifecycle);
+            drop(pipeline);
+            self.mark_cleanup_pending(&cache_key, &identity, invocation_id, control, &lifecycle);
             let _ = settlement_tx.send(Err(cleanup_error(&lifecycle)));
             return;
         }
@@ -461,8 +472,9 @@ where
             }
             Err(error) => settle_failure(&pipeline, error, None).await,
         };
+        drop(pipeline);
+        self.remove_exact(&cache_key, &identity, invocation_id);
         let _ = settlement_tx.send(result);
-        self.remove_exact(&cache_key, &identity);
     }
 
     pub(super) async fn run_session_operation(
@@ -472,12 +484,17 @@ where
     ) -> AgentResult<()> {
         self.validate_session_context(&params)?;
         let cache_key = SessionCacheKey::from(&params);
-        let (operation_id, control, previous_pending) = self
+        let (operation_id, invocation_id, control, previous_pending) = self
             .reserve_session_operation(&cache_key, matches!(kind, SessionOperationKind::Close))?;
-        let cached = match self.session(params, &control).await {
+        let cached = match self.session(params, &control, Some(invocation_id)).await {
             Ok(session) => session,
             Err(error) => {
-                self.finish_session_operation(&cache_key, &operation_id, previous_pending);
+                self.finish_session_operation(
+                    &cache_key,
+                    &operation_id,
+                    invocation_id,
+                    previous_pending,
+                );
                 return Err(error);
             }
         };
@@ -490,7 +507,7 @@ where
             )
             .await;
         if !cleanup_confirmed(&outcome.settlement) {
-            self.keep_session_cleanup_pending(&cache_key, &operation_id, control);
+            self.keep_session_cleanup_pending(&cache_key, &operation_id, invocation_id, control);
             return Err(cleanup_error(&outcome.settlement));
         }
         let result = outcome.result;
@@ -502,7 +519,12 @@ where
                 })
                 .await;
             if !cleanup_confirmed(&session_settlement) {
-                self.keep_session_cleanup_pending(&cache_key, &operation_id, cached.control);
+                self.keep_session_cleanup_pending(
+                    &cache_key,
+                    &operation_id,
+                    invocation_id,
+                    cached.control,
+                );
                 return Err(cleanup_error(&session_settlement));
             }
             self.inner.sessions.remove_if(&cache_key, |_, current| {
@@ -512,6 +534,7 @@ where
         self.finish_session_operation(
             &cache_key,
             &operation_id,
+            invocation_id,
             if result.is_ok() {
                 None
             } else {
@@ -525,7 +548,7 @@ where
         &self,
         cache_key: &SessionCacheKey,
         closing: bool,
-    ) -> AgentResult<(String, Arc<ActiveRunControl>, Option<ActiveOperation>)> {
+    ) -> AgentResult<(String, u64, Arc<ActiveRunControl>, Option<ActiveOperation>)> {
         if !self
             .inner
             .accepting
@@ -537,12 +560,14 @@ where
             ));
         }
         let operation_id = format!("session_operation_{}", Uuid::new_v4().simple());
+        let invocation_id = self.allocate_invocation_id();
         let control = Arc::new(ActiveRunControl::new(RunControlScope::SessionOperation {
             session_id: cache_key.session_id.clone(),
             operation_id: operation_id.clone(),
         }));
         let reservation = ActiveOperation::Maintenance {
             operation_id: operation_id.clone(),
+            invocation_id,
             control: control.clone(),
         };
         let previous = match self.inner.active.entry(cache_key.clone()) {
@@ -561,11 +586,24 @@ where
             {
                 Some(entry.insert(reservation))
             }
-            Entry::Occupied(_) => {
+            Entry::Occupied(entry) => {
+                if matches!(
+                    entry.get(),
+                    ActiveOperation::CleanupPending { .. }
+                        | ActiveOperation::MaintenanceCleanupPending { .. }
+                ) {
+                    return Err(TalosError::new(
+                        talos_error::ErrorCode::RunCleanupUnconfirmed,
+                        format!(
+                            "session `{}` has unconfirmed Agent cleanup",
+                            cache_key.session_id
+                        ),
+                    ));
+                }
                 return Err(TalosError::new(
-                    talos_error::ErrorCode::ActiveTurnRunning,
+                    talos_error::ErrorCode::InternalError,
                     format!(
-                        "session `{}` already has an active Agent operation",
+                        "session `{}` unexpectedly has an active Agent operation without SessionGate exclusion",
                         cache_key.session_id
                     ),
                 ));
@@ -576,25 +614,30 @@ where
             .accepting
             .load(std::sync::atomic::Ordering::Acquire)
         {
-            self.finish_session_operation(cache_key, &operation_id, previous);
+            self.finish_session_operation(cache_key, &operation_id, invocation_id, previous);
             return Err(TalosError::new(
                 talos_error::ErrorCode::InternalError,
                 "Agent Harness is shutting down",
             ));
         }
-        Ok((operation_id, control, previous))
+        Ok((operation_id, invocation_id, control, previous))
     }
 
     pub(super) fn keep_session_cleanup_pending(
         &self,
         cache_key: &SessionCacheKey,
         operation_id: &str,
+        invocation_id: u64,
         control: Arc<ActiveRunControl>,
     ) {
         self.finish_session_operation(
             cache_key,
             operation_id,
-            Some(ActiveOperation::MaintenanceCleanupPending { control }),
+            invocation_id,
+            Some(ActiveOperation::MaintenanceCleanupPending {
+                invocation_id,
+                control,
+            }),
         );
     }
 
@@ -603,6 +646,7 @@ where
         &self,
         cache_key: &SessionCacheKey,
         operation_id: &str,
+        invocation_id: u64,
         replacement: Option<ActiveOperation>,
     ) {
         let Entry::Occupied(mut entry) = self.inner.active.entry(cache_key.clone()) else {
@@ -610,7 +654,11 @@ where
         };
         if !matches!(
             entry.get(),
-            ActiveOperation::Maintenance { operation_id: current, .. } if current == operation_id
+            ActiveOperation::Maintenance {
+                operation_id: current,
+                invocation_id: current_id,
+                ..
+            } if current == operation_id && *current_id == invocation_id
         ) {
             return;
         }
