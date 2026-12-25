@@ -119,10 +119,17 @@ impl ExecutionCapabilities {
     }
 }
 
+pub(crate) struct StartTurnPatch {
+    pub model_selection: Option<talos_types::ModelSelection>,
+    pub user_permission_mode: Option<talos_types::UserPermissionMode>,
+    pub current_directory: Option<std::path::PathBuf>,
+}
+
 pub(crate) struct TurnSubmission {
     pub input: AgentUserInput,
     pub intent: AgentRunIntent,
     pub git_placement: Option<talos_types::GitPlacement>,
+    pub start_patch: Option<StartTurnPatch>,
 }
 
 pub(crate) fn admission_conflict(error: &TalosError) -> bool {

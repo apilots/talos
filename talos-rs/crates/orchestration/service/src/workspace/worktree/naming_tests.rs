@@ -100,3 +100,50 @@ async fn naming_runs_outside_lock_and_replay_uses_receipt_not_model_input() {
     }
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
+
+#[tokio::test]
+async fn rejected_create_worktree_skips_branch_name_generator_and_directory_creation() {
+    use crate::turns::history::tests::{admit_turn, scope};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let repo = root.join("repo");
+    repository(&repo).await;
+    let store = Arc::new(
+        SqliteExecutionStore::open(&root.join("execution.sqlite"))
+            .await
+            .unwrap(),
+    );
+    admit_turn(&store, &scope(), 0, 10, true).await;
+    let home = root.join(".talos");
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    let service = WorktreeService::new(store, home.clone())
+        .with_branch_name_generator(Arc::new(move |_| {
+            counter.fetch_add(1, Ordering::SeqCst);
+            Box::pin(std::future::ready(Some("should-not-run".into())))
+        }))
+        .with_directory_change_check(Arc::new(|_, _| {
+            Box::pin(std::future::ready(Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::Conflict,
+                "bound directory immutable",
+            ))))
+        }));
+    let request = WorktreeRequest {
+        turn_text: vec!["please create a branch".into()],
+        session_id: "session-1".into(),
+        operation_id: "op-rejected".into(),
+        directory: Some(repo),
+        caller: None,
+        command: WorktreeCommand::Place {
+            placement: GitPlacement::CreateWorktree {
+                branch_name: None,
+                base_ref: None,
+            },
+        },
+    };
+    let mut stream = service.execute("alice".into(), request);
+    let err = stream.next().await.unwrap().unwrap_err();
+    assert!(err.is_code(talos_error::ErrorCode::Conflict));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert!(!home.join("worktrees").exists());
+}

@@ -33,12 +33,38 @@ impl TalosService {
                 "Worktree management requires a standard Session.",
             ));
         }
-        let result = self.sessions.worktree_result(&session, command).await?;
-        Ok(GitWorktreeResponse {
-            checkout: result.binding.map(|binding| binding.checkout_root),
-            unavailable: result.unavailable,
-            worktrees: result.worktrees,
-        })
+        if matches!(command, WorktreeCommand::Read | WorktreeCommand::List) {
+            let result = self.sessions.worktree_result(&session, command).await?;
+            return Ok(GitWorktreeResponse {
+                checkout: result.binding.map(|binding| binding.checkout_root),
+                unavailable: result.unavailable,
+                worktrees: result.worktrees,
+            });
+        }
+        let _ownership = self.turns.pin_session(&session_id)?;
+        self.turns
+            .run_session_maintenance(&session_id, || async {
+                let _execution_guard = self
+                    .execution_gate
+                    .for_key(talos_types::LOCAL_COMPUTER_ID)
+                    .write_owned()
+                    .await;
+                let session = self.access.load_session(actor, &session_id).await?;
+                if session.session_kind != SessionKind::Standard {
+                    return Err(TalosError::new(
+                        ErrorCode::InvalidRequest,
+                        "Worktree management requires a standard Session.",
+                    ));
+                }
+                self.sessions.ensure_session_idle(&session).await?;
+                let result = self.sessions.worktree_result(&session, command).await?;
+                Ok(GitWorktreeResponse {
+                    checkout: result.binding.map(|binding| binding.checkout_root),
+                    unavailable: result.unavailable,
+                    worktrees: result.worktrees,
+                })
+            })
+            .await
     }
 
     /// Inspect refs on the persisted owner of the Project or Session.

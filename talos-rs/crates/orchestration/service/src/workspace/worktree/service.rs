@@ -48,6 +48,23 @@ impl WorktreeService {
         self
     }
 
+    pub(crate) fn directory_change_check(
+        &self,
+    ) -> Option<&crate::workspace::worktree::DirectoryChangeCheck> {
+        self.directory_change_check.as_ref()
+    }
+
+    pub(crate) fn is_directory_changing(command: &WorktreeCommand) -> bool {
+        matches!(
+            command,
+            WorktreeCommand::Unbind
+                | WorktreeCommand::Place {
+                    placement: GitPlacement::BindWorktree { .. }
+                        | GitPlacement::CreateWorktree { .. },
+                }
+        )
+    }
+
     /// Admission holds this guard only until its execution facts commit.
     pub async fn execution_guard(&self) -> TalosResult<talos_fs::FileLock> {
         // Queue local contenders before entering the blocking pool.
@@ -125,21 +142,13 @@ impl WorktreeService {
             ));
         }
         let scope = self.store.session_scope(&request.session_id).await?;
+        let binding = self
+            .store
+            .worktree_binding(user, &request.session_id)
+            .await?;
         if let Some(scope) = scope {
             if scope.workspace.user_id != user {
                 return Err(TalosError::authorization_denied());
-            }
-            if let Some(check) = &self.directory_change_check {
-                let target = match &request.command {
-                    WorktreeCommand::Unbind => Some(None),
-                    WorktreeCommand::Place {
-                        placement: GitPlacement::BindWorktree { checkout },
-                    } => Some(Some(checkout.clone())),
-                    _ => None,
-                };
-                if let Some(target) = target {
-                    check(scope.clone(), target).await?;
-                }
             }
             let state = self.store.execution_state(&scope).await?;
             match &request.caller {
@@ -162,6 +171,29 @@ impl WorktreeService {
                     ))
                 }
             }
+            if Self::is_directory_changing(&request.command) {
+                match &self.directory_change_check {
+                    None => {
+                        if scope.provider_kind != AgentProviderKind::Kernel {
+                            return Err(TalosError::new(
+                                ErrorCode::ServiceUnavailable,
+                                "Directory change validation is unavailable for this Agent Provider.",
+                            ));
+                        }
+                    }
+                    Some(check) => {
+                        let target = self
+                            .resolve_directory_change_target(
+                                user,
+                                request,
+                                &scope,
+                                binding.as_ref(),
+                            )
+                            .await?;
+                        check(scope.clone(), target).await?;
+                    }
+                }
+            }
         } else if request.caller.is_some() {
             return Err(TalosError::authorization_denied());
         }
@@ -181,7 +213,64 @@ impl WorktreeService {
                 }
             }
         }
-        self.store.worktree_binding(user, &request.session_id).await
+        Ok(binding)
+    }
+
+    async fn resolve_directory_change_target(
+        &self,
+        user: &str,
+        request: &WorktreeRequest,
+        scope: &agent_protocol::AgentSessionContext,
+        binding: Option<&SessionWorktreeBinding>,
+    ) -> TalosResult<Option<PathBuf>> {
+        match &request.command {
+            WorktreeCommand::Unbind => {
+                if let Some(dir) = &request.directory {
+                    Ok(Some(
+                        super::target::canonicalize_existing_ancestor(dir).await?,
+                    ))
+                } else if !scope.workspace.root.as_os_str().is_empty() {
+                    Ok(Some(
+                        super::target::canonicalize_existing_ancestor(&scope.workspace.root)
+                            .await?,
+                    ))
+                } else {
+                    Ok(None)
+                }
+            }
+            WorktreeCommand::Place {
+                placement: GitPlacement::BindWorktree { checkout },
+            } => Ok(Some(linked_checkout(checkout).await?.checkout_root)),
+            WorktreeCommand::Place {
+                placement: GitPlacement::CreateWorktree { branch_name, .. },
+            } => {
+                if !request.operation_id.trim().is_empty() {
+                    if let Some(record) = self.store.worktree_operation(user, request).await? {
+                        if let Some(committed) =
+                            record.result.as_ref().and_then(|res| res.binding.as_ref())
+                        {
+                            return Ok(Some(committed.checkout_root.clone()));
+                        }
+                    }
+                }
+                let repo = match binding {
+                    Some(saved) => {
+                        Self::validate(Some(saved)).await?;
+                        saved.checkout_root.as_path()
+                    }
+                    None => required_directory(request)?,
+                };
+                let candidate = super::target::preview_checkout(
+                    &self.home,
+                    repo,
+                    branch_name.as_deref(),
+                    &self.store,
+                )
+                .await?;
+                Ok(Some(candidate))
+            }
+            _ => unreachable!("only directory-changing commands resolve a target"),
+        }
     }
 
     async fn run(

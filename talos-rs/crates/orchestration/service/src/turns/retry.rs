@@ -63,6 +63,7 @@ impl TurnService {
                     retry_of_message_id: request.retry_of_message_id,
                 },
                 git_placement: None,
+                start_patch: None,
             },
             prepared,
         )

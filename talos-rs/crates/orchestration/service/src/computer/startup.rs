@@ -121,7 +121,7 @@ mod tests;
 pub struct ExecutionManagement {
     pub environment: Arc<crate::computer::Manager>,
     store: Arc<SqliteExecutionStore>,
-    worktrees: Arc<crate::workspace::WorktreeService>,
+    pub(crate) worktrees: Arc<crate::workspace::WorktreeService>,
     config: Arc<std::sync::RwLock<Config>>,
     session_owner: talos_run_control::SessionOwner,
     session_gate: crate::turns::SessionGate,
@@ -146,17 +146,10 @@ impl ExecutionManagement {
         store.set_profile_timezone(&config.agent.kernel.timezone)?;
         let data_dir = config.talos_paths().data_dir.clone();
         let settings = Arc::new(std::sync::RwLock::new(config.clone()));
-        let worktrees = Arc::new(
-            crate::workspace::WorktreeService::new(
-                store.clone(),
-                config.talos_paths().talos_home.clone(),
-            )
-            .with_branch_name_generator(
-                crate::turns::builtin_model::worktree_name_generator(
-                    settings.clone(),
-                    crate::computer::runtime::model_router(settings.clone()),
-                ),
-            ),
+        let worktrees = crate::computer::runtime::build_worktree_service(
+            store.clone(),
+            settings.clone(),
+            crate::computer::runtime::model_router(settings.clone()),
         );
         let session_owner = talos_run_control::SessionOwner::new(
             data_dir.join("session-locks"),

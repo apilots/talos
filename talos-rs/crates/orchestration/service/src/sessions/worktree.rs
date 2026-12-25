@@ -15,6 +15,19 @@ impl SessionService {
         operation_id: String,
         input: Option<&talos_agent_api::AgentMessage>,
     ) -> TalosResult<agent_protocol::WorktreeUpdateStream> {
+        if record.provider_kind != talos_types::AgentProviderKind::Kernel
+            && crate::workspace::WorktreeService::is_directory_changing(&command)
+            && self
+                .worktrees
+                .as_ref()
+                .and_then(|worktrees| worktrees.directory_change_check())
+                .is_none()
+        {
+            return Err(TalosError::new(
+                ErrorCode::ServiceUnavailable,
+                "Directory change validation is unavailable for this Agent Provider.",
+            ));
+        }
         let directory = self.resolve_unbound_directory(record).await?;
         self.local_environment(talos_types::LOCAL_COMPUTER_ID, &record.user_id)
             .await?

@@ -471,6 +471,11 @@ pub(crate) async fn test_application_with_execution_storage(
             .unwrap(),
         );
         files.set_history(journal.clone());
+        let worktrees = Arc::new(crate::workspace::WorktreeService::new(
+            journal.clone(),
+            config.talos_paths().talos_home.clone(),
+        ));
+        capabilities.worktrees = Some(worktrees.clone());
         capabilities.environment = Some(Arc::new(
             crate::computer::Manager::new(
                 Arc::new(std::sync::RwLock::new(config.clone())),
@@ -478,10 +483,7 @@ pub(crate) async fn test_application_with_execution_storage(
             )
             .with_files(Some(files))
             .with_execution_history(journal.clone())
-            .with_worktrees(Arc::new(crate::workspace::WorktreeService::new(
-                journal.clone(),
-                config.talos_paths().talos_home.clone(),
-            ))),
+            .with_worktrees(worktrees),
         ));
     }
     let peer_id = capabilities.peer_id.clone().unwrap();

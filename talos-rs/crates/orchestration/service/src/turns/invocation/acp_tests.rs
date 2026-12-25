@@ -47,6 +47,9 @@ mod files;
 mod isolation;
 #[path = "acp_replay_tests.rs"]
 mod replay;
+#[cfg(feature = "acp-codex")]
+#[path = "acp_worktree_tests.rs"]
+mod worktree;
 
 struct Fixture {
     _home: tempfile::TempDir,

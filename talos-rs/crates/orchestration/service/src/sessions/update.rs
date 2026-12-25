@@ -25,6 +25,7 @@ impl TalosService {
                     .for_key(talos_types::LOCAL_COMPUTER_ID)
                     .write_owned()
                     .await;
+                let session = self.access.load_session(actor, session_id).await?;
                 let updated = self.access.patch_session(session, patch).await?;
                 self.session_for_client(actor, self.sessions.session_info(&updated).await?)
                     .await

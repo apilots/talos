@@ -22,6 +22,7 @@ pub(crate) struct SessionService {
     pub(super) project_store: Arc<dyn ProjectStore>,
     pub(super) nodes: Option<crate::NodeAccess>,
     pub(super) environment: Option<Arc<dyn agent_protocol::NodeEnvironment>>,
+    pub(super) worktrees: Option<Arc<crate::workspace::WorktreeService>>,
     pub(crate) execution_store: Option<Arc<talos_store::SqliteExecutionStore>>,
     pub(super) harnesses: Option<crate::agents::InstanceHarnesses>,
     pub(super) management_targets:
@@ -57,6 +58,7 @@ impl SessionService {
             project_store,
             nodes,
             environment: capabilities.environment.clone(),
+            worktrees: capabilities.worktrees.clone(),
             execution_store: capabilities.execution_store.clone(),
             harnesses: capabilities.harnesses.clone(),
             management_targets: capabilities.management_targets.clone(),
@@ -360,8 +362,25 @@ impl SessionService {
 
     pub(crate) async fn patch_session(
         &self,
+        record: SessionRecord,
+        patch: SessionPatch,
+    ) -> TalosResult<Option<SessionRecord>> {
+        self.patch_session_inner(record, patch, true).await
+    }
+
+    pub(crate) async fn patch_session_for_turn(
+        &self,
+        record: SessionRecord,
+        patch: SessionPatch,
+    ) -> TalosResult<Option<SessionRecord>> {
+        self.patch_session_inner(record, patch, false).await
+    }
+
+    async fn patch_session_inner(
+        &self,
         mut record: SessionRecord,
         patch: SessionPatch,
+        refresh_binding: bool,
     ) -> TalosResult<Option<SessionRecord>> {
         if patch.is_pin_only() {
             let Some(pinned) = patch.pinned else {
@@ -380,7 +399,8 @@ impl SessionService {
         Self::persisted_model_selection(&record)?;
         SessionConfigOverridePolicy::validate_conf(&record.conf)?;
         let patch = self.normalize_session_patch(&record, patch).await?;
-        self.apply_session_patch(record, patch).await
+        self.apply_session_patch(record, patch, refresh_binding)
+            .await
     }
 
     pub(crate) async fn discard_unstarted_session(&self, session_id: &str) -> TalosResult<bool> {
@@ -542,6 +562,7 @@ impl SessionService {
         &self,
         mut record: SessionRecord,
         patch: SessionPatch,
+        refresh_binding: bool,
     ) -> TalosResult<Option<SessionRecord>> {
         let expected = settings::settings(&record)?;
         let previous_conf = record.conf.clone();
@@ -558,6 +579,19 @@ impl SessionService {
                 ));
             }
             record.conf.user_permission_mode = None;
+        }
+        if let Some(current_directory_patch) = &patch.current_directory {
+            match current_directory_patch {
+                OptionalCurrentDirectoryPatch::Set { path } => {
+                    record.current_directory = Some(path.clone());
+                }
+                OptionalCurrentDirectoryPatch::Clear => {
+                    record.current_directory = None;
+                }
+            }
+        }
+        if record.current_directory != previous_directory {
+            self.validate_directory_change(&record).await?;
         }
         if let Some(conf) = patch.conf.as_ref() {
             SessionConfigOverridePolicy::validate_conf(conf)?;
@@ -600,16 +634,6 @@ impl SessionService {
             }
             record.conf = SessionConfigOverridePolicy::merge_conf(&record.conf, conf);
         }
-        if let Some(current_directory_patch) = &patch.current_directory {
-            match current_directory_patch {
-                OptionalCurrentDirectoryPatch::Set { path } => {
-                    record.current_directory = Some(path.clone());
-                }
-                OptionalCurrentDirectoryPatch::Clear => {
-                    record.current_directory = None;
-                }
-            }
-        }
         let changed =
             previous_conf != record.conf || previous_directory != record.current_directory;
         let (_session, _) = self.ensure_session_idle(&record).await?;
@@ -622,13 +646,54 @@ impl SessionService {
             return Ok(None);
         };
         record.pinned = pinned;
-        if changed {
+        if refresh_binding && changed {
             match self.refresh_settings_binding(&record).await? {
                 crate::turns::SettingsRefreshOutcome::Refreshed
                 | crate::turns::SettingsRefreshOutcome::Unsupported => {}
             }
         }
         Ok(Some(record))
+    }
+
+    async fn validate_directory_change(&self, record: &SessionRecord) -> TalosResult<()> {
+        let Some(check) = self
+            .worktrees
+            .as_ref()
+            .and_then(|worktrees| worktrees.directory_change_check())
+        else {
+            if record.provider_kind != talos_types::AgentProviderKind::Kernel {
+                return Err(TalosError::new(
+                    talos_error::ErrorCode::ServiceUnavailable,
+                    "Directory change validation is unavailable for this Agent Provider.",
+                ));
+            }
+            return Ok(());
+        };
+        let scope = if let Some(store) = &self.execution_store {
+            match store.session_scope(&record.id).await? {
+                Some(scope) => scope,
+                None => self.build_agent_session_context(record).await?,
+            }
+        } else {
+            self.build_agent_session_context(record).await?
+        };
+        let target = match &record.current_directory {
+            Some(path) => Some(path.clone()),
+            None => match self.resolve_unbound_directory(record).await? {
+                Some(path) => Some(
+                    crate::workspace::worktree::target::canonicalize_existing_ancestor(&path)
+                        .await?,
+                ),
+                None if !scope.workspace.root.as_os_str().is_empty() => Some(
+                    crate::workspace::worktree::target::canonicalize_existing_ancestor(
+                        &scope.workspace.root,
+                    )
+                    .await?,
+                ),
+                None => None,
+            },
+        };
+        check(scope, target).await
     }
 
     pub(crate) async fn refresh_settings_binding(

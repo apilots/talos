@@ -250,20 +250,20 @@ mod unit_helpers {
                 .await
                 .unwrap(),
         );
+        let worktrees = std::sync::Arc::new(crate::workspace::WorktreeService::new(
+            store.clone(),
+            config.talos_paths().talos_home.clone(),
+        ));
         let environment = std::sync::Arc::new(
             crate::computer::Manager::new(
                 std::sync::Arc::new(std::sync::RwLock::new(config.clone())),
                 Some(std::env::temp_dir()),
             )
             .with_execution_history(store.clone())
-            .with_worktrees(std::sync::Arc::new(
-                crate::workspace::WorktreeService::new(
-                    store.clone(),
-                    config.talos_paths().talos_home.clone(),
-                ),
-            )),
+            .with_worktrees(worktrees.clone()),
         );
         let mut capabilities = crate::turns::ExecutionCapabilities::with_environment(environment);
+        capabilities.worktrees = Some(worktrees);
         capabilities.execution_store = Some(store.clone());
         capabilities.management_targets = Some(std::sync::Arc::new(
             talos_types::AgentProviderKind::ALL

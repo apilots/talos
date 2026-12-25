@@ -162,12 +162,13 @@ impl TurnService {
 
     /// Assemble turn policy around the existing execution driver and its shared dependencies.
     pub fn new(execution: AgentExecutionDriver, execution_gate: Arc<KeyedLocks>) -> Self {
+        let session_owner = execution.session_owner.clone();
         Self {
             message_queue: QueueRoute::new(),
             execution,
             automation: Default::default(),
             execution_gate,
-            session_owner: Default::default(),
+            session_owner,
             scan_policy: Default::default(),
         }
     }

@@ -1,6 +1,6 @@
 use super::{
     admission_conflict, start_turn_hash, validate_user_input, PlacementAccepted,
-    PreparedTurnSubmission, TurnService, TurnSubmission,
+    PreparedTurnSubmission, StartTurnPatch, TurnService, TurnSubmission,
 };
 use crate::access::CreateSessionRequest;
 use crate::{Actor, ServiceResult, TalosService};
@@ -129,20 +129,25 @@ impl TalosService {
                 }
             }
         };
-        let session = if creating_session {
-            session
+        let apply_patch = if creating_session {
+            false
         } else {
             self.connect_selected_computer(actor, talos_types::LOCAL_COMPUTER_ID)
                 .await?;
             if let Some(reply) = self.turns.replay_start_turn(&session, &prepared).await? {
                 return Ok(reply);
             }
-            self.apply_start_turn_patch(session, &request).await?
+            true
         };
-        let result = self
-            .turns
-            .submit_start_turn(session, request, prepared)
-            .await;
+        let result = if apply_patch {
+            self.turns
+                .submit_start_turn_with_patch(session, request, prepared)
+                .await
+        } else {
+            self.turns
+                .submit_start_turn(session, request, prepared)
+                .await
+        };
         if let (true, Err(error)) = (creating_session, &result) {
             self.rollback_first_turn(&session_id, error).await;
         }
@@ -216,14 +221,16 @@ impl TalosService {
         }
         Ok(())
     }
+}
 
+impl TurnService {
     async fn apply_start_turn_patch(
         &self,
         binding: SessionRecord,
-        request: &StartTurnRequest,
+        request: &StartTurnPatch,
     ) -> ServiceResult<SessionRecord> {
         // Only a new submission needs settings from the local execution runtime.
-        let session = self.sessions.resolve_settings(binding).await?;
+        let session = self.execution.sessions.resolve_settings(binding).await?;
         if request.user_permission_mode.is_some()
             && request.user_permission_mode != session.conf.user_permission_mode
             && matches!(&session.conf.model_selection, Some(m) if m.agent_options.is_some())
@@ -265,15 +272,27 @@ impl TalosService {
             }
         }
 
-        self.turns.settle_pending_if_idle(&session.id).await?;
+        self.settle_pending_if_idle(&session.id).await?;
         if patch == SessionPatch::default() {
             return Ok(session);
         }
-        self.access.patch_session(session, patch).await
+        let session_id = session.id.clone();
+        self.execution
+            .sessions
+            .ensure_execution_supported(&session_id)
+            .await?;
+        self.execution
+            .sessions
+            .patch_session_for_turn(session, patch)
+            .await?
+            .ok_or_else(|| {
+                TalosError::new(
+                    talos_error::ErrorCode::ResourceNotFound,
+                    format!("Session {session_id} was not found."),
+                )
+            })
     }
-}
 
-impl TurnService {
     pub fn validate_start_turn_request(request: &StartTurnRequest) -> TalosResult<()> {
         validate_user_input(&request.input)
     }
@@ -388,6 +407,32 @@ impl TurnService {
         request: StartTurnRequest,
         prepared: PreparedTurnSubmission,
     ) -> TalosResult<StartTurnResponse> {
+        self.submit_start_turn_inner(session, request, prepared, None)
+            .await
+    }
+
+    pub(crate) async fn submit_start_turn_with_patch(
+        &self,
+        session: SessionRecord,
+        request: StartTurnRequest,
+        prepared: PreparedTurnSubmission,
+    ) -> TalosResult<StartTurnResponse> {
+        let start_patch = Some(StartTurnPatch {
+            model_selection: request.model_selection.clone(),
+            user_permission_mode: request.user_permission_mode,
+            current_directory: request.current_directory.clone(),
+        });
+        self.submit_start_turn_inner(session, request, prepared, start_patch)
+            .await
+    }
+
+    async fn submit_start_turn_inner(
+        &self,
+        session: SessionRecord,
+        request: StartTurnRequest,
+        prepared: PreparedTurnSubmission,
+        start_patch: Option<StartTurnPatch>,
+    ) -> TalosResult<StartTurnResponse> {
         Self::validate_start_turn_request(&request)?;
         self.submit_turn(
             session,
@@ -395,6 +440,7 @@ impl TurnService {
                 input: request.input,
                 intent: AgentRunIntent::Start,
                 git_placement: request.git_placement,
+                start_patch,
             },
             prepared,
         )
@@ -460,12 +506,15 @@ impl TurnService {
                 .read_owned()
                 .await;
             let sessions = &self.execution.sessions;
-            let session = sessions.load_record(&session_id).await?.ok_or_else(|| {
+            let mut session = sessions.load_record(&session_id).await?.ok_or_else(|| {
                 TalosError::new(
                     talos_error::ErrorCode::ResourceNotFound,
                     "The Session no longer exists.",
                 )
             })?;
+            if let Some(start_patch) = submission.start_patch {
+                session = self.apply_start_turn_patch(session, &start_patch).await?;
+            }
             let git_placement = submission.git_placement;
             let input = super::completed_agent_user_input(
                 &turn_id,
