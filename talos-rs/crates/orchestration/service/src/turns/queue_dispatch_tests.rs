@@ -22,15 +22,8 @@ async fn queue_history(
     service: &TurnService,
     timeline: Arc<crate::TimelineEventService>,
 ) -> crate::sessions::history::SessionHistoryService {
-    let session = service
-        .execution
-        .sessions
-        .load_record("s1")
-        .await
-        .unwrap()
-        .unwrap();
+    let session = service.sessions.load_record("s1").await.unwrap().unwrap();
     let scope = service
-        .execution
         .sessions
         .build_agent_session_context(&session)
         .await
@@ -224,7 +217,7 @@ async fn profile_discard_failure_preserves_the_error_and_dispatches_queued_work(
     };
     assert_eq!(usage_count().await, 1);
     let receipt = service
-        .execution
+        .delivery
         .event_service
         .pending_settlements("s1")
         .await
@@ -287,7 +280,7 @@ async fn profile_discard_failure_preserves_the_error_and_dispatches_queued_work(
     service.recover_pending_settlements("s1").await.unwrap();
     assert_eq!(usage_count().await, 0);
     assert!(service
-        .execution
+        .delivery
         .event_service
         .pending_settlements("s1")
         .await
@@ -490,7 +483,6 @@ async fn automation_settlement_warning_preserves_usage_cleanup_and_queued_work()
         completed_agent_user_input(&identity.turn_id, "input-original", original, 1).unwrap();
     let session = test_session();
     let context = service
-        .execution
         .sessions
         .build_agent_context(&session, identity.clone())
         .await
@@ -547,7 +539,7 @@ async fn automation_settlement_warning_preserves_usage_cleanup_and_queued_work()
         1
     );
     assert!(service
-        .execution
+        .delivery
         .event_service
         .pending_settlements("s1")
         .await
@@ -629,7 +621,7 @@ async fn explicit_automation_without_registration_keeps_completion_and_publishes
         service.recover_pending_settlements("s1").await.unwrap();
         service.recover_pending_settlements("s1").await.unwrap();
         assert!(service
-            .execution
+            .delivery
             .event_service
             .pending_settlements("s1")
             .await

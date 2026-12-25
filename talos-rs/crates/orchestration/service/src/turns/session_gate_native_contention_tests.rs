@@ -314,10 +314,10 @@ async fn native_history_and_native_fork_source_exclude_via_session_gate() {
         .unwrap();
     if let Some(waiter) = service
         .turns()
-        .execution
+        .delivery
         .terminal_commit_waiter(&AgentTurnRef::new("s1", &first.turn_id))
     {
-        crate::turns::AgentExecutionDriver::wait_for_terminal_commit(waiter)
+        crate::turns::DeliveryTracker::wait_for_terminal_commit(waiter)
             .await
             .unwrap();
     }
@@ -386,10 +386,10 @@ async fn native_history_and_native_fork_source_exclude_via_session_gate() {
     native_barriers.turn_release.notify_one();
     if let Some(waiter) = service
         .turns()
-        .execution
+        .delivery
         .terminal_commit_waiter(&AgentTurnRef::new("s1", &second.turn_id))
     {
-        crate::turns::AgentExecutionDriver::wait_for_terminal_commit(waiter)
+        crate::turns::DeliveryTracker::wait_for_terminal_commit(waiter)
             .await
             .unwrap();
     }
@@ -465,7 +465,6 @@ async fn native_history_and_native_fork_source_exclude_via_session_gate() {
     .unwrap();
     let source_start_err = service
         .turns()
-        .execution
         .start(AgentTurnRef::new("s1", "blocked-by-native-fork"), async {
             unreachable!("SessionGate must reject start before preparation")
         })
@@ -514,10 +513,10 @@ async fn native_history_and_native_fork_source_exclude_via_session_gate() {
     native_barriers.turn_release.notify_one();
     if let Some(waiter) = service
         .turns()
-        .execution
+        .delivery
         .terminal_commit_waiter(&AgentTurnRef::new("s1", &third.turn_id))
     {
-        crate::turns::AgentExecutionDriver::wait_for_terminal_commit(waiter)
+        crate::turns::DeliveryTracker::wait_for_terminal_commit(waiter)
             .await
             .unwrap();
     }

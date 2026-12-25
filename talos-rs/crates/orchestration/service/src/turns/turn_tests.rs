@@ -177,9 +177,12 @@ async fn test_service_with_storage(
     );
     sessions.set_coordinator_id(peer.clone());
     let event_service = Arc::new(events);
-    let execution =
-        AgentExecutionDriver::new(capabilities, event_service.clone(), sessions.clone());
-    let service = TurnService::new(execution, Arc::new(agent_protocol::KeyedLocks::default()));
+    let service = TurnService::new(
+        capabilities,
+        event_service.clone(),
+        sessions.clone(),
+        Arc::new(agent_protocol::KeyedLocks::default()),
+    );
     let shared_turns = Arc::new(service.clone());
     let automation = Arc::new(crate::automation::SessionAutomationService::new(
         talos_store::SqliteExecutionAutomationStore::new(journal.clone()),
@@ -385,7 +388,7 @@ async fn seed_execution_fixture(
 ) {
     let journal = execution.execution_store.lock().unwrap().clone().unwrap();
     crate::test_support::runtime::seed_execution_events(
-        &service.execution,
+        service,
         product,
         journal.as_ref(),
         events,
@@ -479,7 +482,7 @@ async fn provider_default_without_model_id_settles_the_turn() {
     assert_eq!(terminal.identity, identity);
     assert!(terminal.payload.is_terminal());
     assert!(service
-        .execution
+        .delivery
         .event_service
         .pending_settlements("s1")
         .await
@@ -526,7 +529,7 @@ async fn delivery_drain_joins_inflight_provider_through_business_completion() {
         .unwrap()
         .is_none());
     assert!(service
-        .execution
+        .delivery
         .event_service
         .pending_settlements("s1")
         .await

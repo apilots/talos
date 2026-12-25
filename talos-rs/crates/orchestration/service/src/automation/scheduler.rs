@@ -146,8 +146,8 @@ impl SessionAutomationService {
             }
         }
         self.sessions.ensure_execution_supported(id).await?;
-        self.turns.authorize_queue(&context.session)?;
-        self.turns.reuse_or_bind_session(context, &peer)
+        self.turns.core.authorize_queue(&context.session)?;
+        self.turns.core.reuse_or_bind_session(context, &peer)
     }
 
     pub(crate) async fn run_automation(
@@ -189,7 +189,7 @@ impl SessionAutomationService {
         }
         let session = binding.context();
         let id = &session.session.session_id;
-        let mut pending = self.turns.lock_queue_dispatch(id).await;
+        let mut pending = self.turns.queue.lock_dispatch(id).await;
         let queue = self.queue.list(id)?;
         let Some(QueuedMessageSource::Loop {
             loop_id,
@@ -219,17 +219,17 @@ impl SessionAutomationService {
         // Skill lookup cannot block a User enqueue or a newer cancellation.
         drop(pending);
         let prepared = self.prepare_loop(session, loop_id, occurrence_id).await;
-        pending = self.turns.lock_queue_dispatch(id).await;
+        pending = self.turns.queue.lock_dispatch(id).await;
         let result = match prepared {
             Ok(Some((input, origin))) => {
                 let before_commit = self.automatic_before_commit(origin.clone());
                 self.turns
-                    .start_bound_input(
+                    .submit_local_input(
                         binding,
                         bind,
                         input,
                         Some(origin),
-                        Some(reserved.message_id()),
+                        crate::turns::queue::LocalInputSource::Queue(Some(reserved.message_id())),
                         Some(before_commit),
                     )
                     .await

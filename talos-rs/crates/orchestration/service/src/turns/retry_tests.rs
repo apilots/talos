@@ -93,10 +93,12 @@ async fn retry_uses_execution_terminal_while_product_still_shows_running() {
     let execution = Arc::new(RecordingAgentExecution::default());
     let (service, _, store, _) = test_service(execution.clone()).await;
     let locks = tempfile::tempdir().unwrap();
-    service.set_session_owner(talos_run_control::SessionOwner::new(
-        locks.path(),
-        talos_error::SessionOwnerKind::Server,
-    ));
+    service
+        .core
+        .set_session_owner(talos_run_control::SessionOwner::new(
+            locks.path(),
+            talos_error::SessionOwnerKind::Server,
+        ));
     create_test_session_record(&service, store.clone()).await;
     let identity = talos_agent_api::AgentTurnRef::new("s1", "original");
     let message =
@@ -121,7 +123,7 @@ async fn retry_uses_execution_terminal_while_product_still_shows_running() {
         .unwrap_err();
     assert!(err.is_code(talos_error::ErrorCode::ActiveTurnRunning));
     let cursor = service
-        .execution
+        .delivery
         .event_service
         .delivery_cursor("s1")
         .await
@@ -135,7 +137,7 @@ async fn retry_uses_execution_terminal_while_product_still_shows_running() {
         .is_none());
     assert_eq!(
         service
-            .execution
+            .delivery
             .event_service
             .delivery_cursor("s1")
             .await

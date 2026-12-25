@@ -1,16 +1,14 @@
 //! In-process boundary lifecycle for an existing execution runtime.
 
 use crate::turns::session_gate::SessionGate;
-use crate::turns::{
-    AgentExecutionDriver, ExecutionCapabilities, LocalExecutionPort, LocalResourceBinder,
-};
+use crate::turns::{ExecutionCapabilities, LocalExecutionPort, LocalResourceBinder, TurnService};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use tokio_util::sync::CancellationToken;
 
 /// Local host execution boundary owning one execution lifecycle and its resource ports.
 pub struct ExecutionHost {
-    pub(crate) driver: OnceLock<AgentExecutionDriver>,
+    pub(crate) driver: OnceLock<Arc<TurnService>>,
     pub(crate) session_owner: talos_run_control::SessionOwner,
     pub(crate) session_gate: SessionGate,
     pub(crate) environment: Arc<dyn agent_protocol::NodeEnvironment>,
@@ -28,7 +26,7 @@ impl ExecutionHost {
         self.session_owner.clone()
     }
 
-    pub(crate) fn execution(&self) -> TalosResult<&AgentExecutionDriver> {
+    pub(crate) fn execution(&self) -> TalosResult<&Arc<TurnService>> {
         self.driver.get().ok_or_else(|| {
             TalosError::new(
                 ErrorCode::ServiceUnavailable,
@@ -37,7 +35,7 @@ impl ExecutionHost {
         })
     }
 
-    pub(crate) fn install_driver(self: &Arc<Self>, driver: AgentExecutionDriver) {
+    pub(crate) fn install_driver(self: &Arc<Self>, driver: Arc<TurnService>) {
         let _ = self.driver.set(driver);
     }
 
@@ -155,11 +153,11 @@ impl LocalExecutionPort for ExecutionHost {
         ExecutionHost::is_finished(self)
     }
 
-    fn driver(&self) -> TalosResult<AgentExecutionDriver> {
+    fn driver(&self) -> TalosResult<Arc<TurnService>> {
         self.execution().cloned()
     }
 
-    fn install_execution_driver(self: Arc<Self>, driver: AgentExecutionDriver) {
+    fn install_execution_driver(self: Arc<Self>, driver: Arc<TurnService>) {
         ExecutionHost::install_driver(&self, driver);
     }
 

@@ -414,7 +414,7 @@ async fn ordinary_and_dedicated_sessions_survive_restart_duplicate_scans_and_bus
     let dedicated_ctx = first
         .seed_session("dedicated", "user-1", Some(TEST_AGENT_ID))
         .await;
-    let peer = first.service.turns().execution.peer_id().unwrap();
+    let peer = first.service.turns().core.peer_id().unwrap();
     let automation = first.service.automation().unwrap().clone();
 
     automation
@@ -576,7 +576,7 @@ async fn reauthorization_rejects_revoked_access_and_missing_bindings_explicitly(
         .await;
     let ordinary_ctx = fixture.seed_session("ordinary", "user-1", None).await;
     let foreign_ctx = fixture.seed_session("foreign", "user-1", None).await;
-    let peer = fixture.service.turns().execution.peer_id().unwrap();
+    let peer = fixture.service.turns().core.peer_id().unwrap();
     let automation = fixture.service.automation().unwrap().clone();
 
     for (gid, sid, ctx) in [
@@ -747,7 +747,7 @@ async fn single_turn_usage_and_goal_tokens_used_settlement_across_ordinary_and_d
     let dedicated_ctx = fixture
         .seed_session("dedicated", "user-1", Some(TEST_AGENT_ID))
         .await;
-    let peer = fixture.service.turns().execution.peer_id().unwrap();
+    let peer = fixture.service.turns().core.peer_id().unwrap();
     let automation = fixture.service.automation().unwrap().clone();
 
     for (gid, sid, ctx) in [
@@ -875,7 +875,7 @@ async fn execution_host_shutdown_awaits_inflight_automation_scan_tick() {
     let now = chrono::Utc::now().timestamp();
     let fixture = HostFixture::open(home.path(), &db_path, FakeMode::Release, &[]).await;
     let ctx = fixture.seed_session("ordinary", "user-1", None).await;
-    let peer = fixture.service.turns().execution.peer_id().unwrap();
+    let peer = fixture.service.turns().core.peer_id().unwrap();
     let automation = fixture.service.automation().unwrap().clone();
 
     let entered = Arc::new(Notify::new());

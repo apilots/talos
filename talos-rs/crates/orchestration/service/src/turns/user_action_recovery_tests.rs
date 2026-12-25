@@ -34,7 +34,7 @@ async fn restarted_manager() -> (
 ) {
     let execution = Arc::new(RecordingAgentExecution::default());
     *execution.hold_running_turn.lock().unwrap() = true;
-    let (mut service, events, store, queue) = test_service(execution.clone()).await;
+    let (service, events, store, queue) = test_service(execution.clone()).await;
     create_test_session_record(&service, store.clone()).await;
     queue.add("s1", test_user_input("running")).unwrap();
     start_next_queued(&service).await.unwrap();
@@ -44,7 +44,7 @@ async fn restarted_manager() -> (
         .await
         .unwrap()
         .unwrap();
-    service.execution = service.execution.restarted_copy(events);
+    let service = service.restarted_copy(events);
     (service, execution, store, active)
 }
 
@@ -92,7 +92,7 @@ async fn recover_active_turn_returns_session_held_without_projecting_foreign_exe
         .unwrap()
         .unwrap();
     let projected = service
-        .execution
+        .delivery
         .event_service
         .delivery_cursor("s1")
         .await
@@ -100,13 +100,15 @@ async fn recover_active_turn_returns_session_held_without_projecting_foreign_exe
         .unwrap();
     // Leave a terminal in the execution journal, beyond the product's active-turn cursor.
     fail_execution_fixture(execution.as_ref(), ErrorCode::InternalError).await;
-    service.set_session_owner(SessionOwner::new(locks.path(), SessionOwnerKind::Desktop));
+    service
+        .core
+        .set_session_owner(SessionOwner::new(locks.path(), SessionOwnerKind::Desktop));
 
     let failure = service.reconcile_execution_events("s1").await.unwrap_err();
     assert_eq!(failure.error_code(), ErrorCode::SessionHeld);
     assert_eq!(
         service
-            .execution
+            .delivery
             .event_service
             .delivery_cursor("s1")
             .await
@@ -119,7 +121,7 @@ async fn recover_active_turn_returns_session_held_without_projecting_foreign_exe
         .unwrap();
     assert!(events.last().unwrap().payload.is_terminal());
     assert!(service
-        .execution
+        .delivery
         .event_service
         .pending_settlements("s1")
         .await
@@ -133,7 +135,6 @@ async fn unconfirmed_cursor_without_execution_facts_cannot_manufacture_a_termina
     let (service, _, store, _) = test_service(execution.clone()).await;
     create_test_session_record(&service, store.clone()).await;
     let session = service
-        .execution
         .sessions
         .build_agent_session_context(&test_session())
         .await
@@ -158,7 +159,7 @@ async fn unconfirmed_cursor_without_execution_facts_cannot_manufacture_a_termina
         .unwrap()
         .is_none());
     assert!(service
-        .execution
+        .delivery
         .event_service
         .pending_settlements("s1")
         .await
@@ -171,10 +172,12 @@ async fn unconfirmed_cursor_without_execution_facts_cannot_manufacture_a_termina
 async fn released_session_owner_lock_does_not_terminate_a_running_execution() {
     let (service, execution, _store, active) = restarted_manager().await;
     let directory = tempfile::tempdir().unwrap();
-    service.set_session_owner(talos_run_control::SessionOwner::new(
-        directory.path(),
-        talos_error::SessionOwnerKind::Tui,
-    ));
+    service
+        .core
+        .set_session_owner(talos_run_control::SessionOwner::new(
+            directory.path(),
+            talos_error::SessionOwnerKind::Tui,
+        ));
     service.reconcile_execution_events("s1").await.unwrap();
     assert_eq!(
         execution_journal(&execution)

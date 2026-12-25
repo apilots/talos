@@ -15,7 +15,7 @@ impl TurnService {
         ownership: Option<talos_run_control::SessionLease>,
     ) {
         let turn_service = self.clone();
-        self.execution.spawn_delivery(async move {
+        self.delivery.spawn(async move {
             let completed = completion.await;
             let needs_delivery = match completed {
                 Ok(Ok(settlement)) => {
@@ -28,15 +28,11 @@ impl TurnService {
                     false
                 }
                 Ok(Err(error)) => {
-                    turn_service
-                        .execution
-                        .report_warning(&identity, error)
-                        .await;
+                    turn_service.report_warning(&identity, error).await;
                     true
                 }
                 Err(error) => {
                     turn_service
-                        .execution
                         .report_warning(
                             &identity,
                             TalosError::internal_with_source(
@@ -60,7 +56,6 @@ impl TurnService {
                     Ok(false) => {}
                     Err(error) => {
                         turn_service
-                            .execution
                             .report_warning(
                                 &identity,
                                 error.context("apply committed execution settlement effects"),
@@ -82,7 +77,7 @@ impl TurnService {
         session_id: &str,
         mut needs_delivery: bool,
     ) {
-        let retry_stop = self.execution.delivery_stop();
+        let retry_stop = self.delivery.stop_token();
         // Only failed deliveries reach this loop. Release admission during backoff.
         let mut delay = std::time::Duration::from_secs(1);
         loop {
@@ -107,13 +102,13 @@ impl TurnService {
                     continue;
                 }
             };
-            if self.execution.has_delivery_stream(session_id)
-                || self.execution.session_gate().is_reserved(session_id)
+            if self.delivery.has_stream(session_id)
+                || self.core.session_gate.is_reserved(session_id)
             {
                 continue;
             }
             if needs_delivery {
-                match self.execution.sessions.load_binding(session_id).await {
+                match self.sessions.load_binding(session_id).await {
                     Ok(Some(session)) => match self.refresh_execution_state(&session).await {
                         Ok(_) => needs_delivery = false,
                         Err(error) => {
@@ -139,7 +134,7 @@ impl TurnService {
     async fn finish_pending_delivery(&self, session_id: &str) -> TalosResult<bool> {
         self.recover_pending_settlements(session_id).await?;
         Ok(self
-            .execution
+            .delivery
             .event_service
             .pending_settlements(session_id)
             .await?
@@ -148,7 +143,7 @@ impl TurnService {
 
     pub(crate) async fn reconcile_execution_events(&self, session_id: &str) -> TalosResult<()> {
         let _ownership = self.pin_session(session_id)?;
-        let Some(record) = self.execution.sessions.load_binding(session_id).await? else {
+        let Some(record) = self.sessions.load_binding(session_id).await? else {
             return Ok(());
         };
         self.refresh_execution_state(&record).await?;
@@ -164,25 +159,18 @@ impl TurnService {
         agent_protocol::AgentSessionContext,
         Option<agent_protocol::SessionExecutionState>,
     )> {
-        self.execution
-            .sessions
-            .ensure_execution_supported(&record.id)
-            .await?;
-        let context = self
-            .execution
-            .sessions
-            .build_agent_session_context(record)
-            .await?;
+        self.sessions.ensure_execution_supported(&record.id).await?;
+        let context = self.sessions.build_agent_session_context(record).await?;
         let state = self
-            .execution
+            .core
             .read_session_execution_state(context.clone())
             .await?;
-        self.execution.deliver_events(&context).await?;
+        self.deliver_events(&context).await?;
         Ok((context, state))
     }
 
     pub(crate) async fn settle_pending_if_idle(&self, session_id: &str) -> TalosResult<()> {
-        if !self.execution.has_delivery_stream(session_id) {
+        if !self.delivery.has_stream(session_id) {
             self.recover_pending_settlements(session_id).await?;
         }
         Ok(())
@@ -191,7 +179,7 @@ impl TurnService {
     /// Acknowledge presentation only after applying the execution runtime’s outstanding effects.
     pub(crate) async fn recover_pending_settlements(&self, session_id: &str) -> TalosResult<()> {
         let pending = self
-            .execution
+            .delivery
             .event_service
             .pending_settlements(session_id)
             .await?;
@@ -199,7 +187,6 @@ impl TurnService {
             return Ok(());
         }
         let session = self
-            .execution
             .sessions
             .load_binding(session_id)
             .await?
@@ -211,15 +198,12 @@ impl TurnService {
             })?;
         for fact in pending {
             if let Err(error) = self.consume_execution_title(&session, &fact).await {
-                self.execution
-                    .report_settlement_warning(&fact, error)
-                    .await?;
+                self.report_settlement_warning(&fact, error).await?;
                 continue;
             }
             let completion_notice = Self::finish_turn(&fact);
             if let Some(error) = completion_notice {
                 let created = self
-                    .execution
                     .complete_settlement_with_notice(
                         &fact.cursor,
                         talos_agent_api::TimelineSystemNotice {
@@ -238,10 +222,8 @@ impl TurnService {
                     talos_logging::report_error(&error);
                 }
             } else {
-                if let Err(error) = self.execution.complete_settlement(&fact.cursor).await {
-                    self.execution
-                        .report_settlement_warning(&fact, error)
-                        .await?;
+                if let Err(error) = self.complete_settlement(&fact.cursor).await {
+                    self.report_settlement_warning(&fact, error).await?;
                 }
             }
         }

@@ -1,5 +1,5 @@
 //! Keep Session page reads on the active index and terminal facts.
-use crate::turns::{session_instance_key, AgentExecutionDriver};
+use crate::turns::{session_instance_key, TurnService};
 use agent_protocol::{AgentSessionContext, ChildPage, ChildSession};
 use talos_agent_api::{ActiveTurnState, AgentEventPayload};
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -9,15 +9,15 @@ use talos_types::{
     SessionSubagentsResponse, SubagentRef,
 };
 
-impl AgentExecutionDriver {
+impl TurnService {
     pub(crate) async fn import_subagents(
         &self,
         root: AgentSessionContext,
         children: Vec<ChildSession>,
         register_child: bool,
     ) -> TalosResult<()> {
-        self.harness(&session_instance_key(&root))?;
-        let store = self.subagent_store(&root, &children)?;
+        self.core.harness(&session_instance_key(&root))?;
+        let store = self.core.subagent_store(&root, &children)?;
         store
             .import_subagents(&root, None, children, register_child)
             .await
@@ -27,8 +27,8 @@ impl AgentExecutionDriver {
         root: AgentSessionContext,
         child: SubagentRef,
     ) -> TalosResult<()> {
-        self.harness(&session_instance_key(&root))?;
-        let store = self.subagent_store(&root, &[])?;
+        self.core.harness(&session_instance_key(&root))?;
+        let store = self.core.subagent_store(&root, &[])?;
         store.check_tree_owner(&root, None).await?;
         store.discard_subagent(&root, &child).await
     }
@@ -38,7 +38,7 @@ impl AgentExecutionDriver {
         root: AgentSessionContext,
         request: SessionSubagentsRequest,
     ) -> TalosResult<ChildPage> {
-        let store = self.subagent_store(&root, &[])?;
+        let store = self.core.subagent_store(&root, &[])?;
         store.check_tree_owner(&root, None).await?;
         session_page(&store, &root, request).await
     }

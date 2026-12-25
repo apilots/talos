@@ -571,7 +571,7 @@ pub(crate) async fn seed_execution_fixture(
     continuation: Option<talos_agent_api::AgentContinuationRef>,
 ) {
     crate::test_support::runtime::seed_execution_events(
-        &service.turns().execution,
+        service.turns(),
         product,
         journal,
         events,

@@ -10,12 +10,11 @@ impl TurnService {
         &self,
         session: &SessionRecord,
     ) -> TalosResult<talos_types::SessionHistoryCursor> {
-        self.execution
-            .sessions
+        self.sessions
             .ensure_execution_supported(&session.id)
             .await?;
-        let (context, source) = self.execution.sessions.ensure_session_idle(session).await?;
-        self.execution.deliver_events(&context).await?;
+        let (context, source) = self.sessions.ensure_session_idle(session).await?;
+        self.deliver_events(&context).await?;
         self.settle_product_before_destruction(&session.id).await?;
         Ok(source)
     }
@@ -27,7 +26,7 @@ impl TurnService {
     ) -> TalosResult<()> {
         loop {
             let before = self
-                .execution
+                .delivery
                 .event_service
                 .pending_settlements(session_id)
                 .await?;
@@ -36,7 +35,7 @@ impl TurnService {
             }
             self.recover_pending_settlements(session_id).await?;
             let after = self
-                .execution
+                .delivery
                 .event_service
                 .pending_settlements(session_id)
                 .await?;

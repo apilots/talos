@@ -420,7 +420,6 @@ async fn exercise_local() {
     fixture
         .service
         .turns()
-        .execution
         .maintain_session(
             changed.session,
             Default::default(),
@@ -468,6 +467,7 @@ async fn exercise_local() {
             .host
             .execution()
             .unwrap()
+            .core
             .durable_state(&context(identity.clone()).session)
             .await
             .unwrap()
@@ -560,7 +560,6 @@ async fn cli_management_joins_live_and_closed_execution_without_admitting_turns(
     assert_eq!(paused.snapshot.goal.unwrap().status, GoalStatus::Paused);
     assert!(client
         .turns
-        .execution
         .message_queue_command(goal.clone(), QueueCommand::RefreshBinding)
         .await
         .unwrap_err()
@@ -606,7 +605,6 @@ async fn cli_management_joins_live_and_closed_execution_without_admitting_turns(
     forbidden.context.session = goal.session.clone();
     assert!(client
         .turns
-        .execution
         .start(AgentTurnRef::new("goal", "forbidden"), async {
             Ok(forbidden)
         })
@@ -659,7 +657,8 @@ async fn failed_binding_updates_keep_queued_dispatch_and_automation() {
         .await
         .unwrap();
     executor
-        .message_queue
+        .queue
+        .messages
         .add(
             "patch",
             talos_types::AgentUserInput {
@@ -681,7 +680,7 @@ async fn failed_binding_updates_keep_queued_dispatch_and_automation() {
     let mut patched = record.clone();
     patched.conf.user_permission_mode = Some(winner);
     automation.refresh_session_binding(&patched).await.unwrap();
-    let binding = executor.bind_session(committed, &peer).unwrap();
+    let binding = executor.core.bind_session(committed, &peer).unwrap();
 
     // A rejected queue command must leave both the gate and the pending dispatch untouched.
     assert!(executor
@@ -689,7 +688,7 @@ async fn failed_binding_updates_keep_queued_dispatch_and_automation() {
         .await
         .unwrap_err()
         .is_code(ErrorCode::ResourceNotFound));
-    assert!(executor.current_queue_binding(&binding));
+    assert!(executor.core.current_queue_binding(&binding));
 
     // Fail a plain refresh after the idle gate has installed the candidate binding.
     let db = sqlx::SqlitePool::connect_with(
@@ -709,10 +708,10 @@ async fn failed_binding_updates_keep_queued_dispatch_and_automation() {
         .await
         .unwrap_err()
         .is_code(ErrorCode::InternalError));
-    assert!(executor.current_queue_binding(&binding));
+    assert!(executor.core.current_queue_binding(&binding));
 
     // An automation can retain a live binding when the user queue is empty.
-    let queued = executor.message_queue.list("patch").unwrap();
+    let queued = executor.queue.messages.list("patch").unwrap();
     let reply = executor
         .message_queue_command(
             binding.context().clone(),
@@ -721,13 +720,13 @@ async fn failed_binding_updates_keep_queued_dispatch_and_automation() {
         .await
         .unwrap();
     assert!(reply.queue.messages.is_empty());
-    assert!(executor.current_queue_binding(&binding));
+    assert!(executor.core.current_queue_binding(&binding));
     assert!(automation
         .refresh_session_binding(&record)
         .await
         .unwrap_err()
         .is_code(ErrorCode::InternalError));
-    assert!(executor.current_queue_binding(&binding));
+    assert!(executor.core.current_queue_binding(&binding));
     let saved = automation.store.binding("patch").await.unwrap().unwrap().1;
     assert_eq!(saved.permission_mode, Some(winner));
     fixture.host.shutdown().await.unwrap();

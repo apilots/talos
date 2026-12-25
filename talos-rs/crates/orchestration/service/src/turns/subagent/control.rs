@@ -18,7 +18,10 @@ impl SubagentService {
         let host = host.upgrade().filter(|h| !h.is_finished()).ok_or_else(|| {
             TalosError::new(ErrorCode::ServiceUnavailable, "Execution runtime stopped")
         })?;
-        let peer = host.driver()?.active_caller_peer(&self.session, caller)?;
+        let peer = host
+            .driver()?
+            .core
+            .active_caller_peer(&self.session, caller)?;
         Ok((host, peer))
     }
 

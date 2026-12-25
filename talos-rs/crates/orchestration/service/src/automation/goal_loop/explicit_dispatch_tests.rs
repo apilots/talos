@@ -22,7 +22,7 @@ async fn cancel_user_turn(service: &TalosService, store: &AutomationStore) {
         }),
     });
     crate::test_support::runtime::seed_execution_events(
-        &service.turns().execution,
+        service.turns(),
         store,
         &store.journal,
         events,

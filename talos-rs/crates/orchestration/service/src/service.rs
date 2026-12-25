@@ -74,12 +74,12 @@ impl TalosService {
 
     pub fn set_coordinator_id(&self, peer_id: String) {
         self.sessions.set_coordinator_id(peer_id.clone());
-        self.turns.execution.set_peer_id(peer_id);
+        self.turns.core.set_peer_id(peer_id);
     }
 
     /// Share the local runtime fence with the cohosted execution runtime through composition.
     pub fn set_session_owner(&self, owner: talos_run_control::SessionOwner) {
-        self.turns.set_session_owner(owner.clone());
+        self.turns.core.set_session_owner(owner.clone());
         self.sessions.set_session_owner(owner);
     }
 
@@ -96,10 +96,7 @@ impl TalosService {
         identity: &talos_agent_api::AgentTurnRef,
         peer: &str,
     ) -> ServiceResult<()> {
-        self.turns
-            .execution
-            .seed_waiting_marker(identity, peer)
-            .await
+        self.turns.core.seed_waiting_marker(identity, peer).await
     }
 
     #[cfg(test)]
@@ -194,15 +191,15 @@ impl TalosService {
         let execution_host = capabilities.host.clone();
         let execution_store = capabilities.execution_store.clone();
         let environment = capabilities.environment.clone();
-        let execution = crate::turns::AgentExecutionDriver::new(
+        let turns = Arc::new(TurnService::new(
             capabilities,
             event_service.clone(),
             sessions.clone(),
-        );
+            execution_gate.clone(),
+        ));
         if let Some(host) = &execution_host {
-            host.clone().install_execution_driver(execution.clone());
+            host.clone().install_execution_driver(turns.clone());
         }
-        let turns = TurnService::new(execution, execution_gate.clone()).shared();
         let session_automation = execution_store.map(|store| {
             Arc::new(crate::automation::SessionAutomationService::new(
                 talos_store::SqliteExecutionAutomationStore::new(store.clone()),

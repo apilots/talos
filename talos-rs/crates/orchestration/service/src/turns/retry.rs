@@ -71,7 +71,7 @@ impl TurnService {
         validate_user_input(&request.input)?;
         let idempotency_key = retry_idempotency_key(&request);
         let hash = turn_submission_hash(&session.id, &request.input)?;
-        let sessions = &self.execution.sessions;
+        let sessions = &self.sessions;
         sessions.ensure_execution_supported(&session.id).await?;
         let prepared = Self::prepare_submission(Some((&idempotency_key, hash)));
         if let Some(response) = self.replay_start_turn(&session, &prepared).await? {

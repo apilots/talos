@@ -37,8 +37,8 @@ impl SessionAutomationService {
         {
             return Err(TalosError::authorization_denied());
         }
-        let peer = self.turns.active_caller_peer(session, caller)?;
-        let binding = self.turns.child_parent(session, &peer)?;
+        let peer = self.turns.core.active_caller_peer(session, caller)?;
+        let binding = self.turns.core.child_parent(session, &peer)?;
         let context = binding.context();
         let owner = owner.ok_or_else(TalosError::authorization_denied)?;
         self.store
@@ -54,7 +54,7 @@ impl SessionAutomationService {
                 },
             )
             .await?;
-        self.turns.notify_queue(&caller.session_id);
+        self.turns.queue.notify(&caller.session_id);
         Ok(result)
     }
 }

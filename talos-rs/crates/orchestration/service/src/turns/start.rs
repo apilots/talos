@@ -249,7 +249,7 @@ impl TurnService {
         request: &StartTurnPatch,
     ) -> ServiceResult<crate::sessions::PatchedSession> {
         // Only a new submission needs settings from the local execution runtime.
-        let session = self.execution.sessions.resolve_settings(binding).await?;
+        let session = self.sessions.resolve_settings(binding).await?;
         if request.user_permission_mode.is_some()
             && request.user_permission_mode != session.conf.user_permission_mode
             && matches!(&session.conf.model_selection, Some(m) if m.agent_options.is_some())
@@ -299,12 +299,10 @@ impl TurnService {
             });
         }
         let session_id = session.id.clone();
-        self.execution
-            .sessions
+        self.sessions
             .ensure_execution_supported(&session_id)
             .await?;
-        self.execution
-            .sessions
+        self.sessions
             .patch_session(session, patch)
             .await?
             .ok_or_else(|| {
@@ -364,7 +362,7 @@ impl TalosService {
         session: &SessionRecord,
     ) -> ServiceResult<()> {
         if let Some(automation) = &self.session_automation {
-            if self.turns.supports_binding_refresh() {
+            if self.turns.core.supports_binding_refresh() {
                 automation.refresh_session_binding(session).await?;
             }
         }
@@ -373,7 +371,7 @@ impl TalosService {
 }
 
 impl TurnService {
-    pub fn validate_start_turn_request(request: &StartTurnRequest) -> TalosResult<()> {
+    pub(crate) fn validate_start_turn_request(request: &StartTurnRequest) -> TalosResult<()> {
         validate_user_input(&request.input)
     }
 
@@ -418,7 +416,7 @@ impl TurnService {
         session: &SessionRecord,
         command: &agent_protocol::AgentCommandIdentity,
     ) -> TalosResult<Option<agent_protocol::CommandReplay>> {
-        let sessions = &self.execution.sessions;
+        let sessions = &self.sessions;
         sessions.ensure_execution_supported(&session.id).await?;
         let environment = sessions
             .local_environment(talos_types::LOCAL_COMPUTER_ID, &session.user_id)
@@ -468,7 +466,7 @@ impl TurnService {
             talos_logging::report_error(&error);
             let service = self.clone();
             let id = session.id.clone();
-            self.execution.spawn_delivery(async move {
+            self.delivery.spawn(async move {
                 service.retry_execution_delivery(&id, true).await;
             });
         }
@@ -482,7 +480,7 @@ impl TurnService {
     }
 
     #[cfg(test)]
-    pub async fn submit_start_turn(
+    pub(crate) async fn submit_start_turn(
         &self,
         session: SessionRecord,
         request: StartTurnRequest,
@@ -523,7 +521,7 @@ impl TurnService {
         before_commit: Option<super::TurnBeforeCommit>,
     ) -> TalosResult<StartTurnResponse> {
         let service = self.clone();
-        await_admission(self.execution.track_admission()?, async move {
+        await_admission(self.delivery.track_admission()?, async move {
             service
                 .submit_turn_owned(session, submission, prepared, before_commit)
                 .await
@@ -553,7 +551,6 @@ impl TurnService {
             (Some(_), Some(key)) => {
                 use sha2::{Digest, Sha256};
                 let generation = self
-                    .execution
                     .sessions
                     .product_history_generation(&session_id)
                     .await?;
@@ -577,7 +574,7 @@ impl TurnService {
                 .for_key(talos_types::LOCAL_COMPUTER_ID)
                 .read_owned()
                 .await;
-            let sessions = &self.execution.sessions;
+            let sessions = &self.sessions;
             let mut session = sessions.load_record(&session_id).await?.ok_or_else(|| {
                 TalosError::new(
                     talos_error::ErrorCode::ResourceNotFound,
@@ -619,22 +616,19 @@ impl TurnService {
                 intent: submission.intent,
             })
         };
-        let execution_result = Box::pin(self.execution.start_with_hook(
-            identity.clone(),
-            prepare,
-            before_commit,
-        ))
-        .await
-        .map_err(|error| {
-            if placement_completed {
-                PlacementAccepted::mark(error)
-            } else {
-                error
-            }
-        });
+        let execution_result =
+            Box::pin(self.start_with_hook(identity.clone(), prepare, before_commit))
+                .await
+                .map_err(|error| {
+                    if placement_completed {
+                        PlacementAccepted::mark(error)
+                    } else {
+                        error
+                    }
+                });
         if let (Err(error), Some(command)) = (&execution_result, replay) {
             if admission_conflict(error) {
-                self.execution.wait_for_admission(&session_id).await;
+                self.core.session_gate.wait_for_admission(&session_id).await;
                 if let Some(reply) = self.replay_submission(&session, &command).await? {
                     return Ok(reply);
                 }

@@ -6,9 +6,9 @@ use talos_agent_api::{
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
-use super::AgentExecutionDriver;
+use super::TurnService;
 
-impl AgentExecutionDriver {
+impl TurnService {
     pub(super) async fn timeline_scope(
         &self,
         session_id: &str,
@@ -29,7 +29,7 @@ impl AgentExecutionDriver {
         request.session_id = scope.session_id.clone();
         request.provider_kind = scope.provider_kind;
         request.bound_agent_id = scope.bound_agent_id.clone();
-        if let Some(store) = &self.execution_store {
+        if let Some(store) = &self.core.execution_store {
             if request.acknowledge_offset.is_none() && request.settled_offset.is_none() {
                 request.generation = store.history_generation(scope).await?.unwrap_or_default();
             }
@@ -37,7 +37,7 @@ impl AgentExecutionDriver {
                 .session_timeline(&scope.workspace.user_id, request)
                 .await;
         }
-        if let Some(environment) = &self.environment {
+        if let Some(environment) = &self.core.environment {
             if request.acknowledge_offset.is_none() && request.settled_offset.is_none() {
                 request.generation = environment
                     .history_generation(scope.clone())
@@ -85,7 +85,9 @@ impl AgentExecutionDriver {
             },
         );
         if broadcast && reply.inserted {
-            self.event_service.broadcast_committed(event.clone());
+            self.delivery
+                .event_service
+                .broadcast_committed(event.clone());
         }
         Ok((event, reply.inserted))
     }
@@ -138,6 +140,7 @@ impl AgentExecutionDriver {
         error: talos_error::ApiError,
     ) -> TalosResult<bool> {
         if self
+            .delivery
             .event_service
             .history_generation(&fact.identity.session_id)
             .await?

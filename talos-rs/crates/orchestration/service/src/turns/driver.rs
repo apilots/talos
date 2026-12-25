@@ -1,43 +1,21 @@
-use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::collections::HashSet;
+use std::sync::{Arc, RwLock};
 
 use super::BoundSession;
-use crate::turns::session_gate::{RunAdmission, SessionGate};
-#[cfg(test)]
-use agent_protocol::AgentInterruptParams;
-use agent_protocol::{
-    AgentContext, AgentHarness, AgentInputParams, AgentRunParams, AgentRunSettlement,
-    AgentSessionContext, KeyedLocks, NodeEnvironment,
-};
+#[cfg(any(test, feature = "test-support"))]
+use crate::turns::session_gate::RunAdmission;
+use crate::turns::session_gate::SessionGate;
+use agent_protocol::{AgentContext, AgentHarness, AgentSessionContext, NodeEnvironment};
 use talos_agent::ProviderInstanceKey;
+#[cfg(any(test, feature = "test-support"))]
 use talos_agent_api::AgentTurnRef;
 use talos_config::Config;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use tokio::sync::{oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
 use super::{ExecutionCapabilities, LocalResourceBinder};
-use crate::timeline::TimelineEventService;
 
 pub(crate) use super::recovery::durable_state_with;
-
-type TurnKey = (ProviderInstanceKey, String, String);
-pub(super) type Preflight<T> = TalosResult<TalosResult<T>>;
-
-#[derive(Clone)]
-pub(super) struct ActiveTimelineStream {
-    pub(super) execution_id: u64,
-    pub(super) admitted_through: u64,
-    pub(super) identity: AgentTurnRef,
-    pub(super) session: AgentSessionContext,
-    pub(super) terminal_commit_tx: watch::Sender<bool>,
-}
-
-pub(super) fn next_execution_id() -> u64 {
-    static NEXT_EXECUTION_ID: AtomicU64 = AtomicU64::new(1);
-    NEXT_EXECUTION_ID.fetch_add(1, Ordering::Relaxed)
-}
 
 pub(crate) fn session_instance_key(session: &AgentSessionContext) -> ProviderInstanceKey {
     ProviderInstanceKey::for_session(session.provider_kind, session.bound_agent_id.as_deref())
@@ -54,12 +32,11 @@ pub(super) fn execution_unavailable() -> TalosError {
     )
 }
 
-/// Unified Turn execution and delivery driver. `SessionGate` alone grants or rejects
-/// local Session admission and maintenance reservations; this driver executes Turns
-/// through `AgentHarness`, records committed timeline events, and settles usage.
+/// Focused execution core holding only execution resources, `SessionGate`,
+/// `SessionOwner`, coordinator `peer_id`, and lifecycle cancellation.
 #[derive(Clone)]
-pub(crate) struct AgentExecutionDriver {
-    pub(super) session_gate: SessionGate,
+pub(crate) struct ExecutionCore {
+    pub(crate) session_gate: SessionGate,
     pub(crate) session_owner: Arc<RwLock<Option<talos_run_control::SessionOwner>>>,
     pub(crate) peer_id: Arc<RwLock<Option<String>>>,
     pub(crate) execution_store: Option<Arc<talos_store::SqliteExecutionStore>>,
@@ -69,38 +46,15 @@ pub(crate) struct AgentExecutionDriver {
     pub(crate) worktrees: Option<Arc<crate::workspace::WorktreeService>>,
     pub(crate) resource_binder: Option<LocalResourceBinder>,
     pub(crate) environment: Option<Arc<dyn NodeEnvironment>>,
-    pub(crate) message_queue: crate::turns::queue::SessionMessageQueueService,
-    pub(crate) queue_dispatch: crate::turns::queue::Dispatches,
-    pub(crate) send_gates: Arc<KeyedLocks>,
     pub(super) stopped: CancellationToken,
-    pub(super) active: Arc<Mutex<HashSet<TurnKey>>>,
-    pub(super) cleanup_failure: Arc<Mutex<Option<TalosError>>>,
-    pub(crate) event_service: Arc<TimelineEventService>,
-    pub(crate) sessions: Arc<crate::sessions::SessionService>,
-    delivery_streams: Arc<Mutex<HashMap<String, ActiveTimelineStream>>>,
-    delivery_tasks: tokio_util::task::TaskTracker,
-    remote_observation_stop: CancellationToken,
-    pub(crate) child_observer: Arc<OnceLock<std::sync::Weak<super::TurnService>>>,
-    #[cfg(all(
-        test,
-        any(
-            feature = "acp-codex",
-            feature = "acp-antigravity",
-            feature = "acp-pi",
-            feature = "acp-claude"
-        )
-    ))]
-    pub(super) product_attached: Arc<std::sync::atomic::AtomicBool>,
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) test_faults: Option<Arc<crate::test_support::runtime::TestExecutionFaults>>,
 }
 
-impl AgentExecutionDriver {
-    pub(crate) fn new(
+impl ExecutionCore {
+    pub(crate) fn from_capabilities(
         capabilities: ExecutionCapabilities,
-        event_service: Arc<TimelineEventService>,
-        sessions: Arc<crate::sessions::SessionService>,
-    ) -> Self {
+    ) -> (Self, crate::turns::queue::SessionMessageQueueService) {
         let queue_limit = capabilities.config.as_ref().map_or(10, |cfg| {
             cfg.read()
                 .expect("Execution config lock")
@@ -129,7 +83,7 @@ impl AgentExecutionDriver {
         #[cfg(not(any(test, feature = "test-support")))]
         let message_queue = crate::turns::queue::SessionMessageQueueService::new(queue_limit)
             .expect("validated queue capacity");
-        Self {
+        let core = Self {
             session_gate,
             session_owner: Arc::new(RwLock::new(capabilities.session_owner)),
             peer_id: Arc::new(RwLock::new(capabilities.peer_id)),
@@ -140,117 +94,31 @@ impl AgentExecutionDriver {
             worktrees: capabilities.worktrees,
             resource_binder: capabilities.resource_binder,
             environment: capabilities.environment,
-            message_queue,
-            queue_dispatch: Default::default(),
-            send_gates: Default::default(),
             stopped: CancellationToken::new(),
-            active: Arc::new(Mutex::new(HashSet::new())),
-            cleanup_failure: Arc::new(Mutex::new(None)),
-            event_service,
-            sessions,
-            delivery_streams: Arc::new(Mutex::new(HashMap::new())),
-            delivery_tasks: tokio_util::task::TaskTracker::new(),
-            remote_observation_stop: CancellationToken::new(),
-            child_observer: Default::default(),
-            #[cfg(all(
-                test,
-                any(
-                    feature = "acp-codex",
-                    feature = "acp-antigravity",
-                    feature = "acp-pi",
-                    feature = "acp-claude"
-                )
-            ))]
-            product_attached: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             #[cfg(any(test, feature = "test-support"))]
             test_faults: capabilities.test_faults,
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn restarted_copy(&self, event_service: Arc<TimelineEventService>) -> Self {
-        Self {
-            session_gate: self.session_gate.clone(),
-            session_owner: self.session_owner.clone(),
-            peer_id: self.peer_id.clone(),
-            execution_store: self.execution_store.clone(),
-            harnesses: self.harnesses.clone(),
-            management_targets: self.management_targets.clone(),
-            config: self.config.clone(),
-            worktrees: self.worktrees.clone(),
-            resource_binder: self.resource_binder.clone(),
-            environment: self.environment.clone(),
-            message_queue: self.message_queue.clone(),
-            queue_dispatch: self.queue_dispatch.clone(),
-            send_gates: self.send_gates.clone(),
-            stopped: CancellationToken::new(),
-            active: Default::default(),
-            cleanup_failure: Default::default(),
-            event_service,
-            sessions: self.sessions.clone(),
-            delivery_streams: Default::default(),
-            delivery_tasks: tokio_util::task::TaskTracker::new(),
-            remote_observation_stop: CancellationToken::new(),
-            child_observer: self.child_observer.clone(),
-            #[cfg(all(
-                test,
-                any(
-                    feature = "acp-codex",
-                    feature = "acp-antigravity",
-                    feature = "acp-pi",
-                    feature = "acp-claude"
-                )
-            ))]
-            product_attached: self.product_attached.clone(),
-            #[cfg(any(test, feature = "test-support"))]
-            test_faults: self.test_faults.clone(),
-        }
-    }
-
-    #[cfg(all(
-        test,
-        any(
-            feature = "acp-codex",
-            feature = "acp-antigravity",
-            feature = "acp-pi",
-            feature = "acp-claude"
-        )
-    ))]
-    pub(crate) fn disable_product_delivery(&self) {
-        self.product_attached.store(false, Ordering::Release);
-    }
-
-    #[cfg(test)]
-    pub(crate) async fn submit_input(
-        &self,
-        params: AgentInputParams,
-    ) -> TalosResult<agent_protocol::AgentAdmission> {
-        let peer = self.peer_id();
-        self.admit_input(params, peer.as_deref()).await?
-    }
-
-    #[cfg(test)]
-    pub(crate) async fn interrupt(
-        &self,
-        params: AgentInterruptParams,
-    ) -> TalosResult<talos_agent_api::AgentInterruptOutcome> {
-        let peer = self.require_peer_id()?;
-        self.interrupt_turn(params, &peer).await
-    }
-
-    pub(crate) fn session_gate(&self) -> &SessionGate {
-        &self.session_gate
+        };
+        (core, message_queue)
     }
 
     pub(crate) fn set_session_owner(&self, owner: talos_run_control::SessionOwner) {
         *self.session_owner.write().expect("session owner lock") = Some(owner);
     }
 
-    pub(crate) fn session_owner_opt(&self) -> Option<talos_run_control::SessionOwner> {
+    pub(crate) fn session_owner(&self) -> Option<talos_run_control::SessionOwner> {
         self.session_owner
             .read()
             .expect("session owner lock")
             .clone()
+    }
+
+    pub(crate) fn pin_session(
+        &self,
+        session_id: &str,
+    ) -> TalosResult<Option<talos_run_control::SessionLease>> {
+        self.session_owner()
+            .map(|owner| owner.pin(session_id))
+            .transpose()
     }
 
     pub(crate) fn set_peer_id(&self, peer_id: String) {
@@ -272,13 +140,8 @@ impl AgentExecutionDriver {
             && (self.harnesses.is_some() || self.management_targets.is_some())
     }
 
-    pub(crate) fn begin_delivery_drain(&self) {
-        self.remote_observation_stop.cancel();
-        self.delivery_tasks.close();
-    }
-
-    pub(super) fn delivery_is_stopping(&self) -> bool {
-        self.remote_observation_stop.is_cancelled()
+    pub(crate) fn is_management_only(&self) -> bool {
+        self.management_targets.is_some()
     }
 
     pub(crate) fn stop(&self) {
@@ -293,48 +156,6 @@ impl AgentExecutionDriver {
             ));
         }
         Ok(())
-    }
-
-    fn ensure_accepting(&self) -> TalosResult<()> {
-        if self.delivery_is_stopping() {
-            return Err(TalosError::new(
-                ErrorCode::ServiceUnavailable,
-                "Product execution delivery is stopping.",
-            ));
-        }
-        Ok(())
-    }
-
-    pub(super) fn track_admission(
-        &self,
-    ) -> TalosResult<tokio_util::task::task_tracker::TaskTrackerToken> {
-        self.ensure_accepting()?;
-        let admission = self.delivery_tasks.token();
-        self.ensure_accepting()?;
-        Ok(admission)
-    }
-
-    pub(crate) async fn drain_delivery(&self) {
-        self.begin_delivery_drain();
-        self.delivery_tasks.wait().await;
-    }
-
-    pub(super) fn delivery_stop(&self) -> CancellationToken {
-        self.remote_observation_stop.clone()
-    }
-
-    pub(crate) fn spawn_delivery(
-        &self,
-        future: impl std::future::Future<Output = ()> + Send + 'static,
-    ) {
-        self.delivery_tasks.spawn(future);
-    }
-
-    pub(crate) fn has_delivery_stream(&self, session_id: &str) -> bool {
-        self.delivery_streams
-            .lock()
-            .expect("active Timeline stream lock")
-            .contains_key(session_id)
     }
 
     pub(crate) fn harness(&self, key: &ProviderInstanceKey) -> TalosResult<Arc<dyn AgentHarness>> {
@@ -604,170 +425,6 @@ impl AgentExecutionDriver {
         state
             .coordinator_id
             .ok_or_else(TalosError::authorization_denied)
-    }
-
-    #[cfg(test)]
-    pub(crate) async fn start(
-        &self,
-        identity: AgentTurnRef,
-        prepare: impl std::future::Future<Output = TalosResult<AgentRunParams>>,
-    ) -> TalosResult<oneshot::Receiver<TalosResult<AgentRunSettlement>>> {
-        self.start_with_hook(identity, prepare, None).await
-    }
-
-    pub(crate) async fn start_with_hook(
-        &self,
-        identity: AgentTurnRef,
-        prepare: impl std::future::Future<Output = TalosResult<AgentRunParams>>,
-        before_commit: Option<super::TurnBeforeCommit>,
-    ) -> TalosResult<oneshot::Receiver<TalosResult<AgentRunSettlement>>> {
-        self.start_turn_run(
-            identity,
-            RunAdmission::NewTurn,
-            None,
-            None,
-            before_commit,
-            prepare,
-        )
-        .await
-    }
-
-    pub(crate) async fn start_with_admission(
-        &self,
-        identity: AgentTurnRef,
-        admission: RunAdmission,
-        prepare: impl std::future::Future<Output = TalosResult<AgentRunParams>>,
-    ) -> TalosResult<oneshot::Receiver<TalosResult<AgentRunSettlement>>> {
-        self.start_turn_run(identity, admission, None, None, None, prepare)
-            .await
-    }
-
-    pub(crate) async fn start_bound(
-        &self,
-        binding: &Arc<BoundSession>,
-        mut params: AgentRunParams,
-        bind: LocalResourceBinder,
-        before_commit: Option<super::TurnBeforeCommit>,
-    ) -> TalosResult<oneshot::Receiver<TalosResult<AgentRunSettlement>>> {
-        if params.context.session.session_id != binding.context.session.session_id
-            || params.context.turn_id.is_empty()
-            || params.intent != agent_protocol::AgentRunIntent::Start
-        {
-            return Err(TalosError::new(
-                ErrorCode::InvalidRequest,
-                "Invalid bound Session Turn.",
-            ));
-        }
-        params.context = AgentContext {
-            turn_id: params.context.turn_id,
-            history_cursor: Some(
-                self.durable_state(&binding.context.session)
-                    .await?
-                    .history_cursor,
-            ),
-            ..binding.context.clone()
-        };
-        params.validate()?;
-        let identity = params.context.identity();
-        self.start_turn_run(
-            identity,
-            RunAdmission::NewTurn,
-            Some(binding),
-            Some(bind),
-            before_commit,
-            async { Ok(params) },
-        )
-        .await
-    }
-
-    pub(crate) async fn compact(
-        &self,
-        identity: AgentTurnRef,
-        prepare: impl std::future::Future<Output = TalosResult<AgentContext>>,
-    ) -> TalosResult<TalosResult<()>> {
-        self.compact_run(identity, prepare).await
-    }
-
-    pub(crate) fn terminal_commit_waiter(
-        &self,
-        identity: &AgentTurnRef,
-    ) -> Option<watch::Receiver<bool>> {
-        self.delivery_streams
-            .lock()
-            .expect("active Timeline stream lock")
-            .get(&identity.session_id)
-            .filter(|active| active.identity == *identity)
-            .map(|active| active.terminal_commit_tx.subscribe())
-    }
-
-    #[cfg(test)]
-    pub(crate) fn has_active_turn(&self, identity: &AgentTurnRef) -> bool {
-        self.session_gate.is_turn_active(identity)
-            || self
-                .delivery_streams
-                .lock()
-                .expect("active Timeline stream lock")
-                .get(&identity.session_id)
-                .is_some_and(|active| active.identity == *identity)
-    }
-
-    pub(crate) async fn wait_for_terminal_commit(
-        mut waiter: watch::Receiver<bool>,
-    ) -> TalosResult<()> {
-        loop {
-            if *waiter.borrow_and_update() {
-                return Ok(());
-            }
-            waiter.changed().await.map_err(|_| {
-                TalosError::internal(
-                    "Agent Timeline writer stopped before terminal settlement became durable",
-                )
-            })?;
-        }
-    }
-
-    pub(crate) async fn admit_running_input(
-        &self,
-        session: &talos_store::session::SessionRecord,
-        params: AgentInputParams,
-    ) -> TalosResult<()> {
-        self.ensure_active()?;
-        let scope = self.sessions.build_agent_session_context(session).await?;
-        let identity = params.identity.clone();
-        self.admit_input(params, self.peer_id().as_deref())
-            .await??
-            .permit
-            .consume()
-            .await?;
-        if let Err(error) = self.deliver_events(&scope).await {
-            self.report_warning(&identity, error).await;
-        }
-        Ok(())
-    }
-
-    pub(super) async fn wait_for_admission(&self, session: &str) {
-        self.session_gate.wait_for_admission(session).await;
-    }
-
-    pub(super) fn register_stream(&self, stream: ActiveTimelineStream) {
-        let mut streams = self
-            .delivery_streams
-            .lock()
-            .expect("active Timeline stream lock");
-        streams.insert(stream.identity.session_id.clone(), stream);
-    }
-
-    pub(super) fn remove_stream(&self, stream: &ActiveTimelineStream) {
-        let mut streams = self
-            .delivery_streams
-            .lock()
-            .expect("active Timeline stream lock");
-        if streams
-            .get(&stream.identity.session_id)
-            .is_some_and(|current| current.execution_id == stream.execution_id)
-        {
-            streams.remove(&stream.identity.session_id);
-        }
     }
 
     #[cfg(any(test, feature = "test-support"))]

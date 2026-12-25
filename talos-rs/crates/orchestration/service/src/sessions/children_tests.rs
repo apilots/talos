@@ -378,13 +378,13 @@ async fn replayed_spawn_projects_child_history_before_the_first_page_request() {
             services.capabilities.environment.clone(),
         ),
     );
-    let driver = crate::turns::AgentExecutionDriver::new(
+    let turns = Arc::new(crate::turns::TurnService::new(
         services.capabilities.clone(),
         event_service.clone(),
         services.sessions.clone(),
-    );
-    let turns = crate::turns::TurnService::new(driver.clone(), Default::default()).shared();
-    driver.deliver_events(&scope).await.unwrap();
+        Default::default(),
+    ));
+    turns.deliver_events(&scope).await.unwrap();
     let row = services.record(&child.session_id).await;
     assert_eq!(row.provider_kind, scope.provider_kind);
     assert_eq!(row.bound_agent_id, scope.bound_agent_id);

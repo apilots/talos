@@ -43,14 +43,10 @@ impl AutomationHarness {
         queue: SessionMessageQueueService,
         skills: Arc<dyn AutomationSkillResolver>,
     ) -> Self {
-        let mut execution = self.turns.execution.clone();
-        execution.message_queue = queue;
-        execution.child_observer = Default::default();
-        let turns =
-            TurnService::new(execution, Arc::new(agent_protocol::KeyedLocks::default())).shared();
-        if let Some(owner) = self.turns.session_owner() {
-            turns.set_session_owner(owner);
-        }
+        let mut turns = (*self.turns).clone();
+        turns.queue = crate::turns::queue::TurnQueue::new(queue);
+        turns.execution_gate = Arc::new(agent_protocol::KeyedLocks::default());
+        let turns = Arc::new(turns);
         let automation = Arc::new(SessionAutomationService::new(
             self.automation.store.clone(),
             self.automation.execution.clone(),
@@ -68,12 +64,10 @@ impl AutomationHarness {
         }
     }
     pub fn with_session_owner(&self, owner: talos_run_control::SessionOwner) -> Self {
-        let mut execution = self.turns.execution.clone();
-        execution.session_owner = Arc::new(std::sync::RwLock::new(Some(owner.clone())));
-        execution.child_observer = Default::default();
-        let turns =
-            TurnService::new(execution, Arc::new(agent_protocol::KeyedLocks::default())).shared();
-        turns.set_session_owner(owner);
+        let mut turns = (*self.turns).clone();
+        turns.core.session_owner = Arc::new(std::sync::RwLock::new(Some(owner)));
+        turns.execution_gate = Arc::new(agent_protocol::KeyedLocks::default());
+        let turns = Arc::new(turns);
         let skills = self
             .automation
             .resolver
@@ -201,6 +195,7 @@ impl AutomationHarness {
     pub async fn continue_goal(&self, id: &str, explicit: bool) -> TalosResult<()> {
         let binding = self
             .turns
+            .core
             .bind_session(self.context(id).await?, &self.peer)?;
         self.policy()
             .continue_goal(
@@ -214,6 +209,7 @@ impl AutomationHarness {
     pub async fn dispatch(&self, id: &str) -> TalosResult<()> {
         let binding = self
             .turns
+            .core
             .bind_session(self.context(id).await?, &self.peer)?;
         self.policy()
             .advance_loop_queue(&binding, &Self::binder())

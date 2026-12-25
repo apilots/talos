@@ -123,7 +123,7 @@ impl ResourceBindings {
         context: &AgentSessionContext,
     ) -> TalosResult<Box<dyn Send>> {
         if let Some(host) = self.host.get().and_then(std::sync::Weak::upgrade) {
-            host.driver()?.ensure_active()?;
+            host.driver()?.core.ensure_active()?;
         }
         let local = self
             .local

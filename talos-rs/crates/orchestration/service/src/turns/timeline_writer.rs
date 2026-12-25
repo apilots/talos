@@ -1,6 +1,6 @@
 //! Live notifications wake the same delivery loop used for reconnects.
-use super::driver::ActiveTimelineStream;
-use super::AgentExecutionDriver;
+use super::delivery::ActiveTimelineStream;
+use super::TurnService;
 use agent_protocol::{
     AgentExecutionSettlement, AgentProgressEventReceiver, AgentRunSettlement,
     AgentRunSettlementReceiver, AgentSessionEventsParams,
@@ -8,7 +8,7 @@ use agent_protocol::{
 use talos_agent_api::AgentEventPayload;
 use talos_error::{TalosError, TalosResult};
 
-impl AgentExecutionDriver {
+impl TurnService {
     pub(super) async fn drive(
         &self,
         active: ActiveTimelineStream,
@@ -59,12 +59,14 @@ impl AgentExecutionDriver {
         error: &TalosError,
     ) -> TalosResult<AgentRunSettlement> {
         let mut after_cursor = self
+            .delivery
             .event_service
             .cursor_before_event(&active.identity, active.admitted_through.max(1))
             .await?;
         let mut attempts = 0;
         while attempts < 50 {
             let page = self
+                .core
                 .read_session_events(AgentSessionEventsParams {
                     session: active.session.clone(),
                     after_cursor: after_cursor.clone(),

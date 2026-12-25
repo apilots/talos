@@ -1,6 +1,6 @@
 //! Direct admission for both trusted Kernel calls and authenticated client requests.
 use crate::turns::queue::LocalInputSource;
-use crate::turns::{AgentExecutionDriver, QueueResourceBinder};
+use crate::turns::{ExecutionCore, QueueResourceBinder, TurnService};
 use agent_protocol::{AgentContext, AgentInputParams, SessionInputOrigin};
 use sha2::{Digest, Sha256};
 use std::{sync::Arc, time::Duration};
@@ -220,7 +220,9 @@ impl super::SessionToolControl {
             .ok_or_else(TalosError::authorization_denied)?;
         let caller = caller.binding;
         let execution = host.driver()?;
-        let peer = execution.active_caller_peer(&caller, &request.caller)?;
+        let peer = execution
+            .core
+            .active_caller_peer(&caller, &request.caller)?;
         let bind = host.local_resources();
         execution
             .send_direct(None, &peer, send, Arc::new(move |session, _| bind(session)))
@@ -229,23 +231,23 @@ impl super::SessionToolControl {
     }
 }
 
-impl AgentExecutionDriver {
+impl TurnService {
     pub(crate) async fn session_send_command(
         &self,
         mut context: AgentContext,
         owner: String,
         request: SessionSendRequest,
     ) -> TalosResult<SessionSendResponse> {
-        let peer = self.require_peer_id()?;
-        Self::validate_coordinator_id(&peer)?;
-        context.session = self.validate_local_session(context.session, true)?;
-        let binder = self.default_binder();
+        let peer = self.core.require_peer_id()?;
+        ExecutionCore::validate_coordinator_id(&peer)?;
+        context.session = self.core.validate_local_session(context.session, true)?;
+        let binder = self.core.default_binder();
         let bind: QueueResourceBinder = Arc::new(move |session, _| binder(session));
-        self.session_send(context, &peer, owner, request, bind)
+        self.session_send_with_context(context, &peer, owner, request, bind)
             .await
     }
 
-    pub(crate) async fn session_send(
+    pub(crate) async fn session_send_with_context(
         &self,
         context: AgentContext,
         peer: &str,
@@ -259,8 +261,9 @@ impl AgentExecutionDriver {
         {
             return Err(TalosError::authorization_denied());
         }
-        self.authorize_queue(&context.session)?;
+        self.core.authorize_queue(&context.session)?;
         let store = self
+            .core
             .execution_store
             .as_ref()
             .ok_or_else(TalosError::authorization_denied)?;
@@ -276,11 +279,12 @@ impl AgentExecutionDriver {
         bind: QueueResourceBinder,
     ) -> TalosResult<SessionSendResponse> {
         let store = self
+            .core
             .execution_store
             .as_ref()
             .ok_or_else(TalosError::authorization_denied)?;
         let id = &send.origin.target_session_id;
-        if self.management_targets.is_some() {
+        if self.core.is_management_only() {
             return Err(TalosError::authorization_denied());
         }
         let response = |turn| SessionSendResponse {
@@ -301,14 +305,11 @@ impl AgentExecutionDriver {
                 .map(|state| &state.binding)
                 .or_else(|| context.as_ref().map(|client| &client.session))
                 .ok_or_else(TalosError::authorization_denied)?;
-            self.authorize_queue(session)?;
+            self.core.authorize_queue(session)?;
             if let Some(turn) = store.accepted_session_input(&send.origin).await? {
                 return Ok(response(turn));
             }
-            let ownership = self
-                .session_owner_opt()
-                .map(|owner| owner.pin(id))
-                .transpose()?;
+            let ownership = self.core.pin_session(id)?;
             let context = if let Some(client) = &context {
                 client.clone()
             } else if let Some(record) = self.sessions.load_binding(id).await? {
@@ -335,7 +336,7 @@ impl AgentExecutionDriver {
             {
                 return Err(TalosError::authorization_denied());
             }
-            let binding = self.reuse_or_bind_session(context, peer)?;
+            let binding = self.core.reuse_or_bind_session(context, peer)?;
             if target.as_ref().is_some_and(|state| {
                 state.active_turn_id.is_some()
                     && state.active_turn_state != Some(ActiveTurnState::Running)

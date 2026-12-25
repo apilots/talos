@@ -97,8 +97,13 @@ async fn running_parent(
         &capabilities,
     ));
     let events = Arc::new(crate::TimelineEventService::new(session_store));
-    let driver = crate::turns::AgentExecutionDriver::new(capabilities, events, sessions);
-    host.install_driver(driver);
+    let turns = Arc::new(crate::turns::TurnService::new(
+        capabilities,
+        events,
+        sessions,
+        Default::default(),
+    ));
+    host.install_driver(turns);
     let caller = AgentCaller {
         provider_kind: talos_types::AgentProviderKind::Kernel,
         bound_agent_id: Some(TEST_AGENT_ID.into()),
@@ -348,6 +353,7 @@ async fn child_spawn_reuses_the_bound_session_and_follow_up_excludes_competitors
         while !_host
             .execution()
             .unwrap()
+            .core
             .durable_state(&scope)
             .await
             .unwrap()
@@ -485,6 +491,7 @@ async fn child_waiting_interrupt_clears_its_durable_continuation() {
     let _peer = host
         .execution()
         .unwrap()
+        .core
         .active_caller_peer(&service.session, &caller)
         .unwrap();
     let mut params = run_params(AgentTurnRef::new("waiting-child", "wait"), "w");
@@ -601,8 +608,13 @@ async fn ordinary_kernel_session_subagent_omits_bound_agent_id_while_dedicated_r
         &capabilities,
     ));
     let events = Arc::new(crate::TimelineEventService::new(session_store));
-    let driver = crate::turns::AgentExecutionDriver::new(capabilities, events, sessions);
-    host.install_driver(driver);
+    let turns = Arc::new(crate::turns::TurnService::new(
+        capabilities,
+        events,
+        sessions,
+        Default::default(),
+    ));
+    host.install_driver(turns);
 
     let caller = AgentCaller {
         provider_kind: AgentProviderKind::Kernel,

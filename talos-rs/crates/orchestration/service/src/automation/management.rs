@@ -9,15 +9,18 @@ impl SessionAutomationService {
         mut context: AgentContext,
         command: AutomationCommand,
     ) -> TalosResult<AutomationReply> {
-        let peer = self.turns.require_peer_id()?;
+        let peer = self.turns.core.require_peer_id()?;
         if uuid::Uuid::parse_str(&peer).is_err() {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
                 "Agent request is invalid",
             ));
         }
-        context.session = self.turns.validate_local_session(context.session, false)?;
-        let binder = self.turns.default_binder();
+        context.session = self
+            .turns
+            .core
+            .validate_local_session(context.session, false)?;
+        let binder = self.turns.core.default_binder();
         let bind: QueueResourceBinder = Arc::new(move |session, _| binder(session));
         self.automation(context, &peer, bind, command).await
     }
@@ -38,7 +41,7 @@ impl SessionAutomationService {
             None
         };
         let id = &context.session.session_id;
-        self.turns.authorize_queue(&context.session)?;
+        self.turns.core.authorize_queue(&context.session)?;
         if owner.is_empty() || !matches!(context.tree_identity, SessionTreeIdentity::Primary) {
             return Err(TalosError::authorization_denied());
         }
@@ -77,7 +80,7 @@ impl SessionAutomationService {
                     })
                     .await;
                 }
-                self.turns.authorize_queue(&context.session)?;
+                self.turns.core.authorize_queue(&context.session)?;
             }
             Action::List(request) => {
                 if request.session_id.as_ref().is_some_and(|key| key != id) {
@@ -85,7 +88,7 @@ impl SessionAutomationService {
                 }
                 list = Some(self.store.list(&owner, remote, &request).await?);
             }
-            Action::Execute(action) if self.turns.is_management_only() => {
+            Action::Execute(action) if self.turns.core.is_management_only() => {
                 if !matches!(
                     &action,
                     AutomationAction::Goal {
@@ -112,20 +115,23 @@ impl SessionAutomationService {
                 // prefer the authenticated settings over an older queue handle.
                 let binding = if self
                     .turns
+                    .core
                     .durable_state(&context.session)
                     .await?
                     .active_turn
                     .is_some()
                 {
-                    self.turns.reuse_or_bind_session(context.clone(), peer)?
+                    self.turns
+                        .core
+                        .reuse_or_bind_session(context.clone(), peer)?
                 } else {
-                    self.turns.bind_session(context.clone(), peer)?
+                    self.turns.core.bind_session(context.clone(), peer)?
                 };
                 self.store
                     .register_session(&owner, binding.context(), remote, &binding.peer)
                     .await?;
                 result = Some(self.execute_user(&binding, &bind, action).await?);
-                self.turns.notify_queue(id);
+                self.turns.queue.notify(id);
             }
         }
         let snapshot = self.snapshot(id).await?;

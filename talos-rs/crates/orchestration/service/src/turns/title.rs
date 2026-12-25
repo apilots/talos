@@ -12,13 +12,9 @@ impl TurnService {
         if !fact.completed {
             return Ok(());
         }
-        let context = self
-            .execution
-            .sessions
-            .build_agent_session_context(session)
-            .await?;
+        let context = self.sessions.build_agent_session_context(session).await?;
         let result = self
-            .execution
+            .core
             .generate_session_title(agent_protocol::AgentSessionTitleParams {
                 // Execution store deduplicates live completion and recovery after an interrupted call.
                 mode: agent_protocol::AgentSessionTitleMode::Generate,
@@ -37,17 +33,13 @@ impl TurnService {
                         | talos_error::ErrorCode::InvalidRequest
                 ) =>
             {
-                self.execution
-                    .report_settlement_warning(fact, error)
-                    .await?;
+                self.report_settlement_warning(fact, error).await?;
                 return Ok(());
             }
             Err(error) => return Err(error),
         };
         if let agent_protocol::AgentSessionTitleOutcome::Failed { error } = result.outcome {
-            self.execution
-                .publish_settlement_warning(fact, error)
-                .await?;
+            self.publish_settlement_warning(fact, error).await?;
         }
         Ok(())
     }

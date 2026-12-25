@@ -36,10 +36,10 @@ async fn failed_and_dropped_admission_permit_immediately_allow_next_start_retry_
     if let Some(waiter) = harness
         .service
         .turns()
-        .execution
+        .delivery
         .terminal_commit_waiter(&AgentTurnRef::new("s1", &started.turn_id))
     {
-        crate::turns::AgentExecutionDriver::wait_for_terminal_commit(waiter)
+        crate::turns::DeliveryTracker::wait_for_terminal_commit(waiter)
             .await
             .unwrap();
     }
@@ -61,10 +61,10 @@ async fn failed_and_dropped_admission_permit_immediately_allow_next_start_retry_
     if let Some(waiter) = harness
         .service
         .turns()
-        .execution
+        .delivery
         .terminal_commit_waiter(&AgentTurnRef::new("s1", &failed_turn.turn_id))
     {
-        crate::turns::AgentExecutionDriver::wait_for_terminal_commit(waiter)
+        crate::turns::DeliveryTracker::wait_for_terminal_commit(waiter)
             .await
             .unwrap();
     }
@@ -112,10 +112,10 @@ async fn failed_and_dropped_admission_permit_immediately_allow_next_start_retry_
     if let Some(waiter) = harness
         .service
         .turns()
-        .execution
+        .delivery
         .terminal_commit_waiter(&AgentTurnRef::new("s1", &retried.turn_id))
     {
-        crate::turns::AgentExecutionDriver::wait_for_terminal_commit(waiter)
+        crate::turns::DeliveryTracker::wait_for_terminal_commit(waiter)
             .await
             .unwrap();
     }
@@ -163,7 +163,7 @@ async fn failed_and_dropped_admission_permit_immediately_allow_next_start_retry_
     let kernel_harness = harness
         .service
         .turns()
-        .execution
+        .core
         .harness(&talos_agent::ProviderInstanceKey::Shared(
             talos_types::AgentProviderKind::Kernel,
         ))
@@ -350,10 +350,10 @@ async fn queue_owned_dispatch_holds_session_gate_excluding_start_and_clear() {
     if let Some(waiter) = harness
         .service
         .turns()
-        .execution
+        .delivery
         .terminal_commit_waiter(&AgentTurnRef::new("s1", &second_turn_id))
     {
-        crate::turns::AgentExecutionDriver::wait_for_terminal_commit(waiter)
+        crate::turns::DeliveryTracker::wait_for_terminal_commit(waiter)
             .await
             .unwrap();
     }
@@ -498,7 +498,7 @@ async fn cancel_waiting_and_continuation_serialize_via_session_gate() {
                 && harness
                     .service
                     .turns()
-                    .execution
+                    .delivery
                     .terminal_commit_waiter(&turn1_ref)
                     .is_none()
             {
@@ -554,6 +554,7 @@ async fn cancel_waiting_and_continuation_serialize_via_session_gate() {
     let dream_err = harness
         .service
         .turns()
+        .core
         .form_dream_memory(agent_protocol::DreamMemoryParams {
             session: scope,
             after_cursor: None,
@@ -615,7 +616,7 @@ async fn cancel_waiting_and_continuation_serialize_via_session_gate() {
                 && harness
                     .service
                     .turns()
-                    .execution
+                    .delivery
                     .terminal_commit_waiter(&turn2_ref)
                     .is_none()
             {
@@ -820,6 +821,7 @@ async fn unconfirmed_maintenance_cleanup_marks_session_gate_and_persists_across_
     let dream_err = harness
         .service
         .turns()
+        .core
         .form_dream_memory(agent_protocol::DreamMemoryParams {
             session: scope.clone(),
             after_cursor: None,

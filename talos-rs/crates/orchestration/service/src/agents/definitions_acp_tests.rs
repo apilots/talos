@@ -237,9 +237,14 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
         &capabilities,
     ));
     let events = Arc::new(crate::TimelineEventService::new(session_store));
-    let driver = crate::turns::AgentExecutionDriver::new(capabilities, events, sessions);
-    driver.disable_product_delivery();
-    host.install_driver(driver);
+    let turns = Arc::new(crate::turns::TurnService::new(
+        capabilities,
+        events,
+        sessions,
+        Default::default(),
+    ));
+    turns.delivery.disable_product_delivery();
+    host.install_driver(turns);
     let driver = host.execution().unwrap();
     for (id, kind) in providers {
         if default_provider_command(kind).is_none() {
@@ -424,6 +429,7 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
             result.unwrap();
             if index == 1 {
                 let title = driver
+                    .core
                     .generate_session_title(AgentSessionTitleParams {
                         session: params.context.session.clone(),
                         identity: params.context.identity(),
@@ -466,6 +472,7 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
             .unwrap_err()
             .is_code(ErrorCode::SessionHeld));
         assert!(driver
+            .core
             .fork_session_history(agent_protocol::AgentSessionForkParams {
                 target: agent_protocol::AgentSessionContext {
                     session_id: format!("{id}-fork"),

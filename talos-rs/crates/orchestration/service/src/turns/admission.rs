@@ -1,19 +1,19 @@
 use std::future::Future;
+use std::sync::Arc;
 
 use agent_protocol::{
     AgentContext, AgentHarness, AgentProgressEventReceiver, AgentRunExecution, AgentRunParams,
     AgentRunSettlement, AgentRunSettlementReceiver, AgentSessionContext,
 };
-use talos_agent::ProviderInstanceKey;
 use talos_agent_api::{AgentEventPayload, AgentTurnRef};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use tokio::sync::{oneshot, watch};
 
-use super::driver::{execution_unavailable, invalid_request, ActiveTimelineStream};
+use super::delivery::{next_execution_id, ActiveTimelineStream};
+use super::driver::{execution_unavailable, invalid_request};
 use super::session_gate::{self, IngressReservation, RunAdmission};
 use super::settlement::confirms_cleanup;
-use super::BoundSession;
-use super::{session_instance_key, AgentExecutionDriver};
+use super::{session_instance_key, BoundSession, ExecutionCore, TurnService};
 use crate::turns::LocalResourceBinder;
 
 struct PreparedRun {
@@ -24,9 +24,90 @@ struct PreparedRun {
     reservation: session_gate::Reservation,
 }
 
-use std::sync::Arc;
+impl TurnService {
+    #[cfg(test)]
+    pub(crate) async fn start(
+        &self,
+        identity: AgentTurnRef,
+        prepare: impl Future<Output = TalosResult<AgentRunParams>>,
+    ) -> TalosResult<oneshot::Receiver<TalosResult<AgentRunSettlement>>> {
+        self.start_with_hook(identity, prepare, None).await
+    }
 
-impl AgentExecutionDriver {
+    pub(crate) async fn start_with_hook(
+        &self,
+        identity: AgentTurnRef,
+        prepare: impl Future<Output = TalosResult<AgentRunParams>>,
+        before_commit: Option<super::TurnBeforeCommit>,
+    ) -> TalosResult<oneshot::Receiver<TalosResult<AgentRunSettlement>>> {
+        self.start_turn_run(
+            identity,
+            RunAdmission::NewTurn,
+            None,
+            None,
+            before_commit,
+            prepare,
+        )
+        .await
+    }
+
+    pub(crate) async fn start_with_admission(
+        &self,
+        identity: AgentTurnRef,
+        admission: RunAdmission,
+        prepare: impl Future<Output = TalosResult<AgentRunParams>>,
+    ) -> TalosResult<oneshot::Receiver<TalosResult<AgentRunSettlement>>> {
+        self.start_turn_run(identity, admission, None, None, None, prepare)
+            .await
+    }
+
+    pub(crate) async fn start_bound(
+        &self,
+        binding: &Arc<BoundSession>,
+        mut params: AgentRunParams,
+        bind: LocalResourceBinder,
+        before_commit: Option<super::TurnBeforeCommit>,
+    ) -> TalosResult<oneshot::Receiver<TalosResult<AgentRunSettlement>>> {
+        if params.context.session.session_id != binding.context.session.session_id
+            || params.context.turn_id.is_empty()
+            || params.intent != agent_protocol::AgentRunIntent::Start
+        {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Invalid bound Session Turn.",
+            ));
+        }
+        params.context = AgentContext {
+            turn_id: params.context.turn_id,
+            history_cursor: Some(
+                self.core
+                    .durable_state(&binding.context.session)
+                    .await?
+                    .history_cursor,
+            ),
+            ..binding.context.clone()
+        };
+        params.validate()?;
+        let identity = params.context.identity();
+        self.start_turn_run(
+            identity,
+            RunAdmission::NewTurn,
+            Some(binding),
+            Some(bind),
+            before_commit,
+            async { Ok(params) },
+        )
+        .await
+    }
+
+    pub(crate) async fn compact(
+        &self,
+        identity: AgentTurnRef,
+        prepare: impl Future<Output = TalosResult<AgentContext>>,
+    ) -> TalosResult<TalosResult<()>> {
+        self.compact_run(identity, prepare).await
+    }
+
     pub(super) async fn start_turn_run(
         &self,
         identity: AgentTurnRef,
@@ -36,11 +117,12 @@ impl AgentExecutionDriver {
         before_commit: Option<super::TurnBeforeCommit>,
         prepare: impl Future<Output = TalosResult<AgentRunParams>>,
     ) -> TalosResult<oneshot::Receiver<TalosResult<AgentRunSettlement>>> {
-        self.ensure_active()?;
-        if self.harnesses.is_none() || self.execution_store.is_none() {
+        self.core.ensure_active()?;
+        if self.core.harnesses.is_none() || self.core.execution_store.is_none() {
             return Err(execution_unavailable());
         }
         let ingress = self
+            .core
             .session_gate
             .reserve_turn_ingress(&identity, admission)?;
         let token = ingress.token();
@@ -56,22 +138,25 @@ impl AgentExecutionDriver {
                 if binding.owner.is_some() {
                     return Err(TalosError::authorization_denied());
                 }
-                self.session_gate.ensure_current(binding)?;
-                self.harness(&session_instance_key(&params.context.session))?;
-                self.session_gate
+                self.core.session_gate.ensure_current(binding)?;
+                self.core
+                    .harness(&session_instance_key(&params.context.session))?;
+                self.core
+                    .session_gate
                     .check_owner(&params.context.session, None)?;
             } else {
-                params.context.session =
-                    self.validate_local_session(params.context.session, true)?;
+                params.context.session = self
+                    .core
+                    .validate_local_session(params.context.session, true)?;
             }
             if params.automation_origin.is_some() && binding.is_none() {
                 return Err(TalosError::authorization_denied());
             }
             let coordinator = match binding {
                 Some(binding) => binding.peer.clone(),
-                None => self.require_peer_id()?,
+                None => self.core.require_peer_id()?,
             };
-            Self::validate_coordinator_id(&coordinator)?;
+            ExecutionCore::validate_coordinator_id(&coordinator)?;
 
             if let Some(execution) = self.replay_admitted(&params, &coordinator).await? {
                 return self
@@ -99,10 +184,12 @@ impl AgentExecutionDriver {
             }
             let bound = match binding {
                 Some(binding) => {
-                    self.session_gate.ensure_current(binding)?;
+                    self.core.session_gate.ensure_current(binding)?;
                     binding.clone()
                 }
-                None => self.bind_resolved_session(params.context.clone(), &coordinator)?,
+                None => self
+                    .core
+                    .bind_resolved_session(params.context.clone(), &coordinator)?,
             };
             let _before_commit_guard = if let Some(check) = before_commit {
                 Some(check(bound.context(), &coordinator).await?)
@@ -110,7 +197,7 @@ impl AgentExecutionDriver {
                 None
             };
             prepared.reservation.execution = Some(bound);
-            let bind = bind_override.unwrap_or_else(|| self.default_binder());
+            let bind = bind_override.unwrap_or_else(|| self.core.default_binder());
             let resource_guard = bind(&prepared.session).await?;
             #[cfg(any(test, feature = "test-support"))]
             let is_queued = params
@@ -121,7 +208,7 @@ impl AgentExecutionDriver {
             let mut execution = prepared.harness.start(params).await?;
             #[cfg(any(test, feature = "test-support"))]
             if !is_queued {
-                if let Some(faults) = &self.test_faults {
+                if let Some(faults) = &self.core.test_faults {
                     faults.apply_start_fault(&mut execution);
                 }
             }
@@ -135,11 +222,12 @@ impl AgentExecutionDriver {
         identity: AgentTurnRef,
         prepare: impl Future<Output = TalosResult<AgentContext>>,
     ) -> TalosResult<TalosResult<()>> {
-        self.ensure_active()?;
-        if self.harnesses.is_none() || self.execution_store.is_none() {
+        self.core.ensure_active()?;
+        if self.core.harnesses.is_none() || self.core.execution_store.is_none() {
             return Err(execution_unavailable());
         }
         let ingress = self
+            .core
             .session_gate
             .reserve_turn_ingress(&identity, RunAdmission::NewTurn)?;
         let token = ingress.token();
@@ -148,13 +236,13 @@ impl AgentExecutionDriver {
             if context.turn_id.is_empty() {
                 return Err(invalid_request());
             }
-            context.session = self.validate_local_session(context.session, true)?;
-            let coordinator = self.require_peer_id()?;
-            Self::validate_coordinator_id(&coordinator)?;
+            context.session = self.core.validate_local_session(context.session, true)?;
+            let coordinator = self.core.require_peer_id()?;
+            ExecutionCore::validate_coordinator_id(&coordinator)?;
             let prepared = self
                 .prepare_run(&context, RunAdmission::NewTurn, &coordinator)
                 .await?;
-            let bind = self.default_binder();
+            let bind = self.core.default_binder();
             let resource_guard = bind(&prepared.session).await?;
             let execution = prepared.harness.compact_session(context).await?;
             let [_started] = execution.admission.events.as_slice() else {
@@ -193,32 +281,33 @@ impl AgentExecutionDriver {
         admission: RunAdmission,
         coordinator: &str,
     ) -> TalosResult<PreparedRun> {
-        self.ensure_active()?;
-        let ownership = self
-            .session_owner_opt()
-            .map(|owner| owner.pin(&context.session.session_id))
-            .transpose()?;
+        self.core.ensure_active()?;
+        let ownership = self.core.pin_session(&context.session.session_id)?;
         let identity = context.identity();
         let key = session_instance_key(&context.session);
-        let harness = self.harness(&key)?;
+        let harness = self.core.harness(&key)?;
         if matches!(admission, RunAdmission::Continuation) {
-            self.session_gate.confirm_orphan_cleanup(
+            self.core.session_gate.confirm_orphan_cleanup(
                 context.session.provider_kind,
                 context.session.bound_agent_id.as_deref(),
                 &identity,
                 coordinator,
-                || !self.holds_turn(&identity),
+                || !self.core.holds_turn(&identity),
             )?;
         }
-        let expected = self.durable_state(&context.session).await?.history_cursor;
-        let reservation = self.session_gate.reserve(
+        let expected = self
+            .core
+            .durable_state(&context.session)
+            .await?
+            .history_cursor;
+        let reservation = self.core.session_gate.reserve(
             &context.session,
             &identity,
             coordinator,
             &expected,
             admission,
         )?;
-        self.ensure_active()?;
+        self.core.ensure_active()?;
         Ok(PreparedRun {
             harness,
             session: context.session.clone(),
@@ -248,10 +337,6 @@ impl AgentExecutionDriver {
             mut reservation,
         } = prepared;
         let identity = caller.turn_ref();
-        let key = ProviderInstanceKey::for_session(
-            caller.provider_kind,
-            caller.bound_agent_id.as_deref(),
-        );
         let AgentRunExecution {
             admission,
             events,
@@ -266,23 +351,15 @@ impl AgentExecutionDriver {
             })?
             .sequence;
 
-        self.ensure_active()?;
+        self.core.ensure_active()?;
         reservation.consuming(&identity)?;
         if let Some(ownership) = &ownership {
             ownership.retain_turn(&identity.turn_id);
         }
-        self.active
-            .lock()
-            .expect("Agent active lock poisoned")
-            .insert((
-                key.clone(),
-                identity.session_id.clone(),
-                identity.turn_id.clone(),
-            ));
 
         let consumed = tokio::select! {
             biased;
-            _ = self.stopped.cancelled() => None,
+            _ = self.core.stopped.cancelled() => None,
             result = admission.permit.consume() => Some(result),
         };
         match consumed {
@@ -290,16 +367,10 @@ impl AgentExecutionDriver {
                 ingress.release_if_handed_off();
             }
             Some(Err(error)) => {
-                if error.is_code(ErrorCode::RunCleanupUnconfirmed) {
-                    self.cleanup_failure
-                        .lock()
-                        .expect("Agent cleanup lock poisoned")
-                        .get_or_insert(error.clone());
-                }
                 match harness.read_session_execution_state(session.clone()).await {
                     Ok(None) if error.is_code(ErrorCode::SessionBudgetExceeded) => {
                         reservation.rollback();
-                        self.release_turn(&identity);
+                        self.core.release_turn(&identity);
                     }
                     Ok(Some(state))
                         if state.active_turn.is_none()
@@ -307,8 +378,8 @@ impl AgentExecutionDriver {
                                 != Some(identity.turn_id.as_str()) =>
                     {
                         drop(reservation);
-                        self.release_turn(&identity);
-                        if let Err(cleanup) = self.session_gate.reconcile_unadmitted(
+                        self.core.release_turn(&identity);
+                        if let Err(cleanup) = self.core.session_gate.reconcile_unadmitted(
                             &session,
                             &identity,
                             state.history_cursor,
@@ -318,10 +389,6 @@ impl AgentExecutionDriver {
                     }
                     _ => {}
                 }
-                self.active
-                    .lock()
-                    .expect("Agent active lock poisoned")
-                    .remove(&(key, identity.session_id, identity.turn_id));
                 return Err(error);
             }
             None => {
@@ -329,10 +396,6 @@ impl AgentExecutionDriver {
                 let _resources = (ownership, resource_guard, reservation);
                 self.finish_disconnected(&harness, &session, &identity, settlement.recv())
                     .await;
-                self.active
-                    .lock()
-                    .expect("Agent active lock poisoned")
-                    .remove(&(key, identity.session_id, identity.turn_id));
                 return Err(execution_unavailable());
             }
         }
@@ -348,7 +411,6 @@ impl AgentExecutionDriver {
             identity,
             session,
             harness,
-            key,
             events,
             settlement,
             Some((ownership, resource_guard, reservation)),
@@ -383,14 +445,12 @@ impl AgentExecutionDriver {
         {
             self.report_warning(&identity, error).await;
         }
-        let key = session_instance_key(&session);
-        let harness = self.harness(&key)?;
+        let harness = self.core.harness(&session_instance_key(&session))?;
         Ok(self.spawn_drive_task(
             admitted_through,
             identity,
             session,
             harness,
-            key,
             events,
             settlement,
             None,
@@ -405,7 +465,6 @@ impl AgentExecutionDriver {
         identity: AgentTurnRef,
         session: AgentSessionContext,
         harness: Arc<dyn AgentHarness>,
-        key: ProviderInstanceKey,
         events: AgentProgressEventReceiver,
         settlement: AgentRunSettlementReceiver,
         owned: Option<(
@@ -418,28 +477,22 @@ impl AgentExecutionDriver {
         let (completion_tx, completion_rx) = oneshot::channel();
         let (terminal_commit_tx, _terminal_commit_rx) = watch::channel(false);
         let active = ActiveTimelineStream {
-            execution_id: super::driver::next_execution_id(),
+            execution_id: next_execution_id(),
             admitted_through,
             identity: identity.clone(),
             session: session.clone(),
             terminal_commit_tx,
         };
-        self.register_stream(active.clone());
-        let driver = self.clone();
+        self.delivery.register_stream(active.clone());
+        let turns = self.clone();
         let task_active = active.clone();
         let cleanup_session = session.clone();
         let cleanup_identity = identity.clone();
-        let cleanup_harness = harness.clone();
-        let cleanup_key = key.clone();
-        let cleanup_state = std::sync::Arc::new(std::sync::Mutex::new(Some((
-            owned,
-            ingress,
-            cleanup_key,
-            cleanup_harness,
-        ))));
+        let cleanup_state =
+            std::sync::Arc::new(std::sync::Mutex::new(Some((owned, ingress, harness))));
         let task_cleanup = cleanup_state.clone();
         let task = tokio::spawn(async move {
-            driver
+            turns
                 .drive(
                     task_active,
                     events,
@@ -451,8 +504,8 @@ impl AgentExecutionDriver {
                 .await
         });
         let task = tokio_util::task::AbortOnDropHandle::new(task);
-        let driver = self.clone();
-        self.spawn_delivery(async move {
+        let turns = self.clone();
+        self.delivery.spawn(async move {
             let result = match task.await {
                 Ok(result) => result,
                 Err(source) => {
@@ -460,12 +513,12 @@ impl AgentExecutionDriver {
                         "The Agent execution task stopped unexpectedly.",
                         source,
                     );
-                    driver.recover_failed_execution(&active, &error).await
+                    turns.recover_failed_execution(&active, &error).await
                 }
             };
             if let Ok(settlement) = &result {
                 if confirms_cleanup(settlement) {
-                    driver
+                    turns
                         .release_cleanup_state(&cleanup_state, &identity, settlement)
                         .await;
                 }
@@ -473,21 +526,10 @@ impl AgentExecutionDriver {
             if matches!(&result, Ok(AgentRunSettlement::Finished { .. })) {
                 active.terminal_commit_tx.send_replace(true);
             }
-            driver.remove_stream(&active);
-            if let Some((mut remaining_owned, remaining_ingress, remaining_key, _)) =
+            turns.delivery.remove_stream(&active);
+            if let Some((mut remaining_owned, remaining_ingress, _)) =
                 cleanup_state.lock().expect("cleanup state lock").take()
             {
-                if remaining_owned.is_some() {
-                    driver
-                        .active
-                        .lock()
-                        .expect("Agent active lock poisoned")
-                        .remove(&(
-                            remaining_key,
-                            identity.session_id.clone(),
-                            identity.turn_id.clone(),
-                        ));
-                }
                 let _ = remaining_owned.take();
                 drop(remaining_ingress);
             }
@@ -509,9 +551,10 @@ impl AgentExecutionDriver {
         params: &AgentRunParams,
         coordinator: &str,
     ) -> TalosResult<Option<AgentRunExecution>> {
-        let marker = self.session_gate.read(&params.context.session)?;
+        let marker = self.core.session_gate.read(&params.context.session)?;
         if marker.active_turn.is_none() && marker.history_cursor.completed_turn_id.is_some() {
             return self
+                .core
                 .harness(&session_instance_key(&params.context.session))?
                 .replay_admitted_run(params.clone())
                 .await;
@@ -521,7 +564,9 @@ impl AgentExecutionDriver {
         {
             return Ok(None);
         }
-        let harness = self.harness(&session_instance_key(&params.context.session))?;
+        let harness = self
+            .core
+            .harness(&session_instance_key(&params.context.session))?;
         let state = harness
             .read_session_execution_state(params.context.session.clone())
             .await?;
@@ -536,7 +581,7 @@ impl AgentExecutionDriver {
     /// The Session reservation fences other admissions and generation changes.
     /// Rejection drops the unconsumed reservation before any Provider is started.
     async fn validate_retry_attempt(&self, session_id: &str, message_id: &str) -> TalosResult<()> {
-        let store = self.execution_store.as_ref().ok_or_else(|| {
+        let store = self.core.execution_store.as_ref().ok_or_else(|| {
             TalosError::new(
                 ErrorCode::ServiceUnavailable,
                 "Execution history is unavailable.",

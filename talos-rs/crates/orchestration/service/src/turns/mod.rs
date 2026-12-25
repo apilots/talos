@@ -41,7 +41,8 @@ pub(crate) use context::{
     TurnBeforeCommit, TurnRetryParams, TurnSubmission,
 };
 pub use context::{ExecutionCapabilities, LocalResourceBinder};
-pub(crate) use driver::{durable_state_with, session_instance_key, AgentExecutionDriver};
+pub(crate) use delivery::DeliveryTracker;
+pub(crate) use driver::{durable_state_with, session_instance_key, ExecutionCore};
 pub(crate) use git_placement::PlacementAccepted;
 pub(crate) use invocation::create_agent_harness;
 pub(crate) use queue::SessionMessageQueueService;

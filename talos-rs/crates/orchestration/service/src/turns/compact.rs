@@ -32,7 +32,7 @@ impl TurnService {
         identity: AgentTurnRef,
     ) -> TalosResult<SessionInfo> {
         let service = self.clone();
-        await_admission(self.execution.track_admission()?, async move {
+        await_admission(self.delivery.track_admission()?, async move {
             let _ownership = ownership;
             service.compact_session_owned(session, identity).await
         })
@@ -46,9 +46,8 @@ impl TurnService {
     ) -> TalosResult<SessionInfo> {
         let session_id = session.id.clone();
         self.reconcile_session_on_acquisition(&session_id).await?;
-        let sessions = &self.execution.sessions;
+        let sessions = &self.sessions;
         let outcome = self
-            .execution
             .compact(identity.clone(), async move {
                 sessions.build_agent_context(&session, identity).await
             })
@@ -62,7 +61,6 @@ impl TurnService {
         }
         settlement?;
         let record = self
-            .execution
             .sessions
             .load_record(&session_id)
             .await?
@@ -72,6 +70,6 @@ impl TurnService {
                     "Session is unavailable.",
                 )
             })?;
-        self.execution.sessions.session_info(&record).await
+        self.sessions.session_info(&record).await
     }
 }

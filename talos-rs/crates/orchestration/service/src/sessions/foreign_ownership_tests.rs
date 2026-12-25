@@ -155,7 +155,7 @@ async fn seed_orphan_active_turn_and_due_goal(fixture: &Fixture, session_id: &st
         .await
         .unwrap()
         .unwrap();
-    let peer = fixture.service.turns().require_peer_id().unwrap();
+    let peer = fixture.service.turns().core.require_peer_id().unwrap();
     let _reservation = fixture
         .service
         .turns()

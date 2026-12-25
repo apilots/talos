@@ -2,7 +2,6 @@ mod facade;
 mod route;
 mod service;
 
-pub(crate) use route::QueueRoute;
 pub(crate) use service::MessageQueueReservation;
 pub use service::SessionMessageQueueService;
 
@@ -13,8 +12,7 @@ mod tests;
 mod dispatch;
 pub(crate) use dispatch::LocalInputSource;
 
-use crate::turns::BoundSession;
-use crate::turns::{AgentExecutionDriver, QueueResourceBinder};
+use crate::turns::{BoundSession, ExecutionCore, QueueResourceBinder, TurnService};
 use agent_protocol::{AgentContext, QueueCommand, QueueReply};
 use std::{
     collections::HashMap,
@@ -22,11 +20,102 @@ use std::{
     time::Duration,
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_types::{AutomationTurnOrigin, StartTurnResponse};
-use tokio::sync::watch;
+use talos_types::{AutomationTurnOrigin, MessageQueueChangedNotification, StartTurnResponse};
+use tokio::sync::{broadcast, watch};
 
-#[derive(Clone, Default)]
-pub(crate) struct Dispatches(Arc<Mutex<HashMap<String, Arc<SessionDispatch>>>>);
+/// Owns process-local message queue state, dispatch locks, and change notifications.
+#[derive(Clone)]
+pub(crate) struct TurnQueue {
+    pub(crate) messages: SessionMessageQueueService,
+    dispatches: Arc<Mutex<HashMap<String, Arc<SessionDispatch>>>>,
+    changed: broadcast::Sender<MessageQueueChangedNotification>,
+    watching: Arc<Mutex<HashMap<String, bool>>>,
+    revisions: Arc<Mutex<HashMap<String, u64>>>,
+}
+
+impl TurnQueue {
+    pub(crate) fn new(messages: SessionMessageQueueService) -> Self {
+        Self {
+            messages,
+            dispatches: Default::default(),
+            changed: broadcast::channel(128).0,
+            watching: Default::default(),
+            revisions: Default::default(),
+        }
+    }
+
+    pub(crate) fn subscribe_changed(&self) -> broadcast::Receiver<MessageQueueChangedNotification> {
+        self.changed.subscribe()
+    }
+
+    pub(super) fn publish(&self, id: &str, revision: u64) {
+        let mut revisions = self.revisions.lock().expect("queue projection");
+        if changed_revision(&mut revisions, id, revision) {
+            let _ = self.changed.send(MessageQueueChangedNotification {
+                session_id: id.to_owned(),
+                revision,
+            });
+        }
+    }
+
+    pub(crate) fn notify(&self, id: &str) {
+        if let Some(state) = self.dispatches.lock().expect("queue dispatch lock").get(id) {
+            state.notify();
+        }
+    }
+
+    pub(crate) fn forget(&self, session: &str) -> TalosResult<()> {
+        self.messages.clear_session(session)?;
+        self.dispatches
+            .lock()
+            .expect("queue dispatch lock")
+            .remove(session);
+        Ok(())
+    }
+
+    pub(crate) async fn lock_dispatch(&self, session_id: &str) -> QueueDispatchLock {
+        let state = self.dispatch_state(session_id);
+        let pending = state.pending.clone().lock_owned().await;
+        QueueDispatchLock { state, pending }
+    }
+
+    fn dispatch_state(&self, session_id: &str) -> Arc<SessionDispatch> {
+        self.dispatches
+            .lock()
+            .expect("queue dispatch lock")
+            .entry(session_id.to_owned())
+            .or_default()
+            .clone()
+    }
+
+    pub(super) fn try_rearm_watch(&self, id: &str) -> bool {
+        let mut watching = self.watching.lock().expect("queue watches");
+        if let Some(rearm) = watching.get_mut(id) {
+            *rearm = true;
+            return true;
+        }
+        watching.insert(id.to_owned(), false);
+        false
+    }
+
+    pub(super) fn consume_watch_rearm(&self, id: &str) -> bool {
+        let mut watching = self.watching.lock().expect("queue watches");
+        if watching.get(id) == Some(&true) {
+            watching.insert(id.to_owned(), false);
+            true
+        } else {
+            watching.remove(id);
+            false
+        }
+    }
+
+    pub(super) fn has_revision(&self, id: &str) -> bool {
+        self.revisions
+            .lock()
+            .expect("queue revisions")
+            .contains_key(id)
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct Pending {
@@ -70,7 +159,7 @@ impl SessionDispatch {
     }
 }
 
-impl AgentExecutionDriver {
+impl TurnService {
     pub(crate) async fn message_queue_command(
         &self,
         context: AgentContext,
@@ -86,16 +175,17 @@ impl AgentExecutionDriver {
         command: QueueCommand,
         before_commit: Option<crate::turns::QueueBeforeCommit>,
     ) -> TalosResult<QueueReply> {
-        let peer = self.require_peer_id()?;
-        Self::validate_coordinator_id(&peer)?;
-        context.session = self.validate_local_session(context.session, false)?;
-        if self.management_targets.is_some() && !matches!(command, QueueCommand::RefreshBinding) {
+        let peer = self.core.require_peer_id()?;
+        ExecutionCore::validate_coordinator_id(&peer)?;
+        context.session = self.core.validate_local_session(context.session, false)?;
+        if self.core.is_management_only() && !matches!(command, QueueCommand::RefreshBinding) {
             return Err(TalosError::authorization_denied());
         }
-        let binder = self.default_binder();
+        let binder = self.core.default_binder();
         let bind: QueueResourceBinder = Arc::new(move |session, _| binder(session));
         #[cfg(any(test, feature = "test-support"))]
         let delivery = self
+            .core
             .test_faults
             .as_ref()
             .and_then(|faults| faults.queue_delivery.as_ref())
@@ -114,16 +204,6 @@ impl AgentExecutionDriver {
         Ok(reply)
     }
 
-    pub(crate) fn forget_queue(&self, session: &str) -> TalosResult<()> {
-        self.message_queue.clear_session(session)?;
-        self.queue_dispatch
-            .0
-            .lock()
-            .expect("queue dispatch lock")
-            .remove(session);
-        Ok(())
-    }
-
     pub(crate) async fn message_queue_with_hook(
         &self,
         context: AgentContext,
@@ -133,11 +213,8 @@ impl AgentExecutionDriver {
         before_commit: Option<crate::turns::QueueBeforeCommit>,
     ) -> TalosResult<QueueReply> {
         let id = context.session.session_id.clone();
-        self.authorize_queue(&context.session)?;
-        let state = {
-            let mut sessions = self.queue_dispatch.0.lock().expect("queue dispatch lock");
-            sessions.entry(id.clone()).or_default().clone()
-        };
+        self.core.authorize_queue(&context.session)?;
+        let state = self.queue.dispatch_state(&id);
         if let QueueCommand::Watch(seen) = &command {
             let mut changes = state.changed.subscribe();
             let _ =
@@ -154,11 +231,13 @@ impl AgentExecutionDriver {
                 let refresh = matches!(command, QueueCommand::RefreshBinding);
                 let result: TalosResult<QueueReply> = async {
                     let mut pending = state.pending.lock().await;
-                    engine.authorize_queue(&context.session)?;
+                    engine.core.authorize_queue(&context.session)?;
                     if let Some((binding, _)) = &pending.source {
-                        engine.check_session_binding(&context.session, binding)?;
+                        engine
+                            .core
+                            .check_session_binding(&context.session, binding)?;
                     }
-                    if let Some(store) = &engine.execution_store {
+                    if let Some(store) = &engine.core.execution_store {
                         if store.is_retired(&id).await? {
                             return Err(TalosError::new(
                                 ErrorCode::SessionNotFound,
@@ -166,24 +245,22 @@ impl AgentExecutionDriver {
                             ));
                         }
                     }
-                    let before = engine.message_queue.list(&id)?.revision;
+                    let before = engine.queue.messages.list(&id)?.revision;
                     let mut started = None;
                     if !matches!(command, QueueCommand::List | QueueCommand::Watch(_)) {
-                        let _ownership = engine
-                            .session_owner_opt()
-                            .map(|owner| owner.pin(&id))
-                            .transpose()?;
+                        let _ownership = engine.core.pin_session(&id)?;
                         let _reservation = if refresh {
                             Some(
                                 engine
+                                    .core
                                     .reserve_binding_update(&context.session, &peer)
                                     .await?,
                             )
                         } else {
                             None
                         };
-                        let previous = engine.queue_binding(&id);
-                        let binding = engine.bind_session(context.clone(), &peer)?;
+                        let previous = engine.core.queue_binding(&id);
+                        let binding = engine.core.bind_session(context.clone(), &peer)?;
                         let mut candidate = Pending {
                             source: Some((binding.clone(), bind)),
                         };
@@ -192,12 +269,12 @@ impl AgentExecutionDriver {
                             .await
                             .inspect_err(|_| {
                                 if let Some(previous) = &previous {
-                                    engine.restore_queue_binding(&binding, previous);
+                                    engine.core.restore_queue_binding(&binding, previous);
                                 }
                             })?;
                         *pending = candidate;
                     }
-                    let queue = engine.message_queue.list(&id)?;
+                    let queue = engine.queue.messages.list(&id)?;
                     if queue.messages.is_empty() {
                         pending.source = None;
                     }
@@ -206,13 +283,14 @@ impl AgentExecutionDriver {
                     }
                     let revision = *state.changed.borrow();
                     let active = engine
+                        .core
                         .durable_state(&context.session)
                         .await?
                         .active_turn
                         .is_some()
                         || state.dispatching.load(std::sync::atomic::Ordering::Acquire) > 0;
                     let waiting_for_input =
-                        match &engine.execution_store {
+                        match &engine.core.execution_store {
                             Some(store) if active => store
                                 .active_turn_state(&id)
                                 .await?
@@ -236,12 +314,13 @@ impl AgentExecutionDriver {
                             && (!reply.active || reading && reply.revision == 0)
                     }
                     Err(_) => engine
-                        .message_queue
+                        .queue
+                        .messages
                         .list(&id)
                         .is_ok_and(|q| q.messages.is_empty()),
                 };
                 if cleanup {
-                    let mut sessions = engine.queue_dispatch.0.lock().expect("queue dispatch lock");
+                    let mut sessions = engine.queue.dispatches.lock().expect("queue dispatch lock");
                     if Arc::strong_count(&state) == 2
                         && sessions.get(&id).is_some_and(|s| Arc::ptr_eq(s, &state))
                     {
@@ -263,7 +342,7 @@ impl AgentExecutionDriver {
         before_commit: Option<crate::turns::QueueBeforeCommit>,
     ) -> TalosResult<Option<StartTurnResponse>> {
         use QueueCommand::*;
-        let queue = &self.message_queue;
+        let queue = &self.queue.messages;
         match command {
             Add(input) => {
                 let _guard = match before_commit {
@@ -271,7 +350,7 @@ impl AgentExecutionDriver {
                     None => None,
                 };
                 agent_protocol::validate_user_input(&input)?;
-                self.with_queue_write(|| queue.add(id, input))?;
+                self.core.with_queue_write(|| queue.add(id, input))?;
                 drop(_guard);
                 match self.try_dispatch_next(id, pending).await {
                     Ok(result) => return Ok(result),
@@ -306,7 +385,7 @@ impl AgentExecutionDriver {
                 command,
             } => {
                 let binding = &pending.source.as_ref().expect("bound queue").0;
-                self.steer_queued_message(binding, &message_id, &turn_id, command)
+                self.steer_queued_entry(binding, &message_id, &turn_id, command)
                     .await?;
             }
             RefreshBinding => {
@@ -321,8 +400,8 @@ impl AgentExecutionDriver {
 
     pub(crate) fn advance_queue(&self, id: String, completed: Option<Arc<BoundSession>>) {
         let Some(state) = self
-            .queue_dispatch
-            .0
+            .queue
+            .dispatches
             .lock()
             .expect("queue dispatch lock")
             .get(&id)
@@ -342,7 +421,7 @@ impl AgentExecutionDriver {
                 if let Some(latest) = completed.filter(|current| {
                     current.peer == binding.peer
                         && current.owner == binding.owner
-                        && engine.current_queue_binding(current)
+                        && engine.core.current_queue_binding(current)
                 }) {
                     *binding = latest;
                 }
@@ -350,7 +429,8 @@ impl AgentExecutionDriver {
                     talos_logging::report_error(&error);
                 }
                 if engine
-                    .message_queue
+                    .queue
+                    .messages
                     .list(&id)
                     .is_ok_and(|q| q.messages.is_empty())
                 {
@@ -363,29 +443,6 @@ impl AgentExecutionDriver {
             state.notify();
         });
     }
-}
-
-impl AgentExecutionDriver {
-    pub(crate) fn notify_queue(&self, id: &str) {
-        if let Some(state) = self
-            .queue_dispatch
-            .0
-            .lock()
-            .expect("queue dispatch lock")
-            .get(id)
-        {
-            state.notify();
-        }
-    }
-
-    pub(crate) async fn lock_queue_dispatch(&self, session_id: &str) -> QueueDispatchLock {
-        let state = {
-            let mut sessions = self.queue_dispatch.0.lock().expect("queue dispatch lock");
-            sessions.entry(session_id.to_owned()).or_default().clone()
-        };
-        let pending = state.pending.clone().lock_owned().await;
-        QueueDispatchLock { state, pending }
-    }
 
     pub(crate) async fn dispatch_user_queue_if_head(
         &self,
@@ -394,8 +451,9 @@ impl AgentExecutionDriver {
     ) -> TalosResult<bool> {
         let session = binding.context();
         let id = &session.session.session_id;
-        if self.message_queue.list(id)?.messages.is_empty()
+        if self.queue.messages.list(id)?.messages.is_empty()
             || self
+                .core
                 .durable_state(&session.session)
                 .await?
                 .active_turn
@@ -403,12 +461,9 @@ impl AgentExecutionDriver {
         {
             return Ok(true);
         }
-        let state = {
-            let mut sessions = self.queue_dispatch.0.lock().expect("queue dispatch lock");
-            sessions.entry(id.clone()).or_default().clone()
-        };
+        let state = self.queue.dispatch_state(id);
         let mut pending = state.pending.lock().await;
-        let queue = self.message_queue.list(id)?;
+        let queue = self.queue.messages.list(id)?;
         if matches!(
             queue.messages.first().map(|m| &m.source),
             Some(talos_types::QueuedMessageSource::Loop { .. })
@@ -417,11 +472,35 @@ impl AgentExecutionDriver {
         }
         pending.source = Some((binding.clone(), bind.clone()));
         let dispatched = self.try_dispatch_next(id, &mut pending).await;
-        if self.message_queue.list(id)?.messages.is_empty() {
+        if self.queue.messages.list(id)?.messages.is_empty() {
             pending.source = None;
         }
         dispatched?;
         state.notify();
         Ok(true)
     }
+}
+
+// Revisions belong to the current runtime process and may reset on restart.
+pub(super) fn changed_revision(
+    revisions: &mut HashMap<String, u64>,
+    id: &str,
+    revision: u64,
+) -> bool {
+    let previous = if revision == 0 {
+        revisions.remove(id)
+    } else {
+        revisions.insert(id.to_owned(), revision)
+    };
+    previous.unwrap_or_default() != revision
+}
+
+#[test]
+fn queue_revision_restart_does_not_hide_lower_revisions() {
+    let mut revisions = HashMap::new();
+    assert!(changed_revision(&mut revisions, "s", 20));
+    assert!(changed_revision(&mut revisions, "s", 1));
+    assert!(!changed_revision(&mut revisions, "s", 1));
+    assert!(changed_revision(&mut revisions, "s", 0));
+    assert!(revisions.is_empty());
 }

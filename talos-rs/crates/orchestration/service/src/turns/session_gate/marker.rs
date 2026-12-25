@@ -66,6 +66,24 @@ impl SessionGate {
         Ok(sessions)
     }
 
+    pub(crate) fn is_local_turn(
+        &self,
+        provider_kind: AgentProviderKind,
+        bound_agent_id: Option<&str>,
+        identity: &AgentTurnRef,
+    ) -> bool {
+        let state = self.lock_state();
+        state
+            .reservations
+            .get(&identity.session_id)
+            .is_some_and(|active| {
+                active.consuming
+                    && active.marker.active.as_ref() == Some(identity)
+                    && active.marker.binding.provider_kind == provider_kind
+                    && active.marker.binding.bound_agent_id.as_deref() == bound_agent_id
+            })
+    }
+
     pub(crate) fn authorize_active(
         &self,
         provider_kind: AgentProviderKind,
@@ -119,7 +137,11 @@ impl SessionGate {
         let token = self.allocate_token();
         state.reservations.insert(
             context.session_id.clone(),
-            ActiveReservation { marker, token },
+            ActiveReservation {
+                marker,
+                token,
+                consuming: false,
+            },
         );
         Ok(Some(self.reservation(
             Some(context.session_id.clone()),
@@ -171,7 +193,11 @@ impl SessionGate {
         let token = self.allocate_token();
         state.reservations.insert(
             identity.session_id.clone(),
-            ActiveReservation { marker, token },
+            ActiveReservation {
+                marker,
+                token,
+                consuming: false,
+            },
         );
         Ok(self.reservation(Some(identity.session_id.clone()), token, true, None))
     }
@@ -373,7 +399,11 @@ impl SessionGate {
         let token = self.allocate_token();
         state.reservations.insert(
             context.session_id.clone(),
-            ActiveReservation { marker, token },
+            ActiveReservation {
+                marker,
+                token,
+                consuming: false,
+            },
         );
         Ok(self.reservation(
             Some(context.session_id.clone()),
@@ -403,6 +433,7 @@ impl SessionGate {
         marker.cleanup_confirmed = false;
         self.save(&identity.session_id, &marker)?;
         cached.marker = marker;
+        cached.consuming = true;
         Ok(())
     }
 
@@ -642,7 +673,11 @@ impl SessionGate {
             let token = self.allocate_token();
             state.reservations.insert(
                 context.session_id.clone(),
-                ActiveReservation { marker, token },
+                ActiveReservation {
+                    marker,
+                    token,
+                    consuming: false,
+                },
             );
             let reservation = self.reservation(Some(context.session_id.clone()), token, true, None);
             match operation {
@@ -729,7 +764,11 @@ impl SessionGate {
         let token = self.allocate_token();
         state.reservations.insert(
             context.session_id.clone(),
-            ActiveReservation { marker, token },
+            ActiveReservation {
+                marker,
+                token,
+                consuming: false,
+            },
         );
         Ok(self.reservation(Some(context.session_id.clone()), token, true, None))
     }

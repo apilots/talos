@@ -8,7 +8,7 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::SqliteExecutionStore;
 
 use super::driver::{execution_unavailable, invalid_request};
-use super::{session_instance_key, AgentExecutionDriver};
+use super::{session_instance_key, ExecutionCore, TurnService};
 use crate::turns::session_gate::SessionGate;
 
 pub(crate) enum SessionMaintenance {
@@ -161,7 +161,7 @@ pub(crate) async fn read_events_from(
     Ok(result)
 }
 
-impl AgentExecutionDriver {
+impl ExecutionCore {
     pub(crate) fn validate_coordinator_id(coordinator_id: &str) -> TalosResult<()> {
         if uuid::Uuid::parse_str(coordinator_id).is_err() {
             return Err(invalid_request());
@@ -170,12 +170,12 @@ impl AgentExecutionDriver {
     }
 
     pub(crate) fn holds_turn(&self, identity: &AgentTurnRef) -> bool {
-        self.session_owner_opt()
+        self.session_owner()
             .is_some_and(|owner| owner.holds_turn(identity))
     }
 
     pub(crate) fn release_turn(&self, identity: &AgentTurnRef) {
-        if let Some(owner) = self.session_owner_opt() {
+        if let Some(owner) = self.session_owner() {
             owner.release_turn(identity);
         }
     }
@@ -194,7 +194,7 @@ impl AgentExecutionDriver {
                 return Err(execution_unavailable());
             }
         }
-        let owner = self.session_owner_opt();
+        let owner = self.session_owner();
         durable_state_with(
             &self.session_gate,
             owner.as_ref(),
@@ -285,10 +285,7 @@ impl AgentExecutionDriver {
         Self::validate_coordinator_id(&peer)?;
         let session = self.validate_local_session(params.session, true)?;
         params.session = session.clone();
-        let _owner = self
-            .session_owner_opt()
-            .map(|owner| owner.pin(&session.session_id))
-            .transpose()?;
+        let _owner = self.pin_session(&session.session_id)?;
         let _reflection = self.session_gate.reflection(&session, &peer)?;
         let bind = self.default_binder();
         let _resources = bind(&session).await?;
@@ -314,86 +311,6 @@ impl AgentExecutionDriver {
     ) -> TalosResult<impl Send> {
         let cursor = self.durable_state(session).await?.into_idle_cursor()?;
         self.session_gate.binding_update(session, peer, cursor)
-    }
-
-    pub(crate) async fn maintain_session(
-        &self,
-        session: AgentSessionContext,
-        expected: talos_types::SessionHistoryCursor,
-        operation: SessionMaintenance,
-        before_clear: Option<super::MaintenanceBeforeCommit>,
-    ) -> TalosResult<()> {
-        let peer = self.require_peer_id()?;
-        Self::validate_coordinator_id(&peer)?;
-        let require_live = !matches!(operation, SessionMaintenance::Retire);
-        let session = self.validate_local_session(session, require_live)?;
-        #[cfg(any(test, feature = "test-support"))]
-        if matches!(
-            operation,
-            SessionMaintenance::Clear | SessionMaintenance::Retire
-        ) {
-            if let Some(fault) = self
-                .test_faults
-                .as_ref()
-                .and_then(|faults| faults.clear_fault.as_ref())
-            {
-                fault(&session.session_id).await?;
-            }
-        }
-        let _owner = self
-            .session_owner_opt()
-            .map(|owner| owner.pin(&session.session_id))
-            .transpose()?;
-        let cursor = self.durable_state(&session).await?.into_idle_cursor()?;
-        let _reservation = self.session_gate.maintenance(&session, &peer, &cursor)?;
-        if let Some(check) = before_clear {
-            check.await?;
-        }
-        let result = match (&operation, self.harness(&session_instance_key(&session))) {
-            (SessionMaintenance::Clear, Ok(harness)) => {
-                harness.clear_session(session.clone(), expected).await
-            }
-            (SessionMaintenance::Retire, Ok(harness)) => {
-                harness.retire_session(session.clone(), expected).await
-            }
-            (SessionMaintenance::Retire, Err(error))
-                if error.is_code(ErrorCode::ResourceNotFound)
-                    || error.is_code(ErrorCode::ServiceUnavailable) =>
-            {
-                let (Some(store), Some(worktrees)) = (&self.execution_store, &self.worktrees)
-                else {
-                    return Err(error);
-                };
-                if !store.is_retired(&session.session_id).await? {
-                    cursor.ensure_matches(&expected)?;
-                }
-                let _workspace = worktrees.execution_guard().await?;
-                let saved = store.saved_session(&session).await?;
-                store.retire(saved.as_ref().unwrap_or(&session)).await
-            }
-            (_, Err(error)) => return Err(error),
-        };
-        if let Err(error) = &result {
-            if error.is_code(ErrorCode::RunCleanupUnconfirmed) {
-                self.session_gate
-                    .mark_maintenance_cleanup_unconfirmed(&session.session_id)?;
-            }
-        }
-        result?;
-        if matches!(operation, SessionMaintenance::Retire) {
-            self.forget_queue(&session.session_id)?;
-        }
-        if let Some(store) = &self.execution_store {
-            let saved = store
-                .saved_session(&session)
-                .await?
-                .unwrap_or_else(|| session.clone());
-            if let Some(state) = store.execution_state(&saved).await? {
-                self.session_gate
-                    .reset_cursor(&session, state.history_cursor)?;
-            }
-        }
-        Ok(())
     }
 
     pub(crate) async fn fork_session_history(
@@ -429,7 +346,7 @@ impl AgentExecutionDriver {
             None => false,
         };
         let lock_source = harness.capabilities().native_sessions && !target_exists;
-        let owner = self.session_owner_opt();
+        let owner = self.session_owner();
         let (_first_owner, _second_owner) = if lock_source {
             let (first_id, second_id) = if params.source.session_id < params.target.session_id {
                 (
@@ -470,26 +387,116 @@ impl AgentExecutionDriver {
     }
 }
 
-impl super::TurnService {
+impl TurnService {
+    pub(crate) async fn maintain_session(
+        &self,
+        session: AgentSessionContext,
+        expected: talos_types::SessionHistoryCursor,
+        operation: SessionMaintenance,
+        before_clear: Option<super::MaintenanceBeforeCommit>,
+    ) -> TalosResult<()> {
+        let peer = self.core.require_peer_id()?;
+        ExecutionCore::validate_coordinator_id(&peer)?;
+        let require_live = !matches!(operation, SessionMaintenance::Retire);
+        let session = self.core.validate_local_session(session, require_live)?;
+        #[cfg(any(test, feature = "test-support"))]
+        if matches!(
+            operation,
+            SessionMaintenance::Clear | SessionMaintenance::Retire
+        ) {
+            if let Some(fault) = self
+                .core
+                .test_faults
+                .as_ref()
+                .and_then(|faults| faults.clear_fault.as_ref())
+            {
+                fault(&session.session_id).await?;
+            }
+        }
+        let _owner = self.core.pin_session(&session.session_id)?;
+        let cursor = self
+            .core
+            .durable_state(&session)
+            .await?
+            .into_idle_cursor()?;
+        let _reservation = self
+            .core
+            .session_gate
+            .maintenance(&session, &peer, &cursor)?;
+        if let Some(check) = before_clear {
+            check.await?;
+        }
+        let result = match (
+            &operation,
+            self.core.harness(&session_instance_key(&session)),
+        ) {
+            (SessionMaintenance::Clear, Ok(harness)) => {
+                harness.clear_session(session.clone(), expected).await
+            }
+            (SessionMaintenance::Retire, Ok(harness)) => {
+                harness.retire_session(session.clone(), expected).await
+            }
+            (SessionMaintenance::Retire, Err(error))
+                if error.is_code(ErrorCode::ResourceNotFound)
+                    || error.is_code(ErrorCode::ServiceUnavailable) =>
+            {
+                let (Some(store), Some(worktrees)) =
+                    (&self.core.execution_store, &self.core.worktrees)
+                else {
+                    return Err(error);
+                };
+                if !store.is_retired(&session.session_id).await? {
+                    cursor.ensure_matches(&expected)?;
+                }
+                let _workspace = worktrees.execution_guard().await?;
+                let saved = store.saved_session(&session).await?;
+                store.retire(saved.as_ref().unwrap_or(&session)).await
+            }
+            (_, Err(error)) => return Err(error),
+        };
+        if let Err(error) = &result {
+            if error.is_code(ErrorCode::RunCleanupUnconfirmed) {
+                self.core
+                    .session_gate
+                    .mark_maintenance_cleanup_unconfirmed(&session.session_id)?;
+            }
+        }
+        result?;
+        if matches!(operation, SessionMaintenance::Retire) {
+            self.queue.forget(&session.session_id)?;
+        }
+        if let Some(store) = &self.core.execution_store {
+            let saved = store
+                .saved_session(&session)
+                .await?
+                .unwrap_or_else(|| session.clone());
+            if let Some(state) = store.execution_state(&saved).await? {
+                self.core
+                    .session_gate
+                    .reset_cursor(&session, state.history_cursor)?;
+            }
+        }
+        Ok(())
+    }
+
     async fn session_needs_reconciliation(&self, session_id: &str) -> TalosResult<bool> {
-        let Some(store) = &self.execution.execution_store else {
+        let Some(store) = &self.core.execution_store else {
             return Ok(false);
         };
         store.session_needs_reconciliation(session_id).await
     }
 
     async fn reconcile_session_owned(&self, session_id: &str) -> TalosResult<bool> {
-        if self.is_management_only()
-            || self.execution.has_delivery_stream(session_id)
+        if self.core.is_management_only()
+            || self.delivery.has_stream(session_id)
             || !self.session_needs_reconciliation(session_id).await?
         {
             return Ok(false);
         }
-        let Some(record) = self.execution.sessions.load_binding(session_id).await? else {
+        let Some(record) = self.sessions.load_binding(session_id).await? else {
             return Ok(false);
         };
         if self
-            .execution
             .sessions
             .ensure_execution_supported(&record.id)
             .await
@@ -514,9 +521,7 @@ impl super::TurnService {
         session_id: &str,
     ) -> TalosResult<bool> {
         let _reconcile_guard = self.reconcile_locks.for_key(session_id).write_owned().await;
-        if self.execution.has_delivery_stream(session_id)
-            || self.execution.session_gate().is_reserved(session_id)
-        {
+        if self.delivery.has_stream(session_id) || self.core.session_gate.is_reserved(session_id) {
             return Ok(false);
         }
         self.reconcile_session_owned(session_id).await
@@ -527,7 +532,7 @@ impl super::TurnService {
         &self,
         session_id: &str,
     ) -> TalosResult<bool> {
-        let _lease = if let Some(owner) = self.session_owner() {
+        let _lease = if let Some(owner) = self.core.session_owner() {
             let Some(lease) = owner.try_pin(session_id)? else {
                 return Ok(false);
             };
@@ -539,9 +544,7 @@ impl super::TurnService {
             None
         };
         let _reconcile_guard = self.reconcile_locks.for_key(session_id).write_owned().await;
-        if self.execution.has_delivery_stream(session_id)
-            || self.execution.session_gate().is_reserved(session_id)
-        {
+        if self.delivery.has_stream(session_id) || self.core.session_gate.is_reserved(session_id) {
             return Ok(false);
         }
         self.reconcile_session_owned(session_id).await
@@ -549,7 +552,7 @@ impl super::TurnService {
 
     /// Bounded sweep across sessions with undelivered events, unsettled effects, or orphaned turns.
     pub(crate) async fn reconcile_interrupted_deliveries(&self) -> TalosResult<usize> {
-        let Some(store) = &self.execution.execution_store else {
+        let Some(store) = &self.core.execution_store else {
             return Ok(0);
         };
         let candidates = store.sessions_needing_reconciliation().await?;

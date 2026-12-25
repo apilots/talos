@@ -102,7 +102,7 @@ async fn explicit_goal_waiting_for_clarification_does_not_report_missing_registr
         }),
     );
     crate::test_support::runtime::seed_execution_events(
-        &service.turns().execution,
+        service.turns(),
         &store,
         &store.journal,
         vec![waiting.clone()],

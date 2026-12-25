@@ -19,7 +19,7 @@ impl TurnService {
         placement: GitPlacement,
         input: &AgentMessage,
     ) -> TalosResult<AgentContext> {
-        let sessions = &self.execution.sessions;
+        let sessions = &self.sessions;
         let command = WorktreeCommand::Place { placement };
         let mut updates = sessions
             .worktree_updates(session, command, identity.turn_id.clone(), Some(input))
@@ -35,16 +35,15 @@ impl TurnService {
                         } else {
                             TalosTimelineNoticeLevel::Info
                         };
-                        self.execution
-                            .publish_placement_notice(TimelineSystemNotice {
-                                identity: identity.clone(),
-                                occurred_at: chrono::Utc::now().timestamp(),
-                                notice: AgentSystemNotice {
-                                    level,
-                                    content: SystemNoticeContent::GitPlacement(notice),
-                                },
-                            })
-                            .await?;
+                        self.publish_placement_notice(TimelineSystemNotice {
+                            identity: identity.clone(),
+                            occurred_at: chrono::Utc::now().timestamp(),
+                            notice: AgentSystemNotice {
+                                level,
+                                content: SystemNoticeContent::GitPlacement(notice),
+                            },
+                        })
+                        .await?;
                     }
                     WorktreeUpdate::Completed(result) => {
                         let session = sessions.prepare_execution(session).await?;

@@ -48,11 +48,14 @@ impl TalosService {
             .sessions
             .build_prepared_agent_context(&session, AgentTurnRef::new(&session.id, ""), None)
             .await?;
-        let peer = self.turns.require_peer_id()?;
-        let binder = self.turns.default_binder();
+        let peer = self.turns.core.require_peer_id()?;
+        let binder = self.turns.core.default_binder();
         let bind: crate::turns::QueueResourceBinder =
             std::sync::Arc::new(move |scope, _| binder(scope));
-        let validated = self.turns.validate_local_session(context.session, false)?;
+        let validated = self
+            .turns
+            .core
+            .validate_local_session(context.session, false)?;
         let context = agent_protocol::AgentContext {
             session: validated,
             ..context

@@ -8,14 +8,14 @@ impl TalosService {
         &self,
         record: &SessionRecord,
     ) -> ServiceResult<crate::turns::SettingsRefreshOutcome> {
-        if self.turns.execution.environment.is_none() {
+        if self.turns.core.environment.is_none() {
             return Ok(crate::turns::SettingsRefreshOutcome::Unsupported);
         }
         self.nodes
             .validate_environment_node(talos_types::LOCAL_COMPUTER_ID)
             .await?;
         if let Some(automation) = &self.session_automation {
-            if self.turns.supports_binding_refresh() {
+            if self.turns.core.supports_binding_refresh() {
                 automation.refresh_session_binding(record).await?;
                 return Ok(crate::turns::SettingsRefreshOutcome::Refreshed);
             }

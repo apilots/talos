@@ -29,16 +29,16 @@ impl SubagentService {
         let path = caller.path.join(&request.task_name)?;
         let (host, peer) = self.execution(&request.caller)?;
         let execution = host.driver()?;
-        let limit = execution.subagent_depth();
+        let limit = execution.core.subagent_depth();
         if path.depth() > limit {
             return Err(TalosError::new(
                 ErrorCode::SessionBudgetExceeded,
                 format!("Delegation is limited to {limit} child levels. Complete the assigned task directly."),
             ));
         }
-        let parent = execution.child_parent(&self.session, &peer)?;
+        let parent = execution.core.child_parent(&self.session, &peer)?;
         let model_selection =
-            Self::child_model(&execution, parent.context(), request.model_selection).await?;
+            Self::child_model(&execution.core, parent.context(), request.model_selection).await?;
         let root = self
             .store
             .session_scope(&caller.tree_root_session_id)
@@ -81,7 +81,7 @@ impl SubagentService {
     }
 
     async fn child_model(
-        execution: &crate::turns::AgentExecutionDriver,
+        execution: &crate::turns::ExecutionCore,
         parent: &AgentContext,
         selection: Option<ModelSelection>,
     ) -> TalosResult<ModelSelection> {
@@ -172,7 +172,7 @@ impl SubagentService {
         let authorized = self.authorize_caller(caller).await?;
         let (host, peer) = self.execution(caller)?;
         let execution = host.driver()?;
-        let parent = execution.child_parent(&self.session, &peer)?;
+        let parent = execution.core.child_parent(&self.session, &peer)?;
         let mut context = parent.context().clone();
         context.session.session_id = child.subagent.session_id.clone();
         context.session.provider_kind = child.provider_kind;
@@ -186,7 +186,7 @@ impl SubagentService {
             path: child.subagent.path.clone(),
             tree_root_session_id: authorized.tree_root_session_id,
         };
-        let binding = execution.bind_session(context.clone(), &peer)?;
+        let binding = execution.core.bind_session(context.clone(), &peer)?;
         context.turn_id = format!("turn_{}", Uuid::new_v4().simple());
         let identity = context.identity();
         let input = AgentUserInput {
@@ -215,7 +215,7 @@ impl SubagentService {
                 &binding,
                 AgentRunParams {
                     session_input: None,
-                    subagent_limit: execution.subagent_limit(&context),
+                    subagent_limit: execution.core.subagent_limit(&context),
                     context,
                     input,
                     intent: AgentRunIntent::Start,

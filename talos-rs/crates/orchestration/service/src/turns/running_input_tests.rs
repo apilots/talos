@@ -193,7 +193,6 @@ async fn steer_accepts_text_and_files_but_rejects_skills_without_consuming_them(
     store.insert_session_record(&other).await.unwrap();
     let identity = talos_agent_api::AgentTurnRef::new(&other.id, "maintenance");
     let context = service
-        .execution
         .sessions
         .build_agent_context(&other, identity.clone())
         .await
@@ -223,11 +222,7 @@ async fn steer_accepts_text_and_files_but_rejects_skills_without_consuming_them(
         )
         .await
         .unwrap();
-    service
-        .execution
-        .deliver_events(&context.session)
-        .await
-        .unwrap();
+    service.deliver_events(&context.session).await.unwrap();
     let identity = start_running(&service).await;
     let active_turn_id = identity.turn_id;
     let accepted_input = AgentUserInput {

@@ -54,7 +54,7 @@ impl SessionAutomationService {
         turns: Arc<TurnService>,
         resolver: Arc<dyn AutomationSkillResolver>,
     ) -> Self {
-        let queue = turns.message_queue_service().clone();
+        let queue = turns.queue.messages.clone();
         Self {
             store,
             execution,
@@ -309,7 +309,7 @@ impl SessionAutomationService {
         task: &SessionLoop,
         input: AgentUserInput,
     ) -> TalosResult<()> {
-        match self.turns.with_queue_write(|| {
+        match self.turns.core.with_queue_write(|| {
             self.queue.add_loop(
                 &session.session.session_id,
                 input,
@@ -462,16 +462,17 @@ impl SessionAutomationService {
             .build_prepared_agent_context(session, AgentTurnRef::new(&session.id, ""), None)
             .await?;
         let automation = self.clone();
-        let peer = self.turns.require_peer_id()?;
+        let peer = self.turns.core.require_peer_id()?;
         let hook_context = context.clone();
         let hook: crate::turns::QueueBeforeCommit = Box::pin(async move {
             let guard = automation.write_lock().await;
             let validated = automation
                 .turns
+                .core
                 .validate_local_session(hook_context.session.clone(), false)?;
             let mut normalized = hook_context;
             normalized.session = validated;
-            let bound = automation.turns.bind_session(normalized, &peer)?;
+            let bound = automation.turns.core.bind_session(normalized, &peer)?;
             automation
                 .refresh_context(bound.context(), &bound.peer, true)
                 .await?;

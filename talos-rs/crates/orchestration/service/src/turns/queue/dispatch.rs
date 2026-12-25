@@ -9,7 +9,7 @@ pub(crate) enum LocalInputSource<'a> {
     Session(&'a agent_protocol::SessionInputOrigin),
 }
 
-impl AgentExecutionDriver {
+impl TurnService {
     pub(super) async fn try_dispatch_next(
         &self,
         session_id: &str,
@@ -18,9 +18,10 @@ impl AgentExecutionDriver {
         let Some((binding, _)) = &pending.source else {
             return Ok(None);
         };
-        if self.message_queue.list(session_id)?.messages.is_empty()
-            || self.session_gate().is_reserved(session_id)
+        if self.queue.messages.list(session_id)?.messages.is_empty()
+            || self.core.session_gate.is_reserved(session_id)
             || self
+                .core
                 .durable_state(&binding.context().session)
                 .await?
                 .active_turn
@@ -28,7 +29,7 @@ impl AgentExecutionDriver {
         {
             return Ok(None);
         }
-        if let Some(store) = &self.execution_store {
+        if let Some(store) = &self.core.execution_store {
             if store
                 .cancelled_dispatch_boundary(session_id)
                 .await?
@@ -38,7 +39,8 @@ impl AgentExecutionDriver {
             }
         }
         let Some(reservation) = self
-            .message_queue
+            .queue
+            .messages
             .reserve_front(session_id, Some(&QueuedMessageSource::User))?
         else {
             return Ok(None);
@@ -57,8 +59,9 @@ impl AgentExecutionDriver {
         message_id: Option<&str>,
     ) -> TalosResult<StartTurnResponse> {
         let binding = &pending.source.as_ref().expect("bound queue").0;
-        if self.session_gate().is_reserved(session_id)
+        if self.core.session_gate.is_reserved(session_id)
             || self
+                .core
                 .durable_state(&binding.context().session)
                 .await?
                 .active_turn
@@ -70,9 +73,10 @@ impl AgentExecutionDriver {
             ));
         }
         let reservation = match message_id {
-            Some(id) => self.message_queue.reserve(session_id, id)?,
+            Some(id) => self.queue.messages.reserve(session_id, id)?,
             None => self
-                .message_queue
+                .queue
+                .messages
                 .reserve_front(session_id, None)?
                 .ok_or_else(|| {
                     TalosError::new(
@@ -82,7 +86,7 @@ impl AgentExecutionDriver {
                 })?,
         };
         if reservation.source() != &QueuedMessageSource::User {
-            self.message_queue.release(reservation)?;
+            self.queue.messages.release(reservation)?;
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
                 "Automatic Loop messages are read-only.",
@@ -107,7 +111,7 @@ impl AgentExecutionDriver {
                 None,
             )
             .await;
-        self.message_queue.finish_dispatch(reservation, &result)?;
+        self.queue.messages.finish_dispatch(reservation, &result)?;
         result
     }
 
@@ -146,7 +150,7 @@ impl AgentExecutionDriver {
             turn_id: turn_id.clone(),
             ..binding.context().clone()
         };
-        let subagent_limit = self.subagent_limit(&context);
+        let subagent_limit = self.core.subagent_limit(&context);
         let binder = bind.clone();
         let target = turn_id.clone();
         let completion = self
@@ -180,7 +184,7 @@ impl AgentExecutionDriver {
         })
     }
 
-    pub(super) async fn steer_queued_message(
+    pub(super) async fn steer_queued_entry(
         &self,
         binding: &BoundSession,
         message_id: &str,
@@ -189,7 +193,7 @@ impl AgentExecutionDriver {
     ) -> TalosResult<()> {
         let session = &binding.context().session;
         let session_id = &session.session_id;
-        let reservation = self.message_queue.reserve(session_id, message_id)?;
+        let reservation = self.queue.messages.reserve(session_id, message_id)?;
         let commit = async {
             if reservation.source() != &QueuedMessageSource::User {
                 return Err(TalosError::new(
@@ -205,7 +209,7 @@ impl AgentExecutionDriver {
             }
             agent_protocol::validate_active_turn_input(reservation.input())?;
             let identity = AgentTurnRef::new(session_id, turn_id);
-            if self.durable_state(session).await?.active_turn.as_ref() != Some(&identity) {
+            if self.core.durable_state(session).await?.active_turn.as_ref() != Some(&identity) {
                 return Err(TalosError::new(
                     ErrorCode::ResourceNotFound,
                     format!("active turn `{turn_id}` for session `{session_id}`"),
@@ -235,9 +239,9 @@ impl AgentExecutionDriver {
         }
         .await;
         match commit {
-            Ok(()) => self.message_queue.commit(reservation).map(|_| ()),
+            Ok(()) => self.queue.messages.commit(reservation).map(|_| ()),
             Err(error) => {
-                self.message_queue.release(reservation)?;
+                self.queue.messages.release(reservation)?;
                 Err(error)
             }
         }

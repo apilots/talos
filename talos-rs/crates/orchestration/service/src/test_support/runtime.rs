@@ -1,4 +1,4 @@
-//! Test composition reuses the production execution journal and `AgentExecutionDriver` directly.
+//! Test composition reuses the production execution journal and `TurnService` directly.
 use agent_protocol::*;
 use std::sync::{Arc, Mutex};
 #[cfg(test)]
@@ -291,7 +291,7 @@ pub(crate) async fn execution_capabilities_with_provider<P: talos_agent::AgentPr
 /// Write an explicit fixture source into the execution store before projecting its committed page.
 #[cfg(test)]
 pub(crate) async fn seed_execution_events(
-    driver: &crate::turns::AgentExecutionDriver,
+    turns: &crate::turns::TurnService,
     product: &talos_store::session::SqliteSessionStore,
     journal: &talos_store::SqliteExecutionStore,
     events: Vec<talos_agent_api::AgentEvent>,
@@ -307,7 +307,7 @@ pub(crate) async fn seed_execution_events(
         })
         .map(|event| event.identity.clone());
     let projected = seed_execution_events_with_origin(
-        &driver.sessions,
+        &turns.sessions,
         product,
         journal,
         events,
@@ -316,10 +316,15 @@ pub(crate) async fn seed_execution_events(
     )
     .await;
     if let Some(identity) = waiting {
-        let peer = driver
+        let peer = turns
+            .core
             .peer_id()
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-        driver.seed_waiting_marker(&identity, &peer).await.unwrap();
+        turns
+            .core
+            .seed_waiting_marker(&identity, &peer)
+            .await
+            .unwrap();
     }
     projected
 }

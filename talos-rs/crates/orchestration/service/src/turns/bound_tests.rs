@@ -2,7 +2,7 @@ use crate::test_support::recording_provider::{
     wait_for_stream_requests, RecordingAgentExecution, RecordingProvider,
 };
 use crate::test_support::{run_test_migrations, test_user_input};
-use crate::turns::AgentExecutionDriver;
+use crate::turns::TurnService;
 use crate::{SessionMessageQueueService, TimelineEventService};
 use agent_protocol::{
     completed_agent_user_input, AgentContext, AgentRunIntent, AgentRunParams, AgentRunSettlement,
@@ -17,7 +17,7 @@ use talos_types::{AgentProviderKind, ModelRef, ModelSelection, SessionTreeIdenti
 
 async fn bound_driver(
     recording: Arc<RecordingAgentExecution>,
-) -> (AgentExecutionDriver, Arc<SqliteSessionStore>, String) {
+) -> (Arc<TurnService>, Arc<SqliteSessionStore>, String) {
     let storage = Arc::new(
         SqliteStorage::new_with_max_connections(":memory:", 1)
             .await
@@ -59,12 +59,12 @@ async fn bound_driver(
         capabilities.environment.clone(),
     );
     sessions.set_coordinator_id(peer.clone());
-    let driver = AgentExecutionDriver::new(capabilities, Arc::new(events), sessions.clone());
-    let turns = crate::turns::TurnService::new(
-        driver.clone(),
+    let turns = Arc::new(crate::turns::TurnService::new(
+        capabilities,
+        Arc::new(events),
+        sessions.clone(),
         Arc::new(agent_protocol::KeyedLocks::default()),
-    )
-    .shared();
+    ));
     let automation = Arc::new(crate::automation::SessionAutomationService::new(
         talos_store::SqliteExecutionAutomationStore::new(journal.clone()),
         journal.clone(),
@@ -72,14 +72,17 @@ async fn bound_driver(
         turns.clone(),
         crate::automation::local_skills(None),
     ));
-    let runtime_handle =
-        crate::test_support::automation::AutomationHarness::new(turns, automation, peer.clone());
+    let runtime_handle = crate::test_support::automation::AutomationHarness::new(
+        turns.clone(),
+        automation,
+        peer.clone(),
+    );
     let runtime: crate::test_support::runtime::TestRuntimeSlot = Default::default();
     let _ = runtime.set(runtime_handle);
     *recording.execution_store.lock().unwrap() = Some(journal);
     *recording.runtime.lock().unwrap() = Arc::downgrade(&runtime);
     let _ = faults._runtime.set(runtime);
-    (driver, store, peer)
+    (turns, store, peer)
 }
 
 fn bound_context(session_id: &str, model_id: &str) -> AgentContext {
@@ -143,6 +146,7 @@ async fn start_bound_rejects_mismatched_session_empty_turn_and_non_start_intent(
     let recording = Arc::new(RecordingAgentExecution::default());
     let (driver, _store, peer) = bound_driver(recording).await;
     let binding = driver
+        .core
         .bind_session(bound_context("bound-s1", "model-a"), &peer)
         .unwrap();
 
@@ -206,6 +210,7 @@ async fn start_bound_overwrites_caller_context_and_refreshes_history_cursor_from
     }));
     store.insert_session_record(&record).await.unwrap();
     let binding = driver
+        .core
         .bind_session(bound_context("bound-s2", "model-a"), &peer)
         .unwrap();
 
@@ -224,6 +229,7 @@ async fn start_bound_overwrites_caller_context_and_refreshes_history_cursor_from
     let settlement = completion.await.unwrap().unwrap();
     assert!(matches!(settlement, AgentRunSettlement::Finished { .. }));
     let expected_cursor = driver
+        .core
         .durable_state(&binding.context().session)
         .await
         .unwrap()

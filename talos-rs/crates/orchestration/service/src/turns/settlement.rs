@@ -9,9 +9,11 @@ use talos_agent::ProviderInstanceKey;
 use talos_agent_api::{AgentInterruptOutcome, AgentTurnRef};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
-use super::driver::{execution_unavailable, invalid_request, Preflight};
+use super::driver::{execution_unavailable, invalid_request};
 use super::session_gate::{self, IngressReservation};
-use super::AgentExecutionDriver;
+use super::TurnService;
+
+pub(super) type Preflight<T> = TalosResult<TalosResult<T>>;
 
 struct ActiveInterrupt {
     harness: Arc<dyn AgentHarness>,
@@ -27,13 +29,12 @@ pub(super) type TurnCleanupState = std::sync::Arc<
                 session_gate::Reservation,
             )>,
             Option<IngressReservation>,
-            ProviderInstanceKey,
             Arc<dyn AgentHarness>,
         )>,
     >,
 >;
 
-impl AgentExecutionDriver {
+impl TurnService {
     pub(super) async fn release_cleanup_state(
         &self,
         cleanup_state: &TurnCleanupState,
@@ -41,10 +42,10 @@ impl AgentExecutionDriver {
         settlement: &AgentRunSettlement,
     ) {
         let taken = cleanup_state.lock().expect("cleanup state lock").take();
-        let Some((mut owned, ingress, key, harness)) = taken else {
+        let Some((mut owned, ingress, harness)) = taken else {
             return;
         };
-        if let Ok(binding) = self.session_gate.active_binding(&identity.session_id) {
+        if let Ok(binding) = self.core.session_gate.active_binding(&identity.session_id) {
             if let Err(error) = self
                 .finish_settlement(
                     harness.as_ref(),
@@ -56,7 +57,7 @@ impl AgentExecutionDriver {
             {
                 talos_logging::report_error(&error);
             }
-        } else if let Some(store) = &self.execution_store {
+        } else if let Some(store) = &self.core.execution_store {
             if let Ok(Some(scope)) = store.session_scope(&identity.session_id).await {
                 if let Err(error) = self
                     .finish_settlement(harness.as_ref(), &scope, identity, settlement)
@@ -66,12 +67,6 @@ impl AgentExecutionDriver {
                 }
             }
         }
-        if owned.is_some() {
-            self.active
-                .lock()
-                .expect("Agent active lock poisoned")
-                .remove(&(key, identity.session_id.clone(), identity.turn_id.clone()));
-        }
         let completed_binding = owned
             .as_mut()
             .and_then(|(_, _, reservation)| reservation.execution.take());
@@ -80,7 +75,7 @@ impl AgentExecutionDriver {
         if matches!(settlement, AgentRunSettlement::Finished { .. }) {
             self.advance_queue(identity.session_id.clone(), completed_binding);
         }
-        self.notify_queue(&identity.session_id);
+        self.queue.notify(&identity.session_id);
     }
 
     pub(crate) async fn admit_input(
@@ -88,8 +83,8 @@ impl AgentExecutionDriver {
         params: AgentInputParams,
         peer: Option<&str>,
     ) -> Preflight<AgentAdmission> {
-        self.ensure_active()?;
-        if self.harnesses.is_none() || self.execution_store.is_none() {
+        self.core.ensure_active()?;
+        if self.core.harnesses.is_none() || self.core.execution_store.is_none() {
             return Err(execution_unavailable());
         }
         if params
@@ -100,8 +95,8 @@ impl AgentExecutionDriver {
             return Err(invalid_request());
         }
         let peer = peer.ok_or_else(invalid_request)?;
-        Self::validate_coordinator_id(peer)?;
-        self.session_gate.authorize_active(
+        super::ExecutionCore::validate_coordinator_id(peer)?;
+        self.core.session_gate.authorize_active(
             params.provider_kind,
             params.bound_agent_id.as_deref(),
             &params.identity,
@@ -111,23 +106,18 @@ impl AgentExecutionDriver {
             params.provider_kind,
             params.bound_agent_id.as_deref(),
         );
-        if !self
-            .active
-            .lock()
-            .expect("Agent active lock poisoned")
-            .contains(&(
-                key.clone(),
-                params.identity.session_id.clone(),
-                params.identity.turn_id.clone(),
-            ))
-        {
+        if !self.core.session_gate.is_local_turn(
+            params.provider_kind,
+            params.bound_agent_id.as_deref(),
+            &params.identity,
+        ) {
             return Err(TalosError::new(
                 ErrorCode::ResourceNotFound,
                 "Agent Turn is not active on this node",
             ));
         }
-        let stopped = self.stopped.clone();
-        let admission = self.harness(&key)?.submit_input(params).await?;
+        let stopped = self.core.stopped.clone();
+        let admission = self.core.harness(&key)?.submit_input(params).await?;
         Ok(Ok(AgentAdmission {
             events: admission.events,
             permit: AgentAdmissionPermit::new(async move {
@@ -145,7 +135,7 @@ impl AgentExecutionDriver {
         params: AgentInterruptParams,
         peer: &str,
     ) -> TalosResult<AgentInterruptOutcome> {
-        Self::validate_coordinator_id(peer)?;
+        super::ExecutionCore::validate_coordinator_id(peer)?;
         if params
             .bound_agent_id
             .as_deref()
@@ -162,29 +152,24 @@ impl AgentExecutionDriver {
         params: &AgentInterruptParams,
         peer: &str,
     ) -> TalosResult<Option<ActiveInterrupt>> {
-        self.ensure_active()?;
+        self.core.ensure_active()?;
         let key = ProviderInstanceKey::for_session(
             params.provider_kind,
             params.bound_agent_id.as_deref(),
         );
-        let local = self
-            .active
-            .lock()
-            .expect("Agent active lock poisoned")
-            .contains(&(
-                key.clone(),
-                params.identity.session_id.clone(),
-                params.identity.turn_id.clone(),
-            ));
-        if local {
-            let cleanup_confirmed = self.session_gate.authorize_active(
+        if self.core.session_gate.is_local_turn(
+            params.provider_kind,
+            params.bound_agent_id.as_deref(),
+            &params.identity,
+        ) {
+            let cleanup_confirmed = self.core.session_gate.authorize_active(
                 params.provider_kind,
                 params.bound_agent_id.as_deref(),
                 &params.identity,
                 peer,
             )?;
             Ok(Some(ActiveInterrupt {
-                harness: self.harness(&key)?,
+                harness: self.core.harness(&key)?,
                 cleanup_confirmed,
             }))
         } else {
@@ -211,31 +196,28 @@ impl AgentExecutionDriver {
                 }
             })
         } else {
-            let _ownership = self
-                .session_owner_opt()
-                .map(|owner| owner.pin(&params.identity.session_id))
-                .transpose()?;
-            let _reservation = self.session_gate.reserve_cancel_waiting(
+            let _ownership = self.core.pin_session(&params.identity.session_id)?;
+            let _reservation = self.core.session_gate.reserve_cancel_waiting(
                 params.provider_kind,
                 params.bound_agent_id.as_deref(),
                 &params.identity,
                 peer,
-                || !self.holds_turn(&params.identity),
+                || !self.core.holds_turn(&params.identity),
             )?;
             let key = ProviderInstanceKey::for_session(
                 params.provider_kind,
                 params.bound_agent_id.as_deref(),
             );
             let identity = params.identity.clone();
-            let outcome = self.harness(&key)?.interrupt(params).await;
+            let outcome = self.core.harness(&key)?.interrupt(params).await;
             match &outcome {
                 Ok(AgentInterruptOutcome::Cancelled) => {
-                    self.release_turn(&identity);
-                    if let Some(store) = &self.execution_store {
+                    self.core.release_turn(&identity);
+                    if let Some(store) = &self.core.execution_store {
                         if let Ok(Some(scope)) = store.session_scope(&identity.session_id).await {
                             if let Ok(Some(state)) = store.execution_state(&scope).await {
                                 if state.active_turn.is_none() {
-                                    let _ = self.session_gate.settled(
+                                    let _ = self.core.session_gate.settled(
                                         &scope,
                                         &identity,
                                         state.history_cursor,
@@ -247,11 +229,13 @@ impl AgentExecutionDriver {
                 }
                 Ok(AgentInterruptOutcome::CleanupUnconfirmed { .. }) => {
                     let _ = self
+                        .core
                         .session_gate
                         .mark_maintenance_cleanup_unconfirmed(&identity.session_id);
                 }
                 Err(error) if error.is_code(ErrorCode::RunCleanupUnconfirmed) => {
                     let _ = self
+                        .core
                         .session_gate
                         .mark_maintenance_cleanup_unconfirmed(&identity.session_id);
                 }
@@ -270,13 +254,14 @@ impl AgentExecutionDriver {
     ) -> TalosResult<()> {
         #[cfg(any(test, feature = "test-support"))]
         if let Some(hook) = self
+            .core
             .test_faults
             .as_ref()
             .and_then(|faults| faults.before_gate_release.as_ref())
         {
             hook(identity).await;
         }
-        self.session_gate.cleaned(identity)?;
+        self.core.session_gate.cleaned(identity)?;
         let finished = matches!(settlement, AgentRunSettlement::Finished { .. });
         if finished || !harness.capabilities().durable_continuation {
             match harness
@@ -284,14 +269,15 @@ impl AgentExecutionDriver {
                 .await?
             {
                 Some(state) if state.active_turn.is_none() => {
-                    self.session_gate
+                    self.core
+                        .session_gate
                         .settled(session, identity, state.history_cursor)?;
                 }
                 _ if !finished => return Ok(()),
                 _ => {}
             }
         }
-        self.release_turn(identity);
+        self.core.release_turn(identity);
         Ok(())
     }
 
@@ -333,10 +319,6 @@ impl AgentExecutionDriver {
         };
         if let Err(error) = cleanup {
             talos_logging::report_error(&error);
-            self.cleanup_failure
-                .lock()
-                .expect("Agent cleanup lock poisoned")
-                .get_or_insert(error);
         }
     }
 
@@ -366,6 +348,7 @@ impl AgentExecutionDriver {
     ) -> TalosResult<bool> {
         if notice.identity.session_id != cursor.session_id
             || self
+                .delivery
                 .event_service
                 .history_generation(&cursor.session_id)
                 .await?
@@ -378,7 +361,7 @@ impl AgentExecutionDriver {
             .await?;
         self.complete_settlement(cursor).await?;
         if inserted {
-            self.event_service.broadcast_committed(event);
+            self.delivery.event_service.broadcast_committed(event);
         }
         Ok(inserted)
     }

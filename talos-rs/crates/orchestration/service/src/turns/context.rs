@@ -8,7 +8,7 @@ use talos_agent_api::AgentUserInput;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
 use super::session_gate::SessionGate;
-use super::AgentExecutionDriver;
+use super::TurnService;
 
 /// Transport identities proposed to the execution runtime.
 pub(crate) struct PreparedTurnSubmission {
@@ -54,8 +54,8 @@ pub(crate) type BeforeGateReleaseHook = Arc<
 
 pub(crate) trait LocalExecutionPort: Send + Sync {
     fn is_finished(&self) -> bool;
-    fn driver(&self) -> TalosResult<AgentExecutionDriver>;
-    fn install_execution_driver(self: Arc<Self>, driver: AgentExecutionDriver);
+    fn driver(&self) -> TalosResult<Arc<TurnService>>;
+    fn install_execution_driver(self: Arc<Self>, driver: Arc<TurnService>);
     fn local_resources(&self) -> LocalResourceBinder;
     fn child_resources(&self, parent: agent_protocol::AgentSessionContext) -> LocalResourceBinder;
     fn install_automation(

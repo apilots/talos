@@ -107,12 +107,12 @@ impl SessionAutomationService {
                 .await?;
             let before_commit = self.automatic_before_commit(origin.clone());
             self.turns
-                .start_bound_input(
+                .submit_local_input(
                     binding,
                     bind,
                     input,
                     Some(origin.clone()),
-                    None,
+                    crate::turns::queue::LocalInputSource::Queue(None),
                     Some(before_commit),
                 )
                 .await

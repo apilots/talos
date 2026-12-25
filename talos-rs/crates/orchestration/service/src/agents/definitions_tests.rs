@@ -610,11 +610,12 @@ async fn definition_publication_updates_an_existing_execution_entry() {
         &capabilities,
     ));
     let events = Arc::new(crate::TimelineEventService::new(session_store));
-    host.install_driver(crate::turns::AgentExecutionDriver::new(
+    host.install_driver(Arc::new(crate::turns::TurnService::new(
         capabilities,
         events,
         sessions,
-    ));
+        Default::default(),
+    )));
     let mut session = run(&execution, None, "publication-check").context.session;
     session.bound_agent_id = Some("agent-id".into());
     assert!(execution

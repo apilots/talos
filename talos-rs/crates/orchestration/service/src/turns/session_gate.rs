@@ -89,6 +89,7 @@ impl From<&AgentSessionContext> for Binding {
 struct ActiveReservation {
     marker: Marker,
     token: u64,
+    consuming: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -310,7 +310,6 @@ async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_
         wrong_context.session.workspace.root = expected_workspace.root.clone();
         let error = service
             .turns()
-            .execution
             .session_send_command(
                 wrong_context,
                 owner.into(),

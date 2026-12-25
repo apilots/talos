@@ -1,4 +1,4 @@
-use super::{AgentExecutionDriver, TurnService};
+use super::{DeliveryTracker, TurnService};
 use agent_protocol::AgentInterruptParams;
 use talos_agent_api::{AgentInterruptOutcome, AgentTurnRef};
 use talos_error::{TalosError, TalosResult};
@@ -12,16 +12,15 @@ impl TurnService {
         let _ownership = self.pin_session(&session.id)?;
         self.reconcile_session_on_acquisition(&session.id).await?;
         let identity = AgentTurnRef::new(&session.id, turn_id);
-        let terminal_waiter = self.execution.terminal_commit_waiter(&identity);
+        let terminal_waiter = self.delivery.terminal_commit_waiter(&identity);
         let cleanup = match self
-            .execution
             .interrupt_turn(
                 AgentInterruptParams {
                     provider_kind: session.provider_kind,
                     bound_agent_id: session.bound_agent_id.clone(),
                     identity: identity.clone(),
                 },
-                &self.execution.require_peer_id()?,
+                &self.core.require_peer_id()?,
             )
             .await
         {
@@ -35,12 +34,8 @@ impl TurnService {
                 ) =>
             {
                 // Distinguish a stale target from an unconfirmed cleanup using the owner.
-                let scope = self
-                    .execution
-                    .sessions
-                    .build_agent_session_context(session)
-                    .await?;
-                if let Some(state) = self.execution.read_session_execution_state(scope).await? {
+                let scope = self.sessions.build_agent_session_context(session).await?;
+                if let Some(state) = self.core.read_session_execution_state(scope).await? {
                     if state.active_turn.as_ref() == Some(&identity) {
                         return Err(error);
                     }
@@ -71,14 +66,14 @@ impl TurnService {
             return Ok(cleanup);
         }
         if let Some(waiter) = terminal_waiter {
-            AgentExecutionDriver::wait_for_terminal_commit(waiter).await?;
+            DeliveryTracker::wait_for_terminal_commit(waiter).await?;
             return Ok(cleanup);
         }
         // Waiting and autonomous Turns do not have a local delivery task.
         if let Err(error) = self.reconcile_execution_events(&identity.session_id).await {
-            self.execution.report_warning(&identity, error).await;
+            self.report_warning(&identity, error).await;
             let service = self.clone();
-            self.execution.spawn_delivery(async move {
+            self.delivery.spawn(async move {
                 service
                     .retry_execution_delivery(&identity.session_id, true)
                     .await;

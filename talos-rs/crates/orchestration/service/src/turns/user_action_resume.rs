@@ -19,7 +19,6 @@ impl TurnService {
         let identity = AgentTurnRef::new(&session.id, turn_id);
         let ownership = self.pin_session(&identity.session_id)?;
         let context = self
-            .execution
             .sessions
             .build_agent_context(&session, identity.clone())
             .await?;
@@ -55,7 +54,6 @@ impl TurnService {
             intent: AgentRunIntent::RespondUserAction,
         };
         let completion = match self
-            .execution
             .start_with_admission(
                 identity.clone(),
                 crate::turns::session_gate::RunAdmission::Continuation,
@@ -99,7 +97,7 @@ impl TurnService {
         response: &UserActionResponse,
     ) -> TalosResult<Option<UserActionState>> {
         let mut state = None;
-        self.execution
+        self.delivery
             .event_service
             .scan_history(&session, identity, 1, |fact| {
                     if fact.event.identity != *identity {
@@ -162,7 +160,7 @@ impl TurnService {
             state,
             Some(UserActionState::Resuming | UserActionState::ResponseAccepted)
         ) && self
-            .execution
+            .delivery
             .event_service
             .display_active_turn(&identity.session_id)
             .await?

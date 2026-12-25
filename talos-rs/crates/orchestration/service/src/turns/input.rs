@@ -12,7 +12,7 @@ impl TurnService {
         request: SubmitTurnInputRequest,
     ) -> TalosResult<SubmitTurnInputResponse> {
         let service = self.clone();
-        super::await_admission(self.execution.track_admission()?, async move {
+        super::await_admission(self.delivery.track_admission()?, async move {
             service.submit_turn_input_owned(session, request).await
         })
         .await
@@ -78,19 +78,18 @@ impl TurnService {
                     input,
                     chrono::Utc::now().timestamp(),
                 )?;
-                self.execution
-                    .admit_running_input(
-                        &session,
-                        AgentInputParams {
-                            session_input: None,
-                            command,
-                            provider_kind: session.provider_kind,
-                            bound_agent_id: session.bound_agent_id.clone(),
-                            identity: identity.clone(),
-                            input: message,
-                        },
-                    )
-                    .await
+                self.admit_running_input(
+                    &session,
+                    AgentInputParams {
+                        session_input: None,
+                        command,
+                        provider_kind: session.provider_kind,
+                        bound_agent_id: session.bound_agent_id.clone(),
+                        identity: identity.clone(),
+                        input: message,
+                    },
+                )
+                .await
             }
             SubmitTurnInput::QueuedMessage { .. } => {
                 self.steer_queued_message(session, &message_id, &identity.turn_id, command)
@@ -107,7 +106,7 @@ impl TurnService {
         if let (Err(error), Some((session, command))) = (&result, replay) {
             if super::admission_conflict(error) || error.is_code(ErrorCode::ResourceNotFound) {
                 drop(_admission_guard);
-                self.execution.wait_for_admission(&session.id).await;
+                self.core.session_gate.wait_for_admission(&session.id).await;
                 if let Some(reply) = self.command_replay(&session, &command).await? {
                     return Ok(SubmitTurnInputResponse {
                         request_id: reply.request_id,

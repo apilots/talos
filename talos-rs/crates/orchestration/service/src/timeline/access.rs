@@ -43,11 +43,7 @@ impl TalosService {
                 _ => None,
             };
             events
-                .subscribe_with_changes(
-                    command,
-                    self.turns.message_queue.subscribe_changed(),
-                    automation,
-                )
+                .subscribe_with_changes(command, self.turns.queue.subscribe_changed(), automation)
                 .await?
         } else {
             events.subscribe(command).await?
