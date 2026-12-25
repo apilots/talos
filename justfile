@@ -29,6 +29,10 @@ test-release-notes:
 test-change-policy:
     python3 -m unittest discover -s ../scripts -p 'check_*_tests.py'
 
+# Validate postmortem documents and optionally match changed paths.
+check-postmortems *args:
+    python3 ../scripts/check_postmortems.py "$@"
+
 # Run the checks applied to the current staged snapshot.
 check-staged:
     ../scripts/run-pre-commit-checks.sh

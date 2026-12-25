@@ -118,6 +118,12 @@ jobs:
           --base "${{ steps.range.outputs.base }}"
           --head "${{ steps.range.outputs.head }}"
 
+      - name: Check postmortems and match changed files
+        run: >-
+          python3 scripts/check_postmortems.py
+          --match-changed "${{ steps.range.outputs.base }}"
+          --head "${{ steps.range.outputs.head }}"
+
       - name: Validate Server Compose examples without starting containers
         if: ${{ steps.range.outputs.server_checks == 'true' }}
         run: bash deploy/tests/compose_examples_check.sh
