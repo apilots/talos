@@ -34,7 +34,6 @@ class Postmortem:
     id: str
     filename: str
     title: str
-    patterns: tuple[str, ...]
     matchers: tuple[re.Pattern[str], ...]
 
 
@@ -53,7 +52,11 @@ def compile_glob(pattern: str) -> re.Pattern[str]:
         raise ValueError(f"invalid path pattern (null byte): {pattern!r}")
     if pattern.startswith("/"):
         raise ValueError(f"path pattern must be repo-relative: {pattern!r}")
-    normalized = pattern.replace("\\", "/")
+    normalized = normalize_repo_path(pattern)
+    if not normalized:
+        raise ValueError(f"empty path pattern: {pattern!r}")
+    if normalized.startswith("/"):
+        raise ValueError(f"path pattern must be repo-relative: {pattern!r}")
     if any(part == ".." for part in normalized.split("/")):
         raise ValueError(
             f"path pattern cannot traverse parent directories: {pattern!r}"
@@ -88,10 +91,6 @@ def compile_glob(pattern: str) -> re.Pattern[str]:
             index += 1
     out.append("$")
     return re.compile("".join(out))
-
-
-def match_glob(path: str, pattern: str) -> bool:
-    return compile_glob(pattern).match(normalize_repo_path(path)) is not None
 
 
 def _parse_list_item(raw_value: str, line_no: int) -> tuple[str | None, str | None]:
@@ -187,7 +186,10 @@ def parse_frontmatter(text: str) -> tuple[dict[str, object], str, list[str]]:
             current_list_key = None
             continue
         if key == "paths":
-            if value:
+            if "paths" in data:
+                errors.append(f"frontmatter line {line_no}: duplicate 'paths' block")
+                current_list_key = None
+            elif value:
                 errors.append(
                     f"frontmatter line {line_no}: 'paths' must use a YAML block list "
                     "('- <pattern>' on subsequent lines)"
@@ -313,7 +315,6 @@ def inspect_postmortems(
             errors.append(f"{child.name}: {err}")
 
         raw_paths = meta.get("paths")
-        patterns: list[str] = []
         matchers: list[re.Pattern[str]] = []
         if not isinstance(raw_paths, list) or not raw_paths:
             if not any("'paths'" in err for err in fm_errors):
@@ -332,7 +333,6 @@ def inspect_postmortems(
                 except ValueError as exc:
                     errors.append(f"{child.name}: {exc}")
                 else:
-                    patterns.append(item)
                     matchers.append(compiled)
 
         title, sections = extract_title_and_sections(body)
@@ -350,7 +350,6 @@ def inspect_postmortems(
                 id=pm_id,
                 filename=child.name,
                 title=title or child.stem,
-                patterns=tuple(patterns),
                 matchers=tuple(matchers),
             )
         )

@@ -11,7 +11,6 @@ from check_postmortems import (
     changed_files_in_git,
     compile_glob,
     inspect_postmortems,
-    match_glob,
     match_postmortems,
     next_postmortem_id,
     read_baseline,
@@ -187,6 +186,59 @@ class PostmortemTests(unittest.TestCase):
         self.assertEqual(len(matched), 1)
         self.assertEqual(matched[0][1], ["docs/a,b.md", "docs/with space.md"])
 
+    def test_rejects_duplicate_paths_block(self):
+        dup = VALID_ENTRY.replace(
+            "  - .github/workflows/release*.yml",
+            "  - .github/workflows/release*.yml\npaths:\n  - scripts/**",
+        )
+        self.write_entry("001-dup-paths.md", dup)
+        _, errors = inspect_postmortems(self.root)
+        self.assertTrue(
+            any(
+                "001-dup-paths.md: frontmatter line 6: duplicate 'paths' block" in err
+                for err in errors
+            )
+        )
+
+    def test_leading_dot_slash_pattern_normalizes_and_rejects_invalid_forms(self):
+        dot_slash = VALID_ENTRY.replace(
+            "  - talos-rs/Cargo.toml\n  - .github/workflows/release*.yml",
+            "  - ./justfile\n  - ./talos-rs/crates/orchestration/store/**",
+        )
+        self.write_entry("001-dot-slash.md", dot_slash)
+        entries, errors = inspect_postmortems(self.root)
+        self.assertEqual(errors, [])
+
+        matched = match_postmortems(
+            entries,
+            [
+                "justfile",
+                "talos-rs/crates/orchestration/store/src/lib.rs",
+                "README.md",
+            ],
+        )
+        self.assertEqual(len(matched), 1)
+        self.assertEqual(
+            matched[0][1],
+            ["justfile", "talos-rs/crates/orchestration/store/src/lib.rs"],
+        )
+
+        bad_empty = VALID_ENTRY.replace("talos-rs/Cargo.toml", "./")
+        self.write_entry("002-empty-dot-slash.md", bad_empty)
+        bad_escape = VALID_ENTRY.replace("talos-rs/Cargo.toml", "./../secret.txt")
+        self.write_entry("003-escape-dot-slash.md", bad_escape)
+        _, errors = inspect_postmortems(self.root)
+        self.assertTrue(
+            any("002-empty-dot-slash.md: empty path pattern" in err for err in errors)
+        )
+        self.assertTrue(
+            any(
+                "003-escape-dot-slash.md: path pattern cannot traverse parent directories"
+                in err
+                for err in errors
+            )
+        )
+
     def test_invalid_glob_rejected_identically_in_validation_and_matching(self):
         invalid_pattern = "scripts/[z-a].py"
         bad_doc = VALID_ENTRY.replace("talos-rs/Cargo.toml", invalid_pattern)
@@ -198,35 +250,41 @@ class PostmortemTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "unsupported character-class syntax"):
             compile_glob(invalid_pattern)
-        with self.assertRaisesRegex(ValueError, "unsupported character-class syntax"):
-            match_glob("scripts/a.py", invalid_pattern)
 
     def test_glob_matching_handles_single_and_double_wildcards(self):
-        self.assertTrue(match_glob("talos-rs/Cargo.toml", "talos-rs/Cargo.toml"))
-        self.assertTrue(
-            match_glob(
+        doc = VALID_ENTRY.replace(
+            "  - talos-rs/Cargo.toml\n  - .github/workflows/release*.yml",
+            "  - talos-rs/Cargo.toml\n"
+            "  - .github/workflows/release*.yml\n"
+            "  - talos-rs/crates/orchestration/store/**\n"
+            "  - a/**/b.rs",
+        )
+        self.write_entry("001-wildcards.md", doc)
+        entries, errors = inspect_postmortems(self.root)
+        self.assertEqual(errors, [])
+
+        matched = match_postmortems(
+            entries,
+            [
+                "talos-rs/Cargo.toml",
                 ".github/workflows/release-preflight.yml",
-                ".github/workflows/release*.yml",
-            )
-        )
-        self.assertFalse(
-            match_glob(
-                ".github/workflows/sub/release.yml", ".github/workflows/release*.yml"
-            )
-        )
-        self.assertTrue(
-            match_glob(
+                ".github/workflows/sub/release.yml",
                 "talos-rs/crates/orchestration/store/src/lib.rs",
-                "talos-rs/crates/orchestration/store/**",
-            )
-        )
-        self.assertTrue(match_glob("a/b.rs", "a/**/b.rs"))
-        self.assertTrue(match_glob("a/x/y/b.rs", "a/**/b.rs"))
-        self.assertFalse(
-            match_glob(
                 "other/crates/store/src/lib.rs",
-                "talos-rs/crates/orchestration/store/**",
-            )
+                "a/b.rs",
+                "a/x/y/b.rs",
+            ],
+        )
+        self.assertEqual(len(matched), 1)
+        self.assertEqual(
+            matched[0][1],
+            [
+                ".github/workflows/release-preflight.yml",
+                "a/b.rs",
+                "a/x/y/b.rs",
+                "talos-rs/Cargo.toml",
+                "talos-rs/crates/orchestration/store/src/lib.rs",
+            ],
         )
 
     def test_baseline_rejects_deleted_or_reassigned_ids_and_allows_edits(self):
