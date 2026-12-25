@@ -20,7 +20,7 @@ tracing = "0.1"
 
 [dev-dependencies]
 async-trait = "0.1"
-talos-service = { workspace = true }
+talos-service = { workspace = true, features = ["test-support"] }
 mockall = "0.12"
 agent-protocol = { workspace = true }
 talos-agent = { path = "../../agent/harness" }

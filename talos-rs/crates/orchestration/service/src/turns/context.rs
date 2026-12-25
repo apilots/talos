@@ -63,7 +63,7 @@ pub struct ExecutionCapabilities {
     pub(crate) resource_binder: Option<LocalResourceBinder>,
     pub(crate) session_gate: Option<SessionGate>,
     pub(crate) session_owner: Option<talos_run_control::SessionOwner>,
-    pub environment: Option<Arc<dyn agent_protocol::NodeEnvironment>>,
+    pub(crate) environment: Option<Arc<dyn agent_protocol::NodeEnvironment>>,
     pub(crate) host: Option<Arc<dyn LocalExecutionPort>>,
     pub(crate) peer_id: Option<String>,
     #[cfg(any(test, feature = "test-support"))]
@@ -80,6 +80,7 @@ impl ExecutionCapabilities {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[allow(clippy::too_many_arguments)]
     pub fn for_provider<P: talos_agent::AgentProvider>(
         provider_kind: talos_types::AgentProviderKind,

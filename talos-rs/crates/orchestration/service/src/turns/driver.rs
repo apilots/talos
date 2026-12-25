@@ -83,6 +83,15 @@ pub(crate) struct AgentExecutionDriver {
     delivery_tasks: tokio_util::task::TaskTracker,
     remote_observation_stop: CancellationToken,
     pub(super) child_observer: Arc<OnceLock<std::sync::Weak<super::TurnService>>>,
+    #[cfg(all(
+        test,
+        any(
+            feature = "acp-codex",
+            feature = "acp-antigravity",
+            feature = "acp-pi",
+            feature = "acp-claude"
+        )
+    ))]
     pub(super) product_attached: Arc<std::sync::atomic::AtomicBool>,
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) test_faults: Option<Arc<crate::test_support::runtime::TestExecutionFaults>>,
@@ -147,6 +156,15 @@ impl AgentExecutionDriver {
             delivery_tasks: tokio_util::task::TaskTracker::new(),
             remote_observation_stop: CancellationToken::new(),
             child_observer: Default::default(),
+            #[cfg(all(
+                test,
+                any(
+                    feature = "acp-codex",
+                    feature = "acp-antigravity",
+                    feature = "acp-pi",
+                    feature = "acp-claude"
+                )
+            ))]
             product_attached: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             #[cfg(any(test, feature = "test-support"))]
             test_faults: capabilities.test_faults,
@@ -180,6 +198,15 @@ impl AgentExecutionDriver {
             delivery_tasks: tokio_util::task::TaskTracker::new(),
             remote_observation_stop: CancellationToken::new(),
             child_observer: self.child_observer.clone(),
+            #[cfg(all(
+                test,
+                any(
+                    feature = "acp-codex",
+                    feature = "acp-antigravity",
+                    feature = "acp-pi",
+                    feature = "acp-claude"
+                )
+            ))]
             product_attached: self.product_attached.clone(),
             #[cfg(any(test, feature = "test-support"))]
             test_faults: self.test_faults.clone(),

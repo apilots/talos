@@ -77,6 +77,15 @@ impl AgentExecutionDriver {
         session: &AgentSessionContext,
         mode: DeliverySettlementMode<'_>,
     ) -> TalosResult<()> {
+        #[cfg(all(
+            test,
+            any(
+                feature = "acp-codex",
+                feature = "acp-antigravity",
+                feature = "acp-pi",
+                feature = "acp-claude"
+            )
+        ))]
         if !self
             .product_attached
             .load(std::sync::atomic::Ordering::Acquire)

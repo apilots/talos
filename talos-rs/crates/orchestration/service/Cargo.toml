@@ -13,7 +13,7 @@ acp-codex = ["acp-provisioning", "dep:talos-agent-provider-codex"]
 acp-antigravity = ["dep:talos-agent-provider-acp", "dep:talos-agent-provider-antigravity"]
 acp-pi = ["acp-provisioning", "dep:talos-agent-provider-pi"]
 acp-claude = ["acp-provisioning", "dep:talos-agent-provider-claude"]
-test-support = []
+test-support = ["dep:tempfile"]
 
 [dependencies]
 talos-agent.workspace = true
@@ -29,7 +29,7 @@ base64 = { workspace = true }
 bytes = { workspace = true }
 chrono = { workspace = true }
 futures-util = { workspace = true }
-tempfile = "3"
+tempfile = { version = "3", optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
@@ -84,6 +84,7 @@ tracing-subscriber = { workspace = true }
 opendal = { workspace = true, features = ["services-fs", "services-memory"] }
 sqlx = { workspace = true }
 talos-storage = { workspace = true }
+tempfile = "3"
 
 [lints]
 workspace = true

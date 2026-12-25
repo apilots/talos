@@ -69,6 +69,8 @@ mod harness_replay_tests;
 #[cfg(test)]
 mod interrupt_queue_tests;
 #[cfg(test)]
+mod kernel_provider_persistence_tests;
+#[cfg(test)]
 mod maintenance_tests;
 #[cfg(test)]
 mod turn_interrupt_tests;

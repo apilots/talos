@@ -30,6 +30,7 @@ pub(crate) struct InstanceHarnesses {
 }
 
 impl InstanceHarnesses {
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn new(
         entries: impl IntoIterator<Item = (ProviderInstanceKey, Arc<dyn AgentHarness>)>,
     ) -> Self {

@@ -5,6 +5,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
+use crate::config::{ConfigReloadHook, ConfigReloadPlan, ConfigReloadTrigger, ConfigService};
+use crate::{ExecutionCapabilities, NodeAccess, TalosService, TimelineEventService};
 use agent_protocol::{AttachmentReader, ResolvedAttachment, TurnFileScope};
 use async_trait::async_trait;
 use chrono::Utc;
@@ -42,10 +44,6 @@ use talos_memory::{
     UserWorkspaceMemoryEntry, UserWorkspaceMemoryEntryQuery, UserWorkspaceMemoryProducer,
     UserWorkspaceMemoryReader, UserWorkspaceMemorySnapshot,
 };
-use talos_service::config::{
-    ConfigReloadHook, ConfigReloadPlan, ConfigReloadTrigger, ConfigService,
-};
-use talos_service::{ExecutionCapabilities, NodeAccess, TalosService, TimelineEventService};
 use talos_store::node::{NodeStore, SqliteNodeStore};
 use talos_store::project::SqliteProjectStore;
 use talos_store::session::SqliteSessionStore;
@@ -622,19 +620,19 @@ async fn test_service(root: &Path, provider: KernelAgentProvider) -> TalosServic
         .await
         .unwrap();
     let nodes = NodeAccess::local(node_store, Arc::new(agent_protocol::KeyedLocks::default()));
-    let event_service = Arc::new(TimelineEventService::new());
+    let event_service = Arc::new(TimelineEventService::new(session_store.clone()));
     let config_service = ConfigService::new(
         Arc::new(InMemoryLlmConfigStore::new(config.llm.clone())),
         Arc::new(tokio::sync::RwLock::new(())),
         test_config_reload_hook(config.clone()),
     );
     let config_lock = Arc::new(RwLock::new(config.clone()));
-    let worktrees = Arc::new(talos_service::workspace::WorktreeService::new(
+    let worktrees = Arc::new(crate::workspace::WorktreeService::new(
         journal.clone(),
         root.to_path_buf(),
     ));
     let environment = Arc::new(
-        talos_service::computer::Manager::new(config_lock.clone(), Some(root.to_path_buf()))
+        crate::computer::Manager::new(config_lock.clone(), Some(root.to_path_buf()))
             .with_worktrees(worktrees.clone())
             .with_execution_history(journal.clone())
             .with_config_service(config_service),
@@ -672,7 +670,7 @@ async fn test_service(root: &Path, provider: KernelAgentProvider) -> TalosServic
 
 async fn recover_agent_events(
     service: &TalosService,
-    actor: &talos_service::Actor,
+    actor: &crate::Actor,
     session_id: &str,
 ) -> Vec<talos_agent_api::AgentEvent> {
     service
@@ -696,7 +694,7 @@ async fn recover_agent_events(
         .collect()
 }
 
-async fn wait_for_idle(service: &TalosService, actor: &talos_service::Actor, session_id: &str) {
+async fn wait_for_idle(service: &TalosService, actor: &crate::Actor, session_id: &str) {
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             let active = service.get_active_turn(actor, session_id).await.unwrap();
@@ -712,7 +710,7 @@ async fn wait_for_idle(service: &TalosService, actor: &talos_service::Actor, ses
 
 async fn wait_for_question(
     service: &TalosService,
-    actor: &talos_service::Actor,
+    actor: &crate::Actor,
     session_id: &str,
     call_id: &str,
 ) -> String {
@@ -758,7 +756,7 @@ async fn kernel_provider_keeps_streaming_while_live_input_waits_for_a_safe_bound
         Arc::new(FileKernelSessionArtifactStore),
     );
     let service = test_service(temp_dir.path(), provider).await;
-    let actor = talos_service::Actor::regular("user-1");
+    let actor = crate::Actor::regular("user-1");
 
     let started = service
         .start_turn(
@@ -879,7 +877,7 @@ async fn kernel_provider_clear_session_deletes_only_private_artifacts() {
         artifact_store.clone(),
     );
     let service = test_service(temp_dir.path(), provider).await;
-    let actor = talos_service::Actor::regular("user-1");
+    let actor = crate::Actor::regular("user-1");
 
     service
         .start_turn(
@@ -991,7 +989,7 @@ async fn exercise_resume(attachment_available: bool) {
     let provider = KernelAgentProvider::new(params).unwrap();
 
     let service = test_service(root, provider).await;
-    let actor = talos_service::Actor::regular("user-1");
+    let actor = crate::Actor::regular("user-1");
 
     let started = service
         .start_turn(
