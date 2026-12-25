@@ -2,7 +2,7 @@ use chrono::{SecondsFormat, TimeZone, Utc};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use talos_knowledge_format::{
-    KnowledgeDocument, KnowledgeEntryQuery, OkfActor, OkfDateTime, OkfDocument, OkfGenerated,
+    KnowledgeDocument, KnowledgeEntryQuery, OkfDateTime, OkfDocument, OkfGenerated,
 };
 
 use super::entry_codec::{from_knowledge_entry, to_knowledge_entry};
@@ -10,9 +10,9 @@ use super::profile::dream_memory_profile;
 use super::{
     DreamMemoryAppendResult, DreamMemoryDocumentContext, DreamMemoryEntry, DreamMemoryError,
     DreamMemoryErrorKind, DreamMemoryProvenance, DreamMemoryResult, DreamMemorySourceRange,
-    MemoryAgentId, MemoryId, MemorySessionId,
+    MemoryId, MemorySessionId,
 };
-use crate::MemoryWriteBatch;
+use crate::{MemoryProducer, MemoryWriteBatch};
 
 const MAX_BATCH_CANDIDATES: usize = 8;
 const MAX_CANDIDATE_BODY_CHARS: usize = 1_000;
@@ -28,8 +28,12 @@ pub struct DreamMemoryDocument {
 
 impl DreamMemoryDocument {
     /// Creates an empty canonical document for one date partition.
-    pub fn new(context: DreamMemoryDocumentContext, generated_at: i64) -> DreamMemoryResult<Self> {
-        let generated = generated(&context, generated_at)?;
+    pub fn new(
+        context: DreamMemoryDocumentContext,
+        producer: MemoryProducer,
+        generated_at: i64,
+    ) -> DreamMemoryResult<Self> {
+        let generated = generated(&producer, generated_at)?;
         let profile = dream_memory_profile(context.date(), generated.clone())?;
         let document = KnowledgeDocument::builder(&profile)
             .create_document()
@@ -177,10 +181,7 @@ impl DreamMemoryDocument {
     }
 }
 
-fn generated(
-    context: &DreamMemoryDocumentContext,
-    generated_at: i64,
-) -> DreamMemoryResult<OkfGenerated> {
+fn generated(producer: &MemoryProducer, generated_at: i64) -> DreamMemoryResult<OkfGenerated> {
     let timestamp = Utc.timestamp_opt(generated_at, 0).single().ok_or_else(|| {
         DreamMemoryError::new(
             DreamMemoryErrorKind::InvalidInput,
@@ -194,18 +195,18 @@ fn generated(
             "Dream Memory generated_at cannot be represented as OKF",
         )
     })?;
-    Ok(OkfGenerated::new(
-        OkfActor::parse(producer_actor(context)),
-        at,
-    ))
+    let by = producer
+        .to_okf_actor()
+        .map_err(|reason| DreamMemoryError::new(DreamMemoryErrorKind::InvalidInput, reason))?;
+    Ok(OkfGenerated::new(by, at))
 }
 
 fn validate_generated(generated: &OkfGenerated) -> DreamMemoryResult<()> {
     let producer_is_valid = generated
         .by
         .as_ref()
-        .and_then(|actor| actor.as_str().strip_prefix("talos-agent/"))
-        .is_some_and(|agent_id| MemoryAgentId::parse(agent_id.to_string()).is_ok());
+        .and_then(MemoryProducer::parse_okf_actor)
+        .is_some();
     let complete = producer_is_valid
         && generated
             .at
@@ -215,14 +216,10 @@ fn validate_generated(generated: &OkfGenerated) -> DreamMemoryResult<()> {
     if !complete {
         return Err(DreamMemoryError::new(
             DreamMemoryErrorKind::InvalidDocument,
-            "Dream Memory generated metadata must identify a producer Agent and timestamp",
+            "Dream Memory generated metadata must identify a producer and timestamp",
         ));
     }
     Ok(())
-}
-
-fn producer_actor(context: &DreamMemoryDocumentContext) -> String {
-    format!("talos-agent/{}", context.agent_id().as_str())
 }
 
 #[derive(Serialize)]

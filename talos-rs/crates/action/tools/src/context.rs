@@ -95,7 +95,6 @@ enum ProjectRoot {
 pub struct ToolContext {
     session_id: String,
     turn_id: Option<String>,
-    agent_id: Option<String>,
     provider_kind: Option<talos_types::AgentProviderKind>,
     bound_agent_id: Option<String>,
     user_id: String,
@@ -201,7 +200,6 @@ impl ToolContext {
         Self {
             session_id: session_id.clone(),
             turn_id: None,
-            agent_id: None,
             provider_kind: None,
             bound_agent_id: None,
             user_id: user_id.into(),
@@ -300,8 +298,6 @@ impl ToolContext {
         }
         str {
             turn_id => with_turn_id;
-            /// Attaches the trusted identity of the Agent executing this Tool.
-            agent_id => with_agent_id;
             /// Attaches the optional owning Agent ID when executing a dedicated Agent conversation.
             bound_agent_id => with_bound_agent_id;
         }
@@ -394,27 +390,13 @@ impl ToolContext {
         message: &'static str,
     ) -> talos_error::TalosResult<talos_types::AgentCaller> {
         let turn_id = self.turn_id().filter(|value| !value.trim().is_empty());
-        let resolved = if let Some(provider_kind) = self.provider_kind().copied() {
-            Some((
-                provider_kind,
-                self.bound_agent_id()
-                    .filter(|value| !value.trim().is_empty())
-                    .map(str::to_owned),
-            ))
-        } else {
-            self.agent_id()
-                .filter(|value| !value.trim().is_empty())
-                .map(|agent_id| {
-                    (
-                        talos_types::AgentProviderKind::Kernel,
-                        Some(agent_id.to_owned()),
-                    )
-                })
-        };
-        match (turn_id, resolved) {
-            (Some(turn_id), Some((provider_kind, bound_agent_id)))
-                if !self.session_id.trim().is_empty() =>
-            {
+        let provider_kind = self.provider_kind().copied();
+        let bound_agent_id = self
+            .bound_agent_id()
+            .filter(|value| !value.trim().is_empty())
+            .map(str::to_owned);
+        match (turn_id, provider_kind) {
+            (Some(turn_id), Some(provider_kind)) if !self.session_id.trim().is_empty() => {
                 Ok(talos_types::AgentCaller {
                     session_id: self.session_id.clone(),
                     turn_id: turn_id.to_owned(),

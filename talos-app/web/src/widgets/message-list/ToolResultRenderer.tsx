@@ -121,7 +121,7 @@ function buildSubagentModel(
       summary = `Spawned ${result.result.subagent.path}`;
       lines.push(
         `agent: ${result.result.subagent.path}`,
-        `agent id: ${result.result.agentId}`,
+        ...subagentIdentityLines(result.result.providerKind, result.result.boundAgentId),
         `session: ${result.result.subagent.sessionId}`,
         `turn: ${result.result.turn.turnId}`,
       );
@@ -130,7 +130,7 @@ function buildSubagentModel(
       summary = `Message accepted by ${result.result.subagent.path}`;
       lines.push(
         `agent: ${result.result.subagent.path}`,
-        `agent id: ${result.result.agentId}`,
+        ...subagentIdentityLines(result.result.providerKind, result.result.boundAgentId),
         `session: ${result.result.subagent.sessionId}`,
         `turn: ${result.result.turn.turnId}`,
       );
@@ -156,9 +156,16 @@ function buildSubagentModel(
   };
 }
 
+function subagentIdentityLines(providerKind: string, boundAgentId?: string | null) {
+  return [
+    `provider: ${providerKind}`,
+    ...(boundAgentId ? [`agent id: ${boundAgentId}`] : []),
+  ];
+}
+
 function pushSubagentSnapshot(lines: string[], snapshot: SubagentSnapshot) {
   lines.push(
-    `agent: ${snapshot.agentId}`,
+    ...subagentIdentityLines(snapshot.providerKind, snapshot.boundAgentId),
     `session: ${snapshot.subagent.sessionId}`,
     `turn: ${snapshot.outcome.turnId}`,
   );

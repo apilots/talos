@@ -85,8 +85,8 @@ impl MemoryCompactionPolicy {
 pub struct MemoryFormationParams<'a> {
     /// Session whose persisted transcript is processed.
     pub session_id: &'a str,
-    /// Agent that produced new canonical Dream Memory content.
-    pub producer_agent_id: &'a str,
+    /// Producer identity recorded on newly formed Dream Memory documents.
+    pub producer: talos_memory::MemoryProducer,
     /// Long-term memory write boundary.
     pub dream_memory_store: &'a dyn DreamMemoryFormationStore,
     /// User-scoped long-term memory destination.
@@ -131,19 +131,12 @@ impl MemoryFormationParams<'_> {
         coverage: CompactSummaryCoverage,
         candidates: Vec<talos_memory::MemoryCandidate>,
     ) -> TalosResult<()> {
-        let producer = talos_memory::MemoryAgentId::parse(self.producer_agent_id.to_string())
-            .map_err(|error| {
-                TalosError::internal_with_source(
-                    "invalid producer Agent id; technical details were withheld.",
-                    error,
-                )
-            })?;
         self.dream_memory_store
             .write(
                 self.memory_scope,
                 talos_memory::DreamMemoryWriteRequest::from_snapshot(
                     snapshot,
-                    producer,
+                    self.producer.clone(),
                     MemoryWriteBatch {
                         session_id: self.session_id.to_string(),
                         occurred_at: coverage.occurred_at,

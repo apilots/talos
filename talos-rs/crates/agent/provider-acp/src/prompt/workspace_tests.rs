@@ -108,7 +108,7 @@ impl talos_memory::UserWorkspaceMemoryReader for EmptyMemoryReader {
         Box::pin(async {
             let template = talos_memory::UserWorkspaceMemoryDocument::template(
                 talos_memory::UserWorkspaceMemoryProducer::new(
-                    talos_memory::MemoryAgentId::parse("agent-1").unwrap(),
+                    talos_memory::MemoryProducer::User("user-1".to_string()),
                     0,
                 ),
             )

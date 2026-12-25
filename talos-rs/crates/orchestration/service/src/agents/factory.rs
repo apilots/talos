@@ -117,7 +117,7 @@ impl DefinitionFactory {
                 config.agent.default_kernel_permission_mode(&kernel).clone();
             crate::workspace::output_logs::validate_policy(config, &kernel)?;
             let (provider, generate_title) =
-                self.build_kernel_provider(key.clone(), "Talos".into(), String::new(), kernel)?;
+                self.build_kernel_provider(None, "Talos".into(), String::new(), kernel)?;
             let prepare_config: Arc<crate::agents::definitions::ProviderOnlyConfigPrepare> =
                 Arc::new({
                     let provider = provider.clone();
@@ -253,7 +253,7 @@ impl DefinitionFactory {
 
     fn build_kernel_provider(
         &self,
-        key: ProviderInstanceKey,
+        bound_agent_id: Option<String>,
         name: String,
         description: String,
         kernel: AgentKernelConfig,
@@ -276,7 +276,7 @@ impl DefinitionFactory {
             execution_store.clone(),
         ));
         let provider = KernelAgentProvider::new(KernelAgentProviderParams {
-            key,
+            bound_agent_id,
             name,
             description,
             llm_provider_router: llm_provider_router.clone(),
@@ -329,7 +329,7 @@ impl DefinitionFactory {
     ) -> TalosResult<crate::agents::definitions::AgentRuntime> {
         let kernel = kernel_config(config, &definition)?;
         let (provider, generate_title) = self.build_kernel_provider(
-            ProviderInstanceKey::Agent(definition.id.clone()),
+            Some(definition.id.clone()),
             definition.name.clone(),
             definition.description.clone(),
             kernel,

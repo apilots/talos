@@ -794,7 +794,7 @@ async fn workspace_documents_share_io_with_isolated_agent_roots() {
     );
     let memory = talos_memory::UserWorkspaceMemoryDocument::template(
         talos_memory::UserWorkspaceMemoryProducer::new(
-            talos_memory::MemoryAgentId::parse(&agent.agent_id).unwrap(),
+            talos_memory::MemoryProducer::User("owner".to_string()),
             1_784_251_800,
         ),
     )

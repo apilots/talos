@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use talos_memory::{
-    MemoryAgentId, MemoryScope, OptionalField, UserWorkspaceMemoryEntry,
+    MemoryProducer, MemoryScope, OptionalField, UserWorkspaceMemoryEntry,
     UserWorkspaceMemoryEntryQuery, UserWorkspaceMemoryEntryUpdate, UserWorkspaceMemoryProducer,
     UserWorkspaceMemorySection, UserWorkspaceMemorySnapshot,
 };
@@ -64,14 +64,12 @@ async fn invalid_file_requires_versioned_replace_before_entry_crud() {
         .await
         .expect_err("entry CRUD should reject invalid documents");
 
-    let replacement =
-        talos_memory::UserWorkspaceMemoryDocument::template(UserWorkspaceMemoryProducer::new(
-            MemoryAgentId::parse("agent-1").expect("agent id"),
-            1_784_251_800,
-        ))
-        .expect("template should build")
-        .render()
-        .expect("template should render");
+    let replacement = talos_memory::UserWorkspaceMemoryDocument::template(
+        UserWorkspaceMemoryProducer::new(MemoryProducer::User("user-1".to_string()), 1_784_251_800),
+    )
+    .expect("template should build")
+    .render()
+    .expect("template should render");
     let repaired = service
         .replace_document(
             &scope,

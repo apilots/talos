@@ -38,7 +38,7 @@ use talos_llm_provider::{
 };
 use talos_memory::{
     DreamMemoryDate, DreamMemoryDayRevision, DreamMemoryDaySnapshot, DreamMemoryFormationStore,
-    DreamMemoryWriteRequest, MemoryAgentId, MemoryScope, UserWorkspaceMemoryDocument,
+    DreamMemoryWriteRequest, MemoryProducer, MemoryScope, UserWorkspaceMemoryDocument,
     UserWorkspaceMemoryEntry, UserWorkspaceMemoryEntryQuery, UserWorkspaceMemoryProducer,
     UserWorkspaceMemoryReader, UserWorkspaceMemorySnapshot,
 };
@@ -460,7 +460,7 @@ impl UserWorkspaceMemoryReader for MissingUserWorkspaceMemory {
         Box::pin(async {
             Ok(UserWorkspaceMemorySnapshot::Missing {
                 template: UserWorkspaceMemoryDocument::template(UserWorkspaceMemoryProducer::new(
-                    MemoryAgentId::parse("agent-1").unwrap(),
+                    MemoryProducer::User("user-1".to_string()),
                     1_784_251_800,
                 ))
                 .unwrap(),
@@ -545,7 +545,7 @@ fn provider_params_with_llm(
     session_artifact_store: Arc<dyn KernelSessionArtifactStore>,
 ) -> KernelAgentProviderParams {
     KernelAgentProviderParams {
-        key: talos_agent::ProviderInstanceKey::Shared(AgentProviderKind::Kernel),
+        bound_agent_id: None,
         name: "Test Agent".to_string(),
         description: "Kernel Provider contract test".to_string(),
         llm_provider_router: Arc::new(StaticRouter(llm)),

@@ -4,7 +4,7 @@ use talos_agent_api::{
     AgentMessageStatus, AgentToolResult, AgentTurnCompleted, AgentTurnRef,
 };
 use talos_memory::{
-    MemoryAgentId, UserWorkspaceMemoryEntry, UserWorkspaceMemoryProducer,
+    MemoryProducer, UserWorkspaceMemoryEntry, UserWorkspaceMemoryProducer,
     UserWorkspaceMemorySection,
 };
 use talos_types::MemoryKind;
@@ -52,7 +52,7 @@ fn reflection_skips_semantically_unchanged_updates() {
         .build()
         .unwrap();
     let document = talos_memory::UserWorkspaceMemoryDocument::template(
-        UserWorkspaceMemoryProducer::new(MemoryAgentId::parse("agent-1").unwrap(), 1_784_251_800),
+        UserWorkspaceMemoryProducer::new(MemoryProducer::User("alice".to_string()), 1_784_251_800),
     )
     .unwrap()
     .upsert_entry(entry.clone())

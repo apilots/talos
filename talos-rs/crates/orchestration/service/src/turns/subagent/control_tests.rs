@@ -234,11 +234,10 @@ async fn child_controls_steer_once_and_interrupt_only_the_selected_turn() {
 }
 
 async fn stop_parent(host: &ExecutionHost, _peer: &str, caller: &AgentCaller) {
-    host.execution()
-        .unwrap()
-        .interrupt(interrupt_params(caller.turn_ref()))
-        .await
-        .unwrap();
+    let mut params = interrupt_params(caller.turn_ref());
+    params.provider_kind = caller.provider_kind;
+    params.bound_agent_id = caller.bound_agent_id.clone();
+    host.execution().unwrap().interrupt(params).await.unwrap();
 }
 
 async fn child_scope(
@@ -297,10 +296,8 @@ async fn child_spawn_reuses_the_bound_session_and_follow_up_excludes_competitors
     let first = AgentControl::spawn(&service, request.clone())
         .await
         .unwrap();
-    assert_eq!(
-        Some(first.agent_id.as_str()),
-        caller.bound_agent_id.as_deref()
-    );
+    assert_eq!(first.provider_kind, caller.provider_kind);
+    assert_eq!(first.bound_agent_id, caller.bound_agent_id);
     assert_eq!(first.subagent.parent, caller.turn_ref());
     assert_eq!(first.subagent.path.as_str(), "/root/review");
     assert!(AgentControl::spawn(&service, request.clone())
@@ -421,8 +418,8 @@ async fn child_spawn_supports_recursive_child_parent_and_enforces_depth() {
         .unwrap();
     let nested = |child: &SubagentSpawnResult| AgentCaller {
         session_id: child.subagent.session_id.clone(),
-        provider_kind: talos_types::AgentProviderKind::Kernel,
-        bound_agent_id: Some(child.agent_id.clone()),
+        provider_kind: child.provider_kind,
+        bound_agent_id: child.bound_agent_id.clone(),
         turn_id: child.turn.turn_id.clone(),
     };
     let nested_service = |scope| SubagentService {
@@ -522,4 +519,150 @@ async fn child_waiting_interrupt_clears_its_durable_continuation() {
         .unwrap()
         .is_none());
     stop_parent(&host, &parent_peer, &caller).await;
+}
+
+#[tokio::test]
+async fn ordinary_kernel_session_subagent_omits_bound_agent_id_while_dedicated_retains_it() {
+    // 1. Ordinary Kernel session (zero Agents: bound_agent_id = None).
+    let home = tempfile::tempdir().unwrap();
+    let mut config = talos_config::Config::default()
+        .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().to_owned()))
+        .with_workspace_definition(talos_config::WorkspaceDefinition::new(
+            "workspace-1",
+            "/tmp",
+        ));
+    config.agent.subagent_admission.max_depth = 2.try_into().unwrap();
+    let store = open_journal(home.path()).await;
+    let provider = FakeProvider::new(FakeMode::Input);
+    let harness = create_agent_harness(
+        AgentProviderKind::Kernel,
+        None,
+        provider.clone(),
+        store.clone(),
+        Default::default(),
+    );
+    let harnesses = crate::agents::InstanceHarnesses::new(vec![(
+        talos_agent::ProviderInstanceKey::Shared(AgentProviderKind::Kernel),
+        harness,
+    )]);
+    let config_lock = Arc::new(std::sync::RwLock::new(config.clone()));
+    let environment = Arc::new(
+        crate::computer::Manager::new(config_lock.clone(), Some(home.path().to_owned()))
+            .with_execution_history(store.clone()),
+    );
+    let peer = uuid::Uuid::new_v4().to_string();
+    let session_gate = crate::turns::SessionGate::new(home.path().join("execution-admission"));
+    let binder: crate::turns::LocalResourceBinder =
+        Arc::new(|_| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) }));
+    let host = Arc::new(ExecutionHost {
+        driver: Default::default(),
+        session_owner: talos_run_control::SessionOwner::new(
+            home.path().join("session-locks"),
+            talos_error::SessionOwnerKind::Server,
+        ),
+        session_gate: session_gate.clone(),
+        environment: environment.clone(),
+        binder: binder.clone(),
+        resources: None,
+        finished: tokio_util::sync::CancellationToken::new(),
+        kind: talos_error::SessionOwnerKind::Server,
+        scan_scope: std::sync::Mutex::new(agent_protocol::SessionScanScope::Disabled),
+        automation_started: std::sync::atomic::AtomicBool::new(false),
+    });
+    let capabilities = crate::turns::ExecutionCapabilities {
+        execution_store: Some(store.clone()),
+        harnesses: Some(harnesses),
+        config: Some(config_lock),
+        resource_binder: Some(binder),
+        session_gate: Some(session_gate),
+        session_owner: Some(host.session_owner()),
+        environment: Some(environment),
+        host: Some(host.clone()),
+        peer_id: Some(peer.clone()),
+        ..Default::default()
+    };
+    let storage = talos_store::in_memory_storage().await.unwrap();
+    let session_store = Arc::new(
+        talos_store::session::SqliteSessionStore::new(storage.clone())
+            .await
+            .unwrap(),
+    );
+    let project_store = Arc::new(
+        talos_store::project::SqliteProjectStore::new(storage)
+            .await
+            .unwrap(),
+    );
+    let sessions = Arc::new(crate::sessions::SessionService::new(
+        session_store.clone(),
+        project_store,
+        None,
+        &capabilities,
+    ));
+    let events = Arc::new(crate::TimelineEventService::new(session_store));
+    let driver = crate::turns::AgentExecutionDriver::new(capabilities, events, sessions);
+    host.install_driver(driver);
+
+    let caller = AgentCaller {
+        provider_kind: AgentProviderKind::Kernel,
+        bound_agent_id: None,
+        session_id: "ordinary-root".into(),
+        turn_id: "parent".into(),
+    };
+    let mut parent = run_params(caller.turn_ref(), "p");
+    parent.context.session.bound_agent_id = None;
+    let host_port: Arc<dyn crate::turns::LocalExecutionPort> = host.clone();
+    let service = SubagentService {
+        session: parent.context.session.clone(),
+        store: store.clone(),
+        execution: Some(Arc::downgrade(&host_port)),
+    };
+    let _parent_settlement = host
+        .execution()
+        .unwrap()
+        .start(parent.context.identity(), async { Ok(parent) })
+        .await
+        .unwrap();
+
+    let spawned = AgentControl::spawn(&service, spawn_request(&caller, "review"))
+        .await
+        .unwrap();
+    assert_eq!(spawned.provider_kind, AgentProviderKind::Kernel);
+    assert_eq!(spawned.bound_agent_id, None);
+    let spawned_json = serde_json::to_value(&spawned).unwrap();
+    assert_eq!(spawned_json["providerKind"], "kernel");
+    assert!(spawned_json.get("boundAgentId").is_none());
+
+    let sent = AgentControl::send_message(
+        &service,
+        SendSubagentMessageRequest {
+            caller: caller.clone(),
+            target: AgentTarget::canonical(spawned.subagent.path.clone()),
+            message: "focus".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let sent_json = serde_json::to_value(&sent).unwrap();
+    assert_eq!(sent_json["providerKind"], "kernel");
+    assert!(sent_json.get("boundAgentId").is_none());
+
+    let snapshot = interrupt_child(&service, &caller, &spawned.subagent).await;
+    let snapshot_json = serde_json::to_value(&snapshot).unwrap();
+    assert_eq!(snapshot_json["providerKind"], "kernel");
+    assert!(snapshot_json.get("boundAgentId").is_none());
+    stop_parent(&host, &peer, &caller).await;
+
+    // 2. Dedicated Agent on Kernel retains its real root bound_agent_id on descendants.
+    let (_d_home, d_host, d_peer, d_caller, d_service) = running_parent(FakeMode::Input, 20).await;
+    let d_spawned = AgentControl::spawn(&d_service, spawn_request(&d_caller, "review"))
+        .await
+        .unwrap();
+    let d_spawned_json = serde_json::to_value(&d_spawned).unwrap();
+    assert_eq!(d_spawned_json["providerKind"], "kernel");
+    assert_eq!(d_spawned_json["boundAgentId"], TEST_AGENT_ID);
+    let d_snapshot = interrupt_child(&d_service, &d_caller, &d_spawned.subagent).await;
+    let d_snapshot_json = serde_json::to_value(&d_snapshot).unwrap();
+    assert_eq!(d_snapshot_json["providerKind"], "kernel");
+    assert_eq!(d_snapshot_json["boundAgentId"], TEST_AGENT_ID);
+    stop_parent(&d_host, &d_peer, &d_caller).await;
 }

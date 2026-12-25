@@ -84,7 +84,8 @@ fn caller_context(
     registry
         .build_context(session_id, user_id, None)
         .with_turn_id(turn_id)
-        .with_agent_id("agent-1")
+        .with_provider_kind(talos_types::AgentProviderKind::Kernel)
+        .with_bound_agent_id("agent-1")
 }
 
 #[path = "session_read_tests.rs"]
@@ -330,7 +331,8 @@ async fn list_budget_preserves_every_id_across_pages() {
     let ctx = registry
         .build_context(&ids[0], "alice", Some(Arc::new(config)))
         .with_turn_id("turn")
-        .with_agent_id("agent-1");
+        .with_provider_kind(talos_types::AgentProviderKind::Kernel)
+        .with_bound_agent_id("agent-1");
     let mut cursor: Option<String> = None;
     let mut seen = vec![];
     loop {

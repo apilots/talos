@@ -4,7 +4,7 @@ use chrono::Utc;
 use talos_error::{TalosError, TalosResult};
 use talos_knowledge_format::{KnowledgeFormatError, KnowledgeFormatErrorKind};
 use talos_memory::{
-    MemoryAgentId, MemoryScope, UserWorkspaceMemoryDocument, UserWorkspaceMemoryEntry,
+    MemoryProducer, MemoryScope, UserWorkspaceMemoryDocument, UserWorkspaceMemoryEntry,
     UserWorkspaceMemoryEntryQuery, UserWorkspaceMemoryEntryUpdate, UserWorkspaceMemoryProducer,
     UserWorkspaceMemoryReader, UserWorkspaceMemorySnapshot, UserWorkspaceMemoryWriter,
 };
@@ -139,7 +139,7 @@ impl UserWorkspaceMemoryService {
         talos_fs::with_file_lock(&path, || async {
             let existing = talos_fs::read_file(&path).await?;
             let document = match existing.as_deref() {
-                None => UserWorkspaceMemoryDocument::template(producer(scope)?)
+                None => UserWorkspaceMemoryDocument::template(producer(scope))
                     .map_err(map_format_error)?,
                 Some(content) => {
                     UserWorkspaceMemoryDocument::parse(content).map_err(map_format_error)?
@@ -265,7 +265,7 @@ async fn snapshot_from_scope(scope: &MemoryScope) -> TalosResult<UserWorkspaceMe
     let path = memory_path(scope);
     let Some(content) = talos_fs::read_file(&path).await? else {
         return Ok(UserWorkspaceMemorySnapshot::Missing {
-            template: UserWorkspaceMemoryDocument::template(producer(scope)?)
+            template: UserWorkspaceMemoryDocument::template(producer(scope))
                 .map_err(map_format_error)?,
         });
     };
@@ -288,13 +288,11 @@ async fn snapshot_from_scope(scope: &MemoryScope) -> TalosResult<UserWorkspaceMe
     }
 }
 
-fn producer(scope: &MemoryScope) -> TalosResult<UserWorkspaceMemoryProducer> {
-    Ok(UserWorkspaceMemoryProducer::new(
-        MemoryAgentId::parse(scope.workspace_id.clone()).map_err(|error| {
-            TalosError::new(talos_error::ErrorCode::InvalidRequest, error.to_string())
-        })?,
+fn producer(scope: &MemoryScope) -> UserWorkspaceMemoryProducer {
+    UserWorkspaceMemoryProducer::new(
+        MemoryProducer::User(scope.user_id.clone()),
         Utc::now().timestamp(),
-    ))
+    )
 }
 
 async fn valid_snapshot(

@@ -262,7 +262,7 @@ fn build_provider(
         .pop()
         .unwrap();
     let provider = KernelAgentProvider::new(KernelAgentProviderParams {
-        key: talos_agent::ProviderInstanceKey::Shared(talos_types::AgentProviderKind::Kernel),
+        bound_agent_id: None,
         name: definition.name.clone(),
         description: definition.description.clone(),
         llm_provider_router: provider_router,

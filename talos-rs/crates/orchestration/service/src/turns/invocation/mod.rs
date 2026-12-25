@@ -69,7 +69,11 @@ pub(crate) fn create_agent_harness<P: AgentProvider>(
     services: AgentHarnessServices,
 ) -> Arc<dyn AgentHarness> {
     let key = talos_agent::ProviderInstanceKey::for_session(provider_kind, bound_agent_id);
-    Arc::new(DefaultAgentHarness::new(key, provider, execution_store).with_services(services))
+    Arc::new(
+        DefaultAgentHarness::new(key, provider, execution_store)
+            .with_provider_kind(provider_kind)
+            .with_services(services),
+    )
 }
 
 const RUN_COMPLETION_TIMEOUT: Duration = Duration::from_secs(5);
@@ -178,6 +182,7 @@ impl From<&AgentSessionContext> for SessionCacheKey {
 
 struct DefaultAgentHarnessInner<P: AgentProvider> {
     key: talos_agent::ProviderInstanceKey,
+    provider_kind: Option<talos_types::AgentProviderKind>,
     capabilities: AgentCapabilities,
     provider: P,
     provider_control: Arc<ActiveRunControl>,
@@ -217,6 +222,7 @@ where
         Self {
             inner: Arc::new(DefaultAgentHarnessInner {
                 key,
+                provider_kind: None,
                 capabilities,
                 provider,
                 provider_control: Arc::new(ActiveRunControl::new(
@@ -252,6 +258,16 @@ where
         self.session(context, &self.inner.provider_control, None)
             .await
             .map(|_| ())
+    }
+
+    pub(crate) fn with_provider_kind(
+        mut self,
+        provider_kind: talos_types::AgentProviderKind,
+    ) -> Self {
+        Arc::get_mut(&mut self.inner)
+            .expect("Harness is not shared during assembly")
+            .provider_kind = Some(provider_kind);
+        self
     }
 
     pub(crate) fn with_services(mut self, services: AgentHarnessServices) -> Self {

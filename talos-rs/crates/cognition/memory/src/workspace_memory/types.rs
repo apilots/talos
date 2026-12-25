@@ -4,27 +4,27 @@ use talos_knowledge_format::{
 };
 use talos_types::{ExpectedFileVersion, MemoryKind};
 
-use crate::MemoryAgentId;
+use crate::MemoryProducer;
 
 /// Producer identity and creation time for one persisted User Workspace Memory document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UserWorkspaceMemoryProducer {
-    agent_id: MemoryAgentId,
+    producer: MemoryProducer,
     generated_at: i64,
 }
 
 impl UserWorkspaceMemoryProducer {
     #[must_use]
-    pub const fn new(agent_id: MemoryAgentId, generated_at: i64) -> Self {
+    pub const fn new(producer: MemoryProducer, generated_at: i64) -> Self {
         Self {
-            agent_id,
+            producer,
             generated_at,
         }
     }
 
     #[must_use]
-    pub fn agent_id(&self) -> &MemoryAgentId {
-        &self.agent_id
+    pub fn producer(&self) -> &MemoryProducer {
+        &self.producer
     }
 
     #[must_use]

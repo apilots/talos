@@ -141,7 +141,7 @@ async fn compaction_budget_reloads_the_real_source_before_future_tool_outputs() 
         let result = compact_session_memory(
             MemoryFormationParams {
                 session_id: &session.session_id,
-                producer_agent_id: "agent-1",
+                producer: talos_memory::MemoryProducer::Provider(session.provider_kind),
                 dream_memory_store: &NoopDreamStore,
                 memory_scope: &memory_scope,
                 session_artifact_store: artifacts.as_ref(),

@@ -109,7 +109,7 @@ async fn put_doc_rejects_oversized_memory() {
     let (service, workspace_dir) = test_service();
     let mut content = talos_memory::UserWorkspaceMemoryDocument::template(
         talos_memory::UserWorkspaceMemoryProducer::new(
-            talos_memory::MemoryAgentId::parse("default").expect("agent id"),
+            talos_memory::MemoryProducer::User("member".to_string()),
             1_784_251_800,
         ),
     )

@@ -130,7 +130,8 @@ async fn read_pages_newest_first_with_a_frozen_history_and_rechecks_each_lookup(
     let ctx = registry
         .build_context("source", "alice", Some(Arc::new(config)))
         .with_turn_id("live")
-        .with_agent_id("agent-1");
+        .with_provider_kind(talos_types::AgentProviderKind::Kernel)
+        .with_bound_agent_id("agent-1");
     let read = |args| invoke_session::<SessionToolReadResult>(&registry, ctx.clone(), args);
     let before = store
         .primary_session_state("target", "alice")

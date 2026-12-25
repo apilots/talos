@@ -143,7 +143,8 @@ async fn wait_pending_snapshot_exposes_bounded_latest_commentary() {
     query.timeout_ms = 1;
     let result = service.wait(query).await.unwrap();
     assert_eq!(result.subagent.session_id, "review");
-    assert_eq!(result.agent_id, "agent");
+    assert_eq!(result.provider_kind, talos_types::AgentProviderKind::Kernel);
+    assert_eq!(result.bound_agent_id.as_deref(), Some("agent"));
     assert!(matches!(result.outcome, SubagentOutcome::Running { .. }));
     let update = result.latest_update.unwrap();
     assert_eq!(update.kind, talos_types::SubagentUpdateKind::Commentary);

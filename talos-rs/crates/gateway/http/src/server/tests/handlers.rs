@@ -65,13 +65,16 @@ async fn session_change<T: serde::de::DeserializeOwned>(
 fn canonical_memory(body: &str) -> String {
     let timezone = talos_config::parse_timezone("Asia/Shanghai").expect("timezone");
     let context = talos_memory::DreamMemoryDocumentContext::new(
-        talos_memory::MemoryAgentId::parse("default").expect("workspace id"),
         talos_memory::MemoryUserId::parse("static-token").expect("user id"),
         talos_memory::DreamMemoryDate::parse("2026-04-04").expect("date"),
         talos_memory::MemoryTimezone::new(timezone),
     );
-    let mut document = talos_memory::DreamMemoryDocument::new(context, 1_775_268_000)
-        .expect("Dream Memory document");
+    let mut document = talos_memory::DreamMemoryDocument::new(
+        context,
+        talos_memory::MemoryProducer::User("static-token".to_string()),
+        1_775_268_000,
+    )
+    .expect("Dream Memory document");
     document
         .create_entry(
             talos_memory::DreamMemoryEntry::builder()

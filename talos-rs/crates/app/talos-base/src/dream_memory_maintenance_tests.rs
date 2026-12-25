@@ -12,7 +12,8 @@ use talos_agent_api::{
 use talos_auth::{AuthService, OpenModeUserService, RequestIdentity};
 use talos_memory::{
     DreamMemoryDate, DreamMemoryDocument, DreamMemoryDocumentContext, DreamMemoryProvenance,
-    MemoryAgentId, MemoryTimezone, MemoryUserId,
+    MemoryScope, MemoryTimezone, MemoryUserId, UserWorkspaceMemoryEntry,
+    UserWorkspaceMemorySection,
 };
 use talos_storage::SqliteStorage;
 use talos_store::file::SqliteFileStore;
@@ -307,8 +308,10 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         );
         let content = std::fs::read_to_string(user_workspace.join("memory/2026-07-17.md"))
             .expect("read formed Dream Memory");
+        assert!(content.contains("by: provider/kernel"));
+        assert!(!content.contains("talos-agent/kernel"));
+        assert!(!content.contains("talos-agent/default"));
         let context = DreamMemoryDocumentContext::new(
-            MemoryAgentId::parse("kernel").expect("agent id"),
             MemoryUserId::parse(user_id).expect("user id"),
             DreamMemoryDate::parse("2026-07-17").expect("date"),
             MemoryTimezone::new(
@@ -322,6 +325,31 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
             document.entries()[0].provenance(),
             DreamMemoryProvenance::Generated { .. }
         ));
+
+        let workspace_memory = talos_service::workspace::UserWorkspaceMemoryService::new();
+        let entry = UserWorkspaceMemoryEntry::builder()
+            .key("user-note")
+            .section(UserWorkspaceMemorySection::KeyKnowledge)
+            .title("User note")
+            .kind(talos_types::MemoryKind::Fact)
+            .summary("User authored workspace memory")
+            .build()
+            .unwrap();
+        let snapshot = workspace_memory
+            .upsert_entry(
+                &MemoryScope {
+                    workspace_id: "execution-only".into(),
+                    user_id: user_id.into(),
+                    workspace_root: user_workspace.clone(),
+                },
+                entry,
+            )
+            .await
+            .expect("user workspace memory upsert");
+        let memory_md = snapshot.raw_content();
+        assert!(memory_md.contains(&format!("by: user:{user_id}")));
+        assert!(!memory_md.contains("talos-agent/"));
+        std::fs::remove_file(user_workspace.join("MEMORY.md")).unwrap();
     }
 
     assert_eq!(

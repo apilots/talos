@@ -16104,8 +16104,14 @@
         "accepted": {
           "type": "boolean"
         },
-        "agentId": {
-          "type": "string"
+        "boundAgentId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "providerKind": {
+          "$ref": "#/definitions/AgentProviderKind"
         },
         "subagent": {
           "$ref": "#/definitions/SubagentRef"
@@ -16116,7 +16122,7 @@
       },
       "required": [
         "accepted",
-        "agentId",
+        "providerKind",
         "subagent",
         "turn"
       ],
@@ -19156,8 +19162,11 @@
     "SubagentSnapshot": {
       "description": "Durable child identity paired with its projected execution state.",
       "properties": {
-        "agentId": {
-          "type": "string"
+        "boundAgentId": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "latestUpdate": {
           "anyOf": [
@@ -19172,13 +19181,16 @@
         "outcome": {
           "$ref": "#/definitions/SubagentOutcome"
         },
+        "providerKind": {
+          "$ref": "#/definitions/AgentProviderKind"
+        },
         "subagent": {
           "$ref": "#/definitions/SubagentRef"
         }
       },
       "required": [
-        "agentId",
         "outcome",
+        "providerKind",
         "subagent"
       ],
       "type": "object"
@@ -19186,8 +19198,14 @@
     "SubagentSpawnResult": {
       "description": "Exact durable child identity and the initial Turn accepted for execution.",
       "properties": {
-        "agentId": {
-          "type": "string"
+        "boundAgentId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "providerKind": {
+          "$ref": "#/definitions/AgentProviderKind"
         },
         "subagent": {
           "$ref": "#/definitions/SubagentRef"
@@ -19197,7 +19215,7 @@
         }
       },
       "required": [
-        "agentId",
+        "providerKind",
         "subagent",
         "turn"
       ],

@@ -1,11 +1,11 @@
 use std::sync::{Arc, Mutex};
 
 use talos_memory::{
-    MemoryAgentId, MemoryScope, UserWorkspaceMemoryDocument, UserWorkspaceMemoryEntry,
+    MemoryProducer, MemoryScope, UserWorkspaceMemoryDocument, UserWorkspaceMemoryEntry,
     UserWorkspaceMemoryEntryUpdate, UserWorkspaceMemoryProducer, UserWorkspaceMemorySnapshot,
     UserWorkspaceMemoryWriter,
 };
-use talos_types::ExpectedFileVersion;
+use talos_types::{AgentProviderKind, ExpectedFileVersion};
 
 use super::*;
 
@@ -18,7 +18,7 @@ struct RecordingWriter {
 
 fn valid_snapshot() -> UserWorkspaceMemorySnapshot {
     let document = UserWorkspaceMemoryDocument::template(UserWorkspaceMemoryProducer::new(
-        MemoryAgentId::parse("agent-1").unwrap(),
+        MemoryProducer::Provider(AgentProviderKind::Kernel),
         1_784_251_800,
     ))
     .unwrap();
@@ -102,7 +102,8 @@ async fn update_tool_uses_the_same_trusted_scope_across_agents_and_sessions() {
     });
     for (agent_id, session_id) in [("agent-1", "session-1"), ("agent-2", "session-2")] {
         let context = ToolContext::new(session_id, "trusted-user")
-            .with_agent_id(agent_id)
+            .with_provider_kind(AgentProviderKind::Kernel)
+            .with_bound_agent_id(agent_id)
             .with_memory_scope(scope.clone())
             .with_user_workspace_memory_writer(writer.clone());
         let output = UserWorkspaceMemoryUpdateTool

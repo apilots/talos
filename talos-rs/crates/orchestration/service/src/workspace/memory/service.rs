@@ -7,8 +7,8 @@ use talos_config::{parse_timezone, validate_user_workspace_segment, TalosTimezon
 use talos_error::{TalosError, TalosResult};
 use talos_memory::{
     DreamMemoryDate, DreamMemoryDayRevision, DreamMemoryDaySnapshot, DreamMemoryDocument,
-    DreamMemoryDocumentContext, DreamMemoryFormationStore, DreamMemoryWriteRequest, MemoryAgentId,
-    MemoryReader, MemoryScope, MemoryTimezone, MemoryUserId,
+    DreamMemoryDocumentContext, DreamMemoryFormationStore, DreamMemoryWriteRequest, MemoryReader,
+    MemoryScope, MemoryTimezone, MemoryUserId,
 };
 use talos_store::memory::{
     DreamMemorySourceReplace, MemoryRecord, MemorySearchQuery, MemorySearchRecord, MemoryStore,
@@ -136,12 +136,7 @@ impl MemoryService {
         let mut files = Vec::with_capacity(dates.len());
         for date in dates {
             let Some(detail) = self
-                .load_detail(
-                    &workspace.config,
-                    &workspace.workspace_id,
-                    &workspace.user_id,
-                    date,
-                )
+                .load_detail(&workspace.config, &workspace.user_id, date)
                 .await?
             else {
                 continue;
@@ -158,19 +153,14 @@ impl MemoryService {
 
     async fn get_file(&self, actor: &Actor, date: MemoryDate) -> TalosResult<MemoryFileDetail> {
         let workspace = self.resolver.resolve_for_actor(actor)?;
-        self.load_detail(
-            &workspace.config,
-            &workspace.workspace_id,
-            &workspace.user_id,
-            date,
-        )
-        .await?
-        .ok_or_else(|| {
-            TalosError::new(
-                talos_error::ErrorCode::ResourceNotFound,
-                "memory file not found".to_string(),
-            )
-        })
+        self.load_detail(&workspace.config, &workspace.user_id, date)
+            .await?
+            .ok_or_else(|| {
+                TalosError::new(
+                    talos_error::ErrorCode::ResourceNotFound,
+                    "memory file not found".to_string(),
+                )
+            })
     }
 
     pub async fn read_file_with_request(
@@ -210,14 +200,9 @@ impl MemoryService {
             })
             .await?;
 
-        self.load_detail(
-            &workspace.config,
-            &workspace.workspace_id,
-            &workspace.user_id,
-            date,
-        )
-        .await?
-        .ok_or_else(|| TalosError::internal("memory file missing after write"))
+        self.load_detail(&workspace.config, &workspace.user_id, date)
+            .await?
+            .ok_or_else(|| TalosError::internal("memory file missing after write"))
     }
 
     pub async fn write_file_with_request(
@@ -267,7 +252,6 @@ impl MemoryService {
     async fn load_detail(
         &self,
         config: &TalosConfig,
-        workspace_id: &str,
         user_id: &str,
         date: MemoryDate,
     ) -> TalosResult<Option<MemoryFileDetail>> {
@@ -283,7 +267,6 @@ impl MemoryService {
                 Ok(MemoryFileDetail {
                     date: date.file_stem(),
                     section_count: self.store.source_section_count(
-                        workspace_id,
                         user_id,
                         source_date,
                         &content,
@@ -380,8 +363,6 @@ impl DreamMemoryFormationStore for MemoryService {
             let entries = match content.as_deref() {
                 Some(markdown) => {
                     let context = DreamMemoryDocumentContext::new(
-                        MemoryAgentId::parse(scope.workspace_id.clone())
-                            .map_err(memory_domain_error)?,
                         MemoryUserId::parse(scope.user_id.clone()).map_err(memory_domain_error)?,
                         date,
                         MemoryTimezone::new(timezone),

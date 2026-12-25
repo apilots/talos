@@ -9,7 +9,8 @@ pub(super) async fn emit_prompt_warning_events(
     for warning in warnings {
         let payload = PromptWarningEventData {
             warning: warning.clone(),
-            agent_id: ctx.agent_id.clone(),
+            provider_kind: ctx.provider_kind,
+            bound_agent_id: ctx.bound_agent_id.clone(),
             session_id: ctx.session_id.clone(),
             phase: ctx.phase,
         };

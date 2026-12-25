@@ -72,10 +72,8 @@ impl SubagentService {
         let outcome = build_outcome(active_state.as_ref(), turn_id, terminal, &messages)?;
         Ok(SubagentSnapshot {
             subagent: child.subagent.clone(),
-            agent_id: child
-                .bound_agent_id
-                .clone()
-                .unwrap_or_else(|| child.provider_kind.as_str().to_owned()),
+            provider_kind: child.provider_kind,
+            bound_agent_id: child.bound_agent_id.clone(),
             latest_update: latest_update(&messages),
             outcome,
         })

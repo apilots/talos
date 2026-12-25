@@ -57,11 +57,24 @@ impl<P: AgentProvider> AgentHarness for DefaultAgentHarness<P> {
             let session_id = self
                 .enabled_definition()?
                 .and_then(|definition| definition.conversation_session_id.clone());
+            let provider_kind = self.provider_kind().ok_or_else(|| {
+                talos_error::TalosError::internal("Agent Harness is missing Provider kind")
+            })?;
+            let bound_agent_id = match &self.inner.key {
+                talos_agent::ProviderInstanceKey::Shared(_) => None,
+                talos_agent::ProviderInstanceKey::Agent(agent_id) => Some(agent_id.as_str()),
+            };
             self.start_provider().await?;
             let mut catalog = self
                 .inner
                 .provider
-                .model_catalog(&workspace, &self.inner.key, session_id.as_deref(), refresh)
+                .model_catalog(
+                    &workspace,
+                    provider_kind,
+                    bound_agent_id,
+                    session_id.as_deref(),
+                    refresh,
+                )
                 .await?;
             if let (Some(catalog), Some(defaults)) = (&mut catalog, self.provider_defaults()) {
                 if let Some(mut selection) =

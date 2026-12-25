@@ -76,8 +76,7 @@ pub async fn run_general_turn_with_resume(
                 Some(Arc::new(kernel_config.clone())),
             )
             .with_turn_id(ctx.invocation_id.clone())
-            .with_agent_id(ctx.agent_id.clone())
-            .with_provider_kind(talos_types::AgentProviderKind::Kernel);
+            .with_provider_kind(ctx.provider_kind);
         if let Some(bound_agent_id) = &ctx.bound_agent_id {
             context = context.with_bound_agent_id(bound_agent_id.clone());
         }
@@ -135,7 +134,8 @@ pub async fn run_general_turn_with_resume(
         executed.usage.cache_creation_input_tokens;
     tracing::debug!(
         session_id = %prepared.session_id,
-        agent_id = %prepared.agent_id,
+        provider_kind = %prepared.provider_kind,
+        bound_agent_id = ?prepared.bound_agent_id,
         prompt_context_window_tokens = prompt_diagnostics.window_usage.context_window,
         prompt_effective_budget_tokens = prompt_diagnostics.window_usage.effective_prompt_budget,
         prompt_static_prefix_tokens = prompt_diagnostics.window_usage.static_prefix_tokens,

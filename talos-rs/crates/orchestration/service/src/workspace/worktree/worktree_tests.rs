@@ -14,7 +14,8 @@ async fn call(
     let context = registry
         .build_context("session-1", "alice", None)
         .with_turn_id("turn-0")
-        .with_agent_id("agent-1")
+        .with_provider_kind(AgentProviderKind::Kernel)
+        .with_bound_agent_id("agent-1")
         .with_project_root(root);
     let ToolDispatchOutcome::Executed { payload } = registry
         .execute_invocation_with_context(invocation, context)

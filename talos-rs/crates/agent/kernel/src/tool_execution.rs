@@ -29,7 +29,7 @@ pub struct ToolExecutionContext {
     pub browser_uploads: Vec<talos_types::ToolInputFile>,
     pub session_id: String,
     pub turn_id: String,
-    pub agent_id: String,
+    pub provider_kind: talos_types::AgentProviderKind,
     pub bound_agent_id: Option<String>,
     pub workspace_id: String,
     pub user_id: String,
@@ -60,7 +60,8 @@ impl fmt::Debug for ToolExecutionContext {
             .debug_struct("ToolExecutionContext")
             .field("session_id", &self.session_id)
             .field("turn_id", &self.turn_id)
-            .field("agent_id", &self.agent_id)
+            .field("provider_kind", &self.provider_kind)
+            .field("bound_agent_id", &self.bound_agent_id)
             .field("workspace_id", &self.workspace_id)
             .field("user_id", &self.user_id)
             .field("project_root", &self.project_root)
@@ -194,8 +195,7 @@ async fn build_tool_context(
     let mut ctx = initial
         .with_browser_uploads(execution_context.browser_uploads.clone())
         .with_turn_id(execution_context.turn_id.clone())
-        .with_agent_id(execution_context.agent_id.clone())
-        .with_provider_kind(talos_types::AgentProviderKind::Kernel)
+        .with_provider_kind(execution_context.provider_kind)
         .with_sandbox_environment(sandbox_environment);
     if let Some(bound_agent_id) = &execution_context.bound_agent_id {
         ctx = ctx.with_bound_agent_id(bound_agent_id.clone());

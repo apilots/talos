@@ -10,17 +10,19 @@ impl<P: AgentProvider> DefaultAgentHarness<P> {
     pub(super) fn provider_kind(&self) -> Option<talos_types::AgentProviderKind> {
         match &self.inner.key {
             talos_agent::ProviderInstanceKey::Shared(provider) => Some(*provider),
-            talos_agent::ProviderInstanceKey::Agent(_) => Some(
-                self.inner
-                    .services
-                    .binding
-                    .as_ref()?
-                    .definition
-                    .as_ref()?
-                    .read()
-                    .expect("Agent definition lock")
-                    .provider_kind(),
-            ),
+            talos_agent::ProviderInstanceKey::Agent(_) => self
+                .inner
+                .services
+                .binding
+                .as_ref()
+                .and_then(|binding| binding.definition.as_ref())
+                .map(|definition| {
+                    definition
+                        .read()
+                        .expect("Agent definition lock")
+                        .provider_kind()
+                })
+                .or(self.inner.provider_kind),
         }
     }
 

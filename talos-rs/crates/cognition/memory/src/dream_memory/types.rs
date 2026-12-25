@@ -41,7 +41,6 @@ macro_rules! validated_id {
 
 validated_id!(MemoryUserId, "memory user id");
 validated_id!(MemorySessionId, "memory session id");
-validated_id!(MemoryAgentId, "memory agent id");
 
 /// Stable identifier of one Dream Memory entry.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -124,7 +123,6 @@ impl MemoryTimezone {
 /// Immutable context that owns one Dream Memory document partition.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DreamMemoryDocumentContext {
-    agent_id: MemoryAgentId,
     user_id: MemoryUserId,
     date: DreamMemoryDate,
     timezone: MemoryTimezone,
@@ -133,22 +131,15 @@ pub struct DreamMemoryDocumentContext {
 impl DreamMemoryDocumentContext {
     #[must_use]
     pub const fn new(
-        agent_id: MemoryAgentId,
         user_id: MemoryUserId,
         date: DreamMemoryDate,
         timezone: MemoryTimezone,
     ) -> Self {
         Self {
-            agent_id,
             user_id,
             date,
             timezone,
         }
-    }
-
-    #[must_use]
-    pub fn agent_id(&self) -> &MemoryAgentId {
-        &self.agent_id
     }
 
     #[must_use]

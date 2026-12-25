@@ -74,10 +74,8 @@ impl SubagentService {
         };
         Ok(SubagentSpawnResult {
             subagent: child.subagent,
-            agent_id: child
-                .bound_agent_id
-                .clone()
-                .unwrap_or_else(|| child.provider_kind.as_str().to_owned()),
+            provider_kind: child.provider_kind,
+            bound_agent_id: child.bound_agent_id,
             turn,
         })
     }

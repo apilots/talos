@@ -66,10 +66,7 @@ async fn compact_mapped(
         result = compact_session_memory(
             MemoryFormationParams {
                 session_id: &context.session.session_id,
-                producer_agent_id: match &provider.key {
-                    talos_agent::ProviderInstanceKey::Shared(kind) => kind.as_str(),
-                    talos_agent::ProviderInstanceKey::Agent(id) => id.as_str(),
-                },
+                producer: talos_memory::MemoryProducer::Provider(context.session.provider_kind),
                 dream_memory_store: provider.dream_memory_store.as_ref(),
                 memory_scope: &memory_scope,
                 session_artifact_store: provider.session_artifact_store.as_ref(),

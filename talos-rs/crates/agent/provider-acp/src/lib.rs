@@ -288,7 +288,8 @@ impl AgentProvider for AcpProvider {
     async fn model_catalog(
         &self,
         workspace: &talos_config::EffectiveWorkspace,
-        key: &talos_agent::ProviderInstanceKey,
+        provider_kind: talos_types::AgentProviderKind,
+        bound_agent_id: Option<&str>,
         session_id: Option<&str>,
         refresh: bool,
     ) -> AgentResult<Option<talos_types::ModelListResponse>> {
@@ -311,20 +312,12 @@ impl AgentProvider for AcpProvider {
         }
         let connection = self.inner.handle(self.concurrent_prompts).await?;
         let binding = if let Some(session_id) = session_id {
-            let (provider_kind, bound_agent_id) = match key {
-                talos_agent::ProviderInstanceKey::Shared(kind) => (*kind, None),
-                talos_agent::ProviderInstanceKey::Agent(agent_id) => (
-                    talos_types::AgentProviderKind::parse(&self.inner.provider_id)
-                        .unwrap_or(talos_types::AgentProviderKind::Codex),
-                    Some(agent_id.clone()),
-                ),
-            };
             let binding_key = binding::AcpBindingKey::from_context(
                 &self.inner.provider_id,
                 &AgentSessionContext {
                     workspace: workspace.clone(),
                     provider_kind,
-                    bound_agent_id,
+                    bound_agent_id: bound_agent_id.map(str::to_owned),
                     session_id: session_id.into(),
                     definition: None,
                 },

@@ -344,7 +344,8 @@ async fn replayed_spawn_projects_child_history_before_the_first_page_request() {
                 content: vec![TalosContentItem::SubagentResult {
                     result: CollaborationToolResult::SpawnAgent(SubagentSpawnResult {
                         subagent: child.clone(),
-                        agent_id: "untrusted".into(),
+                        provider_kind: scope.provider_kind,
+                        bound_agent_id: Some("untrusted".into()),
                         turn: turn.clone(),
                     }),
                 }],

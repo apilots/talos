@@ -237,7 +237,8 @@ pub trait AgentProvider: Clone + Send + Sync + 'static {
     fn model_catalog(
         &self,
         _workspace: &talos_config::EffectiveWorkspace,
-        _key: &crate::ProviderInstanceKey,
+        _provider_kind: talos_types::AgentProviderKind,
+        _bound_agent_id: Option<&str>,
         _session_id: Option<&str>,
         _refresh: bool,
     ) -> impl Future<Output = AgentResult<Option<talos_types::ModelListResponse>>> + Send {

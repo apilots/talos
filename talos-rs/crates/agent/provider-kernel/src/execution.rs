@@ -202,11 +202,7 @@ async fn build_request(
         session_id: context.session.session_id.clone(),
         user_id: context.session.workspace.user_id.clone(),
         turn_id: context.turn_id.clone(),
-        agent_id: context
-            .session
-            .bound_agent_id
-            .clone()
-            .unwrap_or_else(|| context.session.provider_kind.as_str().to_owned()),
+        provider_kind: context.session.provider_kind,
         bound_agent_id: context.session.bound_agent_id.clone(),
         workspace_id: context.session.workspace.workspace_id.clone(),
         working_directory: context.working_directory.clone(),

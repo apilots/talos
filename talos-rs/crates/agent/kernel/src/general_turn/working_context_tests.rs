@@ -8,7 +8,7 @@ fn prepared_with_budget(effective_prompt_budget: usize) -> PreparedGeneralTurn {
         session_id: "s1".to_string(),
         user_id: "u1".to_string(),
         invocation_id: "turn-1".to_string(),
-        agent_id: "talos".to_string(),
+        provider_kind: talos_types::AgentProviderKind::Kernel,
         bound_agent_id: None,
         workspace_id: "default".to_string(),
         project_root: None,
