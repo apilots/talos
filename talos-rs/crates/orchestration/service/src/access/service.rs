@@ -468,7 +468,7 @@ impl ResourceAccessService {
         &self,
         session: SessionRecord,
         patch: SessionPatch,
-    ) -> TalosResult<SessionRecord> {
+    ) -> TalosResult<crate::sessions::PatchedSession> {
         self.sessions
             .ensure_execution_supported(&session.id)
             .await?;

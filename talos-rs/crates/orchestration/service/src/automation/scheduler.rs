@@ -1,6 +1,6 @@
 //! The owner consumes committed execution facts even when no client is attached.
 use super::*;
-use crate::sessions::bound::BoundSession;
+use crate::turns::BoundSession;
 use crate::turns::{LocalResourceBinder, QueueResourceBinder};
 use agent_protocol::SessionScanScope;
 

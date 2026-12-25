@@ -228,7 +228,7 @@ impl TurnService {
         &self,
         binding: SessionRecord,
         request: &StartTurnPatch,
-    ) -> ServiceResult<SessionRecord> {
+    ) -> ServiceResult<crate::sessions::PatchedSession> {
         // Only a new submission needs settings from the local execution runtime.
         let session = self.execution.sessions.resolve_settings(binding).await?;
         if request.user_permission_mode.is_some()
@@ -274,7 +274,10 @@ impl TurnService {
 
         self.settle_pending_if_idle(&session.id).await?;
         if patch == SessionPatch::default() {
-            return Ok(session);
+            return Ok(crate::sessions::PatchedSession {
+                record: session,
+                settings_changed: false,
+            });
         }
         let session_id = session.id.clone();
         self.execution
@@ -283,7 +286,7 @@ impl TurnService {
             .await?;
         self.execution
             .sessions
-            .patch_session_for_turn(session, patch)
+            .patch_session(session, patch)
             .await?
             .ok_or_else(|| {
                 TalosError::new(
@@ -499,6 +502,7 @@ impl TurnService {
         let submitted_at = chrono::Utc::now().timestamp();
         let replay = command.clone();
         let mut placement_completed = false;
+        let mut patched_session: Option<SessionRecord> = None;
         let prepare = async {
             let _admission_guard = self
                 .execution_gate
@@ -513,7 +517,11 @@ impl TurnService {
                 )
             })?;
             if let Some(start_patch) = submission.start_patch {
-                session = self.apply_start_turn_patch(session, &start_patch).await?;
+                let patched = self.apply_start_turn_patch(session, &start_patch).await?;
+                if patched.settings_changed {
+                    patched_session = Some(patched.record.clone());
+                }
+                session = patched.record;
             }
             let git_placement = submission.git_placement;
             let input = super::completed_agent_user_input(
@@ -560,6 +568,14 @@ impl TurnService {
                 if let Some(reply) = self.replay_submission(&session, &command).await? {
                     return Ok(reply);
                 }
+            }
+        }
+        if let (Err(_), Some(record)) = (&execution_result, patched_session.as_ref()) {
+            // `apply_start_turn_patch` runs inside `prepare` while `SessionGate` holds
+            // Turn ingress. Success runs `start_turn_run`, which updates the binding
+            // directly; failures after persistence refresh once Turn ingress drops.
+            if let Err(error) = self.refresh_settings_binding(record).await {
+                talos_logging::report_error(&error);
             }
         }
         let completion = execution_result?;

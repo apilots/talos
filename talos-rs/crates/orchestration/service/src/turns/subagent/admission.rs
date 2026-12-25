@@ -204,9 +204,9 @@ impl SubagentService {
         let caller_ref = caller.clone();
         let before_commit =
             Box::pin(async move { service.authorize_caller(&caller_ref).await.map(|_| ()) });
-        let completion = binding
-            .start(
-                &execution,
+        let completion = execution
+            .start_bound(
+                &binding,
                 AgentRunParams {
                     session_input: None,
                     subagent_limit: execution.subagent_limit(&context),

@@ -1,4 +1,3 @@
-pub(crate) mod bound;
 mod children;
 mod delete;
 mod execution_boundary;
@@ -15,7 +14,7 @@ mod update;
 mod worktree;
 
 pub(crate) use service::SessionService;
-pub(crate) use types::CreateSessionParams;
+pub(crate) use types::{CreateSessionParams, PatchedSession};
 
 #[cfg(test)]
 mod binding_tests;

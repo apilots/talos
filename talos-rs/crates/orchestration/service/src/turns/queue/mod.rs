@@ -13,7 +13,7 @@ mod tests;
 mod dispatch;
 pub(crate) use dispatch::LocalInputSource;
 
-use crate::sessions::bound::BoundSession;
+use crate::turns::BoundSession;
 use crate::turns::{AgentExecutionDriver, QueueResourceBinder};
 use agent_protocol::{AgentContext, QueueCommand, QueueReply};
 use std::{

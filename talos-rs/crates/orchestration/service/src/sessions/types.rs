@@ -16,3 +16,11 @@ pub(crate) struct CreateSessionParams {
     pub project_id: Option<String>,
     pub current_directory: Option<PathBuf>,
 }
+
+/// Result of applying a Session patch, indicating whether execution-visible
+/// settings (`conf` or `current_directory`) changed.
+#[derive(Debug)]
+pub(crate) struct PatchedSession {
+    pub record: talos_store::session::SessionRecord,
+    pub settings_changed: bool,
+}

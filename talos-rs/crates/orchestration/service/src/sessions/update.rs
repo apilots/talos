@@ -4,6 +4,19 @@ use talos_store::session::SessionRecord;
 use talos_types::{SessionInfo, SessionPatch};
 
 impl TalosService {
+    pub(crate) async fn refresh_session_settings_binding(
+        &self,
+        record: &SessionRecord,
+    ) -> ServiceResult<crate::turns::SettingsRefreshOutcome> {
+        if self.turns.execution.environment.is_none() {
+            return Ok(crate::turns::SettingsRefreshOutcome::Unsupported);
+        }
+        self.nodes
+            .validate_environment_node(talos_types::LOCAL_COMPUTER_ID)
+            .await?;
+        self.turns.refresh_settings_binding(record).await
+    }
+
     pub async fn patch_session(
         &self,
         actor: &Actor,
@@ -12,13 +25,14 @@ impl TalosService {
     ) -> ServiceResult<SessionInfo> {
         let session = self.access.load_session(actor, session_id).await?;
         if patch.is_pin_only() {
-            let updated = self.access.patch_session(session, patch).await?;
+            let patched = self.access.patch_session(session, patch).await?;
             return self
-                .session_for_client(actor, self.sessions.session_info(&updated).await?)
+                .session_for_client(actor, self.sessions.session_info(&patched.record).await?)
                 .await;
         }
         let _ownership = self.turns.pin_session(session_id)?;
-        self.turns
+        let updated = self
+            .turns
             .run_session_maintenance(session_id, || async {
                 let _execution_guard = self
                     .execution_gate
@@ -26,10 +40,20 @@ impl TalosService {
                     .write_owned()
                     .await;
                 let session = self.access.load_session(actor, session_id).await?;
-                let updated = self.access.patch_session(session, patch).await?;
-                self.session_for_client(actor, self.sessions.session_info(&updated).await?)
-                    .await
+                let patched = self.access.patch_session(session, patch).await?;
+                if patched.settings_changed {
+                    match self
+                        .refresh_session_settings_binding(&patched.record)
+                        .await?
+                    {
+                        crate::turns::SettingsRefreshOutcome::Refreshed
+                        | crate::turns::SettingsRefreshOutcome::Unsupported => {}
+                    }
+                }
+                Ok(patched.record)
             })
+            .await?;
+        self.session_for_client(actor, self.sessions.session_info(&updated).await?)
             .await
     }
 

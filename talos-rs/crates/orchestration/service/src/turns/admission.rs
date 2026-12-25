@@ -12,8 +12,8 @@ use tokio::sync::{oneshot, watch};
 use super::driver::{execution_unavailable, invalid_request, ActiveTimelineStream};
 use super::session_gate::{self, IngressReservation, RunAdmission};
 use super::settlement::confirms_cleanup;
+use super::BoundSession;
 use super::{session_instance_key, AgentExecutionDriver};
-use crate::sessions::bound::BoundSession;
 use crate::turns::LocalResourceBinder;
 
 struct PreparedRun {

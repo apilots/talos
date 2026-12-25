@@ -30,7 +30,6 @@ pub(crate) struct SessionService {
     pub(super) session_gate: crate::turns::SessionGate,
     pub(super) session_owner: Arc<RwLock<Option<talos_run_control::SessionOwner>>>,
     pub(super) ownership: Arc<RwLock<execution_boundary::SessionExecutionOwnership>>,
-    pub(crate) turns: Arc<std::sync::OnceLock<std::sync::Weak<crate::turns::TurnService>>>,
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) test_faults: Option<Arc<crate::test_support::runtime::TestExecutionFaults>>,
 }
@@ -72,7 +71,6 @@ impl SessionService {
                     capabilities.peer_id.clone(),
                 ),
             )),
-            turns: Default::default(),
             #[cfg(any(test, feature = "test-support"))]
             test_faults: capabilities.test_faults.clone(),
         }
@@ -362,29 +360,15 @@ impl SessionService {
 
     pub(crate) async fn patch_session(
         &self,
-        record: SessionRecord,
-        patch: SessionPatch,
-    ) -> TalosResult<Option<SessionRecord>> {
-        self.patch_session_inner(record, patch, true).await
-    }
-
-    pub(crate) async fn patch_session_for_turn(
-        &self,
-        record: SessionRecord,
-        patch: SessionPatch,
-    ) -> TalosResult<Option<SessionRecord>> {
-        self.patch_session_inner(record, patch, false).await
-    }
-
-    async fn patch_session_inner(
-        &self,
         mut record: SessionRecord,
         patch: SessionPatch,
-        refresh_binding: bool,
-    ) -> TalosResult<Option<SessionRecord>> {
+    ) -> TalosResult<Option<super::PatchedSession>> {
         if patch.is_pin_only() {
             let Some(pinned) = patch.pinned else {
-                return Ok(Some(record));
+                return Ok(Some(super::PatchedSession {
+                    record,
+                    settings_changed: false,
+                }));
             };
             if !self
                 .session_store
@@ -394,13 +378,15 @@ impl SessionService {
                 return Ok(None);
             }
             record.pinned = pinned;
-            return Ok(Some(record));
+            return Ok(Some(super::PatchedSession {
+                record,
+                settings_changed: false,
+            }));
         }
         Self::persisted_model_selection(&record)?;
         SessionConfigOverridePolicy::validate_conf(&record.conf)?;
         let patch = self.normalize_session_patch(&record, patch).await?;
-        self.apply_session_patch(record, patch, refresh_binding)
-            .await
+        self.apply_session_patch(record, patch).await
     }
 
     pub(crate) async fn discard_unstarted_session(&self, session_id: &str) -> TalosResult<bool> {
@@ -562,8 +548,7 @@ impl SessionService {
         &self,
         mut record: SessionRecord,
         patch: SessionPatch,
-        refresh_binding: bool,
-    ) -> TalosResult<Option<SessionRecord>> {
+    ) -> TalosResult<Option<super::PatchedSession>> {
         let expected = settings::settings(&record)?;
         let previous_conf = record.conf.clone();
         let previous_directory = record.current_directory.clone();
@@ -634,7 +619,7 @@ impl SessionService {
             }
             record.conf = SessionConfigOverridePolicy::merge_conf(&record.conf, conf);
         }
-        let changed =
+        let settings_changed =
             previous_conf != record.conf || previous_directory != record.current_directory;
         let (_session, _) = self.ensure_session_idle(&record).await?;
         let next_settings = settings::settings(&record)?;
@@ -646,13 +631,10 @@ impl SessionService {
             return Ok(None);
         };
         record.pinned = pinned;
-        if refresh_binding && changed {
-            match self.refresh_settings_binding(&record).await? {
-                crate::turns::SettingsRefreshOutcome::Refreshed
-                | crate::turns::SettingsRefreshOutcome::Unsupported => {}
-            }
-        }
-        Ok(Some(record))
+        Ok(Some(super::PatchedSession {
+            record,
+            settings_changed,
+        }))
     }
 
     async fn validate_directory_change(&self, record: &SessionRecord) -> TalosResult<()> {
@@ -694,23 +676,5 @@ impl SessionService {
             },
         };
         check(scope, target).await
-    }
-
-    pub(crate) async fn refresh_settings_binding(
-        &self,
-        record: &SessionRecord,
-    ) -> TalosResult<crate::turns::SettingsRefreshOutcome> {
-        if self.environment.is_none() {
-            return Ok(crate::turns::SettingsRefreshOutcome::Unsupported);
-        }
-        if let Some(nodes) = &self.nodes {
-            nodes
-                .validate_environment_node(talos_types::LOCAL_COMPUTER_ID)
-                .await?;
-        }
-        let Some(turns) = self.turns.get().and_then(std::sync::Weak::upgrade) else {
-            return Ok(crate::turns::SettingsRefreshOutcome::Unsupported);
-        };
-        turns.refresh_settings_binding(record).await
     }
 }

@@ -148,9 +148,9 @@ impl AgentExecutionDriver {
         let binder = bind.clone();
         let target = turn_id.clone();
         let automatic = origin.is_some();
-        let completion = binding
-            .start(
-                self,
+        let completion = self
+            .start_bound(
+                binding,
                 AgentRunParams {
                     session_input,
                     context,

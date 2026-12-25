@@ -1,5 +1,5 @@
 use super::*;
-use crate::sessions::bound::BoundSession;
+use crate::turns::BoundSession;
 use crate::turns::QueueResourceBinder;
 impl SessionAutomationService {
     pub(crate) async fn can_dispatch_automation(

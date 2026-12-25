@@ -1,6 +1,7 @@
 use super::*;
 use crate::test_support::test_session_record;
 use crate::Actor;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use talos_agent_api::AgentTurnRef;
 use talos_auth::{AuthService, RequestIdentity, UserDto, UserService};
@@ -9,7 +10,10 @@ use talos_store::node::{NodeStore, SqliteNodeStore};
 use talos_store::project::SqliteProjectStore;
 use talos_store::session::{SessionStore, SqliteSessionStore};
 use talos_types::talos::{SessionSource, SessionSourceProvider, SessionSourceType};
-use talos_types::{AgentProviderKind, ModelRef, ModelSelection, SessionConf, SessionPatch};
+use talos_types::{
+    AgentProviderKind, AgentUserContent, AgentUserInput, ModelRef, ModelSelection, SessionConf,
+    SessionPatch, StartTurnRequest,
+};
 
 struct RefreshTestAuth;
 
@@ -91,8 +95,13 @@ fn session_params(session_id: &str) -> CreateSessionParams {
     }
 }
 
-#[tokio::test]
-async fn settings_refresh_runs_after_supported_settings_change() {
+async fn setup_full_service(
+    faults: Option<crate::test_support::runtime::TestExecutionFaults>,
+) -> (
+    tempfile::TempDir,
+    crate::TalosService,
+    talos_store::SqliteExecutionAutomationStore,
+) {
     use crate::test_support::recording_provider::{RecordingAgentExecution, RecordingProvider};
 
     let mut config = config_with_model("anthropic", "model-a");
@@ -110,7 +119,7 @@ async fn settings_refresh_runs_after_supported_settings_change() {
         .await
         .unwrap();
 
-    let (capabilities, journal, _faults) =
+    let (mut capabilities, journal, _faults) =
         crate::test_support::runtime::execution_capabilities_with_provider(
             storage.pool().clone(),
             RecordingProvider::new(Arc::new(RecordingAgentExecution::default())),
@@ -122,6 +131,7 @@ async fn settings_refresh_runs_after_supported_settings_change() {
             None,
         )
         .await;
+    capabilities.test_faults = faults.map(Arc::new);
     let auth = Arc::new(RefreshTestAuth);
     let event_service = Arc::new(crate::TimelineEventService::new(sessions.clone()));
     let service = crate::TalosService::with_execution_capabilities(
@@ -134,13 +144,18 @@ async fn settings_refresh_runs_after_supported_settings_change() {
         auth,
         capabilities,
     );
-    let automation_store = talos_store::SqliteExecutionAutomationStore::new(journal.clone());
+    let automation_store = talos_store::SqliteExecutionAutomationStore::new(journal);
     service
         .install_session_automation(
             talos_store::automation::goal_loop::SqliteAutomationStore::new(storage),
         )
         .unwrap();
+    (home, service, automation_store)
+}
 
+#[tokio::test]
+async fn settings_refresh_runs_after_supported_settings_change() {
+    let (_home, service, automation_store) = setup_full_service(None).await;
     let actor = Actor::regular("user-1");
     let session = service
         .sessions()
@@ -190,12 +205,225 @@ async fn settings_refresh_runs_after_supported_settings_change() {
         .unwrap();
     assert_eq!(
         service
-            .sessions()
+            .refresh_session_settings_binding(&record)
+            .await
+            .unwrap(),
+        crate::turns::SettingsRefreshOutcome::Refreshed
+    );
+    assert_eq!(
+        service
+            .turns()
             .refresh_settings_binding(&record)
             .await
             .unwrap(),
         crate::turns::SettingsRefreshOutcome::Refreshed
     );
+}
+
+#[tokio::test]
+async fn start_turn_patch_refreshes_binding_on_success_and_post_patch_failure() {
+    let (_home, service, automation_store) = setup_full_service(None).await;
+    let actor = Actor::regular("user-1");
+
+    // 1. Successful start_turn with patched model_selection updates the registered binding.
+    let s1 = service
+        .sessions()
+        .create_session(session_params("refresh-start-ok"))
+        .await
+        .unwrap();
+    let initial_s1 = service
+        .sessions()
+        .build_agent_context(&s1, AgentTurnRef::new(&s1.id, "turn-0"))
+        .await
+        .unwrap();
+    automation_store
+        .register_session(&actor.user_id, &initial_s1, false, "peer-old")
+        .await
+        .unwrap();
+
+    service
+        .start_turn(
+            &actor,
+            source(),
+            StartTurnRequest {
+                session_id: s1.id.clone(),
+                provider_kind: None,
+                node_id: None,
+                input: AgentUserInput {
+                    content: vec![AgentUserContent::Text {
+                        text: "hello".into(),
+                    }],
+                },
+                model_selection: Some(ModelSelection::without_reasoning(ModelRef {
+                    provider: "anthropic".to_string(),
+                    id: "model-b".to_string(),
+                })),
+                user_permission_mode: None,
+                project_id: None,
+                current_directory: None,
+                git_placement: None,
+                client_request_id: None,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    let (_, refreshed_s1, _, _) = automation_store
+        .binding(&s1.id)
+        .await
+        .unwrap()
+        .expect("registered automation binding");
+    assert_eq!(refreshed_s1.model_selection.model_ref.id, "model-b");
+    service.drain_execution_delivery().await;
+
+    // 2. start_turn that persists a settings patch and then fails during placement
+    // still refreshes the binding once Turn ingress is released.
+    let (_home2, service2, automation_store2) = setup_full_service(None).await;
+    let s2 = service2
+        .sessions()
+        .create_session(session_params("refresh-start-fail"))
+        .await
+        .unwrap();
+    let initial_s2 = service2
+        .sessions()
+        .build_agent_context(&s2, AgentTurnRef::new(&s2.id, "turn-0"))
+        .await
+        .unwrap();
+    automation_store2
+        .register_session(&actor.user_id, &initial_s2, false, "peer-old")
+        .await
+        .unwrap();
+
+    let err = service2
+        .start_turn(
+            &actor,
+            source(),
+            StartTurnRequest {
+                session_id: s2.id.clone(),
+                provider_kind: None,
+                node_id: None,
+                input: AgentUserInput {
+                    content: vec![AgentUserContent::Text {
+                        text: "hello".into(),
+                    }],
+                },
+                model_selection: Some(ModelSelection::without_reasoning(ModelRef {
+                    provider: "anthropic".to_string(),
+                    id: "model-b".to_string(),
+                })),
+                user_permission_mode: None,
+                project_id: None,
+                current_directory: None,
+                git_placement: Some(talos_types::GitPlacement::CheckoutBranch {
+                    name: "nonexistent".into(),
+                }),
+                client_request_id: None,
+            },
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert!(!err.is_code(talos_error::ErrorCode::ActiveTurnRunning));
+    let persisted_s2 = service2
+        .sessions()
+        .load_record(&s2.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        persisted_s2
+            .conf
+            .model_selection
+            .as_ref()
+            .unwrap()
+            .model_ref
+            .id,
+        "model-b",
+        "start_turn failed before persisting patch: {err}"
+    );
+    let (_, refreshed_s2, _, _) = automation_store2
+        .binding(&s2.id)
+        .await
+        .unwrap()
+        .expect("registered automation binding after post-patch failure");
+    assert_eq!(
+        refreshed_s2.model_selection.model_ref.id, "model-b",
+        "post-patch failure did not refresh binding (err={err})"
+    );
+}
+
+#[tokio::test]
+async fn noop_and_pin_only_patches_skip_settings_refresh() {
+    let (_home, service, automation_store) = setup_full_service(None).await;
+    let actor = Actor::regular("user-1");
+    let session = service
+        .sessions()
+        .create_session(session_params("refresh-skip"))
+        .await
+        .unwrap();
+    let initial_context = service
+        .sessions()
+        .build_agent_context(&session, AgentTurnRef::new(&session.id, "turn-0"))
+        .await
+        .unwrap();
+    automation_store
+        .register_session(&actor.user_id, &initial_context, false, "peer-old")
+        .await
+        .unwrap();
+
+    service
+        .patch_session(&actor, &session.id, SessionPatch::default())
+        .await
+        .unwrap();
+    let pinned = service
+        .patch_session(
+            &actor,
+            &session.id,
+            SessionPatch {
+                pinned: Some(true),
+                ..SessionPatch::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(pinned.pinned);
+    let (_, _, _, peer) = automation_store
+        .binding(&session.id)
+        .await
+        .unwrap()
+        .expect("registered automation binding");
+    assert_eq!(peer, "peer-old");
+    assert!(service
+        .turns()
+        .session_gate()
+        .active_binding(&session.id)
+        .is_err());
+
+    // Contrast: a real settings change refreshes the binding and replaces `peer-old`.
+    service
+        .patch_session(
+            &actor,
+            &session.id,
+            SessionPatch {
+                conf: Some(SessionConf {
+                    model_selection: Some(ModelSelection::without_reasoning(ModelRef {
+                        provider: "anthropic".to_string(),
+                        id: "model-b".to_string(),
+                    })),
+                    ..SessionConf::default()
+                }),
+                ..SessionPatch::default()
+            },
+        )
+        .await
+        .unwrap();
+    let (_, refreshed_context, _, refreshed_peer) = automation_store
+        .binding(&session.id)
+        .await
+        .unwrap()
+        .expect("registered automation binding");
+    assert_eq!(refreshed_context.model_selection.model_ref.id, "model-b");
+    assert_ne!(refreshed_peer, "peer-old");
 }
 
 #[tokio::test]
@@ -210,22 +438,34 @@ async fn settings_refresh_returns_explicit_unsupported_without_execution_capabil
     }));
     sessions.insert_session_record(&record).await.unwrap();
 
-    // Case 1: SessionService without TurnService or environment.
-    let bare_service = super::SessionService::new(
+    // Case 1: Bare TalosService without TurnService environment or execution runtime.
+    let auth = Arc::new(RefreshTestAuth);
+    let bare_service = crate::TalosService::new(
+        crate::NodeAccess::local(Arc::new(SqliteNodeStore::new(&storage)), Default::default()),
         sessions.clone(),
         projects.clone(),
-        None,
-        &crate::turns::ExecutionCapabilities::default(),
+        Arc::new(crate::TimelineEventService::new(sessions.clone())),
+        talos_types::TalosConfig::default(),
+        auth.clone(),
+        auth.clone(),
     );
     assert_eq!(
         bare_service
+            .refresh_session_settings_binding(&record)
+            .await
+            .unwrap(),
+        crate::turns::SettingsRefreshOutcome::Unsupported
+    );
+    assert_eq!(
+        bare_service
+            .turns()
             .refresh_settings_binding(&record)
             .await
             .unwrap(),
         crate::turns::SettingsRefreshOutcome::Unsupported
     );
 
-    // Case 2: Full TalosService with TurnService & environment, but no execution journal/harnesses.
+    // Case 2: Management-only TalosService with environment, but no execution journal/harnesses.
     let mut config = config_with_model("anthropic", "model-a");
     config.llm.anthropic.models.push(provider_model("model-b"));
     let home = tempfile::tempdir().unwrap();
@@ -248,16 +488,15 @@ async fn settings_refresh_returns_explicit_unsupported_without_execution_capabil
         .upsert_local(talos_types::NodeStatus::Enabled, 1)
         .await
         .unwrap();
-    let auth = Arc::new(RefreshTestAuth);
     let event_service = Arc::new(crate::TimelineEventService::new(sessions.clone()));
     let service = crate::TalosService::with_execution_capabilities(
-        crate::NodeAccess::local(nodes, Default::default()),
+        crate::NodeAccess::local(nodes.clone(), Default::default()),
         sessions.clone(),
-        projects,
+        projects.clone(),
         event_service,
-        config,
+        config.clone(),
         auth.clone(),
-        auth,
+        auth.clone(),
         crate::ExecutionCapabilities::with_environment(manager),
     );
     let actor = Actor::regular(&record.user_id);
@@ -287,7 +526,48 @@ async fn settings_refresh_returns_explicit_unsupported_without_execution_capabil
         .unwrap();
     assert_eq!(
         service
-            .sessions()
+            .refresh_session_settings_binding(&reloaded)
+            .await
+            .unwrap(),
+        crate::turns::SettingsRefreshOutcome::Unsupported
+    );
+
+    // Case 3: Execution capabilities present, but environment is None.
+    let (mut no_env_caps, _journal, _faults) =
+        crate::test_support::runtime::execution_capabilities_with_provider(
+            storage.pool().clone(),
+            crate::test_support::recording_provider::RecordingProvider::new(Arc::new(
+                crate::test_support::recording_provider::RecordingAgentExecution::default(),
+            )),
+            Arc::default(),
+            crate::SessionMessageQueueService::new(10).unwrap(),
+            config.clone(),
+            None,
+            None,
+            None,
+        )
+        .await;
+    no_env_caps.environment = None;
+    let no_env_service = crate::TalosService::with_execution_capabilities(
+        crate::NodeAccess::local(nodes, Default::default()),
+        sessions.clone(),
+        projects,
+        Arc::new(crate::TimelineEventService::new(sessions)),
+        config,
+        auth.clone(),
+        auth,
+        no_env_caps,
+    );
+    assert_eq!(
+        no_env_service
+            .refresh_session_settings_binding(&reloaded)
+            .await
+            .unwrap(),
+        crate::turns::SettingsRefreshOutcome::Unsupported
+    );
+    assert_eq!(
+        no_env_service
+            .turns()
             .refresh_settings_binding(&reloaded)
             .await
             .unwrap(),
@@ -297,71 +577,27 @@ async fn settings_refresh_returns_explicit_unsupported_without_execution_capabil
 
 #[tokio::test]
 async fn settings_refresh_propagates_backend_failures_regardless_of_wording() {
-    use crate::test_support::recording_provider::{RecordingAgentExecution, RecordingProvider};
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    let mut config = config_with_model("anthropic", "model-a");
-    config.llm.anthropic.models.push(provider_model("model-b"));
-    let home = tempfile::tempdir().unwrap();
-    config = config.with_runtime_paths(talos_config::TalosPaths::from_home(home.path().into()));
-    config.apply_derived_paths();
-
-    let storage = talos_store::in_memory_storage().await.unwrap();
-    let sessions = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
-    let projects = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
-    let nodes = Arc::new(SqliteNodeStore::new(&storage));
-    nodes
-        .upsert_local(talos_types::NodeStatus::Enabled, 1)
-        .await
-        .unwrap();
-
     let calls = Arc::new(AtomicUsize::new(0));
-    let (mut capabilities, _journal, _faults) =
-        crate::test_support::runtime::execution_capabilities_with_provider(
-            storage.pool().clone(),
-            RecordingProvider::new(Arc::new(RecordingAgentExecution::default())),
-            Arc::default(),
-            crate::SessionMessageQueueService::new(10).unwrap(),
-            config.clone(),
-            None,
-            None,
-            None,
-        )
-        .await;
-    capabilities.test_faults = Some(Arc::new(
-        crate::test_support::runtime::TestExecutionFaults {
-            read_state_fault: Some(Arc::new({
-                let calls = calls.clone();
-                move |_| {
-                    let n = calls.fetch_add(1, Ordering::SeqCst);
-                    Box::pin(async move {
-                        if n == 0 {
-                            Ok(None)
-                        } else {
-                            Err(talos_error::TalosError::new(
-                                talos_error::ErrorCode::ServiceUnavailable,
-                                "unsupported backend failure: execution store offline",
-                            ))
-                        }
-                    })
-                }
-            })),
-            ..Default::default()
-        },
-    ));
-
-    let auth = Arc::new(RefreshTestAuth);
-    let event_service = Arc::new(crate::TimelineEventService::new(sessions.clone()));
-    let service = crate::TalosService::with_execution_capabilities(
-        crate::NodeAccess::local(nodes, Default::default()),
-        sessions,
-        projects,
-        event_service,
-        config,
-        auth.clone(),
-        auth,
-        capabilities,
-    );
+    let faults = crate::test_support::runtime::TestExecutionFaults {
+        read_state_fault: Some(Arc::new({
+            let calls = calls.clone();
+            move |_| {
+                let n = calls.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async move {
+                    if n == 0 {
+                        Ok(None)
+                    } else {
+                        Err(talos_error::TalosError::new(
+                            talos_error::ErrorCode::ServiceUnavailable,
+                            "unsupported backend failure: execution store offline",
+                        ))
+                    }
+                })
+            }
+        })),
+        ..Default::default()
+    };
+    let (_home, service, _automation_store) = setup_full_service(Some(faults)).await;
     let actor = Actor::regular("user-1");
     let created = service
         .sessions()
@@ -398,8 +634,7 @@ async fn settings_refresh_propagates_backend_failures_regardless_of_wording() {
         .unwrap()
         .unwrap();
     let direct_error = service
-        .sessions()
-        .refresh_settings_binding(&reloaded)
+        .refresh_session_settings_binding(&reloaded)
         .await
         .unwrap_err();
     assert!(direct_error.is_code(talos_error::ErrorCode::ServiceUnavailable));

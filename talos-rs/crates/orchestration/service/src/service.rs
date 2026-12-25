@@ -192,7 +192,6 @@ impl TalosService {
             host.install_execution_driver(execution.clone());
         }
         let turns = TurnService::new(execution, execution_gate.clone()).shared();
-        let _ = sessions.turns.set(Arc::downgrade(&turns));
         let files = Arc::new(FileGateway::new(
             base_config.storage.files.limits.clone(),
             access.clone(),

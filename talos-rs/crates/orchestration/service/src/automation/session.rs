@@ -393,7 +393,7 @@ impl AgentExecutionDriver {
     /// A binding alone does not create or schedule any automation.
     pub(crate) async fn refresh_automation_context(
         &self,
-        binding: &crate::sessions::bound::BoundSession,
+        binding: &crate::turns::BoundSession,
         idle_refresh: bool,
     ) -> TalosResult<()> {
         let context = binding.context();

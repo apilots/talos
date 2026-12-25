@@ -891,7 +891,8 @@ async fn list_sessions_and_load_record_hydrate_unified_columns_without_execution
         )
         .await
         .unwrap()
-        .unwrap();
+        .unwrap()
+        .record;
     assert!(pinned.pinned);
     assert!(
         service
@@ -915,7 +916,8 @@ async fn list_sessions_and_load_record_hydrate_unified_columns_without_execution
         )
         .await
         .unwrap()
-        .unwrap();
+        .unwrap()
+        .record;
     assert_eq!(
         updated.conf.user_permission_mode,
         Some(UserPermissionMode::AskForApproval)

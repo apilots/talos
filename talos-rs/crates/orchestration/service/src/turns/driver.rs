@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
-use crate::sessions::bound::BoundSession;
+use super::BoundSession;
 use crate::turns::session_gate::{RunAdmission, SessionGate};
 #[cfg(test)]
 use agent_protocol::AgentInterruptParams;
@@ -272,7 +272,8 @@ impl AgentExecutionDriver {
     }
 
     pub(crate) fn supports_binding_refresh(&self) -> bool {
-        self.execution_store.is_some()
+        self.environment.is_some()
+            && self.execution_store.is_some()
             && self.peer_id().is_some()
             && (self.harnesses.is_some() || self.management_targets.is_some())
     }
@@ -633,10 +634,29 @@ impl AgentExecutionDriver {
     pub(crate) async fn start_bound(
         &self,
         binding: &Arc<BoundSession>,
-        params: AgentRunParams,
+        mut params: AgentRunParams,
         bind: LocalResourceBinder,
         before_commit: Option<agent_protocol::AgentFuture<'static, TalosResult<()>>>,
     ) -> TalosResult<oneshot::Receiver<TalosResult<AgentRunSettlement>>> {
+        if params.context.session.session_id != binding.context.session.session_id
+            || params.context.turn_id.is_empty()
+            || params.intent != agent_protocol::AgentRunIntent::Start
+        {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Invalid bound Session Turn.",
+            ));
+        }
+        params.context = AgentContext {
+            turn_id: params.context.turn_id,
+            history_cursor: Some(
+                self.durable_state(&binding.context.session)
+                    .await?
+                    .history_cursor,
+            ),
+            ..binding.context.clone()
+        };
+        params.validate()?;
         let identity = params.context.identity();
         self.start_turn_run(
             identity,

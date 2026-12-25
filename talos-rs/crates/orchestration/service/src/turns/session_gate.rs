@@ -1,7 +1,7 @@
 //! One execution boundary shared by every Turn ingress, maintenance operation,
 //! and local execution runtime. Only a small causal marker fences ingress;
 //! complete execution facts stay in the execution journal.
-use crate::sessions::bound::BoundSession;
+use super::BoundSession;
 use agent_protocol::{AgentSessionContext, SessionExecutionState, SessionHistoryCursor};
 use serde::{Deserialize, Serialize};
 use std::{

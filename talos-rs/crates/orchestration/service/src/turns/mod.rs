@@ -2,6 +2,7 @@
 //! delivery, recovery, private invocation, and scoped queue/subagent/tools.
 
 mod admission;
+mod bound;
 pub(crate) mod builtin_model;
 mod compact;
 mod completion;
@@ -30,6 +31,7 @@ mod title;
 pub(crate) mod tools;
 mod user_action_resume;
 
+pub(crate) use bound::BoundSession;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use context::BeforeGateReleaseHook;
 pub(crate) use context::{
@@ -58,6 +60,8 @@ mod tests;
 
 #[cfg(test)]
 mod admission_recovery_tests;
+#[cfg(test)]
+mod bound_tests;
 #[cfg(test)]
 mod compaction_tests;
 #[cfg(test)]
