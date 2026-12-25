@@ -1,16 +1,15 @@
-# Postmortem Registry
+# Postmortem Template & Workflow
 
 Structured postmortems turn recurring production, release, and E2E regressions into
-searchable engineering guardrails. During PR review, `scripts/check_postmortems.py`
-maps changed repository paths to relevant postmortems using each entry's `paths:`
-globs.
+searchable engineering guardrails. See [`LESSONS.md`](../../LESSONS.md) for the
+current index and promotion policy.
 
 ## Naming & Numbering
 
 - Place each entry directly under `docs/postmortem/` as `NNN-<slug>.md`:
   - `NNN` is a zero-padded three-digit ID starting at `001` (`000` is invalid).
   - `<slug>` is lowercase ASCII kebab-case (`[a-z0-9]+(?:-[a-z0-9]+)*`).
-  - IDs are unique and never reused.
+  - IDs are unique and never deleted or reassigned (enforced against Git history via `--base`).
 - Find the next available ID with:
 
 ```bash
@@ -20,8 +19,9 @@ python3 scripts/check_postmortems.py --next
 ## Required Metadata & Sections
 
 Every postmortem must start with YAML frontmatter containing a non-empty `paths:`
-list of repo-relative glob patterns (`*`, `**`, `?`), followed by a level-1 title
-and four required level-2 sections with non-empty content:
+YAML block list (`- <pattern>` per line, no inline `#` comments) of repo-relative
+glob patterns using only `*`, `?`, and `**`, followed by a level-1 title and four
+required level-2 sections with non-empty content:
 
 ```markdown
 ---
@@ -52,24 +52,17 @@ The test, lint, script, type boundary, or CI check that prevents recurrence (or 
 
 ## Validation & PR Path Matching
 
-Validate all postmortem entries:
+Validate all postmortem entries (optionally checking ID immutability against a Git baseline):
 
 ```bash
 just check-postmortems
 # or
-python3 scripts/check_postmortems.py
+python3 scripts/check_postmortems.py --base origin/main
 ```
 
-Check which postmortems apply to changed files in a branch or PR:
+Check which postmortems apply to changed files in a branch or PR (also validates entries and baseline IDs):
 
 ```bash
 python3 scripts/check_postmortems.py --match-changed origin/main
 python3 scripts/check_postmortems.py --paths talos-rs/Cargo.toml justfile
 ```
-
-## Index
-
-| ID | Postmortem | Covered paths |
-| --- | --- | --- |
-| `001` | [Release version preparation and snapshot advancement](001-release-version-branching-and-snapshot-advance.md) | `talos-rs/Cargo.toml`, release scripts & workflows |
-| `002` | [Isolate development migrations with a separate `TALOS_HOME`](002-dev-migrations-isolated-talos-home.md) | `talos-rs/crates/orchestration/store/**`, `justfile`, dev docs |

@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 import re
 import subprocess
@@ -25,43 +25,45 @@ REQUIRED_SECTIONS = (
 
 
 @dataclass(frozen=True)
+class PostmortemBaseline:
+    ids: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class Postmortem:
     id: str
     filename: str
     title: str
     patterns: tuple[str, ...]
+    matchers: tuple[re.Pattern[str], ...]
 
 
-def validate_glob(pattern: str) -> str | None:
+def normalize_repo_path(path: str) -> str:
+    normalized = path.replace("\\", "/")
+    while normalized.startswith("./"):
+        normalized = normalized[2:]
+    return normalized
+
+
+def compile_glob(pattern: str) -> re.Pattern[str]:
+    """Validate and compile a repo-relative glob supporting only '*', '?', and '**'."""
     if not pattern:
-        return "empty path pattern"
+        raise ValueError("empty path pattern")
     if "\x00" in pattern:
-        return f"invalid path pattern (null byte): {pattern!r}"
+        raise ValueError(f"invalid path pattern (null byte): {pattern!r}")
     if pattern.startswith("/"):
-        return f"path pattern must be repo-relative: {pattern!r}"
-    parts = pattern.split("/")
-    if any(part == ".." for part in parts):
-        return f"path pattern cannot traverse parent directories: {pattern!r}"
-    in_class = False
-    index = 0
-    while index < len(pattern):
-        ch = pattern[index]
-        if ch == "[" and not in_class:
-            in_class = True
-            if index + 1 < len(pattern) and pattern[index + 1] in ("!", "^"):
-                index += 1
-            if index + 1 < len(pattern) and pattern[index + 1] == "]":
-                index += 1
-        elif ch == "]" and in_class:
-            in_class = False
-        index += 1
-    if in_class:
-        return f"unclosed character class in path pattern: {pattern!r}"
-    return None
-
-
-def _glob_to_regex(pattern: str) -> re.Pattern[str]:
+        raise ValueError(f"path pattern must be repo-relative: {pattern!r}")
     normalized = pattern.replace("\\", "/")
+    if any(part == ".." for part in normalized.split("/")):
+        raise ValueError(
+            f"path pattern cannot traverse parent directories: {pattern!r}"
+        )
+    if "[" in normalized or "]" in normalized:
+        raise ValueError(
+            f"unsupported character-class syntax in path pattern: {pattern!r} "
+            "(only '*', '?', and '**' are supported)"
+        )
+
     out: list[str] = ["^"]
     index = 0
     length = len(normalized)
@@ -81,23 +83,6 @@ def _glob_to_regex(pattern: str) -> re.Pattern[str]:
         elif normalized[index] == "?":
             out.append("[^/]")
             index += 1
-        elif normalized[index] == "[":
-            end = index + 1
-            if end < length and normalized[end] in ("!", "^"):
-                end += 1
-            if end < length and normalized[end] == "]":
-                end += 1
-            while end < length and normalized[end] != "]":
-                end += 1
-            if end >= length:
-                out.append(re.escape("["))
-                index += 1
-            else:
-                body = normalized[index + 1 : end]
-                if body.startswith("!"):
-                    body = "^" + body[1:]
-                out.append(f"[{body}]")
-                index = end + 1
         else:
             out.append(re.escape(normalized[index]))
             index += 1
@@ -106,17 +91,54 @@ def _glob_to_regex(pattern: str) -> re.Pattern[str]:
 
 
 def match_glob(path: str, pattern: str) -> bool:
-    normalized = path.replace("\\", "/")
-    while normalized.startswith("./"):
-        normalized = normalized[2:]
-    return _glob_to_regex(pattern).match(normalized) is not None
+    return compile_glob(pattern).match(normalize_repo_path(path)) is not None
 
 
-def _unquote(value: str) -> str:
-    value = value.strip()
-    if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
-        return value[1:-1]
-    return value
+def _parse_list_item(raw_value: str, line_no: int) -> tuple[str | None, str | None]:
+    value = raw_value.strip()
+    if not value:
+        return None, f"frontmatter line {line_no}: empty list item"
+    if value[0] in ("'", '"'):
+        quote = value[0]
+        if len(value) < 2 or value[-1] != quote or quote in value[1:-1]:
+            return (
+                None,
+                f"frontmatter line {line_no}: malformed quoted value or trailing content "
+                "(inline comments are not supported)",
+            )
+        inner = value[1:-1]
+        if not inner:
+            return None, f"frontmatter line {line_no}: empty list item"
+        return inner, None
+    if "#" in value:
+        return (
+            None,
+            f"frontmatter line {line_no}: inline comments are not supported in list items",
+        )
+    if any(ch.isspace() for ch in value):
+        return (
+            None,
+            f"frontmatter line {line_no}: unquoted whitespace is not supported in list items",
+        )
+    return value, None
+
+
+def _parse_scalar(raw_value: str, line_no: int) -> tuple[str | None, str | None]:
+    value = raw_value.strip()
+    if value[0] in ("'", '"'):
+        quote = value[0]
+        if len(value) < 2 or value[-1] != quote or quote in value[1:-1]:
+            return (
+                None,
+                f"frontmatter line {line_no}: malformed quoted scalar or trailing content",
+            )
+        return value[1:-1], None
+    if re.search(r"\s#", value):
+        return (
+            None,
+            f"frontmatter line {line_no}: inline comments are not supported in scalar values",
+        )
+    return value, None
 
 
 def parse_frontmatter(text: str) -> tuple[dict[str, object], str, list[str]]:
@@ -140,13 +162,18 @@ def parse_frontmatter(text: str) -> tuple[dict[str, object], str, list[str]]:
         stripped = raw.strip()
         if not stripped or stripped.startswith("#"):
             continue
-        if stripped.startswith("- "):
+        if stripped == "-" or stripped.startswith("- "):
             if current_list_key is None:
                 errors.append(f"frontmatter line {line_no}: list item without a key")
                 continue
+            item_val, err = _parse_list_item(stripped[1:], line_no)
+            if err:
+                errors.append(err)
+                continue
+            assert item_val is not None
             items = data.setdefault(current_list_key, [])
             assert isinstance(items, list)
-            items.append(_unquote(stripped[2:]))
+            items.append(item_val)
             continue
         if ":" not in raw:
             errors.append(f"frontmatter line {line_no}: expected 'key: value'")
@@ -159,19 +186,26 @@ def parse_frontmatter(text: str) -> tuple[dict[str, object], str, list[str]]:
             errors.append(f"frontmatter line {line_no}: empty key")
             current_list_key = None
             continue
+        if key == "paths":
+            if value:
+                errors.append(
+                    f"frontmatter line {line_no}: 'paths' must use a YAML block list "
+                    "('- <pattern>' on subsequent lines)"
+                )
+                current_list_key = None
+            else:
+                data[key] = []
+                current_list_key = key
+            continue
         if not value:
             data[key] = []
             current_list_key = key
-        elif value.startswith("[") and value.endswith("]"):
-            inner = value[1:-1].strip()
-            data[key] = (
-                [_unquote(part) for part in inner.split(",") if part.strip()]
-                if inner
-                else []
-            )
-            current_list_key = None
         else:
-            data[key] = _unquote(value)
+            scalar_val, err = _parse_scalar(value, line_no)
+            if err:
+                errors.append(err)
+            else:
+                data[key] = scalar_val
             current_list_key = None
 
     body = "\n".join(lines[closing + 1 :])
@@ -215,9 +249,33 @@ def extract_title_and_sections(body: str) -> tuple[str, dict[str, str]]:
     return title, {name: "\n".join(lines).strip() for name, lines in sections.items()}
 
 
-def inspect_postmortems(root: Path) -> tuple[list[Postmortem], list[str]]:
+def read_baseline(
+    repo_root: Path, base: str, rel_dir: str = "docs/postmortem"
+) -> PostmortemBaseline:
+    tree = subprocess.check_output(
+        ["git", "ls-tree", "-r", "--name-only", "-z", base, "--", rel_dir],
+        cwd=repo_root,
+    )
+    ids: dict[str, str] = {}
+    prefix = rel_dir.rstrip("/")
+    for raw_path in tree.decode("utf-8").split("\0"):
+        if not raw_path:
+            continue
+        rel = Path(raw_path).relative_to(prefix)
+        if len(rel.parts) != 1 or rel.name == "README.md":
+            continue
+        match = POSTMORTEM_NAME.fullmatch(rel.name)
+        if match and int(match.group(1)) > 0:
+            ids[match.group(1)] = rel.name
+    return PostmortemBaseline(ids=ids)
+
+
+def inspect_postmortems(
+    root: Path, baseline: PostmortemBaseline | None = None
+) -> tuple[list[Postmortem], list[str]]:
     errors: list[str] = []
     entries: list[Postmortem] = []
+    base = baseline or PostmortemBaseline()
 
     if not root.is_dir():
         return entries, [f"Missing postmortem directory: {root}"]
@@ -230,7 +288,9 @@ def inspect_postmortems(root: Path) -> tuple[list[Postmortem], list[str]]:
         if child.name == "README.md":
             continue
         if child.is_dir():
-            errors.append(f"Unexpected subdirectory in postmortem registry: {child.name}")
+            errors.append(
+                f"Unexpected subdirectory in postmortem registry: {child.name}"
+            )
             continue
         match = POSTMORTEM_NAME.fullmatch(child.name)
         if not match or int(match.group(1)) == 0:
@@ -254,17 +314,26 @@ def inspect_postmortems(root: Path) -> tuple[list[Postmortem], list[str]]:
 
         raw_paths = meta.get("paths")
         patterns: list[str] = []
+        matchers: list[re.Pattern[str]] = []
         if not isinstance(raw_paths, list) or not raw_paths:
-            errors.append(f"{child.name}: frontmatter must define a non-empty 'paths' list")
+            if not any("'paths'" in err for err in fm_errors):
+                errors.append(
+                    f"{child.name}: frontmatter must define a non-empty 'paths' list"
+                )
         else:
             for item in raw_paths:
                 if not isinstance(item, str):
-                    errors.append(f"{child.name}: path pattern must be a string: {item!r}")
+                    errors.append(
+                        f"{child.name}: path pattern must be a string: {item!r}"
+                    )
                     continue
-                if glob_err := validate_glob(item):
-                    errors.append(f"{child.name}: {glob_err}")
+                try:
+                    compiled = compile_glob(item)
+                except ValueError as exc:
+                    errors.append(f"{child.name}: {exc}")
                 else:
                     patterns.append(item)
+                    matchers.append(compiled)
 
         title, sections = extract_title_and_sections(body)
         if not title:
@@ -282,14 +351,31 @@ def inspect_postmortems(root: Path) -> tuple[list[Postmortem], list[str]]:
                 filename=child.name,
                 title=title or child.stem,
                 patterns=tuple(patterns),
+                matchers=tuple(matchers),
             )
         )
+
+    for pm_id, original in sorted(base.ids.items()):
+        current = seen_ids.get(pm_id)
+        if current is None:
+            errors.append(
+                f"Removed postmortem ID {pm_id} ({original}): IDs cannot be deleted or reused"
+            )
+        elif current != original:
+            errors.append(
+                f"Reassigned postmortem ID {pm_id}: expected {original}, found {current}"
+            )
 
     return entries, errors
 
 
-def next_postmortem_id(entries: list[Postmortem]) -> str:
-    highest = max((int(entry.id) for entry in entries), default=0)
+def next_postmortem_id(
+    entries: list[Postmortem], baseline: PostmortemBaseline | None = None
+) -> str:
+    all_ids = {int(entry.id) for entry in entries}
+    if baseline is not None:
+        all_ids.update(int(pm_id) for pm_id in baseline.ids)
+    highest = max(all_ids, default=0)
     if highest >= 999:
         raise ValueError("No three-digit postmortem IDs remain")
     return f"{highest + 1:03}"
@@ -298,13 +384,14 @@ def next_postmortem_id(entries: list[Postmortem]) -> str:
 def match_postmortems(
     entries: list[Postmortem], paths: list[str]
 ) -> list[tuple[Postmortem, list[str]]]:
+    normalized_paths = [(path, normalize_repo_path(path)) for path in paths]
     matches: list[tuple[Postmortem, list[str]]] = []
     for entry in entries:
         hit_paths = sorted(
             {
-                path
-                for path in paths
-                if any(match_glob(path, pattern) for pattern in entry.patterns)
+                raw_path
+                for raw_path, norm_path in normalized_paths
+                if any(matcher.match(norm_path) for matcher in entry.matchers)
             }
         )
         if hit_paths:
@@ -315,7 +402,7 @@ def match_postmortems(
 def changed_files_in_git(
     repo_root: Path, base: str, head: str | None = None
 ) -> list[str]:
-    cmd = ["git", "diff", "--name-only", "-z", base]
+    cmd = ["git", "diff", "--name-only", "--no-renames", "-z", base]
     if head:
         cmd.append(head)
     output = subprocess.check_output(cmd, cwd=repo_root)
@@ -328,6 +415,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--dir",
         type=Path,
         help="Path to the postmortem directory (defaults to docs/postmortem)",
+    )
+    parser.add_argument(
+        "--base",
+        help="Compare postmortem IDs against this Git revision to prevent deletions or reassignments",
     )
     parser.add_argument(
         "--next",
@@ -359,16 +450,25 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     repo_root = Path(__file__).resolve().parents[1]
-    postmortem_dir = args.dir or (repo_root / "docs" / "postmortem")
+    postmortem_dir = (args.dir or (repo_root / "docs" / "postmortem")).resolve()
 
-    entries, problems = inspect_postmortems(postmortem_dir)
+    baseline = PostmortemBaseline()
+    baseline_rev = args.base or (args.match_changed if args.dir is None else None)
+    if baseline_rev is not None:
+        try:
+            rel_dir = postmortem_dir.relative_to(repo_root).as_posix()
+        except ValueError:
+            rel_dir = "docs/postmortem"
+        baseline = read_baseline(repo_root, baseline_rev, rel_dir)
+
+    entries, problems = inspect_postmortems(postmortem_dir, baseline)
     for problem in problems:
         print(problem, file=sys.stderr)
     if problems:
         return 1
 
     if args.next:
-        print(next_postmortem_id(entries))
+        print(next_postmortem_id(entries, baseline))
         return 0
 
     if args.match_changed is not None or args.paths is not None:

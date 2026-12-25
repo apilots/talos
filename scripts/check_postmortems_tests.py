@@ -1,4 +1,5 @@
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -6,10 +7,14 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from check_postmortems import (
+    PostmortemBaseline,
+    changed_files_in_git,
+    compile_glob,
     inspect_postmortems,
     match_glob,
     match_postmortems,
     next_postmortem_id,
+    read_baseline,
 )
 
 
@@ -38,6 +43,18 @@ Bad: bump on branch. Good: bump on main first.
 
 Checked by scripts/check-release-version.sh.
 """
+
+
+def _git(cwd: Path, *args: str) -> str:
+    return subprocess.check_output(
+        ["git", *args], cwd=cwd, text=True, stderr=subprocess.STDOUT
+    ).strip()
+
+
+def _init_git_repo(root: Path) -> None:
+    _git(root, "init")
+    _git(root, "config", "user.email", "test@example.com")
+    _git(root, "config", "user.name", "Test User")
 
 
 class PostmortemTests(unittest.TestCase):
@@ -81,7 +98,9 @@ class PostmortemTests(unittest.TestCase):
         self.assertTrue(any("Duplicate postmortem ID 001" in err for err in errors))
 
     def test_rejects_missing_or_empty_required_sections(self):
-        broken = VALID_ENTRY.replace("## Root Cause\n\nVersion bump landed only on the release branch.\n\n", "")
+        broken = VALID_ENTRY.replace(
+            "## Root Cause\n\nVersion bump landed only on the release branch.\n\n", ""
+        )
         self.write_entry("001-missing-section.md", broken)
         _, errors = inspect_postmortems(self.root)
         self.assertIn(
@@ -111,78 +130,175 @@ class PostmortemTests(unittest.TestCase):
             errors,
         )
 
-    def test_rejects_missing_or_invalid_paths_frontmatter(self):
-        no_paths = VALID_ENTRY.replace(
-            "paths:\n  - talos-rs/Cargo.toml\n  - .github/workflows/release*.yml\n",
-            "",
-        )
-        self.write_entry("001-no-paths.md", no_paths)
-        _, errors = inspect_postmortems(self.root)
-        self.assertTrue(any("non-empty 'paths' list" in err for err in errors))
-
-        abs_path = VALID_ENTRY.replace("talos-rs/Cargo.toml", "/etc/passwd")
-        self.write_entry("002-abs-path.md", abs_path)
-        _, errors = inspect_postmortems(self.root)
-        self.assertTrue(any("must be repo-relative" in err for err in errors))
-
-    def test_supports_inline_paths_list(self):
-        inline = VALID_ENTRY.replace(
+    def test_rejects_unsupported_frontmatter_paths_syntax(self):
+        inline_list = VALID_ENTRY.replace(
             "paths:\n  - talos-rs/Cargo.toml\n  - .github/workflows/release*.yml",
-            "paths: [talos-rs/Cargo.toml, justfile]",
+            'paths: ["docs/a,b.md"]',
         )
-        self.write_entry("001-inline-paths.md", inline)
-        entries, errors = inspect_postmortems(self.root)
-        self.assertEqual(errors, [])
-        self.assertEqual(entries[0].patterns, ("talos-rs/Cargo.toml", "justfile"))
+        self.write_entry("001-inline-list.md", inline_list)
 
-    def test_glob_matching_handles_single_and_double_wildcards(self):
-        self.assertTrue(match_glob("talos-rs/Cargo.toml", "talos-rs/Cargo.toml"))
+        inline_comment = VALID_ENTRY.replace(
+            "  - talos-rs/Cargo.toml",
+            "  - justfile # dev-server",
+        )
+        self.write_entry("002-inline-comment.md", inline_comment)
+
+        quoted_trailing = VALID_ENTRY.replace(
+            "  - talos-rs/Cargo.toml",
+            '  - "justfile" # dev-server',
+        )
+        self.write_entry("003-quoted-comment.md", quoted_trailing)
+
+        _, errors = inspect_postmortems(self.root)
         self.assertTrue(
-            match_glob(".github/workflows/release-preflight.yml", ".github/workflows/release*.yml")
-        )
-        self.assertFalse(
-            match_glob(".github/workflows/sub/release.yml", ".github/workflows/release*.yml")
-        )
-        self.assertTrue(
-            match_glob("talos-rs/crates/orchestration/store/src/lib.rs", "talos-rs/crates/orchestration/store/**")
+            any(
+                "001-inline-list.md: frontmatter line 3: 'paths' must use a YAML block list"
+                in err
+                for err in errors
+            )
         )
         self.assertTrue(
-            match_glob("a/b.rs", "a/**/b.rs")
+            any(
+                "002-inline-comment.md: frontmatter line 4: inline comments are not supported"
+                in err
+                for err in errors
+            )
         )
         self.assertTrue(
-            match_glob("a/x/y/b.rs", "a/**/b.rs")
-        )
-        self.assertFalse(
-            match_glob("other/crates/store/src/lib.rs", "talos-rs/crates/orchestration/store/**")
+            any(
+                "003-quoted-comment.md: frontmatter line 4: malformed quoted value or trailing content"
+                in err
+                for err in errors
+            )
         )
 
-    def test_match_postmortems_returns_matching_entries_and_paths(self):
-        self.write_entry("001-release-version.md")
-        self.write_entry(
-            "002-dev-migrations.md",
-            VALID_ENTRY.replace(
-                "  - talos-rs/Cargo.toml\n  - .github/workflows/release*.yml",
-                "  - talos-rs/crates/orchestration/store/**\n  - justfile",
-            ).replace("# Release version preparation", "# Isolate dev migrations"),
+    def test_quoted_block_list_path_matches_end_to_end(self):
+        quoted = VALID_ENTRY.replace(
+            "  - talos-rs/Cargo.toml\n  - .github/workflows/release*.yml",
+            '  - "docs/a,b.md"\n  - "docs/with space.md"',
         )
+        self.write_entry("001-quoted-paths.md", quoted)
         entries, errors = inspect_postmortems(self.root)
         self.assertEqual(errors, [])
 
         matched = match_postmortems(
-            entries,
-            [
-                "talos-rs/Cargo.toml",
-                "talos-rs/crates/orchestration/store/migrations/001.sql",
-                "README.md",
-            ],
+            entries, ["docs/a,b.md", "docs/with space.md", "docs/a"]
         )
-        self.assertEqual(len(matched), 2)
-        self.assertEqual(matched[0][0].id, "001")
-        self.assertEqual(matched[0][1], ["talos-rs/Cargo.toml"])
-        self.assertEqual(matched[1][0].id, "002")
-        self.assertEqual(
-            matched[1][1], ["talos-rs/crates/orchestration/store/migrations/001.sql"]
+        self.assertEqual(len(matched), 1)
+        self.assertEqual(matched[0][1], ["docs/a,b.md", "docs/with space.md"])
+
+    def test_invalid_glob_rejected_identically_in_validation_and_matching(self):
+        invalid_pattern = "scripts/[z-a].py"
+        bad_doc = VALID_ENTRY.replace("talos-rs/Cargo.toml", invalid_pattern)
+        self.write_entry("001-bad-glob.md", bad_doc)
+
+        _, errors = inspect_postmortems(self.root)
+        self.assertTrue(
+            any("unsupported character-class syntax" in err for err in errors)
         )
+        with self.assertRaisesRegex(ValueError, "unsupported character-class syntax"):
+            compile_glob(invalid_pattern)
+        with self.assertRaisesRegex(ValueError, "unsupported character-class syntax"):
+            match_glob("scripts/a.py", invalid_pattern)
+
+    def test_glob_matching_handles_single_and_double_wildcards(self):
+        self.assertTrue(match_glob("talos-rs/Cargo.toml", "talos-rs/Cargo.toml"))
+        self.assertTrue(
+            match_glob(
+                ".github/workflows/release-preflight.yml",
+                ".github/workflows/release*.yml",
+            )
+        )
+        self.assertFalse(
+            match_glob(
+                ".github/workflows/sub/release.yml", ".github/workflows/release*.yml"
+            )
+        )
+        self.assertTrue(
+            match_glob(
+                "talos-rs/crates/orchestration/store/src/lib.rs",
+                "talos-rs/crates/orchestration/store/**",
+            )
+        )
+        self.assertTrue(match_glob("a/b.rs", "a/**/b.rs"))
+        self.assertTrue(match_glob("a/x/y/b.rs", "a/**/b.rs"))
+        self.assertFalse(
+            match_glob(
+                "other/crates/store/src/lib.rs",
+                "talos-rs/crates/orchestration/store/**",
+            )
+        )
+
+    def test_baseline_rejects_deleted_or_reassigned_ids_and_allows_edits(self):
+        self.write_entry("001-release-version.md")
+        baseline = PostmortemBaseline(
+            ids={
+                "001": "001-release-version.md",
+                "002": "002-dev-migrations.md",
+            }
+        )
+        entries, errors = inspect_postmortems(self.root, baseline)
+        self.assertTrue(any("Removed postmortem ID 002" in err for err in errors))
+        self.assertEqual(next_postmortem_id(entries, baseline), "003")
+
+        # Reassigning 002 to a different slug is rejected.
+        self.write_entry("002-different-slug.md")
+        _, errors = inspect_postmortems(self.root, baseline)
+        self.assertTrue(any("Reassigned postmortem ID 002" in err for err in errors))
+
+        # Restoring 002 with updated content is accepted.
+        (self.root / "002-different-slug.md").unlink()
+        self.write_entry(
+            "002-dev-migrations.md",
+            VALID_ENTRY.replace("Release branch diverged from main.", "Updated evidence."),
+        )
+        _, errors = inspect_postmortems(self.root, baseline)
+        self.assertEqual(errors, [])
+
+    def test_git_rename_matches_old_protected_path_and_baseline_reads_history(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _init_git_repo(repo)
+            pm_dir = repo / "docs" / "postmortem"
+            pm_dir.mkdir(parents=True)
+            (pm_dir / "README.md").write_text("# Postmortems\n", encoding="utf-8")
+            (pm_dir / "001-store-guard.md").write_text(
+                VALID_ENTRY.replace(
+                    "  - talos-rs/Cargo.toml\n  - .github/workflows/release*.yml",
+                    "  - talos-rs/crates/orchestration/store/**",
+                ).replace("# Release version preparation", "# Store guard"),
+                encoding="utf-8",
+            )
+            src = repo / "talos-rs/crates/orchestration/store/src/lib.rs"
+            src.parent.mkdir(parents=True)
+            src.write_text("pub fn keep() {}\n", encoding="utf-8")
+            _git(repo, "add", ".")
+            _git(repo, "commit", "-m", "chore: initial")
+            base_sha = _git(repo, "rev-parse", "HEAD")
+
+            # Move file completely out of the watched store directory.
+            dst = repo / "other/moved_lib.rs"
+            dst.parent.mkdir(parents=True)
+            _git(repo, "mv", str(src.relative_to(repo)), str(dst.relative_to(repo)))
+            _git(repo, "commit", "-m", "refactor: move store file")
+            head_sha = _git(repo, "rev-parse", "HEAD")
+
+            baseline = read_baseline(repo, base_sha)
+            self.assertEqual(baseline.ids, {"001": "001-store-guard.md"})
+
+            entries, errors = inspect_postmortems(pm_dir, baseline)
+            self.assertEqual(errors, [])
+
+            changed = changed_files_in_git(repo, base_sha, head_sha)
+            self.assertIn("talos-rs/crates/orchestration/store/src/lib.rs", changed)
+            self.assertIn("other/moved_lib.rs", changed)
+
+            matched = match_postmortems(entries, changed)
+            self.assertEqual(len(matched), 1)
+            self.assertEqual(matched[0][0].id, "001")
+            self.assertEqual(
+                matched[0][1], ["talos-rs/crates/orchestration/store/src/lib.rs"]
+            )
 
 
 if __name__ == "__main__":
