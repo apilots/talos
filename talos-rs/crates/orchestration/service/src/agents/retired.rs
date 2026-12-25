@@ -11,8 +11,6 @@ use tokio_util::sync::CancellationToken;
 const BACKGROUND_DRAIN_TIMEOUT: Duration = Duration::from_secs(30);
 const ESCALATION_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Coordinates background drain, escalation, retry, and single completion across
-/// reload, deletion, and host shutdown for retired Harness instances.
 #[derive(Clone, Default)]
 pub(crate) struct RetiredHarnesses {
     entries: Arc<Mutex<Vec<Arc<RetiredRecord>>>>,
@@ -27,42 +25,27 @@ struct RetiredRecord {
 
 enum RetiredState {
     Pending,
-    Draining {
-        task: JoinHandle<TalosResult<()>>,
-        stop: CancellationToken,
-    },
-    Failed {
-        harness: Arc<dyn AgentHarness>,
-        error: TalosError,
-    },
-    Panicked(String),
+    Draining(JoinHandle<TalosResult<()>>),
+    Failed(TalosError),
+    Panicked(TalosError),
     Drained,
 }
 
 impl RetiredHarnesses {
-    /// Register retired harnesses, deduplicating by `Arc::ptr_eq` and starting
-    /// background drain tasks when a Tokio runtime is active.
     pub(crate) fn retire(
         &self,
         retired: impl IntoIterator<Item = (Option<String>, Arc<dyn AgentHarness>)>,
     ) {
         let mut entries = self.entries.lock().expect("retired harnesses lock");
-        let runtime = tokio::runtime::Handle::try_current().ok();
+        let rt = tokio::runtime::Handle::try_current().ok();
         for (agent_id, harness) in retired {
-            if entries
-                .iter()
-                .any(|existing| Arc::ptr_eq(&existing.harness, &harness))
-            {
+            if entries.iter().any(|e| Arc::ptr_eq(&e.harness, &harness)) {
                 continue;
             }
             let stop = CancellationToken::new();
-            let state = match runtime.as_ref() {
-                Some(handle) => RetiredState::Draining {
-                    task: spawn_drain_task(handle, harness.clone(), stop.clone()),
-                    stop: stop.clone(),
-                },
-                None => RetiredState::Pending,
-            };
+            let state = rt.as_ref().map_or(RetiredState::Pending, |h| {
+                RetiredState::Draining(spawn_drain(h, &harness, &stop))
+            });
             entries.push(Arc::new(RetiredRecord {
                 agent_id,
                 harness,
@@ -72,10 +55,9 @@ impl RetiredHarnesses {
         }
     }
 
-    /// Escalate and stop active executions on all unresolved retired instances.
     pub(crate) async fn stop_retired(&self, timeout: Duration) -> TalosResult<()> {
         let deadline = Instant::now() + timeout;
-        let records = self.snapshot_records();
+        let records = self.entries.lock().expect("retired harnesses lock").clone();
         let mut first_error = None;
         for record in records {
             record.stop.cancel();
@@ -83,58 +65,50 @@ impl RetiredHarnesses {
                 match &*guard {
                     RetiredState::Drained => {
                         drop(guard);
-                        self.remove_record(&record);
+                        self.remove(&record);
                         continue;
                     }
-                    RetiredState::Panicked(message) => {
-                        let error = panic_error(message);
-                        talos_logging::report_error(&error);
-                        record_error(&mut first_error, error);
+                    RetiredState::Panicked(err) => {
+                        talos_logging::report_error(err);
+                        first_error.get_or_insert_with(|| err.clone());
                         continue;
                     }
-                    RetiredState::Draining { stop, .. } => {
-                        stop.cancel();
-                    }
-                    RetiredState::Pending | RetiredState::Failed { .. } => {}
+                    _ => {}
                 }
             }
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if let Err(error) = record.harness.stop_execution(remaining).await {
-                talos_logging::report_error(&error);
-                record_error(&mut first_error, error);
+            if let Err(err) = record
+                .harness
+                .stop_execution(deadline.saturating_duration_since(Instant::now()))
+                .await
+            {
+                talos_logging::report_error(&err);
+                first_error.get_or_insert(err);
             }
         }
-        finish(first_error)
+        first_error.map_or(Ok(()), Err)
     }
 
-    /// Await or retry all unresolved retired instances for `agent_id`.
     pub(crate) async fn await_agent(&self, agent_id: &str, timeout: Duration) -> TalosResult<()> {
-        let records = self
-            .snapshot_records()
-            .into_iter()
-            .filter(|record| record.agent_id.as_deref() == Some(agent_id))
-            .collect::<Vec<_>>();
-        self.await_records(records, timeout).await
+        self.await_records(Some(agent_id), timeout).await
     }
 
-    /// Await or retry all unresolved retired instances within `timeout`.
     pub(crate) async fn drain_all(&self, timeout: Duration) -> TalosResult<()> {
-        self.await_records(self.snapshot_records(), timeout).await
+        self.await_records(None, timeout).await
     }
 
-    async fn await_records(
-        &self,
-        records: Vec<Arc<RetiredRecord>>,
-        timeout: Duration,
-    ) -> TalosResult<()> {
+    async fn await_records(&self, agent_id: Option<&str>, timeout: Duration) -> TalosResult<()> {
         let deadline = Instant::now() + timeout;
+        let records = self.entries.lock().expect("retired harnesses lock").clone();
         let mut first_error = None;
         for record in records {
-            if let Err(error) = self.await_record(&record, deadline).await {
-                record_error(&mut first_error, error);
+            if agent_id.is_some_and(|id| record.agent_id.as_deref() != Some(id)) {
+                continue;
+            }
+            if let Err(err) = self.await_record(&record, deadline).await {
+                first_error.get_or_insert(err);
             }
         }
-        finish(first_error)
+        first_error.map_or(Ok(()), Err)
     }
 
     async fn await_record(
@@ -146,67 +120,46 @@ impl RetiredHarnesses {
         loop {
             match &mut *guard {
                 RetiredState::Drained => {
-                    self.remove_record(record);
+                    self.remove(record);
                     return Ok(());
                 }
-                RetiredState::Panicked(message) => {
-                    return Err(panic_error(message));
+                RetiredState::Panicked(err) => return Err(err.clone()),
+                RetiredState::Failed(err) if deadline <= Instant::now() => return Err(err.clone()),
+                RetiredState::Pending | RetiredState::Failed(_) => {
+                    let h = tokio::runtime::Handle::current();
+                    *guard = RetiredState::Draining(spawn_drain(&h, &record.harness, &record.stop));
                 }
-                RetiredState::Pending => {
-                    let handle = tokio::runtime::Handle::current();
-                    let task =
-                        spawn_drain_task(&handle, record.harness.clone(), record.stop.clone());
-                    *guard = RetiredState::Draining {
-                        task,
-                        stop: record.stop.clone(),
-                    };
-                }
-                RetiredState::Failed { harness, error } => {
-                    if deadline <= Instant::now() {
-                        return Err(error.clone());
-                    }
-                    let handle = tokio::runtime::Handle::current();
-                    let task = spawn_drain_task(&handle, harness.clone(), record.stop.clone());
-                    *guard = RetiredState::Draining {
-                        task,
-                        stop: record.stop.clone(),
-                    };
-                }
-                RetiredState::Draining { task, stop } => {
-                    let join_result = if task.is_finished() {
+                RetiredState::Draining(task) => {
+                    let joined = if task.is_finished() {
                         (&mut *task).await
                     } else {
-                        let remaining = deadline.saturating_duration_since(Instant::now());
-                        if remaining.is_zero() {
-                            return Err(timeout_error(stop.is_cancelled()));
-                        }
-                        match tokio::time::timeout_at(deadline, &mut *task).await {
-                            Ok(join_result) => join_result,
-                            Err(_elapsed) => {
-                                return Err(timeout_error(stop.is_cancelled()));
-                            }
-                        }
+                        tokio::time::timeout_at(deadline, &mut *task)
+                            .await
+                            .map_err(|_| {
+                                let msg = if record.stop.is_cancelled() {
+                                    "Retired Agent drain timed out after host escalation."
+                                } else {
+                                    "Retired Agent drain timed out."
+                                };
+                                TalosError::new(ErrorCode::Timeout, msg)
+                            })?
                     };
-                    return match join_result {
+                    return match joined {
                         Ok(Ok(())) => {
                             *guard = RetiredState::Drained;
-                            self.remove_record(record);
+                            self.remove(record);
                             Ok(())
                         }
-                        Ok(Err(error)) => {
-                            talos_logging::report_error(&error);
-                            *guard = RetiredState::Failed {
-                                harness: record.harness.clone(),
-                                error: error.clone(),
-                            };
-                            Err(error)
+                        Ok(Err(err)) => {
+                            talos_logging::report_error(&err);
+                            *guard = RetiredState::Failed(err.clone());
+                            Err(err)
                         }
-                        Err(join_error) => {
-                            let message = format_join_error(join_error);
-                            let error = panic_error(&message);
-                            talos_logging::report_error(&error);
-                            *guard = RetiredState::Panicked(message);
-                            Err(error)
+                        Err(join_err) => {
+                            let err = panic_error(join_err);
+                            talos_logging::report_error(&err);
+                            *guard = RetiredState::Panicked(err.clone());
+                            Err(err)
                         }
                     };
                 }
@@ -214,77 +167,45 @@ impl RetiredHarnesses {
         }
     }
 
-    fn snapshot_records(&self) -> Vec<Arc<RetiredRecord>> {
-        self.entries.lock().expect("retired harnesses lock").clone()
-    }
-
-    fn remove_record(&self, target: &Arc<RetiredRecord>) {
+    fn remove(&self, target: &Arc<RetiredRecord>) {
         self.entries
             .lock()
             .expect("retired harnesses lock")
-            .retain(|entry| !Arc::ptr_eq(entry, target));
+            .retain(|e| !Arc::ptr_eq(e, target));
     }
 }
 
-fn spawn_drain_task(
+fn spawn_drain(
     handle: &tokio::runtime::Handle,
-    harness: Arc<dyn AgentHarness>,
-    stop: CancellationToken,
+    harness: &Arc<dyn AgentHarness>,
+    stop: &CancellationToken,
 ) -> JoinHandle<TalosResult<()>> {
+    let (harness, stop) = (harness.clone(), stop.clone());
     handle.spawn(async move {
         if stop.is_cancelled() {
-            let mut result = harness.stop_execution(ESCALATION_SHUTDOWN_TIMEOUT).await;
-            let shutdown = harness.shutdown(ESCALATION_SHUTDOWN_TIMEOUT).await;
-            if result.is_ok() {
-                result = shutdown;
-            } else if let Err(error) = shutdown {
-                talos_logging::report_error(&error);
+            let stop_res = harness.stop_execution(ESCALATION_SHUTDOWN_TIMEOUT).await;
+            let shut_res = harness.shutdown(ESCALATION_SHUTDOWN_TIMEOUT).await;
+            if let (Err(_), Err(shut_err)) = (&stop_res, &shut_res) {
+                talos_logging::report_error(shut_err);
             }
-            return result;
+            return stop_res.and(shut_res);
         }
         harness.drain(BACKGROUND_DRAIN_TIMEOUT).await
     })
 }
 
-fn timeout_error(escalated: bool) -> TalosError {
-    let message = if escalated {
-        "Retired Agent drain timed out after host escalation."
+fn panic_error(error: JoinError) -> TalosError {
+    let msg = if error.is_panic() {
+        let p = error.into_panic();
+        p.downcast_ref::<&str>()
+            .map(|s| (*s).to_owned())
+            .or_else(|| p.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "unknown panic payload".to_owned())
     } else {
-        "Retired Agent drain timed out."
+        error.to_string()
     };
-    TalosError::new(ErrorCode::Timeout, message)
-}
-
-fn panic_error(message: &str) -> TalosError {
     TalosError::new(
         ErrorCode::InternalError,
-        format!("Retired Agent drain panicked: {message}"),
+        format!("Retired Agent drain panicked: {msg}"),
     )
-}
-
-fn format_join_error(error: JoinError) -> String {
-    if !error.is_panic() {
-        return error.to_string();
-    }
-    let payload = error.into_panic();
-    if let Some(message) = payload.downcast_ref::<&str>() {
-        (*message).to_owned()
-    } else if let Some(message) = payload.downcast_ref::<String>() {
-        message.clone()
-    } else {
-        "unknown panic payload".to_owned()
-    }
-}
-
-fn record_error(first: &mut Option<TalosError>, error: TalosError) {
-    if first.is_none() {
-        *first = Some(error);
-    }
-}
-
-fn finish(first_error: Option<TalosError>) -> TalosResult<()> {
-    match first_error {
-        Some(error) => Err(error),
-        None => Ok(()),
-    }
 }

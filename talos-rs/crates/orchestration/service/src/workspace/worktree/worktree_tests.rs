@@ -316,126 +316,30 @@ async fn default_build_allows_kernel_and_fails_closed_for_external_provider_work
     use crate::computer::host::tests::UnusedFiles;
     use crate::computer::{ExecutionManagement, ExecutionRuntime, SessionResources};
     use crate::test_support::service_fixture::{
-        configured_test_config, request_source, start_turn_request,
+        configured_test_config, init_git_worktrees, request_source, service_from_caps,
+        start_turn_request,
     };
-    use crate::{Actor, TalosService, TimelineEventService};
+    use crate::{Actor, TalosService};
     use futures_util::StreamExt;
-    use talos_auth::{AuthService, RequestIdentity, UserDto, UserService};
-    use talos_error::TalosResult;
     use talos_storage::SqliteStorage;
-    use talos_store::node::{NodeStore, SqliteNodeStore};
-    use talos_store::project::SqliteProjectStore;
-    use talos_store::session::{SessionStore, SqliteSessionStore};
+    use talos_store::session::SessionStore;
     use talos_types::{
         GitPlacement, GitWorktreeRequest, OptionalCurrentDirectoryPatch, SessionPatch,
         WorktreeCommand,
     };
 
-    struct TestAuth;
-    #[async_trait::async_trait]
-    impl AuthService for TestAuth {
-        async fn logout(&self, _actor: &RequestIdentity) -> TalosResult<()> {
-            Ok(())
-        }
-        async fn verify_access_token(&self, token: &str) -> TalosResult<RequestIdentity> {
-            Ok(RequestIdentity {
-                user_id: token.to_string(),
-                username: None,
-                role: talos_auth::UserRole::User,
-                user_type: Default::default(),
-                auth_disabled: false,
-                access_token: Some(token.to_string()),
-            })
-        }
-    }
-    #[async_trait::async_trait]
-    impl UserService for TestAuth {
-        async fn get_current_user(&self, actor: &RequestIdentity) -> TalosResult<UserDto> {
-            Ok(UserDto {
-                user_id: actor.user_id.clone(),
-                username: actor.user_id.clone(),
-                email: None,
-                role: actor.role,
-                r#type: talos_auth::UserType::Free,
-                disabled: false,
-                created_at: 0,
-                updated_at: 0,
-            })
-        }
-    }
-
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
     let home = root.join("home");
-    let repo = root.join("repo");
-    let wt1 = root.join("wt-1");
-    let wt2 = root.join("wt-2");
-    std::fs::create_dir_all(&repo).unwrap();
-    for args in [
-        vec!["init", "--initial-branch=main", "--template="],
-        vec![
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.test",
-            "-c",
-            "commit.gpgsign=false",
-            "commit",
-            "--allow-empty",
-            "-m",
-            "Initial",
-        ],
-    ] {
-        assert!(std::process::Command::new("git")
-            .current_dir(&repo)
-            .args(args)
-            .status()
-            .unwrap()
-            .success());
-    }
-    for wt in [&wt1, &wt2] {
-        assert!(std::process::Command::new("git")
-            .current_dir(&repo)
-            .args(["worktree", "add", "--detach"])
-            .arg(wt)
-            .status()
-            .unwrap()
-            .success());
-    }
+    let (repo, mut wts) = init_git_worktrees(&root, &["wt-1", "wt-2"]);
+    let (wt1, wt2) = (wts.remove(0), wts.remove(0));
 
     let mut config = configured_test_config()
         .with_runtime_paths(talos_config::TalosPaths::from_home(home.clone()));
     config.apply_derived_paths();
-    let actor = Actor::regular("alice");
-    let peer_id = uuid::Uuid::new_v4().to_string();
+    let (actor, peer_id) = (Actor::regular("alice"), uuid::Uuid::new_v4().to_string());
 
-    let build_service = |storage: Arc<SqliteStorage>,
-                         cfg: talos_config::Config,
-                         caps: crate::ExecutionCapabilities| async move {
-        let sessions = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
-        let projects = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
-        let nodes = Arc::new(SqliteNodeStore::new(&storage));
-        nodes
-            .upsert_local(talos_types::NodeStatus::Enabled, 1)
-            .await
-            .unwrap();
-        let auth = Arc::new(TestAuth);
-        let events = Arc::new(TimelineEventService::new(sessions.clone()));
-        let service = TalosService::with_execution_capabilities(
-            crate::NodeAccess::local(nodes, Default::default()),
-            sessions.clone(),
-            projects,
-            events,
-            cfg,
-            auth.clone(),
-            auth,
-            caps,
-        );
-        (service, sessions)
-    };
-
-    // 1. Live ExecutionRuntime::build
-    let runtime = ExecutionRuntime::build(
+    let rt = ExecutionRuntime::build(
         config.clone(),
         SessionResources {
             attachment_reader: Arc::new(UnusedFiles),
@@ -445,7 +349,7 @@ async fn default_build_allows_kernel_and_fails_closed_for_external_provider_work
     )
     .await
     .unwrap();
-    let host = runtime
+    let host = rt
         .start(talos_error::SessionOwnerKind::Server)
         .await
         .unwrap();
@@ -454,33 +358,38 @@ async fn default_build_allows_kernel_and_fails_closed_for_external_provider_work
             .await
             .unwrap(),
     );
-    let (service, sessions) = build_service(
+    let (service, sessions) = service_from_caps(
         storage.clone(),
-        config.clone(),
-        runtime.execution_capabilities(&host, &peer_id).unwrap(),
+        &config,
+        rt.execution_capabilities(&host, &peer_id).unwrap(),
     )
     .await;
     service.set_session_owner(host.session_owner());
 
-    let selection = talos_types::ModelSelection::without_reasoning(talos_types::ModelRef {
+    let sel = talos_types::ModelSelection::without_reasoning(talos_types::ModelRef {
         provider: "anthropic".into(),
         id: "test-model".into(),
     });
-    let mut kernel = crate::test_support::test_session_record("kernel-s");
-    kernel.user_id = "alice".into();
-    kernel.provider_kind = AgentProviderKind::Kernel;
-    kernel.conf.model_selection = Some(selection.clone());
-    kernel.current_directory = Some(repo.clone());
-    sessions.insert_session_record(&kernel).await.unwrap();
+    for (id, kind) in [
+        ("kernel-s", AgentProviderKind::Kernel),
+        ("codex-s", AgentProviderKind::Codex),
+    ] {
+        let mut rec = crate::test_support::test_session_record(id);
+        (
+            rec.user_id,
+            rec.provider_kind,
+            rec.conf.model_selection,
+            rec.current_directory,
+        ) = ("alice".into(), kind, Some(sel.clone()), Some(repo.clone()));
+        sessions.insert_session_record(&rec).await.unwrap();
+    }
+    let dir_patch = |p: Option<&std::path::Path>| SessionPatch {
+        current_directory: Some(p.map_or(OptionalCurrentDirectoryPatch::Clear, |x| {
+            OptionalCurrentDirectoryPatch::Set { path: x.to_owned() }
+        })),
+        ..Default::default()
+    };
 
-    let mut codex = crate::test_support::test_session_record("codex-s");
-    codex.user_id = "alice".into();
-    codex.provider_kind = AgentProviderKind::Codex;
-    codex.conf.model_selection = Some(selection);
-    codex.current_directory = Some(repo.clone());
-    sessions.insert_session_record(&codex).await.unwrap();
-
-    // Kernel operations succeed in live mode.
     service
         .manage_git_worktree(
             &actor,
@@ -500,87 +409,77 @@ async fn default_build_allows_kernel_and_fails_closed_for_external_provider_work
         )
         .await
         .unwrap();
-    let patched = service
-        .patch_session(
-            &actor,
-            "kernel-s",
-            SessionPatch {
-                current_directory: Some(OptionalCurrentDirectoryPatch::Set { path: wt1.clone() }),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(patched.current_directory.as_ref(), Some(&wt1));
-    let cleared = service
-        .patch_session(
-            &actor,
-            "kernel-s",
-            SessionPatch {
-                current_directory: Some(OptionalCurrentDirectoryPatch::Clear),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(cleared.current_directory, None);
+    assert_eq!(
+        service
+            .patch_session(&actor, "kernel-s", dir_patch(Some(&wt1)))
+            .await
+            .unwrap()
+            .current_directory
+            .as_ref(),
+        Some(&wt1)
+    );
+    assert_eq!(
+        service
+            .patch_session(&actor, "kernel-s", dir_patch(None))
+            .await
+            .unwrap()
+            .current_directory,
+        None
+    );
 
-    // Seed an admitted scope for codex-s as well so direct WorktreeService calls see Codex scope.
     let mut codex_scope = scope();
-    codex_scope.session_id = "codex-s".into();
-    codex_scope.provider_kind = AgentProviderKind::Codex;
-    codex_scope.bound_agent_id = None;
-    admit_turn(&runtime.execution_store(), &codex_scope, 0, 10, true).await;
+    (
+        codex_scope.session_id,
+        codex_scope.provider_kind,
+        codex_scope.bound_agent_id,
+    ) = ("codex-s".into(), AgentProviderKind::Codex, None);
+    admit_turn(&rt.execution_store(), &codex_scope, 0, 10, true).await;
 
     let assert_codex_fail_closed = |svc: TalosService, wt_svc: Arc<WorktreeService>| {
-        let actor = actor.clone();
-        let repo = repo.clone();
-        let wt1 = wt1.clone();
-        let wt2 = wt2.clone();
-        let sessions = sessions.clone();
-        let storage = storage.clone();
-        let home = home.clone();
+        let (actor, repo, wt1, wt2, sessions, storage, home) = (
+            actor.clone(),
+            repo.clone(),
+            wt1.clone(),
+            wt2.clone(),
+            sessions.clone(),
+            storage.clone(),
+            home.clone(),
+        );
         async move {
-            let before_record = sessions
+            let before_rec = sessions
                 .get_session_record("codex-s")
                 .await
                 .unwrap()
                 .unwrap();
-            let before_ops: i64 = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM worktree_operations WHERE session_id = 'codex-s'",
-            )
-            .fetch_one(storage.pool())
-            .await
-            .unwrap();
-            let before_bindings: i64 = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM worktree_bindings WHERE session_id = 'codex-s'",
-            )
-            .fetch_one(storage.pool())
-            .await
-            .unwrap();
-
-            assert!(svc
-                .manage_git_worktree(
-                    &actor,
-                    GitWorktreeRequest::Rebind {
-                        session_id: "codex-s".into(),
-                        checkout: wt1.clone(),
-                    },
-                )
-                .await
-                .unwrap_err()
-                .is_code(talos_error::ErrorCode::ServiceUnavailable));
-            assert!(svc
-                .manage_git_worktree(
-                    &actor,
-                    GitWorktreeRequest::Unbind {
-                        session_id: "codex-s".into(),
-                    },
-                )
-                .await
-                .unwrap_err()
-                .is_code(talos_error::ErrorCode::ServiceUnavailable));
-
+            let count = |t: &str| {
+                let p = storage.pool().clone();
+                let q = format!("SELECT COUNT(*) FROM {t} WHERE session_id = 'codex-s'");
+                async move {
+                    sqlx::query_scalar::<_, i64>(&q)
+                        .fetch_one(&p)
+                        .await
+                        .unwrap()
+                }
+            };
+            let (before_ops, before_b) = (
+                count("worktree_operations").await,
+                count("worktree_bindings").await,
+            );
+            for req in [
+                GitWorktreeRequest::Rebind {
+                    session_id: "codex-s".into(),
+                    checkout: wt1,
+                },
+                GitWorktreeRequest::Unbind {
+                    session_id: "codex-s".into(),
+                },
+            ] {
+                assert!(svc
+                    .manage_git_worktree(&actor, req)
+                    .await
+                    .unwrap_err()
+                    .is_code(talos_error::ErrorCode::ServiceUnavailable));
+            }
             let mut direct = wt_svc.execute(
                 "alice".into(),
                 WorktreeRequest {
@@ -597,129 +496,75 @@ async fn default_build_allows_kernel_and_fails_closed_for_external_provider_work
                     turn_text: Vec::new(),
                 },
             );
-            let direct_err = direct.next().await.unwrap().unwrap_err();
-            assert!(direct_err.is_code(talos_error::ErrorCode::ServiceUnavailable));
-
-            assert!(svc
-                .patch_session(
-                    &actor,
-                    "codex-s",
-                    SessionPatch {
-                        current_directory: Some(OptionalCurrentDirectoryPatch::Set {
-                            path: wt2.clone(),
-                        }),
-                        ..Default::default()
-                    },
-                )
+            assert!(direct
+                .next()
                 .await
+                .unwrap()
                 .unwrap_err()
                 .is_code(talos_error::ErrorCode::ServiceUnavailable));
-            assert!(svc
-                .patch_session(
-                    &actor,
-                    "codex-s",
-                    SessionPatch {
-                        current_directory: Some(OptionalCurrentDirectoryPatch::Clear),
-                        ..Default::default()
-                    },
-                )
+            for patch in [dir_patch(Some(&wt2)), dir_patch(None)] {
+                assert!(svc
+                    .patch_session(&actor, "codex-s", patch)
+                    .await
+                    .unwrap_err()
+                    .is_code(talos_error::ErrorCode::ServiceUnavailable));
+            }
+            svc.patch_session(&actor, "codex-s", dir_patch(Some(&repo)))
                 .await
-                .unwrap_err()
-                .is_code(talos_error::ErrorCode::ServiceUnavailable));
-
-            // No-op / same-directory and pin-only patches on Codex remain allowed.
-            svc.patch_session(
-                &actor,
-                "codex-s",
-                SessionPatch {
-                    current_directory: Some(OptionalCurrentDirectoryPatch::Set {
-                        path: repo.clone(),
-                    }),
-                    ..Default::default()
-                },
-            )
-            .await
-            .unwrap();
-
+                .unwrap();
             assert_eq!(
                 sessions
                     .get_session_record("codex-s")
                     .await
                     .unwrap()
                     .unwrap(),
-                before_record
+                before_rec
             );
             assert_eq!(
-                sqlx::query_scalar::<_, i64>(
-                    "SELECT COUNT(*) FROM worktree_operations WHERE session_id = 'codex-s'",
-                )
-                .fetch_one(storage.pool())
-                .await
-                .unwrap(),
-                before_ops
-            );
-            assert_eq!(
-                sqlx::query_scalar::<_, i64>(
-                    "SELECT COUNT(*) FROM worktree_bindings WHERE session_id = 'codex-s'",
-                )
-                .fetch_one(storage.pool())
-                .await
-                .unwrap(),
-                before_bindings
+                (
+                    count("worktree_operations").await,
+                    count("worktree_bindings").await
+                ),
+                (before_ops, before_b)
             );
             assert!(!home.join("worktrees").exists());
         }
     };
 
-    assert_codex_fail_closed(service.clone(), runtime.worktrees.clone()).await;
-
-    // Also verify StartTurnRequest.git_placement fails closed for Codex in live mode.
+    assert_codex_fail_closed(service.clone(), rt.worktrees.clone()).await;
     let mut codex_turn = start_turn_request("codex-s", "create worktree");
     codex_turn.provider_kind = Some(AgentProviderKind::Codex);
     codex_turn.git_placement = Some(GitPlacement::CreateWorktree {
         branch_name: Some("codex-wt".into()),
         base_ref: None,
     });
-    let turn_err = service
+    assert!(service
         .start_turn(&actor, request_source(), codex_turn, None)
         .await
-        .unwrap_err();
-    assert!(
-        turn_err.is_code(talos_error::ErrorCode::ServiceUnavailable),
-        "unexpected codex_turn err: {turn_err:?}"
-    );
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::ServiceUnavailable));
     assert!(!home.join("worktrees").exists());
 
     host.shutdown().await.unwrap();
-    runtime.shutdown().await.unwrap();
-    drop(service);
-    drop(host);
-    drop(runtime);
+    rt.shutdown().await.unwrap();
+    drop((service, host, rt));
 
-    // 2. Management ExecutionManagement::open
-    let mgmt = ExecutionManagement::open(&config, peer_id.clone())
+    let mgmt = ExecutionManagement::open(&config, peer_id)
         .await
         .unwrap()
         .unwrap();
-    let (mgmt_service, _) = build_service(
-        storage.clone(),
-        config.clone(),
-        mgmt.execution_capabilities(),
-    )
-    .await;
-    let mgmt_patched = mgmt_service
-        .patch_session(
-            &actor,
-            "kernel-s",
-            SessionPatch {
-                current_directory: Some(OptionalCurrentDirectoryPatch::Set { path: repo.clone() }),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(mgmt_patched.current_directory.as_ref(), Some(&repo));
-    mgmt_service
+    let (mgmt_svc, _) =
+        service_from_caps(storage.clone(), &config, mgmt.execution_capabilities()).await;
+    assert_eq!(
+        mgmt_svc
+            .patch_session(&actor, "kernel-s", dir_patch(Some(&repo)))
+            .await
+            .unwrap()
+            .current_directory
+            .as_ref(),
+        Some(&repo)
+    );
+    mgmt_svc
         .manage_git_worktree(
             &actor,
             GitWorktreeRequest::Rebind {
@@ -729,7 +574,7 @@ async fn default_build_allows_kernel_and_fails_closed_for_external_provider_work
         )
         .await
         .unwrap();
-    mgmt_service
+    mgmt_svc
         .manage_git_worktree(
             &actor,
             GitWorktreeRequest::Unbind {
@@ -738,5 +583,5 @@ async fn default_build_allows_kernel_and_fails_closed_for_external_provider_work
         )
         .await
         .unwrap();
-    assert_codex_fail_closed(mgmt_service.clone(), mgmt.worktrees.clone()).await;
+    assert_codex_fail_closed(mgmt_svc, mgmt.worktrees).await;
 }

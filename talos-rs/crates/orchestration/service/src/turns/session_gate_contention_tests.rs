@@ -2,16 +2,15 @@ use super::*;
 use crate::test_support::recording_provider::{
     wait_for_stream_requests, RecordingAgentExecution, RecordingProvider,
 };
+use crate::test_support::service_fixture::TestAuthService;
 use crate::test_support::{run_test_migrations, start_turn_request, test_user_input};
 use crate::{Actor, SessionMessageQueueService, TalosService, TimelineEventService};
 use agent_protocol::{AgentRunParams, AgentSessionContext, AgentSessionEventsResult};
-use async_trait::async_trait;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use talos_agent_api::AgentTurnRef;
-use talos_auth::{AuthService, RequestIdentity, UserDto, UserService};
-use talos_error::{ErrorCode, SessionOwnerKind, TalosError, TalosResult};
+use talos_error::{ErrorCode, SessionOwnerKind, TalosError};
 use talos_run_control::SessionOwner;
 use talos_storage::SqliteStorage;
 use talos_store::node::NodeStore;
@@ -23,43 +22,37 @@ use talos_types::{
 };
 use tokio::sync::Notify;
 
-struct TestAuthService;
-
-#[async_trait]
-impl AuthService for TestAuthService {
-    async fn logout(&self, _actor: &RequestIdentity) -> TalosResult<()> {
-        Ok(())
-    }
-
-    async fn verify_access_token(&self, token: &str) -> TalosResult<RequestIdentity> {
-        Ok(RequestIdentity {
-            user_id: token.to_string(),
-            username: None,
-            role: talos_auth::UserRole::User,
-            user_type: Default::default(),
-            auth_disabled: false,
-            access_token: Some(token.to_string()),
-        })
-    }
-}
-
-#[async_trait]
-impl UserService for TestAuthService {
-    async fn get_current_user(&self, actor: &RequestIdentity) -> TalosResult<UserDto> {
-        Ok(UserDto {
-            user_id: actor.user_id.clone(),
-            username: actor
-                .username
-                .clone()
-                .unwrap_or_else(|| actor.user_id.clone()),
-            email: None,
-            role: actor.role,
-            r#type: talos_auth::UserType::Free,
-            disabled: false,
-            created_at: 0,
-            updated_at: 0,
-        })
-    }
+async fn init_test_stores(
+    configure: impl FnOnce(&mut talos_config::Config),
+) -> (
+    Arc<SqliteSessionStore>,
+    Arc<SqliteProjectStore>,
+    crate::NodeAccess,
+    talos_config::Config,
+    sqlx::SqlitePool,
+) {
+    let storage = Arc::new(
+        SqliteStorage::new_with_max_connections(":memory:", 1)
+            .await
+            .unwrap(),
+    );
+    run_test_migrations(storage.pool()).await;
+    let store = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
+    let project_store = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
+    let node_store = Arc::new(talos_store::node::SqliteNodeStore::new(&storage));
+    node_store
+        .upsert_local(NodeStatus::Enabled, chrono::Utc::now().timestamp())
+        .await
+        .unwrap();
+    let mut config = test_config();
+    configure(&mut config);
+    (
+        store,
+        project_store,
+        crate::NodeAccess::local(node_store, Default::default()),
+        config,
+        storage.pool().clone(),
+    )
 }
 
 #[derive(Default)]
@@ -89,37 +82,23 @@ struct ContentionHarness {
 async fn build_contention_harness(
     before_gate_release: Option<crate::turns::BeforeGateReleaseHook>,
 ) -> ContentionHarness {
-    let storage = Arc::new(
-        SqliteStorage::new_with_max_connections(":memory:", 1)
-            .await
-            .unwrap(),
-    );
-    run_test_migrations(storage.pool()).await;
-    let store = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
-    let project_store = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
-    let node_store = Arc::new(talos_store::node::SqliteNodeStore::new(&storage));
-    node_store
-        .upsert_local(NodeStatus::Enabled, chrono::Utc::now().timestamp())
-        .await
-        .unwrap();
-    let nodes = crate::NodeAccess::local(node_store, Default::default());
-
-    let mut config = test_config();
-    config
-        .llm
-        .anthropic
-        .models
-        .push(talos_config::ProviderModelConfig {
-            name: "Alt model".to_string(),
-            context_window: 32_768,
-            ..talos_config::ProviderModelConfig::new("alt-model".to_string())
-        });
+    let (store, project_store, nodes, config, pool) = init_test_stores(|cfg| {
+        cfg.llm
+            .anthropic
+            .models
+            .push(talos_config::ProviderModelConfig {
+                name: "Alt model".to_string(),
+                context_window: 32_768,
+                ..talos_config::ProviderModelConfig::new("alt-model".to_string())
+            });
+    })
+    .await;
 
     let execution = Arc::new(RecordingAgentExecution::default());
     let queue = SessionMessageQueueService::new(10).unwrap();
     let (mut capabilities, journal, base_faults) =
         crate::test_support::runtime::execution_capabilities_with_provider(
-            storage.pool().clone(),
+            pool,
             RecordingProvider::new(execution.clone()),
             execution.admission_fault.clone(),
             queue,
@@ -853,7 +832,67 @@ async fn wait_gate_idle(service: &TalosService, session_id: &str) {
     .expect("SessionGate must become idle");
 }
 
+async fn wait_turn_settled(service: &TalosService, session_id: &str, turn_id: &str) {
+    if let Some(waiter) = service
+        .turns()
+        .delivery
+        .terminal_commit_waiter(&AgentTurnRef::new(session_id, turn_id))
+    {
+        crate::turns::DeliveryTracker::wait_for_terminal_commit(waiter)
+            .await
+            .unwrap();
+    }
+    wait_gate_idle(service, session_id).await;
+}
+
+impl ContentionHarness {
+    async fn start(&self, text: &str) -> talos_types::StartTurnResponse {
+        start_s1(&self.service, &self.actor, text).await.unwrap()
+    }
+    async fn start_err(&self, text: &str, code: ErrorCode) {
+        let err = start_s1(&self.service, &self.actor, text)
+            .await
+            .unwrap_err();
+        assert!(err.is_code(code), "expected {code:?}, got {err:?}");
+    }
+    async fn clear_err(&self, code: ErrorCode) {
+        let err = self
+            .service
+            .clear_session(&self.actor, "s1")
+            .await
+            .unwrap_err();
+        assert!(err.is_code(code), "expected {code:?}, got {err:?}");
+    }
+    async fn blocked(&self) {
+        self.start_err("blocked", ErrorCode::ActiveTurnRunning)
+            .await;
+        self.clear_err(ErrorCode::ActiveTurnRunning).await;
+    }
+    async fn wait_settled(&self, turn_id: &str) {
+        wait_turn_settled(&self.service, "s1", turn_id).await;
+    }
+}
+
+async fn start_s1(
+    service: &TalosService,
+    actor: &Actor,
+    text: &str,
+) -> crate::ServiceResult<talos_types::StartTurnResponse> {
+    service
+        .start_turn(
+            actor,
+            SessionSource::http(),
+            start_turn_request("s1", text),
+            None,
+        )
+        .await
+}
+
+async fn wait_notify(notify: &Notify) {
+    tokio::time::timeout(Duration::from_secs(2), notify.notified())
+        .await
+        .unwrap();
+}
+
 #[path = "session_gate_barrier_tests.rs"]
 mod barrier_tests;
-#[path = "session_gate_native_contention_tests.rs"]
-mod native_contention_tests;

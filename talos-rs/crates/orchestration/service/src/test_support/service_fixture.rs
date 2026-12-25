@@ -580,3 +580,172 @@ pub(crate) async fn seed_execution_fixture(
     )
     .await;
 }
+
+pub(crate) async fn service_from_caps(
+    storage: Arc<SqliteStorage>,
+    config: &TalosConfig,
+    caps: crate::ExecutionCapabilities,
+) -> (TalosService, Arc<SqliteSessionStore>) {
+    use talos_store::node::NodeStore;
+    let sessions = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
+    let projects = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
+    let nodes = Arc::new(talos_store::node::SqliteNodeStore::new(&storage));
+    if nodes
+        .get(talos_types::LOCAL_COMPUTER_ID)
+        .await
+        .unwrap()
+        .is_none()
+    {
+        nodes
+            .upsert_local(talos_types::NodeStatus::Enabled, 1)
+            .await
+            .unwrap();
+    }
+    let auth = Arc::new(TestAuthService);
+    let svc = TalosService::with_execution_capabilities(
+        crate::NodeAccess::local(nodes, Default::default()),
+        sessions.clone(),
+        projects,
+        Arc::new(TimelineEventService::new(sessions.clone())),
+        config.clone(),
+        auth.clone(),
+        auth,
+        caps,
+    );
+    (svc, sessions)
+}
+
+pub(crate) fn init_git_worktrees(
+    root: &std::path::Path,
+    names: &[&str],
+) -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |args: &[&str]| {
+        assert!(std::process::Command::new("git")
+            .current_dir(&repo)
+            .args(args)
+            .status()
+            .unwrap()
+            .success());
+    };
+    git(&["init", "--initial-branch=main", "--template="]);
+    git(&[
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.test",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "Initial",
+    ]);
+    let worktrees = names
+        .iter()
+        .map(|n| {
+            let p = root.join(n);
+            git(&["worktree", "add", "--detach", p.to_str().unwrap()]);
+            p
+        })
+        .collect();
+    (repo, worktrees)
+}
+
+pub(crate) async fn seed_completed_unsettled_turn(
+    service: &TalosService,
+    journal: &talos_store::SqliteExecutionStore,
+    actor: &Actor,
+    sid: &str,
+    tid: &str,
+    with_notice: bool,
+) {
+    if service.sessions.load_record(sid).await.unwrap().is_none() {
+        service.create_http_session(actor, sid).await.unwrap();
+    }
+    let rec = service.sessions.load_record(sid).await.unwrap().unwrap();
+    let id = AgentTurnRef::new(sid, tid);
+    let context = service
+        .sessions
+        .build_agent_context(&rec, id.clone())
+        .await
+        .unwrap();
+    let scope = context.session.clone();
+    let mut user_input = crate::test_support::test_user_input("recover me");
+    if with_notice {
+        user_input
+            .content
+            .push(talos_types::AgentUserContent::SkillSelection {
+                name: "goal".into(),
+                path: "/verified-system/goal/SKILL.md".into(),
+            });
+    }
+    let input = crate::turns::completed_agent_user_input(
+        &id.turn_id,
+        &format!("{tid}-msg"),
+        user_input,
+        1_700_000_000,
+    )
+    .unwrap();
+    let events = crate::test_support::canonical_user_admission(id.clone(), input.clone(), 1, true);
+    let command = agent_protocol::AgentExecutionCommand::Run {
+        params: Box::new(agent_protocol::AgentRunParams {
+            session_input: None,
+            context,
+            input,
+            subagent_limit: None,
+            command: None,
+            automation_origin: None,
+            intent: agent_protocol::AgentRunIntent::Start,
+        }),
+    };
+    let mut reducer = agent_protocol::AgentEventReducer::new(id.clone());
+    events
+        .iter()
+        .for_each(|e| reducer.apply(e.clone()).unwrap());
+    journal
+        .admit(&scope, &command, events, &reducer.checkpoint())
+        .await
+        .unwrap();
+    let metrics = AgentRunMetrics {
+        usage: TokenUsage {
+            input_tokens: 4,
+            output_tokens: 6,
+            total_tokens: 10,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let terminal: Vec<_> = [
+        CanonicalAgentEventPayload::MetricsUpdated(metrics.clone()),
+        CanonicalAgentEventPayload::TurnCompleted(AgentTurnCompleted {
+            stop_reason: talos_agent_api::AgentStopReason::EndTurn,
+        }),
+    ]
+    .into_iter()
+    .map(|payload| {
+        let e = CanonicalAgentEvent {
+            identity: id.clone(),
+            sequence: reducer.next_sequence(),
+            occurred_at: 1_700_000_001,
+            payload,
+        };
+        reducer.apply(e.clone()).unwrap();
+        e
+    })
+    .collect();
+    journal
+        .append(
+            &scope,
+            terminal,
+            &reducer.checkpoint(),
+            Some(agent_protocol::AgentExecutionSettlement::Finished {
+                missing_registration: with_notice.then_some(talos_types::AutomationMode::Goal),
+                metrics,
+                memory_usage: vec![],
+            }),
+        )
+        .await
+        .unwrap();
+}

@@ -357,14 +357,14 @@ impl ExecutionCapabilities {
     }
 
     pub(crate) fn execution_store(&self) -> Option<&Arc<talos_store::SqliteExecutionStore>> {
-        self.journal().map(|j| &j.execution_store).or_else(|| {
-            #[cfg(any(test, feature = "test-support"))]
-            {
-                self.test_fixture().and_then(|f| f.execution_store.as_ref())
-            }
-            #[cfg(not(any(test, feature = "test-support")))]
-            None
-        })
+        if let Some(j) = self.journal() {
+            return Some(&j.execution_store);
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(f) = self.test_fixture() {
+            return f.execution_store.as_ref();
+        }
+        None
     }
 
     pub(crate) fn harnesses(&self) -> Option<&crate::agents::InstanceHarnesses> {
@@ -388,25 +388,25 @@ impl ExecutionCapabilities {
     }
 
     pub(crate) fn config(&self) -> Option<&Arc<RwLock<talos_config::Config>>> {
-        self.journal().map(|j| &j.config).or_else(|| {
-            #[cfg(any(test, feature = "test-support"))]
-            {
-                self.test_fixture().and_then(|f| f.config.as_ref())
-            }
-            #[cfg(not(any(test, feature = "test-support")))]
-            None
-        })
+        if let Some(j) = self.journal() {
+            return Some(&j.config);
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(f) = self.test_fixture() {
+            return f.config.as_ref();
+        }
+        None
     }
 
     pub(crate) fn worktrees(&self) -> Option<&Arc<crate::workspace::WorktreeService>> {
-        self.journal().map(|j| &j.worktrees).or_else(|| {
-            #[cfg(any(test, feature = "test-support"))]
-            {
-                self.test_fixture().and_then(|f| f.worktrees.as_ref())
-            }
-            #[cfg(not(any(test, feature = "test-support")))]
-            None
-        })
+        if let Some(j) = self.journal() {
+            return Some(&j.worktrees);
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(f) = self.test_fixture() {
+            return f.worktrees.as_ref();
+        }
+        None
     }
 
     pub(crate) fn session_gate(&self) -> SessionGate {
@@ -434,14 +434,14 @@ impl ExecutionCapabilities {
     }
 
     pub(crate) fn session_owner(&self) -> Option<&talos_run_control::SessionOwner> {
-        self.journal().map(|j| &j.session_owner).or_else(|| {
-            #[cfg(any(test, feature = "test-support"))]
-            {
-                self.test_fixture().and_then(|f| f.session_owner.as_ref())
-            }
-            #[cfg(not(any(test, feature = "test-support")))]
-            None
-        })
+        if let Some(j) = self.journal() {
+            return Some(&j.session_owner);
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(f) = self.test_fixture() {
+            return f.session_owner.as_ref();
+        }
+        None
     }
 
     pub(crate) fn environment(&self) -> Option<&Arc<dyn agent_protocol::NodeEnvironment>> {
@@ -456,14 +456,14 @@ impl ExecutionCapabilities {
     }
 
     pub(crate) fn peer_id(&self) -> Option<&str> {
-        self.journal().map(|j| j.peer_id.as_str()).or_else(|| {
-            #[cfg(any(test, feature = "test-support"))]
-            {
-                self.test_fixture().and_then(|f| f.peer_id.as_deref())
-            }
-            #[cfg(not(any(test, feature = "test-support")))]
-            None
-        })
+        if let Some(j) = self.journal() {
+            return Some(j.peer_id.as_str());
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(f) = self.test_fixture() {
+            return f.peer_id.as_deref();
+        }
+        None
     }
 
     pub(crate) fn host(&self) -> Option<&Arc<dyn LocalExecutionPort>> {

@@ -70,27 +70,22 @@ impl<'a> OperationId<'a> {
     }
 }
 
-async fn directory(path: PathBuf) -> TalosResult<PathBuf> {
-    if let Err(error) = fs::create_dir(&path).await {
-        if error.kind() != ErrorKind::AlreadyExists {
-            return Err(path_error(error));
+async fn ensure_dir(path: &Path, create: bool) -> TalosResult<()> {
+    if create {
+        if let Err(error) = fs::create_dir(path).await {
+            if error.kind() != ErrorKind::AlreadyExists {
+                return Err(path_error(error));
+            }
         }
     }
-    if !fs::symlink_metadata(&path)
-        .await
-        .map_err(path_error)?
-        .is_dir()
-        || fs::canonicalize(&path).await.map_err(path_error)? != path
-    {
-        return Err(TalosError::authorization_denied());
+    match fs::symlink_metadata(path).await {
+        Ok(meta) if meta.is_dir() && fs::canonicalize(path).await.map_err(path_error)? == path => {
+            Ok(())
+        }
+        Ok(_) => Err(TalosError::authorization_denied()),
+        Err(error) if !create && error.kind() == ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(path_error(error)),
     }
-    Ok(path)
-}
-
-async fn root(home: &Path) -> TalosResult<PathBuf> {
-    fs::create_dir_all(home).await.map_err(path_error)?;
-    let home = fs::canonicalize(home).await.map_err(path_error)?;
-    directory(home.join("worktrees")).await
 }
 
 pub(crate) async fn canonicalize_existing_ancestor(path: &Path) -> TalosResult<PathBuf> {
@@ -99,9 +94,7 @@ pub(crate) async fn canonicalize_existing_ancestor(path: &Path) -> TalosResult<P
     loop {
         match fs::canonicalize(&current).await {
             Ok(mut base) => {
-                for component in tail.into_iter().rev() {
-                    base.push(component);
-                }
+                tail.into_iter().rev().for_each(|c| base.push(c));
                 return Ok(base);
             }
             Err(error) if error.kind() == ErrorKind::NotFound => {
@@ -118,42 +111,36 @@ pub(crate) async fn canonicalize_existing_ancestor(path: &Path) -> TalosResult<P
     }
 }
 
-async fn validate_existing_dir(path: &Path) -> TalosResult<()> {
-    match fs::symlink_metadata(path).await {
-        Ok(meta) => {
-            if !meta.is_dir() || fs::canonicalize(path).await.map_err(path_error)? != path {
-                return Err(TalosError::authorization_denied());
-            }
-            Ok(())
-        }
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(path_error(error)),
+async fn resolve_project(home: &Path, list: Option<&str>, create: bool) -> TalosResult<PathBuf> {
+    let home = if create {
+        fs::create_dir_all(home).await.map_err(path_error)?;
+        fs::canonicalize(home).await.map_err(path_error)?
+    } else {
+        canonicalize_existing_ancestor(home).await?
+    };
+    let mut dir = home.join("worktrees");
+    ensure_dir(&dir, create).await?;
+    if let Some(list) = list {
+        // The first porcelain record is the main worktree, even from a linked checkout.
+        let name = list
+            .split('\0')
+            .next()
+            .and_then(|line| line.strip_prefix("worktree "))
+            .and_then(|path| Path::new(path).file_name())
+            .ok_or_else(TalosError::authorization_denied)?;
+        dir.push(name);
+        ensure_dir(&dir, create).await?;
     }
+    Ok(dir)
 }
 
-fn project_name(list: &str) -> TalosResult<&std::ffi::OsStr> {
-    // The first porcelain record is the main worktree, even from a linked checkout.
-    list.split('\0')
-        .next()
-        .and_then(|line| line.strip_prefix("worktree "))
-        .and_then(|path| Path::new(path).file_name())
-        .ok_or_else(TalosError::authorization_denied)
-}
-
-async fn preview_project(home: &Path, list: &str) -> TalosResult<PathBuf> {
-    let home = canonicalize_existing_ancestor(home).await?;
-    let worktrees = home.join("worktrees");
-    validate_existing_dir(&worktrees).await?;
-    let parent = worktrees.join(project_name(list)?);
-    validate_existing_dir(&parent).await?;
-    Ok(parent)
-}
-
-async fn project(home: &Path, list: &str) -> TalosResult<PathBuf> {
-    directory(root(home).await?.join(project_name(list)?)).await
-}
-
-fn validate_requested_slug(requested: Option<&str>) -> TalosResult<&str> {
+async fn resolve_slot(
+    home: &Path,
+    repo: &Path,
+    requested: Option<&str>,
+    store: &SqliteExecutionStore,
+    create: bool,
+) -> TalosResult<(String, PathBuf)> {
     let task = requested.unwrap_or("worktree");
     if !valid_slug(task) {
         return Err(TalosError::new(
@@ -161,16 +148,8 @@ fn validate_requested_slug(requested: Option<&str>) -> TalosResult<&str> {
             "Use a lowercase kebab-case worktree name with at least one letter and at most 48 characters.",
         ));
     }
-    Ok(task)
-}
-
-async fn find_available_slot(
-    repo: &Path,
-    list: &str,
-    parent: &Path,
-    task: &str,
-    store: &SqliteExecutionStore,
-) -> TalosResult<String> {
+    let list = git(repo, &["worktree", "list", "--porcelain", "-z"]).await?;
+    let parent = resolve_project(home, Some(&list), create).await?;
     let registered: HashSet<_> = list
         .split('\0')
         .filter_map(|field| field.strip_prefix("worktree "))
@@ -206,7 +185,7 @@ async fn find_available_slot(
             .await?
             .is_none()
         {
-            return Ok(name);
+            return Ok((name, path));
         }
     }
     Err(TalosError::new(
@@ -222,11 +201,7 @@ pub(super) async fn preview_checkout(
     requested: Option<&str>,
     store: &SqliteExecutionStore,
 ) -> TalosResult<PathBuf> {
-    let task = validate_requested_slug(requested)?;
-    let list = git(repo, &["worktree", "list", "--porcelain", "-z"]).await?;
-    let parent = preview_project(home, &list).await?;
-    let name = find_available_slot(repo, &list, &parent, task, store).await?;
-    Ok(parent.join(name))
+    Ok(resolve_slot(home, repo, requested, store, false).await?.1)
 }
 
 pub(super) async fn allocate(
@@ -235,10 +210,7 @@ pub(super) async fn allocate(
     requested: Option<&str>,
     store: &SqliteExecutionStore,
 ) -> TalosResult<String> {
-    let task = validate_requested_slug(requested)?;
-    let list = git(repo, &["worktree", "list", "--porcelain", "-z"]).await?;
-    let parent = project(home, &list).await?;
-    let name = find_available_slot(repo, &list, &parent, task, store).await?;
+    let (name, _) = resolve_slot(home, repo, requested, store, true).await?;
     // Keep the suffix stable if Git succeeds but the final receipt fails.
     Ok(OperationId::Named {
         id: Uuid::new_v4(),
@@ -251,10 +223,12 @@ pub(super) async fn checkout(home: &Path, repo: &Path, operation: &str) -> Talos
     match OperationId::decode(operation)? {
         OperationId::Named { name, .. } => {
             let list = git(repo, &["worktree", "list", "--porcelain", "-z"]).await?;
-            Ok(project(home, &list).await?.join(name))
+            Ok(resolve_project(home, Some(&list), true).await?.join(name))
         }
         // Started receipts from before named worktrees used a flat UUID path.
-        OperationId::Legacy(id) => Ok(root(home).await?.join(id.simple().to_string())),
+        OperationId::Legacy(id) => Ok(resolve_project(home, None, true)
+            .await?
+            .join(id.simple().to_string())),
     }
 }
 

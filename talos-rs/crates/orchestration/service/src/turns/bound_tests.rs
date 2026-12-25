@@ -72,20 +72,19 @@ async fn bound_driver(
         turns.clone(),
         crate::automation::local_skills(None),
     ));
-    let runtime_handle = crate::test_support::automation::AutomationHarness::new(
+    let runtime: crate::test_support::runtime::TestRuntimeSlot = Default::default();
+    let _ = runtime.set(crate::test_support::automation::AutomationHarness::new(
         turns.clone(),
         automation,
         peer.clone(),
-    );
-    let runtime: crate::test_support::runtime::TestRuntimeSlot = Default::default();
-    let _ = runtime.set(runtime_handle);
+    ));
     *recording.execution_store.lock().unwrap() = Some(journal);
     *recording.runtime.lock().unwrap() = Arc::downgrade(&runtime);
     let _ = faults._runtime.set(runtime);
     (turns, store, peer)
 }
 
-fn bound_context(session_id: &str, model_id: &str) -> AgentContext {
+fn bound_context(session_id: &str, turn_id: &str, model_id: &str) -> AgentContext {
     AgentContext {
         session: agent_protocol::AgentSessionContext {
             session_id: session_id.to_owned(),
@@ -98,7 +97,7 @@ fn bound_context(session_id: &str, model_id: &str) -> AgentContext {
                 root: std::path::PathBuf::new(),
             },
         },
-        turn_id: String::new(),
+        turn_id: turn_id.to_owned(),
         tree_identity: SessionTreeIdentity::Primary,
         project_id: None,
         working_directory: None,
@@ -114,13 +113,13 @@ fn bound_context(session_id: &str, model_id: &str) -> AgentContext {
 }
 
 fn run_params(context: AgentContext, intent: AgentRunIntent) -> AgentRunParams {
-    let turn_id = context.turn_id.clone();
+    let tid = if context.turn_id.is_empty() {
+        "turn-placeholder"
+    } else {
+        context.turn_id.as_str()
+    };
     let input = completed_agent_user_input(
-        if turn_id.is_empty() {
-            "turn-placeholder"
-        } else {
-            &turn_id
-        },
+        tid,
         &format!("msg_{}", uuid::Uuid::new_v4().simple()),
         test_user_input("hello bound"),
         1,
@@ -143,58 +142,34 @@ fn noop_binder() -> crate::turns::LocalResourceBinder {
 
 #[tokio::test]
 async fn start_bound_rejects_mismatched_session_empty_turn_and_non_start_intent() {
-    let recording = Arc::new(RecordingAgentExecution::default());
-    let (driver, _store, peer) = bound_driver(recording).await;
+    let (driver, _store, peer) = bound_driver(Arc::new(RecordingAgentExecution::default())).await;
     let binding = driver
         .core
-        .bind_session(bound_context("bound-s1", "model-a"), &peer)
+        .bind_session(bound_context("bound-s1", "", "model-a"), &peer)
         .unwrap();
 
-    // Mismatched session_id
-    let mut wrong_session = bound_context("other-session", "model-a");
-    wrong_session.turn_id = "turn-1".into();
-    let err = driver
-        .start_bound(
-            &binding,
-            run_params(wrong_session, AgentRunIntent::Start),
-            noop_binder(),
-            None,
-        )
-        .await
-        .unwrap_err();
-    assert!(err.is_code(ErrorCode::InvalidRequest));
-
-    // Empty turn_id
-    let empty_turn = bound_context("bound-s1", "model-a");
-    let err = driver
-        .start_bound(
-            &binding,
-            run_params(empty_turn, AgentRunIntent::Start),
-            noop_binder(),
-            None,
-        )
-        .await
-        .unwrap_err();
-    assert!(err.is_code(ErrorCode::InvalidRequest));
-
-    // Non-Start intent
-    let mut retry_ctx = bound_context("bound-s1", "model-a");
-    retry_ctx.turn_id = "turn-2".into();
-    let err = driver
-        .start_bound(
-            &binding,
-            run_params(
-                retry_ctx,
-                AgentRunIntent::Retry {
-                    retry_of_message_id: "msg-0".into(),
-                },
-            ),
-            noop_binder(),
-            None,
-        )
-        .await
-        .unwrap_err();
-    assert!(err.is_code(ErrorCode::InvalidRequest));
+    for (ctx, intent) in [
+        (
+            bound_context("other-session", "turn-1", "model-a"),
+            AgentRunIntent::Start,
+        ),
+        (
+            bound_context("bound-s1", "", "model-a"),
+            AgentRunIntent::Start,
+        ),
+        (
+            bound_context("bound-s1", "turn-2", "model-a"),
+            AgentRunIntent::Retry {
+                retry_of_message_id: "msg-0".into(),
+            },
+        ),
+    ] {
+        let err = driver
+            .start_bound(&binding, run_params(ctx, intent), noop_binder(), None)
+            .await
+            .unwrap_err();
+        assert!(err.is_code(ErrorCode::InvalidRequest));
+    }
 }
 
 #[tokio::test]
@@ -211,23 +186,25 @@ async fn start_bound_overwrites_caller_context_and_refreshes_history_cursor_from
     store.insert_session_record(&record).await.unwrap();
     let binding = driver
         .core
-        .bind_session(bound_context("bound-s2", "model-a"), &peer)
+        .bind_session(bound_context("bound-s2", "", "model-a"), &peer)
         .unwrap();
 
-    // Turn 1 establishes durable history cursor on bound-s2.
-    let mut first_ctx = bound_context("bound-s2", "model-a");
-    first_ctx.turn_id = "turn-1".into();
     let completion = driver
         .start_bound(
             &binding,
-            run_params(first_ctx, AgentRunIntent::Start),
+            run_params(
+                bound_context("bound-s2", "turn-1", "model-a"),
+                AgentRunIntent::Start,
+            ),
             noop_binder(),
             None,
         )
         .await
         .unwrap();
-    let settlement = completion.await.unwrap().unwrap();
-    assert!(matches!(settlement, AgentRunSettlement::Finished { .. }));
+    assert!(matches!(
+        completion.await.unwrap().unwrap(),
+        AgentRunSettlement::Finished { .. }
+    ));
     let expected_cursor = driver
         .core
         .durable_state(&binding.context().session)
@@ -237,9 +214,7 @@ async fn start_bound_overwrites_caller_context_and_refreshes_history_cursor_from
     assert_eq!(expected_cursor.completed_turn_id.as_deref(), Some("turn-1"));
     assert!(expected_cursor.completed_event_sequence > 0);
 
-    // Caller supplies spoofed model_selection, working_directory, and stale history_cursor.
-    let mut caller_ctx = bound_context("bound-s2", "spoofed-model");
-    caller_ctx.turn_id = "turn-2".into();
+    let mut caller_ctx = bound_context("bound-s2", "turn-2", "spoofed-model");
     caller_ctx.working_directory = Some(std::path::PathBuf::from("/tmp/spoofed"));
     caller_ctx.history_cursor = Some(SessionHistoryCursor::default());
     let completion = driver
@@ -252,16 +227,15 @@ async fn start_bound_overwrites_caller_context_and_refreshes_history_cursor_from
         .await
         .unwrap();
     wait_for_stream_requests(recording.as_ref(), 2).await;
-    let settlement = completion.await.unwrap().unwrap();
-    assert!(matches!(settlement, AgentRunSettlement::Finished { .. }));
+    assert!(matches!(
+        completion.await.unwrap().unwrap(),
+        AgentRunSettlement::Finished { .. }
+    ));
 
     let requests = recording.stream_requests.lock().unwrap();
-    let second_request = &requests[1];
-    assert_eq!(second_request.context.turn_id, "turn-2");
-    assert_eq!(
-        second_request.context.model_selection.model_ref.id,
-        "model-a"
-    );
-    assert_eq!(second_request.context.working_directory, None);
-    assert_eq!(second_request.context.history_cursor, Some(expected_cursor));
+    let second = &requests[1];
+    assert_eq!(second.context.turn_id, "turn-2");
+    assert_eq!(second.context.model_selection.model_ref.id, "model-a");
+    assert_eq!(second.context.working_directory, None);
+    assert_eq!(second.context.history_cursor, Some(expected_cursor));
 }

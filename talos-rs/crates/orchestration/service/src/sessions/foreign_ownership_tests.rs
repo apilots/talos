@@ -6,7 +6,6 @@ use talos_run_control::{SessionLease, SessionOwner};
 
 const A: &str = "session-a";
 
-// Leave the first terminal delivered and the second unread; both are billed locally.
 async fn backlog(fixture: &Fixture) -> AgentSessionEventCursor {
     let first = fixture.finished_source(A).await;
     fixture.project(&first).await;
@@ -25,24 +24,12 @@ async fn backlog(fixture: &Fixture) -> AgentSessionEventCursor {
 }
 
 async fn assert_backlog_untouched(fixture: &Fixture, projected: &AgentSessionEventCursor) {
+    let ev = fixture.service.events.event_service();
     assert_eq!(
-        fixture
-            .service
-            .events
-            .event_service()
-            .delivery_cursor(A)
-            .await
-            .unwrap()
-            .as_ref(),
+        ev.delivery_cursor(A).await.unwrap().as_ref(),
         Some(projected)
     );
-    let pending = fixture
-        .service
-        .events
-        .event_service()
-        .pending_settlements(A)
-        .await
-        .unwrap();
+    let pending = ev.pending_settlements(A).await.unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(&pending[0].cursor, projected);
     assert_eq!(fixture.usage(A).await, (2, 10));
@@ -73,13 +60,13 @@ async fn foreign_timeline_reads_replay_execution_facts_without_advancing_deliver
         )
         .await
         .unwrap();
-    let completed = history
+    let completed: Vec<_> = history
         .replay
         .events
         .iter()
         .filter_map(|row| row.event.agent_event())
         .filter(|event| event.payload.is_terminal())
-        .collect::<Vec<_>>();
+        .collect();
     assert_eq!(completed.len(), 2);
     assert_eq!(completed[1].identity.turn_id, "second-turn");
     assert_backlog_untouched(&fixture, &projected).await;
@@ -141,14 +128,15 @@ async fn seed_orphan_active_turn_and_due_goal(fixture: &Fixture, session_id: &st
         }),
     };
     let mut reducer = agent_protocol::AgentEventReducer::new(orphan_id.clone());
-    for event in &events {
-        reducer.apply(event.clone()).unwrap();
-    }
+    events
+        .iter()
+        .for_each(|e| reducer.apply(e.clone()).unwrap());
     fixture
         .journal
         .admit(&scope, &command, events, &reducer.checkpoint())
         .await
         .unwrap();
+
     let state = fixture
         .journal
         .execution_state(&scope)
@@ -175,22 +163,27 @@ async fn seed_orphan_active_turn_and_due_goal(fixture: &Fixture, session_id: &st
         .await
         .unwrap();
     let now = chrono::Utc::now().timestamp();
-    let goal = talos_types::SessionGoal {
-        id: "due-goal".into(),
-        session_id: session_id.into(),
-        objective: "Do work".into(),
-        objective_revision: 1,
-        status: talos_types::GoalStatus::Active,
-        pause_reason: None,
-        reason: None,
-        completion_evidence: None,
-        latest_turn_id: None,
-        tokens_used: 0,
-        token_budget: None,
-        created_at: now - talos_types::AUTOMATION_INITIAL_DELAY_SECONDS - 10,
-        updated_at: now - talos_types::AUTOMATION_INITIAL_DELAY_SECONDS - 10,
-    };
-    automation.create_goal(&goal, None).await.unwrap();
+    automation
+        .create_goal(
+            &talos_types::SessionGoal {
+                id: "due-goal".into(),
+                session_id: session_id.into(),
+                objective: "Do work".into(),
+                objective_revision: 1,
+                status: talos_types::GoalStatus::Active,
+                pause_reason: None,
+                reason: None,
+                completion_evidence: None,
+                latest_turn_id: None,
+                tokens_used: 0,
+                token_budget: None,
+                created_at: now - talos_types::AUTOMATION_INITIAL_DELAY_SECONDS - 10,
+                updated_at: now - talos_types::AUTOMATION_INITIAL_DELAY_SECONDS - 10,
+            },
+            None,
+        )
+        .await
+        .unwrap();
 }
 
 async fn snapshot_mutable_state(
@@ -206,47 +199,27 @@ async fn snapshot_mutable_state(
 ) {
     use talos_store::profile::ProfileStore;
     let pool = talos_store::test_fixtures::pool(&fixture.journal);
-    let cursor = fixture
-        .service
-        .events
-        .event_service()
-        .delivery_cursor(session_id)
-        .await
-        .unwrap();
-    let pending = fixture
-        .service
-        .events
-        .event_service()
-        .pending_settlements(session_id)
-        .await
-        .unwrap()
-        .len();
-    let titles: i64 =
+    let ev = fixture.service.events.event_service();
+    (
+        ev.delivery_cursor(session_id).await.unwrap(),
+        ev.pending_settlements(session_id).await.unwrap().len(),
         sqlx::query_scalar("SELECT COUNT(*) FROM session_title_results WHERE session_id = ?")
             .bind(session_id)
             .fetch_one(pool)
             .await
-            .unwrap();
-    let model_usage = fixture
-        .journal
-        .profile_store()
-        .model_usage(&fixture.actor.user_id, 10)
-        .await
-        .unwrap();
-    let execution_events: i64 =
+            .unwrap(),
+        fixture
+            .journal
+            .profile_store()
+            .model_usage(&fixture.actor.user_id, 10)
+            .await
+            .unwrap(),
         sqlx::query_scalar("SELECT COUNT(*) FROM execution_events WHERE session_id = ?")
             .bind(session_id)
             .fetch_one(pool)
             .await
-            .unwrap();
-    let has_local_delivery = fixture.service.turns().has_local_delivery(session_id);
-    (
-        cursor,
-        pending,
-        titles,
-        model_usage,
-        execution_events,
-        has_local_delivery,
+            .unwrap(),
+        fixture.service.turns().has_local_delivery(session_id),
     )
 }
 
@@ -265,8 +238,7 @@ async fn exercise_all_reads(fixture: &Fixture, session_id: &str) {
             .await
             .unwrap();
         assert!(!recovered.replay.events.is_empty());
-
-        let subscription = fixture
+        let sub = fixture
             .service
             .open_timeline_subscription(
                 &fixture.actor,
@@ -281,8 +253,7 @@ async fn exercise_all_reads(fixture: &Fixture, session_id: &str) {
             )
             .await
             .unwrap();
-        assert_eq!(subscription.replay, recovered.replay);
-
+        assert_eq!(sub.replay, recovered.replay);
         let active = fixture
             .service
             .get_active_turn(&fixture.actor, session_id)
@@ -295,7 +266,6 @@ async fn exercise_all_reads(fixture: &Fixture, session_id: &str) {
                 .map(|t| t.active_turn.identity.turn_id.as_str()),
             Some("orphan-turn")
         );
-
         let history = fixture
             .service
             .get_session_history(
@@ -327,15 +297,11 @@ async fn repeated_owner_and_peer_reads_never_advance_delivery_settle_recover_or_
 
     let before = snapshot_mutable_state(&fixture, A).await;
     assert_eq!(before.0.as_ref(), Some(&projected));
-    assert_eq!(before.1, 1);
-    assert_eq!(before.2, 0);
-    assert!(!before.5);
+    assert_eq!((before.1, before.2, before.5), (1, 0, false));
 
-    // Owner calls all read paths repeatedly without holding a foreign lock.
     exercise_all_reads(&fixture, A).await;
     assert_eq!(snapshot_mutable_state(&fixture, A).await, before);
 
-    // Peer holds the SessionOwner lock while Desktop repeats all read paths.
     let _foreign = hold_a(&fixture.service, locks.path());
     exercise_all_reads(&fixture, A).await;
     assert_eq!(snapshot_mutable_state(&fixture, A).await, before);
