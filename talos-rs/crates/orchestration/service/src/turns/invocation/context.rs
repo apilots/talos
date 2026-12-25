@@ -199,7 +199,34 @@ impl<P: AgentProvider> DefaultAgentHarness<P> {
         })
     }
 
+    pub(super) fn ensure_not_retired(&self) -> AgentResult<()> {
+        if self
+            .inner
+            .services
+            .retired
+            .as_ref()
+            .is_some_and(|retired| retired.load(std::sync::atomic::Ordering::Acquire))
+        {
+            return Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::ResourceNotFound,
+                "This Agent definition has been removed.",
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) async fn execution_permit(&self) -> AgentResult<ExecutionPermit> {
+        self.ensure_not_retired()?;
+        if !self
+            .inner
+            .accepting
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::InternalError,
+                "Agent Harness is shutting down",
+            ));
+        }
         let execution = match &self.inner.services.execution_gate {
             Some(gate) => Some(gate.clone().read_owned().await),
             None => None,
@@ -208,6 +235,17 @@ impl<P: AgentProvider> DefaultAgentHarness<P> {
             Some(gate) => Some(gate.clone().read_owned().await),
             None => None,
         };
+        self.ensure_not_retired()?;
+        if !self
+            .inner
+            .accepting
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::InternalError,
+                "Agent Harness is shutting down",
+            ));
+        }
         if admission.as_ref().is_some_and(|gate| !**gate) {
             return Err(talos_error::TalosError::new(
                 talos_error::ErrorCode::ResourceNotFound,

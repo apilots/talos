@@ -206,6 +206,8 @@ where
 
         loop {
             let active_changed = self.inner.active_changed.notified();
+            tokio::pin!(active_changed);
+            active_changed.as_mut().enable();
             if self.inner.active.is_empty() {
                 break;
             }
@@ -237,6 +239,8 @@ where
         let deadline = tokio::time::Instant::now() + timeout;
         loop {
             let active_changed = self.inner.active_changed.notified();
+            tokio::pin!(active_changed);
+            active_changed.as_mut().enable();
             if self.inner.active.is_empty() {
                 break;
             }

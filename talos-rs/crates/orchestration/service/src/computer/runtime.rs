@@ -454,21 +454,41 @@ impl ExecutionRuntime {
         Ok(())
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn retire_harness_for_test(
+        &self,
+        agent_id: Option<String>,
+        harness: Arc<dyn AgentHarness>,
+    ) {
+        self.agents.retire_for_test(agent_id, harness);
+    }
+
     /// Stop only this runtime's executions, preserving resources and source reads.
     /// The owning coordinator performs final Harness teardown after product delivery drains.
     pub async fn stop_execution(&self, timeout: std::time::Duration) -> TalosResult<()> {
         let deadline = tokio::time::Instant::now() + timeout;
+        let mut result = Ok(());
         for (_, harness) in self.harnesses() {
-            harness
+            let next = harness
                 .stop_execution(deadline.saturating_duration_since(tokio::time::Instant::now()))
-                .await?;
+                .await
+                .inspect_err(talos_logging::report_error);
+            result = combine_shutdown_error(result, next);
         }
-        if self.has_unfinished_executions().await? {
-            return Err(TalosError::internal(
+        let retired = self
+            .agents
+            .stop_retired(deadline.saturating_duration_since(tokio::time::Instant::now()))
+            .await
+            .inspect_err(talos_logging::report_error);
+        result = combine_shutdown_error(result, retired);
+        let unfinished = match self.has_unfinished_executions().await {
+            Ok(true) => Err(TalosError::internal(
                 "Execution facts remain unfinished after stopping.",
-            ));
-        }
-        Ok(())
+            )),
+            Ok(false) => Ok(()),
+            Err(error) => Err(error),
+        };
+        combine_shutdown_error(result, unfinished)
     }
 
     async fn has_unfinished_executions(&self) -> TalosResult<bool> {
@@ -489,40 +509,52 @@ impl ExecutionRuntime {
 
     pub async fn shutdown(&self) -> TalosResult<()> {
         self.stop_execution_host().await?;
-        let mut result = self
+        let result = self
             .shutdown_background_tasks()
             .await
             .inspect_err(talos_logging::report_error);
-        result = result.and(
+        let result = combine_shutdown_error(
+            result,
             self.shutdown_harnesses(std::time::Duration::from_secs(5))
                 .await,
         );
-        let browser = self
-            .browser
-            .shutdown()
-            .await
-            .inspect_err(talos_logging::report_error);
-        result
-            .and(browser)
-            .and(self.plugin_manager.shutdown_mcp().await)
+        let result = combine_shutdown_error(
+            result,
+            self.browser
+                .shutdown()
+                .await
+                .inspect_err(talos_logging::report_error),
+        );
+        combine_shutdown_error(
+            result,
+            self.plugin_manager
+                .shutdown_mcp()
+                .await
+                .inspect_err(talos_logging::report_error),
+        )
     }
 
     /// Shut down the current execution harness set within one shared deadline.
     pub async fn shutdown_harnesses(&self, timeout: std::time::Duration) -> TalosResult<()> {
         let deadline = tokio::time::Instant::now() + timeout;
-        self.agents.drain_retired(timeout).await?;
-        for (_, harness) in self.harnesses() {
-            let remaining = deadline
-                .checked_duration_since(tokio::time::Instant::now())
-                .ok_or_else(|| {
-                    TalosError::new(ErrorCode::Timeout, "Execution Agent shutdown timed out.")
-                })?;
-            harness
-                .shutdown(remaining)
-                .await
-                .inspect_err(talos_logging::report_error)?;
+        let mut first_error = None;
+        if let Err(error) = self.agents.drain_retired(timeout).await {
+            talos_logging::report_error(&error);
+            first_error = Some(error);
         }
-        Ok(())
+        for (_, harness) in self.harnesses() {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if let Err(error) = harness.shutdown(remaining).await {
+                talos_logging::report_error(&error);
+                if first_error.is_none() {
+                    first_error = Some(error);
+                }
+            }
+        }
+        match first_error {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
     }
 
     /// Stop and join node-local maintenance without closing Harnesses owned by a coordinator.
@@ -554,6 +586,20 @@ impl ExecutionRuntime {
             host.finished.clone(),
             false,
         ))
+    }
+}
+
+pub(crate) fn combine_shutdown_error(
+    first: TalosResult<()>,
+    next: TalosResult<()>,
+) -> TalosResult<()> {
+    match (first, next) {
+        (Ok(()), next) => next,
+        (Err(error), Ok(())) => Err(error),
+        (Err(error), Err(next_error)) => {
+            talos_logging::report_error(&next_error);
+            Err(error)
+        }
     }
 }
 

@@ -100,6 +100,7 @@ impl DefinitionFactory {
             harness: None,
             definition: Arc::new(RwLock::new(definition)),
             admission_gate: Arc::new(tokio::sync::RwLock::new(true)),
+            retired: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             prepare_config,
         })
     }
@@ -131,7 +132,8 @@ impl DefinitionFactory {
                         }))
                     }
                 });
-            let harness = self.assemble_harness(key, kind, None, None, provider, generate_title);
+            let harness =
+                self.assemble_harness(key, kind, None, None, None, provider, generate_title);
             return Ok(crate::agents::definitions::ProviderRuntime {
                 kind,
                 harness: Some(harness),
@@ -157,7 +159,7 @@ impl DefinitionFactory {
                     _ => provider.title_generator(),
                 };
                 let harness =
-                    self.assemble_harness(key, kind, None, None, provider, generate_title);
+                    self.assemble_harness(key, kind, None, None, None, provider, generate_title);
                 return Ok(crate::agents::definitions::ProviderRuntime {
                     kind,
                     harness: Some(harness),
@@ -356,11 +358,13 @@ impl DefinitionFactory {
         let provider_kind = definition.provider_kind();
         let definition = Arc::new(RwLock::new(definition));
         let admission_gate = Arc::new(tokio::sync::RwLock::new(true));
+        let retired = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let harness = self.assemble_harness(
             ProviderInstanceKey::Agent(agent_id.clone()),
             provider_kind,
             Some(definition.clone()),
             Some(admission_gate.clone()),
+            Some(retired.clone()),
             provider,
             generate_title,
         );
@@ -369,16 +373,19 @@ impl DefinitionFactory {
             harness: Some(harness),
             definition,
             admission_gate,
+            retired,
             prepare_config,
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn assemble_harness<P: AgentProvider>(
         &self,
         key: ProviderInstanceKey,
         provider_kind: AgentProviderKind,
         definition: Option<Arc<RwLock<AgentDefinition>>>,
         admission_gate: Option<Arc<tokio::sync::RwLock<bool>>>,
+        retired: Option<Arc<std::sync::atomic::AtomicBool>>,
         provider: P,
         generate_title: Arc<talos_agent::AgentTitleGenerator>,
     ) -> Arc<dyn agent_protocol::AgentHarness> {
@@ -390,6 +397,7 @@ impl DefinitionFactory {
             }),
             execution_gate: Some(self.plugin_manager.execution_gate()),
             admission_gate,
+            retired,
             workspace_lock: Some(Arc::new({
                 let worktrees = self.worktrees.clone();
                 move || {

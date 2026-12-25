@@ -32,6 +32,7 @@ pub struct AgentHarnessServices {
     pub binding: Option<AgentHarnessBinding>,
     pub execution_gate: Option<Arc<tokio::sync::RwLock<()>>>,
     pub admission_gate: Option<Arc<tokio::sync::RwLock<bool>>>,
+    pub retired: Option<Arc<std::sync::atomic::AtomicBool>>,
     pub workspace_lock: Option<Arc<AgentWorkspaceLock>>,
     pub prepare_workspace: Option<Arc<AgentWorkspacePreparation>>,
     pub finish_turn: Option<Arc<AgentTurnFinalizer>>,

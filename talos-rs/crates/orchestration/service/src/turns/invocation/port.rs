@@ -193,6 +193,7 @@ impl<P: AgentProvider> AgentHarness for DefaultAgentHarness<P> {
         expected: talos_types::SessionHistoryCursor,
     ) -> AgentFuture<'_, AgentResult<()>> {
         Box::pin(async move {
+            self.ensure_not_retired()?;
             let Some(session) = self
                 .prepare_idle_maintenance(session, &expected, super::IdleMaintenanceMode::Clear)
                 .await?
@@ -210,6 +211,7 @@ impl<P: AgentProvider> AgentHarness for DefaultAgentHarness<P> {
         expected: talos_types::SessionHistoryCursor,
     ) -> AgentFuture<'_, AgentResult<()>> {
         Box::pin(async move {
+            self.ensure_not_retired()?;
             let _workspace_guard = self.workspace_guard().await?;
             let Some(session) = self
                 .prepare_idle_maintenance(session, &expected, super::IdleMaintenanceMode::Retire)
@@ -228,6 +230,7 @@ impl<P: AgentProvider> AgentHarness for DefaultAgentHarness<P> {
         expected: talos_types::SessionHistoryCursor,
     ) -> AgentFuture<'_, AgentResult<()>> {
         Box::pin(async move {
+            self.ensure_not_retired()?;
             let session = self
                 .prepare_idle_maintenance(session, &expected, super::IdleMaintenanceMode::Close)
                 .await?

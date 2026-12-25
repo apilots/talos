@@ -131,3 +131,246 @@ async fn runtime_shutdown_stops_local_execution_before_draining_product_facts() 
     drop(runtime);
     fs::remove_dir_all(workspace).unwrap();
 }
+
+#[cfg(test)]
+struct FailingRetiredHarness {
+    capabilities: agent_protocol::AgentCapabilities,
+    stop_called: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl FailingRetiredHarness {
+    fn new() -> Self {
+        Self {
+            capabilities: agent_protocol::AgentCapabilities::default(),
+            stop_called: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        }
+    }
+}
+
+impl agent_protocol::AgentHarness for FailingRetiredHarness {
+    fn capabilities(&self) -> &agent_protocol::AgentCapabilities {
+        &self.capabilities
+    }
+    fn session_activity(
+        &self,
+        _: agent_protocol::AgentSessionContext,
+        _: talos_types::SessionActivityAction,
+    ) -> agent_protocol::AgentFuture<
+        '_,
+        agent_protocol::AgentResult<talos_types::SessionActivityResponse>,
+    > {
+        Box::pin(async { Err(talos_error::TalosError::internal("unused")) })
+    }
+    fn model_catalog(
+        &self,
+        _: talos_config::EffectiveWorkspace,
+        _: bool,
+    ) -> agent_protocol::AgentFuture<
+        '_,
+        agent_protocol::AgentResult<Option<talos_types::ModelListResponse>>,
+    > {
+        Box::pin(async { Err(talos_error::TalosError::internal("unused")) })
+    }
+    fn fork_session_history(
+        &self,
+        _: agent_protocol::AgentSessionForkParams,
+    ) -> agent_protocol::AgentFuture<'_, agent_protocol::AgentResult<i64>> {
+        Box::pin(async { Err(talos_error::TalosError::internal("unused")) })
+    }
+    fn read_session_execution_state(
+        &self,
+        _: agent_protocol::AgentSessionContext,
+    ) -> agent_protocol::AgentFuture<
+        '_,
+        agent_protocol::AgentResult<Option<agent_protocol::SessionExecutionState>>,
+    > {
+        Box::pin(async { Err(talos_error::TalosError::internal("unused")) })
+    }
+    fn replay_admitted_run(
+        &self,
+        _: agent_protocol::AgentRunParams,
+    ) -> agent_protocol::AgentFuture<
+        '_,
+        agent_protocol::AgentResult<Option<agent_protocol::AgentRunExecution>>,
+    > {
+        Box::pin(async { Err(talos_error::TalosError::internal("unused")) })
+    }
+    fn start(
+        &self,
+        _: agent_protocol::AgentRunParams,
+    ) -> agent_protocol::AgentFuture<
+        '_,
+        agent_protocol::AgentResult<agent_protocol::AgentRunExecution>,
+    > {
+        Box::pin(async { Err(talos_error::TalosError::internal("unused")) })
+    }
+    fn submit_input(
+        &self,
+        _: agent_protocol::AgentInputParams,
+    ) -> agent_protocol::AgentFuture<'_, agent_protocol::AgentResult<agent_protocol::AgentAdmission>>
+    {
+        Box::pin(async { Err(talos_error::TalosError::internal("unused")) })
+    }
+    fn interrupt(
+        &self,
+        _: agent_protocol::AgentInterruptParams,
+    ) -> agent_protocol::AgentFuture<
+        '_,
+        agent_protocol::AgentResult<talos_agent_api::AgentInterruptOutcome>,
+    > {
+        Box::pin(async { Err(talos_error::TalosError::internal("unused")) })
+    }
+    fn compact_session(
+        &self,
+        _: agent_protocol::AgentContext,
+    ) -> agent_protocol::AgentFuture<
+        '_,
+        agent_protocol::AgentResult<agent_protocol::AgentRunExecution>,
+    > {
+        Box::pin(async { Err(talos_error::TalosError::internal("unused")) })
+    }
+    fn clear_session(
+        &self,
+        _: agent_protocol::AgentSessionContext,
+        _: talos_types::SessionHistoryCursor,
+    ) -> agent_protocol::AgentFuture<'_, agent_protocol::AgentResult<()>> {
+        Box::pin(async { Ok(()) })
+    }
+    fn retire_session(
+        &self,
+        _: agent_protocol::AgentSessionContext,
+        _: talos_types::SessionHistoryCursor,
+    ) -> agent_protocol::AgentFuture<'_, agent_protocol::AgentResult<()>> {
+        Box::pin(async { Ok(()) })
+    }
+    fn close_session(
+        &self,
+        _: agent_protocol::AgentSessionContext,
+        _: talos_types::SessionHistoryCursor,
+    ) -> agent_protocol::AgentFuture<'_, agent_protocol::AgentResult<()>> {
+        Box::pin(async { Ok(()) })
+    }
+    fn generate_session_title(
+        &self,
+        _: agent_protocol::AgentSessionTitleParams,
+    ) -> agent_protocol::AgentFuture<
+        '_,
+        agent_protocol::AgentResult<Option<agent_protocol::AgentSessionTitleResult>>,
+    > {
+        Box::pin(async { Ok(None) })
+    }
+    fn form_dream_memory(
+        &self,
+        _: agent_protocol::DreamMemoryParams,
+    ) -> agent_protocol::AgentFuture<
+        '_,
+        agent_protocol::AgentResult<agent_protocol::DreamMemoryResult>,
+    > {
+        Box::pin(async { Err(talos_error::TalosError::internal("unused")) })
+    }
+    fn stop_execution(
+        &self,
+        _: Duration,
+    ) -> agent_protocol::AgentFuture<'_, agent_protocol::AgentResult<()>> {
+        self.stop_called
+            .store(true, std::sync::atomic::Ordering::Release);
+        Box::pin(async { Ok(()) })
+    }
+    fn drain(
+        &self,
+        _: Duration,
+    ) -> agent_protocol::AgentFuture<'_, agent_protocol::AgentResult<()>> {
+        Box::pin(async {
+            Err(talos_error::TalosError::internal(
+                "injected harness drain failure",
+            ))
+        })
+    }
+    fn shutdown(
+        &self,
+        _: Duration,
+    ) -> agent_protocol::AgentFuture<'_, agent_protocol::AgentResult<()>> {
+        Box::pin(async {
+            Err(talos_error::TalosError::internal(
+                "injected harness shutdown failure",
+            ))
+        })
+    }
+}
+
+#[tokio::test]
+async fn runtime_shutdown_stops_retired_harness_and_propagates_retired_failure() {
+    use std::sync::atomic::Ordering;
+    use std::sync::Arc;
+    use talos_error::ErrorCode;
+
+    let mut config = Config::default();
+    let workspace = isolate_runtime_workspace(&mut config, "runtime-retired-err");
+    config.gateway.auth = false;
+    config.storage.connection_string = ":memory:".into();
+    config.llm.anthropic.models = vec![provider_model(&config.llm.model)];
+    let runtime = build_application_runtime_with_migration_dir(config, &test_migrations_dir())
+        .await
+        .unwrap();
+    let retired = Arc::new(FailingRetiredHarness::new());
+    runtime
+        .execution
+        .as_ref()
+        .unwrap()
+        .retire_harness_for_test(Some("failing-retired".into()), retired.clone());
+    let err = runtime.shutdown().await.unwrap_err();
+    assert!(err.is_code(ErrorCode::InternalError));
+    assert!(retired.stop_called.load(Ordering::Acquire));
+
+    runtime.shutdown_host().await.unwrap();
+    runtime.auth_service.shutdown().await;
+    drop(runtime);
+    fs::remove_dir_all(workspace).unwrap();
+}
+
+#[cfg(feature = "server")]
+#[tokio::test]
+async fn shutdown_server_propagates_shutdown_harnesses_failures() {
+    use std::sync::atomic::Ordering;
+    use std::sync::Arc;
+    use talos_error::ErrorCode;
+    use talos_gateway_http::{ServerLifecycle, ServerLifecycleState};
+
+    let mut config = Config::default();
+    let workspace = isolate_runtime_workspace(&mut config, "server-shutdown-err");
+    config.gateway.auth = false;
+    config.storage.connection_string = ":memory:".into();
+    config.llm.anthropic.models = vec![provider_model(&config.llm.model)];
+    let runtime = build_application_runtime_with_migration_dir(config, &test_migrations_dir())
+        .await
+        .unwrap();
+    let retired = Arc::new(FailingRetiredHarness::new());
+    runtime
+        .execution
+        .as_ref()
+        .unwrap()
+        .retire_harness_for_test(Some("failing-retired".into()), retired.clone());
+    let lifecycle = Arc::new(ServerLifecycle::new());
+    let err = crate::application_automation::shutdown_server(
+        runtime.execution.as_ref(),
+        &runtime.automation,
+        &runtime.service,
+        &lifecycle,
+    )
+    .await
+    .unwrap_err();
+    assert!(err.is_code(ErrorCode::InternalError));
+    assert!(retired.stop_called.load(Ordering::Acquire));
+    assert!(
+        err.to_api_error()
+            .message
+            .contains("injected harness drain failure"),
+        "{err:?}"
+    );
+    assert_eq!(lifecycle.current(), ServerLifecycleState::Stopped);
+
+    runtime.shutdown_host().await.unwrap();
+    runtime.auth_service.shutdown().await;
+    drop(runtime);
+    fs::remove_dir_all(workspace).unwrap();
+}

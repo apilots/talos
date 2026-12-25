@@ -3,6 +3,7 @@ use crate::config::ConfigReloadPlan;
 use crate::plugins::PluginManagerService;
 use agent_protocol::*;
 use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use talos_agent::{AgentDefinition, AgentDefinitionLoader, ProviderInstanceKey};
 use talos_config::{
@@ -58,6 +59,7 @@ pub(crate) struct AgentRuntime {
     pub(crate) harness: Option<Arc<dyn AgentHarness>>,
     pub(crate) definition: Arc<RwLock<AgentDefinition>>,
     pub(crate) admission_gate: Arc<tokio::sync::RwLock<bool>>,
+    pub(crate) retired: Arc<AtomicBool>,
     pub(crate) prepare_config: Arc<ProviderConfigPrepare>,
 }
 
@@ -68,8 +70,7 @@ pub struct AgentDefinitions {
     definitions: Arc<RwLock<Vec<AgentRuntime>>>,
     target_harnesses: crate::agents::InstanceHarnesses,
     inventory_changes: tokio::sync::watch::Sender<()>,
-    retired_drains: Arc<std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>>,
-    retired_pending: Arc<std::sync::Mutex<Vec<Arc<dyn AgentHarness>>>>,
+    retired: crate::agents::retired::RetiredHarnesses,
 }
 
 impl AgentRuntime {
@@ -120,8 +121,7 @@ impl AgentDefinitions {
             definitions: Arc::new(RwLock::new(definitions)),
             target_harnesses,
             inventory_changes,
-            retired_drains: Arc::new(std::sync::Mutex::new(Vec::new())),
-            retired_pending: Arc::new(std::sync::Mutex::new(Vec::new())),
+            retired: crate::agents::retired::RetiredHarnesses::default(),
         })
     }
 
@@ -348,10 +348,10 @@ impl AgentDefinitions {
             .iter()
             .map(|runtime| (runtime.prepare_config)(&candidate))
             .collect::<TalosResult<Vec<_>>>()?;
-        let retired: Vec<Arc<dyn AgentHarness>> = current
+        let retired = current
             .into_values()
-            .filter_map(|runtime| runtime.harness)
-            .collect();
+            .map(|runtime| (Some(runtime.agent_id), runtime.retired, runtime.harness))
+            .collect::<Vec<_>>();
         let manager = self.clone();
         Ok(ConfigReloadPlan::new(move || {
             let harnesses = {
@@ -372,60 +372,44 @@ impl AgentDefinitions {
                 *runtimes = prepared;
                 routes(&providers, &runtimes)
             };
+            for (_, retired_flag, _) in &retired {
+                retired_flag.store(true, Ordering::Release);
+            }
             manager.target_harnesses.replace(harnesses);
-            manager.schedule_retired_drains(retired);
+            manager.retired.retire(
+                retired
+                    .into_iter()
+                    .filter_map(|(agent_id, _, harness)| harness.map(|h| (agent_id, h))),
+            );
             manager.inventory_changes.send_replace(());
         }))
     }
 
-    fn schedule_retired_drains(&self, retired: Vec<Arc<dyn AgentHarness>>) {
-        if retired.is_empty() {
-            return;
-        }
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            let mut drains = self.retired_drains.lock().expect("retired drains lock");
-            drains.retain(|task| !task.is_finished());
-            for harness in retired {
-                let task = handle.spawn(async move {
-                    if let Err(error) = harness.drain(std::time::Duration::from_secs(30)).await {
-                        talos_logging::report_error(&error);
-                    }
-                });
-                drains.push(task);
-            }
-        } else {
-            self.retired_pending
-                .lock()
-                .expect("retired pending lock")
-                .extend(retired);
-        }
+    pub(crate) async fn drain_retired(&self, timeout: std::time::Duration) -> TalosResult<()> {
+        self.retired.drain_all(timeout).await
     }
 
-    pub(crate) async fn drain_retired(&self, timeout: std::time::Duration) -> TalosResult<()> {
-        let deadline = tokio::time::Instant::now() + timeout;
-        let pending =
-            std::mem::take(&mut *self.retired_pending.lock().expect("retired pending lock"));
-        for harness in pending {
-            let remaining = deadline
-                .checked_duration_since(tokio::time::Instant::now())
-                .ok_or_else(|| {
-                    TalosError::new(ErrorCode::Timeout, "Retired Agent drain timed out.")
-                })?;
-            harness
-                .drain(remaining)
-                .await
-                .inspect_err(talos_logging::report_error)?;
-        }
-        let drains = std::mem::take(&mut *self.retired_drains.lock().expect("retired drains lock"));
-        for task in drains {
-            let remaining = deadline
-                .checked_duration_since(tokio::time::Instant::now())
-                .ok_or_else(|| {
-                    TalosError::new(ErrorCode::Timeout, "Retired Agent drain timed out.")
-                })?;
-            let _ = tokio::time::timeout(remaining, task).await;
-        }
-        Ok(())
+    pub(crate) async fn stop_retired(&self, timeout: std::time::Duration) -> TalosResult<()> {
+        self.retired.stop_retired(timeout).await
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn retire_for_test(&self, agent_id: Option<String>, harness: Arc<dyn AgentHarness>) {
+        self.retired.retire(std::iter::once((agent_id, harness)));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn insert_runtime_for_test(&self, runtime: AgentRuntime) {
+        let harnesses = {
+            let providers = self.providers.read().expect("Execution providers lock");
+            let mut runtimes = self
+                .definitions
+                .write()
+                .expect("Execution definitions lock");
+            runtimes.push(runtime);
+            routes(&providers, &runtimes)
+        };
+        self.target_harnesses.replace(harnesses);
     }
 }
 
@@ -565,6 +549,10 @@ impl AgentDefinitions {
                 {
                     return Err(disk_conflict());
                 }
+                drop(publication);
+                self.retired
+                    .await_agent(&params.agent_id, std::time::Duration::from_secs(5))
+                    .await?;
                 return Ok(());
             };
             if is_system_agent(&params.agent_id) {
@@ -609,10 +597,11 @@ impl AgentDefinitions {
             *admission = false;
             drop(admission);
             drop(publication);
-            // Provider resources close after the durable removal. Canonical history and files stay intact.
-            if let Some(harness) = removed.harness {
-                harness.shutdown(std::time::Duration::from_secs(5)).await?;
-            }
+            // Provider resources close once through the single retirement owner.
+            // Canonical history and files stay intact.
+            self.retired
+                .await_agent(&params.agent_id, std::time::Duration::from_secs(5))
+                .await?;
             Ok(())
         })
     }

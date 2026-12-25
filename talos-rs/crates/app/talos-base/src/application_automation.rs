@@ -13,7 +13,7 @@ use talos_store::node::NodeStore;
 use tokio::signal;
 use tracing::error;
 #[cfg(feature = "server")]
-use tracing::{info, warn};
+use tracing::info;
 
 use super::dream_memory_maintenance::DreamMemoryMaintenance;
 use super::TalosApplicationRuntime;
@@ -253,14 +253,15 @@ pub(super) async fn shutdown_server(
         result,
         drain_execution_delivery(service, BACKGROUND_TASK_DRAIN_TIMEOUT).await,
     );
-    if let Some(execution) = execution {
-        if let Err(err) = execution
-            .shutdown_harnesses(BACKGROUND_TASK_DRAIN_TIMEOUT)
-            .await
-        {
-            warn!(error = %err, "background task drain failed on shutdown");
-        }
-    }
+    let result = match execution {
+        Some(execution) => combine(
+            result,
+            execution
+                .shutdown_harnesses(BACKGROUND_TASK_DRAIN_TIMEOUT)
+                .await,
+        ),
+        None => result,
+    };
     let result = match execution {
         Some(execution) => combine(result, execution.plugin_manager().shutdown_mcp().await),
         None => result,

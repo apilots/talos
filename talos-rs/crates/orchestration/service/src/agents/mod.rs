@@ -8,6 +8,7 @@ pub(crate) mod factory;
 mod inventory;
 #[cfg(feature = "acp-provisioning")]
 pub(crate) mod provisioning;
+pub(crate) mod retired;
 pub(crate) use definitions::AgentDefinitions;
 
 #[cfg(test)]

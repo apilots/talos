@@ -56,6 +56,9 @@ pub struct FakeProvider {
     close_fails: bool,
     pub shutdown_called: Arc<AtomicBool>,
     pub(crate) shutdown_count: Arc<AtomicUsize>,
+    pub(crate) shutdown_fails: Arc<AtomicBool>,
+    pub(crate) block_shutdown: Arc<AtomicBool>,
+    pub(crate) shutdown_release: Arc<Notify>,
     waiting_session: Option<String>,
 }
 
@@ -103,6 +106,9 @@ impl FakeProvider {
             close_fails: false,
             shutdown_called: Arc::new(AtomicBool::new(false)),
             shutdown_count: Default::default(),
+            shutdown_fails: Arc::new(AtomicBool::new(false)),
+            block_shutdown: Arc::new(AtomicBool::new(false)),
+            shutdown_release: Arc::new(Notify::new()),
             waiting_session: None,
         }
     }
@@ -200,8 +206,14 @@ impl AgentProvider for FakeProvider {
     }
 
     async fn shutdown(&self, _control: AgentOperationControl) -> AgentResult<()> {
+        if self.block_shutdown.load(Ordering::Acquire) {
+            self.shutdown_release.notified().await;
+        }
         self.shutdown_called.store(true, Ordering::Release);
         self.shutdown_count.fetch_add(1, Ordering::AcqRel);
+        if self.shutdown_fails.load(Ordering::Acquire) {
+            return Err(TalosError::internal("fake shutdown failed"));
+        }
         Ok(())
     }
 }
