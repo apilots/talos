@@ -16,6 +16,7 @@ mod renderer;
 mod sandbox_labels;
 mod template;
 mod types;
+mod working_memory;
 
 #[cfg(test)]
 mod tests;
@@ -45,3 +46,4 @@ pub use types::{
     TalosMessageRole, UserWorkspaceMemoryPromptContext, UserWorkspaceMemoryPromptFileState,
     VerifiedPathEvidence, WorkspaceBootstrapFile, WorkspaceBootstrapFileKind,
 };
+pub use working_memory::SessionWorkingMemory;

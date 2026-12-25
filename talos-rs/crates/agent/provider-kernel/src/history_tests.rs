@@ -82,3 +82,47 @@ fn oldest_projection_advances_only_the_retained_message_prefix() {
     );
     assert_eq!(complete.source_turns[0].completed_event_seq, 5);
 }
+
+#[test]
+fn prompt_summary_projection_shares_budget_between_working_memory_and_body() {
+    let summary = talos_agent_kernel::KernelSessionSummary {
+        version: 2,
+        header: talos_agent_kernel::KernelArtifactHeader {
+            id: "summary-budget".to_string(),
+            session_id: "session-1".to_string(),
+            turn_id: None,
+            timestamp: chrono::Utc::now(),
+        },
+        covers_until_seq: 12,
+        source_turn_count: 3,
+        content: "B".repeat(800),
+        working_memory: Some(talos_agent_kernel::KernelWorkingMemory {
+            original_request: Some("Keep goal anchored".to_string()),
+            done: vec![
+                "Completed step 1".to_string(),
+                "Completed step 2".to_string(),
+            ],
+            first_next_action: Some("Run verification".to_string()),
+            hard_facts: vec!["Fact 1".to_string(), "Fact 2".to_string()],
+            ..Default::default()
+        }),
+    };
+
+    let budget_chars = 500;
+    let projected = project_prompt_summary(summary.clone(), true, budget_chars);
+    let wm = projected
+        .working_memory
+        .as_ref()
+        .expect("newest summary should keep fitted working memory");
+    let total_chars = wm.render_anchor_block().chars().count() + projected.content.chars().count();
+    assert!(
+        total_chars <= budget_chars,
+        "combined anchor + body ({total_chars}) must fit within summary_max_chars ({budget_chars})"
+    );
+    assert_eq!(wm.original_request.as_deref(), Some("Keep goal anchored"));
+    assert_eq!(wm.first_next_action.as_deref(), Some("Run verification"));
+
+    let older = project_prompt_summary(summary, false, budget_chars);
+    assert_eq!(older.working_memory, None);
+    assert_eq!(older.content.chars().count(), budget_chars);
+}
