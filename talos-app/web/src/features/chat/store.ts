@@ -9,6 +9,7 @@ import {
   upsertTimelineItemInStream,
 } from "./timeline-state";
 import { bindUserInputMetadata } from "./automation-runtime";
+import { getSessionGeneration } from "./hooks/sessionStreamingLedger";
 import type { ChatSlice, ChatSliceSetter } from "./store.types";
 import { createBatchedChatSetter } from "./store-batch";
 
@@ -64,12 +65,18 @@ export function createChatSlice(commit: ChatSliceSetter): ChatSlice {
         return { transientStatuses: next };
       }),
     resetStream: (sessionId) =>
-      updateStream(set, sessionId, (stream) => ({
-        isStreaming: false,
-        connectionState: "idle",
-        blocks: [],
-        ...(stream.observationConnected ? { observationConnected: true } : {}),
-      })),
+      updateStream(set, sessionId, (stream) => {
+        const currentGeneration = getSessionGeneration(sessionId);
+        const sameGeneration = (stream.historyGeneration ?? 0) === currentGeneration;
+        return {
+          isStreaming: false,
+          connectionState: "idle",
+          blocks: [],
+          ...(currentGeneration > 0 ? { historyGeneration: currentGeneration } : {}),
+          ...(sameGeneration && stream.rowIdentities ? { rowIdentities: stream.rowIdentities } : {}),
+          ...(stream.observationConnected ? { observationConnected: true } : {}),
+        };
+      }),
     resetLiveResponse: (sessionId, options) =>
       updateStream(set, sessionId, (stream) => ({
         ...stream,

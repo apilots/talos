@@ -8,6 +8,11 @@ import { useSessionQueryInvalidation } from "./useSessionQueryInvalidation";
 import { userVisibleError } from "@/shared/i18n/apiErrorMessage";
 import { useAppStore } from "@/shared/store/app-store";
 import { activationModeFromContent } from "../session-input";
+import {
+  bindSubmissionAck,
+  getSessionGeneration,
+  registerLocalSubmission,
+} from "./sessionStreamingLedger";
 import type { ChatUserInput } from "@/shared/types/ui";
 import type { StartTurnRequest } from "@talos/sdk-browser";
 
@@ -50,6 +55,7 @@ export function useSessionStreaming(
   });
 
   const sendMutation = useMutation({
+    onMutate: () => ({ generation: getSessionGeneration(sessionId) }),
     mutationFn: async ({
       text,
       request,
@@ -57,41 +63,41 @@ export function useSessionStreaming(
       text: string;
       request?: StartTurnRequest;
     }) => {
+      const submissionGeneration = getSessionGeneration(sessionId);
       const clientMessageId = createClientMessageId();
+      const clientRequestId = request?.clientRequestId ?? createClientRequestId();
       const input = turnUserInput(text, request);
-      const { lastEventId, lastEventSeq, pendingPlacementNotices } = useAppStore.getState().streams[sessionId] ?? {};
+      const existingStream = useAppStore.getState().streams[sessionId];
+      const { lastEventId, lastEventSeq, pendingPlacementNotices } = existingStream ?? {};
+      const registered = registerLocalSubmission(existingStream?.rowIdentities, { clientMessageId, clientRequestId, visible: false });
       resetStream(sessionId);
       if (hasUserInput(input)) {
-        setPendingInput(sessionId, { ...input, clientMessageId, phase: "local" });
+        setPendingInput(sessionId, { ...input, clientMessageId, clientRequestId, rowKey: registered.entry.rowKey, phase: "local" });
       }
       useAppStore.getState().setStreamError(sessionId, undefined);
       useAppStore.getState().setStreamMeta(sessionId, {
-        isStreaming: true,
-        connectionState: "awaiting",
-        lastEventId,
-        lastEventSeq,
-        pendingPlacementNotices,
-        activeInput: input,
-        activeClientMessageId: clientMessageId,
+        isStreaming: true, historyGeneration: submissionGeneration, connectionState: "awaiting",
+        lastEventId, lastEventSeq, pendingPlacementNotices, activeInput: input,
+        activeClientMessageId: clientMessageId, activeClientRequestId: clientRequestId, rowIdentities: registered.ledger,
       });
       setSessionStatus(sessionId, "running");
       await startTimelineTurn(request ?? {
-        sessionId,
-        input: { content: [{ type: "text", text }] },
-        modelSelection: null,
-        userPermissionMode: null,
-        projectId: null,
-        currentDirectory: null,
-        clientRequestId: null,
+        sessionId, input: { content: [{ type: "text", text }] },
+        modelSelection: null, userPermissionMode: null, projectId: null, currentDirectory: null, clientRequestId,
       }, (messageId) => {
-        if (currentActor()) markPendingInputAccepted(sessionId, clientMessageId, messageId);
+        if (currentActor() && getSessionGeneration(sessionId) === submissionGeneration) {
+          markPendingInputAccepted(sessionId, clientMessageId, clientRequestId, messageId);
+        }
       });
     },
-    onSuccess: () => {
-      if (currentActor()) void queryClient.invalidateQueries({ queryKey: sessionCheckoutKey(scope, sessionId) });
+    onSuccess: (_data, _variables, context) => {
+      if (currentActor() && (context === undefined || getSessionGeneration(sessionId) === context.generation)) {
+        void queryClient.invalidateQueries({ queryKey: sessionCheckoutKey(scope, sessionId) });
+      }
     },
-    onError: async (error) => {
+    onError: async (error, _variables, context) => {
       if (!currentActor()) return;
+      if (context !== undefined && getSessionGeneration(sessionId) !== context.generation) return;
       const currentStream = useAppStore.getState().streams[sessionId];
       if (isActiveTurnRunningError(error)) {
         useAppStore.getState().setPendingInput(sessionId, undefined);
@@ -140,30 +146,34 @@ export function useSessionStreaming(
   const retryMutation = useMutation({
     onMutate: () => {
       const stream = useAppStore.getState().streams[sessionId];
-      return { activeMessageId: stream?.activeMessageId };
+      return {
+        activeMessageId: stream?.activeMessageId,
+        generation: getSessionGeneration(sessionId),
+      };
     },
     mutationFn: async () => {
+      const submissionGeneration = getSessionGeneration(sessionId);
       const currentStream = useAppStore.getState().streams[sessionId];
       const input = currentStream?.activeInput;
       const retryOfMessageId = currentStream?.activeMessageId;
       const clientMessageId = currentStream?.activeClientMessageId ?? createClientMessageId();
+      const clientRequestId = currentStream?.activeClientRequestId ?? createClientRequestId();
       if (!input || !hasUserInput(input) || !retryOfMessageId) {
         throw new Error("No retryable message attempt.");
       }
 
+      const registered = registerLocalSubmission(currentStream?.rowIdentities, { clientMessageId, clientRequestId, visible: false });
       // Retry's existing payload contains text/files, not the prior selection.
       const retryInput = { ...input };
       delete retryInput.activationMode;
       resetStream(sessionId);
-      setPendingInput(sessionId, { ...retryInput, clientMessageId, phase: "local" });
+      setPendingInput(sessionId, { ...retryInput, clientMessageId, clientRequestId, rowKey: registered.entry.rowKey, phase: "local" });
       useAppStore.getState().setStreamError(sessionId, undefined);
       useAppStore.getState().setStreamMeta(sessionId, {
-        isStreaming: true,
-        connectionState: "awaiting",
-        lastEventId: currentStream?.lastEventId,
-        lastEventSeq: currentStream?.lastEventSeq,
-        activeInput: retryInput,
-        activeClientMessageId: clientMessageId,
+        isStreaming: true, historyGeneration: submissionGeneration, connectionState: "awaiting",
+        lastEventId: currentStream?.lastEventId, lastEventSeq: currentStream?.lastEventSeq,
+        activeInput: retryInput, activeClientMessageId: clientMessageId,
+        activeClientRequestId: clientRequestId, rowIdentities: registered.ledger,
       });
       setSessionStatus(sessionId, "running");
       await retryTimelineTurn({
@@ -177,11 +187,14 @@ export function useSessionStreaming(
           ],
         },
       }, (messageId) => {
-        if (currentActor()) markPendingInputAccepted(sessionId, clientMessageId, messageId);
+        if (currentActor() && getSessionGeneration(sessionId) === submissionGeneration) {
+          markPendingInputAccepted(sessionId, clientMessageId, clientRequestId, messageId);
+        }
       });
     },
     onError: (error, _, source) => {
       if (!currentActor()) return;
+      if (source !== undefined && getSessionGeneration(sessionId) !== source.generation) return;
       const state = useAppStore.getState();
       const stream = state.streams[sessionId];
       if (source?.activeMessageId && stream?.pendingInput?.phase === "local" && !stream.activeMessageId) {
@@ -243,27 +256,32 @@ function hasUserInput(input: ChatUserInput) {
 }
 
 function createClientMessageId() {
-  if (typeof globalThis.crypto?.randomUUID === "function") {
-    return `client_${globalThis.crypto.randomUUID()}`;
-  }
-  return `client_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+  return typeof globalThis.crypto?.randomUUID === "function"
+    ? `client_${globalThis.crypto.randomUUID()}`
+    : `client_${Date.now()}_${Math.random().toString(36).slice(2)}`;
 }
 
-function markPendingInputAccepted(
-  sessionId: string,
-  clientMessageId: string,
-  serverMessageId: string,
-) {
-  const currentPendingInput = useAppStore.getState().streams[sessionId]?.pendingInput;
-  if (!currentPendingInput || currentPendingInput.clientMessageId !== clientMessageId) {
-    return;
-  }
-  useAppStore.getState().setPendingInput(sessionId, {
-    ...currentPendingInput,
-    serverMessageId,
-    phase: "accepted",
+function createClientRequestId() {
+  return typeof globalThis.crypto?.randomUUID === "function"
+    ? `req_${globalThis.crypto.randomUUID()}`
+    : `req_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+}
+
+function markPendingInputAccepted(sessionId: string, clientMessageId: string, clientRequestId: string, serverMessageId: string) {
+  const store = useAppStore.getState();
+  const stream = store.streams[sessionId];
+  const currentPendingInput = stream?.pendingInput;
+  if (!currentPendingInput || currentPendingInput.clientMessageId !== clientMessageId) return;
+  const bound = bindSubmissionAck(stream?.rowIdentities, {
+    clientMessageId, clientRequestId, messageId: serverMessageId, turnId: stream?.activeTurnId, visible: true,
   });
-  useAppStore.getState().setStreamMeta(sessionId, {
-    activeMessageId: serverMessageId,
+  const alreadyVisibleInStream = Boolean(stream?.blocks.some(
+    (block) => block.kind === "user" && (block.messageId === serverMessageId || block.id.endsWith(`-${serverMessageId}`)),
+  ));
+  store.setPendingInput(sessionId, {
+    ...currentPendingInput, clientRequestId, serverMessageId,
+    rowKey: bound.entry?.rowKey ?? currentPendingInput.rowKey ?? clientMessageId,
+    phase: alreadyVisibleInStream ? "completed" : "accepted",
   });
+  store.setStreamMeta(sessionId, { activeMessageId: serverMessageId, rowIdentities: bound.ledger });
 }

@@ -61,6 +61,7 @@ export interface ChatSlice {
       Pick<
         StreamSessionState,
         | "isStreaming"
+        | "historyGeneration"
         | "automationInput"
         | "pendingAutomationInputs" | "pendingPlacementNotices"
         | "activeTurnId"
@@ -74,6 +75,8 @@ export interface ChatSlice {
         | "showReconnectControls"
         | "activeInput"
         | "activeClientMessageId"
+        | "activeClientRequestId"
+        | "rowIdentities"
       >
     >,
   ) => void;

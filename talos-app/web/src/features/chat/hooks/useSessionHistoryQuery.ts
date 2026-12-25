@@ -5,6 +5,7 @@ import { sessionRouteComputer } from "@/shared/api/session-route";
 import { getSessionHistory } from "../api";
 import { chronological, mergeHistoryPages, refreshSessionHistory, hasHistoryTurn } from "../session-history-pages";
 import { chatKeys, useConnectionKey } from "./chat-query-keys";
+import { getSessionGeneration, readProtocolHistoryGeneration } from "./sessionStreamingLedger";
 
 export function useSessionHistoryQuery(sessionId: string, enabled = true, computerId = sessionRouteComputer(sessionId)) {
   const connectionKey = useConnectionKey();
@@ -20,17 +21,28 @@ export function useSessionHistoryQuery(sessionId: string, enabled = true, comput
     retry: retrySessionRead,
   });
   const older = useMutation({
-    mutationFn: (request: { sessionId: string; computerId: string | undefined; cursor: string; history: SessionHistoryResponse; queryKey: typeof queryKey }) =>
+    mutationFn: (request: { sessionId: string; computerId: string | undefined; cursor: string; history: SessionHistoryResponse; queryKey: typeof queryKey; generation: number }) =>
       getSessionHistory(request.sessionId, request.computerId, request.cursor),
     onSuccess: (page, request) => {
+      const currentGeneration = getSessionGeneration(request.sessionId);
+      const pageGeneration = readProtocolHistoryGeneration(page);
+      if (
+        request.generation !== currentGeneration ||
+        (pageGeneration !== undefined && pageGeneration < currentGeneration)
+      ) {
+        return;
+      }
       queryClient.setQueryData<SessionHistoryResponse>(request.queryKey, current =>
         current && request.history.data.length > 0 && hasHistoryTurn(current, request.history.data[0].completedEventSeq)
           ? mergeHistoryPages(current, chronological(page)) : current);
     },
   });
+  const currentGeneration = getSessionGeneration(sessionId);
   const olderBoundary = older.variables?.history.data[0]?.completedEventSeq;
   const ownsOlderRequest = older.variables?.sessionId === sessionId && older.variables.computerId === computerId &&
-    older.variables.queryKey[1] === connectionKey && olderBoundary !== undefined && Boolean(query.data && hasHistoryTurn(query.data, olderBoundary));
+    older.variables.queryKey[1] === connectionKey &&
+    older.variables.generation === currentGeneration &&
+    olderBoundary !== undefined && Boolean(query.data && hasHistoryTurn(query.data, olderBoundary));
   return {
     ...query,
     // Background failures retain the readable tail and must not stop live observation.
@@ -42,7 +54,7 @@ export function useSessionHistoryQuery(sessionId: string, enabled = true, comput
     olderPageError: ownsOlderRequest ? older.error : null,
     fetchNextPage: () => {
       if (!query.data?.nextCursor || query.isFetching || (ownsOlderRequest && older.isPending)) return;
-      older.mutate({ sessionId, computerId, cursor: query.data.nextCursor, history: query.data, queryKey });
+      older.mutate({ sessionId, computerId, cursor: query.data.nextCursor, history: query.data, queryKey, generation: getSessionGeneration(sessionId) });
     },
   };
 }

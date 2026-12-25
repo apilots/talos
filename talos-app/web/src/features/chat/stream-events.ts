@@ -18,6 +18,15 @@ import { batchChatUpdates, chatBatchState } from "./store-batch";
 import { activationModeFromContent } from "./session-input";
 import { LiveTurnProjection } from "./live-turn-projection";
 import { decodeApiError, parseTimelineEvent } from "@talos/sdk-core";
+import {
+  bumpSessionGeneration,
+  canRestoreActiveTurnSnapshot,
+  getSessionGeneration,
+  observeMessageIdentity,
+  readProtocolHistoryGeneration,
+  type CompletionSideEffect,
+  type StreamEventSource,
+} from "./hooks/sessionStreamingLedger";
 
 import { useAppStore } from "@/shared/store/app-store";
 import { outputContentToText } from "@/shared/types/domain";
@@ -31,14 +40,38 @@ import type {
 
 function chatState() { return chatBatchState() ?? useAppStore.getState(); }
 
+export interface ApplyStreamEventOptions {
+  historyGeneration?: number;
+  source?: StreamEventSource;
+  onLiveTurnCompleted?: (effect: CompletionSideEffect) => void;
+}
+
 /** Mutate the reducer in order and publish one visible state per batch. */
-export function applyStreamEventBatch(sessionId: string, events: TimelineEvent[], budgetMs = Infinity, onCompletedTurn?: (turn: SessionHistoryTurn, eventId: string) => void) {
+export function applyStreamEventBatch(
+  sessionId: string,
+  events: TimelineEvent[],
+  budgetMs = Infinity,
+  onCompletedTurn?: (turn: SessionHistoryTurn, eventId: string) => void,
+  options?: ApplyStreamEventOptions,
+) {
   let consumed = 0;
   const deadline = performance.now() + budgetMs;
   batchChatUpdates(chatState(), () => {
     for (const event of events) {
-      const completed = applyStreamEvent(sessionId, event);
-      if (completed) onCompletedTurn?.(completed, event.eventId);
+      const completed = applyStreamEvent(sessionId, event, options);
+      if (completed) {
+        onCompletedTurn?.(completed, event.eventId);
+        if ((options?.source ?? "live") === "live" && options?.onLiveTurnCompleted) {
+          options.onLiveTurnCompleted({
+            kind: completed.result.status === "completed" ? "turn_completed" : "turn_failed",
+            sessionId,
+            turnId: completed.identity.turnId,
+            eventSeq: event.eventSeq,
+            eventId: event.eventId,
+            historyGeneration: getSessionGeneration(sessionId),
+          });
+        }
+      }
       consumed += 1;
       if (performance.now() >= deadline) break;
     }
@@ -146,6 +179,7 @@ function buildTurnBlocks({ identity, messages, metrics, notices, precedingNotice
         id: `user-${identity.turnId}-${message.messageId}`,
         kind: "user",
         turnId: identity.turnId,
+        messageId: message.messageId,
         createdAt: message.createdAt,
         ...(automationInput?.messageId === message.messageId ? { automationOrigin: automationInput.origin } : {}),
         ...input,
@@ -207,20 +241,38 @@ function buildTurnBlocks({ identity, messages, metrics, notices, precedingNotice
   return { blocks, inputItems, messageIds };
 }
 
-export function applyStreamEvent(sessionId: string, envelope: TimelineEvent): SessionHistoryTurn | undefined {
+export function applyStreamEvent(
+  sessionId: string,
+  envelope: TimelineEvent,
+  options?: ApplyStreamEventOptions,
+): SessionHistoryTurn | undefined {
   const { event: payload } = parseTimelineEvent(envelope);
   if (payload.data.identity.sessionId !== sessionId) {
     return;
   }
 
   const state = chatState();
-  const stream = state.streams[sessionId];
+  const currentGeneration = getSessionGeneration(sessionId);
+  const incomingGeneration = options?.historyGeneration ?? readProtocolHistoryGeneration(envelope);
+  if (incomingGeneration !== undefined) {
+    if (incomingGeneration < currentGeneration) {
+      return;
+    }
+    if (incomingGeneration > currentGeneration) {
+      bumpSessionGeneration(sessionId, incomingGeneration);
+      clearEventAccumulator(sessionId);
+      state.resetStream(sessionId);
+    }
+  }
+
+  const stream = chatState().streams[sessionId];
   if (
     stream?.lastEventSeq !== undefined &&
     envelope.eventSeq <= stream.lastEventSeq
   ) {
     return;
   }
+  const source: StreamEventSource = options?.source ?? "live";
   if (payload.type === "systemNotice") {
     if (isPrecedingNotice(envelope)) {
       state.setStreamMeta(sessionId, {
@@ -291,6 +343,7 @@ export function applyStreamEvent(sessionId: string, envelope: TimelineEvent): Se
         sessionId,
         event.identity.turnId,
         accumulator.message(event.payload.data.message.messageId) ?? event.payload.data.message,
+        source,
       );
       return;
     case "messageBlockStarted":
@@ -388,12 +441,28 @@ function preserveInputActivationModes(blocks: ChatRenderBlock[], previousBlocks:
 }
 
 /** Restore the running Turn and its matching offset before receiving later events. */
-export function restoreActiveTurn(sessionId: string, snapshot: ActiveTurnSnapshot) {
+export function restoreActiveTurn(
+  sessionId: string,
+  snapshot: ActiveTurnSnapshot,
+  snapshotGeneration = readProtocolHistoryGeneration(snapshot),
+) {
   if (snapshot.identity.sessionId !== sessionId) return;
   const current = chatState().streams[sessionId];
-  if (current?.activeTurnId === snapshot.identity.turnId && snapshot.automationInput) chatState().setStreamMeta(sessionId, { automationInput: snapshot.automationInput });
-  if ((current?.lastEventSeq ?? -1) > snapshot.lastEventSeq) return;
-  if (current?.lastEventSeq === snapshot.lastEventSeq && current.activeTurnId === snapshot.identity.turnId) {
+  const effectiveCurrent = {
+    ...current,
+    historyGeneration: getSessionGeneration(sessionId),
+  };
+  const decision = canRestoreActiveTurnSnapshot(effectiveCurrent, snapshot, snapshotGeneration);
+  if (decision === "ignore") return;
+  if (snapshotGeneration !== undefined && snapshotGeneration > effectiveCurrent.historyGeneration) {
+    bumpSessionGeneration(sessionId, snapshotGeneration);
+    clearEventAccumulator(sessionId);
+    chatState().resetStream(sessionId);
+  }
+  if (current?.activeTurnId === snapshot.identity.turnId && snapshot.automationInput) {
+    chatState().setStreamMeta(sessionId, { automationInput: snapshot.automationInput });
+  }
+  if (decision === "metadata_only") {
     batchChatUpdates(chatState(), () => applyActiveTurnSnapshot(sessionId, snapshot));
     return;
   }
@@ -403,6 +472,17 @@ export function restoreActiveTurn(sessionId: string, snapshot: ActiveTurnSnapsho
     applyActiveTurnSnapshot(sessionId, snapshot);
     const accumulator = eventAccumulator(sessionId);
     accumulator.restore(snapshot);
+    let rowIdentities = chatState().streams[sessionId]?.rowIdentities;
+    for (const message of snapshot.messages) {
+      if (message.role === "user") {
+        rowIdentities = observeMessageIdentity(rowIdentities, {
+          messageId: message.messageId,
+          turnId: snapshot.identity.turnId,
+          source: "restore",
+          visible: true,
+        }).ledger;
+      }
+    }
     const metrics = toChatTurnMetrics(snapshot.metrics, "running");
     const content = buildTurnBlocks({
       ...snapshot, metrics, live: true,
@@ -417,6 +497,7 @@ export function restoreActiveTurn(sessionId: string, snapshot: ActiveTurnSnapsho
     chatState().setStreamMeta(sessionId, {
       lastEventId: snapshot.lastEventId, lastEventSeq: snapshot.lastEventSeq,
       lastSequence: snapshot.lastSequence,
+      rowIdentities,
       connectionState: snapshot.cancellationRequested || snapshot.state === "cancelling" ? "cancelling" : "detached",
     });
   });
@@ -449,8 +530,11 @@ export function applyActiveTurnSnapshot(sessionId: string, activeTurn: TimelineA
   });
 }
 
-export function clearInactiveTurnSnapshot(sessionId: string) {
+export function clearInactiveTurnSnapshot(sessionId: string, options?: { force?: boolean }) {
   const state = chatState();
+  if (!options?.force && state.streams[sessionId]?.isStreaming) {
+    return;
+  }
   state.setPendingUserAction(sessionId, undefined);
   state.setSessionStatus(sessionId, undefined);
   state.setTimelineLive(sessionId, false);
@@ -466,11 +550,22 @@ export function clearInactiveTurnSnapshot(sessionId: string) {
   clearEventAccumulator(sessionId);
 }
 
-function applyMessageStarted(sessionId: string, turnId: string, message: AgentMessage) {
+function applyMessageStarted(
+  sessionId: string,
+  turnId: string,
+  message: AgentMessage,
+  source: StreamEventSource = "live",
+) {
   const state = chatState();
   if (message.role !== "user") {
     return;
   }
+  const observed = observeMessageIdentity(state.streams[sessionId]?.rowIdentities, {
+    messageId: message.messageId,
+    turnId,
+    source: source === "live" ? "live_event" : "replay",
+    visible: true,
+  });
   const input = messageUserInput(message);
   if (hasUserInput(input)) {
     state.upsertUserInputBlock(sessionId, turnId, message.messageId, { ...input, createdAt: message.createdAt });
@@ -480,6 +575,7 @@ function applyMessageStarted(sessionId: string, turnId: string, message: AgentMe
     state.setPendingInput(sessionId, {
       ...pending,
       serverMessageId: message.messageId,
+      rowKey: observed.entry.rowKey,
       phase: "completed",
     });
   }
@@ -487,6 +583,7 @@ function applyMessageStarted(sessionId: string, turnId: string, message: AgentMe
   state.setStreamMeta(sessionId, {
     activeTurnId: turnId,
     activeMessageId: state.streams[sessionId]?.activeMessageId ?? message.messageId,
+    rowIdentities: observed.ledger,
   });
 }
 

@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { TalosApiError, type SessionHistoryResponse } from "@talos/sdk-browser";
 import { appendHistoryTurn } from "../session-history-pages";
 import { chatKeys, useSessionHistoryQuery, useConnectionKey } from "./useChatQueries";
+import { bumpSessionGeneration, resetSessionGenerationRegistry } from "./sessionStreamingLedger";
 import { sessionHistory } from "../__tests__/streaming-fixtures";
 
 const mocks = vi.hoisted(() => ({ read: vi.fn<typeof import("../api").getSessionHistory>() }));
@@ -13,7 +14,7 @@ vi.mock("../api", async original => ({ ...await original<typeof import("../api")
 vi.mock("@/shared/store/app-store", () => ({
   useAppStore: (select: (state: Record<string, unknown>) => unknown) => select({ connection: {}, selectedComputers: {} }),
 }));
-afterEach(() => { cleanup(); mocks.read.mockReset(); });
+afterEach(() => { cleanup(); mocks.read.mockReset(); resetSessionGenerationRegistry(); });
 function harness() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0, gcTime: 0 } } });
   return createQueryWrapper(client);
@@ -203,4 +204,34 @@ it("keeps only the newest page when a replacement generation ends without overla
   mocks.read.mockResolvedValueOnce(page(100, "page-2")).mockResolvedValueOnce(page(90, null));
   await act(() => result.current.refetch());
   await waitFor(() => expect(result.current.data).toEqual(page(100, "page-2")));
+});
+
+it("rejects an in-flight older page after clear bumps historyGeneration even when the new generation has the same boundary seq", async () => {
+  let finishOlder!: (value: SessionHistoryResponse) => void;
+  mocks.read
+    .mockResolvedValueOnce(page(20, "old-cursor"))
+    .mockImplementationOnce(() => new Promise(resolve => { finishOlder = resolve; }));
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0, gcTime: 0 } } });
+  const wrapper = createQueryWrapper(client);
+  const { result } = renderHook(() => ({ query: useSessionHistoryQuery("session-1"), scope: useConnectionKey() }), { wrapper });
+  await waitFor(() => expect(result.current.query.isSuccess).toBe(true));
+
+  // Start paging in generation 0
+  act(() => result.current.query.fetchNextPage());
+  await waitFor(() => expect(result.current.query.isFetchingNextPage).toBe(true));
+
+  // Clear bumps generation to 1, and a new turn in generation 1 happens to have seq 20
+  act(() => {
+    bumpSessionGeneration("session-1");
+    client.setQueryData(chatKeys.sessionHistory(result.current.scope, "session-1"), page(20, null));
+  });
+
+  // Stale generation-0 older page resolves — MUST be ignored!
+  await act(async () => {
+    finishOlder(page(10, null));
+    await Promise.resolve();
+  });
+
+  expect(result.current.query.data?.data.map(t => t.completedEventSeq)).toEqual([20]);
 });

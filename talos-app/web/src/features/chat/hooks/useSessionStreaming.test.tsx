@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useAppStore } from "@/shared/store/app-store";
 import { useSessionStreaming } from "./useSessionStreaming";
+import { bumpSessionGeneration, resetSessionGenerationRegistry } from "./sessionStreamingLedger";
 
 vi.hoisted(() => {
   Object.defineProperty(globalThis, "localStorage", {
@@ -41,6 +42,7 @@ vi.mock("./useSessionQueryInvalidation", () => ({
 
 describe("useSessionStreaming", () => {
   beforeEach(() => {
+    resetSessionGenerationRegistry();
     useAppStore.setState({ streams: {}, transientStatuses: {} });
     mocks.startTimelineTurn.mockReset();
     mocks.retryTimelineTurn.mockReset().mockImplementation((_request, onAccepted) => {
@@ -211,5 +213,44 @@ describe("useSessionStreaming", () => {
       isStreaming: true, activeMessageId: "message-1",
       pendingInput: { text: "hello", phase: "accepted", serverMessageId: "message-1" },
     });
+  });
+
+  it("ignores a late ACK and late error after a session generation change (clear)", async () => {
+    let resolveAck!: (messageId: string) => void;
+    let triggerAccepted!: (messageId: string) => void;
+    mocks.startTimelineTurn.mockImplementationOnce((_request, onAccepted) => {
+      triggerAccepted = onAccepted!;
+      return new Promise<string>((resolve) => { resolveAck = resolve; });
+    });
+
+    const wrapper = createQueryWrapper(new QueryClient({ defaultOptions: { mutations: { retry: false } } }));
+    const { result } = renderHook(() => useSessionStreaming("session-1"), { wrapper });
+
+    let sending!: Promise<void>;
+    await act(() => {
+      sending = result.current.sendText("stale message");
+      return Promise.resolve();
+    });
+
+    // Clear advances generation and resets stream
+    act(() => {
+      bumpSessionGeneration("session-1");
+      useAppStore.getState().resetStream("session-1");
+    });
+
+    // Late ACK from prior generation must be ignored
+    await act(async () => {
+      triggerAccepted("late-msg-from-old-gen");
+      resolveAck("late-msg-from-old-gen");
+      await sending;
+    });
+
+    expect(useAppStore.getState().streams["session-1"]).toMatchObject({
+      isStreaming: false,
+      connectionState: "idle",
+      historyGeneration: 1,
+    });
+    expect(useAppStore.getState().streams["session-1"]?.activeMessageId).toBeUndefined();
+    expect(useAppStore.getState().streams["session-1"]?.pendingInput).toBeUndefined();
   });
 });
