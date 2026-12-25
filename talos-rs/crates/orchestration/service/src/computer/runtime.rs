@@ -278,7 +278,7 @@ impl ExecutionRuntime {
             crate::turns::resources::ResourceBindings::new(local_history.clone());
         tool_registry.set_session_control(Arc::new(crate::turns::tools::SessionToolControl {
             store: execution_store.clone(),
-            host: resource_bindings.host.clone(),
+            attachment: resource_bindings.attachment.clone(),
         }));
         let definition_factory = crate::agents::factory::DefinitionFactory {
             provider_env,

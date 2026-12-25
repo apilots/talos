@@ -131,7 +131,7 @@ async fn setup_full_service(
             None,
         )
         .await;
-    capabilities.test_faults = faults.map(Arc::new);
+    capabilities.test_fixture_mut().test_faults = faults.map(Arc::new);
     let auth = Arc::new(RefreshTestAuth);
     let event_service = Arc::new(crate::TimelineEventService::new(sessions.clone()));
     let service = crate::TalosService::with_execution_capabilities(
@@ -547,7 +547,7 @@ async fn settings_refresh_returns_explicit_unsupported_without_execution_capabil
             None,
         )
         .await;
-    no_env_caps.environment = None;
+    no_env_caps.test_fixture_mut().environment = None;
     let no_env_service = crate::TalosService::with_execution_capabilities(
         crate::NodeAccess::local(nodes, Default::default()),
         sessions.clone(),

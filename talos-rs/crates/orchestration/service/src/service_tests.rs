@@ -276,8 +276,9 @@ async fn management_only_mode_serves_catalog_and_rejects_turns_without_journal_o
     let nodes = crate::NodeAccess::local(node_store, Default::default());
     let project_store = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
     let event_service = Arc::new(TimelineEventService::new(store.clone()));
-    let config = configured_test_config();
     let home = tempfile::tempdir().unwrap();
+    let config = configured_test_config()
+        .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().to_owned()));
     let manager = Arc::new(crate::computer::Manager::new(
         Arc::new(std::sync::RwLock::new(config.clone())),
         Some(home.path().to_owned()),
@@ -375,4 +376,5 @@ async fn management_only_mode_serves_catalog_and_rejects_turns_without_journal_o
         .await
         .unwrap_err()
         .is_code(talos_error::ErrorCode::ServiceUnavailable));
+    assert!(std::fs::read_dir(home.path()).unwrap().next().is_none());
 }

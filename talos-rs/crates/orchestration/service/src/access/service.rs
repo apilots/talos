@@ -72,8 +72,8 @@ impl ResourceAccessService {
             sessions,
             projects,
             nodes,
-            harnesses: capabilities.harnesses.clone(),
-            management_targets: capabilities.management_targets.clone(),
+            harnesses: capabilities.harnesses().cloned(),
+            management_targets: capabilities.management_targets().cloned(),
             runtime_policy: talos_types::RuntimePolicy::SharedServer,
         }
     }

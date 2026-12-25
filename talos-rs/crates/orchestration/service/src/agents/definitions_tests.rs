@@ -610,20 +610,15 @@ async fn definition_publication_updates_an_existing_execution_entry() {
         &capabilities,
     ));
     let events = Arc::new(crate::TimelineEventService::new(session_store));
-    host.install_driver(Arc::new(crate::turns::TurnService::new(
+    let turns = Arc::new(crate::turns::TurnService::new(
         capabilities,
         events,
         sessions,
         Default::default(),
-    )));
+    ));
     let mut session = run(&execution, None, "publication-check").context.session;
     session.bound_agent_id = Some("agent-id".into());
-    assert!(execution
-        .start(talos_error::SessionOwnerKind::Server)
-        .await
-        .unwrap()
-        .execution()
-        .unwrap()
+    assert!(turns
         .maintain_session(
             session.clone(),
             Default::default(),
@@ -636,8 +631,7 @@ async fn definition_publication_updates_an_existing_execution_entry() {
         .is_code(ErrorCode::ResourceNotFound));
     let definitions = execution.agent_definitions();
     let created = definitions.create(context(), create()).await.unwrap();
-    host.execution()
-        .unwrap()
+    turns
         .maintain_session(
             session.clone(),
             Default::default(),
@@ -656,9 +650,7 @@ async fn definition_publication_updates_an_existing_execution_entry() {
         )
         .await
         .unwrap();
-    assert!(host
-        .execution()
-        .unwrap()
+    assert!(turns
         .maintain_session(
             session,
             Default::default(),
@@ -669,6 +661,7 @@ async fn definition_publication_updates_an_existing_execution_entry() {
         .err()
         .unwrap()
         .is_code(ErrorCode::ResourceNotFound));
+    let _ = host;
     execution.shutdown().await.unwrap();
 }
 

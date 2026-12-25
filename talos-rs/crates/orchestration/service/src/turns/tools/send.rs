@@ -212,14 +212,8 @@ impl super::SessionToolControl {
             }
             _ => {}
         }
-        let host = self
-            .host
-            .get()
-            .and_then(std::sync::Weak::upgrade)
-            .filter(|host| !host.is_finished())
-            .ok_or_else(TalosError::authorization_denied)?;
+        let (host, execution) = self.attachment.active_execution()?;
         let caller = caller.binding;
-        let execution = host.driver()?;
         let peer = execution
             .core
             .active_caller_peer(&caller, &request.caller)?;

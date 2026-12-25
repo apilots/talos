@@ -13,7 +13,7 @@ use talos_config::Config;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use tokio_util::sync::CancellationToken;
 
-use super::{ExecutionCapabilities, LocalResourceBinder};
+use super::{ExecutionCapabilities, ExecutionMode, JournalCapabilities, LocalResourceBinder};
 
 pub(crate) use super::recovery::durable_state_with;
 
@@ -55,49 +55,83 @@ impl ExecutionCore {
     pub(crate) fn from_capabilities(
         capabilities: ExecutionCapabilities,
     ) -> (Self, crate::turns::queue::SessionMessageQueueService) {
-        let queue_limit = capabilities.config.as_ref().map_or(10, |cfg| {
+        let queue_limit = capabilities.config().map_or(10, |cfg| {
             cfg.read()
                 .expect("Execution config lock")
                 .agent
                 .message_queue
                 .max_messages_per_session
         });
-        let session_gate = capabilities.session_gate.clone().unwrap_or_else(|| {
-            if let Some(cfg) = &capabilities.config {
-                let data_dir = cfg
-                    .read()
-                    .expect("Execution config lock")
-                    .talos_paths()
-                    .data_dir
-                    .clone();
-                SessionGate::new(data_dir.join("execution-admission"))
-            } else {
-                SessionGate::ephemeral()
-            }
-        });
+        let session_gate = capabilities.session_gate();
         #[cfg(any(test, feature = "test-support"))]
-        let message_queue = capabilities.message_queue.clone().unwrap_or_else(|| {
-            crate::turns::queue::SessionMessageQueueService::new(queue_limit)
-                .expect("validated queue capacity")
-        });
+        let message_queue = capabilities
+            .test_fixture()
+            .and_then(|fixture| fixture.message_queue.clone())
+            .unwrap_or_else(|| {
+                crate::turns::queue::SessionMessageQueueService::new(queue_limit)
+                    .expect("validated queue capacity")
+            });
         #[cfg(not(any(test, feature = "test-support")))]
         let message_queue = crate::turns::queue::SessionMessageQueueService::new(queue_limit)
             .expect("validated queue capacity");
-        let core = Self {
+        let mut core = Self {
             session_gate,
-            session_owner: Arc::new(RwLock::new(capabilities.session_owner)),
-            peer_id: Arc::new(RwLock::new(capabilities.peer_id)),
-            execution_store: capabilities.execution_store,
-            harnesses: capabilities.harnesses,
-            management_targets: capabilities.management_targets,
-            config: capabilities.config,
-            worktrees: capabilities.worktrees,
-            resource_binder: capabilities.resource_binder,
-            environment: capabilities.environment,
+            session_owner: Arc::new(RwLock::new(None)),
+            peer_id: Arc::new(RwLock::new(None)),
+            execution_store: None,
+            harnesses: None,
+            management_targets: None,
+            config: None,
+            worktrees: None,
+            resource_binder: None,
+            environment: None,
             stopped: CancellationToken::new(),
             #[cfg(any(test, feature = "test-support"))]
-            test_faults: capabilities.test_faults,
+            test_faults: None,
         };
+        let apply_journal = |core: &mut Self, j: JournalCapabilities| {
+            core.session_owner = Arc::new(RwLock::new(Some(j.session_owner)));
+            core.peer_id = Arc::new(RwLock::new(Some(j.peer_id)));
+            core.execution_store = Some(j.execution_store);
+            core.config = Some(j.config);
+            core.worktrees = Some(j.worktrees);
+            core.environment = Some(j.environment);
+        };
+        match capabilities.mode {
+            ExecutionMode::Bare => {}
+            ExecutionMode::Management { environment } => core.environment = Some(environment),
+            ExecutionMode::ManagementJournal {
+                journal,
+                management_targets,
+            } => {
+                apply_journal(&mut core, journal);
+                core.management_targets = Some(management_targets);
+            }
+            ExecutionMode::Live {
+                journal,
+                harnesses,
+                resource_binder,
+                stopped,
+                ..
+            } => {
+                apply_journal(&mut core, journal);
+                core.harnesses = Some(harnesses);
+                core.resource_binder = Some(resource_binder);
+                core.stopped = stopped;
+            }
+            #[cfg(any(test, feature = "test-support"))]
+            ExecutionMode::TestFixture(fixture) => {
+                core.session_owner = Arc::new(RwLock::new(fixture.session_owner));
+                core.peer_id = Arc::new(RwLock::new(fixture.peer_id));
+                core.execution_store = fixture.execution_store;
+                core.harnesses = fixture.harnesses;
+                core.management_targets = fixture.management_targets;
+                core.config = fixture.config;
+                core.worktrees = fixture.worktrees;
+                core.environment = fixture.environment;
+                core.test_faults = fixture.test_faults;
+            }
+        }
         (core, message_queue)
     }
 
@@ -144,10 +178,6 @@ impl ExecutionCore {
         self.management_targets.is_some()
     }
 
-    pub(crate) fn stop(&self) {
-        self.stopped.cancel();
-    }
-
     pub(crate) fn ensure_active(&self) -> TalosResult<()> {
         if self.stopped.is_cancelled() {
             return Err(TalosError::new(
@@ -177,9 +207,13 @@ impl ExecutionCore {
     }
 
     pub(crate) fn default_binder(&self) -> LocalResourceBinder {
-        self.resource_binder
-            .clone()
-            .unwrap_or_else(|| Arc::new(|_| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) })))
+        self.resource_binder.clone().unwrap_or_else(|| {
+            if self.is_management_only() {
+                Arc::new(|_| Box::pin(async { Err(TalosError::authorization_denied()) }))
+            } else {
+                Arc::new(|_| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) }))
+            }
+        })
     }
 
     pub(crate) fn check_management_target(&self, key: &ProviderInstanceKey) -> TalosResult<()> {

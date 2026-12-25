@@ -52,7 +52,7 @@ async fn fixture() -> (
     );
     let state_reader = boundary.clone();
     let mut capabilities = crate::turns::ExecutionCapabilities::with_environment(environment);
-    capabilities.test_faults = Some(Arc::new(
+    capabilities.test_fixture_mut().test_faults = Some(Arc::new(
         crate::test_support::runtime::TestExecutionFaults {
             read_state_fault: Some(Arc::new(move |_| {
                 let state = state_reader.state.lock().unwrap().clone();

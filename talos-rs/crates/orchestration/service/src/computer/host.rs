@@ -1,14 +1,15 @@
 //! In-process boundary lifecycle for an existing execution runtime.
 
 use crate::turns::session_gate::SessionGate;
-use crate::turns::{ExecutionCapabilities, LocalExecutionPort, LocalResourceBinder, TurnService};
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use crate::turns::{ExecutionCapabilities, LocalExecutionPort, LocalResourceBinder};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use tokio_util::sync::CancellationToken;
 
 /// Local host execution boundary owning one execution lifecycle and its resource ports.
 pub struct ExecutionHost {
-    pub(crate) driver: OnceLock<Arc<TurnService>>,
+    pub(crate) attached: AtomicBool,
     pub(crate) session_owner: talos_run_control::SessionOwner,
     pub(crate) session_gate: SessionGate,
     pub(crate) environment: Arc<dyn agent_protocol::NodeEnvironment>,
@@ -16,7 +17,6 @@ pub struct ExecutionHost {
     pub(crate) resources: Option<crate::turns::resources::ResourceBindings>,
     pub(crate) finished: CancellationToken,
     pub(crate) kind: talos_error::SessionOwnerKind,
-    pub(crate) automation: OnceLock<Weak<crate::automation::SessionAutomationService>>,
     pub(crate) scheduler_stop: CancellationToken,
     pub(crate) scheduler: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
@@ -24,19 +24,6 @@ pub struct ExecutionHost {
 impl ExecutionHost {
     pub fn session_owner(&self) -> talos_run_control::SessionOwner {
         self.session_owner.clone()
-    }
-
-    pub(crate) fn execution(&self) -> TalosResult<&Arc<TurnService>> {
-        self.driver.get().ok_or_else(|| {
-            TalosError::new(
-                ErrorCode::ServiceUnavailable,
-                "Execution driver is unavailable.",
-            )
-        })
-    }
-
-    pub(crate) fn install_driver(self: &Arc<Self>, driver: Arc<TurnService>) {
-        let _ = self.driver.set(driver);
     }
 
     pub(crate) fn local_resources(&self) -> LocalResourceBinder {
@@ -104,9 +91,6 @@ impl ExecutionHost {
     }
 
     pub async fn shutdown(&self) -> TalosResult<()> {
-        if let Some(driver) = self.driver.get() {
-            driver.stop();
-        }
         self.finished.cancel();
         self.stop_automation().await
     }
@@ -153,36 +137,12 @@ impl LocalExecutionPort for ExecutionHost {
         ExecutionHost::is_finished(self)
     }
 
-    fn driver(&self) -> TalosResult<Arc<TurnService>> {
-        self.execution().cloned()
-    }
-
-    fn install_execution_driver(self: Arc<Self>, driver: Arc<TurnService>) {
-        ExecutionHost::install_driver(&self, driver);
-    }
-
     fn local_resources(&self) -> LocalResourceBinder {
         ExecutionHost::local_resources(self)
     }
 
     fn child_resources(&self, parent: agent_protocol::AgentSessionContext) -> LocalResourceBinder {
         ExecutionHost::child_resources(self, parent)
-    }
-
-    fn install_automation(&self, automation: Weak<crate::automation::SessionAutomationService>) {
-        let _ = self.automation.set(automation);
-    }
-
-    fn session_automation(&self) -> TalosResult<Arc<crate::automation::SessionAutomationService>> {
-        self.automation
-            .get()
-            .and_then(Weak::upgrade)
-            .ok_or_else(|| {
-                TalosError::new(
-                    ErrorCode::ServiceUnavailable,
-                    "Session automation is unavailable.",
-                )
-            })
     }
 
     fn start_automation(
@@ -195,9 +155,6 @@ impl LocalExecutionPort for ExecutionHost {
 
 impl Drop for ExecutionHost {
     fn drop(&mut self) {
-        if let Some(driver) = self.driver.get() {
-            driver.stop();
-        }
         self.scheduler_stop.cancel();
         self.finished.cancel();
     }
@@ -237,7 +194,7 @@ impl crate::computer::ExecutionRuntime {
         let session_gate = SessionGate::new(data_dir.join("execution-admission"));
         let manager = Arc::new(self.build_manager(Some(session_owner.clone())));
         let host = Arc::new(ExecutionHost {
-            driver: OnceLock::new(),
+            attached: AtomicBool::new(false),
             session_owner,
             session_gate,
             environment: manager,
@@ -245,14 +202,13 @@ impl crate::computer::ExecutionRuntime {
             resources: Some(self.resource_bindings.clone()),
             finished: CancellationToken::new(),
             kind: session_kind,
-            automation: OnceLock::new(),
             scheduler_stop: CancellationToken::new(),
             scheduler: Mutex::new(None),
         });
         let host_port: Arc<dyn LocalExecutionPort> = host.clone();
         self.resource_bindings
-            .host
-            .set(Arc::downgrade(&host_port))
+            .attachment
+            .attach_host(&host_port)
             .map_err(|_| TalosError::internal("Execution host already installed"))?;
         *host_slot = Some(host.clone());
         Ok(host)
@@ -270,23 +226,28 @@ impl crate::computer::ExecutionRuntime {
                 "Execution entry has stopped.",
             ));
         }
-        Ok(ExecutionCapabilities {
-            execution_store: Some(self.execution_store.clone()),
-            harnesses: Some(self.harnesses.clone()),
-            management_targets: None,
-            config: Some(self.config()),
-            worktrees: Some(self.worktrees.clone()),
-            resource_binder: Some(host.local_resources()),
-            session_gate: Some(host.session_gate.clone()),
-            session_owner: Some(host.session_owner()),
-            environment: Some(self.local_environment(host)?),
-            host: Some(host.clone()),
-            peer_id: Some(peer_id.to_owned()),
-            #[cfg(any(test, feature = "test-support"))]
-            message_queue: None,
-            #[cfg(any(test, feature = "test-support"))]
-            test_faults: None,
-        })
+        if host.attached.swap(true, Ordering::AcqRel) {
+            return Err(TalosError::new(
+                ErrorCode::Conflict,
+                "Execution entry is already attached.",
+            ));
+        }
+        Ok(ExecutionCapabilities::live(
+            crate::turns::JournalCapabilities {
+                execution_store: self.execution_store.clone(),
+                config: self.config(),
+                worktrees: self.worktrees.clone(),
+                session_gate: host.session_gate.clone(),
+                session_owner: host.session_owner(),
+                environment: self.local_environment(host)?,
+                peer_id: peer_id.to_owned(),
+            },
+            self.harnesses.clone(),
+            host.local_resources(),
+            host.finished.clone(),
+            host.clone(),
+            self.resource_bindings.attachment.clone(),
+        ))
     }
 
     pub(crate) fn retained_turns(&self) -> Vec<talos_types::AgentTurnRef> {
@@ -420,5 +381,81 @@ pub(crate) mod tests {
         drop(first);
         let reopened = build().await.unwrap();
         drop(reopened);
+    }
+
+    #[tokio::test]
+    async fn single_attachment_rejects_second_attach_and_shutdown_cancels_turn_admission() {
+        let home = tempfile::tempdir().unwrap();
+        let config = talos_config::Config::default()
+            .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().to_owned()));
+        let runtime = crate::computer::ExecutionRuntime::build(
+            config.clone(),
+            crate::computer::SessionResources {
+                attachment_reader: Arc::new(UnusedFiles),
+                tool_image_store: Arc::new(UnusedFiles),
+                session_owner: None,
+            },
+        )
+        .await
+        .unwrap();
+        let host = runtime
+            .start(talos_error::SessionOwnerKind::Server)
+            .await
+            .unwrap();
+        let capabilities = runtime
+            .execution_capabilities(&host, "11111111-1111-4111-8111-111111111111")
+            .unwrap();
+        assert!(runtime
+            .execution_capabilities(&host, "22222222-2222-4222-8222-222222222222")
+            .err()
+            .unwrap()
+            .is_code(ErrorCode::Conflict));
+
+        let storage = Arc::new(
+            talos_storage::SqliteStorage::new_with_max_connections(":memory:", 1)
+                .await
+                .unwrap(),
+        );
+        crate::test_support::run_test_migrations(storage.pool()).await;
+        let sessions = Arc::new(
+            talos_store::session::SqliteSessionStore::new(storage.clone())
+                .await
+                .unwrap(),
+        );
+        let projects = Arc::new(
+            talos_store::project::SqliteProjectStore::new(storage.clone())
+                .await
+                .unwrap(),
+        );
+        let node_store = Arc::new(talos_store::node::SqliteNodeStore::new(&storage));
+        talos_store::node::NodeStore::upsert_local(
+            node_store.as_ref(),
+            talos_types::NodeStatus::Enabled,
+            1,
+        )
+        .await
+        .unwrap();
+        let auth = Arc::new(crate::test_support::service_fixture::TestAuthService);
+        let service = crate::TalosService::with_execution_capabilities(
+            crate::NodeAccess::local(node_store, Default::default()),
+            sessions.clone(),
+            projects,
+            Arc::new(crate::TimelineEventService::new(sessions)),
+            config,
+            auth.clone(),
+            auth,
+            capabilities,
+        );
+        host.shutdown().await.unwrap();
+        let err = service
+            .start_turn(
+                &crate::Actor::regular("member-user"),
+                crate::test_support::service_fixture::request_source(),
+                crate::test_support::start_turn_request("stopped-session", "hello"),
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(err.is_code(ErrorCode::ServiceUnavailable));
     }
 }

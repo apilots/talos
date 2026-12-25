@@ -10,19 +10,18 @@ impl SubagentService {
     pub(super) fn execution(
         &self,
         caller: &AgentCaller,
-    ) -> TalosResult<(Arc<dyn crate::turns::LocalExecutionPort>, String)> {
-        let host = self
+    ) -> TalosResult<(
+        Arc<dyn crate::turns::LocalExecutionPort>,
+        Arc<crate::turns::TurnService>,
+        String,
+    )> {
+        let attachment = self
             .execution
             .as_ref()
             .ok_or_else(TalosError::authorization_denied)?;
-        let host = host.upgrade().filter(|h| !h.is_finished()).ok_or_else(|| {
-            TalosError::new(ErrorCode::ServiceUnavailable, "Execution runtime stopped")
-        })?;
-        let peer = host
-            .driver()?
-            .core
-            .active_caller_peer(&self.session, caller)?;
-        Ok((host, peer))
+        let (host, turns) = attachment.active_execution()?;
+        let peer = turns.core.active_caller_peer(&self.session, caller)?;
+        Ok((host, turns, peer))
     }
 
     pub(super) async fn send_message(
@@ -60,8 +59,8 @@ impl SubagentService {
             },
             chrono::Utc::now().timestamp(),
         )?;
-        let (host, peer) = self.execution(&request.caller)?;
-        host.driver()?
+        let (_host, turns, peer) = self.execution(&request.caller)?;
+        turns
             .admit_input(
                 AgentInputParams {
                     session_input: None,
@@ -99,10 +98,9 @@ impl SubagentService {
         else {
             return self.snapshot(&child).await;
         };
-        let (host, peer) = self.execution(&request.caller)?;
+        let (_host, turns, peer) = self.execution(&request.caller)?;
         let events = self.store.subscribe_terminal_turns();
-        let result = host
-            .driver()?
+        let result = turns
             .interrupt_turn(
                 AgentInterruptParams {
                     provider_kind: child.provider_kind,

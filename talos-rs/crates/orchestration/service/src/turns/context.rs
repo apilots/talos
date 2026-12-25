@@ -1,11 +1,12 @@
 use std::collections::HashSet;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, OnceLock, RwLock, Weak};
 
 use agent_protocol::{AgentCommandIdentity, AgentRunIntent};
 use sha2::{Digest, Sha256};
 use talos_agent::ProviderInstanceKey;
 use talos_agent_api::AgentUserInput;
 use talos_error::{ErrorCode, TalosError, TalosResult};
+use tokio_util::sync::CancellationToken;
 
 use super::session_gate::SessionGate;
 use super::TurnService;
@@ -54,48 +55,220 @@ pub(crate) type BeforeGateReleaseHook = Arc<
 
 pub(crate) trait LocalExecutionPort: Send + Sync {
     fn is_finished(&self) -> bool;
-    fn driver(&self) -> TalosResult<Arc<TurnService>>;
-    fn install_execution_driver(self: Arc<Self>, driver: Arc<TurnService>);
     fn local_resources(&self) -> LocalResourceBinder;
     fn child_resources(&self, parent: agent_protocol::AgentSessionContext) -> LocalResourceBinder;
-    fn install_automation(
-        &self,
-        automation: std::sync::Weak<crate::automation::SessionAutomationService>,
-    );
-    fn session_automation(&self) -> TalosResult<Arc<crate::automation::SessionAutomationService>>;
     fn start_automation(
         self: Arc<Self>,
         automation: Arc<crate::automation::SessionAutomationService>,
     );
 }
 
-/// Injected optional execution capabilities for `TalosService`.
-/// When `execution_store` and `harnesses` are `None` (management-only mode),
-/// management and catalog calls work while Turn requests fail with `ServiceUnavailable`.
+/// Single-use, fail-closed attachment port for scoped in-process tool/subagent/automation calls.
 #[derive(Clone, Default)]
-pub struct ExecutionCapabilities {
+pub(crate) struct ExecutionAttachment {
+    inner: Arc<ExecutionAttachmentInner>,
+}
+
+#[derive(Default)]
+struct ExecutionAttachmentInner {
+    host: OnceLock<Weak<dyn LocalExecutionPort>>,
+    turns: OnceLock<Weak<TurnService>>,
+    automation: OnceLock<Weak<crate::automation::SessionAutomationService>>,
+}
+
+impl ExecutionAttachment {
+    pub(crate) fn attach_host(&self, host: &Arc<dyn LocalExecutionPort>) -> TalosResult<()> {
+        self.inner.host.set(Arc::downgrade(host)).map_err(|_| {
+            TalosError::new(ErrorCode::Conflict, "Execution host is already installed.")
+        })
+    }
+
+    pub(crate) fn attach_turns(&self, turns: &Arc<TurnService>) -> TalosResult<()> {
+        self.inner.turns.set(Arc::downgrade(turns)).map_err(|_| {
+            TalosError::new(ErrorCode::Conflict, "Execution entry is already attached.")
+        })
+    }
+
+    pub(crate) fn attach_automation(
+        &self,
+        automation: &Arc<crate::automation::SessionAutomationService>,
+    ) -> TalosResult<()> {
+        self.inner
+            .automation
+            .set(Arc::downgrade(automation))
+            .map_err(|_| {
+                TalosError::new(
+                    ErrorCode::Conflict,
+                    "Session automation is already attached.",
+                )
+            })
+    }
+
+    pub(crate) fn is_host_bound(&self) -> bool {
+        self.inner.host.get().is_some()
+    }
+
+    pub(crate) fn ensure_host_active(&self) -> TalosResult<()> {
+        if let Some(host) = self.inner.host.get() {
+            if host.upgrade().is_none_or(|h| h.is_finished()) {
+                return Err(TalosError::new(
+                    ErrorCode::ServiceUnavailable,
+                    "Execution entry has stopped.",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn active_host(&self) -> TalosResult<Arc<dyn LocalExecutionPort>> {
+        self.inner
+            .host
+            .get()
+            .and_then(Weak::upgrade)
+            .filter(|host| !host.is_finished())
+            .ok_or_else(|| {
+                TalosError::new(
+                    ErrorCode::ServiceUnavailable,
+                    "Execution entry has stopped.",
+                )
+            })
+    }
+
+    pub(in crate::turns) fn active_execution(
+        &self,
+    ) -> TalosResult<(Arc<dyn LocalExecutionPort>, Arc<TurnService>)> {
+        let host = self.active_host()?;
+        let turns = self
+            .inner
+            .turns
+            .get()
+            .and_then(Weak::upgrade)
+            .ok_or_else(|| {
+                TalosError::new(
+                    ErrorCode::ServiceUnavailable,
+                    "Execution entry is unavailable.",
+                )
+            })?;
+        Ok((host, turns))
+    }
+
+    pub(crate) fn session_automation(
+        &self,
+    ) -> TalosResult<Arc<crate::automation::SessionAutomationService>> {
+        let _host = self.active_host()?;
+        self.inner
+            .automation
+            .get()
+            .and_then(Weak::upgrade)
+            .ok_or_else(|| {
+                TalosError::new(
+                    ErrorCode::ServiceUnavailable,
+                    "Session automation is unavailable.",
+                )
+            })
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct JournalCapabilities {
+    pub(crate) execution_store: Arc<talos_store::SqliteExecutionStore>,
+    pub(crate) config: Arc<RwLock<talos_config::Config>>,
+    pub(crate) worktrees: Arc<crate::workspace::WorktreeService>,
+    pub(crate) session_gate: SessionGate,
+    pub(crate) session_owner: talos_run_control::SessionOwner,
+    pub(crate) environment: Arc<dyn agent_protocol::NodeEnvironment>,
+    pub(crate) peer_id: String,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Clone, Default)]
+pub(crate) struct TestExecutionCapabilities {
     pub(crate) execution_store: Option<Arc<talos_store::SqliteExecutionStore>>,
     pub(crate) harnesses: Option<crate::agents::InstanceHarnesses>,
     pub(crate) management_targets: Option<Arc<HashSet<ProviderInstanceKey>>>,
     pub(crate) config: Option<Arc<RwLock<talos_config::Config>>>,
     pub(crate) worktrees: Option<Arc<crate::workspace::WorktreeService>>,
-    pub(crate) resource_binder: Option<LocalResourceBinder>,
     pub(crate) session_gate: Option<SessionGate>,
     pub(crate) session_owner: Option<talos_run_control::SessionOwner>,
     pub(crate) environment: Option<Arc<dyn agent_protocol::NodeEnvironment>>,
-    pub(crate) host: Option<Arc<dyn LocalExecutionPort>>,
     pub(crate) peer_id: Option<String>,
-    #[cfg(any(test, feature = "test-support"))]
     pub(crate) message_queue: Option<crate::turns::queue::SessionMessageQueueService>,
-    #[cfg(any(test, feature = "test-support"))]
     pub(crate) test_faults: Option<Arc<crate::test_support::runtime::TestExecutionFaults>>,
+}
+
+#[derive(Clone)]
+pub(crate) enum ExecutionMode {
+    Bare,
+    Management {
+        environment: Arc<dyn agent_protocol::NodeEnvironment>,
+    },
+    ManagementJournal {
+        journal: JournalCapabilities,
+        management_targets: Arc<HashSet<ProviderInstanceKey>>,
+    },
+    Live {
+        journal: JournalCapabilities,
+        harnesses: crate::agents::InstanceHarnesses,
+        resource_binder: LocalResourceBinder,
+        stopped: CancellationToken,
+        host: Arc<dyn LocalExecutionPort>,
+        host_attachment: ExecutionAttachment,
+    },
+    #[cfg(any(test, feature = "test-support"))]
+    TestFixture(Box<TestExecutionCapabilities>),
+}
+
+/// Validated execution capabilities for `TalosService`.
+/// Non-live modes serve management/catalog endpoints without starting Providers or creating journals.
+#[derive(Clone)]
+pub struct ExecutionCapabilities {
+    pub(crate) mode: ExecutionMode,
+}
+
+impl Default for ExecutionCapabilities {
+    fn default() -> Self {
+        Self {
+            mode: ExecutionMode::Bare,
+        }
+    }
 }
 
 impl ExecutionCapabilities {
     pub fn with_environment(environment: Arc<dyn agent_protocol::NodeEnvironment>) -> Self {
         Self {
-            environment: Some(environment),
-            ..Self::default()
+            mode: ExecutionMode::Management { environment },
+        }
+    }
+
+    pub(crate) fn management_journal(
+        journal: JournalCapabilities,
+        management_targets: Arc<HashSet<ProviderInstanceKey>>,
+    ) -> Self {
+        Self {
+            mode: ExecutionMode::ManagementJournal {
+                journal,
+                management_targets,
+            },
+        }
+    }
+
+    pub(crate) fn live(
+        journal: JournalCapabilities,
+        harnesses: crate::agents::InstanceHarnesses,
+        resource_binder: LocalResourceBinder,
+        stopped: CancellationToken,
+        host: Arc<dyn LocalExecutionPort>,
+        host_attachment: ExecutionAttachment,
+    ) -> Self {
+        Self {
+            mode: ExecutionMode::Live {
+                journal,
+                harnesses,
+                resource_binder,
+                stopped,
+                host,
+                host_attachment,
+            },
         }
     }
 
@@ -127,14 +300,185 @@ impl ExecutionCapabilities {
             .data_dir
             .clone();
         Self {
-            execution_store: Some(execution_store),
-            harnesses: Some(crate::agents::InstanceHarnesses::new(vec![(key, harness)])),
-            config: Some(config),
-            worktrees: Some(worktrees),
-            session_gate: Some(SessionGate::new(data_dir.join("execution-admission"))),
-            environment: Some(environment),
-            peer_id: Some(peer_id.into()),
-            ..Self::default()
+            mode: ExecutionMode::TestFixture(Box::new(TestExecutionCapabilities {
+                execution_store: Some(execution_store),
+                harnesses: Some(crate::agents::InstanceHarnesses::new(vec![(key, harness)])),
+                config: Some(config),
+                worktrees: Some(worktrees),
+                session_gate: Some(SessionGate::new(data_dir.join("execution-admission"))),
+                environment: Some(environment),
+                peer_id: Some(peer_id.into()),
+                ..Default::default()
+            })),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn from_test_fixture(fixture: TestExecutionCapabilities) -> Self {
+        Self {
+            mode: ExecutionMode::TestFixture(Box::new(fixture)),
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn test_fixture(&self) -> Option<&TestExecutionCapabilities> {
+        match &self.mode {
+            ExecutionMode::TestFixture(fixture) => Some(fixture),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_fixture_mut(&mut self) -> &mut TestExecutionCapabilities {
+        if !matches!(self.mode, ExecutionMode::TestFixture(_)) {
+            let previous = std::mem::replace(&mut self.mode, ExecutionMode::Bare);
+            let fixture = match previous {
+                ExecutionMode::Bare => TestExecutionCapabilities::default(),
+                ExecutionMode::Management { environment } => TestExecutionCapabilities {
+                    environment: Some(environment),
+                    ..Default::default()
+                },
+                _ => unreachable!("test_fixture_mut only promotes Bare or Management capabilities"),
+            };
+            self.mode = ExecutionMode::TestFixture(Box::new(fixture));
+        }
+        match &mut self.mode {
+            ExecutionMode::TestFixture(fixture) => fixture,
+            _ => unreachable!(),
+        }
+    }
+
+    fn journal(&self) -> Option<&JournalCapabilities> {
+        match &self.mode {
+            ExecutionMode::ManagementJournal { journal, .. }
+            | ExecutionMode::Live { journal, .. } => Some(journal),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn execution_store(&self) -> Option<&Arc<talos_store::SqliteExecutionStore>> {
+        self.journal().map(|j| &j.execution_store).or_else(|| {
+            #[cfg(any(test, feature = "test-support"))]
+            {
+                self.test_fixture().and_then(|f| f.execution_store.as_ref())
+            }
+            #[cfg(not(any(test, feature = "test-support")))]
+            None
+        })
+    }
+
+    pub(crate) fn harnesses(&self) -> Option<&crate::agents::InstanceHarnesses> {
+        match &self.mode {
+            ExecutionMode::Live { harnesses, .. } => Some(harnesses),
+            #[cfg(any(test, feature = "test-support"))]
+            ExecutionMode::TestFixture(f) => f.harnesses.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn management_targets(&self) -> Option<&Arc<HashSet<ProviderInstanceKey>>> {
+        match &self.mode {
+            ExecutionMode::ManagementJournal {
+                management_targets, ..
+            } => Some(management_targets),
+            #[cfg(any(test, feature = "test-support"))]
+            ExecutionMode::TestFixture(f) => f.management_targets.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn config(&self) -> Option<&Arc<RwLock<talos_config::Config>>> {
+        self.journal().map(|j| &j.config).or_else(|| {
+            #[cfg(any(test, feature = "test-support"))]
+            {
+                self.test_fixture().and_then(|f| f.config.as_ref())
+            }
+            #[cfg(not(any(test, feature = "test-support")))]
+            None
+        })
+    }
+
+    pub(crate) fn worktrees(&self) -> Option<&Arc<crate::workspace::WorktreeService>> {
+        self.journal().map(|j| &j.worktrees).or_else(|| {
+            #[cfg(any(test, feature = "test-support"))]
+            {
+                self.test_fixture().and_then(|f| f.worktrees.as_ref())
+            }
+            #[cfg(not(any(test, feature = "test-support")))]
+            None
+        })
+    }
+
+    pub(crate) fn session_gate(&self) -> SessionGate {
+        if let Some(journal) = self.journal() {
+            return journal.session_gate.clone();
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(fixture) = self.test_fixture() {
+            return fixture.session_gate.clone().unwrap_or_else(|| {
+                fixture
+                    .config
+                    .as_ref()
+                    .map_or_else(SessionGate::ephemeral, |cfg| {
+                        let data_dir = cfg
+                            .read()
+                            .expect("Execution config lock")
+                            .talos_paths()
+                            .data_dir
+                            .clone();
+                        SessionGate::new(data_dir.join("execution-admission"))
+                    })
+            });
+        }
+        SessionGate::ephemeral()
+    }
+
+    pub(crate) fn session_owner(&self) -> Option<&talos_run_control::SessionOwner> {
+        self.journal().map(|j| &j.session_owner).or_else(|| {
+            #[cfg(any(test, feature = "test-support"))]
+            {
+                self.test_fixture().and_then(|f| f.session_owner.as_ref())
+            }
+            #[cfg(not(any(test, feature = "test-support")))]
+            None
+        })
+    }
+
+    pub(crate) fn environment(&self) -> Option<&Arc<dyn agent_protocol::NodeEnvironment>> {
+        match &self.mode {
+            ExecutionMode::Management { environment } => Some(environment),
+            ExecutionMode::ManagementJournal { journal, .. }
+            | ExecutionMode::Live { journal, .. } => Some(&journal.environment),
+            #[cfg(any(test, feature = "test-support"))]
+            ExecutionMode::TestFixture(f) => f.environment.as_ref(),
+            ExecutionMode::Bare => None,
+        }
+    }
+
+    pub(crate) fn peer_id(&self) -> Option<&str> {
+        self.journal().map(|j| j.peer_id.as_str()).or_else(|| {
+            #[cfg(any(test, feature = "test-support"))]
+            {
+                self.test_fixture().and_then(|f| f.peer_id.as_deref())
+            }
+            #[cfg(not(any(test, feature = "test-support")))]
+            None
+        })
+    }
+
+    pub(crate) fn host(&self) -> Option<&Arc<dyn LocalExecutionPort>> {
+        match &self.mode {
+            ExecutionMode::Live { host, .. } => Some(host),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn host_attachment(&self) -> Option<&ExecutionAttachment> {
+        match &self.mode {
+            ExecutionMode::Live {
+                host_attachment, ..
+            } => Some(host_attachment),
+            _ => None,
         }
     }
 }

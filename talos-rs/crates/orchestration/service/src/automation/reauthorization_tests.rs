@@ -222,7 +222,7 @@ impl HostFixture {
         let binder: LocalResourceBinder =
             Arc::new(|_| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) }));
         let host = Arc::new(ExecutionHost {
-            driver: Default::default(),
+            attached: std::sync::atomic::AtomicBool::new(true),
             session_owner: talos_run_control::SessionOwner::new(
                 data_dir.join("session-locks"),
                 talos_error::SessionOwnerKind::Server,
@@ -233,23 +233,32 @@ impl HostFixture {
             resources: None,
             finished: tokio_util::sync::CancellationToken::new(),
             kind: talos_error::SessionOwnerKind::Server,
-            automation: Default::default(),
             scheduler_stop: tokio_util::sync::CancellationToken::new(),
             scheduler: std::sync::Mutex::new(None),
         });
         let peer = uuid::Uuid::new_v4().to_string();
-        let capabilities = crate::turns::ExecutionCapabilities {
-            execution_store: Some(store.clone()),
-            harnesses: Some(harnesses),
-            config: Some(settings.clone()),
-            resource_binder: Some(binder.clone()),
-            session_gate: Some(session_gate),
-            session_owner: Some(host.session_owner()),
-            environment: Some(manager.clone()),
-            host: Some(host.clone()),
-            peer_id: Some(peer),
-            ..Default::default()
-        };
+        let attachment = crate::turns::ExecutionAttachment::default();
+        let host_port: Arc<dyn crate::turns::LocalExecutionPort> = host.clone();
+        attachment.attach_host(&host_port).unwrap();
+        let capabilities = crate::turns::ExecutionCapabilities::live(
+            crate::turns::JournalCapabilities {
+                execution_store: store.clone(),
+                config: settings.clone(),
+                worktrees: Arc::new(crate::workspace::WorktreeService::new(
+                    store.clone(),
+                    home.to_owned(),
+                )),
+                session_gate,
+                session_owner: host.session_owner(),
+                environment: manager.clone(),
+                peer_id: peer,
+            },
+            harnesses,
+            binder.clone(),
+            host.finished.clone(),
+            host.clone(),
+            attachment,
+        );
         let storage = Arc::new(
             SqliteStorage::new_with_max_connections(&db_path.to_string_lossy(), 1)
                 .await

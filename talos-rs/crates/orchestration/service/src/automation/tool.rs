@@ -3,19 +3,14 @@ use agent_protocol::AgentSessionContext;
 use talos_tools::{AutomationControl, AutomationControlFuture};
 
 pub(crate) struct ModelControl {
-    pub(crate) host: Weak<dyn crate::turns::LocalExecutionPort>,
+    pub(crate) attachment: crate::turns::ExecutionAttachment,
     pub(crate) session: AgentSessionContext,
     pub(crate) owner: Option<String>,
 }
 impl AutomationControl for ModelControl {
     fn execute(&self, request: AutomationModelRequest) -> AutomationControlFuture<'_> {
         Box::pin(async move {
-            let host = self
-                .host
-                .upgrade()
-                .filter(|h| !h.is_finished())
-                .ok_or_else(TalosError::authorization_denied)?;
-            let automation = host.session_automation()?;
+            let automation = self.attachment.session_automation()?;
             automation
                 .execute_model(&self.session, self.owner.as_deref(), request)
                 .await

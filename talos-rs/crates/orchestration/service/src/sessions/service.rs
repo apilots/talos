@@ -56,23 +56,22 @@ impl SessionService {
             session_store,
             project_store,
             nodes,
-            environment: capabilities.environment.clone(),
-            worktrees: capabilities.worktrees.clone(),
-            execution_store: capabilities.execution_store.clone(),
-            harnesses: capabilities.harnesses.clone(),
-            management_targets: capabilities.management_targets.clone(),
-            session_gate: capabilities
-                .session_gate
-                .clone()
-                .unwrap_or_else(crate::turns::SessionGate::ephemeral),
-            session_owner: Arc::new(RwLock::new(capabilities.session_owner.clone())),
+            environment: capabilities.environment().cloned(),
+            worktrees: capabilities.worktrees().cloned(),
+            execution_store: capabilities.execution_store().cloned(),
+            harnesses: capabilities.harnesses().cloned(),
+            management_targets: capabilities.management_targets().cloned(),
+            session_gate: capabilities.session_gate(),
+            session_owner: Arc::new(RwLock::new(capabilities.session_owner().cloned())),
             ownership: Arc::new(RwLock::new(
                 execution_boundary::SessionExecutionOwnership::with_peer(
-                    capabilities.peer_id.clone(),
+                    capabilities.peer_id().map(str::to_owned),
                 ),
             )),
             #[cfg(any(test, feature = "test-support"))]
-            test_faults: capabilities.test_faults.clone(),
+            test_faults: capabilities
+                .test_fixture()
+                .and_then(|fixture| fixture.test_faults.clone()),
         }
     }
 

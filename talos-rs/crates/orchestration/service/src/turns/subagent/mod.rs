@@ -28,7 +28,7 @@ const MAX_AGENT_TREE_RESPONSE_BYTES: usize = 32 * 1024;
 pub(crate) struct SubagentService {
     pub(crate) store: Arc<SqliteExecutionStore>,
     pub(crate) session: AgentSessionContext,
-    pub(crate) execution: Option<std::sync::Weak<dyn crate::turns::LocalExecutionPort>>,
+    pub(crate) execution: Option<crate::turns::ExecutionAttachment>,
 }
 
 impl AgentControl for SubagentService {

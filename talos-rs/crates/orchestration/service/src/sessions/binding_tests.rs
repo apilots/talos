@@ -38,7 +38,7 @@ async fn session_uses_local_catalog_and_saved_workspace_after_default_changes() 
             ))),
     );
     let mut capabilities = crate::turns::ExecutionCapabilities::with_environment(environment);
-    capabilities.execution_store = Some(history);
+    capabilities.test_fixture_mut().execution_store = Some(history);
     let storage = talos_store::in_memory_storage_with_max_connections(5)
         .await
         .unwrap();

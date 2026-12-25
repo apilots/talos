@@ -237,15 +237,13 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
         &capabilities,
     ));
     let events = Arc::new(crate::TimelineEventService::new(session_store));
-    let turns = Arc::new(crate::turns::TurnService::new(
+    let driver = Arc::new(crate::turns::TurnService::new(
         capabilities,
         events,
         sessions,
         Default::default(),
     ));
-    turns.delivery.disable_product_delivery();
-    host.install_driver(turns);
-    let driver = host.execution().unwrap();
+    driver.delivery.disable_product_delivery();
     for (id, kind) in providers {
         if default_provider_command(kind).is_none() {
             continue;

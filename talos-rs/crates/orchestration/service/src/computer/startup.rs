@@ -205,24 +205,17 @@ impl ExecutionManagement {
     }
 
     pub fn execution_capabilities(&self) -> crate::turns::ExecutionCapabilities {
-        crate::turns::ExecutionCapabilities {
-            execution_store: Some(self.store.clone()),
-            harnesses: None,
-            management_targets: Some(self.management_targets.clone()),
-            config: Some(self.config.clone()),
-            worktrees: Some(self.worktrees.clone()),
-            resource_binder: Some(Arc::new(|_| {
-                Box::pin(async { Err(TalosError::authorization_denied()) })
-            })),
-            session_gate: Some(self.session_gate.clone()),
-            session_owner: Some(self.session_owner.clone()),
-            environment: Some(self.local_environment()),
-            host: None,
-            peer_id: Some(self.coordinator.clone()),
-            #[cfg(any(test, feature = "test-support"))]
-            message_queue: None,
-            #[cfg(any(test, feature = "test-support"))]
-            test_faults: None,
-        }
+        crate::turns::ExecutionCapabilities::management_journal(
+            crate::turns::JournalCapabilities {
+                execution_store: self.store.clone(),
+                config: self.config.clone(),
+                worktrees: self.worktrees.clone(),
+                session_gate: self.session_gate.clone(),
+                session_owner: self.session_owner.clone(),
+                environment: self.local_environment(),
+                peer_id: self.coordinator.clone(),
+            },
+            self.management_targets.clone(),
+        )
     }
 }

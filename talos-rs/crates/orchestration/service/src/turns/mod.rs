@@ -34,11 +34,14 @@ mod user_action_resume;
 pub(crate) use bound::BoundSession;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use context::BeforeGateReleaseHook;
+#[cfg(test)]
+pub(crate) use context::TestExecutionCapabilities;
 pub(crate) use context::{
     admission_conflict, retry_idempotency_key, start_turn_hash, turn_submission_hash,
-    validate_retry_request, LocalExecutionPort, MaintenanceBeforeCommit, PreparedTurnSubmission,
-    QueueBeforeCommit, QueueResourceBinder, SettingsRefreshOutcome, StartTurnPatch,
-    TurnBeforeCommit, TurnRetryParams, TurnSubmission,
+    validate_retry_request, ExecutionAttachment, ExecutionMode, JournalCapabilities,
+    LocalExecutionPort, MaintenanceBeforeCommit, PreparedTurnSubmission, QueueBeforeCommit,
+    QueueResourceBinder, SettingsRefreshOutcome, StartTurnPatch, TurnBeforeCommit, TurnRetryParams,
+    TurnSubmission,
 };
 pub use context::{ExecutionCapabilities, LocalResourceBinder};
 pub(crate) use delivery::DeliveryTracker;

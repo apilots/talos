@@ -49,8 +49,7 @@ type LocalResolver = Arc<
 >;
 #[derive(Clone)]
 pub(crate) struct ResourceBindings {
-    pub(crate) host:
-        Arc<std::sync::OnceLock<std::sync::Weak<dyn crate::turns::LocalExecutionPort>>>,
+    pub(crate) attachment: crate::turns::ExecutionAttachment,
     pub(crate) files: Arc<std::sync::OnceLock<Arc<crate::file::FileService>>>,
     history: Arc<crate::turns::history::ExecutionHistory>,
     active: Arc<RwLock<HashMap<Key, BoundResources>>>,
@@ -59,7 +58,7 @@ pub(crate) struct ResourceBindings {
 impl ResourceBindings {
     pub(crate) fn new(history: Arc<crate::turns::history::ExecutionHistory>) -> Self {
         Self {
-            host: Arc::default(),
+            attachment: Default::default(),
             files: Arc::default(),
             history,
             active: Arc::default(),
@@ -102,12 +101,15 @@ impl ResourceBindings {
                         Arc::new(crate::turns::subagent::SubagentService {
                             store: bindings.history.0.clone(),
                             session: context.clone(),
-                            execution: bindings.host.get().cloned(),
+                            execution: bindings
+                                .attachment
+                                .is_host_bound()
+                                .then(|| bindings.attachment.clone()),
                         }) as Arc<dyn talos_tools::AgentControl>
                     }),
-                    automation: bindings.host.get().map(|host| {
+                    automation: bindings.attachment.is_host_bound().then(|| {
                         Arc::new(crate::automation::tool::ModelControl {
-                            host: host.clone(),
+                            attachment: bindings.attachment.clone(),
                             session: context.clone(),
                             owner: resources.product.session_owner,
                         }) as Arc<dyn talos_tools::AutomationControl>
@@ -122,9 +124,7 @@ impl ResourceBindings {
         node_id: &str,
         context: &AgentSessionContext,
     ) -> TalosResult<Box<dyn Send>> {
-        if let Some(host) = self.host.get().and_then(std::sync::Weak::upgrade) {
-            host.driver()?.core.ensure_active()?;
-        }
+        self.attachment.ensure_host_active()?;
         let local = self
             .local
             .read()

@@ -157,10 +157,6 @@ impl TurnService {
         Ok(())
     }
 
-    pub(crate) fn stop(&self) {
-        self.core.stop();
-    }
-
     pub(crate) fn begin_execution_drain(&self) {
         self.delivery.begin_drain();
     }

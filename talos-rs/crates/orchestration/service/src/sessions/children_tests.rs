@@ -374,8 +374,8 @@ async fn replayed_spawn_projects_child_history_before_the_first_page_request() {
     let event_service = Arc::new(
         crate::TimelineEventService::new(services.store.clone()).with_readers(
             services.store.clone(),
-            services.capabilities.execution_store.clone(),
-            services.capabilities.environment.clone(),
+            services.capabilities.execution_store().cloned(),
+            services.capabilities.environment().cloned(),
         ),
     );
     let turns = Arc::new(crate::turns::TurnService::new(

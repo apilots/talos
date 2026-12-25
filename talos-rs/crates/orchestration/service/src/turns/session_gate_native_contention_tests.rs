@@ -270,19 +270,19 @@ async fn native_history_and_native_fork_source_exclude_via_session_gate() {
     let stopped = tokio_util::sync::CancellationToken::new();
     let local_env = crate::computer::local_environment::LocalEnvironment::build(
         Arc::new(NativeTestEnv {
-            inner: capabilities.environment.take().unwrap(),
-            harnesses: capabilities.harnesses.clone().unwrap(),
-            config: capabilities.config.clone().unwrap(),
+            inner: capabilities.test_fixture_mut().environment.take().unwrap(),
+            harnesses: capabilities.harnesses().cloned().unwrap(),
+            config: capabilities.config().cloned().unwrap(),
             session_owner: owner.clone(),
         }),
-        capabilities.session_gate.clone().unwrap(),
+        capabilities.session_gate(),
         Some(journal.clone()),
         owner.clone(),
         stopped,
         false,
     );
-    capabilities.environment = Some(local_env);
-    let peer = capabilities.peer_id.clone().unwrap();
+    capabilities.test_fixture_mut().environment = Some(local_env);
+    let peer = capabilities.peer_id().unwrap().to_owned();
     let event_service = Arc::new(TimelineEventService::new(store.clone()));
     let auth = Arc::new(TestAuthService);
     let service = Arc::new(TalosService::with_execution_capabilities(

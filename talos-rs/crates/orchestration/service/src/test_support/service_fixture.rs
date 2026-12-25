@@ -453,7 +453,7 @@ pub(crate) async fn test_application_with_execution_storage(
                 }
             })
         }));
-        capabilities.test_faults = Some(Arc::new(faults));
+        capabilities.test_fixture_mut().test_faults = Some(Arc::new(faults));
     }
     if environment.is_none() {
         let file_operator = opendal::Operator::new(opendal::services::Memory::default())
@@ -475,8 +475,9 @@ pub(crate) async fn test_application_with_execution_storage(
             journal.clone(),
             config.talos_paths().talos_home.clone(),
         ));
-        capabilities.worktrees = Some(worktrees.clone());
-        capabilities.environment = Some(Arc::new(
+        let fixture = capabilities.test_fixture_mut();
+        fixture.worktrees = Some(worktrees.clone());
+        fixture.environment = Some(Arc::new(
             crate::computer::Manager::new(
                 Arc::new(std::sync::RwLock::new(config.clone())),
                 Some(std::env::temp_dir()),
@@ -486,7 +487,7 @@ pub(crate) async fn test_application_with_execution_storage(
             .with_worktrees(worktrees),
         ));
     }
-    let peer_id = capabilities.peer_id.clone().unwrap();
+    let peer_id = capabilities.peer_id().unwrap().to_owned();
     let mut service = TalosService::with_execution_capabilities(
         nodes,
         store.clone(),

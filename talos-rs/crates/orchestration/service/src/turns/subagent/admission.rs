@@ -27,8 +27,7 @@ impl SubagentService {
     async fn spawn_owned(&self, request: SpawnSubagentRequest) -> TalosResult<SubagentSpawnResult> {
         let caller = self.authorize_caller(&request.caller).await?;
         let path = caller.path.join(&request.task_name)?;
-        let (host, peer) = self.execution(&request.caller)?;
-        let execution = host.driver()?;
+        let (_host, execution, peer) = self.execution(&request.caller)?;
         let limit = execution.core.subagent_depth();
         if path.depth() > limit {
             return Err(TalosError::new(
@@ -170,8 +169,7 @@ impl SubagentService {
         prompt: String,
     ) -> TalosResult<talos_types::AgentTurnRef> {
         let authorized = self.authorize_caller(caller).await?;
-        let (host, peer) = self.execution(caller)?;
-        let execution = host.driver()?;
+        let (host, execution, peer) = self.execution(caller)?;
         let parent = execution.core.child_parent(&self.session, &peer)?;
         let mut context = parent.context().clone();
         context.session.session_id = child.subagent.session_id.clone();

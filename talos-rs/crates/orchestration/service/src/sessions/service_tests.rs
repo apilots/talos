@@ -274,7 +274,7 @@ async fn runtime_config_reload_changes_new_session_default_model() {
             .with_execution_history(history.clone()),
     );
     let mut capabilities = crate::turns::ExecutionCapabilities::with_environment(environment);
-    capabilities.execution_store = Some(history);
+    capabilities.test_fixture_mut().execution_store = Some(history);
     let service = super::SessionService::new(
         Arc::new(SqliteSessionStore::in_memory().await.unwrap()),
         Arc::new(SqliteProjectStore::in_memory().await.unwrap()),
@@ -326,7 +326,7 @@ async fn requested_session_model_wins_when_provider_is_unchanged() {
             .with_execution_history(history.clone()),
     );
     let mut capabilities = crate::turns::ExecutionCapabilities::with_environment(environment);
-    capabilities.execution_store = Some(history);
+    capabilities.test_fixture_mut().execution_store = Some(history);
     let service = super::SessionService::new(
         Arc::new(SqliteSessionStore::in_memory().await.unwrap()),
         Arc::new(SqliteProjectStore::in_memory().await.unwrap()),
@@ -428,7 +428,7 @@ async fn existing_session_keeps_persisted_selection_when_default_changes() {
     let manager = crate::computer::Manager::new(config.clone(), Some(home.path().to_owned()))
         .with_execution_history(history.clone());
     let mut capabilities = crate::turns::ExecutionCapabilities::with_environment(Arc::new(manager));
-    capabilities.execution_store = Some(history);
+    capabilities.test_fixture_mut().execution_store = Some(history);
     let (sessions, projects) = sqlite_stores().await;
     let service = super::SessionService::new(sessions, projects, None, &capabilities);
     let original = service

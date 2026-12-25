@@ -129,7 +129,7 @@ async fn build_contention_harness(
             None,
         )
         .await;
-    let peer = capabilities.peer_id.clone().unwrap();
+    let peer = capabilities.peer_id().unwrap().to_owned();
     let barriers = Arc::new(CoordinatorBarriers::default());
     let mut faults = crate::test_support::runtime::TestExecutionFaults {
         admission_fault: base_faults.admission_fault.clone(),
@@ -139,7 +139,7 @@ async fn build_contention_harness(
         ..Default::default()
     };
     let read_barriers = barriers.clone();
-    let expected_gate = capabilities.session_gate.clone().unwrap();
+    let expected_gate = capabilities.session_gate();
     let gate_for_read = expected_gate.clone();
     faults.pause_read_state = Some(Arc::new(move |session: &AgentSessionContext| {
         let barriers = read_barriers.clone();
@@ -201,7 +201,7 @@ async fn build_contention_harness(
         .unwrap()
         .path()
         .join("execution-admission");
-    capabilities.test_faults = Some(Arc::new(faults));
+    capabilities.test_fixture_mut().test_faults = Some(Arc::new(faults));
     let event_service = Arc::new(TimelineEventService::new(store.clone()));
     let auth = Arc::new(TestAuthService);
     let service = Arc::new(TalosService::with_execution_capabilities(

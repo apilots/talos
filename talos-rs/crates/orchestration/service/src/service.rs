@@ -163,11 +163,8 @@ impl TalosService {
         base_config: TalosConfig,
         auth_service: Arc<dyn AuthService>,
         user_service: Arc<dyn UserService>,
-        mut capabilities: crate::turns::ExecutionCapabilities,
+        capabilities: crate::turns::ExecutionCapabilities,
     ) -> Self {
-        if capabilities.session_gate.is_none() {
-            capabilities.session_gate = Some(crate::turns::SessionGate::ephemeral());
-        }
         let nodes = nodes.into();
         let sessions = Arc::new(SessionService::new(
             session_store.clone(),
@@ -177,8 +174,8 @@ impl TalosService {
         ));
         let event_service = Arc::new(event_service.with_readers(
             session_store.clone(),
-            capabilities.execution_store.clone(),
-            capabilities.environment.clone(),
+            capabilities.execution_store().cloned(),
+            capabilities.environment().cloned(),
         ));
         let execution_gate = nodes.admission_gates();
         let projects = Arc::new(ProjectService::new(project_store.clone()));
@@ -188,18 +185,16 @@ impl TalosService {
             Some(nodes.clone()),
             &capabilities,
         );
-        let execution_host = capabilities.host.clone();
-        let execution_store = capabilities.execution_store.clone();
-        let environment = capabilities.environment.clone();
+        let execution_host = capabilities.host().cloned();
+        let host_attachment = capabilities.host_attachment().cloned();
+        let execution_store = capabilities.execution_store().cloned();
+        let environment = capabilities.environment().cloned();
         let turns = Arc::new(TurnService::new(
             capabilities,
             event_service.clone(),
             sessions.clone(),
             execution_gate.clone(),
         ));
-        if let Some(host) = &execution_host {
-            host.clone().install_execution_driver(turns.clone());
-        }
         let session_automation = execution_store.map(|store| {
             Arc::new(crate::automation::SessionAutomationService::new(
                 talos_store::SqliteExecutionAutomationStore::new(store.clone()),
@@ -209,8 +204,17 @@ impl TalosService {
                 crate::automation::local_skills(environment),
             ))
         });
-        if let (Some(host), Some(automation)) = (&execution_host, &session_automation) {
-            host.install_automation(Arc::downgrade(automation));
+        if let Some(attachment) = &host_attachment {
+            if let Err(error) = attachment.attach_turns(&turns) {
+                panic!("execution host allows only one attached TurnService: {error}");
+            }
+            if let Some(automation) = &session_automation {
+                if let Err(error) = attachment.attach_automation(automation) {
+                    panic!(
+                        "execution host allows only one attached SessionAutomationService: {error}"
+                    );
+                }
+            }
         }
         let files = Arc::new(FileGateway::new(
             base_config.storage.files.limits.clone(),

@@ -270,21 +270,20 @@ pub(crate) async fn execution_capabilities_with_provider<P: talos_agent::AgentPr
         )
     });
     let peer_id = uuid::Uuid::new_v4().to_string();
-    let capabilities = crate::turns::ExecutionCapabilities {
-        execution_store: Some(store.clone()),
-        harnesses: Some(crate::agents::InstanceHarnesses::new(harnesses)),
-        management_targets: None,
-        config: Some(config_lock),
-        worktrees: Some(worktrees),
-        resource_binder: None,
-        session_gate: Some(session_gate),
-        session_owner: None,
-        environment: Some(environment),
-        host: None,
-        peer_id: Some(peer_id),
-        message_queue: Some(queue),
-        test_faults: Some(faults.clone()),
-    };
+    let capabilities = crate::turns::ExecutionCapabilities::from_test_fixture(
+        crate::turns::TestExecutionCapabilities {
+            execution_store: Some(store.clone()),
+            harnesses: Some(crate::agents::InstanceHarnesses::new(harnesses)),
+            config: Some(config_lock),
+            worktrees: Some(worktrees),
+            session_gate: Some(session_gate),
+            environment: Some(environment),
+            peer_id: Some(peer_id),
+            message_queue: Some(queue),
+            test_faults: Some(faults.clone()),
+            ..Default::default()
+        },
+    );
     (capabilities, store, faults)
 }
 

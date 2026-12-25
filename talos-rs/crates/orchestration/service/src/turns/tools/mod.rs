@@ -23,15 +23,14 @@ const CURSOR_VERSION: u8 = 1;
 
 pub(crate) struct SessionToolControl {
     pub(crate) store: Arc<SqliteExecutionStore>,
-    pub(crate) host:
-        Arc<std::sync::OnceLock<std::sync::Weak<dyn crate::turns::LocalExecutionPort>>>,
+    pub(crate) attachment: crate::turns::ExecutionAttachment,
 }
 
 #[cfg(test)]
 impl SessionToolControl {
     pub(crate) fn for_test(store: Arc<SqliteExecutionStore>) -> Self {
         Self {
-            host: Arc::default(),
+            attachment: Default::default(),
             store,
         }
     }

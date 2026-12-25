@@ -46,7 +46,7 @@ async fn bound_driver(
             None,
         )
         .await;
-    let peer = capabilities.peer_id.clone().unwrap();
+    let peer = capabilities.peer_id().unwrap().to_owned();
     let sessions = Arc::new(crate::sessions::SessionService::new(
         store.clone(),
         Arc::new(SqliteProjectStore::new(storage).await.unwrap()),
@@ -55,8 +55,8 @@ async fn bound_driver(
     ));
     let events = TimelineEventService::new(store.clone()).with_readers(
         store.clone(),
-        capabilities.execution_store.clone(),
-        capabilities.environment.clone(),
+        capabilities.execution_store().cloned(),
+        capabilities.environment().cloned(),
     );
     sessions.set_coordinator_id(peer.clone());
     let turns = Arc::new(crate::turns::TurnService::new(

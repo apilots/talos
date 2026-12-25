@@ -217,21 +217,19 @@ async fn title_reconciliation_fixture(
     );
     let key = talos_agent::ProviderInstanceKey::Shared(talos_types::AgentProviderKind::Kernel);
     let peer_id = uuid::Uuid::new_v4().to_string();
-    let capabilities = crate::turns::ExecutionCapabilities {
-        execution_store: Some(journal.clone()),
-        harnesses: Some(crate::agents::InstanceHarnesses::new(vec![(key, harness)])),
-        management_targets: None,
-        config: Some(Arc::new(std::sync::RwLock::new(config.clone()))),
-        worktrees: Some(worktrees),
-        resource_binder: None,
-        session_gate: Some(session_gate),
-        session_owner: Some(talos_run_control::SessionOwner::new(locks_dir, owner_kind)),
-        environment: Some(environment),
-        host: None,
-        peer_id: Some(peer_id.clone()),
-        message_queue: None,
-        test_faults: None,
-    };
+    let capabilities = crate::turns::ExecutionCapabilities::from_test_fixture(
+        crate::turns::TestExecutionCapabilities {
+            execution_store: Some(journal.clone()),
+            harnesses: Some(crate::agents::InstanceHarnesses::new(vec![(key, harness)])),
+            config: Some(Arc::new(std::sync::RwLock::new(config.clone()))),
+            worktrees: Some(worktrees),
+            session_gate: Some(session_gate),
+            session_owner: Some(talos_run_control::SessionOwner::new(locks_dir, owner_kind)),
+            environment: Some(environment),
+            peer_id: Some(peer_id.clone()),
+            ..Default::default()
+        },
+    );
     std::mem::forget(dir);
     std::mem::forget(gate_dir);
     let auth = Arc::new(TestAuthService);

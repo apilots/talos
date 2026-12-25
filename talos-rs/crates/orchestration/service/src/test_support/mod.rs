@@ -316,9 +316,10 @@ mod unit_helpers {
             .with_worktrees(worktrees.clone()),
         );
         let mut capabilities = crate::turns::ExecutionCapabilities::with_environment(environment);
-        capabilities.worktrees = Some(worktrees);
-        capabilities.execution_store = Some(store.clone());
-        capabilities.management_targets = Some(std::sync::Arc::new(
+        let fixture = capabilities.test_fixture_mut();
+        fixture.worktrees = Some(worktrees);
+        fixture.execution_store = Some(store.clone());
+        fixture.management_targets = Some(std::sync::Arc::new(
             talos_types::AgentProviderKind::ALL
                 .into_iter()
                 .map(talos_agent::ProviderInstanceKey::Shared)

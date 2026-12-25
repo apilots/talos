@@ -30,7 +30,7 @@ pub(in crate::automation) use session::{
     changed_revision, conflict, invalid, next_due, next_revision,
 };
 pub(crate) use skills::local_skills;
-pub(super) use std::sync::{Arc, Weak};
+pub(super) use std::sync::Arc;
 pub(super) use talos_agent_api::{ActiveTurnState, AgentEvent, AgentEventPayload, AgentRunMetrics};
 pub(super) use talos_error::{ErrorCode, TalosError, TalosResult};
 pub(super) use talos_store::session::SessionRecord;
