@@ -252,12 +252,23 @@ fn build_recent_task_continuity_payload(builder: &PromptBuilder<'_>) -> Option<S
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
-fn build_session_summary_payload(summary_id: &str, content: &str) -> String {
-    format!(
-        "- summary_id: {}\n- summary: {}",
-        summary_id,
-        content.trim()
-    )
+fn build_session_summary_payload(
+    summary_id: &str,
+    content: &str,
+    working_memory: Option<&crate::SessionWorkingMemory>,
+) -> Option<String> {
+    let content = content.trim();
+    let working_memory_block = working_memory
+        .filter(|wm| !wm.is_empty())
+        .map(crate::SessionWorkingMemory::render_anchor_block);
+    match (working_memory_block, content.is_empty()) {
+        (Some(block), false) => Some(format!(
+            "{block}\n\n- summary_id: {summary_id}\n- summary: {content}"
+        )),
+        (Some(block), true) => Some(format!("{block}\n\n- summary_id: {summary_id}")),
+        (None, false) => Some(format!("- summary_id: {summary_id}\n- summary: {content}")),
+        (None, true) => None,
+    }
 }
 
 fn role_label(role: &crate::TalosMessageRole) -> &'static str {
@@ -581,13 +592,15 @@ async fn load_dynamic_sections(builder: &PromptBuilder<'_>) -> TalosResult<Vec<P
         let include_recent_tool_history = builder.config.load_policy.include_recent_tool_history;
         let include_recent_tool_outputs = builder.config.load_policy.include_recent_tool_outputs;
         if include_summary {
-            for summary in &context.summaries {
-                let content = summary.content.trim();
-                if !content.is_empty() {
-                    sections.push(section(
-                        PromptSectionKind::SessionSummary,
-                        build_session_summary_payload(&summary.id, content),
-                    ));
+            let last_index = context.summaries.len().checked_sub(1);
+            for (index, summary) in context.summaries.iter().enumerate() {
+                let working_memory = (Some(index) == last_index)
+                    .then_some(summary.working_memory.as_ref())
+                    .flatten();
+                if let Some(payload) =
+                    build_session_summary_payload(&summary.id, &summary.content, working_memory)
+                {
+                    sections.push(section(PromptSectionKind::SessionSummary, payload));
                 }
             }
         }

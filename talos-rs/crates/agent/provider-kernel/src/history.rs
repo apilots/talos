@@ -101,19 +101,24 @@ impl SessionPromptContextSource for KernelSessionPromptContextSource {
             }
 
             context.prompt.summaries = if config.include_summary {
-                self.artifacts
+                let loaded = self
+                    .artifacts
                     .load_summaries(
                         &self.workspace_root,
                         &self.session_id,
                         config.summary_recent_count,
                     )
-                    .await?
+                    .await?;
+                let last_index = loaded.len().checked_sub(1);
+                loaded
                     .into_iter()
-                    .map(|summary| SessionPromptSummary {
-                        id: summary.header.id,
-                        covers_until_seq: summary.covers_until_seq,
-                        source_turn_count: summary.source_turn_count,
-                        content: truncate_chars(&summary.content, config.summary_max_chars),
+                    .enumerate()
+                    .map(|(index, summary)| {
+                        project_prompt_summary(
+                            summary,
+                            Some(index) == last_index,
+                            config.summary_max_chars,
+                        )
                     })
                     .collect()
             } else {
@@ -463,6 +468,44 @@ fn render_content(content: &[TalosContentItem]) -> String {
         .filter(|value| !value.is_empty())
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+fn project_prompt_summary(
+    summary: talos_agent_kernel::KernelSessionSummary,
+    include_working_memory: bool,
+    summary_max_chars: usize,
+) -> SessionPromptSummary {
+    let working_memory = if !include_working_memory {
+        None
+    } else if summary_max_chars == 0 {
+        summary
+            .working_memory
+            .and_then(talos_agent_kernel::KernelWorkingMemory::normalized)
+    } else {
+        summary
+            .working_memory
+            .and_then(|wm| wm.fit_to_char_budget(summary_max_chars))
+    };
+    let content = if summary_max_chars == 0 {
+        summary.content
+    } else {
+        let anchor_chars = working_memory
+            .as_ref()
+            .map_or(0, |wm| wm.render_anchor_block().chars().count());
+        let remaining_chars = summary_max_chars.saturating_sub(anchor_chars);
+        if remaining_chars == 0 {
+            String::new()
+        } else {
+            truncate_chars(&summary.content, remaining_chars)
+        }
+    };
+    SessionPromptSummary {
+        id: summary.header.id,
+        covers_until_seq: summary.covers_until_seq,
+        source_turn_count: summary.source_turn_count,
+        content,
+        working_memory,
+    }
 }
 
 fn truncate_chars(value: &str, max_chars: usize) -> String {

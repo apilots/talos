@@ -60,12 +60,16 @@ pub struct SessionToolExchangeContext {
     pub output_truncated: bool,
 }
 
+use crate::working_memory::SessionWorkingMemory;
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SessionPromptSummary {
     pub id: String,
     pub covers_until_seq: u64,
     pub source_turn_count: usize,
     pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working_memory: Option<SessionWorkingMemory>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
