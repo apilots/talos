@@ -28,6 +28,7 @@ Use this index to find the contract for the area you are changing. The
 - [Rust conventions](development/RUST.md): implementation and test organization
 - [API conventions](development/API.md): public DTOs, wire rules, and compatibility review
 - [Release workflow](development/RELEASE.md): version validation, tagging, and release automation
+- [Postmortem registry](postmortem/README.md): numbered regression postmortems and PR path-matching rules
 
 ## Documentation rules
 
