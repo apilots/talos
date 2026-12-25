@@ -255,11 +255,30 @@ it("preserves turns appended during refresh when server returns an empty or olde
   resolveEmpty({ data: [], nextCursor: null, lastStableEventId: null });
   expect((await emptyPending).data.map(t => t.completedEventSeq)).toEqual([10, 30]);
 
+  // Same-generation cache [10, 20] receiving older [10] never drops 20 or regresses lastStableEventId
   let resolveOlder!: (value: SessionHistoryResponse) => void;
-  cache = page(10, null);
+  cache = { ...page(20, null), data: [page(10, null).data[0], page(20, null).data[0]] };
   mocks.read.mockImplementationOnce(() => new Promise(resolve => { resolveOlder = resolve; }));
   const olderPending = refreshSessionHistory("session-1", undefined, () => cache, "conn-1");
-  cache = appendHistoryTurn(cache, page(30, null).data[0], "ev_30");
-  resolveOlder(page(20, null));
-  expect((await olderPending).data.map(t => t.completedEventSeq)).toEqual([20, 30]);
+  resolveOlder(page(10, null));
+  const olderResult = await olderPending;
+  expect(olderResult.data.map(t => t.completedEventSeq)).toEqual([10, 20]);
+  expect(olderResult.lastStableEventId).toBe("ev_20");
+});
+
+it("preserves the server nextCursor to the gap when a concurrent terminal arrives during a 3-page cap refresh", async () => {
+  let resolveFirst!: (value: SessionHistoryResponse) => void;
+  let cache: SessionHistoryResponse | undefined = page(10, null);
+  mocks.read
+    .mockImplementationOnce(() => new Promise(resolve => { resolveFirst = resolve; }))
+    .mockResolvedValueOnce(page(90, "page-3"))
+    .mockResolvedValueOnce(page(80, "page-4"));
+  const pending = refreshSessionHistory("session-1", undefined, () => cache, "conn-1");
+  // Concurrent terminal 20 arrives while refresh is in flight
+  cache = appendHistoryTurn(cache, page(20, null).data[0], "ev_20");
+  resolveFirst(page(100, "page-2"));
+  const refreshed = await pending;
+  expect(refreshed.data.map(t => t.completedEventSeq)).toEqual([100]);
+  expect(refreshed.nextCursor).toBe("page-2");
+  expect(refreshed.lastStableEventId).toBe("ev_100");
 });

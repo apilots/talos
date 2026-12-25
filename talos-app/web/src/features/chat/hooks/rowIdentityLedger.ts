@@ -35,7 +35,7 @@ function defaultCommittedRowKey(messageId: string, turnId?: string): string {
 /**
  * Register a locally submitted user row with its stable `clientMessageId` and
  * submission idempotency key `clientRequestId`.
- * Retries reusing either ID keep the same `rowKey`.
+ * Timeout resends reusing either ID keep the same `rowKey`.
  */
 export function registerLocalSubmission(
   ledger: RowIdentityLedger | undefined,
@@ -65,7 +65,7 @@ export function registerLocalSubmission(
 /**
  * Bind an authoritative server ACK (`messageId`, optional `turnId`) to an
  * outstanding submission (`clientMessageId` / `clientRequestId`).
- * Handles both ACK-before-event and event-before-ACK without remounts.
+ * Handles ACK-before-event, event-before-ACK, and history-before-ACK without remounts.
  */
 export function bindSubmissionAck(
   ledger: RowIdentityLedger | undefined,
@@ -87,7 +87,7 @@ export function bindSubmissionAck(
   const messageKey = next.byMessageId[params.messageId];
   const messageEntry = messageKey ? next.byRowKey[messageKey] : undefined;
   if (submission && messageEntry && submission.rowKey !== messageEntry.rowKey) {
-    // Event-before-ACK: preserve whichever rowKey became visible first.
+    // Preserve whichever rowKey became visible first so the rendered DOM node never remounts.
     const primary = messageEntry.visible && !submission.visible ? messageEntry : submission;
     const secondary = primary === messageEntry ? submission : messageEntry;
     const merged: RowIdentityEntry = {
@@ -131,7 +131,7 @@ export function bindSubmissionAck(
   return { ledger: indexEntry(next, created), entry: created };
 }
 
-/** Observe a committed server `messageId` from a live event, replay, restore, or history snapshot. */
+/** Observe a committed server `messageId` from a live event, restore, or history snapshot. */
 export function observeMessageIdentity(
   ledger: RowIdentityLedger | undefined,
   params: { messageId: string; turnId?: string; visible?: boolean },
@@ -167,20 +167,18 @@ export function resolveRowKey(
   return lookup.fallbackId;
 }
 
-// ---------------------------------------------------------------------------
-// Protocol-Anchored Generation & Snapshot Guards
-// ---------------------------------------------------------------------------
-
-export type StreamEventSource = "live" | "replay" | "resync";
-
-export interface CompletionSideEffect {
-  kind: "turn_completed" | "turn_failed";
-  sessionId: string;
-  turnId: string;
-  eventSeq: number;
-  eventId: string;
-  historyGeneration: number;
+export function isClientMessageBoundToCommitted(
+  ledger: RowIdentityLedger | undefined,
+  clientMessageId: string | undefined,
+): boolean {
+  if (!ledger || !clientMessageId) return false;
+  const rowKey = ledger.byClientMessageId[clientMessageId];
+  return Boolean(rowKey && ledger.byRowKey[rowKey]?.messageId);
 }
+
+// ---------------------------------------------------------------------------
+// Snapshot Guard
+// ---------------------------------------------------------------------------
 
 export function canRestoreActiveTurnSnapshot(
   current: { historyGeneration?: number; lastEventSeq?: number; activeTurnId?: string } | undefined,
@@ -255,10 +253,4 @@ export function resetSessionGenerationRegistry(scopeKey?: string): void {
     sessionGenerations.delete(scopeKey);
     for (const listener of generationListeners.get(scopeKey) ?? []) listener();
   }
-}
-
-export function readProtocolHistoryGeneration(value: unknown): number | undefined {
-  if (typeof value !== "object" || value === null) return undefined;
-  const gen = (value as { historyGeneration?: unknown }).historyGeneration;
-  return typeof gen === "number" && Number.isFinite(gen) ? gen : undefined;
 }

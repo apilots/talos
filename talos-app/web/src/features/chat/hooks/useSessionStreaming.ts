@@ -2,7 +2,7 @@ import { sessionCheckoutKey } from "@/shared/api/computer-queries";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { cancelActiveTurn, isActiveTurnRunningError, retryTimelineTurn, startTimelineTurn } from "../api";
-import { useConnectionKey } from "./useChatQueries";
+import { chatKeys, useConnectionKey } from "./useChatQueries";
 import { connectionScope } from "@/shared/store/connection-scope";
 import { useSessionQueryInvalidation } from "./useSessionQueryInvalidation";
 import { userVisibleError } from "@/shared/i18n/apiErrorMessage";
@@ -10,19 +10,19 @@ import { useAppStore } from "@/shared/store/app-store";
 import { activationModeFromContent } from "../session-input";
 import { sessionRouteComputer } from "@/shared/api/session-route";
 import {
-  bindSubmissionAck,
-  getSessionGeneration,
-  registerLocalSubmission,
-  sessionGenerationScopeKey,
+  bindSubmissionAck, getSessionGeneration, isClientMessageBoundToCommitted,
+  observeMessageIdentity, registerLocalSubmission, sessionGenerationScopeKey,
 } from "./rowIdentityLedger";
 import type { ChatUserInput } from "@/shared/types/ui";
-import type { StartTurnRequest } from "@talos/sdk-browser";
+import type { SessionHistoryResponse, StartTurnRequest } from "@talos/sdk-browser";
 
 export function useSessionStreaming(
   sessionId: string,
 ) {
   const scope = useConnectionKey();
-  const generationScopeKey = sessionGenerationScopeKey(scope, sessionId, sessionRouteComputer(sessionId));
+  const routeComputerId = sessionRouteComputer(sessionId);
+  const generationScopeKey = sessionGenerationScopeKey(scope, sessionId, routeComputerId);
+  const historyKey = chatKeys.sessionHistory(scope, sessionId, routeComputerId);
   const currentActor = () => connectionScope(useAppStore.getState().connection) === scope;
   const streamState = useAppStore((state) => state.streams[sessionId]);
   const setSessionStatus = useAppStore((state) => state.setSessionStatus);
@@ -92,7 +92,7 @@ export function useSessionStreaming(
       setSessionStatus(sessionId, "running");
       await startTimelineTurn(outboundRequest, (messageId) => {
         if (currentActor() && getSessionGeneration(generationScopeKey) === submissionGeneration) {
-          markPendingInputAccepted(sessionId, clientMessageId, clientRequestId, messageId);
+          markPendingInputAccepted(sessionId, clientMessageId, clientRequestId, messageId, queryClient.getQueryData<SessionHistoryResponse>(historyKey));
         }
       });
     },
@@ -159,8 +159,9 @@ export function useSessionStreaming(
       const currentStream = useAppStore.getState().streams[sessionId];
       const input = currentStream?.activeInput;
       const retryOfMessageId = currentStream?.activeMessageId;
-      const clientMessageId = currentStream?.activeClientMessageId ?? createClientMessageId();
-      const clientRequestId = currentStream?.activeClientRequestId ?? createClientRequestId();
+      const alreadyBoundToFailedTurn = isClientMessageBoundToCommitted(currentStream?.rowIdentities, currentStream?.activeClientMessageId);
+      const clientMessageId = !alreadyBoundToFailedTurn && currentStream?.activeClientMessageId ? currentStream.activeClientMessageId : createClientMessageId();
+      const clientRequestId = !alreadyBoundToFailedTurn && currentStream?.activeClientRequestId ? currentStream.activeClientRequestId : createClientRequestId();
       if (!input || !hasUserInput(input) || !retryOfMessageId) {
         throw new Error("No retryable message attempt.");
       }
@@ -191,7 +192,7 @@ export function useSessionStreaming(
         },
       }, (messageId) => {
         if (currentActor() && getSessionGeneration(generationScopeKey) === submissionGeneration) {
-          markPendingInputAccepted(sessionId, clientMessageId, clientRequestId, messageId);
+          markPendingInputAccepted(sessionId, clientMessageId, clientRequestId, messageId, queryClient.getQueryData<SessionHistoryResponse>(historyKey));
         }
       });
     },
@@ -270,18 +271,24 @@ function createClientRequestId() {
     : `req_${Date.now()}_${Math.random().toString(36).slice(2)}`;
 }
 
-function markPendingInputAccepted(sessionId: string, clientMessageId: string, clientRequestId: string, serverMessageId: string) {
+function markPendingInputAccepted(
+  sessionId: string, clientMessageId: string, clientRequestId: string, serverMessageId: string, history?: SessionHistoryResponse,
+) {
   const store = useAppStore.getState();
   const stream = store.streams[sessionId];
   const currentPendingInput = stream?.pendingInput;
   if (!currentPendingInput || currentPendingInput.clientMessageId !== clientMessageId) return;
-  const bound = bindSubmissionAck(stream?.rowIdentities, {
-    clientMessageId, clientRequestId, messageId: serverMessageId, turnId: stream?.activeTurnId, visible: true,
+  const historyTurn = history?.data.find((turn) =>
+    turn.result.result.messages.some((message) => message.messageId === serverMessageId),
+  );
+  const rowIdentities = historyTurn
+    ? observeMessageIdentity(stream?.rowIdentities, { messageId: serverMessageId, turnId: historyTurn.identity.turnId, visible: true }).ledger
+    : stream?.rowIdentities;
+  const bound = bindSubmissionAck(rowIdentities, {
+    clientMessageId, clientRequestId, messageId: serverMessageId, turnId: historyTurn?.identity.turnId ?? stream?.activeTurnId, visible: true,
   });
-  const alreadyVisibleInStream = Boolean(stream?.blocks.some(
-    (block) => block.kind === "user" && block.messageId === serverMessageId,
-  ));
-  store.setPendingInput(sessionId, {
+  const alreadyVisibleInStream = Boolean(stream?.blocks.some((block) => block.kind === "user" && block.messageId === serverMessageId));
+  store.setPendingInput(sessionId, historyTurn ? undefined : {
     ...currentPendingInput, clientRequestId, serverMessageId,
     rowKey: bound.entry?.rowKey ?? currentPendingInput.rowKey ?? clientMessageId,
     phase: alreadyVisibleInStream ? "completed" : "accepted",

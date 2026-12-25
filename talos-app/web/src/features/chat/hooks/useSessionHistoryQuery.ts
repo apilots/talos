@@ -7,7 +7,6 @@ import { chronological, mergeHistoryPages, refreshSessionHistory, hasHistoryTurn
 import { chatKeys, useConnectionKey } from "./chat-query-keys";
 import {
   getSessionGeneration,
-  readProtocolHistoryGeneration,
   sessionGenerationScopeKey,
   useSessionGeneration,
 } from "./rowIdentityLedger";
@@ -32,12 +31,7 @@ export function useSessionHistoryQuery(sessionId: string, enabled = true, comput
     mutationFn: (request: { sessionId: string; computerId: string | undefined; cursor: string; history: SessionHistoryResponse; queryKey: typeof queryKey; scopeKey: string; generation: number }) =>
       getSessionHistory(request.sessionId, request.computerId, request.cursor),
     onSuccess: (page, request) => {
-      const latestGeneration = getSessionGeneration(request.scopeKey);
-      const pageGeneration = readProtocolHistoryGeneration(page);
-      if (
-        request.generation !== latestGeneration ||
-        (pageGeneration !== undefined && pageGeneration < latestGeneration)
-      ) {
+      if (request.generation !== getSessionGeneration(request.scopeKey)) {
         return;
       }
       queryClient.setQueryData<SessionHistoryResponse>(request.queryKey, current =>

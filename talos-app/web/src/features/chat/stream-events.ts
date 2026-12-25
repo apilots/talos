@@ -23,10 +23,7 @@ import {
   canRestoreActiveTurnSnapshot,
   getSessionGeneration,
   observeMessageIdentity,
-  readProtocolHistoryGeneration,
   sessionGenerationScopeKey,
-  type CompletionSideEffect,
-  type StreamEventSource,
 } from "./hooks/rowIdentityLedger";
 
 import { useAppStore } from "@/shared/store/app-store";
@@ -44,8 +41,6 @@ function chatState() { return chatBatchState() ?? useAppStore.getState(); }
 export interface ApplyStreamEventOptions {
   scopeKey?: string;
   historyGeneration?: number;
-  source?: StreamEventSource;
-  onLiveTurnCompleted?: (effect: CompletionSideEffect) => void;
 }
 
 /** Mutate the reducer in order and publish one visible state per batch. */
@@ -58,23 +53,10 @@ export function applyStreamEventBatch(
 ) {
   let consumed = 0;
   const deadline = performance.now() + budgetMs;
-  const scopeKey = options?.scopeKey ?? sessionGenerationScopeKey("", sessionId);
   batchChatUpdates(chatState(), () => {
     for (const event of events) {
       const completed = applyStreamEvent(sessionId, event, options);
-      if (completed) {
-        onCompletedTurn?.(completed, event.eventId);
-        if ((options?.source ?? "live") === "live" && options?.onLiveTurnCompleted) {
-          options.onLiveTurnCompleted({
-            kind: completed.result.status === "completed" ? "turn_completed" : "turn_failed",
-            sessionId,
-            turnId: completed.identity.turnId,
-            eventSeq: event.eventSeq,
-            eventId: event.eventId,
-            historyGeneration: getSessionGeneration(scopeKey),
-          });
-        }
-      }
+      if (completed) onCompletedTurn?.(completed, event.eventId);
       consumed += 1;
       if (performance.now() >= deadline) break;
     }
@@ -257,7 +239,7 @@ export function applyStreamEvent(
   const state = chatState();
   const scopeKey = options?.scopeKey ?? sessionGenerationScopeKey("", sessionId);
   const currentGeneration = getSessionGeneration(scopeKey);
-  const incomingGeneration = options?.historyGeneration ?? readProtocolHistoryGeneration(envelope);
+  const incomingGeneration = options?.historyGeneration;
   if (incomingGeneration !== undefined) {
     if (incomingGeneration < currentGeneration) {
       return;
@@ -446,7 +428,7 @@ function preserveInputActivationModes(blocks: ChatRenderBlock[], previousBlocks:
 export function restoreActiveTurn(
   sessionId: string,
   snapshot: ActiveTurnSnapshot,
-  snapshotGeneration = readProtocolHistoryGeneration(snapshot),
+  snapshotGeneration?: number,
   scopeKey = sessionGenerationScopeKey("", sessionId),
 ) {
   if (snapshot.identity.sessionId !== sessionId) return;

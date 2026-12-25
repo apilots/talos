@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
 
-import { render } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { act, render, renderHook } from "@testing-library/react";
+import { QueryClient } from "@tanstack/react-query";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MessageList } from "./MessageList";
 import { buildSessionBlocks } from "@/features/chat/hooks/useSessionBlocks";
+import { useSessionStreaming } from "@/features/chat/hooks/useSessionStreaming";
+import { chatKeys } from "@/features/chat/hooks/chat-query-keys";
 import { applyStreamEvent, buildBlocksFromHistorySnapshot } from "@/features/chat/stream-events";
 import {
   bindSubmissionAck,
@@ -17,6 +20,17 @@ import {
   userInputStarted,
 } from "@/features/chat/__tests__/streaming-fixtures";
 import { useAppStore } from "@/shared/store/app-store";
+import { connectionScope } from "@/shared/store/connection-scope";
+import { createQueryWrapper } from "@/shared/test/query-wrapper";
+
+const apiMocks = vi.hoisted(() => ({
+  startTimelineTurn: vi.fn<typeof import("@/features/chat/api")["startTimelineTurn"]>(),
+}));
+
+vi.mock("@/features/chat/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/chat/api")>()),
+  startTimelineTurn: apiMocks.startTimelineTurn,
+}));
 
 function buildBlocks(withHistory = false) {
   return buildSessionBlocks({
@@ -133,5 +147,46 @@ describe("MessageList row DOM identity stability", () => {
     rerender(<MessageList blocks={buildBlocks(true)} emptyDetail="" emptyTitle="" />);
     expect(container.querySelectorAll("[data-history-anchor]")).toHaveLength(1);
     expect(container.querySelector('[data-history-anchor="user-turn-1-msg-input-1"]')).toBe(liveNode);
+  });
+
+  it("preserves the exact same DOM node when History arrives before useSessionStreaming ACK", async () => {
+    let resolveAck!: (messageId: string) => void;
+    let triggerAccepted!: (messageId: string) => void;
+    apiMocks.startTimelineTurn.mockReset().mockImplementationOnce((_request, onAccepted) => {
+      triggerAccepted = onAccepted!;
+      return new Promise<string>((resolve) => { resolveAck = resolve; });
+    });
+
+    const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+    const wrapper = createQueryWrapper(queryClient);
+    const { result } = renderHook(() => useSessionStreaming("sess-1"), { wrapper });
+
+    let sending!: Promise<void>;
+    await act(() => {
+      sending = result.current.sendText("hello world");
+      return Promise.resolve();
+    });
+
+    // History arrives BEFORE startTimelineTurn ACK resolves (e.g. fast turn while disconnected)
+    const scope = connectionScope(useAppStore.getState().connection);
+    const historyData = sessionHistory([historyTextItem("input-1", "user_input", "input", "hello world")]);
+    queryClient.setQueryData(chatKeys.sessionHistory(scope, "sess-1"), historyData);
+
+    const { container, rerender } = render(
+      <MessageList blocks={buildBlocks(true)} emptyDetail="" emptyTitle="" />,
+    );
+    const historyNode = container.querySelector('[data-history-anchor="user-turn-1-msg-input-1"]');
+    expect(historyNode).not.toBeNull();
+
+    // Real ACK callback fires late -> must preserve historyNode without remounting and clear pendingInput
+    await act(async () => {
+      triggerAccepted("msg-input-1");
+      resolveAck("msg-input-1");
+      await sending;
+    });
+    rerender(<MessageList blocks={buildBlocks(true)} emptyDetail="" emptyTitle="" />);
+    expect(container.querySelectorAll("[data-history-anchor]")).toHaveLength(1);
+    expect(container.querySelector('[data-history-anchor="user-turn-1-msg-input-1"]')).toBe(historyNode);
+    expect(useAppStore.getState().streams["sess-1"]?.pendingInput).toBeUndefined();
   });
 });

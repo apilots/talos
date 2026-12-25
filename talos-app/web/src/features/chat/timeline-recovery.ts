@@ -1,78 +1,91 @@
 import type { SessionActiveTurnResponse, SessionHistoryResponse } from "@talos/sdk-browser";
 import { useAppStore } from "@/shared/store/app-store";
 import { clearInactiveTurnSnapshot, restoreActiveTurn } from "./stream-events";
-import { readProtocolHistoryGeneration } from "./hooks/rowIdentityLedger";
+
+export interface TimelineRecoveryResult {
+  cursor: string | undefined;
+  /** False when recovery returned stale/unproven data and did not advance cursor or settle state. */
+  progressed: boolean;
+}
 
 /**
- * Reconcile a lagged / cursor-expired recovery snapshot against CURRENT local
- * stream state before replacing anything.
- * Stale or empty remote reads during active streaming never wipe local blocks.
+ * Reconcile a lagged or cursor-expired recovery snapshot against CURRENT local
+ * stream state before mutating anything.
+ *
+ * - Never wipes active streaming blocks on stale or all-empty reads unless the
+ *   matching Turn is confirmed settled in History.
+ * - On `cursorExpired`, never reuses the rejected cursor; resumes from a valid
+ *   ActiveTurn / History boundary or `undefined` so notices can be caught up.
  */
 export function applyTimelineRecoverySnapshot(params: {
   sessionId: string;
   generationScopeKey: string;
-  activeGeneration: number;
   current: SessionActiveTurnResponse;
   history: SessionHistoryResponse;
-  fallbackCursor: string | undefined;
-}): string | undefined {
-  const { sessionId, generationScopeKey, activeGeneration, current, history, fallbackCursor } = params;
-  const currentGen = readProtocolHistoryGeneration(current);
-  const historyGen = readProtocolHistoryGeneration(history);
+  rejectedCursor: string | undefined;
+  cursorExpired: boolean;
+}): TimelineRecoveryResult {
+  const { sessionId, generationScopeKey, current, history, rejectedCursor, cursorExpired } = params;
   const localStream = useAppStore.getState().streams[sessionId];
   const localSeq = localStream?.lastEventSeq ?? 0;
   const localTurnId = localStream?.activeTurnId;
   const historyMaxSeq = history.data.at(-1)?.completedEventSeq ?? 0;
   const remoteActive = current.activeTurn;
-  const generationAdvanced =
-    (currentGen !== undefined && currentGen > activeGeneration) ||
-    (historyGen !== undefined && historyGen > activeGeneration);
-  const localTurnCompletedInHistory = Boolean(
+  const remoteActiveCompleted = Boolean(
+    remoteActive && history.data.some((turn) => turn.identity.turnId === remoteActive.identity.turnId),
+  );
+  const localTurnSettledByHistory = Boolean(
     localTurnId && history.data.some((turn) => turn.identity.turnId === localTurnId),
   );
-  const remoteIsEmptyReset =
-    !remoteActive && history.data.length === 0 && current.lastCompletedEventSeq === 0 && current.latestEventId === null;
-  const remoteActiveIsStale = Boolean(remoteActive && remoteActive.lastEventSeq < localSeq);
-  const remoteHistoryIsStale = !remoteIsEmptyReset && historyMaxSeq < localSeq;
+  const canSettleLocalStream =
+    localTurnSettledByHistory || (!localTurnId && historyMaxSeq >= localSeq && historyMaxSeq > 0);
 
-  if (localStream?.isStreaming && !generationAdvanced && !localTurnCompletedInHistory && !remoteIsEmptyReset) {
-    if (remoteActive && !remoteActiveIsStale && !history.data.some((t) => t.identity.turnId === remoteActive.identity.turnId)) {
-      restoreActiveTurn(sessionId, remoteActive, currentGen, generationScopeKey);
-      return remoteActive.lastEventId;
+  // While streaming, never wipe live blocks unless the matching Turn is confirmed settled.
+  if (localStream?.isStreaming && !canSettleLocalStream) {
+    if (remoteActive && !remoteActiveCompleted && remoteActive.lastEventSeq >= localSeq) {
+      restoreActiveTurn(sessionId, remoteActive, undefined, generationScopeKey);
+      const nextCursor = remoteActive.lastEventId;
+      return { cursor: nextCursor, progressed: nextCursor !== rejectedCursor || remoteActive.lastEventSeq > localSeq };
     }
-    if (remoteActiveIsStale || remoteHistoryIsStale) {
-      return localStream.lastEventId ?? fallbackCursor;
+    if (cursorExpired) {
+      // Never reuse the rejected expired cursor; resume from a valid boundary or empty cursor.
+      const fallbackCursor = history.lastStableEventId ?? undefined;
+      const nextCursor = fallbackCursor === rejectedCursor ? undefined : fallbackCursor;
+      return { cursor: nextCursor, progressed: nextCursor !== rejectedCursor };
     }
-    clearInactiveTurnSnapshot(sessionId, "settled_by_history");
-    useAppStore.getState().resetLiveResponse(sessionId, { clearNotices: true });
-    const cursor = history.lastStableEventId ?? undefined;
-    useAppStore.getState().setStreamMeta(sessionId, {
-      pendingPlacementNotices: undefined,
-      pendingAutomationInputs: undefined,
-      lastEventId: cursor,
-      lastEventSeq: historyMaxSeq,
-      lastSequence: undefined,
-    });
-    return cursor;
+    return { cursor: localStream.lastEventId ?? rejectedCursor, progressed: false };
   }
 
-  if (!generationAdvanced && !remoteIsEmptyReset && Math.max(historyMaxSeq, remoteActive?.lastEventSeq ?? 0) < localSeq) {
-    return localStream?.lastEventId ?? fallbackCursor;
+  // Idle local state: reject strictly older snapshots unless cursor expired.
+  if (!localStream?.isStreaming && Math.max(historyMaxSeq, remoteActive?.lastEventSeq ?? 0) < localSeq) {
+    if (cursorExpired) {
+      const fallbackCursor = history.lastStableEventId ?? undefined;
+      const nextCursor = fallbackCursor === rejectedCursor ? undefined : fallbackCursor;
+      return { cursor: nextCursor, progressed: nextCursor !== rejectedCursor };
+    }
+    return { cursor: localStream?.lastEventId ?? rejectedCursor, progressed: false };
   }
 
-  clearInactiveTurnSnapshot(sessionId, generationAdvanced ? "generation_reset" : "settled_by_history");
+  // Single unified reset + restore exit once settlement or forward coverage is confirmed.
+  clearInactiveTurnSnapshot(sessionId, "settled_by_history");
   useAppStore.getState().resetLiveResponse(sessionId, { clearNotices: true });
-  let cursor = history.lastStableEventId ?? undefined;
+  let nextCursor = history.lastStableEventId ?? undefined;
   useAppStore.getState().setStreamMeta(sessionId, {
     pendingPlacementNotices: undefined,
     pendingAutomationInputs: undefined,
-    lastEventId: cursor,
+    lastEventId: nextCursor,
     lastEventSeq: historyMaxSeq,
     lastSequence: undefined,
   });
-  if (remoteActive && !history.data.some((turn) => turn.identity.turnId === remoteActive.identity.turnId)) {
-    restoreActiveTurn(sessionId, remoteActive, currentGen, generationScopeKey);
-    cursor = remoteActive.lastEventId;
+  if (remoteActive && !remoteActiveCompleted) {
+    restoreActiveTurn(sessionId, remoteActive, undefined, generationScopeKey);
+    nextCursor = remoteActive.lastEventId;
   }
-  return cursor;
+  if (cursorExpired && nextCursor === rejectedCursor) {
+    nextCursor = undefined;
+  }
+  return {
+    cursor: nextCursor,
+    progressed: !cursorExpired || nextCursor !== rejectedCursor,
+  };
 }

@@ -261,4 +261,27 @@ describe("useSessionStreaming", () => {
     expect(useAppStore.getState().streams["session-1"]?.activeMessageId).toBeUndefined();
     expect(useAppStore.getState().streams["session-1"]?.pendingInput).toBeUndefined();
   });
+
+  it("allocates a distinct clientMessageId and rowKey when retrying an already-failed Turn", async () => {
+    mocks.startTimelineTurn.mockImplementationOnce((_request, onAccepted) => {
+      onAccepted?.("failed-message-1");
+      return Promise.resolve("failed-message-1");
+    });
+    const wrapper = createQueryWrapper(new QueryClient({ defaultOptions: { mutations: { retry: false } } }));
+    const { result } = renderHook(() => useSessionStreaming("session-1"), { wrapper });
+
+    await act(() => result.current.sendText("first attempt"));
+    const originalClientMessageId = useAppStore.getState().streams["session-1"]?.activeClientMessageId;
+    expect(originalClientMessageId).toBeTruthy();
+
+    // Retry of the already-failed Turn must get a fresh clientMessageId & rowKey (no collision with failed-message-1)
+    await act(() => result.current.retryResponse());
+    const retryClientMessageId = useAppStore.getState().streams["session-1"]?.activeClientMessageId;
+    expect(retryClientMessageId).toBeTruthy();
+    expect(retryClientMessageId).not.toBe(originalClientMessageId);
+
+    const identities = useAppStore.getState().streams["session-1"]?.rowIdentities;
+    expect(identities?.byMessageId["failed-message-1"]).toBe(originalClientMessageId);
+    expect(identities?.byMessageId["retry-message"]).toBe(retryClientMessageId);
+  });
 });

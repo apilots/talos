@@ -1,11 +1,6 @@
 import type { SessionHistoryResponse } from "@talos/sdk-browser";
 import { getSessionHistory } from "./api";
-import {
-  bumpSessionGeneration,
-  getSessionGeneration,
-  readProtocolHistoryGeneration,
-  sessionGenerationScopeKey,
-} from "./hooks/rowIdentityLedger";
+import { getSessionGeneration, sessionGenerationScopeKey } from "./hooks/rowIdentityLedger";
 
 const EMPTY_HISTORY: SessionHistoryResponse = { data: [], nextCursor: null, lastStableEventId: null };
 
@@ -22,19 +17,7 @@ export async function refreshSessionHistory(
   const previousTail = previous?.data.at(-1)?.completedEventSeq ?? 0;
 
   const firstPage = await getSessionHistory(sessionId, computerId, null, true);
-  const currentGeneration = getSessionGeneration(scopeKey);
-  const firstPageGeneration = readProtocolHistoryGeneration(firstPage);
-
-  if (firstPageGeneration !== undefined) {
-    if (firstPageGeneration < currentGeneration) {
-      // Never leak a stale-generation response, even when the cache is empty.
-      return cached() ?? EMPTY_HISTORY;
-    }
-    if (firstPageGeneration > currentGeneration) {
-      bumpSessionGeneration(scopeKey, firstPageGeneration);
-      return chronological(firstPage);
-    }
-  } else if (currentGeneration !== startGeneration) {
+  if (getSessionGeneration(scopeKey) !== startGeneration) {
     // Session generation advanced (e.g. clear) while this read was in flight.
     return cached() ?? EMPTY_HISTORY;
   }
@@ -72,15 +55,25 @@ export async function refreshSessionHistory(
     return mergeHistoryPages(retained, chronological(fresh));
   }
 
-  // Reconcile against the current cache at commit time: preserve any turns appended during this request.
   const freshChronological = chronological(firstPage);
-  const appendedDuringRefresh = retained?.data.filter((turn) => turn.completedEventSeq > previousTail) ?? [];
-  if (appendedDuringRefresh.length > 0 && retained) {
-    return mergeHistoryPages(freshChronological, {
-      ...retained,
-      data: appendedDuringRefresh,
-    });
+  const freshMaxSeq = freshChronological.data.at(-1)?.completedEventSeq ?? 0;
+  const retainedTail = retained?.data.at(-1)?.completedEventSeq ?? 0;
+
+  if (retained && freshMaxSeq < retainedTail) {
+    // Never regress History or lastStableEventId to an older same-generation snapshot.
+    const newerThanFresh = retained.data.filter((turn) => turn.completedEventSeq > freshMaxSeq);
+    if (hasHistoryTurn(retained, freshMaxSeq) || !freshChronological.nextCursor) {
+      return mergeHistoryPages(retained, freshChronological);
+    }
+    // Non-overlapping cap with an even newer concurrent terminal: keep server's nextCursor to the gap.
+    return {
+      data: [...freshChronological.data, ...newerThanFresh].sort((a, b) => a.completedEventSeq - b.completedEventSeq),
+      nextCursor: freshChronological.nextCursor,
+      lastStableEventId: retained.lastStableEventId ?? freshChronological.lastStableEventId,
+    };
   }
+
+  // At the 3-page cap without overlap, keep firstPage's server nextCursor so the gap stays loadable.
   return freshChronological;
 }
 

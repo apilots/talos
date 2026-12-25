@@ -2,7 +2,7 @@
 
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { TalosStreamTerminatedError, type TimelineEvent } from "@talos/sdk-browser";
+import { AppProtocol, TalosApiError, TalosStreamTerminatedError, type TimelineEvent } from "@talos/sdk-browser";
 
 import {
   cleanupTimelineEventsTest,
@@ -20,12 +20,14 @@ import { clearInactiveTurnSnapshot, restoreActiveTurn } from "../stream-events";
 import {
   pendingUserAction,
   sessionHistory,
+  textDelta,
   turnCompleted,
   userInputStarted,
 } from "../__tests__/streaming-fixtures";
 import { runningTurn } from "../__tests__/running-turn-fixture";
 import { useAppStore } from "@/shared/store/app-store";
 import { connectionScope } from "@/shared/store/connection-scope";
+import { sessionRouteComputer } from "@/shared/api/session-route";
 
 const apiMocks = getTimelineEventsMocks();
 
@@ -39,97 +41,52 @@ describe("useSessionTimelineEvents — ledger invariants", () => {
     resetSessionGenerationRegistry();
   });
 
-  it("drops old-generation callbacks and renders low-seq events after a remote clear", () => {
-    const onLiveTurnCompleted = vi.fn();
-    renderHook(() =>
-      useSessionTimelineEvents("sess-1", "event-50", true, undefined, undefined, {
-        ...historyOptions,
-        stableEventSeq: 50,
-        onLiveTurnCompleted,
-      }),
+  it("drops old-generation callbacks on clear and renders both first and second batches (seq 1 & 2) after resubscribe", async () => {
+    vi.useFakeTimers();
+    apiMocks.subscribeTimelineEvents.mockImplementation(() => new Promise(() => undefined));
+    const { rerender } = renderHook(
+      ({ stableEventSeq, afterEventId }: { stableEventSeq: number; afterEventId?: string }) =>
+        useSessionTimelineEvents("sess-1", afterEventId, true, undefined, undefined, {
+          ...historyOptions,
+          stableEventSeq,
+        }),
+      { initialProps: { stableEventSeq: 50, afterEventId: "ev_50" as string | undefined } },
     );
-    const firstOnEvent = apiMocks.subscribeTimelineEvents.mock.calls[0]?.[1] as (event: TimelineEvent) => void;
+    const oldOnEvent = apiMocks.subscribeTimelineEvents.mock.calls[0]?.[1] as (event: TimelineEvent) => void;
     expect(apiMocks.subscribeTimelineEvents).toHaveBeenCalledTimes(1);
 
-    // Remote clear advances generation on incoming event -> low-seq (seq 1) must render despite old stableEventSeq 50!
-    const nextGenEvent = Object.assign({}, userInputStarted("fresh-1", "after remote clear", 1), {
-      historyGeneration: 2,
-    });
-    act(() => firstOnEvent(nextGenEvent));
-    expect(useAppStore.getState().streams["sess-1"]?.blocks).toEqual([
-      expect.objectContaining({ kind: "user", text: "after remote clear" }),
-    ]);
-    // Generation bump triggers resubscription cleanly
-    expect(apiMocks.subscribeTimelineEvents).toHaveBeenCalledTimes(2);
-
-    // Stale event from old generation 0 with higher seq 500 is dropped
-    const staleEvent = Object.assign({}, turnCompleted(500), { historyGeneration: 0 });
-    act(() => firstOnEvent(staleEvent));
-    expect(onLiveTurnCompleted).not.toHaveBeenCalled();
-
-    // Local generation bump also invalidates the current subscription
-    const scopeKey = sessionGenerationScopeKey(connectionScope(useAppStore.getState().connection), "sess-1");
-    const secondOnEvent = apiMocks.subscribeTimelineEvents.mock.calls[1]?.[1] as (event: TimelineEvent) => void;
+    // Clear uses the same route-computer scope key as History/send/clear
+    const scopeKey = sessionGenerationScopeKey(
+      connectionScope(useAppStore.getState().connection),
+      "sess-1",
+      sessionRouteComputer("sess-1"),
+    );
     act(() => {
       const nextGen = bumpSessionGeneration(scopeKey);
       useAppStore.getState().resetStream("sess-1", { clearIdentities: true, historyGeneration: nextGen });
     });
-    act(() => secondOnEvent(turnCompleted(600)));
-    expect(onLiveTurnCompleted).not.toHaveBeenCalled();
-  });
-
-  it("keeps replayed terminals on reconnect silent while firing onLiveTurnCompleted on genuine live completions", async () => {
-    vi.useFakeTimers();
-    const onLiveTurnCompleted = vi.fn();
-    let rejectFirst!: (error: Error) => void;
-    apiMocks.subscribeTimelineEvents
-      .mockImplementationOnce(() => new Promise((_res, rej) => { rejectFirst = rej; }))
-      .mockImplementationOnce(() => new Promise(() => undefined));
-    apiMocks.getActiveTurn.mockResolvedValue({
-      activeTurn: null,
-      lastCompletedEventSeq: 11,
-      latestEventId: "ev_11",
-    });
-    apiMocks.getSessionHistory.mockResolvedValue(sessionHistory([]));
-
-    renderHook(() =>
-      useSessionTimelineEvents("sess-1", "event-4", true, undefined, undefined, {
-        ...historyOptions,
-        onLiveTurnCompleted,
-      }),
-    );
-
-    // Disconnect and reconnect (attempt 1)
-    await act(async () => { rejectFirst(new Error("network drop")); await Promise.resolve(); });
-    await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+    rerender({ stableEventSeq: 0, afterEventId: undefined });
     expect(apiMocks.subscribeTimelineEvents).toHaveBeenCalledTimes(2);
+    expect(apiMocks.subscribeTimelineEvents.mock.calls[1]?.[3]).toBeUndefined();
 
-    const onEvent = apiMocks.subscribeTimelineEvents.mock.calls[1]?.[1] as (event: TimelineEvent) => void;
-    const options = apiMocks.subscribeTimelineEvents.mock.calls[1]?.[4];
+    // Old subscription delivering high-seq event is ignored
+    act(() => oldOnEvent(turnCompleted(500)));
+    expect(useAppStore.getState().streams["sess-1"]?.lastEventSeq).toBeUndefined();
 
-    // Replayed terminal arriving on reconnect before onOpen settles MUST stay silent
-    act(() => onEvent(turnCompleted(10)));
+    // New subscription renders BOTH batch 1 (seq 1) and batch 2 (seq 2)
+    const newOnEvent = apiMocks.subscribeTimelineEvents.mock.calls[1]?.[1] as (event: TimelineEvent) => void;
+    act(() => newOnEvent(userInputStarted("fresh-1", "first after clear", 1)));
+    expect(useAppStore.getState().streams["sess-1"]?.lastEventSeq).toBe(1);
+    act(() => newOnEvent(textDelta("ans-1", "second batch", 2)));
     await act(async () => { await vi.advanceTimersByTimeAsync(32); });
-    expect(onLiveTurnCompleted).not.toHaveBeenCalled();
-
-    // onOpen settles catch-up ceiling at seq 11
-    await act(async () => { options?.onOpen?.(); await Promise.resolve(); await Promise.resolve(); });
-
-    // Replayed terminal at seq 11 (<= ceiling) stays silent
-    act(() => onEvent(turnCompleted(11)));
-    await act(async () => { await vi.advanceTimersByTimeAsync(32); });
-    expect(onLiveTurnCompleted).not.toHaveBeenCalled();
-
-    // Genuine live terminal at seq 12 (> ceiling) fires onLiveTurnCompleted
-    act(() => onEvent(turnCompleted(12)));
-    await act(async () => { await vi.advanceTimersByTimeAsync(32); });
-    expect(onLiveTurnCompleted).toHaveBeenCalledTimes(1);
-    expect(onLiveTurnCompleted).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: "turn_completed", sessionId: "sess-1", eventSeq: 12 }),
+    expect(useAppStore.getState().streams["sess-1"]?.lastEventSeq).toBe(2);
+    expect(useAppStore.getState().streams["sess-1"]?.blocks).toEqual(
+      expect.arrayContaining([expect.objectContaining({ kind: "user", text: "first after clear" })]),
     );
   });
 
-  it("preserves local live streaming blocks when lagged recovery returns stale or empty snapshots", async () => {
+  it("preserves local live streaming blocks on stale AND all-empty lagged recovery reads", async () => {
+    vi.useFakeTimers();
     restoreActiveTurn("sess-1", runningTurn({ lastEventSeq: 15, lastEventId: "ev_15" }));
     const blocksBefore = useAppStore.getState().streams["sess-1"]?.blocks;
     expect(blocksBefore?.length).toBeGreaterThan(0);
@@ -139,22 +96,62 @@ describe("useSessionTimelineEvents — ledger invariants", () => {
     staleHistory.data[0].completedEventSeq = 4;
     staleHistory.lastStableEventId = "ev_4";
 
-    // Lagged recovery #1 returns stale activeTurn (seq 9 < local 15); #2 returns empty activeTurn: null
+    // Lagged #1: stale activeTurn (seq 9) + stale history (seq 4); Lagged #2: all-empty recovery read
     apiMocks.subscribeTimelineEvents
       .mockRejectedValueOnce(new TalosStreamTerminatedError({ reason: "lagged", message: "lagged-1" }))
       .mockRejectedValueOnce(new TalosStreamTerminatedError({ reason: "lagged", message: "lagged-2" }))
       .mockImplementationOnce(() => new Promise(() => undefined));
     apiMocks.getActiveTurn
       .mockResolvedValueOnce({ activeTurn: runningTurn({ lastEventSeq: 9, lastEventId: "ev_9" }), lastCompletedEventSeq: 4, latestEventId: "ev_9" })
-      .mockResolvedValueOnce({ activeTurn: null, lastCompletedEventSeq: 4, latestEventId: "ev_4" });
-    apiMocks.getSessionHistory.mockResolvedValue(staleHistory);
+      .mockResolvedValueOnce({ activeTurn: null, lastCompletedEventSeq: 0, latestEventId: null });
+    apiMocks.getSessionHistory
+      .mockResolvedValueOnce(staleHistory)
+      .mockResolvedValueOnce({ data: [], nextCursor: null, lastStableEventId: null });
+
+    renderHook(() => useSessionTimelineEvents("sess-1", "ev_15", true, undefined, undefined, historyOptions));
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    // Stale recovery does not tight-loop; waits for backoff
+    expect(apiMocks.subscribeTimelineEvents).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+    expect(apiMocks.subscribeTimelineEvents).toHaveBeenCalledTimes(2);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    // All-empty recovery while streaming at seq=15 STILL preserves live blocks!
+    expect(useAppStore.getState().streams["sess-1"]?.isStreaming).toBe(true);
+    expect(useAppStore.getState().streams["sess-1"]?.lastEventSeq).toBe(15);
+    expect(useAppStore.getState().streams["sess-1"]?.blocks).toEqual(blocksBefore);
+  });
+
+  it("never reuses a rejected expired cursor on EventCursorExpired and falls back to empty cursor without tight-looping", async () => {
+    vi.useFakeTimers();
+    restoreActiveTurn("sess-1", runningTurn({ lastEventSeq: 15, lastEventId: "ev_15" }));
+    const expiredError = new TalosApiError({
+      code: AppProtocol.ErrorCode.EventCursorExpired,
+      message: "Cursor expired",
+      localization: null,
+    });
+    apiMocks.subscribeTimelineEvents
+      .mockRejectedValueOnce(expiredError)
+      .mockRejectedValueOnce(expiredError)
+      .mockImplementationOnce(() => new Promise(() => undefined));
+    apiMocks.getActiveTurn.mockResolvedValue({
+      activeTurn: null,
+      lastCompletedEventSeq: 0,
+      latestEventId: "ev_20",
+    });
+    apiMocks.getSessionHistory.mockResolvedValue({ data: [], nextCursor: null, lastStableEventId: null });
 
     renderHook(() => useSessionTimelineEvents("sess-1", "ev_15", true, undefined, undefined, historyOptions));
     await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
 
-    expect(useAppStore.getState().streams["sess-1"]?.isStreaming).toBe(true);
-    expect(useAppStore.getState().streams["sess-1"]?.lastEventSeq).toBe(15);
-    expect(useAppStore.getState().streams["sess-1"]?.blocks).toEqual(blocksBefore);
+    // Attempt 1 sent rejected "ev_15"; attempt 2 MUST resume from undefined (not "ev_15")!
+    expect(apiMocks.subscribeTimelineEvents).toHaveBeenCalledTimes(2);
+    expect(apiMocks.subscribeTimelineEvents.mock.calls[0]?.[3]).toBe("ev_15");
+    expect(apiMocks.subscribeTimelineEvents.mock.calls[1]?.[3]).toBeUndefined();
+
+    // If attempt 2 also fails with no further cursor progress, it backs off instead of tight-looping
+    expect(apiMocks.subscribeTimelineEvents).toHaveBeenCalledTimes(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+    expect(apiMocks.subscribeTimelineEvents).toHaveBeenCalledTimes(3);
   });
 
   it("distinguishes transient idle_snapshot from confirmed resource_not_found cleanup during streaming", () => {
