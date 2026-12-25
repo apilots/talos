@@ -380,10 +380,106 @@ async fn second_compaction_accounts_for_previous_working_memory_within_small_inp
     let combined_tokens = crate::general_turn::memory_summary::estimate_transcript_tokens(wm_part)
         + crate::general_turn::memory_summary::estimate_transcript_tokens(transcript_part);
     assert!(
-        combined_tokens <= budget_tokens + 16,
-        "combined previous working memory + transcript ({combined_tokens} tokens) should fit within budget ({budget_tokens})"
+        combined_tokens <= budget_tokens,
+        "combined previous working memory + transcript ({combined_tokens} tokens) must fit within budget ({budget_tokens})"
     );
     assert!(wm_part.contains("Deliver small-window compaction"));
     assert!(wm_part.contains("Run unit tests"));
+    std::fs::remove_dir_all(scope.workspace_root).expect("remove workspace");
+}
+
+#[tokio::test]
+async fn second_compaction_does_not_stall_when_old_anchor_would_crowd_out_first_uncovered_message()
+{
+    let (config, scope) = memory_workspace();
+    let memory_store = TestMemoryStore::new();
+    memory_store
+        .save_summary(
+            &scope.workspace_root,
+            &KernelSessionSummary {
+                version: 2,
+                header: crate::KernelArtifactHeader {
+                    id: "summary-1".to_string(),
+                    session_id: "s1".to_string(),
+                    turn_id: None,
+                    timestamp: Utc::now(),
+                },
+                covers_until_seq: 5,
+                source_turn_count: 1,
+                content: "First summary".to_string(),
+                working_memory: Some(crate::KernelWorkingMemory {
+                    original_request: Some("R".repeat(300)),
+                    ..Default::default()
+                }),
+            },
+        )
+        .await
+        .expect("seed previous summary");
+
+    let large_user_message = "U".repeat(1_000);
+    memory_store.append_prompt_turn(
+        "turn-2",
+        12,
+        vec![(SessionPromptMessageRole::User, large_user_message.clone())],
+    );
+
+    let provider = Arc::new(SummaryProvider::new(vec![r#"{
+        "mode": "compaction",
+        "title": "Advanced under tight budget",
+        "working_memory": {
+            "original_request": "Updated after large turn"
+        },
+        "memory_candidates": []
+    }"#
+    .to_string()]));
+
+    let budget_tokens = 300;
+    let report = crate::general_turn::memory_summary::compact_session_memory(
+        memory_store.formation(&config, &scope),
+        "summary-model",
+        provider.clone(),
+        MemoryCompactionPolicy::for_compaction()
+            .with_compaction_input_budget_tokens(Some(budget_tokens)),
+    )
+    .await
+    .expect("compaction must not stall when first uncovered message fits in total budget");
+
+    assert_eq!(report.request_count, 1);
+    assert_eq!(report.covers_until_seq, Some(12));
+    {
+        let requests = provider
+            .requests
+            .lock()
+            .expect("provider requests mutex should lock");
+        let user_prompt = &requests[0].messages[1].content;
+        let (before_transcript, transcript_part) = user_prompt
+            .split_once("\n\nConversation transcript:\n")
+            .expect("compaction prompt must include conversation transcript");
+        assert!(
+            transcript_part.contains(&large_user_message),
+            "compaction prompt must contain the new 1000-char user message"
+        );
+        let wm_block_tokens = before_transcript
+            .split_once("\nPrevious working memory:\n")
+            .map(|(_, wm_body)| {
+                crate::general_turn::memory_summary::estimate_transcript_tokens(&format!(
+                    "\nPrevious working memory:\n{wm_body}"
+                ))
+            })
+            .unwrap_or(0);
+        let transcript_tokens =
+            crate::general_turn::memory_summary::estimate_transcript_tokens(transcript_part);
+        assert!(
+            wm_block_tokens + transcript_tokens <= budget_tokens,
+            "combined anchor ({wm_block_tokens}) + transcript ({transcript_tokens}) must stay within budget ({budget_tokens})"
+        );
+    }
+    let latest = memory_store
+        .load_summaries(&scope.workspace_root, "s1", 1)
+        .await
+        .expect("load latest summary")
+        .pop()
+        .expect("latest summary should exist");
+    assert_eq!(latest.covers_until_seq, 12);
     std::fs::remove_dir_all(scope.workspace_root).expect("remove workspace");
 }

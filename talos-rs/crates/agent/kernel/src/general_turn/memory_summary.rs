@@ -1,6 +1,6 @@
 use super::dream_memory_prompt::{
-    date_for_timestamp, formation_user_prompt, render_previous_working_memory_block,
-    DreamMemoryFormationMode, DREAM_MEMORY_FORMATION_PROMPT,
+    date_for_timestamp, fit_previous_working_memory_to_token_budget, formation_user_prompt,
+    render_previous_working_memory_block, DreamMemoryFormationMode, DREAM_MEMORY_FORMATION_PROMPT,
 };
 use super::*;
 use talos_llm_provider::Usage;
@@ -571,19 +571,14 @@ pub async fn compact_session_memory(
                 covers_until_seq: summary.covers_until_seq,
             });
     let total_input_budget_tokens = policy.compact_input_budget_tokens.unwrap_or_default();
-    let previous_working_memory = previous_summary
+    let raw_previous_working_memory = previous_summary
         .as_ref()
-        .and_then(|summary| summary.working_memory.as_ref())
-        .and_then(|wm| {
-            if total_input_budget_tokens == 0 {
-                wm.clone().normalized()
-            } else {
-                // Keep previous working memory within at most half the compaction input
-                // budget so uncovered transcript turns always retain room.
-                let max_wm_chars = (total_input_budget_tokens / 2).saturating_mul(4);
-                wm.fit_to_char_budget(max_wm_chars)
-            }
-        });
+        .and_then(|summary| summary.working_memory.as_ref());
+    let mut previous_working_memory = match raw_previous_working_memory {
+        Some(wm) if total_input_budget_tokens == 0 => wm.clone().normalized(),
+        Some(wm) => fit_previous_working_memory_to_token_budget(wm, total_input_budget_tokens / 2)?,
+        None => None,
+    };
     let working_memory_prompt_tokens = if total_input_budget_tokens == 0 {
         0
     } else {
@@ -603,7 +598,7 @@ pub async fn compact_session_memory(
     let memory_processed_until_event_seq = memory_progress_store
         .processed_until_event_seq(session_id)
         .await?;
-    let history = super::memory_context::load_memory_context(
+    let history = match super::memory_context::load_memory_context(
         session_prompt_context_source,
         params.history_window(
             compact_cursor,
@@ -616,7 +611,41 @@ pub async fn compact_session_memory(
             tool_exchanges_keep: kernel_config.compaction.tool_exchange_keep_last,
         },
     )
-    .await?;
+    .await
+    {
+        Ok(history) => history,
+        Err(error)
+            if total_input_budget_tokens > 0
+                && previous_working_memory.is_some()
+                && error.is_code(talos_error::ErrorCode::ContextWindowExceeded) =>
+        {
+            // Never let a prior working-memory anchor crowd out the first uncovered
+            // message: fit the transcript first, then fit the anchor into whatever
+            // budget remains (or omit it if no room remains).
+            let history = super::memory_context::load_memory_context(
+                session_prompt_context_source,
+                params.history_window(
+                    compact_cursor,
+                    kernel_config.compaction.source_recent_tool_results_limit,
+                ),
+                super::memory_context::MemoryContextBudget {
+                    tokens: total_input_budget_tokens,
+                    message_max_chars: None,
+                    tool_results_keep: kernel_config.compaction.tool_output_keep_last,
+                    tool_exchanges_keep: kernel_config.compaction.tool_exchange_keep_last,
+                },
+            )
+            .await?;
+            let remaining_tokens = total_input_budget_tokens
+                .saturating_sub(estimate_transcript_tokens(&history.transcript));
+            previous_working_memory = match raw_previous_working_memory {
+                Some(wm) => fit_previous_working_memory_to_token_budget(wm, remaining_tokens)?,
+                None => None,
+            };
+            history
+        }
+        Err(error) => return Err(error),
+    };
     if history.trimmed_count > 0 {
         tracing::debug!(
             session_id = %session_id,

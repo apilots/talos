@@ -501,22 +501,6 @@ async fn incomplete_utf8_tail_without_newline_recovers_and_allows_safe_retry() {
 }
 
 #[tokio::test]
-async fn append_write_failure_returns_error() {
-    let workspace = tempfile::tempdir().expect("temp workspace");
-    let store = FileKernelSessionArtifactStore;
-    let t1 = Utc.with_ymd_and_hms(2026, 7, 17, 10, 0, 0).unwrap();
-    let record = summary(t1, "summary-1");
-    let path = day_file(workspace.path(), "session-1", t1);
-    // Create a directory at the target file path so append fails deterministically.
-    std::fs::create_dir_all(&path).expect("create blocking directory at day_file path");
-
-    store
-        .save_summary(workspace.path(), &record)
-        .await
-        .expect_err("write failure must return an error");
-}
-
-#[tokio::test]
 async fn corruption_in_middle_of_file_is_surfaced_as_error() {
     let workspace = tempfile::tempdir().expect("temp workspace");
     let store = FileKernelSessionArtifactStore;

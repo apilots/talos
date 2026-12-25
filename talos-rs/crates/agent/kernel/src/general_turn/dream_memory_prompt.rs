@@ -69,6 +69,77 @@ pub(super) fn render_previous_working_memory_block(
     }
 }
 
+/// Fits `previous_working_memory` so its actual rendered JSON block + heading
+/// stays within `max_tokens`, prioritizing `original_request` and `first_next_action`.
+pub(super) fn fit_previous_working_memory_to_token_budget(
+    wm: &crate::KernelWorkingMemory,
+    max_tokens: usize,
+) -> talos_error::TalosResult<Option<crate::KernelWorkingMemory>> {
+    if max_tokens == 0 {
+        return Ok(None);
+    }
+    let Some(mut candidate) = wm.clone().normalized() else {
+        return Ok(None);
+    };
+    let block_chars = |value: &crate::KernelWorkingMemory| -> talos_error::TalosResult<usize> {
+        Ok(render_previous_working_memory_block(Some(value))?
+            .chars()
+            .count())
+    };
+    let fits = |value: &crate::KernelWorkingMemory| -> talos_error::TalosResult<bool> {
+        Ok(block_chars(value)?.div_ceil(4) <= max_tokens)
+    };
+    if fits(&candidate)? {
+        return Ok(Some(candidate));
+    }
+
+    let list_extractors: [fn(&mut crate::KernelWorkingMemory) -> &mut Vec<String>; 6] = [
+        |value| &mut value.done,
+        |value| &mut value.waiting_on,
+        |value| &mut value.promised,
+        |value| &mut value.hard_facts,
+        |value| &mut value.in_progress,
+        |value| &mut value.not_done,
+    ];
+    for list_mut in list_extractors {
+        while !list_mut(&mut candidate).is_empty() && !fits(&candidate)? {
+            list_mut(&mut candidate).pop();
+        }
+        if fits(&candidate)? {
+            return Ok((!candidate.is_empty()).then_some(candidate));
+        }
+    }
+
+    let max_chars = max_tokens.saturating_mul(4);
+    for field in [
+        (|value: &mut crate::KernelWorkingMemory| &mut value.first_next_action)
+            as fn(&mut crate::KernelWorkingMemory) -> &mut Option<String>,
+        |value: &mut crate::KernelWorkingMemory| &mut value.original_request,
+    ] {
+        while !fits(&candidate)? {
+            let current_block_chars = block_chars(&candidate)?;
+            let overflow = current_block_chars.saturating_sub(max_chars).max(1);
+            let slot = field(&mut candidate);
+            let Some(current) = slot.as_ref() else {
+                break;
+            };
+            let current_chars = current.chars().count();
+            if current_chars <= overflow + 3 {
+                *slot = None;
+            } else {
+                let target = current_chars - overflow;
+                let prefix = current.chars().take(target - 3).collect::<String>();
+                *slot = Some(format!("{prefix}..."));
+            }
+        }
+        if fits(&candidate)? {
+            return Ok((!candidate.is_empty()).then_some(candidate));
+        }
+    }
+
+    Ok(None)
+}
+
 pub(super) fn formation_user_prompt(
     mode: DreamMemoryFormationMode,
     transcript: &str,
