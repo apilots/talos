@@ -4,9 +4,6 @@ use talos_store::agent::AgentStore;
 
 #[tokio::test]
 async fn personal_conversation_rejects_directory_writes_before_persistence() {
-    use crate::computer::host::tests::UnusedFiles;
-    use crate::computer::{ExecutionRuntime, SessionResources};
-
     let home = tempfile::tempdir().unwrap();
     let session_id = "personal-conversation";
     let mut config = configured_test_config()
@@ -31,16 +28,8 @@ async fn personal_conversation_rejects_directory_writes_before_persistence() {
         .unwrap()
         .remove("connection_string");
     std::fs::write(config.source_path(), serde_json::to_vec(&value).unwrap()).unwrap();
-    let runtime = ExecutionRuntime::build(
-        config.clone(),
-        SessionResources {
-            attachment_reader: Arc::new(UnusedFiles),
-            tool_image_store: Arc::new(UnusedFiles),
-            session_owner: None,
-        },
-    )
-    .await
-    .unwrap();
+    let runtime =
+        crate::test_support::turn::TestDefinitionsRuntime::open(home.path(), config.clone()).await;
 
     let storage = Arc::new(SqliteStorage::from_pool(
         talos_store::test_fixtures::pool(runtime.execution_store().as_ref()).clone(),

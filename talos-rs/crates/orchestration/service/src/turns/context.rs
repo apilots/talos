@@ -53,7 +53,7 @@ pub(crate) type BeforeGateReleaseHook = Arc<
     dyn Fn(&talos_types::AgentTurnRef) -> agent_protocol::AgentFuture<'static, ()> + Send + Sync,
 >;
 
-pub(crate) trait LocalExecutionPort: Send + Sync {
+pub trait LocalExecutionPort: Send + Sync {
     fn is_finished(&self) -> bool;
     fn local_resources(&self) -> LocalResourceBinder;
     fn child_resources(&self, parent: agent_protocol::AgentSessionContext) -> LocalResourceBinder;
@@ -65,7 +65,7 @@ pub(crate) trait LocalExecutionPort: Send + Sync {
 
 /// Single-use, fail-closed attachment port for scoped in-process tool/subagent/automation calls.
 #[derive(Clone, Default)]
-pub(crate) struct ExecutionAttachment {
+pub struct ExecutionAttachment {
     inner: Arc<ExecutionAttachmentInner>,
 }
 
@@ -77,7 +77,7 @@ struct ExecutionAttachmentInner {
 }
 
 impl ExecutionAttachment {
-    pub(crate) fn attach_host(&self, host: &Arc<dyn LocalExecutionPort>) -> TalosResult<()> {
+    pub fn attach_host(&self, host: &Arc<dyn LocalExecutionPort>) -> TalosResult<()> {
         self.inner.host.set(Arc::downgrade(host)).map_err(|_| {
             TalosError::new(ErrorCode::Conflict, "Execution host is already installed.")
         })
@@ -170,14 +170,14 @@ impl ExecutionAttachment {
 }
 
 #[derive(Clone)]
-pub(crate) struct JournalCapabilities {
-    pub(crate) execution_store: Arc<talos_store::SqliteExecutionStore>,
-    pub(crate) config: Arc<RwLock<talos_config::Config>>,
-    pub(crate) worktrees: Arc<crate::workspace::WorktreeService>,
-    pub(crate) session_gate: SessionGate,
-    pub(crate) session_owner: talos_run_control::SessionOwner,
-    pub(crate) environment: Arc<dyn agent_protocol::NodeEnvironment>,
-    pub(crate) peer_id: String,
+pub struct JournalCapabilities {
+    pub execution_store: Arc<talos_store::SqliteExecutionStore>,
+    pub config: Arc<RwLock<talos_config::Config>>,
+    pub worktrees: Arc<crate::workspace::WorktreeService>,
+    pub session_gate: SessionGate,
+    pub session_owner: talos_run_control::SessionOwner,
+    pub environment: Arc<dyn agent_protocol::NodeEnvironment>,
+    pub peer_id: String,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -242,7 +242,7 @@ impl ExecutionCapabilities {
         }
     }
 
-    pub(crate) fn management_journal(
+    pub fn management_journal(
         journal: JournalCapabilities,
         management_targets: Arc<HashSet<ProviderInstanceKey>>,
     ) -> Self {
@@ -254,7 +254,7 @@ impl ExecutionCapabilities {
         }
     }
 
-    pub(crate) fn live(
+    pub fn live(
         journal: JournalCapabilities,
         harnesses: crate::agents::InstanceHarnesses,
         resource_binder: LocalResourceBinder,

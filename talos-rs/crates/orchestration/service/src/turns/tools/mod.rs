@@ -21,9 +21,9 @@ const DEFAULT_SESSION_LIST_LIMIT: usize = 50;
 const MAX_SESSION_LIST_LIMIT: usize = 100;
 const CURSOR_VERSION: u8 = 1;
 
-pub(crate) struct SessionToolControl {
-    pub(crate) store: Arc<SqliteExecutionStore>,
-    pub(crate) attachment: crate::turns::ExecutionAttachment,
+pub struct SessionToolControl {
+    pub store: Arc<SqliteExecutionStore>,
+    pub attachment: crate::turns::ExecutionAttachment,
 }
 
 #[cfg(test)]

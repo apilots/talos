@@ -1,10 +1,18 @@
-use super::*;
+use std::sync::Arc;
+
+use crate::assembly::runtime_tests::{admit_turn, completed_message_events, scope};
+use agent_protocol::AgentExecutionSettlement;
+use talos_agent_api::{
+    AgentEvent, AgentEventPayload, AgentStopReason, AgentTurnCompleted, AgentTurnRef,
+};
 use talos_agent_kernel::{compact_session_memory, MemoryCompactionPolicy, MemoryFormationParams};
 use talos_llm_provider::{ChatRequest, ChatResponse, ChatStream, LlmProvider};
 use talos_memory::{
     DreamMemoryDate, DreamMemoryDayRevision, DreamMemoryDaySnapshot, DreamMemoryFormationStore,
     DreamMemoryWriteRequest, MemoryScope,
 };
+use talos_service::turns::{ExecutionHistory, MAX_LOCAL_HISTORY_BYTES};
+use talos_store::SqliteExecutionStore;
 
 struct NoopDreamStore;
 impl DreamMemoryFormationStore for NoopDreamStore {
@@ -115,7 +123,7 @@ async fn compaction_budget_reloads_the_real_source_before_future_tool_outputs() 
         .await
         .unwrap()[0]
         .0 as u64;
-    let history = ExecutionHistory(store.clone());
+    let history = crate::assembly::factory::KernelExecutionHistory(ExecutionHistory(store.clone()));
     let artifacts = Arc::new(talos_agent_provider_kernel::FileKernelSessionArtifactStore);
     let source = talos_agent_provider_kernel::KernelSessionPromptContextSource::new(
         Arc::new(history.clone()),

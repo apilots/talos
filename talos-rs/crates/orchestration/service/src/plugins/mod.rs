@@ -10,10 +10,7 @@ mod types;
 
 pub use catalog::PluginManagerService;
 pub use credentials::McpCredentialStore;
-#[cfg(any(test, feature = "test-support"))]
 pub use mcp::prepare as prepare_mcp;
-#[cfg(not(any(test, feature = "test-support")))]
-pub(crate) use mcp::prepare as prepare_mcp;
 pub use oauth_relay::McpPersonalCallback;
 pub use talos_mcp::mcp_relay_callback_uri;
 

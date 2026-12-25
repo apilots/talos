@@ -12,7 +12,7 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 pub(crate) type Generator = dyn Fn(String) -> BoxFuture<'static, Option<String>> + Send + Sync;
 
 impl WorktreeService {
-    pub(crate) fn with_branch_name_generator(mut self, generator: Arc<Generator>) -> Self {
+    pub fn with_branch_name_generator(mut self, generator: Arc<Generator>) -> Self {
         self.naming = Some(generator);
         self
     }

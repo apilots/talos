@@ -11,7 +11,7 @@ use talos_llm_openrouter::{OpenRouterConfig, OpenRouterProtocol, OpenRouterProvi
 use talos_llm_provider::{ChatRequest, ChatResponse, ChatStream, LlmProvider};
 use tracing::warn;
 
-pub(crate) fn llm_provider_factory() -> talos_service::LlmProviderFactory {
+pub(crate) fn llm_provider_factory() -> crate::assembly::LlmProviderFactory {
     Arc::new(create_llm_provider)
 }
 

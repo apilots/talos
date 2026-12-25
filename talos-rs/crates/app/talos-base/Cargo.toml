@@ -11,10 +11,11 @@ default = ["relay-client"]
 server = ["dep:talos-channel"]
 relay-client = ["dep:tower", "dep:tungstenite"]
 acp = ["acp-codex", "acp-antigravity", "acp-pi", "acp-claude"]
-acp-codex = ["talos-service/acp-codex"]
-acp-antigravity = ["talos-service/acp-antigravity"]
-acp-pi = ["talos-service/acp-pi"]
-acp-claude = ["talos-service/acp-claude"]
+acp-provisioning = ["dep:talos-agent-provider-acp"]
+acp-codex = ["acp-provisioning", "dep:talos-agent-provider-codex"]
+acp-antigravity = ["dep:talos-agent-provider-acp", "dep:talos-agent-provider-antigravity"]
+acp-pi = ["acp-provisioning", "dep:talos-agent-provider-pi"]
+acp-claude = ["acp-provisioning", "dep:talos-agent-provider-claude"]
 
 [dependencies]
 tower = { version = "0.4", features = ["util"], optional = true }
@@ -39,7 +40,14 @@ tokio-util = { workspace = true }
 tracing = { workspace = true }
 rustls = { workspace = true }
 agent-protocol = { workspace = true }
+talos-agent = { workspace = true }
 talos-agent-api = { workspace = true }
+talos-agent-provider-kernel = { workspace = true }
+talos-agent-provider-acp = { workspace = true, optional = true }
+talos-agent-provider-codex = { workspace = true, optional = true }
+talos-agent-provider-antigravity = { workspace = true, optional = true }
+talos-agent-provider-pi = { workspace = true, optional = true }
+talos-agent-provider-claude = { workspace = true, optional = true }
 talos-service = { workspace = true }
 talos-auth = { path = "../../infra/auth" }
 talos-automation = { workspace = true }
@@ -50,6 +58,7 @@ talos-fs = { workspace = true }
 talos-app-server = { workspace = true }
 talos-gateway = { path = "../../gateway/core" }
 talos-gateway-http = { path = "../../gateway/http" }
+talos-guard-task = { workspace = true }
 talos-logging = { workspace = true }
 talos-llm-anthropic = { workspace = true }
 talos-llm-bailian = { workspace = true }
@@ -58,14 +67,22 @@ talos-llm-ollama = { workspace = true }
 talos-llm-openai = { workspace = true }
 talos-llm-openrouter = { workspace = true }
 talos-llm-provider = { workspace = true }
+talos-mcp = { workspace = true }
 talos-memory = { workspace = true }
+talos-plugin = { workspace = true }
+talos-run-control = { workspace = true }
+talos-skills = { workspace = true }
 talos-store = { workspace = true }
 talos-storage = { workspace = true }
+talos-system-info = { workspace = true }
 talos-tools = { workspace = true }
+talos-tools-sandbox = { workspace = true }
 talos-types = { workspace = true }
 talos-upgrade = { workspace = true }
 
 [dev-dependencies]
+talos-agent-kernel.workspace = true
+talos-agent-provider-acp.workspace = true
 talos-connections.workspace = true
 talos-relay-server.workspace = true
 sqlx.workspace = true

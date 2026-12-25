@@ -9,8 +9,6 @@ use talos_error::TalosError;
 use talos_run_control::{ActiveRunControl, CancellationPolicy, RunControlScope, Settlement};
 use tokio::sync::{watch, Notify, OnceCell};
 
-#[cfg(test)]
-mod acp_tests;
 mod context;
 mod dream;
 mod harness;

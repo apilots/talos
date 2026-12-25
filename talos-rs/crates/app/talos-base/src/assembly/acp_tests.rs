@@ -1,7 +1,4 @@
 //! Production execution Harness and journal exercised with a real SDK process.
-use crate::test_support::turn::{
-    input_params, interrupt_params, run_params, session_params, TEST_AGENT_ID,
-};
 use agent_protocol::{
     AgentHarness, AgentInterruptParams, AgentProgressEventReceiver, AgentRunParams,
     AgentRunSettlementReceiver, AgentSessionContext, SessionHistoryCursor,
@@ -19,11 +16,15 @@ use talos_agent_api::{
 use talos_agent_provider_acp::{AcpProvider, AcpProviderParams};
 use talos_config::{Config, TalosPaths, WorkspaceDefinition};
 use talos_error::ErrorCode;
+use talos_service::test_support::turn::{
+    input_params, interrupt_params, run_params, session_params, TEST_AGENT_ID,
+};
 use talos_types::{
     AgentUserContent, ExternalPermissionResponse, UserActionResponse, UserPermissionMode,
 };
 
-use crate::agents::binding::SqliteAcpBindingStore;
+use crate::assembly::binding::SqliteAcpBindingStore;
+use talos_service::test_support::harness::{bind_closable_harness_for_test, TestProviderHarness};
 use talos_store::SqliteExecutionStore;
 
 type Store = Arc<SqliteExecutionStore>;
@@ -54,7 +55,7 @@ mod worktree;
 struct Fixture {
     _home: tempfile::TempDir,
     journal: Store,
-    harness: Arc<super::DefaultAgentHarness<AcpProvider>>,
+    harness: TestProviderHarness,
     session: AgentSessionContext,
     log: std::path::PathBuf,
 }
@@ -100,12 +101,11 @@ impl Fixture {
         let db = home.path().join("execution.sqlite");
         let journal = Arc::new(SqliteExecutionStore::open(&db).await.unwrap());
         let provider = setup(home.path(), &log, journal.clone());
-        let harness = crate::turns::invocation::create_default_agent_harness(
+        let harness = bind_closable_harness_for_test(
             talos_types::AgentProviderKind::Kernel,
             bound_agent_id,
             provider,
             journal.clone(),
-            Default::default(),
         );
         let mut session = session_params();
         session.bound_agent_id = bound_agent_id.map(str::to_owned);
@@ -175,19 +175,18 @@ impl Fixture {
             .history_cursor
     }
 
-    fn reopen(&self) -> Arc<super::DefaultAgentHarness<AcpProvider>> {
+    fn reopen(&self) -> TestProviderHarness {
         let provider = make_provider(
             self._home.path(),
             &self.log,
             self.journal.clone(),
             "agent.py",
         );
-        crate::turns::invocation::create_default_agent_harness(
+        bind_closable_harness_for_test(
             self.session.provider_kind,
             self.session.bound_agent_id.as_deref(),
             provider,
             self.journal.clone(),
-            Default::default(),
         )
     }
 
@@ -303,7 +302,7 @@ fn make_provider_with(
             })
         },
         attachment_reader: Arc::new(|_| panic!("unexpected file access")),
-        memory_reader: Arc::new(crate::workspace::UserWorkspaceMemoryService::new()),
+        memory_reader: Arc::new(talos_service::workspace::UserWorkspaceMemoryService::new()),
     };
     create(
         params,
@@ -386,7 +385,7 @@ async fn acp_snapshot_is_canonical_through_execution_replay_and_history() {
         mode: agent_protocol::AgentSessionTitleMode::Generate,
     };
     let locks = agent_protocol::KeyedLocks::default();
-    let title = crate::sessions::title::retain_session_title(
+    let title = talos_service::test_support::retain_session_title(
         &fixture.journal,
         &locks,
         &request,
@@ -462,7 +461,7 @@ async fn acp_snapshot_is_canonical_through_execution_replay_and_history() {
     assert_eq!(page.events.len(), stored.len());
     request.mode = agent_protocol::AgentSessionTitleMode::ReadRetained;
     assert_eq!(
-        crate::sessions::title::retain_session_title(
+        talos_service::test_support::retain_session_title(
             &fixture.journal,
             &locks,
             &request,
@@ -825,7 +824,7 @@ async fn native_replay_and_exact_fork_preserve_the_canonical_journal() {
         events
     );
     let target = fixture.params("forked", "next-turn", "fast");
-    crate::turns::recovery::fork_execution_history(
+    talos_service::test_support::fork_execution_history(
         &fixture.journal,
         Some(harness),
         fixture.session.clone(),
@@ -866,7 +865,7 @@ async fn worktree_binding_blocks_new_native_forks_but_preserves_retries() {
     params.context.working_directory = Some(checkout.clone());
     finished(invoke(harness, params).await.1);
     let fork_target = fixture.params("first", "next", "fast").context.session;
-    let cutoff = crate::turns::recovery::fork_execution_history(
+    let cutoff = talos_service::test_support::fork_execution_history(
         &fixture.journal,
         Some(harness),
         fixture.session.clone(),
@@ -889,7 +888,7 @@ async fn worktree_binding_blocks_new_native_forks_but_preserves_retries() {
         .claim_worktree(&source.workspace.user_id, &source.session_id, &binding)
         .await
         .unwrap();
-    let retry = crate::turns::recovery::fork_execution_history(
+    let retry = talos_service::test_support::fork_execution_history(
         journal,
         Some(harness),
         source.clone(),
@@ -900,7 +899,7 @@ async fn worktree_binding_blocks_new_native_forks_but_preserves_retries() {
     .unwrap();
     assert_eq!(retry, cutoff);
     let blocked = fixture.params("blocked", "next", "fast").context.session;
-    assert!(crate::turns::recovery::fork_execution_history(
+    assert!(talos_service::test_support::fork_execution_history(
         journal,
         Some(harness),
         source.clone(),
@@ -928,7 +927,7 @@ async fn oversized_native_preview_closes_replay_but_preserves_exact_fork() {
         .await;
     assert!(preview.is_err_and(|error| error.is_code(ErrorCode::InvalidRequest)));
     assert_eq!(fixture.methods().last().unwrap(), "session/close");
-    crate::turns::recovery::fork_execution_history(
+    talos_service::test_support::fork_execution_history(
         &fixture.journal,
         Some(harness),
         fixture.session.clone(),
@@ -1224,7 +1223,7 @@ async fn v1_fork_requires_an_exact_still_authorized_turn_boundary() {
         let source = fixture.session.clone();
         let target = target.context.session.clone();
         async move {
-            crate::turns::recovery::fork_execution_history(
+            talos_service::test_support::fork_execution_history(
                 journal,
                 Some(harness),
                 source,

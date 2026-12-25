@@ -1,7 +1,7 @@
 use super::*;
-use crate::computer::ExecutionHost;
 use crate::test_support::turn::{
-    input_params, interrupt_params, open_journal, run_params, FakeMode, FakeProvider, TEST_AGENT_ID,
+    input_params, interrupt_params, open_journal, run_params, FakeMode, FakeProvider,
+    TestExecutionPort, TEST_AGENT_ID,
 };
 use crate::turns::create_agent_harness;
 use crate::turns::subagent::SubagentService;
@@ -15,7 +15,7 @@ async fn running_parent(
     max_active: u32,
 ) -> (
     tempfile::TempDir,
-    Arc<ExecutionHost>,
+    Arc<TestExecutionPort>,
     Arc<crate::turns::TurnService>,
     String,
     AgentCaller,
@@ -49,24 +49,8 @@ async fn running_parent(
             .with_execution_history(store.clone()),
     );
     let peer = uuid::Uuid::new_v4().to_string();
-    let session_gate = crate::turns::SessionGate::new(home.path().join("execution-admission"));
-    let binder: crate::turns::LocalResourceBinder =
-        Arc::new(|_| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) }));
-    let host = Arc::new(ExecutionHost {
-        attached: std::sync::atomic::AtomicBool::new(true),
-        session_owner: talos_run_control::SessionOwner::new(
-            home.path().join("session-locks"),
-            talos_error::SessionOwnerKind::Server,
-        ),
-        session_gate: session_gate.clone(),
-        environment: environment.clone(),
-        binder: binder.clone(),
-        resources: None,
-        finished: tokio_util::sync::CancellationToken::new(),
-        kind: talos_error::SessionOwnerKind::Server,
-        scheduler_stop: tokio_util::sync::CancellationToken::new(),
-        scheduler: std::sync::Mutex::new(None),
-    });
+    let host = Arc::new(TestExecutionPort::new(home.path()));
+    let session_gate = host.session_gate.clone();
     let attachment = crate::turns::ExecutionAttachment::default();
     let host_port: Arc<dyn crate::turns::LocalExecutionPort> = host.clone();
     attachment.attach_host(&host_port).unwrap();
@@ -79,16 +63,15 @@ async fn running_parent(
                 home.path().to_owned(),
             )),
             session_gate,
-            session_owner: host.session_owner(),
+            session_owner: host.session_owner.clone(),
             environment,
             peer_id: peer.clone(),
         },
         harnesses,
-        binder,
-        crate::computer::runtime::model_router(
-            Arc::new(std::sync::RwLock::new(talos_config::Config::default())),
-            crate::computer::runtime::test_llm_provider_factory(),
-        ),
+        host.binder.clone(),
+        Arc::new(talos_llm_provider::ReloadableLlmProviderRouter::new(
+            Arc::new(|_| Err(TalosError::internal("unused test router"))),
+        )),
         host.finished.clone(),
         host.clone(),
         attachment.clone(),
@@ -551,24 +534,8 @@ async fn ordinary_kernel_session_subagent_omits_bound_agent_id_while_dedicated_r
             .with_execution_history(store.clone()),
     );
     let peer = uuid::Uuid::new_v4().to_string();
-    let session_gate = crate::turns::SessionGate::new(home.path().join("execution-admission"));
-    let binder: crate::turns::LocalResourceBinder =
-        Arc::new(|_| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) }));
-    let host = Arc::new(ExecutionHost {
-        attached: std::sync::atomic::AtomicBool::new(true),
-        session_owner: talos_run_control::SessionOwner::new(
-            home.path().join("session-locks"),
-            talos_error::SessionOwnerKind::Server,
-        ),
-        session_gate: session_gate.clone(),
-        environment: environment.clone(),
-        binder: binder.clone(),
-        resources: None,
-        finished: tokio_util::sync::CancellationToken::new(),
-        kind: talos_error::SessionOwnerKind::Server,
-        scheduler_stop: tokio_util::sync::CancellationToken::new(),
-        scheduler: std::sync::Mutex::new(None),
-    });
+    let host = Arc::new(TestExecutionPort::new(home.path()));
+    let session_gate = host.session_gate.clone();
     let attachment = crate::turns::ExecutionAttachment::default();
     let host_port: Arc<dyn crate::turns::LocalExecutionPort> = host.clone();
     attachment.attach_host(&host_port).unwrap();
@@ -581,16 +548,15 @@ async fn ordinary_kernel_session_subagent_omits_bound_agent_id_while_dedicated_r
                 home.path().to_owned(),
             )),
             session_gate,
-            session_owner: host.session_owner(),
+            session_owner: host.session_owner.clone(),
             environment,
             peer_id: peer.clone(),
         },
         harnesses,
-        binder,
-        crate::computer::runtime::model_router(
-            Arc::new(std::sync::RwLock::new(talos_config::Config::default())),
-            crate::computer::runtime::test_llm_provider_factory(),
-        ),
+        host.binder.clone(),
+        Arc::new(talos_llm_provider::ReloadableLlmProviderRouter::new(
+            Arc::new(|_| Err(TalosError::internal("unused test router"))),
+        )),
         host.finished.clone(),
         host.clone(),
         attachment.clone(),

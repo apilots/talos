@@ -15,8 +15,9 @@ pub(crate) mod worktree;
 
 pub use docs::WorkspaceDocService;
 pub use memory::{MemoryService, UserWorkspaceMemoryService};
+pub use output_logs::{validate_policy as validate_output_log_policy, OutputLogMaintenance};
 pub use skills::{SkillRootsProvider, SkillsService};
-pub use worktree::WorktreeService;
+pub use worktree::{WorktreeService, WorktreeToolControl};
 
 mod manager;
 pub use manager::Workspace;

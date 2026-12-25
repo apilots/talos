@@ -1,6 +1,6 @@
 //! Local Agent inventory and host info exposed to Server and Desktop runtimes.
 
-impl crate::computer::ExecutionRuntime {
+impl crate::assembly::ExecutionRuntime {
     pub fn agent_inventory_updates(&self) -> tokio::sync::watch::Receiver<()> {
         self.agents.updates()
     }

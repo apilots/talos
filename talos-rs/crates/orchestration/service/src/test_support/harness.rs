@@ -19,6 +19,7 @@ use talos_error::TalosError;
 
 #[derive(Debug, Clone, Copy)]
 pub enum FakeMode {
+    Immediate,
     Release,
     ProgressThenRelease,
     FloodProgress,
@@ -55,10 +56,10 @@ pub struct FakeProvider {
     pub close_called: Arc<AtomicBool>,
     close_fails: bool,
     pub shutdown_called: Arc<AtomicBool>,
-    pub(crate) shutdown_count: Arc<AtomicUsize>,
-    pub(crate) shutdown_fails: Arc<AtomicBool>,
-    pub(crate) block_shutdown: Arc<AtomicBool>,
-    pub(crate) shutdown_release: Arc<Notify>,
+    pub shutdown_count: Arc<AtomicUsize>,
+    pub shutdown_fails: Arc<AtomicBool>,
+    pub block_shutdown: Arc<AtomicBool>,
+    pub shutdown_release: Arc<Notify>,
     waiting_session: Option<String>,
 }
 
@@ -234,6 +235,7 @@ impl AgentSession for FakeSession {
             self.provider.mode
         };
         match mode {
+            FakeMode::Immediate => completed(),
             FakeMode::Release => {
                 tokio::select! {
                     () = self.provider.release.notified() => completed(),
@@ -529,4 +531,67 @@ pub async fn open_journal(home: &std::path::Path) -> Arc<talos_store::SqliteExec
             .await
             .unwrap(),
     )
+}
+
+/// Test-only harness wrapper exposing internal `DefaultAgentHarness::close_session` without
+/// making `DefaultAgentHarness` or `create_default_agent_harness` public.
+#[derive(Clone)]
+pub struct TestProviderHarness {
+    harness: Arc<dyn agent_protocol::AgentHarness>,
+    close: Arc<
+        dyn Fn(AgentSessionContext) -> talos_agent::AgentFuture<'static, AgentResult<()>>
+            + Send
+            + Sync,
+    >,
+}
+
+impl TestProviderHarness {
+    pub fn as_harness(&self) -> &dyn agent_protocol::AgentHarness {
+        self.harness.as_ref()
+    }
+
+    pub fn into_arc(self) -> Arc<dyn agent_protocol::AgentHarness> {
+        self.harness
+    }
+
+    pub async fn close_session(&self, params: AgentSessionContext) -> AgentResult<()> {
+        (self.close)(params).await
+    }
+}
+
+impl std::ops::Deref for TestProviderHarness {
+    type Target = dyn agent_protocol::AgentHarness;
+
+    fn deref(&self) -> &Self::Target {
+        self.harness.as_ref()
+    }
+}
+
+impl AsRef<dyn agent_protocol::AgentHarness + 'static> for TestProviderHarness {
+    fn as_ref(&self) -> &(dyn agent_protocol::AgentHarness + 'static) {
+        self.harness.as_ref()
+    }
+}
+
+pub fn bind_closable_harness_for_test<P: AgentProvider>(
+    provider_kind: talos_types::AgentProviderKind,
+    bound_agent_id: Option<&str>,
+    provider: P,
+    journal: Arc<talos_store::SqliteExecutionStore>,
+) -> TestProviderHarness {
+    let concrete = crate::turns::invocation::create_default_agent_harness(
+        provider_kind,
+        bound_agent_id,
+        provider,
+        journal,
+        Default::default(),
+    );
+    let closer = concrete.clone();
+    TestProviderHarness {
+        harness: concrete,
+        close: Arc::new(move |params| {
+            let closer = closer.clone();
+            Box::pin(async move { closer.close_session(params).await })
+        }),
+    }
 }

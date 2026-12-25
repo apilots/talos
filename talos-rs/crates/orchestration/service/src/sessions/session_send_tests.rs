@@ -130,29 +130,8 @@ async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_
         .remove("connection_string");
     std::fs::write(config.source_path(), serde_json::to_vec(&value).unwrap()).unwrap();
 
-    let runtime = crate::computer::ExecutionRuntime::build(
-        config.clone(),
-        crate::computer::SessionResources {
-            attachment_reader: Arc::new(crate::computer::host::tests::UnusedFiles),
-            tool_image_store: Arc::new(crate::computer::host::tests::UnusedFiles),
-            session_owner: None,
-        },
-    )
-    .await
-    .unwrap();
-    runtime.use_local_resources(|session| {
-        Box::pin(async move {
-            Ok(crate::computer::SessionResources {
-                attachment_reader: Arc::new(crate::computer::host::tests::UnusedFiles),
-                tool_image_store: Arc::new(crate::computer::host::tests::UnusedFiles),
-                session_owner: Some(session.workspace.user_id),
-            })
-        })
-    });
-    let host = runtime
-        .start(talos_error::SessionOwnerKind::Server)
-        .await
-        .unwrap();
+    let runtime =
+        crate::test_support::turn::TestDefinitionsRuntime::open(home.path(), config.clone()).await;
 
     let storage = Arc::new(
         SqliteStorage::new_with_max_connections(":memory:", 1)
@@ -169,9 +148,7 @@ async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_
     let project_store = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
     let event_service = Arc::new(TimelineEventService::new(session_store.clone()));
     let coordinator_id = uuid::Uuid::new_v4().to_string();
-    let capabilities = runtime
-        .execution_capabilities(&host, &coordinator_id)
-        .unwrap();
+    let capabilities = runtime.capabilities(&coordinator_id);
 
     let auth = Arc::new(TestAuthService);
     let auth_service: Arc<dyn AuthService> = auth.clone();
@@ -329,6 +306,5 @@ async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_
         );
     }
 
-    host.shutdown().await.unwrap();
     runtime.shutdown().await.unwrap();
 }

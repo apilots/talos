@@ -47,70 +47,84 @@ pub(super) async fn shutdown_signal() {
 
 impl TalosApplicationRuntime {
     pub async fn shutdown(&self) -> TalosResult<()> {
-        let reconciliation_result = self.host.stop_background_reconciliation().await;
-        let scheduler_result = match &self.execution_host {
-            Some(host) => host.stop_automation().await,
-            None => Ok(()),
-        };
-        let automation_result = combine(
-            combine(self.automation.shutdown().await, scheduler_result),
-            reconciliation_result,
-        );
-        self.service.begin_execution_drain();
-        let execution_result = match &self.execution {
-            Some(execution) => {
-                execution
-                    .stop_execution(BACKGROUND_TASK_DRAIN_TIMEOUT)
-                    .await
-            }
-            None => Ok(()),
-        };
-        // Cursor recovery still needs the registered Harness until delivery finishes.
-        let delivery_result =
-            drain_execution_delivery(&self.service, BACKGROUND_TASK_DRAIN_TIMEOUT).await;
-        let registration_result = match self.connections_session.lock().await.take() {
+        shutdown_runtime_sequence(
+            &self.host,
+            self.execution_host.as_deref(),
+            &self.automation,
+            &self.service,
+            Some(&self.connections_session),
+            Some(&self.resource_stop),
+        )
+        .await
+    }
+}
+
+pub(super) async fn shutdown_runtime_sequence(
+    host: &super::application_host::ApplicationHost,
+    execution_host: Option<&crate::assembly::ExecutionHost>,
+    automation: &Automation,
+    service: &talos_service::TalosService,
+    connections_session: Option<
+        &tokio::sync::Mutex<Option<crate::connections_session::ConnectionsSession>>,
+    >,
+    resource_stop: Option<&tokio_util::sync::CancellationToken>,
+) -> TalosResult<()> {
+    let reconciliation_result = host.stop_background_reconciliation().await;
+    let scheduler_result = match execution_host {
+        Some(host) => host.stop_automation().await,
+        None => Ok(()),
+    };
+    let automation_result = combine(
+        combine(automation.shutdown().await, scheduler_result),
+        reconciliation_result,
+    );
+    service.begin_execution_drain();
+    let execution = host.execution.as_ref();
+    let execution_result = match execution {
+        Some(execution) => {
+            execution
+                .stop_execution(BACKGROUND_TASK_DRAIN_TIMEOUT)
+                .await
+        }
+        None => Ok(()),
+    };
+    // Cursor recovery still needs the registered Harness until delivery finishes.
+    let delivery_result = drain_execution_delivery(service, BACKGROUND_TASK_DRAIN_TIMEOUT).await;
+    let registration_result = match connections_session {
+        Some(session) => match session.lock().await.take() {
             Some(registration) => registration.shutdown().await,
             None => Ok(()),
-        };
-        let background_result = match &self.execution {
-            Some(execution) => execution.shutdown_background_tasks().await,
-            None => Ok(()),
-        };
-        let drain_result = match &self.execution {
-            Some(execution) => {
-                execution
-                    .shutdown_harnesses(BACKGROUND_TASK_DRAIN_TIMEOUT)
-                    .await
-            }
-            None => Ok(()),
-        };
-        let result = match (automation_result, drain_result) {
-            (Ok(()), result) => result,
-            (Err(error), Ok(())) => Err(error),
-            (Err(error), Err(drain_error)) => {
-                error!(error = %drain_error, "background task drain failed after automation shutdown error");
-                Err(error)
-            }
-        };
-        let result = combine(result, execution_result);
-        let result = combine(result, delivery_result);
-        let result = combine(result, background_result);
-        let result = combine(result, registration_result);
-        let result = if let Some(execution) = &self.execution {
-            let result = combine(result, execution.browser().shutdown().await);
-            combine(result, execution.plugin_manager().shutdown_mcp().await)
-        } else {
-            result
-        };
-        let result = match &self.execution_host {
-            Some(host) => combine(result, host.shutdown().await),
-            None => result,
-        };
-        {
-            self.resource_stop.cancel();
-            result
+        },
+        None => Ok(()),
+    };
+    let drain_result = match execution {
+        Some(execution) => {
+            execution
+                .shutdown_resources(BACKGROUND_TASK_DRAIN_TIMEOUT)
+                .await
         }
+        None => Ok(()),
+    };
+    let result = match (automation_result, drain_result) {
+        (Ok(()), result) => result,
+        (Err(error), Ok(())) => Err(error),
+        (Err(error), Err(drain_error)) => {
+            error!(error = %drain_error, "background task drain failed after automation shutdown error");
+            Err(error)
+        }
+    };
+    let result = combine(result, execution_result);
+    let result = combine(result, delivery_result);
+    let result = combine(result, registration_result);
+    let result = combine(result, host.shutdown().await);
+    let result = match execution_host {
+        Some(host) => combine(result, host.shutdown().await),
+        None => result,
+    };
+    if let Some(stop) = resource_stop {
+        stop.cancel();
     }
+    result
 }
 
 /// Starts application-owned maintenance jobs from validated configuration.
@@ -228,10 +242,16 @@ pub(super) fn combine(
 }
 
 #[cfg(feature = "server")]
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn shutdown_server(
-    execution: Option<&talos_service::ExecutionRuntime>,
+    host: &super::application_host::ApplicationHost,
+    execution_host: Option<&crate::assembly::ExecutionHost>,
     automation: &Automation,
     service: &talos_service::TalosService,
+    connections_session: Option<
+        &tokio::sync::Mutex<Option<crate::connections_session::ConnectionsSession>>,
+    >,
+    resource_stop: Option<&tokio_util::sync::CancellationToken>,
     lifecycle: &Arc<ServerLifecycle>,
 ) -> TalosResult<()> {
     if lifecycle.current() == ServerLifecycleState::Stopped {
@@ -246,34 +266,15 @@ pub(super) async fn shutdown_server(
         timeout_secs = BACKGROUND_TASK_DRAIN_TIMEOUT.as_secs(),
         "draining background tasks before shutdown"
     );
-    let result = automation.shutdown().await;
-    service.begin_execution_drain();
-    let result = match execution {
-        Some(execution) => combine(
-            result,
-            execution
-                .stop_execution(BACKGROUND_TASK_DRAIN_TIMEOUT)
-                .await,
-        ),
-        None => result,
-    };
-    let result = combine(
-        result,
-        drain_execution_delivery(service, BACKGROUND_TASK_DRAIN_TIMEOUT).await,
-    );
-    let result = match execution {
-        Some(execution) => combine(
-            result,
-            execution
-                .shutdown_harnesses(BACKGROUND_TASK_DRAIN_TIMEOUT)
-                .await,
-        ),
-        None => result,
-    };
-    let result = match execution {
-        Some(execution) => combine(result, execution.plugin_manager().shutdown_mcp().await),
-        None => result,
-    };
+    let result = shutdown_runtime_sequence(
+        host,
+        execution_host,
+        automation,
+        service,
+        connections_session,
+        resource_stop,
+    )
+    .await;
     lifecycle.store(ServerLifecycleState::Stopped);
     result
 }

@@ -324,9 +324,12 @@ async fn shutdown_server_propagates_shutdown_harnesses_failures() {
         .retire_harness_for_test(Some("failing-retired".into()), retired.clone());
     let lifecycle = Arc::new(ServerLifecycle::new());
     let err = crate::application_automation::shutdown_server(
-        runtime.execution.as_ref(),
+        &runtime.host,
+        runtime.execution_host.as_deref(),
         &runtime.automation,
         &runtime.service,
+        Some(&runtime.connections_session),
+        Some(&runtime.resource_stop),
         &lifecycle,
     )
     .await

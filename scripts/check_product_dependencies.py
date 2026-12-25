@@ -9,7 +9,7 @@ WORKSPACE = Path(__file__).resolve().parents[1] / "talos-rs"
 RETIRED_LIBRARIES = {"talos-control-plane", "agent-client", "agent-pb", "talos-coordinator",
                      "talos-worker"}
 SERVER_LIBRARIES = {"talos-control-plane", "talos-relay-server"}
-PERSONAL_PRODUCTS = ("talos-service", "talos-base", "talos-sdk-embedded", "talos-tui",
+PERSONAL_PRODUCTS = ("talos-base", "talos-sdk-embedded", "talos-tui",
                      "app-server")
 CONNECTIONS_FORBIDDEN = RETIRED_LIBRARIES | {"talos-store", "talos-service",
                                              "talos-tools"}
@@ -21,6 +21,14 @@ CONCRETE_LLM_PROVIDERS = {
     f"talos-llm-{vendor}"
     for vendor in ("anthropic", "bailian", "deepseek", "ollama", "openai", "openrouter")
 }
+SERVICE_TRANSITIVE_FORBIDDEN = (
+    RETIRED_LIBRARIES
+    | ACP_PROVIDERS
+    | {"talos-agent-provider-kernel"}
+    | CONCRETE_LLM_PROVIDERS
+    | {"talos-system-info", "talos-upgrade"}
+)
+SERVICE_DIRECT_FORBIDDEN = SERVICE_TRANSITIVE_FORBIDDEN | {"talos-tools-sandbox"}
 
 
 def dependencies(package: str, *options: str) -> set[str]:
@@ -58,7 +66,7 @@ def main() -> None:
     for package, forbidden in (
         ("talos-app-protocol", {"agent-protocol", "tonic", "talos-memory"}),
         ("talos-sdk", {"agent-protocol", "tonic", "talos-memory"}),
-        ("talos-service", RETIRED_LIBRARIES | CONCRETE_LLM_PROVIDERS),
+        ("talos-service", SERVICE_TRANSITIVE_FORBIDDEN),
         ("talos-agent", {"sqlx", "talos-store"}),
         ("talos-agent-provider-kernel", {"sqlx", "talos-store"}),
     ):
@@ -67,7 +75,7 @@ def main() -> None:
             raise SystemExit(f"{package} pulls in implementation dependencies: {', '.join(sorted(unexpected))}")
         print(f"PASS {package}: standalone contract dependencies")
 
-    for package in (*PERSONAL_PRODUCTS, "talos-sdk", "talos-app-server-test-client"):
+    for package in ("talos-service", *PERSONAL_PRODUCTS, "talos-sdk", "talos-app-server-test-client"):
         for options in ((), ("--no-default-features",)):
             graph = dependencies(package, *options)
             check_no_retired(f"{package} {options}", graph)
@@ -76,11 +84,13 @@ def main() -> None:
                 raise SystemExit(f"{package} forces Server libraries: {', '.join(sorted(unexpected))}")
             check_acp(package, graph)
             if package == "talos-service":
-                unexpected_llm = graph & CONCRETE_LLM_PROVIDERS
-                if unexpected_llm:
+                unexpected_service = graph & SERVICE_TRANSITIVE_FORBIDDEN
+                unexpected_direct = dependencies(package, *options, "--depth", "1") & SERVICE_DIRECT_FORBIDDEN
+                unexpected_all = unexpected_service | unexpected_direct
+                if unexpected_all:
                     raise SystemExit(
-                        f"{package} {options} pulls in concrete LLM providers: "
-                        f"{', '.join(sorted(unexpected_llm))}"
+                        f"{package} {options} pulls in concrete/assembly dependencies: "
+                        f"{', '.join(sorted(unexpected_all))}"
                     )
             print(f"PASS {package} {options}: excludes Server, retired, and ACP libraries")
 

@@ -1,8 +1,11 @@
 use super::*;
-use crate::computer::ExecutionRuntime;
+use crate::agents::ProviderBinder;
+use crate::plugins::PluginManagerService;
 use crate::test_support::harness::{FakeMode, FakeProvider};
 use crate::test_support::turn::run_params;
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
+use talos_config::ExternalAgentLaunchConfig;
 
 #[derive(Clone)]
 struct ControllableHarness {
@@ -110,7 +113,12 @@ async fn setup_reload_fixture(agent_ids: &[&str]) -> ReloadTestFixture {
         fn launch_environment(&self, l: &ExternalAgentLaunchConfig) -> BTreeMap<String, String> {
             l.env.clone()
         }
-        fn prepare(&self, def: AgentDefinition, _: &Config) -> TalosResult<AgentRuntime> {
+        fn prepare(
+            &self,
+            def: AgentDefinition,
+            _: &Config,
+            binder: &mut ProviderBinder,
+        ) -> TalosResult<AgentRuntime> {
             if def.name == "INVALID_RELOAD" {
                 return Err(TalosError::new(
                     ErrorCode::InvalidRequest,
@@ -122,51 +130,38 @@ async fn setup_reload_fixture(agent_ids: &[&str]) -> ReloadTestFixture {
                 .lock()
                 .unwrap()
                 .insert(def.id.clone(), provider.clone());
-            let retired = Arc::new(AtomicBool::new(false));
             let inner = crate::turns::create_agent_harness(
                 def.provider_kind(),
                 Some(&def.id),
                 provider,
                 self.store.clone(),
-                talos_agent::AgentHarnessServices {
-                    retired: Some(retired.clone()),
-                    ..Default::default()
-                },
+                binder.services().clone(),
             );
             let panic_flag = Arc::new(AtomicBool::new(false));
             self.panic_flags
                 .lock()
                 .unwrap()
                 .insert(def.id.clone(), panic_flag.clone());
-            Ok(AgentRuntime {
-                agent_id: def.id.clone(),
-                harness: Some(Arc::new(ControllableHarness {
-                    inner,
-                    panic_on_drain: panic_flag,
-                })),
-                definition: Arc::new(RwLock::new(def)),
-                admission_gate: Arc::new(tokio::sync::RwLock::new(true)),
-                retired,
-                prepare_config: Arc::new(|_, _| Ok(ConfigReloadPlan::new(|| {}))),
-            })
+            binder.bind_harness(Arc::new(ControllableHarness {
+                inner,
+                panic_on_drain: panic_flag,
+            }));
+            Ok(AgentRuntime::new(
+                def,
+                Arc::new(|_, _| Ok(ConfigReloadPlan::new(|| {}))),
+            ))
         }
         fn prepare_provider(
             &self,
             kind: AgentProviderKind,
             _: &Config,
+            binder: &mut ProviderBinder,
         ) -> TalosResult<ProviderRuntime> {
-            let harness = crate::turns::create_agent_harness(
+            binder.bind(FakeProvider::new(FakeMode::Release));
+            Ok(ProviderRuntime::new(
                 kind,
-                None,
-                FakeProvider::new(FakeMode::Release),
-                self.store.clone(),
-                Default::default(),
-            );
-            Ok(ProviderRuntime {
-                kind,
-                harness: Some(harness),
-                prepare_config: Arc::new(|_| Ok(ConfigReloadPlan::new(|| {}))),
-            })
+                Arc::new(|_| Ok(ConfigReloadPlan::new(|| {}))),
+            ))
         }
         fn check_provider(
             &self,
@@ -175,13 +170,15 @@ async fn setup_reload_fixture(agent_ids: &[&str]) -> ReloadTestFixture {
         ) -> Option<Reason> {
             None
         }
-        #[cfg(feature = "acp-provisioning")]
-        fn start_provisioning(&self, _: &talos_guard_task::GuardTasks) {}
     }
 
     let home = tempfile::tempdir().unwrap();
-    let mut config =
-        Config::default().with_runtime_paths(TalosPaths::from_home(home.path().to_owned()));
+    let mut config = Config::default()
+        .with_runtime_paths(TalosPaths::from_home(home.path().to_owned()))
+        .with_workspace_definition(talos_config::WorkspaceDefinition::new(
+            "workspace-1",
+            home.path().join("workspaces"),
+        ));
     config.apply_derived_paths();
     crate::test_support::config::configure_model(&mut config);
     config.agent.agents = agent_ids
@@ -234,13 +231,17 @@ async fn setup_reload_fixture(agent_ids: &[&str]) -> ReloadTestFixture {
 }
 
 fn agent_run_params(sid: &str, tid: &str, input: &str, agent: &str) -> AgentRunParams {
+    let mut cfg = Config::default();
+    crate::test_support::config::configure_model(&mut cfg);
     let mut params = run_params(talos_agent_api::AgentTurnRef::new(sid, tid), input);
     params.context.session.bound_agent_id = Some(agent.into());
+    params.context.model_selection =
+        talos_types::resolve_default_model_selection(&cfg.llm).unwrap();
     params
 }
 
 fn make_fake_harness(
-    execution: &ExecutionRuntime,
+    execution: &TestDefinitionsRuntime,
     id: &str,
 ) -> (FakeProvider, Arc<dyn AgentHarness>) {
     let p = FakeProvider::new(FakeMode::Release);
@@ -248,7 +249,7 @@ fn make_fake_harness(
         AgentProviderKind::Kernel,
         Some(id),
         p.clone(),
-        execution.execution_store(),
+        execution.store.clone(),
         Default::default(),
     );
     (p, h)
@@ -412,7 +413,7 @@ async fn panic_inside_drain_task_is_not_dropped_by_second_retirement_or_host_shu
 
     let execution = build_execution_runtime(f.home.path()).await;
     let (_, panic_inner) = make_fake_harness(&execution, "panicked-agent");
-    execution.retire_harness_for_test(
+    execution.definitions.retire_for_test(
         Some("panicked-agent".into()),
         Arc::new(ControllableHarness {
             inner: panic_inner,
@@ -421,19 +422,23 @@ async fn panic_inside_drain_task_is_not_dropped_by_second_retirement_or_host_shu
     );
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     let (ok_p, ok_h) = make_fake_harness(&execution, "ok-agent");
-    execution.retire_harness_for_test(Some("ok-agent".into()), ok_h);
+    execution
+        .definitions
+        .retire_for_test(Some("ok-agent".into()), ok_h);
 
     assert!(execution
-        .shutdown_harnesses(std::time::Duration::from_secs(5))
+        .definitions
+        .drain_retired(std::time::Duration::from_secs(5))
         .await
         .unwrap_err()
         .is_code(ErrorCode::InternalError));
     assert_eq!(ok_p.shutdown_count.load(Ordering::SeqCst), 1);
     assert!(execution
-        .shutdown_harnesses(std::time::Duration::from_secs(5))
+        .definitions
+        .drain_retired(std::time::Duration::from_secs(5))
         .await
         .is_err());
-    execution.shutdown_background_tasks().await.unwrap();
+    let _ = execution.shutdown().await;
 }
 
 #[tokio::test]
@@ -484,277 +489,4 @@ async fn delete_closes_harness_once_propagates_errors_and_retries_cleanly() {
     assert!(f.drain(5000).await.is_err());
     gamma.shutdown_fails.store(false, Ordering::Release);
     f.drain(5000).await.unwrap();
-}
-
-#[tokio::test]
-async fn execution_runtime_stop_execution_and_shutdown_harnesses_handle_retired_instances() {
-    let home = tempfile::tempdir().unwrap();
-    let execution = build_execution_runtime(home.path()).await;
-
-    let (slow_p, slow_h) = make_fake_harness(&execution, "retired-slow");
-    let exec = slow_h
-        .start(agent_run_params(
-            "session-retired-slow",
-            "turn-1",
-            "hello",
-            "retired-slow",
-        ))
-        .await
-        .unwrap();
-    exec.admission.permit.consume().await.unwrap();
-    slow_p.wait_started().await;
-    execution.retire_harness_for_test(Some("retired-slow".into()), slow_h);
-    execution
-        .stop_execution(std::time::Duration::from_secs(5))
-        .await
-        .unwrap();
-    assert!(execution
-        .execution_store()
-        .interrupted_executions()
-        .await
-        .unwrap()
-        .is_empty());
-
-    let (failing_p, failing_h) = make_fake_harness(&execution, "retired-fail");
-    failing_p.shutdown_fails.store(true, Ordering::Release);
-    execution.retire_harness_for_test(Some("retired-fail".into()), failing_h);
-
-    let (live_p, live_h) = make_fake_harness(&execution, "live-fake");
-    let mut agent_cfg = execution.config().read().unwrap().agent.clone();
-    agent_cfg.agents = vec![AgentDefinitionConfig {
-        id: "live-fake".into(),
-        name: "Live Fake".into(),
-        enabled: true,
-        ..Default::default()
-    }];
-    let live_def = AgentDefinitionLoader::load(&agent_cfg)
-        .unwrap()
-        .into_iter()
-        .next()
-        .unwrap();
-    execution.agents.insert_runtime_for_test(AgentRuntime {
-        agent_id: "live-fake".into(),
-        harness: Some(live_h.clone()),
-        definition: Arc::new(RwLock::new(live_def)),
-        admission_gate: Arc::new(tokio::sync::RwLock::new(true)),
-        retired: Arc::new(AtomicBool::new(false)),
-        prepare_config: Arc::new(|_, _| Ok(ConfigReloadPlan::new(|| {}))),
-    });
-
-    assert!(execution
-        .shutdown_harnesses(std::time::Duration::from_secs(5))
-        .await
-        .unwrap_err()
-        .is_code(ErrorCode::InternalError));
-    assert_eq!(
-        (
-            slow_p.shutdown_count.load(Ordering::SeqCst),
-            live_p.shutdown_count.load(Ordering::SeqCst)
-        ),
-        (1, 1)
-    );
-    assert!(live_h
-        .start(agent_run_params(
-            "session-live-after-shutdown",
-            "turn-1",
-            "hello",
-            "live-fake"
-        ))
-        .await
-        .err()
-        .unwrap()
-        .is_code(ErrorCode::InternalError));
-
-    failing_p.shutdown_fails.store(false, Ordering::Release);
-    execution.shutdown().await.unwrap();
-    assert_eq!(live_p.shutdown_count.load(Ordering::SeqCst), 1);
-}
-
-#[tokio::test]
-async fn same_provider_agents_and_ordinary_session_survive_restart_and_readonly_never_starts_providers(
-) {
-    use talos_store::{
-        agent::{AgentStore, SqliteAgentStore},
-        node::{NodeStore, SqliteNodeStore},
-        session::SqliteSessionStore,
-    };
-
-    let home = tempfile::tempdir().unwrap();
-    let (one, two, ws_one, ws_two) = {
-        let execution = build_execution_runtime(home.path()).await;
-        let defs = execution.agent_definitions();
-        let one = defs
-            .create(
-                context(),
-                AgentDefinitionCreateParams {
-                    agent_id: "agent-one".into(),
-                    name: "Agent One".into(),
-                    enabled: true,
-                    description: "First".into(),
-                    provider_kind: AgentProviderKind::Kernel,
-                },
-            )
-            .await
-            .unwrap();
-        let two = defs
-            .create(
-                context(),
-                AgentDefinitionCreateParams {
-                    agent_id: "agent-two".into(),
-                    name: "Agent Two".into(),
-                    enabled: true,
-                    description: "Second".into(),
-                    provider_kind: AgentProviderKind::Kernel,
-                },
-            )
-            .await
-            .unwrap();
-
-        let h_shared = execution
-            .harnesses
-            .harness(&ProviderInstanceKey::Shared(AgentProviderKind::Kernel))
-            .unwrap();
-        let h_one = execution
-            .harnesses
-            .harness(&ProviderInstanceKey::Agent("agent-one".into()))
-            .unwrap();
-        let h_two = execution
-            .harnesses
-            .harness(&ProviderInstanceKey::Agent("agent-two".into()))
-            .unwrap();
-        assert!(!Arc::ptr_eq(&h_shared, &h_one) && !Arc::ptr_eq(&h_one, &h_two));
-
-        let readonly_provider = FakeProvider::new(FakeMode::Release);
-        let _ = defs.list(context()).await.unwrap();
-        let _ = defs
-            .read(
-                context(),
-                AgentDefinitionReadParams {
-                    agent_id: "agent-one".into(),
-                },
-            )
-            .await
-            .unwrap();
-        let _ = execution
-            .environment()
-            .list_agent_providers(context())
-            .await
-            .unwrap();
-        assert!(!readonly_provider.started.load(Ordering::Acquire));
-
-        let ws_shared = defs
-            .workspace(
-                &context(),
-                &ProviderInstanceKey::Shared(AgentProviderKind::Kernel),
-            )
-            .unwrap();
-        let ws_one = defs
-            .workspace(&context(), &ProviderInstanceKey::Agent("agent-one".into()))
-            .unwrap();
-        let ws_two = defs
-            .workspace(&context(), &ProviderInstanceKey::Agent("agent-two".into()))
-            .unwrap();
-        assert!(
-            ws_shared.root != ws_one.root
-                && ws_one.root != ws_two.root
-                && ws_shared.root != ws_two.root
-        );
-
-        let storage = Arc::new(
-            talos_storage::SqliteStorage::new(home.path().join("app.sqlite").to_str().unwrap())
-                .await
-                .unwrap(),
-        );
-        crate::test_support::run_test_migrations(storage.pool()).await;
-        let node_store = Arc::new(SqliteNodeStore::new(&storage));
-        node_store
-            .upsert_local(talos_types::NodeStatus::Enabled, 1)
-            .await
-            .unwrap();
-        let session_store = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
-        let project_store = Arc::new(
-            talos_store::project::SqliteProjectStore::new(storage.clone())
-                .await
-                .unwrap(),
-        );
-        SqliteAgentStore::new(storage)
-            .observe(&defs.definition_observations())
-            .await
-            .unwrap();
-        let host = execution
-            .start(talos_error::SessionOwnerKind::Server)
-            .await
-            .unwrap();
-        let caps = execution.execution_capabilities(&host, "host-1").unwrap();
-        let nodes = Some(crate::NodeAccess::local(node_store, Default::default()));
-        let sessions = Arc::new(crate::sessions::SessionService::new(
-            session_store,
-            project_store.clone(),
-            nodes.clone(),
-            &caps,
-        ));
-        let access = crate::access::ResourceAccessService::with_services(
-            sessions,
-            Arc::new(crate::project::ProjectService::new(project_store)),
-            nodes,
-            &caps,
-        );
-        let actor = crate::Actor::regular("owner");
-        access
-            .ensure_new_session_eligible(&actor, AgentProviderKind::Kernel, Some("agent-one"), None)
-            .await
-            .unwrap();
-        defs.update(
-            context(),
-            AgentDefinitionUpdateParams {
-                agent_id: "agent-one".into(),
-                expected_definition_revision: one.definition_revision,
-                name: "Agent One".into(),
-                enabled: false,
-                description: "Disabled".into(),
-            },
-        )
-        .await
-        .unwrap();
-        assert!(access
-            .ensure_new_session_eligible(&actor, AgentProviderKind::Kernel, Some("agent-one"), None)
-            .await
-            .unwrap_err()
-            .is_code(ErrorCode::Conflict));
-        access
-            .ensure_new_session_eligible(&actor, AgentProviderKind::Kernel, Some("agent-two"), None)
-            .await
-            .unwrap();
-        access
-            .ensure_new_session_eligible(&actor, AgentProviderKind::Kernel, None, None)
-            .await
-            .unwrap();
-        execution.shutdown().await.unwrap();
-        (one, two, ws_one, ws_two)
-    };
-
-    let reopened = build_execution_runtime(home.path()).await;
-    let defs = reopened.agent_definitions();
-    let (r1, r2) = (
-        defs.read_definition("agent-one").unwrap(),
-        defs.read_definition("agent-two").unwrap(),
-    );
-    assert!(!r1.enabled && r2.enabled);
-    assert_eq!(
-        (&r1.conversation_session_id, &r2.conversation_session_id),
-        (&one.conversation_session_id, &two.conversation_session_id)
-    );
-    assert_eq!(
-        defs.workspace(&context(), &ProviderInstanceKey::Agent("agent-one".into()))
-            .unwrap()
-            .root,
-        ws_one.root
-    );
-    assert_eq!(
-        defs.workspace(&context(), &ProviderInstanceKey::Agent("agent-two".into()))
-            .unwrap()
-            .root,
-        ws_two.root
-    );
-    reopened.shutdown().await.unwrap();
 }

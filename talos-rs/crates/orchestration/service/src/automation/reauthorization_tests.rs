@@ -1,18 +1,19 @@
 use super::*;
-use crate::agents::definitions::{
-    AgentDefinitions, AgentRuntime, ProviderRuntime, RuntimeAgentFactory,
+use crate::agents::{
+    AgentDefinitions, AgentRuntime, ProviderBinder, ProviderRuntime, RuntimeAgentFactory,
 };
-use crate::computer::{ExecutionHost, Manager};
+use crate::computer::Manager;
 use crate::config::ConfigReloadPlan;
 use crate::plugins::PluginManagerService;
-use crate::test_support::turn::{context, open_journal, FakeMode, FakeProvider, TEST_AGENT_ID};
-use crate::turns::{create_agent_harness, LocalResourceBinder};
+use crate::test_support::turn::{
+    context, open_journal, FakeMode, FakeProvider, TestExecutionPort, TEST_AGENT_ID,
+};
+use crate::turns::LocalResourceBinder;
 use agent_protocol::{
     AgentCapabilities, AgentDefinitionUpdateParams, AgentUserContentKind, AutomationCommand,
     AutomationCommandAction as Action, EnvironmentContext, NodeEnvironment,
 };
 use std::collections::BTreeMap;
-use std::sync::atomic::AtomicBool;
 use std::sync::RwLock;
 use std::time::Duration;
 use talos_agent::{AgentDefinition, AgentProvider};
@@ -53,40 +54,29 @@ impl RuntimeAgentFactory for TestFactory {
     fn launch_environment(&self, l: &ExternalAgentLaunchConfig) -> BTreeMap<String, String> {
         l.env.clone()
     }
-    fn prepare(&self, def: AgentDefinition, _: &Config) -> TalosResult<AgentRuntime> {
-        let harness = create_agent_harness(
-            def.provider_kind(),
-            Some(&def.id),
-            self.4.clone(),
-            self.1.clone(),
-            Default::default(),
-        );
-        Ok(AgentRuntime {
-            agent_id: def.id.clone(),
-            harness: Some(harness),
-            definition: Arc::new(RwLock::new(def)),
-            admission_gate: Arc::new(tokio::sync::RwLock::new(true)),
-            retired: Arc::new(AtomicBool::new(false)),
-            prepare_config: Arc::new(|_, _| Ok(ConfigReloadPlan::new(|| {}))),
-        })
+    fn prepare(
+        &self,
+        def: AgentDefinition,
+        _: &Config,
+        binder: &mut ProviderBinder,
+    ) -> TalosResult<AgentRuntime> {
+        binder.bind(self.4.clone());
+        Ok(AgentRuntime::new(
+            def,
+            Arc::new(|_, _| Ok(ConfigReloadPlan::new(|| {}))),
+        ))
     }
     fn prepare_provider(
         &self,
         kind: AgentProviderKind,
         _: &Config,
+        binder: &mut ProviderBinder,
     ) -> TalosResult<ProviderRuntime> {
-        let harness = create_agent_harness(
+        binder.bind(self.4.clone());
+        Ok(ProviderRuntime::new(
             kind,
-            None,
-            self.4.clone(),
-            self.1.clone(),
-            Default::default(),
-        );
-        Ok(ProviderRuntime {
-            kind,
-            harness: Some(harness),
-            prepare_config: Arc::new(|_| Ok(ConfigReloadPlan::new(|| {}))),
-        })
+            Arc::new(|_| Ok(ConfigReloadPlan::new(|| {}))),
+        ))
     }
     fn check_provider(
         &self,
@@ -95,8 +85,6 @@ impl RuntimeAgentFactory for TestFactory {
     ) -> Option<AgentProviderUnavailableReason> {
         None
     }
-    #[cfg(feature = "acp-provisioning")]
-    fn start_provisioning(&self, _: &talos_guard_task::GuardTasks) {}
 }
 
 struct TestSkills(Option<(Arc<Notify>, Arc<Notify>)>);
@@ -121,7 +109,7 @@ impl AutomationSkillResolver for TestSkills {
 }
 
 struct HostFixture {
-    host: Arc<ExecutionHost>,
+    host: Arc<TestExecutionPort>,
     provider: FakeProvider,
     service: crate::TalosService,
     manager: Arc<Manager>,
@@ -142,6 +130,7 @@ impl HostFixture {
         let mut cfg = Config::default()
             .with_runtime_paths(TalosPaths::from_home(home.to_owned()))
             .with_workspace_definition(WorkspaceDefinition::new("workspace-1", "/tmp"));
+        crate::test_support::config::configure_model(&mut cfg);
         cfg.apply_derived_paths();
         cfg.agent.agents = agents_cfg
             .iter()
@@ -200,24 +189,7 @@ impl HostFixture {
                 ))),
         );
         let data_dir = settings.read().unwrap().talos_paths().data_dir.clone();
-        let gate = crate::turns::SessionGate::new(data_dir.join("execution-admission"));
-        let binder: LocalResourceBinder =
-            Arc::new(|_| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) }));
-        let host = Arc::new(ExecutionHost {
-            attached: std::sync::atomic::AtomicBool::new(true),
-            session_owner: talos_run_control::SessionOwner::new(
-                data_dir.join("session-locks"),
-                talos_error::SessionOwnerKind::Server,
-            ),
-            session_gate: gate.clone(),
-            environment: manager.clone(),
-            binder: binder.clone(),
-            resources: None,
-            finished: tokio_util::sync::CancellationToken::new(),
-            kind: talos_error::SessionOwnerKind::Server,
-            scheduler_stop: tokio_util::sync::CancellationToken::new(),
-            scheduler: std::sync::Mutex::new(None),
-        });
+        let host = Arc::new(TestExecutionPort::new(&data_dir));
         let peer = uuid::Uuid::new_v4().to_string();
         let attachment = crate::turns::ExecutionAttachment::default();
         let host_port: Arc<dyn crate::turns::LocalExecutionPort> = host.clone();
@@ -230,17 +202,16 @@ impl HostFixture {
                     store.clone(),
                     home.to_owned(),
                 )),
-                session_gate: gate,
-                session_owner: host.session_owner(),
+                session_gate: host.session_gate.clone(),
+                session_owner: host.session_owner.clone(),
                 environment: manager.clone(),
                 peer_id: peer,
             },
             harnesses,
-            binder.clone(),
-            crate::computer::runtime::model_router(
-                settings.clone(),
-                crate::computer::runtime::test_llm_provider_factory(),
-            ),
+            host.binder.clone(),
+            Arc::new(talos_llm_provider::ReloadableLlmProviderRouter::new(
+                Arc::new(|_| Err(TalosError::internal("unused test router"))),
+            )),
             host.finished.clone(),
             host.clone(),
             attachment,
@@ -263,7 +234,7 @@ impl HostFixture {
         )
         .await;
         let service = service.with_agent_management(agents.clone());
-        service.set_session_owner(host.session_owner());
+        service.set_session_owner(host.session_owner.clone());
         service
             .install_session_automation(sessions.automation_store())
             .unwrap();
@@ -272,6 +243,7 @@ impl HostFixture {
             .unwrap()
             .set_skill_resolver(Arc::new(TestSkills(None)));
         Self {
+            binder: host.binder.clone(),
             host,
             provider,
             service,
@@ -280,7 +252,6 @@ impl HostFixture {
             storage,
             sessions,
             agents,
-            binder,
             home: home.to_owned(),
         }
     }
@@ -289,6 +260,10 @@ impl HostFixture {
         let mut ctx = context(AgentTurnRef::new(sid, ""));
         ctx.session.bound_agent_id = agent_id.map(str::to_owned);
         ctx.session.workspace.user_id = "user-1".into();
+        let mut default_cfg = Config::default();
+        crate::test_support::config::configure_model(&mut default_cfg);
+        ctx.model_selection =
+            talos_types::resolve_default_model_selection(&default_cfg.llm).unwrap();
         let mut rec = crate::test_support::test_session_record(sid);
         (
             rec.provider_kind,

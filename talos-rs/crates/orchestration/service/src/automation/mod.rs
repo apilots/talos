@@ -23,9 +23,8 @@ pub use jobs_port::{
 };
 #[cfg(test)]
 pub(crate) use session::next_due_at;
-pub(crate) use session::{
-    automation_object, AutomationCaller, AutomationSkillResolver, SessionAutomationService,
-};
+pub use session::SessionAutomationService;
+pub(crate) use session::{automation_object, AutomationCaller, AutomationSkillResolver};
 pub(in crate::automation) use session::{
     changed_revision, conflict, invalid, next_due, next_revision,
 };

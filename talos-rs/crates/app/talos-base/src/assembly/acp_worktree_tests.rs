@@ -1,19 +1,19 @@
-use crate::computer::host::tests::UnusedFiles;
-use crate::computer::{ExecutionHost, ExecutionManagement, ExecutionRuntime, SessionResources};
-use crate::test_support::service_fixture::{
-    configured_test_config, init_git_worktrees, request_source, service_from_caps,
-    start_turn_request,
+use crate::assembly::runtime_tests::{
+    admit_turn, configured_test_config, init_git_worktrees, service_from_caps, start_turn_request,
+    UnusedFiles,
 };
-use crate::workspace::WorktreeService;
-use crate::{Actor, TalosService};
+use crate::assembly::{ExecutionHost, ExecutionManagement, ExecutionRuntime, SessionResources};
 use futures_util::StreamExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use talos_config::TalosPaths;
 use talos_error::{ErrorCode, SessionOwnerKind, TalosResult};
+use talos_service::workspace::WorktreeService;
+use talos_service::{Actor, ServiceResult, TalosService};
 use talos_storage::SqliteStorage;
 use talos_store::session::{SessionStore, SqliteSessionStore};
 use talos_tools::{ToolDispatchOutcome, ToolRegistry};
+use talos_types::talos::SessionSource;
 use talos_types::{
     AgentProviderKind, GitPlacement, GitWorktreeRequest, ModelRef, ModelSelection,
     OptionalCurrentDirectoryPatch, SessionPatch, StartTurnResponse, TalosConfig, WorktreeCommand,
@@ -185,7 +185,7 @@ impl Env {
             loop {
                 let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM execution_events WHERE session_id = ? AND turn_id = ? AND settlement_json IS NOT NULL")
                     .bind(sid).bind(tid).fetch_one(self.storage.pool()).await.unwrap();
-                if n > 0 && !svc.turns().session_gate().is_reserved(sid) { break; }
+                if n > 0 && !talos_service::test_support::is_session_reserved(svc, sid) { break; }
                 tokio::time::sleep(std::time::Duration::from_millis(25)).await;
             }
         }).await.expect("timed out waiting for idle turn");
@@ -203,7 +203,7 @@ async fn seed(
     model: &ModelSelection,
     dir: &Path,
 ) {
-    let mut rec = crate::test_support::test_session_record(id);
+    let mut rec = talos_store::test_support::test_session_record(id);
     (
         rec.user_id,
         rec.provider_kind,
@@ -244,7 +244,7 @@ async fn patch_dir(
     svc: &TalosService,
     sid: &str,
     path: Option<&Path>,
-) -> crate::ServiceResult<talos_types::SessionInfo> {
+) -> ServiceResult<talos_types::SessionInfo> {
     let dir = path.map_or(OptionalCurrentDirectoryPatch::Clear, |p| {
         OptionalCurrentDirectoryPatch::Set { path: p.to_owned() }
     });
@@ -265,13 +265,18 @@ async fn start_codex(
     sel: &ModelSelection,
     placement: Option<GitPlacement>,
     idem: Option<&str>,
-) -> crate::ServiceResult<StartTurnResponse> {
+) -> ServiceResult<StartTurnResponse> {
     let mut req = start_turn_request(sid, "fast");
     req.provider_kind = Some(AgentProviderKind::Codex);
     req.model_selection = Some(sel.clone());
     req.git_placement = placement;
-    svc.start_turn(&actor(), request_source(), req, idem.map(str::to_owned))
-        .await
+    svc.start_turn(
+        &actor(),
+        SessionSource::http(),
+        req,
+        idem.map(str::to_owned),
+    )
+    .await
 }
 
 async fn direct_create(
@@ -408,7 +413,7 @@ async fn r01_runtime_and_management_enforce_worktree_and_directory_immutability_
         "alice".into(),
     );
     k_ctx.workspace.root = e.repo.clone();
-    crate::turns::history::tests::admit_turn(&rt.execution_store(), &k_ctx, 0, 10, false).await;
+    admit_turn(&rt.execution_store(), &k_ctx, 0, 10, false).await;
     let reg = rt.tool_registry();
     call_tool(
         &reg,
@@ -607,14 +612,11 @@ async fn r01_runtime_and_management_enforce_worktree_and_directory_immutability_
     assert_bound_codex_matrix(&e, &restarted_svc, &restarted.worktrees).await;
     assert_eq!(e.spawns(), spawns_before_offline);
 
-    let _active = restarted_svc
-        .turns()
-        .session_gate()
-        .reserve_turn_ingress(
-            &talos_agent_api::AgentTurnRef::new("kernel-s", "busy-turn"),
-            crate::turns::session_gate::RunAdmission::NewTurn,
-        )
-        .unwrap();
+    let _active = talos_service::test_support::reserve_new_turn_ingress(
+        &restarted_svc,
+        &talos_agent_api::AgentTurnRef::new("kernel-s", "busy-turn"),
+    )
+    .unwrap();
     wt(
         &restarted_svc,
         GitWorktreeRequest::Status {
@@ -639,7 +641,7 @@ async fn r01_runtime_and_management_enforce_worktree_and_directory_immutability_
         base_ref: None,
     });
     assert!(restarted_svc
-        .start_turn(&actor(), request_source(), competing, None)
+        .start_turn(&actor(), SessionSource::http(), competing, None)
         .await
         .unwrap_err()
         .is_code(ErrorCode::ActiveTurnRunning));

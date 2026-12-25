@@ -1,7 +1,8 @@
 use super::*;
-use crate::turns::invocation::DefaultAgentHarness;
-use crate::workspace::WorktreeService;
 use talos_agent::ProviderInstanceKey;
+use talos_service::agents::InstanceHarnesses;
+use talos_service::test_support::harness::bind_closable_harness_for_test;
+use talos_service::workspace::WorktreeService;
 use talos_store::session::{SessionStore, SqliteSessionStore};
 use talos_types::{AgentProviderKind, GitPlacement, WorktreeCommand, WorktreeRequest};
 
@@ -91,24 +92,22 @@ async fn shared_kind_reuses_harness_and_connection_while_isolating_owners_worksp
     );
 
     let key = ProviderInstanceKey::Shared(AgentProviderKind::Codex);
-    let concrete1 = Arc::new(DefaultAgentHarness::new(
-        key.clone(),
+    let concrete1 = bind_closable_harness_for_test(
+        AgentProviderKind::Codex,
+        None,
         make_provider(home1.path(), &log1, journal1.clone(), "agent.py"),
         journal1.clone(),
-    ));
-    let concrete2 = Arc::new(DefaultAgentHarness::new(
-        key.clone(),
+    )
+    .into_arc();
+    let concrete2 = bind_closable_harness_for_test(
+        AgentProviderKind::Codex,
+        None,
         make_provider(home2.path(), &log2, journal2.clone(), "agent.py"),
         journal2.clone(),
-    ));
-    let harnesses1 = crate::agents::InstanceHarnesses::new([(
-        key.clone(),
-        concrete1.clone() as Arc<dyn AgentHarness>,
-    )]);
-    let harnesses2 = crate::agents::InstanceHarnesses::new([(
-        key.clone(),
-        concrete2.clone() as Arc<dyn AgentHarness>,
-    )]);
+    )
+    .into_arc();
+    let harnesses1 = InstanceHarnesses::new([(key.clone(), concrete1)]);
+    let harnesses2 = InstanceHarnesses::new([(key.clone(), concrete2)]);
 
     // Ordinary sessions in scope 1 share the exact same Shared(Codex) harness instance,
     // while scope 2 has a separate instance.
@@ -118,20 +117,9 @@ async fn shared_kind_reuses_harness_and_connection_while_isolating_owners_worksp
     assert!(Arc::ptr_eq(&lookup_a, &lookup_b));
     assert!(!Arc::ptr_eq(&lookup_a, &lookup_scope2));
 
-    // Use distinct sessions in one SQLite DB for end-to-end Turns, AND verify
-    // session_cache isolates identical session_id across distinct owner + workspace_root.
     let alice_ctx = shared_session_ctx("alice", "ws-1", &ws_a, "alice-sid");
     let bob_ctx = shared_session_ctx("bob", "ws-2", &ws_b, "bob-sid");
     let scope2_ctx = shared_session_ctx("alice", "ws-1", &ws_scope2, "alice-sid");
-
-    let same_id_alice = shared_session_ctx("alice", "ws-1", &ws_a, "colliding-sid");
-    let same_id_bob = shared_session_ctx("bob", "ws-2", &ws_b, "colliding-sid");
-    concrete1
-        .cache_session_for_test(same_id_alice)
-        .await
-        .unwrap();
-    concrete1.cache_session_for_test(same_id_bob).await.unwrap();
-    assert_eq!(concrete1.cached_session_count(), 2);
 
     let mut alice_exec = lookup_a
         .start(shared_run_params(
@@ -226,10 +214,6 @@ async fn shared_kind_reuses_harness_and_connection_while_isolating_owners_worksp
         "scope 2 must own its own ACP Connection"
     );
 
-    // Verify 4 distinct cached sessions in scope 1 (2 colliding-sid + alice-sid + bob-sid) and 1 in scope 2.
-    assert_eq!(concrete1.cached_session_count(), 4);
-    assert_eq!(concrete2.cached_session_count(), 1);
-
     lookup_a.shutdown(Duration::from_secs(5)).await.unwrap();
     lookup_scope2
         .shutdown(Duration::from_secs(5))
@@ -261,7 +245,7 @@ async fn worktree_directory_check_enforces_original_bound_directory_offline_and_
 
     let build_worktrees = |journal: Arc<talos_store::SqliteExecutionStore>| {
         let bindings: Arc<dyn talos_agent_provider_acp::AcpBindingStore> = Arc::new(
-            crate::agents::binding::SqliteAcpBindingStore(journal.clone()),
+            crate::assembly::binding::SqliteAcpBindingStore(journal.clone()),
         );
         WorktreeService::new(journal, home.clone()).with_directory_change_check(Arc::new(
             move |session, target| {
@@ -317,7 +301,7 @@ async fn worktree_directory_check_enforces_original_bound_directory_offline_and_
         ("kernel-s", AgentProviderKind::Kernel),
         ("unbound-codex", AgentProviderKind::Codex),
     ] {
-        let mut record = crate::test_support::test_session_record(sid);
+        let mut record = talos_store::test_support::test_session_record(sid);
         record.user_id = "alice".into();
         record.provider_kind = kind;
         sessions.insert_session_record(&record).await.unwrap();
@@ -339,7 +323,7 @@ async fn worktree_directory_check_enforces_original_bound_directory_offline_and_
     }
 
     // 3. Bound native Codex session: start a real ACP Turn at wt1, then shut down ACP offline.
-    let mut native_rec = crate::test_support::test_session_record("bound-codex");
+    let mut native_rec = talos_store::test_support::test_session_record("bound-codex");
     native_rec.user_id = "alice".into();
     native_rec.provider_kind = AgentProviderKind::Codex;
     sessions.insert_session_record(&native_rec).await.unwrap();
@@ -357,13 +341,13 @@ async fn worktree_directory_check_enforces_original_bound_directory_offline_and_
             ],
             env: BTreeMap::new(),
             state_root: root.join("native-bindings"),
-            binding_store: Arc::new(crate::agents::binding::SqliteAcpBindingStore(
+            binding_store: Arc::new(crate::assembly::binding::SqliteAcpBindingStore(
                 journal.clone(),
             )),
             file_limits: Default::default(),
             save_file: Arc::new(|_, _, _| panic!("unexpected file save")),
             attachment_reader: Arc::new(|_| panic!("unexpected file access")),
-            memory_reader: Arc::new(crate::workspace::UserWorkspaceMemoryService::new()),
+            memory_reader: Arc::new(talos_service::workspace::UserWorkspaceMemoryService::new()),
         },
         talos_agent_provider_acp::PermissionMapping::Modes(&[
             (UserPermissionMode::AskForApproval, "default"),
@@ -372,13 +356,9 @@ async fn worktree_directory_check_enforces_original_bound_directory_offline_and_
     )
     .unwrap()
     .with_terminal_stop_grace(Duration::ZERO);
-    let harness = crate::turns::create_agent_harness(
-        AgentProviderKind::Codex,
-        None,
-        acp,
-        journal.clone(),
-        Default::default(),
-    );
+    let harness =
+        bind_closable_harness_for_test(AgentProviderKind::Codex, None, acp, journal.clone())
+            .into_arc();
     let mut ctx = AgentSessionContext::from_saved_ids(
         AgentProviderKind::Codex,
         None,
@@ -490,7 +470,7 @@ async fn durable_sqlite_bindings_enforce_isolation_fail_closed_cleanup_and_snaps
     );
     let sessions = SqliteSessionStore::new(storage.clone()).await.unwrap();
 
-    let mut source_rec = crate::test_support::test_session_record("session-1");
+    let mut source_rec = talos_store::test_support::test_session_record("session-1");
     source_rec.user_id = "user-1".into();
     source_rec.provider_kind = AgentProviderKind::Codex;
     sessions.insert_session_record(&source_rec).await.unwrap();
@@ -511,13 +491,13 @@ async fn durable_sqlite_bindings_enforce_isolation_fail_closed_cleanup_and_snaps
     };
 
     let make_harness = |j: Arc<talos_store::SqliteExecutionStore>| {
-        crate::turns::create_agent_harness(
+        bind_closable_harness_for_test(
             AgentProviderKind::Codex,
             None,
             make_provider(&root, &log, j.clone(), "agent.py"),
             j,
-            Default::default(),
         )
+        .into_arc()
     };
 
     let harness = make_harness(journal.clone());
@@ -535,7 +515,7 @@ async fn durable_sqlite_bindings_enforce_isolation_fail_closed_cleanup_and_snaps
         session_id: "fork-child".into(),
         ..ctx.clone()
     };
-    crate::turns::recovery::fork_execution_history(
+    talos_service::test_support::fork_execution_history(
         &journal,
         Some(harness.as_ref()),
         ctx.clone(),
@@ -544,7 +524,7 @@ async fn durable_sqlite_bindings_enforce_isolation_fail_closed_cleanup_and_snaps
     )
     .await
     .unwrap();
-    let mut child_rec = crate::test_support::test_session_record("fork-child");
+    let mut child_rec = talos_store::test_support::test_session_record("fork-child");
     child_rec.user_id = "user-1".into();
     child_rec.provider_kind = AgentProviderKind::Codex;
     sessions.insert_session_record(&child_rec).await.unwrap();

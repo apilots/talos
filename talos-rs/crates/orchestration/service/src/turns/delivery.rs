@@ -34,16 +34,6 @@ pub(crate) struct DeliveryTracker {
     tasks: tokio_util::task::TaskTracker,
     delivery_stop: CancellationToken,
     pub(crate) event_service: Arc<TimelineEventService>,
-    #[cfg(all(
-        test,
-        any(
-            feature = "acp-codex",
-            feature = "acp-antigravity",
-            feature = "acp-pi",
-            feature = "acp-claude"
-        )
-    ))]
-    product_attached: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl DeliveryTracker {
@@ -53,16 +43,6 @@ impl DeliveryTracker {
             tasks: tokio_util::task::TaskTracker::new(),
             delivery_stop: CancellationToken::new(),
             event_service,
-            #[cfg(all(
-                test,
-                any(
-                    feature = "acp-codex",
-                    feature = "acp-antigravity",
-                    feature = "acp-pi",
-                    feature = "acp-claude"
-                )
-            ))]
-            product_attached: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         }
     }
 
@@ -73,30 +53,7 @@ impl DeliveryTracker {
             tasks: tokio_util::task::TaskTracker::new(),
             delivery_stop: CancellationToken::new(),
             event_service,
-            #[cfg(all(
-                test,
-                any(
-                    feature = "acp-codex",
-                    feature = "acp-antigravity",
-                    feature = "acp-pi",
-                    feature = "acp-claude"
-                )
-            ))]
-            product_attached: self.product_attached.clone(),
         }
-    }
-
-    #[cfg(all(
-        test,
-        any(
-            feature = "acp-codex",
-            feature = "acp-antigravity",
-            feature = "acp-pi",
-            feature = "acp-claude"
-        )
-    ))]
-    pub(crate) fn disable_product_delivery(&self) {
-        self.product_attached.store(false, Ordering::Release);
     }
 
     pub(crate) fn begin_drain(&self) {
@@ -272,18 +229,6 @@ impl TurnService {
         session: &AgentSessionContext,
         mode: DeliverySettlementMode<'_>,
     ) -> TalosResult<()> {
-        #[cfg(all(
-            test,
-            any(
-                feature = "acp-codex",
-                feature = "acp-antigravity",
-                feature = "acp-pi",
-                feature = "acp-claude"
-            )
-        ))]
-        if !self.delivery.product_attached.load(Ordering::Acquire) {
-            return Ok(());
-        }
         let cutoff = match mode {
             DeliverySettlementMode::Through(cutoff) => cutoff,
             DeliverySettlementMode::Progress { .. } | DeliverySettlementMode::Final { .. } => None,

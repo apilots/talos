@@ -1,4 +1,5 @@
-use crate::computer::{ExecutionRuntime, SessionResources};
+use crate::assembly::runtime_tests::UnusedFiles;
+use crate::assembly::{ExecutionRuntime, SessionResources};
 use agent_protocol::*;
 use std::sync::Arc;
 use talos_agent_api::{AgentEvent, AgentEventPayload, AgentTurnStarted};
@@ -12,8 +13,8 @@ async fn production_harness_replays_only_committed_commands_without_starting_wor
             "workspace-1",
             home.path(),
         ));
-    crate::test_support::config::configure_model(&mut config);
-    let resources = Arc::new(crate::computer::host::tests::UnusedFiles);
+    talos_service::test_support::config::configure_model(&mut config);
+    let resources = Arc::new(UnusedFiles);
     let execution = ExecutionRuntime::build(
         config.clone(),
         SessionResources {
@@ -38,7 +39,8 @@ async fn production_harness_replays_only_committed_commands_without_starting_wor
         session_id: "journal-replay".into(),
         workspace: config.resolve_workspace("workspace-1", "user-1").unwrap(),
     };
-    let mut params = crate::test_support::config::run_params(&config, scope.clone(), "input-1");
+    let mut params =
+        talos_service::test_support::config::run_params(&config, scope.clone(), "input-1");
     params
         .context
         .model_selection
@@ -72,7 +74,7 @@ async fn production_harness_replays_only_committed_commands_without_starting_wor
     params.context.model = None;
     params.context.session.workspace.root = home.path().join("untrusted-root");
     let cfg = std::sync::RwLock::new(config);
-    let replay = crate::turns::admission::replay_admitted_run(
+    let replay = talos_service::test_support::replay_admitted_run(
         &store,
         Some(&cfg),
         native_sessions,
@@ -83,7 +85,7 @@ async fn production_harness_replays_only_committed_commands_without_starting_wor
     assert!(replay.is_some());
     drop(replay);
     params.input.message_id = "new-input".into();
-    assert!(crate::turns::admission::replay_admitted_run(
+    assert!(talos_service::test_support::replay_admitted_run(
         &store,
         Some(&cfg),
         native_sessions,

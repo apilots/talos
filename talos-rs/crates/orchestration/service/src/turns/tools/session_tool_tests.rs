@@ -1,6 +1,4 @@
 use super::*;
-use crate::computer::host::tests::UnusedFiles;
-use crate::computer::{ExecutionRuntime, SessionResources};
 use agent_protocol::{
     AgentExecutionCommand, AgentExecutionSettlement, AgentRunCheckpoint, AgentSessionContext,
 };
@@ -9,7 +7,7 @@ use talos_agent_api::{
     AgentEvent, AgentEventPayload, AgentMessage, AgentMessageRole, AgentMessageStatus,
     AgentRunMetrics, AgentStopReason, AgentTurnCompleted, AgentTurnRef, AgentTurnStarted,
 };
-use talos_config::{Config, EffectiveWorkspace, TalosPaths};
+use talos_config::{Config, EffectiveWorkspace};
 use talos_tools::tools::session::session_model_envelope_bytes;
 use talos_tools::{ToolContext, ToolDispatchOutcome, ToolRegistry};
 use talos_types::{AgentPath, SessionToolListResult, SessionTreeIdentity};
@@ -353,48 +351,4 @@ async fn list_budget_preserves_every_id_across_pages() {
         }
     }
     assert_eq!(seen, ids);
-}
-
-#[tokio::test]
-async fn isolated_execution_runtime_wires_session_tool_without_callbacks() {
-    let dir = tempfile::tempdir().unwrap();
-    let config = Config::default().with_runtime_paths(TalosPaths::from_home(dir.path().to_owned()));
-
-    let runtime = ExecutionRuntime::build(
-        config,
-        SessionResources {
-            attachment_reader: Arc::new(UnusedFiles),
-            tool_image_store: Arc::new(UnusedFiles),
-            session_owner: None,
-        },
-    )
-    .await
-    .unwrap();
-
-    let s1 = session_ctx("exec-s1", "alice", "default");
-    seed_run(
-        &runtime.execution_store(),
-        &s1,
-        "turn-1",
-        Some("proj-w"),
-        SessionTreeIdentity::Primary,
-        10,
-    )
-    .await;
-
-    let registry = runtime.tool_registry();
-    let ctx = caller_context(&registry, "exec-s1", "alice", "turn-1");
-    let page = invoke_list(&registry, ctx, serde_json::json!({"action": "list"}))
-        .await
-        .unwrap();
-    assert_eq!(
-        page.data,
-        vec![talos_types::SessionToolListItem {
-            session_id: "exec-s1".into(),
-            title: talos_types::DEFAULT_SESSION_TITLE.into(),
-            has_active_turn: true,
-        }]
-    );
-    assert_eq!(page.next_cursor, None);
-    runtime.shutdown().await.unwrap();
 }

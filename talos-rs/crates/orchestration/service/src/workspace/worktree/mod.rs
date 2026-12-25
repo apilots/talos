@@ -27,7 +27,7 @@ pub type DirectoryChangeCheck = Arc<
         + Sync,
 >;
 
-pub(crate) struct WorktreeToolControl(pub Arc<WorktreeService>);
+pub struct WorktreeToolControl(pub Arc<WorktreeService>);
 
 impl WorktreeControl for WorktreeToolControl {
     fn execute(&self, user_id: String, request: WorktreeRequest) -> WorktreeUpdateStream {

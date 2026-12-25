@@ -1,18 +1,232 @@
-use super::*;
 #[cfg(any(
     feature = "acp-codex",
     feature = "acp-claude",
     feature = "acp-antigravity",
     feature = "acp-pi"
 ))]
-use crate::agents::factory::default_provider_command;
+use std::sync::Arc;
+
+use agent_protocol::{
+    AgentDefinitionCreateParams, AgentDefinitionDeleteParams, EnvironmentContext, ModelListParams,
+};
+#[cfg(any(
+    feature = "acp-codex",
+    feature = "acp-claude",
+    feature = "acp-antigravity",
+    feature = "acp-pi"
+))]
+use agent_protocol::{AgentRunParams, AgentSessionContext};
+use talos_config::{
+    AgentDefinitionConfig, AgentProviderConfig, AgentWorkspaceScope, YamlConfigStore,
+};
+use talos_error::ErrorCode;
+#[cfg(feature = "acp-codex")]
+use talos_service::agents::RuntimeAgentFactory;
+use talos_types::AgentProviderKind;
+#[cfg(feature = "acp-codex")]
+use talos_types::AgentProviderUnavailableReason as Reason;
+
+#[cfg(any(
+    feature = "acp-codex",
+    feature = "acp-claude",
+    feature = "acp-antigravity",
+    feature = "acp-pi"
+))]
+use crate::assembly::factory::default_provider_command;
+use crate::assembly::runtime_tests::build_execution_runtime_with_path;
+#[cfg(any(
+    feature = "acp-codex",
+    feature = "acp-claude",
+    feature = "acp-antigravity",
+    feature = "acp-pi"
+))]
+use crate::assembly::runtime_tests::UnusedFiles;
+use crate::assembly::ExecutionRuntime;
+#[cfg(any(
+    feature = "acp-codex",
+    feature = "acp-claude",
+    feature = "acp-antigravity",
+    feature = "acp-pi"
+))]
+use crate::assembly::SessionResources;
+
+fn context() -> EnvironmentContext {
+    EnvironmentContext {
+        user_id: "owner".into(),
+        username: None,
+        workspace_id: None,
+    }
+}
+
+async fn build_execution_runtime(home: &std::path::Path) -> ExecutionRuntime {
+    build_execution_runtime_with_path(home, Vec::new()).await
+}
+
+fn create() -> AgentDefinitionCreateParams {
+    AgentDefinitionCreateParams {
+        agent_id: "agent-id".into(),
+        name: "Reviewer".into(),
+        enabled: true,
+        description: "Review code".into(),
+        provider_kind: AgentProviderKind::Kernel,
+    }
+}
+
+#[cfg(any(
+    feature = "acp-codex",
+    feature = "acp-antigravity",
+    feature = "acp-pi",
+    feature = "acp-claude"
+))]
+fn run(
+    execution: &ExecutionRuntime,
+    bound_agent_id: Option<&str>,
+    session_id: &str,
+) -> AgentRunParams {
+    use talos_agent_api::*;
+    let config = execution.config();
+    let config = config.read().unwrap();
+    let (session_id, personal, provider_kind) = match bound_agent_id {
+        Some(agent_id) => {
+            let definition = execution
+                .agent_definitions()
+                .read_definition(agent_id)
+                .unwrap();
+            let sid = definition
+                .conversation_session_id
+                .as_deref()
+                .unwrap_or(session_id)
+                .to_owned();
+            (
+                sid,
+                definition.conversation_session_id.is_some(),
+                definition.provider_kind,
+            )
+        }
+        None => (session_id.to_owned(), false, AgentProviderKind::Kernel),
+    };
+    let scope = AgentSessionContext {
+        provider_kind,
+        bound_agent_id: bound_agent_id.map(str::to_owned),
+        session_id,
+        definition: None,
+        workspace: config.resolve_workspace("default", "owner").unwrap(),
+    };
+    let mut params = talos_service::test_support::config::run_params(&config, scope, "message-1");
+    if !personal {
+        params.context.working_directory = Some(config.talos_paths().talos_home.join("project"));
+    }
+    params.input.blocks.push(AgentMessageBlock {
+        block_id: "text-1".into(),
+        status: AgentMessageBlockStatus::Completed,
+        content: AgentMessageBlockContent::UserContent(talos_types::AgentUserContent::Text {
+            text: "Check the workspace".into(),
+        }),
+        started_at: 1,
+        completed_at: Some(1),
+    });
+    params
+}
+
+#[tokio::test]
+async fn kernel_catalog_uses_published_defaults_before_and_after_agent_creation() {
+    use talos_config::{
+        AgentProviderDefaults, ModelRef, ReasoningEffort, ToolUserPermissionModeConfig,
+    };
+    use talos_types::{ModelSelection, UserPermissionMode};
+
+    let home = tempfile::tempdir().unwrap();
+    let execution = build_execution_runtime(home.path()).await;
+    let definitions = execution.agent_definitions();
+    let environment = execution.environment();
+    let mut candidate = execution.config().read().unwrap().clone();
+    let model = ModelRef {
+        provider: candidate.llm.provider.clone(),
+        id: "alternate".into(),
+    };
+    let mut alternate = candidate.llm.anthropic.models[0].clone();
+    alternate.id = model.id.clone();
+    alternate.reasoning = true;
+    alternate.reasoning_effort = ReasoningEffort::High;
+    candidate.llm.anthropic.models.push(alternate);
+    candidate.agent.providers.insert(
+        AgentProviderKind::Kernel,
+        AgentProviderDefaults {
+            model: Some(model.clone()),
+            reasoning_effort: None,
+            permission_mode: Some(ToolUserPermissionModeConfig::AskForApproval),
+        },
+    );
+    definitions.prepare_config(candidate).unwrap().publish();
+    let list = |agent_id, provider_kind| {
+        environment.list_models(
+            context(),
+            ModelListParams {
+                agent_id,
+                provider_kind,
+                refresh: false,
+            },
+        )
+    };
+    let preview = list(None, Some(AgentProviderKind::Kernel)).await.unwrap();
+    assert_eq!(
+        preview.default_model_selection,
+        ModelSelection::without_reasoning(model)
+    );
+    assert_eq!(
+        preview.default_permission_mode,
+        Some(UserPermissionMode::AskForApproval)
+    );
+    assert_eq!(list(None, None).await.unwrap(), preview);
+    assert!(list(Some("default".into()), None).await.is_err());
+    assert!(
+        list(Some("agent-id".into()), Some(AgentProviderKind::Kernel))
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::InvalidRequest)
+    );
+
+    let created = definitions.create(context(), create()).await.unwrap();
+    assert_eq!(
+        list(Some(created.agent_id.clone()), None).await.unwrap(),
+        preview
+    );
+    let mut candidate = execution.config().read().unwrap().clone();
+    let mut kernel = candidate.agent.kernel.clone();
+    kernel.tools.sandbox_policy.user_permission_mode = ToolUserPermissionModeConfig::ApproveForMe;
+    candidate.agent.agents[0].provider = Some(AgentProviderConfig::Kernel {
+        kernel: Box::new(kernel),
+    });
+    definitions
+        .prepare_config(candidate.clone())
+        .unwrap()
+        .publish();
+    let bound = definitions.read_definition(&created.agent_id).unwrap();
+    assert_eq!(
+        list(Some(bound.agent_id.clone()), None).await.unwrap(),
+        preview
+    );
+
+    candidate.agent.providers.clear();
+    let original = talos_types::resolve_default_model_selection(&candidate.llm).unwrap();
+    definitions.prepare_config(candidate).unwrap().publish();
+    let inherited = list(Some(bound.agent_id.clone()), None).await.unwrap();
+    assert_eq!(inherited.default_model_selection, original);
+    assert_eq!(
+        inherited.default_permission_mode,
+        Some(UserPermissionMode::ApproveForMe)
+    );
+    assert_eq!(definitions.read_definition(&bound.agent_id).unwrap(), bound);
+    execution.shutdown().await.unwrap();
+}
 
 #[tokio::test]
 async fn default_launch_definitions_follow_provider_availability_without_rewriting_yaml() {
     let home = tempfile::tempdir().unwrap();
     let execution = build_execution_runtime(home.path()).await;
-    let definitions = execution.agent_definitions();
-    let store = definitions.definition_store();
+    let config_guard = execution.config();
+    let cfg = config_guard.read().unwrap().clone();
+    let store = YamlConfigStore::with_env_path(cfg.source_path(), cfg.talos_paths().env_file);
     let definition = AgentDefinitionConfig {
         id: "external".into(),
         name: "External".into(),
@@ -26,10 +240,10 @@ async fn default_launch_definitions_follow_provider_availability_without_rewriti
     store
         .save_agent_definition(&[], 0, Some(&definition))
         .unwrap();
-    let config_path = execution.config().read().unwrap().source_path().to_owned();
+    let config_path = cfg.source_path().to_owned();
+    drop(cfg);
     let original = std::fs::read(&config_path).unwrap();
     execution.shutdown().await.unwrap();
-    drop(definitions);
     drop(execution);
 
     let execution = build_execution_runtime(home.path()).await;
@@ -67,7 +281,7 @@ async fn default_launch_definitions_follow_provider_availability_without_rewriti
     assert_eq!(
         available,
         talos_agent_provider_acp::provisioning::CODEX
-            .discover(home.path(), execution.agents.factory.provider_env())
+            .discover(home.path(), execution.definition_factory.provider_env())
             .is_none()
     );
     assert_eq!(definition.provider_available, available);
@@ -119,7 +333,30 @@ async fn default_launch_definitions_follow_provider_availability_without_rewriti
 ))]
 #[tokio::test]
 async fn external_definitions_share_execution_admission_and_keep_their_native_session() {
+    use agent_protocol::{AttachmentReader, ResolvedAttachment, TurnFileScope};
+    use talos_agent::AgentFuture;
     use talos_agent_api::{AgentEventPayload, AgentMessageBlockContent, AgentUserContent};
+    use talos_error::TalosResult;
+
+    fn provider_config(kind: AgentProviderKind) -> AgentProviderConfig {
+        match kind {
+            AgentProviderKind::Kernel => AgentProviderConfig::Kernel {
+                kernel: Default::default(),
+            },
+            AgentProviderKind::Codex => AgentProviderConfig::Codex {
+                launch: Default::default(),
+            },
+            AgentProviderKind::Antigravity => AgentProviderConfig::Antigravity {
+                launch: Default::default(),
+            },
+            AgentProviderKind::Claude => AgentProviderConfig::Claude {
+                launch: Default::default(),
+            },
+            AgentProviderKind::Pi => AgentProviderConfig::Pi {
+                launch: Default::default(),
+            },
+        }
+    }
 
     struct InvocationFile(&'static str);
     impl AttachmentReader for InvocationFile {
@@ -201,13 +438,7 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
             permission_mode: Some(talos_config::ToolUserPermissionModeConfig::ApproveForMe),
         },
     );
-    let mut stored = serde_json::to_value(&config).unwrap();
-    stored["logging"].as_object_mut().unwrap().remove("file");
-    stored["storage"]
-        .as_object_mut()
-        .unwrap()
-        .remove("connection_string");
-    std::fs::write(config.source_path(), serde_json::to_vec(&stored).unwrap()).unwrap();
+    crate::tests::persist_fixture_config(&config);
     drop(execution);
 
     let execution = build_execution_runtime(home.path()).await;
@@ -215,35 +446,8 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
         .start(talos_error::SessionOwnerKind::Server)
         .await
         .unwrap();
-    let coordinator = uuid::Uuid::new_v4().to_string();
-    let capabilities = execution
-        .execution_capabilities(&host, &coordinator)
-        .unwrap();
-    let storage = talos_store::in_memory_storage().await.unwrap();
-    let session_store = Arc::new(
-        talos_store::session::SqliteSessionStore::new(storage.clone())
-            .await
-            .unwrap(),
-    );
-    let project_store = Arc::new(
-        talos_store::project::SqliteProjectStore::new(storage)
-            .await
-            .unwrap(),
-    );
-    let sessions = Arc::new(crate::sessions::SessionService::new(
-        session_store.clone(),
-        project_store,
-        None,
-        &capabilities,
-    ));
-    let events = Arc::new(crate::TimelineEventService::new(session_store));
-    let driver = Arc::new(crate::turns::TurnService::new(
-        capabilities,
-        events,
-        sessions,
-        Default::default(),
-    ));
-    driver.delivery.disable_product_delivery();
+    let harnesses = execution.agent_definitions().target_harnesses().clone();
+    let locks = agent_protocol::KeyedLocks::default();
     for (id, kind) in providers {
         if default_provider_command(kind).is_none() {
             continue;
@@ -257,6 +461,9 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
         );
         use talos_types::AgentConfigValue;
         let environment = execution.local_environment(&host).unwrap();
+        let harness = harnesses
+            .harness(&talos_agent::ProviderInstanceKey::Agent(id.to_owned()))
+            .unwrap();
         let catalog = environment
             .list_models(
                 context(),
@@ -316,16 +523,26 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
             let note = if index == 1 { "initial" } else { "additional" };
             execution.use_local_resources(move |_| {
                 Box::pin(async move {
-                    Ok(crate::computer::SessionResources {
+                    Ok(SessionResources {
                         attachment_reader: Arc::new(InvocationFile(note)),
                         tool_image_store: Arc::new(UnusedFiles),
                         session_owner: None,
                     })
                 })
             });
+            let _resources = execution
+                .resource_bindings
+                .bind(talos_types::LOCAL_COMPUTER_ID, &params.context.session)
+                .await
+                .unwrap();
             params.context.turn_id = format!("turn-{index}");
             params.input.turn_id = params.context.turn_id.clone();
             params.input.message_id = format!("message-{index}");
+            let _gate = talos_service::test_support::reserve_session_gate(
+                &host.session_gate,
+                &params.context.identity(),
+            )
+            .unwrap();
             params.input.blocks[0].block_id = format!("text-{index}");
             params.input.blocks[0].content =
                 AgentMessageBlockContent::UserContent(AgentUserContent::Text {
@@ -346,10 +563,9 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
             if index == 1 {
                 initial.input.blocks.push(file.clone());
             }
-            let settlement = driver
-                .start(initial.context.identity(), async { Ok(initial) })
-                .await
-                .unwrap();
+            let exec = harness.start(initial).await.unwrap();
+            exec.admission.permit.consume().await.unwrap();
+            let settlement = exec.settlement;
             if index == 2 {
                 let identity = params.context.identity();
                 // The fixture keeps this prompt running until another input arrives.
@@ -407,8 +623,8 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
                 let mut input = params.input.clone();
                 input.message_id = "additional".into();
                 input.blocks = vec![file];
-                let admission = driver
-                    .submit_input(AgentInputParams {
+                let admission = harness
+                    .submit_input(agent_protocol::AgentInputParams {
                         session_input: None,
                         command: None,
                         provider_kind: kind,
@@ -420,22 +636,52 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
                     .unwrap();
                 admission.permit.consume().await.unwrap();
             }
-            let AgentRunSettlement::Finished { result, .. } = settlement.await.unwrap().unwrap()
+            let talos_agent::AgentRunSettlement::Finished { result, .. } =
+                settlement.recv().await.unwrap()
             else {
                 panic!("expected completed Turn");
             };
             result.unwrap();
+            drop(_gate);
+            drop(_resources);
             if index == 1 {
-                let title = driver
-                    .core
-                    .generate_session_title(AgentSessionTitleParams {
-                        session: params.context.session.clone(),
-                        identity: params.context.identity(),
-                        mode: AgentSessionTitleMode::Generate,
-                    })
+                let bound_session = execution
+                    .execution_store()
+                    .session_scope(&params.context.session.session_id)
                     .await
                     .unwrap()
                     .unwrap();
+                let title_params = agent_protocol::AgentSessionTitleParams {
+                    session: bound_session.clone(),
+                    identity: params.context.identity(),
+                    mode: agent_protocol::AgentSessionTitleMode::Generate,
+                };
+                let title = talos_service::test_support::retain_session_title(
+                    &execution.execution_store(),
+                    &locks,
+                    &title_params,
+                    || async {
+                        if kind == AgentProviderKind::Pi {
+                            return talos_service::test_support::session_title_from_user_input(
+                                &execution.execution_store(),
+                                &title_params,
+                            )
+                            .await;
+                        }
+                        Ok(harness
+                            .native_session_title(bound_session.clone())
+                            .await?
+                            .map(|title| agent_protocol::AgentSessionTitleResult {
+                                outcome: agent_protocol::AgentSessionTitleOutcome::Generated {
+                                    title,
+                                },
+                                model_usage: None,
+                            }))
+                    },
+                )
+                .await
+                .unwrap()
+                .unwrap();
                 let expected = if kind == AgentProviderKind::Pi {
                     "snapshot"
                 } else {
@@ -443,7 +689,7 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
                 };
                 assert_eq!(
                     title.outcome,
-                    AgentSessionTitleOutcome::Generated {
+                    agent_protocol::AgentSessionTitleOutcome::Generated {
                         title: expected.into()
                     }
                 );
@@ -454,7 +700,12 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
             host.session_owner().root(),
             talos_error::SessionOwnerKind::Tui,
         );
-        let source = params.context.session.clone();
+        let source = execution
+            .execution_store()
+            .session_scope(&params.context.session.session_id)
+            .await
+            .unwrap()
+            .unwrap();
         let lease = peer.pin(&source.session_id).unwrap();
         assert!(environment
             .session_activity(
@@ -469,19 +720,19 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
             .await
             .unwrap_err()
             .is_code(ErrorCode::SessionHeld));
-        assert!(driver
-            .core
-            .fork_session_history(
-                source.clone(),
-                agent_protocol::AgentSessionContext {
-                    session_id: format!("{id}-fork"),
-                    ..source
-                },
-                params.context.turn_id.clone(),
-            )
-            .await
-            .unwrap_err()
-            .is_code(ErrorCode::InvalidRequest));
+        assert!(talos_service::test_support::fork_execution_history(
+            &execution.execution_store(),
+            Some(harness.as_ref()),
+            source.clone(),
+            agent_protocol::AgentSessionContext {
+                session_id: format!("{id}-fork"),
+                ..source
+            },
+            &params.context.turn_id,
+        )
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::InvalidRequest));
         drop(lease);
         let current = environment
             .list_models(
@@ -700,8 +951,15 @@ async fn tool_path_drives_provider_listing_creation_and_launch() {
     );
     // The fake adapter records its child PATH and exits before the ACP handshake.
     assert!(execution
-        .agents
-        .provider_models(&context(), AgentProviderKind::Codex, false)
+        .environment()
+        .list_models(
+            context(),
+            ModelListParams {
+                agent_id: None,
+                provider_kind: Some(AgentProviderKind::Codex),
+                refresh: false,
+            },
+        )
         .await
         .is_err());
     let path = std::fs::read_to_string(bin.path().join("codex-acp.path")).unwrap();
@@ -722,12 +980,12 @@ async fn explicit_launch_path_overrides_tool_discovery() {
         env: std::collections::BTreeMap::from([(key.into(), home.path().display().to_string())]),
         ..Default::default()
     };
-    let env = execution.agents.factory.launch_environment(&launch);
+    let env = execution.definition_factory.launch_environment(&launch);
     assert_eq!(env.len(), 1);
     assert_eq!(env["PATH"], home.path().display().to_string());
     assert_eq!(
         execution
-            .agents
+            .definition_factory
             .check_provider(AgentProviderKind::Codex, &env),
         Some(Reason::MissingCli)
     );
@@ -810,8 +1068,15 @@ for line in sys.stdin:
         let execution =
             build_execution_runtime_with_path(home.path(), vec![bin.path().to_owned()]).await;
         let catalog = execution
-            .agents
-            .provider_models(&context(), provider, true)
+            .environment()
+            .list_models(
+                context(),
+                ModelListParams {
+                    agent_id: None,
+                    provider_kind: Some(provider),
+                    refresh: true,
+                },
+            )
             .await
             .unwrap();
         let status = &catalog.accounts[0].status;
@@ -824,8 +1089,15 @@ for line in sys.stdin:
             // A failed CLI must not fall back to the adapter's stale Max login.
             std::fs::write(bin.path().join("claude.fail"), "").unwrap();
             let error = execution
-                .agents
-                .provider_models(&context(), AgentProviderKind::Claude, true)
+                .environment()
+                .list_models(
+                    context(),
+                    ModelListParams {
+                        agent_id: None,
+                        provider_kind: Some(AgentProviderKind::Claude),
+                        refresh: true,
+                    },
+                )
                 .await
                 .unwrap_err();
             assert_eq!(error.error_code(), ErrorCode::ProviderUnavailable);

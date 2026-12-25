@@ -362,7 +362,7 @@ async fn agent_avatar_create_and_update_use_the_definition_runtime() {
 
 async fn catalog_runtime() -> (
     tempfile::TempDir,
-    crate::computer::ExecutionRuntime,
+    crate::test_support::turn::TestDefinitionsRuntime,
     Arc<crate::file::FileService>,
     TalosService,
     Arc<SqliteStorage>,
@@ -374,13 +374,12 @@ async fn catalog_runtime_with(
     _separate_embedded_files: bool,
 ) -> (
     tempfile::TempDir,
-    crate::computer::ExecutionRuntime,
+    crate::test_support::turn::TestDefinitionsRuntime,
     Arc<crate::file::FileService>,
     TalosService,
     Arc<SqliteStorage>,
 ) {
-    use crate::computer::{ExecutionRuntime, SessionResources};
-    use crate::file::{FileService, InvocationFiles};
+    use crate::file::FileService;
 
     let home = tempfile::tempdir().unwrap();
     let mut config = configured_test_config()
@@ -394,20 +393,24 @@ async fn catalog_runtime_with(
         .unwrap()
         .remove("connection_string");
     std::fs::write(config.source_path(), serde_json::to_vec(&value).unwrap()).unwrap();
-    let files = FileService::connect(&config).await.unwrap();
-    let runtime = ExecutionRuntime::build(
-        config.clone(),
-        SessionResources {
-            attachment_reader: files.clone(),
-            tool_image_store: InvocationFiles::for_execution(files.clone()),
-            session_owner: None,
-        },
+    let disk_storage = SqliteStorage::new_with_max_connections(
+        config.talos_paths().sqlite_db.to_str().unwrap(),
+        1,
     )
     .await
-    .unwrap()
-    .with_files(files.clone())
     .unwrap();
-    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
+    run_test_migrations(disk_storage.pool()).await;
+    drop(disk_storage);
+    let files = FileService::connect(&config).await.unwrap();
+    let runtime =
+        crate::test_support::turn::TestDefinitionsRuntime::open(home.path(), config.clone())
+            .await
+            .with_files(files.clone());
+    let storage = Arc::new(
+        SqliteStorage::new_with_max_connections(":memory:", 1)
+            .await
+            .unwrap(),
+    );
     let environment = Some(runtime.environment());
     let (service, _) = test_application_with_storage(
         TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
@@ -554,13 +557,12 @@ async fn open_agent_catalog_instance(
     home: &std::path::Path,
     db_path: &std::path::Path,
 ) -> (
-    crate::computer::ExecutionRuntime,
+    crate::test_support::turn::TestDefinitionsRuntime,
     TalosService,
     Arc<SqliteAgentStore>,
     Arc<SqliteStorage>,
 ) {
-    use crate::computer::{ExecutionRuntime, SessionResources};
-    use crate::file::{FileService, InvocationFiles};
+    use crate::file::FileService;
     use talos_store::node::NodeStore;
 
     let mut config = configured_test_config()
@@ -580,18 +582,9 @@ async fn open_agent_catalog_instance(
     }
 
     let files = FileService::connect(&config).await.unwrap();
-    let runtime = ExecutionRuntime::build(
-        config.clone(),
-        SessionResources {
-            attachment_reader: files.clone(),
-            tool_image_store: InvocationFiles::for_execution(files.clone()),
-            session_owner: None,
-        },
-    )
-    .await
-    .unwrap()
-    .with_files(files)
-    .unwrap();
+    let runtime = crate::test_support::turn::TestDefinitionsRuntime::open(home, config.clone())
+        .await
+        .with_files(files);
     let storage = Arc::new(
         SqliteStorage::new(db_path.to_str().expect("UTF-8 SQLite path"))
             .await

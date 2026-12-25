@@ -130,8 +130,6 @@ async fn ordinary_creation_model_list_and_idempotency_enforce_a12_rules() {
 
 #[tokio::test]
 async fn dedicated_agent_creation_and_retire_enforce_one_to_one_and_fail_closed() {
-    use crate::computer::host::tests::UnusedFiles;
-    use crate::computer::{ExecutionRuntime, SessionResources};
     use talos_storage::Storage;
     use talos_store::agent::AgentStore;
     use talos_types::AgentProviderKind;
@@ -161,16 +159,8 @@ async fn dedicated_agent_creation_and_retire_enforce_one_to_one_and_fail_closed(
         .unwrap()
         .remove("connection_string");
     std::fs::write(config.source_path(), serde_json::to_vec(&raw).unwrap()).unwrap();
-    let runtime = ExecutionRuntime::build(
-        config.clone(),
-        SessionResources {
-            attachment_reader: Arc::new(UnusedFiles),
-            tool_image_store: Arc::new(UnusedFiles),
-            session_owner: None,
-        },
-    )
-    .await
-    .unwrap();
+    let runtime =
+        crate::test_support::turn::TestDefinitionsRuntime::open(home.path(), config.clone()).await;
     let storage = Arc::new(SqliteStorage::from_pool(
         talos_store::test_fixtures::pool(runtime.execution_store().as_ref()).clone(),
     ));

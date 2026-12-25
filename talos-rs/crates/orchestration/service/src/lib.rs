@@ -2,7 +2,7 @@
 
 mod access;
 mod account;
-mod agents;
+pub mod agents;
 pub mod automation;
 pub mod computer;
 pub mod config;
@@ -15,11 +15,11 @@ mod project;
 mod service;
 mod sessions;
 mod timeline;
-mod turns;
+pub mod turns;
 pub mod workspace;
 
 #[cfg(any(test, feature = "test-support"))]
-mod test_support;
+pub mod test_support;
 
 pub use access::Actor;
 pub use account::AccountService;
@@ -28,9 +28,8 @@ pub use automation::{
     NativeJobFuture, NativeJobHost, NativeJobPauseUpdate, NativeJobRuntime, ResolvedNativeJobs,
 };
 pub use computer::{
-    read_trusted_ca, ComputerManagement, CreateNodeRequest, ExecutionHost, ExecutionManagement,
-    ExecutionRuntime, GetNodeRequest, LlmProviderFactory, ManagementHost, NodeAccess,
-    RotateCredentialRequest, SessionResources,
+    read_trusted_ca, ComputerManagement, CreateNodeRequest, GetNodeRequest, ManagementHost,
+    NodeAccess, RotateCredentialRequest,
 };
 pub use desktop::DesktopIngress;
 pub use file::FileGateway;

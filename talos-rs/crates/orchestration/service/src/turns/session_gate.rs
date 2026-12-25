@@ -262,7 +262,7 @@ impl Drop for IngressReservation {
 }
 
 impl SessionGate {
-    pub(crate) fn new(root: PathBuf) -> Self {
+    pub fn new(root: PathBuf) -> Self {
         Self {
             root: Some(root),
             state: Arc::new(Mutex::new(State::default())),

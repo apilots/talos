@@ -1,4 +1,4 @@
-//! Reusable environment implementation assembled and owned by ExecutionRuntime.
+//! Reusable computer environment implementation used by runtime assembly.
 use crate::file as files;
 use crate::plugins;
 use agent_protocol::EnvironmentContext;
@@ -52,10 +52,7 @@ impl Manager {
             browser: None,
         }
     }
-    pub(crate) fn with_session_owner(
-        mut self,
-        owner: Option<talos_run_control::SessionOwner>,
-    ) -> Self {
+    pub fn with_session_owner(mut self, owner: Option<talos_run_control::SessionOwner>) -> Self {
         self.session_owner = owner;
         self
     }
@@ -70,10 +67,7 @@ impl Manager {
     }
 
     #[must_use]
-    pub(crate) fn with_agent_definitions(
-        mut self,
-        definitions: crate::agents::definitions::AgentDefinitions,
-    ) -> Self {
+    pub fn with_agent_definitions(mut self, definitions: crate::agents::AgentDefinitions) -> Self {
         self.definitions = Some(definitions);
         self
     }
@@ -83,7 +77,7 @@ impl Manager {
         self
     }
     #[must_use]
-    pub(crate) fn with_user_workspace_memory(
+    pub fn with_user_workspace_memory(
         mut self,
         memory: Arc<crate::workspace::UserWorkspaceMemoryService>,
     ) -> Self {
@@ -105,7 +99,7 @@ impl Manager {
         self
     }
 
-    pub(crate) fn with_browser(mut self, browser: Arc<talos_browser::BrowserRuntime>) -> Self {
+    pub fn with_browser(mut self, browser: Arc<talos_browser::BrowserRuntime>) -> Self {
         self.browser = Some(browser);
         self
     }

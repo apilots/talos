@@ -1,11 +1,11 @@
 //! A disconnected management client must not own any part of the Agent scan.
 use super::*;
-use crate::computer::{ExecutionHost, Manager};
+use crate::computer::Manager;
 use crate::plugins::PluginManagerService;
 use crate::test_support::turn::{
-    context, open_journal, run_params, FakeMode, FakeProvider, TEST_AGENT_ID,
+    context, open_journal, FakeMode, FakeProvider, TestAgentFactory, TestExecutionPort,
+    TEST_AGENT_ID,
 };
-use crate::turns::create_agent_harness;
 use agent_protocol::{AutomationCommand, AutomationCommandAction as Action};
 use std::sync::RwLock;
 use std::time::Duration;
@@ -20,6 +20,7 @@ fn config(home: &std::path::Path, agent: Option<(&str, &str)>) -> Arc<RwLock<Con
     let mut cfg = Config::default()
         .with_runtime_paths(TalosPaths::from_home(home.to_owned()))
         .with_workspace_definition(WorkspaceDefinition::new("workspace-1", "/tmp"));
+    crate::test_support::config::configure_model(&mut cfg);
     if let Some((agent_id, session_id)) = agent {
         cfg.agent.agents.push(AgentDefinitionConfig {
             id: agent_id.into(),
@@ -49,85 +50,8 @@ where
     .unwrap();
 }
 
-struct OwnerFactory {
-    config: Arc<RwLock<Config>>,
-    store: Arc<talos_store::SqliteExecutionStore>,
-    plugins: PluginManagerService,
-    env: std::collections::BTreeMap<String, String>,
-    provider: FakeProvider,
-}
-
-impl crate::agents::definitions::RuntimeAgentFactory for OwnerFactory {
-    fn config(&self) -> &Arc<RwLock<Config>> {
-        &self.config
-    }
-    fn execution_store(&self) -> &Arc<talos_store::SqliteExecutionStore> {
-        &self.store
-    }
-    fn plugin_manager(&self) -> &PluginManagerService {
-        &self.plugins
-    }
-    fn provider_env(&self) -> &std::collections::BTreeMap<String, String> {
-        &self.env
-    }
-    fn launch_environment(
-        &self,
-        launch: &talos_config::ExternalAgentLaunchConfig,
-    ) -> std::collections::BTreeMap<String, String> {
-        launch.env.clone()
-    }
-    fn prepare(
-        &self,
-        definition: talos_agent::AgentDefinition,
-        _config: &Config,
-    ) -> TalosResult<crate::agents::definitions::AgentRuntime> {
-        let harness = create_agent_harness(
-            definition.provider_kind(),
-            Some(&definition.id),
-            self.provider.clone(),
-            self.store.clone(),
-            Default::default(),
-        );
-        Ok(crate::agents::definitions::AgentRuntime {
-            agent_id: definition.id.clone(),
-            harness: Some(harness),
-            definition: Arc::new(RwLock::new(definition)),
-            admission_gate: Arc::new(tokio::sync::RwLock::new(true)),
-            retired: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            prepare_config: Arc::new(|_, _| Ok(crate::config::ConfigReloadPlan::new(|| {}))),
-        })
-    }
-    fn prepare_provider(
-        &self,
-        kind: talos_types::AgentProviderKind,
-        _config: &Config,
-    ) -> TalosResult<crate::agents::definitions::ProviderRuntime> {
-        let harness = create_agent_harness(
-            kind,
-            None,
-            self.provider.clone(),
-            self.store.clone(),
-            Default::default(),
-        );
-        Ok(crate::agents::definitions::ProviderRuntime {
-            kind,
-            harness: Some(harness),
-            prepare_config: Arc::new(|_| Ok(crate::config::ConfigReloadPlan::new(|| {}))),
-        })
-    }
-    fn check_provider(
-        &self,
-        _kind: talos_types::AgentProviderKind,
-        _env: &std::collections::BTreeMap<String, String>,
-    ) -> Option<talos_types::AgentProviderUnavailableReason> {
-        None
-    }
-    #[cfg(feature = "acp-provisioning")]
-    fn start_provisioning(&self, _tasks: &talos_guard_task::GuardTasks) {}
-}
-
 struct OwnerFixture {
-    host: Arc<ExecutionHost>,
+    host: Arc<TestExecutionPort>,
     provider: FakeProvider,
     service: crate::TalosService,
     sessions: Arc<SqliteSessionStore>,
@@ -140,9 +64,11 @@ async fn seed_session_record(
     agents: &SqliteAgentStore,
     id: &str,
     agent: Option<&str>,
+    cfg: &Config,
 ) {
     let mut ctx = context(AgentTurnRef::new(id, ""));
     ctx.session.bound_agent_id = agent.map(str::to_owned);
+    ctx.model_selection = talos_types::resolve_default_model_selection(&cfg.llm).unwrap();
     let source = talos_types::talos::SessionSource::http();
     let record = talos_store::session::SessionRecord {
         session_kind: talos_types::SessionKind::Standard,
@@ -213,7 +139,7 @@ async fn execution_host(
         });
     let harnesses = crate::agents::InstanceHarnesses::default();
     let definitions = crate::agents::definitions::AgentDefinitions::new(
-        Arc::new(OwnerFactory {
+        Arc::new(TestAgentFactory {
             config: settings.clone(),
             store: store.clone(),
             plugins: plugins.clone(),
@@ -234,24 +160,7 @@ async fn execution_host(
             ))),
     );
     let data_dir = settings.read().unwrap().talos_paths().data_dir.clone();
-    let session_gate = crate::turns::SessionGate::new(data_dir.join("execution-admission"));
-    let binder: crate::turns::LocalResourceBinder =
-        Arc::new(|_| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) }));
-    let host = Arc::new(ExecutionHost {
-        attached: std::sync::atomic::AtomicBool::new(true),
-        session_owner: talos_run_control::SessionOwner::new(
-            data_dir.join("session-locks"),
-            talos_error::SessionOwnerKind::Server,
-        ),
-        session_gate: session_gate.clone(),
-        environment: manager.clone(),
-        binder: binder.clone(),
-        resources: None,
-        finished: tokio_util::sync::CancellationToken::new(),
-        kind: talos_error::SessionOwnerKind::Server,
-        scheduler_stop: tokio_util::sync::CancellationToken::new(),
-        scheduler: std::sync::Mutex::new(None),
-    });
+    let host = Arc::new(TestExecutionPort::new(&data_dir));
     let attachment = crate::turns::ExecutionAttachment::default();
     let host_port: Arc<dyn crate::turns::LocalExecutionPort> = host.clone();
     attachment.attach_host(&host_port).unwrap();
@@ -263,17 +172,16 @@ async fn execution_host(
                 store,
                 home.path().to_owned(),
             )),
-            session_gate,
-            session_owner: host.session_owner(),
+            session_gate: host.session_gate.clone(),
+            session_owner: host.session_owner.clone(),
             environment: manager.clone(),
             peer_id: peer.to_owned(),
         },
         harnesses,
-        binder,
-        crate::computer::runtime::model_router(
-            settings.clone(),
-            crate::computer::runtime::test_llm_provider_factory(),
-        ),
+        host.binder.clone(),
+        Arc::new(talos_llm_provider::ReloadableLlmProviderRouter::new(
+            Arc::new(|_| Err(TalosError::internal("unused test router"))),
+        )),
         host.finished.clone(),
         host.clone(),
         attachment,
@@ -308,7 +216,7 @@ async fn execution_host(
         capabilities,
     )
     .with_agent_management(agent_store.clone());
-    service.set_session_owner(host.session_owner());
+    service.set_session_owner(host.session_owner.clone());
     service
         .install_session_automation(session_store.automation_store())
         .unwrap();
@@ -320,45 +228,6 @@ async fn execution_host(
         agents: agent_store,
         _settings: settings,
     }
-}
-
-async fn management_service(
-    entry: &crate::computer::ExecutionManagement,
-    sessions: Arc<SqliteSessionStore>,
-    agents: Arc<SqliteAgentStore>,
-    settings: &Config,
-) -> Arc<SessionAutomationService> {
-    let storage = Arc::new(
-        SqliteStorage::new_with_max_connections(":memory:", 1)
-            .await
-            .unwrap(),
-    );
-    crate::test_support::run_test_migrations(storage.pool()).await;
-    let project_store = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
-    let node_store = Arc::new(talos_store::node::SqliteNodeStore::new(&storage));
-    talos_store::node::NodeStore::upsert_local(
-        node_store.as_ref(),
-        talos_types::NodeStatus::Enabled,
-        1,
-    )
-    .await
-    .unwrap();
-    let capabilities = entry.execution_capabilities();
-    let events = Arc::new(crate::TimelineEventService::new(sessions.clone()));
-    let auth = Arc::new(crate::test_support::service_fixture::TestAuthService);
-    let service = crate::TalosService::with_execution_capabilities(
-        crate::NodeAccess::local(node_store, Default::default()),
-        sessions,
-        project_store,
-        events,
-        settings.clone(),
-        auth.clone(),
-        auth,
-        capabilities,
-    )
-    .with_agent_management(agents);
-    service.set_session_owner(entry.session_owner());
-    service.automation().unwrap().clone()
 }
 
 fn command(action: Action) -> AutomationCommand {
@@ -388,18 +257,23 @@ async fn exercise_local() {
         &peer,
     )
     .await;
+    let settings = fixture._settings.read().unwrap().clone();
     seed_session_record(
         &fixture.sessions,
         &fixture.agents,
         "autonomous",
         Some(TEST_AGENT_ID),
+        &settings,
     )
     .await;
     let automation = fixture.service.automation().unwrap().clone();
     // Installing the driver must NOT start the automation scheduler automatically.
     assert!(fixture.host.scheduler.lock().unwrap().is_none());
 
-    let initial = context(AgentTurnRef::new("autonomous", ""));
+    let mut initial = context(AgentTurnRef::new("autonomous", ""));
+    initial.model_selection =
+        talos_types::resolve_default_model_selection(&fixture._settings.read().unwrap().llm)
+            .unwrap();
     let reply = automation
         .automation_command(initial, create_goal())
         .await
@@ -505,148 +379,6 @@ async fn local_execution_advances_a_goal_without_management_requests() {
 }
 
 #[tokio::test]
-async fn cli_management_joins_live_and_closed_execution_without_admitting_turns() {
-    use agent_protocol::QueueCommand;
-    use talos_types::{GoalStatus, LoopAction, LoopStatus};
-    let home = tempfile::tempdir().unwrap();
-    let settings = config(home.path(), None).read().unwrap().clone();
-    let peer = uuid::Uuid::new_v4().to_string();
-    let (lease, journal) = crate::computer::ExecutionStartup::personal(&settings)
-        .await
-        .unwrap()
-        .initialize()
-        .await
-        .unwrap();
-    let fixture = execution_host(&home, journal, None, &peer).await;
-    seed_session_record(&fixture.sessions, &fixture.agents, "goal", None).await;
-    seed_session_record(&fixture.sessions, &fixture.agents, "loop", None).await;
-    let automation = fixture.service.automation().unwrap().clone();
-    let store = &automation.store;
-    let entry = crate::computer::ExecutionManagement::open(&settings, peer.clone())
-        .await
-        .unwrap()
-        .unwrap();
-    let client = management_service(
-        &entry,
-        fixture.sessions.clone(),
-        fixture.agents.clone(),
-        &settings,
-    )
-    .await;
-    let mut goal = context(AgentTurnRef::new("goal", ""));
-    goal.session.bound_agent_id = None;
-    let mut task = goal.clone();
-    task.session.session_id = "loop".into();
-    let goal_id = automation
-        .automation_command(goal.clone(), create_goal())
-        .await
-        .unwrap()
-        .snapshot
-        .goal
-        .unwrap()
-        .id;
-    let create_loop = command(Action::Execute(AutomationAction::Loop {
-        action: LoopAction::Create {
-            prompt: "review".into(),
-            schedule: talos_types::LoopSchedule::ModelDecided {},
-        },
-    }));
-    let loop_id = automation
-        .automation_command(task.clone(), create_loop)
-        .await
-        .unwrap()
-        .snapshot
-        .loops
-        .remove(0)
-        .id;
-    let held = fixture.service.turns().pin_session("goal").unwrap();
-    let paused = client
-        .automation_command(
-            goal.clone(),
-            command(Action::Execute(AutomationAction::Goal {
-                action: GoalAction::Pause { goal_id },
-            })),
-        )
-        .await
-        .unwrap();
-    assert_eq!(paused.snapshot.goal.unwrap().status, GoalStatus::Paused);
-    assert!(client
-        .turns
-        .message_queue_command(goal.clone(), QueueCommand::RefreshBinding)
-        .await
-        .unwrap_err()
-        .is_code(ErrorCode::SessionHeld));
-    task.model_selection.model_ref.id = "changed".into();
-    let loop_record = fixture
-        .sessions
-        .load_hydrated_session("loop")
-        .await
-        .unwrap()
-        .unwrap();
-    let mut loop_patched = loop_record.clone();
-    loop_patched.conf.model_selection = Some(task.model_selection.clone());
-    client.refresh_session_binding(&loop_patched).await.unwrap();
-    assert_eq!(
-        store
-            .binding("loop")
-            .await
-            .unwrap()
-            .unwrap()
-            .1
-            .model_selection,
-        task.model_selection
-    );
-    drop(held);
-    let held = fixture.service.turns().pin_session("loop").unwrap();
-    client
-        .automation_command(
-            task,
-            command(Action::Execute(AutomationAction::Loop {
-                action: LoopAction::Stop {
-                    loop_id: loop_id.clone(),
-                },
-            })),
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        store.loop_task(&loop_id).await.unwrap().status,
-        LoopStatus::Stopped
-    );
-    let mut forbidden = run_params(AgentTurnRef::new("goal", "forbidden"), "message");
-    forbidden.context.session = goal.session.clone();
-    assert!(client
-        .turns
-        .start(AgentTurnRef::new("goal", "forbidden"), async {
-            Ok(forbidden)
-        })
-        .await
-        .is_err());
-    fixture.host.shutdown().await.unwrap();
-    drop((held, client, entry, fixture, lease));
-    let reopened = crate::computer::ExecutionManagement::open(&settings, peer)
-        .await
-        .unwrap()
-        .unwrap();
-    let storage = Arc::new(
-        SqliteStorage::new_with_max_connections(":memory:", 1)
-            .await
-            .unwrap(),
-    );
-    crate::test_support::run_test_migrations(storage.pool()).await;
-    let reopened_sessions = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
-    let reopened_agents = Arc::new(SqliteAgentStore::new(storage));
-    let reopened_client =
-        management_service(&reopened, reopened_sessions, reopened_agents, &settings).await;
-    let snapshot = reopened_client
-        .automation_command(goal, command(Action::Snapshot))
-        .await
-        .unwrap()
-        .snapshot;
-    assert_eq!(snapshot.goal.unwrap().status, GoalStatus::Paused);
-}
-
-#[tokio::test]
 async fn failed_binding_updates_keep_queued_dispatch_and_automation() {
     use agent_protocol::QueueCommand;
     use talos_types::UserPermissionMode;
@@ -654,16 +386,21 @@ async fn failed_binding_updates_keep_queued_dispatch_and_automation() {
     let store = open_journal(home.path()).await;
     let peer = uuid::Uuid::new_v4().to_string();
     let fixture = execution_host(&home, store.clone(), Some((TEST_AGENT_ID, "patch")), &peer).await;
+    let settings = fixture._settings.read().unwrap().clone();
     seed_session_record(
         &fixture.sessions,
         &fixture.agents,
         "patch",
         Some(TEST_AGENT_ID),
+        &settings,
     )
     .await;
     let automation = fixture.service.automation().unwrap().clone();
     let executor = fixture.service.turns();
-    let initial = context(AgentTurnRef::new("patch", ""));
+    let mut initial = context(AgentTurnRef::new("patch", ""));
+    initial.model_selection =
+        talos_types::resolve_default_model_selection(&fixture._settings.read().unwrap().llm)
+            .unwrap();
     automation
         .automation_command(initial.clone(), create_goal())
         .await

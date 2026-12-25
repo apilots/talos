@@ -18,7 +18,7 @@ pub struct TalosServerRuntime {
     lifecycle: Arc<ServerLifecycle>,
     automation: Automation,
     _native_job_host: Arc<dyn talos_service::NativeJobHost>,
-    execution_host: Option<Arc<talos_service::ExecutionHost>>,
+    execution_host: Option<Arc<assembly::ExecutionHost>>,
     resource_stop: tokio_util::sync::CancellationToken,
     _resource_stop_guard: Arc<tokio_util::sync::DropGuard>,
     connections_session:
@@ -165,48 +165,18 @@ impl TalosServerRuntime {
         signal_task.abort();
         quiesce_task.abort();
 
-        let reconciliation_result = host.stop_background_reconciliation().await;
-        let scheduler_result = match &execution_host {
-            Some(host) => host.stop_automation().await,
-            None => Ok(()),
-        };
-        let scheduler_result =
-            application_automation::combine(scheduler_result, reconciliation_result);
-        let background_result = match &host.execution {
-            Some(execution) => execution.shutdown_background_tasks().await,
-            None => Ok(()),
-        };
         let shutdown_result = application_automation::shutdown_server(
-            host.execution.as_ref(),
+            &host,
+            execution_host.as_deref(),
             &automation,
             &service,
+            Some(&connections_session),
+            Some(&resource_stop),
             &lifecycle,
         )
         .await;
-        let registration = match connections_session.lock().await.take() {
-            Some(registration) => registration.shutdown().await,
-            None => Ok(()),
-        };
-        let result = application_automation::combine(result, scheduler_result);
-        let result = application_automation::combine(result, registration);
-        let result = application_automation::combine(result, background_result);
-        let result = match &host.execution {
-            Some(execution) => {
-                application_automation::combine(result, execution.browser().shutdown().await)
-            }
-            None => result,
-        };
-        let result = application_automation::combine(result, host.shutdown().await);
-        let result = application_automation::combine(result, shutdown_result);
-        let result = match &execution_host {
-            Some(host) => application_automation::combine(result, host.shutdown().await),
-            None => result,
-        };
         auth_service.shutdown().await;
-        {
-            resource_stop.cancel();
-            result
-        }
+        application_automation::combine(result, shutdown_result)
     }
 }
 

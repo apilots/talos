@@ -6,13 +6,6 @@ authors.workspace = true
 license.workspace = true
 
 [features]
-# Optional third-party execution for local computer runtimes.
-acp = ["acp-codex", "acp-antigravity", "acp-pi", "acp-claude"]
-acp-provisioning = ["dep:talos-agent-provider-acp"]
-acp-codex = ["acp-provisioning", "dep:talos-agent-provider-codex"]
-acp-antigravity = ["dep:talos-agent-provider-acp", "dep:talos-agent-provider-antigravity"]
-acp-pi = ["acp-provisioning", "dep:talos-agent-provider-pi"]
-acp-claude = ["acp-provisioning", "dep:talos-agent-provider-claude"]
 test-support = ["dep:tempfile"]
 
 [dependencies]
@@ -51,23 +44,12 @@ talos-files.workspace = true
 http = "1"
 talos-knowledge-format.workspace = true
 talos-browser.workspace = true
-talos-system-info = { workspace = true }
-talos-agent-provider-kernel = { workspace = true }
-talos-agent-provider-acp = { workspace = true, optional = true }
-talos-agent-provider-codex = { workspace = true, optional = true }
-talos-agent-provider-antigravity = { workspace = true, optional = true }
-talos-agent-provider-pi = { workspace = true, optional = true }
-talos-agent-provider-claude = { workspace = true, optional = true }
-talos-upgrade = { workspace = true }
 talos-guard-task = { workspace = true }
 talos-llm-provider = { workspace = true }
 talos-skills = { workspace = true }
 talos-tools = { workspace = true }
-talos-tools-sandbox = { workspace = true }
 
 [dev-dependencies]
-talos-agent-kernel.workspace = true
-talos-agent-provider-acp.workspace = true
 flate2 = "1"
 talos-store = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util"] }

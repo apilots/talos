@@ -15,7 +15,7 @@ const CONTINUE_DELAY: Duration = Duration::from_secs(1);
 const ACTIVE_WORKSPACES: usize = 8;
 const WAITING_WORKSPACES: usize = 128;
 
-pub(crate) fn validate_policy(
+pub fn validate_policy(
     config: &Config,
     kernel: &talos_config::AgentKernelConfig,
 ) -> TalosResult<()> {
@@ -26,7 +26,7 @@ pub(crate) fn validate_policy(
     Ok(())
 }
 
-pub(crate) struct OutputLogMaintenance {
+pub struct OutputLogMaintenance {
     config: Arc<RwLock<Config>>,
 }
 impl OutputLogMaintenance {

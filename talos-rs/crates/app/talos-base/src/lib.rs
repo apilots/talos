@@ -40,6 +40,7 @@ mod application_host;
 mod application_native_jobs;
 mod application_runtime;
 mod application_storage;
+pub mod assembly;
 mod browser_host;
 mod computer_management;
 mod configured_provider;
@@ -124,8 +125,8 @@ pub struct EmbeddedProductServer {
 pub struct TalosApplicationRuntime {
     pub(crate) host: Arc<application_host::ApplicationHost>,
     pub(crate) host_id: String,
-    pub(crate) execution: Option<talos_service::ExecutionRuntime>,
-    pub(crate) execution_host: Option<Arc<talos_service::ExecutionHost>>,
+    pub(crate) execution: Option<assembly::ExecutionRuntime>,
+    pub(crate) execution_host: Option<Arc<assembly::ExecutionHost>>,
     pub(crate) resource_stop: tokio_util::sync::CancellationToken,
     _resource_stop_guard: Arc<tokio_util::sync::DropGuard>,
     pub(crate) connections_session:
@@ -251,7 +252,7 @@ pub fn exit_with_error(context: &str, error: TalosError) -> ! {
 /// Stops local execution and drains product delivery before subscriptions close.
 /// The runtime alone owns final execution and Provider teardown.
 struct ProductDeliveryDrain {
-    execution: talos_service::ExecutionRuntime,
+    execution: assembly::ExecutionRuntime,
     service: Arc<TalosService>,
     automation: Automation,
 }
@@ -375,14 +376,9 @@ async fn run_json_rpc_stdio_after_startup(
             error,
         )
     });
-    runtime.host.shutdown_refreshes().await;
     let result = application_automation::combine(result, runtime.shutdown().await);
-    let result = application_automation::combine(result, runtime.shutdown_host().await);
     runtime.auth_service.shutdown().await;
-    {
-        runtime.resource_stop.cancel();
-        result
-    }
+    result
 }
 
 /// Product capability discovery reports assembly, independently of account settings.

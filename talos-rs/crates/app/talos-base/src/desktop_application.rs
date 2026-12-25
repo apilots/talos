@@ -23,9 +23,9 @@ pub(crate) struct DesktopApplication {
     pub(crate) auth: Arc<dyn AuthService>,
     pub(crate) connections_session:
         Arc<Mutex<Option<crate::connections_session::ConnectionsSession>>>,
-    pub(crate) execution: talos_service::ExecutionRuntime,
+    pub(crate) execution: crate::assembly::ExecutionRuntime,
     #[cfg(all(test, feature = "relay-client"))]
-    pub(crate) execution_host: Arc<talos_service::ExecutionHost>,
+    pub(crate) execution_host: Arc<crate::assembly::ExecutionHost>,
     pub(crate) device_name: String,
     pub(crate) registration_failures: tokio::sync::watch::Sender<Option<talos_error::ApiError>>,
     local: Arc<dyn AppServerApplication>,

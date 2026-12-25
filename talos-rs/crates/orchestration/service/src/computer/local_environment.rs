@@ -10,7 +10,7 @@ use tokio_util::sync::CancellationToken;
 use crate::turns::session_gate::{self, SessionGate};
 
 #[derive(Clone)]
-pub(crate) struct LocalEnvironment {
+pub struct LocalEnvironment {
     environment: Arc<dyn NodeEnvironment>,
     session_gate: SessionGate,
     execution_store: Option<Arc<talos_store::SqliteExecutionStore>>,
@@ -20,7 +20,7 @@ pub(crate) struct LocalEnvironment {
 }
 
 impl LocalEnvironment {
-    pub(crate) fn build(
+    pub fn build(
         environment: Arc<dyn NodeEnvironment>,
         session_gate: SessionGate,
         execution_store: Option<Arc<talos_store::SqliteExecutionStore>>,

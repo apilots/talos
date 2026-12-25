@@ -1,10 +1,13 @@
 //! In-process boundary lifecycle for an existing execution runtime.
 
-use crate::turns::session_gate::SessionGate;
-use crate::turns::{ExecutionCapabilities, LocalExecutionPort, LocalResourceBinder};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_service::automation::SessionAutomationService;
+use talos_service::turns::{
+    ExecutionCapabilities, JournalCapabilities, LocalExecutionPort, LocalResourceBinder,
+    ResourceBindings, SessionGate,
+};
 use tokio_util::sync::CancellationToken;
 
 /// Local host execution boundary owning one execution lifecycle and its resource ports.
@@ -14,7 +17,7 @@ pub struct ExecutionHost {
     pub(crate) session_gate: SessionGate,
     pub(crate) environment: Arc<dyn agent_protocol::NodeEnvironment>,
     pub(crate) binder: LocalResourceBinder,
-    pub(crate) resources: Option<crate::turns::resources::ResourceBindings>,
+    pub(crate) resources: Option<ResourceBindings>,
     pub(crate) finished: CancellationToken,
     pub(crate) kind: talos_error::SessionOwnerKind,
     pub(crate) scheduler_stop: CancellationToken,
@@ -60,7 +63,7 @@ impl ExecutionHost {
         self.finished.is_cancelled()
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub fn has_automation_scheduler(&self) -> bool {
         self.scheduler
             .lock()
@@ -95,10 +98,7 @@ impl ExecutionHost {
         self.stop_automation().await
     }
 
-    pub(crate) fn start_automation(
-        self: &Arc<Self>,
-        automation: Arc<crate::automation::SessionAutomationService>,
-    ) {
+    pub(crate) fn start_automation(self: &Arc<Self>, automation: Arc<SessionAutomationService>) {
         let mut slot = self.scheduler.lock().expect("automation scheduler lock");
         if self.finished.is_cancelled() || self.scheduler_stop.is_cancelled() || slot.is_some() {
             return;
@@ -145,10 +145,7 @@ impl LocalExecutionPort for ExecutionHost {
         ExecutionHost::child_resources(self, parent)
     }
 
-    fn start_automation(
-        self: Arc<Self>,
-        automation: Arc<crate::automation::SessionAutomationService>,
-    ) {
+    fn start_automation(self: Arc<Self>, automation: Arc<SessionAutomationService>) {
         ExecutionHost::start_automation(&self, automation);
     }
 }
@@ -160,7 +157,7 @@ impl Drop for ExecutionHost {
     }
 }
 
-impl crate::computer::ExecutionRuntime {
+impl crate::assembly::ExecutionRuntime {
     /// Builds a listener-free library entry to these exact Harness instances.
     pub async fn start(
         &self,
@@ -233,7 +230,7 @@ impl crate::computer::ExecutionRuntime {
             ));
         }
         Ok(ExecutionCapabilities::live(
-            crate::turns::JournalCapabilities {
+            JournalCapabilities {
                 execution_store: self.execution_store.clone(),
                 config: self.config(),
                 worktrees: self.worktrees.clone(),
@@ -292,6 +289,7 @@ impl crate::computer::ExecutionRuntime {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::assembly::runtime_tests::test_storage_with_migrations;
     use talos_fs::FileSystem;
     pub(crate) struct UnusedFiles;
     impl agent_protocol::AttachmentReader for UnusedFiles {
@@ -328,9 +326,9 @@ pub(crate) mod tests {
         let config = talos_config::Config::default()
             .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().to_owned()));
         let lock = config.talos_paths().data_dir.join("execution.lock");
-        let runtime = crate::computer::ExecutionRuntime::build(
+        let runtime = crate::assembly::ExecutionRuntime::build(
             config,
-            crate::computer::SessionResources {
+            crate::assembly::SessionResources {
                 attachment_reader: Arc::new(UnusedFiles),
                 tool_image_store: Arc::new(UnusedFiles),
                 session_owner: None,
@@ -368,9 +366,9 @@ pub(crate) mod tests {
         let config = talos_config::Config::default()
             .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().to_owned()));
         let build = || {
-            crate::computer::ExecutionRuntime::build(
+            crate::assembly::ExecutionRuntime::build(
                 config.clone(),
-                crate::computer::SessionResources {
+                crate::assembly::SessionResources {
                     attachment_reader: Arc::new(UnusedFiles),
                     tool_image_store: Arc::new(UnusedFiles),
                     session_owner: None,
@@ -389,9 +387,9 @@ pub(crate) mod tests {
         let home = tempfile::tempdir().unwrap();
         let config = talos_config::Config::default()
             .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().to_owned()));
-        let runtime = crate::computer::ExecutionRuntime::build(
+        let runtime = crate::assembly::ExecutionRuntime::build(
             config.clone(),
-            crate::computer::SessionResources {
+            crate::assembly::SessionResources {
                 attachment_reader: Arc::new(UnusedFiles),
                 tool_image_store: Arc::new(UnusedFiles),
                 session_owner: None,
@@ -412,12 +410,7 @@ pub(crate) mod tests {
             .unwrap()
             .is_code(ErrorCode::Conflict));
 
-        let storage = Arc::new(
-            talos_storage::SqliteStorage::new_with_max_connections(":memory:", 1)
-                .await
-                .unwrap(),
-        );
-        crate::test_support::run_test_migrations(storage.pool()).await;
+        let storage = test_storage_with_migrations().await;
         let sessions = Arc::new(
             talos_store::session::SqliteSessionStore::new(storage.clone())
                 .await
@@ -436,12 +429,12 @@ pub(crate) mod tests {
         )
         .await
         .unwrap();
-        let auth = Arc::new(crate::test_support::service_fixture::TestAuthService);
-        let service = crate::TalosService::with_execution_capabilities(
-            crate::NodeAccess::local(node_store, Default::default()),
+        let auth = Arc::new(crate::assembly::runtime_tests::TestAuthService);
+        let service = talos_service::TalosService::with_execution_capabilities(
+            talos_service::NodeAccess::local(node_store, Default::default()),
             sessions.clone(),
             projects,
-            Arc::new(crate::TimelineEventService::new(sessions)),
+            Arc::new(talos_service::TimelineEventService::new()),
             config,
             auth.clone(),
             auth,
@@ -450,9 +443,9 @@ pub(crate) mod tests {
         host.shutdown().await.unwrap();
         let err = service
             .start_turn(
-                &crate::Actor::regular("member-user"),
-                crate::test_support::service_fixture::request_source(),
-                crate::test_support::start_turn_request("stopped-session", "hello"),
+                &talos_service::Actor::regular("member-user"),
+                talos_types::talos::SessionSource::http(),
+                crate::assembly::runtime_tests::start_turn_request("stopped-session", "hello"),
                 None,
             )
             .await

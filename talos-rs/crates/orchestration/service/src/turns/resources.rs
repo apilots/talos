@@ -1,13 +1,19 @@
 //! Immutable product capability handles for each accepted execution invocation.
-use crate::computer::{ExecutionRuntime, SessionResources};
 use crate::turns::tools::resource_tools::ResourceTools;
-use agent_protocol::AgentSessionContext;
+use agent_protocol::{AgentSessionContext, AttachmentReader};
 use std::{
     collections::HashMap,
     sync::{Arc, RwLock},
 };
-use talos_agent_provider_kernel::{KernelExecutionResources, KernelResourceResolver};
 use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_tools::ToolImageStore;
+
+#[derive(Clone)]
+pub struct SessionResources {
+    pub attachment_reader: Arc<dyn AttachmentReader>,
+    pub tool_image_store: Arc<dyn ToolImageStore>,
+    pub session_owner: Option<String>,
+}
 
 type Key = (talos_agent::ProviderInstanceKey, String);
 #[derive(Clone)]
@@ -48,15 +54,15 @@ type LocalResolver = Arc<
         + Sync,
 >;
 #[derive(Clone)]
-pub(crate) struct ResourceBindings {
-    pub(crate) attachment: crate::turns::ExecutionAttachment,
-    pub(crate) files: Arc<std::sync::OnceLock<Arc<crate::file::FileService>>>,
+pub struct ResourceBindings {
+    pub attachment: crate::turns::ExecutionAttachment,
+    pub files: Arc<std::sync::OnceLock<Arc<crate::file::FileService>>>,
     history: Arc<crate::turns::history::ExecutionHistory>,
     active: Arc<RwLock<HashMap<Key, BoundResources>>>,
     local: Arc<RwLock<Option<LocalResolver>>>,
 }
 impl ResourceBindings {
-    pub(crate) fn new(history: Arc<crate::turns::history::ExecutionHistory>) -> Self {
+    pub fn new(history: Arc<crate::turns::history::ExecutionHistory>) -> Self {
         Self {
             attachment: Default::default(),
             files: Arc::default(),
@@ -64,6 +70,66 @@ impl ResourceBindings {
             active: Arc::default(),
             local: Arc::default(),
         }
+    }
+
+    pub fn set_local_resolver(
+        &self,
+        resolver: impl Fn(
+                AgentSessionContext,
+            ) -> talos_agent::AgentFuture<'static, TalosResult<SessionResources>>
+            + Send
+            + Sync
+            + 'static,
+    ) {
+        *self
+            .local
+            .write()
+            .expect("Execution resource lock poisoned") = Some(Arc::new(resolver));
+    }
+
+    pub fn bound_resources(
+        &self,
+        context: &AgentSessionContext,
+    ) -> TalosResult<(String, SessionResources)> {
+        let bound = self.bound(context)?;
+        Ok((bound.node_id, bound.product))
+    }
+
+    pub fn invocation_history(
+        &self,
+        node_id: String,
+    ) -> Arc<dyn talos_agent::SessionHistoryReader> {
+        Arc::new(InvocationHistory {
+            history: self.history.clone(),
+            node_id,
+        })
+    }
+
+    pub fn tool_executor(
+        &self,
+        tools: Arc<talos_tools::ToolRegistry>,
+        context: &AgentSessionContext,
+        resources: &SessionResources,
+    ) -> Arc<dyn talos_tools::ToolExecutorPort> {
+        Arc::new(ResourceTools {
+            registry: tools,
+            images: resources.tool_image_store.clone(),
+            control: Some(Arc::new(crate::turns::subagent::SubagentService {
+                store: self.history.0.clone(),
+                session: context.clone(),
+                execution: self
+                    .attachment
+                    .is_host_bound()
+                    .then(|| self.attachment.clone()),
+            }) as Arc<dyn talos_tools::AgentControl>),
+            automation: self.attachment.is_host_bound().then(|| {
+                Arc::new(crate::automation::tool::ModelControl {
+                    attachment: self.attachment.clone(),
+                    session: context.clone(),
+                    owner: resources.session_owner.clone(),
+                }) as Arc<dyn talos_tools::AutomationControl>
+            }),
+        })
     }
 
     fn bound(&self, context: &AgentSessionContext) -> TalosResult<BoundResources> {
@@ -83,43 +149,7 @@ impl ResourceBindings {
             })
     }
 
-    pub(crate) fn resolver(&self, tools: Arc<talos_tools::ToolRegistry>) -> KernelResourceResolver {
-        let bindings = self.clone();
-        Arc::new(move |context| {
-            let resources = bindings.bound(context)?;
-            Ok(KernelExecutionResources {
-                session_history_reader: Arc::new(InvocationHistory {
-                    history: bindings.history.clone(),
-                    node_id: resources.node_id,
-                }),
-                memory_progress_store: bindings.history.clone(),
-                attachment_reader: resources.product.attachment_reader,
-                tool_executor: Arc::new(ResourceTools {
-                    registry: tools.clone(),
-                    images: resources.product.tool_image_store,
-                    control: Some({
-                        Arc::new(crate::turns::subagent::SubagentService {
-                            store: bindings.history.0.clone(),
-                            session: context.clone(),
-                            execution: bindings
-                                .attachment
-                                .is_host_bound()
-                                .then(|| bindings.attachment.clone()),
-                        }) as Arc<dyn talos_tools::AgentControl>
-                    }),
-                    automation: bindings.attachment.is_host_bound().then(|| {
-                        Arc::new(crate::automation::tool::ModelControl {
-                            attachment: bindings.attachment.clone(),
-                            session: context.clone(),
-                            owner: resources.product.session_owner,
-                        }) as Arc<dyn talos_tools::AutomationControl>
-                    }),
-                }),
-            })
-        })
-    }
-
-    async fn bind(
+    pub async fn bind(
         &self,
         node_id: &str,
         context: &AgentSessionContext,
@@ -135,7 +165,7 @@ impl ResourceBindings {
         self.install(node_id, context, resources)
     }
 
-    pub(crate) fn inherit(
+    pub fn inherit(
         &self,
         parent: &AgentSessionContext,
         node_id: &str,
@@ -199,21 +229,12 @@ impl ResourceBindings {
     }
 }
 
-#[cfg(any(
-    feature = "acp-codex",
-    feature = "acp-pi",
-    feature = "acp-antigravity",
-    feature = "acp-claude"
-))]
 impl ResourceBindings {
-    pub(crate) fn file_resources(
-        &self,
-        context: &AgentSessionContext,
-    ) -> TalosResult<SessionResources> {
+    pub fn file_resources(&self, context: &AgentSessionContext) -> TalosResult<SessionResources> {
         Ok(self.bound(context)?.product)
     }
 
-    pub(crate) async fn save_tool_file(
+    pub async fn save_tool_file(
         &self,
         context: &AgentSessionContext,
         file: talos_types::ToolOutputFile,
@@ -265,50 +286,39 @@ impl Drop for ResourceGuard {
         }
     }
 }
-impl ExecutionRuntime {
-    pub(crate) fn resource_binder(
-        &self,
-        node_id: impl Into<String>,
-    ) -> crate::turns::LocalResourceBinder {
-        let resources = self.resource_bindings.clone();
-        let namespace = self.execution_namespace.clone();
-        let node_id = node_id.into();
-        Arc::new(move |session| {
-            let resources = resources.clone();
-            let namespace = namespace.clone();
-            let node_id = node_id.clone();
-            let session = session.clone();
-            Box::pin(async move {
-                let resources = resources.bind(&node_id, &session).await?;
-                Ok(Box::new((resources, namespace)) as Box<dyn Send>)
-            })
-        })
-    }
-    /// Install the original product ports with their persisted invocation-scope
-    /// check. Local history and callbacks never cross a transport boundary.
-    pub fn use_local_resources(
-        &self,
-        resolver: impl Fn(
-                AgentSessionContext,
-            ) -> talos_agent::AgentFuture<'static, TalosResult<SessionResources>>
-            + Send
-            + Sync
-            + 'static,
-    ) {
-        *self
-            .resource_bindings
-            .local
-            .write()
-            .expect("Execution resource lock poisoned") = Some(Arc::new(resolver));
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::computer::host::tests::UnusedFiles;
     use crate::turns::history::tests::{admit_turn, scope};
-    use talos_agent::{SessionHistoryReadParams, SessionHistoryWindow};
+
+    struct UnusedFiles;
+    impl agent_protocol::AttachmentReader for UnusedFiles {
+        fn read<'a>(
+            &'a self,
+            _: &'a agent_protocol::TurnFileScope,
+            _: &'a [String],
+        ) -> talos_agent::AgentFuture<'a, TalosResult<Vec<agent_protocol::ResolvedAttachment>>>
+        {
+            Box::pin(async { Ok(vec![]) })
+        }
+    }
+    impl talos_tools::ToolImageStore for UnusedFiles {
+        fn save<'a>(
+            &'a self,
+            _: &'a str,
+            _: Vec<talos_llm_provider::Attachment>,
+        ) -> talos_agent::AgentFuture<'a, TalosResult<Vec<talos_types::FileInfo>>> {
+            Box::pin(async { Ok(vec![]) })
+        }
+        fn read<'a>(
+            &'a self,
+            _: &'a str,
+            _: &'a [String],
+        ) -> talos_agent::AgentFuture<'a, TalosResult<Vec<talos_llm_provider::Attachment>>>
+        {
+            Box::pin(async { Ok(vec![]) })
+        }
+    }
 
     #[tokio::test]
     async fn registered_children_inherit_only_the_active_accounts_file_binding() {
@@ -354,150 +364,6 @@ mod tests {
             &bound.tool_image_store,
             &files.tool_image_store
         ));
-    }
-
-    #[tokio::test]
-    async fn bound_sources_resolve_their_identity_and_share_evolving_execution_history() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = Arc::new(
-            talos_store::SqliteExecutionStore::open(&directory.path().join("execution.sqlite"))
-                .await
-                .unwrap(),
-        );
-        let context = scope();
-        admit_turn(&store, &context, 0, 16, true).await;
-        let bindings = ResourceBindings::new(Arc::new(crate::turns::history::ExecutionHistory(
-            store.clone(),
-        )));
-        *bindings.local.write().unwrap() = Some(Arc::new(|_| {
-            Box::pin(async {
-                Ok(SessionResources {
-                    attachment_reader: Arc::new(UnusedFiles),
-                    tool_image_store: Arc::new(UnusedFiles),
-                    session_owner: None,
-                })
-            })
-        }));
-        let resolve = bindings.resolver(Arc::new(talos_tools::ToolRegistry::default()));
-        let read = SessionHistoryReadParams {
-            session_id: context.session_id.clone(),
-            window: SessionHistoryWindow::Latest,
-            limit: 10,
-            message_limit: 64,
-        };
-        let embedded_guard = bindings
-            .bind(talos_types::LOCAL_COMPUTER_ID, &context)
-            .await
-            .unwrap();
-        let embedded = resolve(&context).unwrap();
-        assert_eq!(
-            embedded.session_history_reader.source_node_id().as_deref(),
-            Some(talos_types::LOCAL_COMPUTER_ID)
-        );
-        let initial = embedded
-            .session_history_reader
-            .read(read.clone())
-            .await
-            .unwrap();
-        assert_eq!(initial.len(), 1);
-        assert_eq!(
-            initial[0].turn.identity,
-            talos_agent_api::AgentTurnRef::new(&context.session_id, "turn-0")
-        );
-        let first_end = initial[0].turn.completed_event_seq as u64;
-        let talos_agent_api::AgentRunResult::Completed(output) = &initial[0].turn.result else {
-            panic!("expected the seeded completed Turn")
-        };
-        assert_eq!(
-            output
-                .messages
-                .iter()
-                .map(|message| message.message_id.as_str())
-                .collect::<Vec<_>>(),
-            ["message-0", "tool-message-0"]
-        );
-        assert_eq!(
-            output.messages,
-            store
-                .checkpoint(&initial[0].turn.identity)
-                .await
-                .unwrap()
-                .unwrap()
-                .messages
-        );
-        embedded
-            .memory_progress_store
-            .advance_processed_until_event_seq(&context.session_id, 0, first_end)
-            .await
-            .unwrap();
-        drop(embedded_guard);
-        assert!(
-            matches!(resolve(&context), Err(error) if error.is_code(ErrorCode::PermissionDenied))
-        );
-
-        let registered_guard = bindings.bind("registered-host", &context).await.unwrap();
-        let registered = resolve(&context).unwrap();
-        assert_eq!(
-            registered
-                .session_history_reader
-                .source_node_id()
-                .as_deref(),
-            Some("registered-host")
-        );
-        assert_eq!(
-            registered
-                .session_history_reader
-                .read(read.clone())
-                .await
-                .unwrap(),
-            initial
-        );
-        assert_eq!(
-            registered
-                .memory_progress_store
-                .processed_until_event_seq(&context.session_id)
-                .await
-                .unwrap(),
-            first_end
-        );
-        admit_turn(&store, &context, 1, 24, true).await;
-        let evolved = registered
-            .session_history_reader
-            .read(read.clone())
-            .await
-            .unwrap();
-        assert_eq!(evolved.len(), 2);
-        assert_eq!(
-            evolved[1].turn.identity,
-            talos_agent_api::AgentTurnRef::new(&context.session_id, "turn-1")
-        );
-        let second_end = evolved[1].turn.completed_event_seq as u64;
-        assert!(second_end > first_end);
-        registered
-            .memory_progress_store
-            .advance_processed_until_event_seq(&context.session_id, first_end, second_end)
-            .await
-            .unwrap();
-        assert_eq!(
-            embedded.session_history_reader.read(read).await.unwrap(),
-            evolved
-        );
-        assert_eq!(
-            embedded
-                .memory_progress_store
-                .processed_until_event_seq(&context.session_id)
-                .await
-                .unwrap(),
-            second_end
-        );
-        assert_eq!(
-            embedded.session_history_reader.source_node_id().as_deref(),
-            Some(talos_types::LOCAL_COMPUTER_ID)
-        );
-        drop(registered_guard);
-        assert!(
-            matches!(resolve(&context), Err(error) if error.is_code(ErrorCode::PermissionDenied))
-        );
     }
 
     #[tokio::test]
@@ -566,8 +432,12 @@ mod tests {
         let _child_guard = bindings
             .inherit(&root, talos_types::LOCAL_COMPUTER_ID, &child, None)
             .unwrap();
-        let resolve = bindings.resolver(Arc::new(talos_tools::ToolRegistry::default()));
-        let tools = resolve(&root).unwrap().tool_executor;
+        let (_, resources) = bindings.bound_resources(&root).unwrap();
+        let tools = bindings.tool_executor(
+            Arc::new(talos_tools::ToolRegistry::default()),
+            &root,
+            &resources,
+        );
         let control = tools
             .build_context(root.session_id, root.workspace.user_id, None)
             .agent_control()

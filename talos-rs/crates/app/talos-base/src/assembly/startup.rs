@@ -119,12 +119,12 @@ mod tests;
 
 /// Local management joins the current execution journal without recovery, Providers or timers.
 pub struct ExecutionManagement {
-    pub environment: Arc<crate::computer::Manager>,
+    pub environment: Arc<talos_service::computer::Manager>,
     store: Arc<SqliteExecutionStore>,
-    pub(crate) worktrees: Arc<crate::workspace::WorktreeService>,
+    pub(crate) worktrees: Arc<talos_service::workspace::WorktreeService>,
     config: Arc<std::sync::RwLock<Config>>,
     session_owner: talos_run_control::SessionOwner,
-    session_gate: crate::turns::SessionGate,
+    session_gate: talos_service::turns::SessionGate,
     management_targets: Arc<std::collections::HashSet<talos_agent::ProviderInstanceKey>>,
     coordinator: String,
 }
@@ -135,7 +135,7 @@ impl ExecutionManagement {
         Self::open_with_provider(
             config,
             coordinator,
-            crate::computer::runtime::test_llm_provider_factory(),
+            crate::assembly::runtime::test_llm_provider_factory(),
         )
         .await
     }
@@ -143,7 +143,7 @@ impl ExecutionManagement {
     pub async fn open_with_provider(
         config: &Config,
         coordinator: String,
-        llm_provider_factory: crate::computer::LlmProviderFactory,
+        llm_provider_factory: crate::assembly::LlmProviderFactory,
     ) -> TalosResult<Option<Self>> {
         let path = config.talos_paths().sqlite_db.clone();
         if !tokio::fs::try_exists(&path)
@@ -160,18 +160,19 @@ impl ExecutionManagement {
         store.set_profile_timezone(&config.agent.kernel.timezone)?;
         let data_dir = config.talos_paths().data_dir.clone();
         let settings = Arc::new(std::sync::RwLock::new(config.clone()));
-        let worktrees = crate::computer::runtime::build_worktree_service(
+        let worktrees = crate::assembly::runtime::build_worktree_service(
             store.clone(),
             settings.clone(),
-            crate::computer::runtime::model_router(settings.clone(), llm_provider_factory),
+            crate::assembly::runtime::model_router(settings.clone(), llm_provider_factory),
         );
         let session_owner = talos_run_control::SessionOwner::new(
             data_dir.join("session-locks"),
             talos_error::SessionOwnerKind::Cli,
         );
-        let session_gate = crate::turns::SessionGate::new(data_dir.join("execution-admission"));
+        let session_gate =
+            talos_service::turns::SessionGate::new(data_dir.join("execution-admission"));
         let environment = Arc::new(
-            crate::computer::Manager::new(
+            talos_service::computer::Manager::new(
                 settings.clone(),
                 std::env::var_os("HOME").map(PathBuf::from),
             )
@@ -184,7 +185,7 @@ impl ExecutionManagement {
                 .into_iter()
                 .filter(|kind| {
                     *kind == talos_types::AgentProviderKind::Kernel
-                        || crate::agents::factory::default_provider_command(*kind).is_some()
+                        || crate::assembly::factory::default_provider_command(*kind).is_some()
                 })
                 .map(talos_agent::ProviderInstanceKey::Shared)
                 .collect();
@@ -208,7 +209,7 @@ impl ExecutionManagement {
     }
 
     pub fn local_environment(&self) -> Arc<dyn agent_protocol::NodeEnvironment> {
-        crate::computer::local_environment::LocalEnvironment::build(
+        talos_service::computer::LocalEnvironment::build(
             self.environment.clone(),
             self.session_gate.clone(),
             Some(self.store.clone()),
@@ -218,9 +219,9 @@ impl ExecutionManagement {
         )
     }
 
-    pub fn execution_capabilities(&self) -> crate::turns::ExecutionCapabilities {
-        crate::turns::ExecutionCapabilities::management_journal(
-            crate::turns::JournalCapabilities {
+    pub fn execution_capabilities(&self) -> talos_service::ExecutionCapabilities {
+        talos_service::ExecutionCapabilities::management_journal(
+            talos_service::turns::JournalCapabilities {
                 execution_store: self.store.clone(),
                 config: self.config.clone(),
                 worktrees: self.worktrees.clone(),

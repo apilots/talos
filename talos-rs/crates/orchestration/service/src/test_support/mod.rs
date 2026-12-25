@@ -1,19 +1,75 @@
 #![cfg_attr(any(test, feature = "test-support"), allow(dead_code))]
 #[cfg(test)]
 pub(crate) mod automation;
-#[cfg(test)]
-pub(crate) mod config;
+pub mod config;
 #[cfg(test)]
 pub(crate) mod counting_storage;
-#[cfg(test)]
-pub(crate) mod harness;
+pub mod harness;
 #[cfg(test)]
 pub(crate) mod recording_provider;
 pub(crate) mod runtime;
 #[cfg(test)]
 pub(crate) mod service_fixture;
-#[cfg(test)]
-pub(crate) mod turn;
+pub mod turn;
+
+pub async fn retain_session_title<F, Fut>(
+    history: &talos_store::SqliteExecutionStore,
+    locks: &agent_protocol::KeyedLocks,
+    params: &agent_protocol::AgentSessionTitleParams,
+    generate: F,
+) -> talos_error::TalosResult<Option<agent_protocol::AgentSessionTitleResult>>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<
+        Output = talos_error::TalosResult<Option<agent_protocol::AgentSessionTitleResult>>,
+    >,
+{
+    crate::sessions::title::retain_session_title(history, locks, params, generate).await
+}
+
+pub async fn session_title_from_user_input(
+    history: &talos_store::SqliteExecutionStore,
+    params: &agent_protocol::AgentSessionTitleParams,
+) -> talos_error::TalosResult<Option<agent_protocol::AgentSessionTitleResult>> {
+    crate::sessions::title::from_user_input(history, params).await
+}
+
+pub async fn replay_admitted_run(
+    store: &std::sync::Arc<talos_store::SqliteExecutionStore>,
+    config: Option<&std::sync::RwLock<talos_config::Config>>,
+    native_sessions: bool,
+    params: agent_protocol::AgentRunParams,
+) -> talos_error::TalosResult<Option<agent_protocol::AgentRunExecution>> {
+    crate::turns::replay_admitted_run(store, config, native_sessions, params).await
+}
+
+pub async fn fork_execution_history(
+    store: &talos_store::SqliteExecutionStore,
+    harness: Option<&dyn agent_protocol::AgentHarness>,
+    source: agent_protocol::AgentSessionContext,
+    target: agent_protocol::AgentSessionContext,
+    at_turn_id: &str,
+) -> talos_error::TalosResult<i64> {
+    crate::turns::fork_execution_history(store, harness, source, target, at_turn_id).await
+}
+
+pub fn reserve_new_turn_ingress(
+    service: &crate::TalosService,
+    identity: &talos_agent_api::AgentTurnRef,
+) -> talos_error::TalosResult<impl Send> {
+    reserve_session_gate(service.turns.session_gate(), identity)
+}
+
+pub fn reserve_session_gate(
+    gate: &crate::turns::SessionGate,
+    identity: &talos_agent_api::AgentTurnRef,
+) -> talos_error::TalosResult<impl Send> {
+    gate.reserve_turn_ingress(identity, crate::turns::session_gate::RunAdmission::NewTurn)
+}
+
+pub fn is_session_reserved(service: &crate::TalosService, session_id: &str) -> bool {
+    service.turns.session_gate().is_reserved(session_id)
+}
 
 #[cfg(test)]
 pub(crate) use unit_helpers::*;

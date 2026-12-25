@@ -1,12 +1,9 @@
 use super::*;
-use crate::computer::host::tests::UnusedFiles;
+use crate::test_support::turn::TestDefinitionsRuntime;
 use talos_config::{Config, TalosPaths};
 
 #[path = "harness_agent_session_tests.rs"]
 mod agent_sessions;
-
-#[path = "definitions_acp_tests.rs"]
-mod acp;
 
 #[path = "definitions_reload_tests.rs"]
 mod reload_tests;
@@ -18,14 +15,14 @@ fn context() -> EnvironmentContext {
         workspace_id: None,
     }
 }
-async fn build_execution_runtime(home: &std::path::Path) -> crate::computer::ExecutionRuntime {
+async fn build_execution_runtime(home: &std::path::Path) -> TestDefinitionsRuntime {
     build_execution_runtime_with_path(home, Vec::new()).await
 }
 
 async fn build_execution_runtime_with_path(
     home: &std::path::Path,
     path: Vec<std::path::PathBuf>,
-) -> crate::computer::ExecutionRuntime {
+) -> TestDefinitionsRuntime {
     let mut config = Config::default().with_runtime_paths(TalosPaths::from_home(home.to_owned()));
     config.agent.kernel.tools.environment.path_prepend = path;
     config.apply_derived_paths();
@@ -45,16 +42,7 @@ async fn build_execution_runtime_with_path(
         std::fs::write(config.source_path(), serde_json::to_string(&value).unwrap()).unwrap();
         config
     };
-    crate::computer::ExecutionRuntime::build(
-        config,
-        crate::computer::SessionResources {
-            attachment_reader: Arc::new(UnusedFiles),
-            tool_image_store: Arc::new(UnusedFiles),
-            session_owner: None,
-        },
-    )
-    .await
-    .unwrap()
+    TestDefinitionsRuntime::open(home, config).await
 }
 fn create() -> AgentDefinitionCreateParams {
     AgentDefinitionCreateParams {
@@ -64,98 +52,6 @@ fn create() -> AgentDefinitionCreateParams {
         description: "Review code".into(),
         provider_kind: AgentProviderKind::Kernel,
     }
-}
-
-#[tokio::test]
-async fn kernel_catalog_uses_published_defaults_before_and_after_agent_creation() {
-    use talos_config::{
-        AgentProviderDefaults, ModelRef, ReasoningEffort, ToolUserPermissionModeConfig,
-    };
-    use talos_types::{ModelSelection, UserPermissionMode};
-
-    let home = tempfile::tempdir().unwrap();
-    let execution = build_execution_runtime(home.path()).await;
-    let definitions = execution.agent_definitions();
-    let environment = execution.environment();
-    let mut candidate = execution.config().read().unwrap().clone();
-    let model = ModelRef {
-        provider: candidate.llm.provider.clone(),
-        id: "alternate".into(),
-    };
-    let mut alternate = candidate.llm.anthropic.models[0].clone();
-    alternate.id = model.id.clone();
-    alternate.reasoning = true;
-    alternate.reasoning_effort = ReasoningEffort::High;
-    candidate.llm.anthropic.models.push(alternate);
-    candidate.agent.providers.insert(
-        AgentProviderKind::Kernel,
-        AgentProviderDefaults {
-            model: Some(model.clone()),
-            reasoning_effort: None,
-            permission_mode: Some(ToolUserPermissionModeConfig::AskForApproval),
-        },
-    );
-    definitions.prepare_config(candidate).unwrap().publish();
-    let list = |agent_id, provider_kind| {
-        environment.list_models(
-            context(),
-            ModelListParams {
-                agent_id,
-                provider_kind,
-                refresh: false,
-            },
-        )
-    };
-    let preview = list(None, Some(AgentProviderKind::Kernel)).await.unwrap();
-    assert_eq!(
-        preview.default_model_selection,
-        ModelSelection::without_reasoning(model)
-    );
-    assert_eq!(
-        preview.default_permission_mode,
-        Some(UserPermissionMode::AskForApproval)
-    );
-    assert_eq!(list(None, None).await.unwrap(), preview);
-    assert!(list(Some("default".into()), None).await.is_err());
-    assert!(
-        list(Some("agent-id".into()), Some(AgentProviderKind::Kernel))
-            .await
-            .unwrap_err()
-            .is_code(ErrorCode::InvalidRequest)
-    );
-
-    let created = definitions.create(context(), create()).await.unwrap();
-    assert_eq!(
-        list(Some(created.agent_id.clone()), None).await.unwrap(),
-        preview
-    );
-    let mut candidate = execution.config().read().unwrap().clone();
-    let mut kernel = candidate.agent.kernel.clone();
-    kernel.tools.sandbox_policy.user_permission_mode = ToolUserPermissionModeConfig::ApproveForMe;
-    candidate.agent.agents[0].provider = Some(AgentProviderConfig::Kernel {
-        kernel: Box::new(kernel),
-    });
-    definitions
-        .prepare_config(candidate.clone())
-        .unwrap()
-        .publish();
-    let bound = definitions.read_definition(&created.agent_id).unwrap();
-    assert_eq!(
-        list(Some(bound.agent_id.clone()), None).await.unwrap(),
-        preview
-    );
-
-    candidate.agent.providers.clear();
-    let original = talos_types::resolve_default_model_selection(&candidate.llm).unwrap();
-    definitions.prepare_config(candidate).unwrap().publish();
-    let inherited = list(Some(bound.agent_id.clone()), None).await.unwrap();
-    assert_eq!(inherited.default_model_selection, original);
-    assert_eq!(
-        inherited.default_permission_mode,
-        Some(UserPermissionMode::ApproveForMe)
-    );
-    assert_eq!(definitions.read_definition(&bound.agent_id).unwrap(), bound);
-    execution.shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -266,7 +162,7 @@ async fn definition_edits_are_retryable_and_reject_external_revision_changes() {
         .unwrap_err()
         .is_code(ErrorCode::Conflict));
 
-    let updates = execution.agent_inventory_updates();
+    let updates = execution.agent_definitions().updates();
     execution
         .manager()
         .config()
@@ -305,12 +201,12 @@ async fn definition_edits_are_retryable_and_reject_external_revision_changes() {
 }
 
 fn run(
-    execution: &crate::computer::ExecutionRuntime,
+    execution: &TestDefinitionsRuntime,
     bound_agent_id: Option<&str>,
     session_id: &str,
 ) -> AgentRunParams {
     use talos_agent_api::*;
-    let config = execution.config();
+    let config = execution.config.clone();
     let config = config.read().unwrap();
     let (session_id, personal, provider_kind) = match bound_agent_id {
         Some(agent_id) => {
@@ -596,13 +492,7 @@ async fn disabled_definition_cannot_admit_a_new_session() {
 async fn definition_publication_updates_an_existing_execution_entry() {
     let home = tempfile::tempdir().unwrap();
     let execution = build_execution_runtime(home.path()).await;
-    let host = execution
-        .start(talos_error::SessionOwnerKind::Server)
-        .await
-        .unwrap();
-    let capabilities = execution
-        .execution_capabilities(&host, &uuid::Uuid::new_v4().to_string())
-        .unwrap();
+    let capabilities = execution.capabilities(&uuid::Uuid::new_v4().to_string());
     let storage = talos_store::in_memory_storage().await.unwrap();
     let session_store = Arc::new(
         talos_store::session::SqliteSessionStore::new(storage.clone())
@@ -672,7 +562,6 @@ async fn definition_publication_updates_an_existing_execution_entry() {
         .err()
         .unwrap()
         .is_code(ErrorCode::ResourceNotFound));
-    let _ = host;
     execution.shutdown().await.unwrap();
 }
 

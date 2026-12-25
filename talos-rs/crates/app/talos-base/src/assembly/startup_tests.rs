@@ -1,5 +1,5 @@
 use super::*;
-use crate::turns::history::tests::{admit_turn, scope};
+use crate::assembly::runtime_tests::{admit_turn, scope};
 
 fn config(home: &tempfile::TempDir) -> Config {
     Config::default().with_runtime_paths(talos_config::TalosPaths::from_home(home.path().into()))

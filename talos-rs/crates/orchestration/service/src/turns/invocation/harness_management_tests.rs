@@ -520,3 +520,32 @@ async fn compaction_checks_the_workspace_before_admission() {
         talos_error::ErrorCode::Conflict
     );
 }
+
+#[tokio::test]
+async fn session_cache_isolates_owner_and_workspace_root() {
+    let (_dir, harness) = harness_fixture(FakeProvider::new(FakeMode::Release)).await;
+    let ctx = |user: &str, workspace: &str| agent_protocol::AgentSessionContext {
+        provider_kind: talos_types::AgentProviderKind::Codex,
+        bound_agent_id: None,
+        session_id: "colliding-sid".into(),
+        definition: None,
+        workspace: talos_config::EffectiveWorkspace {
+            workspace_id: "ws-1".into(),
+            user_id: user.into(),
+            root: std::path::PathBuf::from(workspace),
+        },
+    };
+    harness
+        .cache_session_for_test(ctx("alice", "/tmp/ws-a"))
+        .await
+        .unwrap();
+    harness
+        .cache_session_for_test(ctx("bob", "/tmp/ws-b"))
+        .await
+        .unwrap();
+    harness
+        .cache_session_for_test(ctx("alice", "/tmp/ws-other"))
+        .await
+        .unwrap();
+    assert_eq!(harness.cached_session_count(), 3);
+}

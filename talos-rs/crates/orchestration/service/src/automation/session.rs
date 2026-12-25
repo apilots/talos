@@ -29,7 +29,7 @@ pub(crate) enum AutomationCaller<'a> {
     },
 }
 #[derive(Clone)]
-pub(crate) struct SessionAutomationService {
+pub struct SessionAutomationService {
     pub(crate) store: SqliteExecutionAutomationStore,
     pub(crate) execution: Arc<SqliteExecutionStore>,
     pub(crate) sessions: Arc<SessionService>,

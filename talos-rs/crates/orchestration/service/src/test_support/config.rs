@@ -2,7 +2,7 @@ use agent_protocol::{AgentContext, AgentRunIntent, AgentRunParams, AgentSessionC
 use talos_agent_api::{AgentMessage, AgentMessageRole, AgentMessageStatus};
 use talos_config::{Config, ProviderModelConfig};
 
-pub(crate) fn configure_model(config: &mut Config) {
+pub fn configure_model(config: &mut Config) {
     config.llm.anthropic.models = vec![ProviderModelConfig {
         name: config.llm.model.clone(),
         context_window: 32768,
@@ -10,11 +10,7 @@ pub(crate) fn configure_model(config: &mut Config) {
     }];
 }
 
-pub(crate) fn run_params(
-    config: &Config,
-    scope: AgentSessionContext,
-    message_id: &str,
-) -> AgentRunParams {
+pub fn run_params(config: &Config, scope: AgentSessionContext, message_id: &str) -> AgentRunParams {
     let model_selection = talos_types::resolve_default_model_selection(&config.llm).unwrap();
     let model = talos_types::resolve_model_catalog(&config.llm)
         .into_iter()

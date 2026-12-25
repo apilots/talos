@@ -254,52 +254,6 @@ async fn history_larger_than_rpc_limit_loads_locally_with_configured_window_orde
             .collect::<Vec<_>>(),
         vec!["turn-2", "turn-3"]
     );
-    use talos_agent_kernel::{
-        SessionPromptContextConfig, SessionPromptContextSource, SessionPromptRecentWindow,
-    };
-    let source = talos_agent_provider_kernel::KernelSessionPromptContextSource::new(
-        Arc::new(history.clone()),
-        Arc::new(talos_agent_provider_kernel::FileKernelSessionArtifactStore),
-        directory.path().to_owned(),
-        "session-1".into(),
-    );
-    for window in [
-        SessionPromptRecentWindow::Latest,
-        SessionPromptRecentWindow::OldestUncovered,
-    ] {
-        let projected = source
-            .load(SessionPromptContextConfig {
-                source_message_limit: None,
-                compact_cursor: None,
-                recent_window: window,
-                recent_messages_limit: 12,
-                recent_tool_results_limit: 12,
-                recent_tool_exchanges_limit: 12,
-                tool_output_max_chars: 1_000,
-                tool_exchange_max_chars: 1_000,
-                include_summary: false,
-                summary_recent_count: 0,
-                summary_max_chars: 1_000,
-            })
-            .await
-            .unwrap();
-        assert!(serde_json::to_vec(&projected).unwrap().len() < 64 * 1024);
-    }
-    history
-        .advance_processed_until_event_seq(
-            "session-1",
-            0,
-            all.last().unwrap().turn.completed_event_seq as u64,
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        history
-            .processed_until_event_seq("session-1")
-            .await
-            .unwrap(),
-        all.last().unwrap().turn.completed_event_seq as u64
-    );
 }
 
 #[tokio::test]
@@ -427,8 +381,8 @@ async fn oversized_persisted_turn_remains_readable_in_local_windows() {
                 .iter()
                 .map(|(id, _)| id.clone()),
         );
-        history
-            .advance_processed_until_event_seq(
+        store
+            .advance_memory_progress(
                 &scope.session_id,
                 after as u64,
                 window.covered_until_event_seq as u64,
@@ -441,10 +395,7 @@ async fn oversized_persisted_turn_remains_readable_in_local_windows() {
     expected.extend((0..44).map(|index| format!("large-message-{index}")));
     assert_eq!(consumed, expected);
     assert_eq!(
-        history
-            .processed_until_event_seq(&scope.session_id)
-            .await
-            .unwrap(),
+        store.memory_progress(&scope.session_id).await.unwrap(),
         terminal_offset as u64
     );
     assert!(history
@@ -460,6 +411,3 @@ async fn oversized_persisted_turn_remains_readable_in_local_windows() {
         .unwrap()
         .is_empty());
 }
-
-#[path = "history_budget_tests.rs"]
-mod budget_tests;

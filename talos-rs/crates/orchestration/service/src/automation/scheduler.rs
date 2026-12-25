@@ -4,7 +4,7 @@ use crate::turns::BoundSession;
 use crate::turns::{LocalResourceBinder, QueueResourceBinder};
 
 impl SessionAutomationService {
-    pub(crate) async fn scan_automation_at(
+    pub async fn scan_automation_at(
         &self,
         binder: &LocalResourceBinder,
         now: i64,
