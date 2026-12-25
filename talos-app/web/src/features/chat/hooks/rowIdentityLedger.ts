@@ -1,6 +1,6 @@
+import { useSyncExternalStore } from "react";
+import type { ActiveTurnSnapshot } from "@talos/sdk-core";
 import type { RowIdentityEntry, RowIdentityLedger } from "@/shared/types/ui";
-
-export type RowMotionSource = "local_submit" | "live_event" | "history" | "replay" | "restore";
 
 // ---------------------------------------------------------------------------
 // Unified Row Identity Alias Table (clientMessageId <-> clientRequestId <-> messageId)
@@ -35,7 +35,7 @@ function defaultCommittedRowKey(messageId: string, turnId?: string): string {
 /**
  * Register a locally submitted user row with its stable `clientMessageId` and
  * submission idempotency key `clientRequestId`.
- * Retries reusing either ID keep the same `rowKey` and never re-trigger entry motion.
+ * Retries reusing either ID keep the same `rowKey`.
  */
 export function registerLocalSubmission(
   ledger: RowIdentityLedger | undefined,
@@ -58,8 +58,6 @@ export function registerLocalSubmission(
     clientMessageId: params.clientMessageId,
     clientRequestId: params.clientRequestId,
     visible: params.visible ?? false,
-    entryMotionEarned: true,
-    entryMotionConsumed: false,
   };
   return { ledger: indexEntry(next, entry), entry };
 }
@@ -67,7 +65,7 @@ export function registerLocalSubmission(
 /**
  * Bind an authoritative server ACK (`messageId`, optional `turnId`) to an
  * outstanding submission (`clientMessageId` / `clientRequestId`).
- * Handles both ACK-before-event and event-before-ACK without remounts or repeated animation.
+ * Handles both ACK-before-event and event-before-ACK without remounts.
  */
 export function bindSubmissionAck(
   ledger: RowIdentityLedger | undefined,
@@ -99,8 +97,6 @@ export function bindSubmissionAck(
       messageId: params.messageId,
       turnId: primary.turnId ?? secondary.turnId ?? params.turnId,
       visible: primary.visible || secondary.visible || (params.visible ?? false),
-      entryMotionEarned: primary.entryMotionEarned || secondary.entryMotionEarned,
-      entryMotionConsumed: primary.entryMotionConsumed || secondary.entryMotionConsumed,
     };
     delete next.byRowKey[secondary.rowKey];
     for (const map of [next.byClientMessageId, next.byClientRequestId, next.byMessageId]) {
@@ -131,19 +127,14 @@ export function bindSubmissionAck(
     messageId: params.messageId,
     turnId: params.turnId,
     visible: params.visible ?? true,
-    entryMotionEarned: true,
-    entryMotionConsumed: false,
   };
   return { ledger: indexEntry(next, created), entry: created };
 }
 
-/**
- * Observe a committed server `messageId` from a live event, replay, restore, or history snapshot.
- * Entry motion is earned strictly when `source === "live_event"` on a previously unseen row.
- */
+/** Observe a committed server `messageId` from a live event, replay, restore, or history snapshot. */
 export function observeMessageIdentity(
   ledger: RowIdentityLedger | undefined,
-  params: { messageId: string; turnId?: string; source: RowMotionSource; visible?: boolean },
+  params: { messageId: string; turnId?: string; visible?: boolean },
 ): { ledger: RowIdentityLedger; entry: RowIdentityEntry } {
   const next = cloneRowLedger(ledger);
   const existingKey = next.byMessageId[params.messageId];
@@ -153,9 +144,6 @@ export function observeMessageIdentity(
       ...existing,
       turnId: existing.turnId ?? params.turnId,
       visible: params.visible ?? existing.visible,
-      entryMotionEarned: existing.entryMotionConsumed
-        ? existing.entryMotionEarned
-        : existing.entryMotionEarned || params.source === "live_event",
     };
     return { ledger: indexEntry(next, updated), entry: updated };
   }
@@ -163,9 +151,7 @@ export function observeMessageIdentity(
     rowKey: defaultCommittedRowKey(params.messageId, params.turnId),
     messageId: params.messageId,
     turnId: params.turnId,
-    visible: params.visible ?? (params.source === "live_event"),
-    entryMotionEarned: params.source === "live_event",
-    entryMotionConsumed: false,
+    visible: params.visible ?? false,
   };
   return { ledger: indexEntry(next, entry), entry };
 }
@@ -181,39 +167,94 @@ export function resolveRowKey(
   return lookup.fallbackId;
 }
 
-export function shouldAnimateRow(ledger: RowIdentityLedger | undefined, rowKey: string): boolean {
-  const entry = ledger?.byRowKey[rowKey];
-  return Boolean(entry && entry.entryMotionEarned && !entry.entryMotionConsumed);
+// ---------------------------------------------------------------------------
+// Protocol-Anchored Generation & Snapshot Guards
+// ---------------------------------------------------------------------------
+
+export type StreamEventSource = "live" | "replay" | "resync";
+
+export interface CompletionSideEffect {
+  kind: "turn_completed" | "turn_failed";
+  sessionId: string;
+  turnId: string;
+  eventSeq: number;
+  eventId: string;
+  historyGeneration: number;
 }
 
-export function consumeRowAnimation(ledger: RowIdentityLedger | undefined, rowKey: string): RowIdentityLedger {
-  const next = cloneRowLedger(ledger);
-  const entry = next.byRowKey[rowKey];
-  if (!entry || entry.entryMotionConsumed) return next;
-  next.byRowKey[rowKey] = { ...entry, visible: true, entryMotionConsumed: true };
-  return next;
+export function canRestoreActiveTurnSnapshot(
+  current: { historyGeneration?: number; lastEventSeq?: number; activeTurnId?: string } | undefined,
+  snapshot: ActiveTurnSnapshot,
+  snapshotGeneration?: number,
+): "ignore" | "metadata_only" | "restore" {
+  const currentGen = current?.historyGeneration ?? 0;
+  if (snapshotGeneration !== undefined && snapshotGeneration < currentGen) return "ignore";
+  if (snapshotGeneration !== undefined && snapshotGeneration > currentGen) return "restore";
+  const currentSeq = current?.lastEventSeq ?? -1;
+  if (currentSeq > snapshot.lastEventSeq) return "ignore";
+  if (currentSeq === snapshot.lastEventSeq && current?.activeTurnId === snapshot.identity.turnId) return "metadata_only";
+  return "restore";
 }
 
 // ---------------------------------------------------------------------------
-// Scoped Session Generation Registry
+// Scoped Session Generation Registry (keyed by connection + computer + session)
 // ---------------------------------------------------------------------------
 
 const sessionGenerations = new Map<string, number>();
+const generationListeners = new Map<string, Set<() => void>>();
 
-export function getSessionGeneration(sessionId: string): number {
-  return sessionGenerations.get(sessionId) ?? 0;
+export function sessionGenerationScopeKey(
+  connectionKey: string,
+  sessionId: string,
+  computerId?: string,
+): string {
+  return JSON.stringify([connectionKey, computerId ?? null, sessionId]);
 }
 
-export function bumpSessionGeneration(sessionId: string, nextGeneration?: number): number {
-  const current = getSessionGeneration(sessionId);
+export function getSessionGeneration(scopeKey: string): number {
+  return sessionGenerations.get(scopeKey) ?? 0;
+}
+
+export function bumpSessionGeneration(scopeKey: string, nextGeneration?: number): number {
+  const current = getSessionGeneration(scopeKey);
   const next = nextGeneration !== undefined ? Math.max(current, nextGeneration) : current + 1;
-  sessionGenerations.set(sessionId, next);
+  if (next === current) return current;
+  sessionGenerations.set(scopeKey, next);
+  for (const listener of generationListeners.get(scopeKey) ?? []) {
+    listener();
+  }
   return next;
 }
 
-export function resetSessionGenerationRegistry(sessionId?: string): void {
-  if (sessionId === undefined) sessionGenerations.clear();
-  else sessionGenerations.delete(sessionId);
+export function useSessionGeneration(scopeKey: string): number {
+  return useSyncExternalStore(
+    (onStoreChange) => {
+      let listeners = generationListeners.get(scopeKey);
+      if (!listeners) {
+        listeners = new Set();
+        generationListeners.set(scopeKey, listeners);
+      }
+      listeners.add(onStoreChange);
+      return () => {
+        listeners.delete(onStoreChange);
+        if (listeners.size === 0) generationListeners.delete(scopeKey);
+      };
+    },
+    () => getSessionGeneration(scopeKey),
+    () => getSessionGeneration(scopeKey),
+  );
+}
+
+export function resetSessionGenerationRegistry(scopeKey?: string): void {
+  if (scopeKey === undefined) {
+    sessionGenerations.clear();
+    for (const listeners of generationListeners.values()) {
+      for (const listener of listeners) listener();
+    }
+  } else {
+    sessionGenerations.delete(scopeKey);
+    for (const listener of generationListeners.get(scopeKey) ?? []) listener();
+  }
 }
 
 export function readProtocolHistoryGeneration(value: unknown): number | undefined {

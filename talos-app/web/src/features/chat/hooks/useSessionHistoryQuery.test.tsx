@@ -4,9 +4,9 @@ import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { TalosApiError, type SessionHistoryResponse } from "@talos/sdk-browser";
-import { appendHistoryTurn } from "../session-history-pages";
+import { appendHistoryTurn, refreshSessionHistory } from "../session-history-pages";
 import { chatKeys, useSessionHistoryQuery, useConnectionKey } from "./useChatQueries";
-import { bumpSessionGeneration, resetSessionGenerationRegistry } from "./sessionStreamingLedger";
+import { bumpSessionGeneration, resetSessionGenerationRegistry, sessionGenerationScopeKey } from "./rowIdentityLedger";
 import { sessionHistory } from "../__tests__/streaming-fixtures";
 
 const mocks = vi.hoisted(() => ({ read: vi.fn<typeof import("../api").getSessionHistory>() }));
@@ -223,7 +223,7 @@ it("rejects an in-flight older page after clear bumps historyGeneration even whe
 
   // Clear bumps generation to 1, and a new turn in generation 1 happens to have seq 20
   act(() => {
-    bumpSessionGeneration("session-1");
+    bumpSessionGeneration(sessionGenerationScopeKey(result.current.scope, "session-1"));
     client.setQueryData(chatKeys.sessionHistory(result.current.scope, "session-1"), page(20, null));
   });
 
@@ -234,4 +234,32 @@ it("rejects an in-flight older page after clear bumps historyGeneration even whe
   });
 
   expect(result.current.query.data?.data.map(t => t.completedEventSeq)).toEqual([20]);
+});
+
+it("discards stale-generation refresh responses even when cache is empty", async () => {
+  let resolveRead!: (value: SessionHistoryResponse) => void;
+  mocks.read.mockImplementationOnce(() => new Promise(resolve => { resolveRead = resolve; }));
+  const scopeKey = sessionGenerationScopeKey("conn-1", "session-1");
+  const pending = refreshSessionHistory("session-1", undefined, () => undefined, "conn-1");
+  bumpSessionGeneration(scopeKey);
+  resolveRead(page(20, null));
+  await expect(pending).resolves.toEqual({ data: [], nextCursor: null, lastStableEventId: null });
+});
+
+it("preserves turns appended during refresh when server returns an empty or older page", async () => {
+  let resolveEmpty!: (value: SessionHistoryResponse) => void;
+  let cache: SessionHistoryResponse | undefined = page(10, null);
+  mocks.read.mockImplementationOnce(() => new Promise(resolve => { resolveEmpty = resolve; }));
+  const emptyPending = refreshSessionHistory("session-1", undefined, () => cache, "conn-1");
+  cache = appendHistoryTurn(cache, page(30, null).data[0], "ev_30");
+  resolveEmpty({ data: [], nextCursor: null, lastStableEventId: null });
+  expect((await emptyPending).data.map(t => t.completedEventSeq)).toEqual([10, 30]);
+
+  let resolveOlder!: (value: SessionHistoryResponse) => void;
+  cache = page(10, null);
+  mocks.read.mockImplementationOnce(() => new Promise(resolve => { resolveOlder = resolve; }));
+  const olderPending = refreshSessionHistory("session-1", undefined, () => cache, "conn-1");
+  cache = appendHistoryTurn(cache, page(30, null).data[0], "ev_30");
+  resolveOlder(page(20, null));
+  expect((await olderPending).data.map(t => t.completedEventSeq)).toEqual([20, 30]);
 });

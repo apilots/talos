@@ -6,8 +6,9 @@ import { QueryClient } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useAppStore } from "@/shared/store/app-store";
+import { connectionScope } from "@/shared/store/connection-scope";
 import { useSessionStreaming } from "./useSessionStreaming";
-import { bumpSessionGeneration, resetSessionGenerationRegistry } from "./sessionStreamingLedger";
+import { bumpSessionGeneration, resetSessionGenerationRegistry, sessionGenerationScopeKey } from "./rowIdentityLedger";
 
 vi.hoisted(() => {
   Object.defineProperty(globalThis, "localStorage", {
@@ -63,8 +64,14 @@ describe("useSessionStreaming", () => {
     const request = { sessionId: "session-1", input: { content: [{ type: "skillSelection" as const, name: mode, path: `/real/${mode}/SKILL.md` }, { type: "text" as const, text: "Original task" }] }, modelSelection: null, userPermissionMode: null, projectId: null, currentDirectory: null, clientRequestId: null };
     let sending!: Promise<void>;
     await act(() => { sending = result.current.sendText("Original task", request);  return Promise.resolve(); });
-    expect(useAppStore.getState().streams["session-1"]?.pendingInput).toMatchObject({ text: "Original task", activationMode: mode, phase: "local" });
-    expect(mocks.startTimelineTurn).toHaveBeenCalledWith(request, expect.any(Function));
+    const pending = useAppStore.getState().streams["session-1"]?.pendingInput;
+    expect(pending).toMatchObject({ text: "Original task", activationMode: mode, phase: "local" });
+    expect(typeof pending?.clientRequestId).toBe("string");
+    expect(pending?.clientRequestId?.length).toBeGreaterThan(0);
+    expect(mocks.startTimelineTurn).toHaveBeenCalledWith(
+      { ...request, clientRequestId: pending!.clientRequestId },
+      expect.any(Function),
+    );
     await act(async () => { accept(); await sending; });
     expect(useAppStore.getState().streams["session-1"]?.pendingInput).toMatchObject({ text: "Original task", activationMode: mode, phase: "accepted", serverMessageId: "canonical-input" });
     expect(result.current.isStreaming).toBe(true);
@@ -234,8 +241,9 @@ describe("useSessionStreaming", () => {
 
     // Clear advances generation and resets stream
     act(() => {
-      bumpSessionGeneration("session-1");
-      useAppStore.getState().resetStream("session-1");
+      const scopeKey = sessionGenerationScopeKey(connectionScope(useAppStore.getState().connection), "session-1");
+      const nextGen = bumpSessionGeneration(scopeKey);
+      useAppStore.getState().resetStream("session-1", { clearIdentities: true, historyGeneration: nextGen });
     });
 
     // Late ACK from prior generation must be ignored

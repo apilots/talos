@@ -4,7 +4,7 @@ import type { AppProtocol } from "@talos/sdk-browser";
 
 import type { ChatRenderBlock, StreamSessionState } from "@/shared/types/ui";
 import { buildBlocksFromHistorySnapshot } from "../stream-events";
-import { resolveRowKey, shouldAnimateRow } from "./sessionStreamingLedger";
+import { resolveRowKey } from "./rowIdentityLedger";
 
 export function useSessionBlocks({
   sessionId,
@@ -71,18 +71,11 @@ export function buildSessionBlocks({
   const rowIdentities = streamState?.rowIdentities;
   const resolveUserBlockIdentity = (block: ChatRenderBlock): ChatRenderBlock => {
     if (block.kind !== "user") return block;
-    const messageId = block.messageId ?? extractMessageIdFromUserBlockId(block.id, block.turnId);
     const rowKey = resolveRowKey(rowIdentities, {
-      messageId,
+      messageId: block.messageId,
       fallbackId: block.rowKey ?? block.id,
     });
-    const animateEntry = shouldAnimateRow(rowIdentities, rowKey);
-    return {
-      ...block,
-      ...(messageId ? { messageId } : {}),
-      rowKey,
-      ...(animateEntry ? { animateEntry: true } : {}),
-    };
+    return { ...block, rowKey };
   };
 
   const historyNoticeIds = new Set(historyBlocks.filter((block) => block.kind === "notice").map((block) => block.id));
@@ -113,8 +106,7 @@ export function buildSessionBlocks({
       liveBlocks.some(
         (block) =>
           block.kind === "user" &&
-          (block.messageId === streamState.pendingInput?.serverMessageId ||
-            block.id.endsWith(`-${streamState.pendingInput?.serverMessageId}`)),
+          block.messageId === streamState.pendingInput?.serverMessageId,
       ),
   );
   const pendingInputBlock =
@@ -185,16 +177,6 @@ function hasHistoryPendingInput(
   return inputItems.some((item) => item.messageId === pendingInput.serverMessageId);
 }
 
-function extractMessageIdFromUserBlockId(blockId: string, turnId?: string): string | undefined {
-  if (turnId) {
-    const prefix = `user-${turnId}-`;
-    if (blockId.startsWith(prefix)) {
-      return blockId.slice(prefix.length);
-    }
-  }
-  return undefined;
-}
-
 function createPendingInputBlock(
   streamState: StreamSessionState | undefined,
 ): ChatRenderBlock | undefined {
@@ -212,12 +194,10 @@ function createPendingInputBlock(
     messageId: pendingInput.serverMessageId,
     fallbackId: pendingInput.rowKey ?? pendingInput.clientMessageId,
   });
-  const animateEntry = shouldAnimateRow(streamState?.rowIdentities, rowKey);
 
   return {
     id: `user-${pendingInput.serverMessageId ?? pendingInput.clientMessageId}`,
     rowKey,
-    ...(animateEntry ? { animateEntry: true } : {}),
     ...(pendingInput.serverMessageId ? { messageId: pendingInput.serverMessageId } : {}),
     kind: "user",
     ...(pendingInput.activationMode ? { activationMode: pendingInput.activationMode } : {}),

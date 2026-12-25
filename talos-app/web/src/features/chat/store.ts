@@ -9,7 +9,6 @@ import {
   upsertTimelineItemInStream,
 } from "./timeline-state";
 import { bindUserInputMetadata } from "./automation-runtime";
-import { getSessionGeneration } from "./hooks/sessionStreamingLedger";
 import type { ChatSlice, ChatSliceSetter } from "./store.types";
 import { createBatchedChatSetter } from "./store-batch";
 
@@ -64,16 +63,16 @@ export function createChatSlice(commit: ChatSliceSetter): ChatSlice {
         }
         return { transientStatuses: next };
       }),
-    resetStream: (sessionId) =>
+    resetStream: (sessionId, options) =>
       updateStream(set, sessionId, (stream) => {
-        const currentGeneration = getSessionGeneration(sessionId);
-        const sameGeneration = (stream.historyGeneration ?? 0) === currentGeneration;
+        const nextGeneration = options?.historyGeneration ?? stream.historyGeneration;
+        const keepIdentities = !options?.clearIdentities && stream.rowIdentities !== undefined;
         return {
           isStreaming: false,
           connectionState: "idle",
           blocks: [],
-          ...(currentGeneration > 0 ? { historyGeneration: currentGeneration } : {}),
-          ...(sameGeneration && stream.rowIdentities ? { rowIdentities: stream.rowIdentities } : {}),
+          ...(nextGeneration !== undefined ? { historyGeneration: nextGeneration } : {}),
+          ...(keepIdentities ? { rowIdentities: stream.rowIdentities } : {}),
           ...(stream.observationConnected ? { observationConnected: true } : {}),
         };
       }),
@@ -103,9 +102,9 @@ export function createChatSlice(commit: ChatSliceSetter): ChatSlice {
         const index = blocks.findIndex((block) => block.id === id && block.kind === "user");
         const current = blocks[index];
         if (current?.kind === "user") {
-          blocks[index] = { ...current, ...input, live: false };
+          blocks[index] = { ...current, messageId, ...input, live: false };
         } else {
-          blocks.push({ id, kind: "user", turnId, ...input, live: false });
+          blocks.push({ id, kind: "user", turnId, messageId, ...input, live: false });
         }
         return { ...stream, blocks: bindUserInputMetadata(stream, blocks) };
       }),

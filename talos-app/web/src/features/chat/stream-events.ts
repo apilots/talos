@@ -24,9 +24,10 @@ import {
   getSessionGeneration,
   observeMessageIdentity,
   readProtocolHistoryGeneration,
+  sessionGenerationScopeKey,
   type CompletionSideEffect,
   type StreamEventSource,
-} from "./hooks/sessionStreamingLedger";
+} from "./hooks/rowIdentityLedger";
 
 import { useAppStore } from "@/shared/store/app-store";
 import { outputContentToText } from "@/shared/types/domain";
@@ -41,6 +42,7 @@ import type {
 function chatState() { return chatBatchState() ?? useAppStore.getState(); }
 
 export interface ApplyStreamEventOptions {
+  scopeKey?: string;
   historyGeneration?: number;
   source?: StreamEventSource;
   onLiveTurnCompleted?: (effect: CompletionSideEffect) => void;
@@ -56,6 +58,7 @@ export function applyStreamEventBatch(
 ) {
   let consumed = 0;
   const deadline = performance.now() + budgetMs;
+  const scopeKey = options?.scopeKey ?? sessionGenerationScopeKey("", sessionId);
   batchChatUpdates(chatState(), () => {
     for (const event of events) {
       const completed = applyStreamEvent(sessionId, event, options);
@@ -68,7 +71,7 @@ export function applyStreamEventBatch(
             turnId: completed.identity.turnId,
             eventSeq: event.eventSeq,
             eventId: event.eventId,
-            historyGeneration: getSessionGeneration(sessionId),
+            historyGeneration: getSessionGeneration(scopeKey),
           });
         }
       }
@@ -252,16 +255,17 @@ export function applyStreamEvent(
   }
 
   const state = chatState();
-  const currentGeneration = getSessionGeneration(sessionId);
+  const scopeKey = options?.scopeKey ?? sessionGenerationScopeKey("", sessionId);
+  const currentGeneration = getSessionGeneration(scopeKey);
   const incomingGeneration = options?.historyGeneration ?? readProtocolHistoryGeneration(envelope);
   if (incomingGeneration !== undefined) {
     if (incomingGeneration < currentGeneration) {
       return;
     }
     if (incomingGeneration > currentGeneration) {
-      bumpSessionGeneration(sessionId, incomingGeneration);
+      const nextGen = bumpSessionGeneration(scopeKey, incomingGeneration);
       clearEventAccumulator(sessionId);
-      state.resetStream(sessionId);
+      state.resetStream(sessionId, { clearIdentities: true, historyGeneration: nextGen });
     }
   }
 
@@ -272,7 +276,6 @@ export function applyStreamEvent(
   ) {
     return;
   }
-  const source: StreamEventSource = options?.source ?? "live";
   if (payload.type === "systemNotice") {
     if (isPrecedingNotice(envelope)) {
       state.setStreamMeta(sessionId, {
@@ -343,7 +346,6 @@ export function applyStreamEvent(
         sessionId,
         event.identity.turnId,
         accumulator.message(event.payload.data.message.messageId) ?? event.payload.data.message,
-        source,
       );
       return;
     case "messageBlockStarted":
@@ -445,19 +447,20 @@ export function restoreActiveTurn(
   sessionId: string,
   snapshot: ActiveTurnSnapshot,
   snapshotGeneration = readProtocolHistoryGeneration(snapshot),
+  scopeKey = sessionGenerationScopeKey("", sessionId),
 ) {
   if (snapshot.identity.sessionId !== sessionId) return;
   const current = chatState().streams[sessionId];
   const effectiveCurrent = {
     ...current,
-    historyGeneration: getSessionGeneration(sessionId),
+    historyGeneration: getSessionGeneration(scopeKey),
   };
   const decision = canRestoreActiveTurnSnapshot(effectiveCurrent, snapshot, snapshotGeneration);
   if (decision === "ignore") return;
   if (snapshotGeneration !== undefined && snapshotGeneration > effectiveCurrent.historyGeneration) {
-    bumpSessionGeneration(sessionId, snapshotGeneration);
+    const nextGen = bumpSessionGeneration(scopeKey, snapshotGeneration);
     clearEventAccumulator(sessionId);
-    chatState().resetStream(sessionId);
+    chatState().resetStream(sessionId, { clearIdentities: true, historyGeneration: nextGen });
   }
   if (current?.activeTurnId === snapshot.identity.turnId && snapshot.automationInput) {
     chatState().setStreamMeta(sessionId, { automationInput: snapshot.automationInput });
@@ -478,7 +481,6 @@ export function restoreActiveTurn(
         rowIdentities = observeMessageIdentity(rowIdentities, {
           messageId: message.messageId,
           turnId: snapshot.identity.turnId,
-          source: "restore",
           visible: true,
         }).ledger;
       }
@@ -530,9 +532,18 @@ export function applyActiveTurnSnapshot(sessionId: string, activeTurn: TimelineA
   });
 }
 
-export function clearInactiveTurnSnapshot(sessionId: string, options?: { force?: boolean }) {
+export type InactiveTurnClearReason =
+  | "idle_snapshot"
+  | "resource_not_found"
+  | "settled_by_history"
+  | "generation_reset";
+
+export function clearInactiveTurnSnapshot(
+  sessionId: string,
+  reason: InactiveTurnClearReason = "idle_snapshot",
+) {
   const state = chatState();
-  if (!options?.force && state.streams[sessionId]?.isStreaming) {
+  if (reason === "idle_snapshot" && state.streams[sessionId]?.isStreaming) {
     return;
   }
   state.setPendingUserAction(sessionId, undefined);
@@ -554,7 +565,6 @@ function applyMessageStarted(
   sessionId: string,
   turnId: string,
   message: AgentMessage,
-  source: StreamEventSource = "live",
 ) {
   const state = chatState();
   if (message.role !== "user") {
@@ -563,7 +573,6 @@ function applyMessageStarted(
   const observed = observeMessageIdentity(state.streams[sessionId]?.rowIdentities, {
     messageId: message.messageId,
     turnId,
-    source: source === "live" ? "live_event" : "replay",
     visible: true,
   });
   const input = messageUserInput(message);

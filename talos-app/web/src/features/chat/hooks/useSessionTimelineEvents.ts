@@ -2,15 +2,18 @@ import { useEffect, useRef, useState } from "react";
 import { AppProtocol, TalosApiError, TalosStreamTerminatedError, type SessionActiveTurnResponse, type SessionHistoryResponse, type TimelineActiveTurn } from "@talos/sdk-browser";
 
 import { getActiveTurn, subscribeTimelineEvents } from "../api";
-import { applyStreamEventBatch, restoreActiveTurn, clearInactiveTurnSnapshot } from "../stream-events";
+import { applyStreamEventBatch, restoreActiveTurn } from "../stream-events";
+import { applyTimelineRecoverySnapshot } from "../timeline-recovery";
 import type { useSessionMessageQueue } from "./useSessionMessageQueue";
 import { useConnectionKey } from "./useChatQueries";
 import { connectionScope } from "@/shared/store/connection-scope";
 import { useAppStore } from "@/shared/store/app-store";
 import { userVisibleError } from "@/shared/i18n/apiErrorMessage";
-
 import { createTimelineEventBatcher } from "../timeline-event-batcher";
-import { getSessionGeneration, readProtocolHistoryGeneration, type CompletionSideEffect } from "./sessionStreamingLedger";
+import {
+  bumpSessionGeneration, getSessionGeneration, readProtocolHistoryGeneration,
+  sessionGenerationScopeKey, useSessionGeneration, type CompletionSideEffect,
+} from "./rowIdentityLedger";
 
 const RECONNECT_DELAY_MS = 2_000;
 const EVENT_CURSOR_EXPIRED_CODE = AppProtocol.ErrorCode.EventCursorExpired;
@@ -36,6 +39,8 @@ export function useSessionTimelineEvents(
 ) {
   const scope = useConnectionKey();
   const computerId = historyOptions.observerComputerId;
+  const generationScopeKey = sessionGenerationScopeKey(scope, sessionId, computerId);
+  const sessionGeneration = useSessionGeneration(generationScopeKey);
   const stopSubscriptionRef = useRef<(() => void) | undefined>(undefined);
   const [retryGeneration, setRetryGeneration] = useState(0);
   const onTerminalTurnRef = useRef(onTerminalTurn);
@@ -48,18 +53,16 @@ export function useSessionTimelineEvents(
   afterEventIdRef.current = afterEventId;
 
   useEffect(() => {
-    if (!enabled) {
-      return;
-    }
+    if (!enabled) return;
     const readCurrentTurn = () => computerId ? getActiveTurn(sessionId, computerId) : getActiveTurn(sessionId);
-    const subscriptionGeneration = getSessionGeneration(sessionId);
+    let activeGeneration = sessionGeneration;
     let disposed = false;
     let controller = new AbortController();
     let reconnectTimer: number | undefined;
     let finishReconnectDelay: (() => void) | undefined;
     let batcher: ReturnType<typeof createTimelineEventBatcher> | undefined;
     const isCurrentSubscription = (signal?: AbortSignal) =>
-      !disposed && !signal?.aborted && connectionScope(useAppStore.getState().connection) === scope && getSessionGeneration(sessionId) === subscriptionGeneration;
+      !disposed && !signal?.aborted && connectionScope(useAppStore.getState().connection) === scope && getSessionGeneration(generationScopeKey) === activeGeneration;
     const stream = useAppStore.getState().streams[sessionId];
     const stableEventSeq = historyOptionsRef.current.stableEventSeq;
     let subscriptionCursor = (stream?.lastEventSeq ?? 0) >= stableEventSeq
@@ -70,9 +73,8 @@ export function useSessionTimelineEvents(
     const initialSnapshot = initialState?.activeTurn;
     const initialGeneration = readProtocolHistoryGeneration(initialState);
     if (initialSnapshot && stream?.activeTurnId === initialSnapshot.identity.turnId) {
-      restoreActiveTurn(sessionId, initialSnapshot, initialGeneration);
+      restoreActiveTurn(sessionId, initialSnapshot, initialGeneration, generationScopeKey);
     }
-    // A cached idle query must not rewind an already committed local stream.
     let needsBootstrap = initialSnapshot !== undefined &&
       (initialSnapshot === null ? !stream?.isStreaming :
         !stream?.lastEventId || stream.activeTurnId !== initialSnapshot.identity.turnId ||
@@ -93,7 +95,6 @@ export function useSessionTimelineEvents(
       const coversCompleted = (value: SessionHistoryResponse) =>
         (value.data.at(-1)?.completedEventSeq ?? 0) >= current.lastCompletedEventSeq;
       if (!coversCompleted(history)) {
-        // Only independent reads that straddle a completion need another read.
         history = await historyOptionsRef.current.reloadHistory();
         if (!coversCompleted(history)) throw new Error("Session history does not cover the running Turn read.");
       }
@@ -103,11 +104,12 @@ export function useSessionTimelineEvents(
       for (let attempt = 0; !disposed; attempt += 1) {
         const subscriptionController = new AbortController();
         controller = subscriptionController;
+        // Reconnect catch-up replays terminals finished while disconnected silently until onOpen settles.
+        let replayingReconnect = attempt > 0;
+        let replayCeilingSeq = attempt === 0 ? (initialState?.lastCompletedEventSeq ?? 0) : 0;
         if (attempt > 0 && useAppStore.getState().streams[sessionId]?.isStreaming) {
           useAppStore.getState().setStreamMeta(sessionId, {
-            connectionState: "reconnecting",
-            reconnectAttempt: attempt,
-            showReconnectControls: false,
+            connectionState: "reconnecting", reconnectAttempt: attempt, showReconnectControls: false,
           });
         }
         let reconciliationError: unknown;
@@ -120,7 +122,7 @@ export function useSessionTimelineEvents(
             const completed = !initialSnapshot || history.data.some((turn) => turn.identity.turnId === initialSnapshot.identity.turnId);
             if (completed) subscriptionCursor = history.lastStableEventId ?? undefined;
             else if (initialSnapshot) {
-              restoreActiveTurn(sessionId, initialSnapshot, initialGeneration);
+              restoreActiveTurn(sessionId, initialSnapshot, initialGeneration, generationScopeKey);
               subscriptionCursor = initialSnapshot.lastEventId;
             }
             needsBootstrap = false;
@@ -128,15 +130,26 @@ export function useSessionTimelineEvents(
           const completedBeforeSubscription = historyOptionsRef.current.history?.data.at(-1)?.completedEventSeq ?? 0;
           const attemptBatcher = createTimelineEventBatcher((events) => {
             if (!isCurrentSubscription(subscriptionController.signal)) return events.length;
-            const accepted = events.filter((event) => {
+            let floorSeq = historyOptionsRef.current.stableEventSeq;
+            const accepted: typeof events = [];
+            for (const event of events) {
               const eventGen = readProtocolHistoryGeneration(event);
-              return (eventGen === undefined || eventGen >= subscriptionGeneration) && event.eventSeq > historyOptionsRef.current.stableEventSeq;
+              if (eventGen !== undefined && eventGen < activeGeneration) continue;
+              if (eventGen !== undefined && eventGen > activeGeneration) {
+                // Switch generation BEFORE comparing eventSeq so low-seq events in the new generation render.
+                activeGeneration = bumpSessionGeneration(generationScopeKey, eventGen);
+                useAppStore.getState().resetStream(sessionId, { clearIdentities: true, historyGeneration: activeGeneration });
+                floorSeq = 0;
+                replayCeilingSeq = 0;
+                replayingReconnect = false;
+              }
+              if (event.eventSeq > floorSeq) accepted.push(event);
+            }
+            const source = replayingReconnect || accepted.every((e) => e.eventSeq <= replayCeilingSeq) ? "replay" : "live";
+            const consumed = applyStreamEventBatch(sessionId, accepted, 8, (turn, eventId) => historyOptionsRef.current.onCompletedTurn?.(turn, eventId), {
+              scopeKey: generationScopeKey, historyGeneration: activeGeneration, source,
+              onLiveTurnCompleted: (effect) => { if (effect.eventSeq > replayCeilingSeq) historyOptionsRef.current.onLiveTurnCompleted?.(effect); },
             });
-            const consumed = applyStreamEventBatch(
-              sessionId, accepted, 8,
-              (turn, eventId) => historyOptionsRef.current.onCompletedTurn?.(turn, eventId),
-              { historyGeneration: subscriptionGeneration, source: "live", onLiveTurnCompleted: (effect) => historyOptionsRef.current.onLiveTurnCompleted?.(effect) },
-            );
             const applied = accepted.slice(0, consumed);
             const last = applied.at(-1);
             if (last) {
@@ -151,7 +164,6 @@ export function useSessionTimelineEvents(
                 void onTerminalTurnRef.current?.();
               }
             }
-            // Filtered stable history events need no state mutation.
             return consumed === accepted.length ? events.length : events.indexOf(applied.at(-1)!) + 1;
           }, (error) => { reconciliationError = error; subscriptionController.abort(); });
           batcher = attemptBatcher;
@@ -169,18 +181,18 @@ export function useSessionTimelineEvents(
                   reconciliationError = error;
                   subscriptionController.abort();
                 });
-                // Skill registration can bind provenance after the initial read,
-                // without advancing the canonical event offset.
                 void (async () => {
                   await Promise.all([
-                    // Definitions must not wait for the full running-Turn read.
                     onTerminalTurnRef.current?.(),
                     readCurrentTurn().then(async (current) => {
                       if (!isCurrentSubscription(subscriptionController.signal)) return;
                       const currentGen = readProtocolHistoryGeneration(current);
-                      if (currentGen !== undefined && currentGen < subscriptionGeneration) return;
+                      if (currentGen !== undefined && currentGen < activeGeneration) return;
+                      if (replayingReconnect) {
+                        replayCeilingSeq = Math.max(replayCeilingSeq, current.lastCompletedEventSeq, current.activeTurn?.lastEventSeq ?? 0);
+                        replayingReconnect = false;
+                      }
                       if (current.activeTurn) bindActiveMetadata(current.activeTurn);
-                      // Replay may already have cached a terminal without its product provenance.
                       if (current.lastCompletedEventSeq > completedBeforeSubscription) await historyOptionsRef.current.reloadHistory();
                     }),
                   ]);
@@ -188,17 +200,13 @@ export function useSessionTimelineEvents(
               },
               onActiveTurnChanged: (notice) => {
                 if (!isCurrentSubscription(subscriptionController.signal)) return;
-                // Ordered Agent events own execution content; metadata cannot reset queued events.
                 const active = notice.state.activeTurn;
                 if (active?.identity.sessionId === sessionId) {
                   const store = useAppStore.getState();
-                  const stream = store.streams[sessionId];
-                  if (stream?.activeTurnId === active.identity.turnId) {
-                    if (active.cancellationRequested || active.state === "cancelling") {
-                      store.setStreamMeta(sessionId, { connectionState: "cancelling" });
-                    } else if (stream.connectionState === "cancelling") {
-                      store.setStreamMeta(sessionId, { connectionState: "detached" });
-                    }
+                  const cur = store.streams[sessionId];
+                  if (cur?.activeTurnId === active.identity.turnId) {
+                    if (active.cancellationRequested || active.state === "cancelling") store.setStreamMeta(sessionId, { connectionState: "cancelling" });
+                    else if (cur.connectionState === "cancelling") store.setStreamMeta(sessionId, { connectionState: "detached" });
                   }
                   bindActiveMetadata(active);
                 }
@@ -212,7 +220,7 @@ export function useSessionTimelineEvents(
                     readCurrentTurn().then((current) => {
                       if (!isCurrentSubscription(subscriptionController.signal)) return;
                       const currentGen = readProtocolHistoryGeneration(current);
-                      if (currentGen !== undefined && currentGen < subscriptionGeneration) return;
+                      if (currentGen !== undefined && currentGen < activeGeneration) return;
                       if (current.activeTurn) bindActiveMetadata(current.activeTurn);
                     }),
                   ]);
@@ -226,9 +234,7 @@ export function useSessionTimelineEvents(
         } catch (caught: unknown) {
           batcher?.cancel();
           const error = reconciliationError ?? caught;
-          if (disposed || (error instanceof Error && error.name === "AbortError")) {
-            return;
-          }
+          if (disposed || (error instanceof Error && error.name === "AbortError")) return;
           useAppStore.getState().setStreamMeta(sessionId, { observationConnected: false });
           queueRef.current?.onDisconnect();
           let subscriptionError = error;
@@ -240,23 +246,14 @@ export function useSessionTimelineEvents(
                 readCurrentTurn(), historyOptionsRef.current.reloadHistory(),
               ]);
               if (!isCurrentSubscription(subscriptionController.signal)) return;
+              const currentGen = readProtocolHistoryGeneration(current);
+              const historyGen = readProtocolHistoryGeneration(loadedHistory);
+              if ((currentGen !== undefined && currentGen < activeGeneration) || (historyGen !== undefined && historyGen < activeGeneration)) continue;
               const history = await reconcileHistory(current, loadedHistory);
               if (!isCurrentSubscription(subscriptionController.signal)) return;
-              // Silent resync: never emit live completion side effects.
-              clearInactiveTurnSnapshot(sessionId, { force: true });
-              useAppStore.getState().resetLiveResponse(sessionId, { clearNotices: true });
-              subscriptionCursor = history.lastStableEventId ?? undefined;
-              useAppStore.getState().setStreamMeta(sessionId, {
-                pendingPlacementNotices: undefined,
-                pendingAutomationInputs: undefined,
-                lastEventId: subscriptionCursor,
-                lastEventSeq: history.data.at(-1)?.completedEventSeq ?? 0,
-                lastSequence: undefined,
+              subscriptionCursor = applyTimelineRecoverySnapshot({
+                sessionId, generationScopeKey, activeGeneration, current, history, fallbackCursor: subscriptionCursor,
               });
-              if (current.activeTurn && !history.data.some((turn) => turn.identity.turnId === current.activeTurn?.identity.turnId)) {
-                restoreActiveTurn(sessionId, current.activeTurn, readProtocolHistoryGeneration(current));
-                subscriptionCursor = current.activeTurn.lastEventId;
-              }
               await onTerminalTurnRef.current?.();
               continue;
             } catch (recoveryError: unknown) {
@@ -297,7 +294,7 @@ export function useSessionTimelineEvents(
       stopSubscription();
       if (stopSubscriptionRef.current === stopSubscription) stopSubscriptionRef.current = undefined;
     };
-  }, [scope, enabled, retryGeneration, sessionId, computerId]);
+  }, [scope, enabled, retryGeneration, sessionGeneration, generationScopeKey, sessionId, computerId]);
 
   return {
     retryTimeline: () => { stopSubscriptionRef.current?.(); setRetryGeneration((generation) => generation + 1); },

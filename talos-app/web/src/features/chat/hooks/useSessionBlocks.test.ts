@@ -14,10 +14,9 @@ import { useAppStore } from "@/shared/store/app-store";
 import { buildSessionBlocks } from "./useSessionBlocks";
 import {
   bindSubmissionAck,
-  consumeRowAnimation,
   createRowIdentityLedger,
   registerLocalSubmission,
-} from "./sessionStreamingLedger";
+} from "./rowIdentityLedger";
 
 describe("buildSessionBlocks", () => {
   beforeEach(() => {
@@ -155,12 +154,6 @@ describe("buildSessionBlocks", () => {
     const optimisticUser = optimisticBlocks.filter((b) => b.kind === "user");
     expect(optimisticUser).toHaveLength(1);
     expect(optimisticUser[0].rowKey).toBe("client-stable-1");
-    expect(optimisticUser[0].animateEntry).toBe(true);
-
-    // Consume entry animation once mounted
-    useAppStore.getState().setStreamMeta("sess-1", {
-      rowIdentities: consumeRowAnimation(useAppStore.getState().streams["sess-1"]?.rowIdentities, "client-stable-1"),
-    });
 
     // Phase 2: live messageStarted arrives
     applyStreamEvent("sess-1", userInputStarted("input-1", "hello world", 1));
@@ -176,7 +169,6 @@ describe("buildSessionBlocks", () => {
     const liveUser = liveBlocks.filter((b) => b.kind === "user");
     expect(liveUser).toHaveLength(1);
     expect(liveUser[0].rowKey).toBe("client-stable-1");
-    expect(liveUser[0].animateEntry).toBeUndefined();
 
     // Phase 3: History snapshot arrives
     const historyBlocks = buildSessionBlocks({
@@ -193,6 +185,5 @@ describe("buildSessionBlocks", () => {
     const historyUser = historyBlocks.filter((b) => b.kind === "user");
     expect(historyUser).toHaveLength(1);
     expect(historyUser[0].rowKey).toBe("client-stable-1");
-    expect(historyUser[0].animateEntry).toBeUndefined();
   });
 });

@@ -4,48 +4,84 @@ import {
   bumpSessionGeneration,
   getSessionGeneration,
   readProtocolHistoryGeneration,
-} from "./hooks/sessionStreamingLedger";
+  sessionGenerationScopeKey,
+} from "./hooks/rowIdentityLedger";
+
+const EMPTY_HISTORY: SessionHistoryResponse = { data: [], nextCursor: null, lastStableEventId: null };
 
 /** Preserve loaded Turns while refreshing only newly completed history. */
-export async function refreshSessionHistory(sessionId: string, computerId: string | undefined, cached: () => SessionHistoryResponse | undefined) {
-  const startGeneration = getSessionGeneration(sessionId);
+export async function refreshSessionHistory(
+  sessionId: string,
+  computerId: string | undefined,
+  cached: () => SessionHistoryResponse | undefined,
+  connectionKey = "",
+) {
+  const scopeKey = sessionGenerationScopeKey(connectionKey, sessionId, computerId);
+  const startGeneration = getSessionGeneration(scopeKey);
   const previous = cached();
+  const previousTail = previous?.data.at(-1)?.completedEventSeq ?? 0;
+
   const firstPage = await getSessionHistory(sessionId, computerId, null, true);
-  const currentGeneration = getSessionGeneration(sessionId);
+  const currentGeneration = getSessionGeneration(scopeKey);
   const firstPageGeneration = readProtocolHistoryGeneration(firstPage);
+
   if (firstPageGeneration !== undefined) {
     if (firstPageGeneration < currentGeneration) {
-      return cached() ?? chronological(firstPage);
+      // Never leak a stale-generation response, even when the cache is empty.
+      return cached() ?? EMPTY_HISTORY;
     }
     if (firstPageGeneration > currentGeneration) {
-      bumpSessionGeneration(sessionId, firstPageGeneration);
+      bumpSessionGeneration(scopeKey, firstPageGeneration);
       return chronological(firstPage);
     }
   } else if (currentGeneration !== startGeneration) {
     // Session generation advanced (e.g. clear) while this read was in flight.
-    return cached() ?? { data: [], nextCursor: null, lastStableEventId: null };
+    return cached() ?? EMPTY_HISTORY;
   }
+
   let fresh = firstPage;
   if (!previous?.data.length) {
     const retained = cached();
     return retained?.data.length ? mergeHistoryPages(chronological(fresh), retained) : chronological(fresh);
   }
-  if (!fresh.data.length) return chronological(fresh);
-  const previousTail = previous.data.at(-1)!.completedEventSeq;
+
+  if (!fresh.data.length) {
+    const retained = cached();
+    const retainedTail = retained?.data.at(-1)?.completedEventSeq ?? 0;
+    // Preserve turns appended locally during the request when the empty response lacks a generation bump.
+    if (retained && retainedTail > previousTail) {
+      return chronological(retained);
+    }
+    return chronological(fresh);
+  }
+
   // Bound background work; the first-page cursor keeps earlier Turns reachable.
   const maxRefreshPages = 3;
   let pagesRead = 1;
   while (pagesRead < maxRefreshPages && fresh.nextCursor && fresh.data.at(-1)!.completedEventSeq > previousTail) {
     const page = await getSessionHistory(sessionId, computerId, fresh.nextCursor, true);
-    if (getSessionGeneration(sessionId) !== startGeneration) {
-      return cached() ?? { data: [], nextCursor: null, lastStableEventId: null };
+    if (getSessionGeneration(scopeKey) !== startGeneration) {
+      return cached() ?? EMPTY_HISTORY;
     }
     fresh = { ...fresh, data: [...fresh.data, ...page.data], nextCursor: page.nextCursor };
     pagesRead += 1;
   }
+
   const retained = cached();
-  return hasHistoryTurn(fresh, previousTail) && retained && hasHistoryTurn(retained, previousTail)
-    ? mergeHistoryPages(retained, chronological(fresh)) : chronological(firstPage);
+  if (hasHistoryTurn(fresh, previousTail) && retained && hasHistoryTurn(retained, previousTail)) {
+    return mergeHistoryPages(retained, chronological(fresh));
+  }
+
+  // Reconcile against the current cache at commit time: preserve any turns appended during this request.
+  const freshChronological = chronological(firstPage);
+  const appendedDuringRefresh = retained?.data.filter((turn) => turn.completedEventSeq > previousTail) ?? [];
+  if (appendedDuringRefresh.length > 0 && retained) {
+    return mergeHistoryPages(freshChronological, {
+      ...retained,
+      data: appendedDuringRefresh,
+    });
+  }
+  return freshChronological;
 }
 
 export function hasHistoryTurn(history: SessionHistoryResponse, terminal: number) {

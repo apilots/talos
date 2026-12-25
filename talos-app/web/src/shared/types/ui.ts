@@ -59,10 +59,8 @@ export type ChatRenderBlock =
     }
   | {
       id: string;
-      /** Stable React list key, scroll anchor key, and entry-animation key across optimistic -> ACK -> live -> history. */
+      /** Stable React list key and scroll anchor key across optimistic -> ACK -> live -> history. */
       rowKey?: string;
-      /** True only when entry animation was earned by explicit local submission or first live event (never inferred from timestamps). */
-      animateEntry?: boolean;
       kind: "user";
       turnId?: string;
       messageId?: string;
@@ -194,17 +192,13 @@ export type ChatTimelineItem =
 type PendingInputPhase = "local" | "accepted" | "completed";
 
 export interface RowIdentityEntry {
-  /** Stable React list key, scroll anchor key, and entry-animation key. */
+  /** Stable React list key and scroll anchor key. */
   rowKey: string;
   clientMessageId?: string;
   clientRequestId?: string;
   messageId?: string;
   turnId?: string;
   visible: boolean;
-  /** Earned strictly by explicit local submission or first live event, never inferred from timestamps. */
-  entryMotionEarned: boolean;
-  /** True once entry motion has been consumed so a row animates at most once. */
-  entryMotionConsumed: boolean;
 }
 
 export interface RowIdentityLedger {

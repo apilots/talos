@@ -5,15 +5,23 @@ import { sessionRouteComputer } from "@/shared/api/session-route";
 import { getSessionHistory } from "../api";
 import { chronological, mergeHistoryPages, refreshSessionHistory, hasHistoryTurn } from "../session-history-pages";
 import { chatKeys, useConnectionKey } from "./chat-query-keys";
-import { getSessionGeneration, readProtocolHistoryGeneration } from "./sessionStreamingLedger";
+import {
+  getSessionGeneration,
+  readProtocolHistoryGeneration,
+  sessionGenerationScopeKey,
+  useSessionGeneration,
+} from "./rowIdentityLedger";
 
 export function useSessionHistoryQuery(sessionId: string, enabled = true, computerId = sessionRouteComputer(sessionId)) {
   const connectionKey = useConnectionKey();
   const queryClient = useQueryClient();
   const queryKey = chatKeys.sessionHistory(connectionKey, sessionId, computerId);
+  const scopeKey = sessionGenerationScopeKey(connectionKey, sessionId, computerId);
+  const currentGeneration = useSessionGeneration(scopeKey);
   const query = useQuery({
     queryKey,
-    queryFn: ({ queryKey: requestedKey }) => refreshSessionHistory(sessionId, computerId, () => queryClient.getQueryData<SessionHistoryResponse>(requestedKey)),
+    queryFn: ({ queryKey: requestedKey }) =>
+      refreshSessionHistory(sessionId, computerId, () => queryClient.getQueryData<SessionHistoryResponse>(requestedKey), connectionKey),
     staleTime: Infinity,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
@@ -21,14 +29,14 @@ export function useSessionHistoryQuery(sessionId: string, enabled = true, comput
     retry: retrySessionRead,
   });
   const older = useMutation({
-    mutationFn: (request: { sessionId: string; computerId: string | undefined; cursor: string; history: SessionHistoryResponse; queryKey: typeof queryKey; generation: number }) =>
+    mutationFn: (request: { sessionId: string; computerId: string | undefined; cursor: string; history: SessionHistoryResponse; queryKey: typeof queryKey; scopeKey: string; generation: number }) =>
       getSessionHistory(request.sessionId, request.computerId, request.cursor),
     onSuccess: (page, request) => {
-      const currentGeneration = getSessionGeneration(request.sessionId);
+      const latestGeneration = getSessionGeneration(request.scopeKey);
       const pageGeneration = readProtocolHistoryGeneration(page);
       if (
-        request.generation !== currentGeneration ||
-        (pageGeneration !== undefined && pageGeneration < currentGeneration)
+        request.generation !== latestGeneration ||
+        (pageGeneration !== undefined && pageGeneration < latestGeneration)
       ) {
         return;
       }
@@ -37,7 +45,6 @@ export function useSessionHistoryQuery(sessionId: string, enabled = true, comput
           ? mergeHistoryPages(current, chronological(page)) : current);
     },
   });
-  const currentGeneration = getSessionGeneration(sessionId);
   const olderBoundary = older.variables?.history.data[0]?.completedEventSeq;
   const ownsOlderRequest = older.variables?.sessionId === sessionId && older.variables.computerId === computerId &&
     older.variables.queryKey[1] === connectionKey &&
@@ -54,7 +61,7 @@ export function useSessionHistoryQuery(sessionId: string, enabled = true, comput
     olderPageError: ownsOlderRequest ? older.error : null,
     fetchNextPage: () => {
       if (!query.data?.nextCursor || query.isFetching || (ownsOlderRequest && older.isPending)) return;
-      older.mutate({ sessionId, computerId, cursor: query.data.nextCursor, history: query.data, queryKey, generation: getSessionGeneration(sessionId) });
+      older.mutate({ sessionId, computerId, cursor: query.data.nextCursor, history: query.data, queryKey, scopeKey, generation: getSessionGeneration(scopeKey) });
     },
   };
 }
