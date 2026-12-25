@@ -198,10 +198,6 @@ export class AppServerClient extends GeneratedGatewayClient {
     return this.deleteSession({ sessionId });
   }
 
-  closeSessionById(sessionId: string): Promise<AppProtocol.SessionCloseResponse> {
-    return this.closeSession({ sessionId });
-  }
-
   compactSessionById(sessionId: string): Promise<AppProtocol.SessionCompactResponse> {
     return this.compactSession({ sessionId });
   }

@@ -127,7 +127,6 @@ fn http_route_spec(
         "session/get" => ("GET", "/v1/sessions/{sessionId}", "queryRest"),
         "session/patch" => ("PATCH", "/v1/sessions/{sessionId}", "json"),
         "session/delete" => ("DELETE", "/v1/sessions/{sessionId}", "none"),
-        "session/close" => ("POST", "/v1/sessions/{sessionId}/close", "none"),
         "session/compact" => ("POST", "/v1/sessions/{sessionId}/compact", "none"),
         "session/clear" => ("POST", "/v1/sessions/{sessionId}/clear", "none"),
         "session/fork" => ("POST", "/v1/sessions/{sessionId}/fork", "json"),

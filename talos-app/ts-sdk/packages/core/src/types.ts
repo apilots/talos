@@ -298,8 +298,6 @@ export type {
   SessionRebuildViewRequest,
   SessionClearResponse,
   SessionRebuildViewResponse,
-  SessionCloseRequest,
-  SessionCloseResponse,
   SessionCompactRequest,
   SessionCompactResponse,
   SessionDeleteRequest,

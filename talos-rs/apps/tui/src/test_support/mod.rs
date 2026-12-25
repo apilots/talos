@@ -56,8 +56,8 @@ impl MockGatewayClient {
                 connect_delay_ms: 0,
                 stream_failures_remaining: 0,
                 next_start_error: None,
-                close_session_delay_ms: 0,
-                close_session_error: None,
+                shutdown_delay_ms: 0,
+                shutdown_error: None,
                 shutdown_calls: 0,
                 cancelled_sessions: Vec::new(),
                 last_cancelled_turn_id: None,
@@ -278,20 +278,6 @@ impl GatewayClient for MockGatewayClient {
     async fn get_session(&self, _session_id: &str) -> TalosResult<SessionInfo> {
         let state = self.state.lock().unwrap();
         Ok(state.session_info(3))
-    }
-
-    async fn close_session(&self, _session_id: &str) -> TalosResult<()> {
-        let (delay, error) = {
-            let mut state = self.state.lock().unwrap();
-            (
-                state.close_session_delay_ms,
-                state.close_session_error.take(),
-            )
-        };
-        if delay > 0 {
-            tokio::time::sleep(Duration::from_millis(delay)).await;
-        }
-        error.map_or(Ok(()), Err)
     }
 
     async fn cancel_active_turn(&self, session_id: &str, turn_id: &str) -> TalosResult<()> {
@@ -755,9 +741,15 @@ impl GatewayClient for MockGatewayClient {
     }
 
     async fn shutdown(&self) -> TalosResult<()> {
-        let mut state = self.state.lock().unwrap();
-        state.shutdown_calls = state.shutdown_calls.saturating_add(1);
-        Ok(())
+        let (delay, error) = {
+            let mut state = self.state.lock().unwrap();
+            state.shutdown_calls = state.shutdown_calls.saturating_add(1);
+            (state.shutdown_delay_ms, state.shutdown_error.take())
+        };
+        if delay > 0 {
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+        }
+        error.map_or(Ok(()), Err)
     }
 }
 

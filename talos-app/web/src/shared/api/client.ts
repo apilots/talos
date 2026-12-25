@@ -36,7 +36,6 @@ export type TalosWebClient = {
     BrowserTalosClient["sessions"],
     | "list"
     | "patch"
-    | "close"
     | "delete"
     | "cancel"
     | "compact"

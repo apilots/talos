@@ -140,14 +140,10 @@ impl TuiApp {
                 format!("  [{text_count} pasted · {image_count} image(s)]")
             }
         };
-        let base = if self.close_in_progress {
-            let session_id = self
-                .closing_session_id
-                .clone()
-                .unwrap_or_else(|| "unknown".to_string());
+        let base = if self.shutdown_in_progress {
             format!(
-                "closing {} · {}{}{}",
-                session_id, directory, history_indicator, pasted_indicator
+                "shutting down · {}{}{}",
+                directory, history_indicator, pasted_indicator
             )
         } else if let Some(stage) = self.active_context_compaction_stage() {
             format!(

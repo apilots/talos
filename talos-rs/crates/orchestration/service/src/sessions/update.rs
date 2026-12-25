@@ -201,19 +201,4 @@ impl TalosService {
         }
         Ok(cleared)
     }
-
-    pub async fn close_session(&self, actor: &Actor, session_id: &str) -> ServiceResult<()> {
-        let session = self.access.load_session(actor, session_id).await?;
-        let _ownership = self.turns.pin_session(session_id)?;
-        self.turns
-            .run_session_maintenance(session_id, || async {
-                let _execution_guard = self
-                    .execution_gate
-                    .for_key(talos_types::LOCAL_COMPUTER_ID)
-                    .write_owned()
-                    .await;
-                self.sessions.ensure_execution_supported(&session.id).await
-            })
-            .await
-    }
 }

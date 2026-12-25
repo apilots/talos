@@ -15,8 +15,6 @@ use crate::turns::session_gate::SessionGate;
 pub(crate) enum SessionMaintenance {
     Clear,
     Retire,
-    #[cfg(test)]
-    Close,
 }
 
 pub(crate) async fn durable_state_with(
@@ -373,10 +371,6 @@ impl AgentExecutionDriver {
         let result = match (&operation, self.harness(&session_instance_key(&session))) {
             (SessionMaintenance::Clear, Ok(harness)) => {
                 harness.clear_session(session.clone(), expected).await
-            }
-            #[cfg(test)]
-            (SessionMaintenance::Close, Ok(harness)) => {
-                return harness.close_session(session, expected).await
             }
             (SessionMaintenance::Retire, Ok(harness)) => {
                 harness.retire_session(session.clone(), expected).await

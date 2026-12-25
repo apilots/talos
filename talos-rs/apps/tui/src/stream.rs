@@ -38,7 +38,7 @@ impl TuiApp {
             }
             if !self.reconnected_without_event
                 && self.active_stream_turn_id.is_some()
-                && !self.close_in_progress
+                && !self.shutdown_in_progress
             {
                 if let (Some(client), Some(session_id)) =
                     (self.gateway_client.clone(), self.session_id.clone())
@@ -217,8 +217,8 @@ impl TuiApp {
         self.poll_interrupt().await;
         self.poll_session_usage_refresh();
         self.poll_command_updates();
-        self.poll_close_updates();
-        self.poll_close_progress();
+        self.poll_shutdown_updates();
+        self.poll_shutdown_progress();
 
         self.poll_stream_reconnect().await;
 
@@ -278,7 +278,7 @@ impl TuiApp {
             } else {
                 self.finish_stalled_stream();
             }
-        } else if !self.close_in_progress
+        } else if !self.shutdown_in_progress
             && self.pending_turn_start.is_none()
             && self.in_flight
             && self

@@ -10,11 +10,11 @@ use talos_sdk::{
     MessageQueueListRequest, MessageQueueReorderRequest, MessageQueueStartRequest,
     MessageQueueUpdateRequest, ModelListRequest, ModelListResponse, ModelSelection,
     RecoverTimelineRequest, RecoverTimelineResponse, SessionActiveTurnRequest, SessionClearRequest,
-    SessionCloseRequest, SessionCompactRequest, SessionConf, SessionGetRequest,
-    SessionHistoryRequest, SessionHistoryResponse, SessionInfo, SessionListRequest,
-    SessionPatchRequest, SkillSuggestion, SkillsSuggestRequest, StartTurnRequest,
-    StartTurnResponse, SubmitTurnInputRequest, SubmitTurnInputResponse, SubscribeTimelineRequest,
-    TimelineActiveTurn, TimelineEvent, UserPermissionMode,
+    SessionCompactRequest, SessionConf, SessionGetRequest, SessionHistoryRequest,
+    SessionHistoryResponse, SessionInfo, SessionListRequest, SessionPatchRequest, SkillSuggestion,
+    SkillsSuggestRequest, StartTurnRequest, StartTurnResponse, SubmitTurnInputRequest,
+    SubmitTurnInputResponse, SubscribeTimelineRequest, TimelineActiveTurn, TimelineEvent,
+    UserPermissionMode,
 };
 use talos_sdk_embedded::EmbeddedServerClient;
 use tokio::sync::mpsc;
@@ -128,7 +128,6 @@ pub trait GatewayClient: Send + Sync {
     ) -> TalosResult<FileUploadResponse>;
     async fn list_sessions(&self) -> TalosResult<Vec<SessionInfo>>;
     async fn get_session(&self, session_id: &str) -> TalosResult<SessionInfo>;
-    async fn close_session(&self, session_id: &str) -> TalosResult<()>;
     async fn cancel_active_turn(&self, session_id: &str, turn_id: &str) -> TalosResult<()>;
     /// Adds one message to the server-owned Session queue.
     async fn add_queued_message(
@@ -388,18 +387,6 @@ impl<C: SdkRequestSource> GatewayClient for C {
         )
         .await
         .map(|response| response.session)
-    }
-
-    async fn close_session(&self, session_id: &str) -> TalosResult<()> {
-        let mut client = self.request().await;
-        SdkGatewayClient::close_session(
-            client.client(),
-            SessionCloseRequest {
-                session_id: session_id.to_string(),
-            },
-        )
-        .await
-        .map(|_| ())
     }
 
     async fn cancel_active_turn(&self, session_id: &str, turn_id: &str) -> TalosResult<()> {

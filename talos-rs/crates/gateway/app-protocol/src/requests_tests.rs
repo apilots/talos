@@ -147,10 +147,6 @@ fn client_method_parser_accepts_current_methods() {
         ClientMethod::from_str("turn/input").unwrap(),
         ClientMethod::TurnInput
     );
-    assert_eq!(
-        ClientMethod::from_str("session/close").unwrap(),
-        ClientMethod::SessionClose
-    );
     assert!(ClientMethod::from_str("unknown.method").is_err());
 }
 

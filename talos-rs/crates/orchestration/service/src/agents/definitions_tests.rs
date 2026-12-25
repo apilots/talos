@@ -500,18 +500,6 @@ async fn session_maintenance_uses_the_execution_binding_and_preserves_identity_c
         .unwrap();
     let params = run(&execution, None, "maintenance");
     let session = params.context.session.clone();
-    let mut unstarted = session.clone();
-    unstarted.session_id = "unstarted".into();
-    harness
-        .close_session(unstarted.clone(), Default::default())
-        .await
-        .unwrap();
-    assert!(execution
-        .execution_store()
-        .session_scope(&unstarted.session_id)
-        .await
-        .unwrap()
-        .is_none());
 
     admit(harness.as_ref(), params).await;
     let state = harness
@@ -521,11 +509,6 @@ async fn session_maintenance_uses_the_execution_binding_and_preserves_identity_c
         .unwrap();
     let mut other_user = session.clone();
     other_user.workspace.user_id = "other-user".into();
-    assert!(harness
-        .close_session(other_user.clone(), state.history_cursor.clone())
-        .await
-        .unwrap_err()
-        .is_code(ErrorCode::PermissionDenied));
     assert!(harness
         .clear_session(other_user.clone(), state.history_cursor.clone())
         .await
@@ -537,10 +520,6 @@ async fn session_maintenance_uses_the_execution_binding_and_preserves_identity_c
         .unwrap_err()
         .is_code(ErrorCode::PermissionDenied));
 
-    harness
-        .close_session(session.clone(), state.history_cursor.clone())
-        .await
-        .unwrap();
     harness
         .clear_session(session.clone(), state.history_cursor.clone())
         .await
@@ -647,7 +626,7 @@ async fn definition_publication_updates_an_existing_execution_entry() {
         .maintain_session(
             session.clone(),
             Default::default(),
-            crate::turns::SessionMaintenance::Close,
+            crate::turns::SessionMaintenance::Clear,
             None,
         )
         .await
@@ -661,7 +640,7 @@ async fn definition_publication_updates_an_existing_execution_entry() {
         .maintain_session(
             session.clone(),
             Default::default(),
-            crate::turns::SessionMaintenance::Close,
+            crate::turns::SessionMaintenance::Clear,
             None,
         )
         .await
@@ -682,7 +661,7 @@ async fn definition_publication_updates_an_existing_execution_entry() {
         .maintain_session(
             session,
             Default::default(),
-            crate::turns::SessionMaintenance::Close,
+            crate::turns::SessionMaintenance::Clear,
             None,
         )
         .await

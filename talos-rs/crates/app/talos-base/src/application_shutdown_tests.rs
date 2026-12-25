@@ -243,13 +243,6 @@ impl agent_protocol::AgentHarness for FailingRetiredHarness {
     ) -> agent_protocol::AgentFuture<'_, agent_protocol::AgentResult<()>> {
         Box::pin(async { Ok(()) })
     }
-    fn close_session(
-        &self,
-        _: agent_protocol::AgentSessionContext,
-        _: talos_types::SessionHistoryCursor,
-    ) -> agent_protocol::AgentFuture<'_, agent_protocol::AgentResult<()>> {
-        Box::pin(async { Ok(()) })
-    }
     fn generate_session_title(
         &self,
         _: agent_protocol::AgentSessionTitleParams,

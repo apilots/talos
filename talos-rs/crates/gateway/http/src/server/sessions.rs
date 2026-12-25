@@ -28,7 +28,6 @@ gateway_http_handlers! {
     product_query pub(super) list_sessions_handler => list_sessions;
     path_query_fields pub(super) get_session_handler => get_session [SessionGetQuery, session_id, passive];
     path_json pub(super) patch_session_handler => patch_session [session_id];
-    path pub(super) close_session_handler => close_session [session_id];
     path pub(super) delete_session_handler => delete_session [session_id];
     path pub(super) compact_session_handler => compact_session [session_id];
     path pub(super) clear_session_handler => clear_session [session_id];

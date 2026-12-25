@@ -54,7 +54,7 @@ mod worktree;
 struct Fixture {
     _home: tempfile::TempDir,
     journal: Store,
-    harness: Arc<dyn AgentHarness>,
+    harness: Arc<super::DefaultAgentHarness<AcpProvider>>,
     session: AgentSessionContext,
     log: std::path::PathBuf,
 }
@@ -100,7 +100,7 @@ impl Fixture {
         let db = home.path().join("execution.sqlite");
         let journal = Arc::new(SqliteExecutionStore::open(&db).await.unwrap());
         let provider = setup(home.path(), &log, journal.clone());
-        let harness = crate::turns::create_agent_harness(
+        let harness = crate::turns::invocation::create_default_agent_harness(
             talos_types::AgentProviderKind::Kernel,
             bound_agent_id,
             provider.clone(),
@@ -181,14 +181,14 @@ impl Fixture {
             .history_cursor
     }
 
-    fn reopen(&self) -> Arc<dyn AgentHarness> {
+    fn reopen(&self) -> Arc<super::DefaultAgentHarness<AcpProvider>> {
         let provider = make_provider(
             self._home.path(),
             &self.log,
             self.journal.clone(),
             "agent.py",
         );
-        crate::turns::create_agent_harness(
+        crate::turns::invocation::create_default_agent_harness(
             self.session.provider_kind,
             self.session.bound_agent_id.as_deref(),
             provider,
@@ -693,10 +693,9 @@ async fn acp_shared_connection_survives_session_close_and_native_restart_resume(
     ] {
         fixture.run_ok(session, turn, input).await;
     }
-    let cursor = fixture.cursor(&fixture.session).await;
     fixture
         .harness
-        .close_session(fixture.session.clone(), cursor.clone())
+        .close_session(fixture.session.clone())
         .await
         .unwrap();
     fixture.run_ok("session-2", "third", "still running").await;
@@ -706,7 +705,7 @@ async fn acp_shared_connection_survives_session_close_and_native_restart_resume(
     // Cold close preserves a binding. Retirement clears the other one locally.
     let before = fixture.methods();
     reopened
-        .close_session(fixture.session.clone(), cursor)
+        .close_session(fixture.session.clone())
         .await
         .unwrap();
     let other = AgentSessionContext {
@@ -737,7 +736,7 @@ async fn acp_shared_connection_survives_session_close_and_native_restart_resume(
         .unwrap()
         .unwrap()
         .history_cursor;
-    peer.clear_session(fixture.session.clone(), cursor)
+    AgentHarness::clear_session(peer.as_ref(), fixture.session.clone(), cursor)
         .await
         .unwrap();
     shutdown_harness(peer.as_ref()).await;
@@ -929,10 +928,9 @@ async fn background_read_resumes_the_bound_session_without_repeating_the_prompt(
     };
     let fixture = Fixture::new().await;
     fixture.run_ok("session-1", "start", "watch").await;
-    let cursor = fixture.cursor(&fixture.session).await;
     fixture
         .harness
-        .close_session(fixture.session.clone(), cursor)
+        .close_session(fixture.session.clone())
         .await
         .unwrap();
     let Response::BackgroundWork { items } = fixture.activity(Action::BackgroundWork).await else {

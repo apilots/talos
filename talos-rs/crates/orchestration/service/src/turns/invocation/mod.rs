@@ -68,6 +68,22 @@ pub(crate) fn create_agent_harness<P: AgentProvider>(
     execution_store: Arc<talos_store::SqliteExecutionStore>,
     services: AgentHarnessServices,
 ) -> Arc<dyn AgentHarness> {
+    create_default_agent_harness(
+        provider_kind,
+        bound_agent_id,
+        provider,
+        execution_store,
+        services,
+    )
+}
+
+pub(crate) fn create_default_agent_harness<P: AgentProvider>(
+    provider_kind: talos_types::AgentProviderKind,
+    bound_agent_id: Option<&str>,
+    provider: P,
+    execution_store: Arc<talos_store::SqliteExecutionStore>,
+    services: AgentHarnessServices,
+) -> Arc<DefaultAgentHarness<P>> {
     let key = talos_agent::ProviderInstanceKey::for_session(provider_kind, bound_agent_id);
     Arc::new(
         DefaultAgentHarness::new(key, provider, execution_store)
@@ -132,7 +148,6 @@ impl ActiveOperation {
 enum IdleMaintenanceMode {
     Clear,
     Retire,
-    Close,
 }
 
 #[derive(Debug, Clone)]

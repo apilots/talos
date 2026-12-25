@@ -116,17 +116,7 @@ async fn check_failed_file_import(fixture: Fixture, v1: bool) {
             finished(invoke(harness, flood).await.1);
         }
     }
-    let close = async || {
-        let state = fixture
-            .journal
-            .execution_state(&fixture.session)
-            .await
-            .unwrap()
-            .unwrap();
-        harness
-            .close_session(fixture.session.clone(), state.history_cursor)
-            .await
-    };
+    let close = async || fixture.harness.close_session(fixture.session.clone()).await;
     if v1 {
         // No native close support. Dropping the route would lose the prompt barrier.
         assert!(close().await.unwrap_err().is_code(ErrorCode::Conflict));

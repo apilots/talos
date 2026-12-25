@@ -332,20 +332,6 @@ async fn test_patch_session_handler_returns_success_ack() {
 }
 
 #[tokio::test]
-async fn test_close_session_handler_returns_success() {
-    for data in session_change::<talos_types::SessionCloseResponse>(
-        ClientMethod::SessionClose,
-        "POST",
-        "/close",
-        Value::Null,
-    )
-    .await
-    {
-        assert!(data.success);
-    }
-}
-
-#[tokio::test]
 async fn test_delete_session_handler_returns_success() {
     for data in session_change::<talos_types::SessionDeleteResponse>(
         ClientMethod::SessionDelete,

@@ -316,13 +316,6 @@ export class TalosClient {
       this.httpCall("session/get", request),
     getById: (sessionId: string): Promise<AppProtocol.SessionGetResponse> =>
       this.sessions.get({ sessionId }),
-    close: async (request: AppProtocol.SessionCloseRequest): Promise<AppProtocol.SessionCloseResponse> => {
-      const response = await this.sessionRpc.close(request);
-      if (!response.success) throw new Error("Session close did not succeed.");
-      return response;
-    },
-    closeById: (sessionId: string): Promise<AppProtocol.SessionCloseResponse> =>
-      this.sessions.close({ sessionId }),
     delete: async (request: AppProtocol.SessionDeleteRequest): Promise<AppProtocol.SessionDeleteResponse> => {
       const response = await this.sessionRpc.delete(request);
       if (!response.success) throw new Error("Session delete did not succeed.");

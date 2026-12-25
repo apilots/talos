@@ -44,7 +44,6 @@ interface GatewayRpcResults {
   "session/get": AppProtocol.SessionGetResponse;
   "session/patch": AppProtocol.SessionUpdateResponse;
   "session/delete": AppProtocol.SessionDeleteResponse;
-  "session/close": AppProtocol.SessionCloseResponse;
   "session/compact": AppProtocol.SessionCompactResponse;
   "session/clear": AppProtocol.SessionClearResponse;
   "session/fork": AppProtocol.SessionInfo;
@@ -213,7 +212,6 @@ export const GATEWAY_HTTP_ROUTES = {
   "session/get": ["GET", "/v1/sessions/{sessionId}", "queryRest"],
   "session/patch": ["PATCH", "/v1/sessions/{sessionId}", "json"],
   "session/delete": ["DELETE", "/v1/sessions/{sessionId}", "none"],
-  "session/close": ["POST", "/v1/sessions/{sessionId}/close", "none"],
   "session/compact": ["POST", "/v1/sessions/{sessionId}/compact", "none"],
   "session/clear": ["POST", "/v1/sessions/{sessionId}/clear", "none"],
   "session/fork": ["POST", "/v1/sessions/{sessionId}/fork", "json"],
@@ -430,10 +428,6 @@ export abstract class GeneratedGatewayClient {
 
   deleteSession(request: GatewayRpcMethodMap["session/delete"]["params"]) {
     return this.call("session/delete", request);
-  }
-
-  closeSession(request: GatewayRpcMethodMap["session/close"]["params"]) {
-    return this.call("session/close", request);
   }
 
   compactSession(request: GatewayRpcMethodMap["session/compact"]["params"]) {
@@ -908,7 +902,6 @@ export function createSessionRpc(call: GatewayGroupCall<"session">) {
     get: (request: GatewayRpcMethodMap["session/get"]["params"]) => call("session/get", request),
     patch: (request: GatewayRpcMethodMap["session/patch"]["params"]) => call("session/patch", request),
     delete: (request: GatewayRpcMethodMap["session/delete"]["params"]) => call("session/delete", request),
-    close: (request: GatewayRpcMethodMap["session/close"]["params"]) => call("session/close", request),
     compact: (request: GatewayRpcMethodMap["session/compact"]["params"]) => call("session/compact", request),
     clear: (request: GatewayRpcMethodMap["session/clear"]["params"]) => call("session/clear", request),
     fork: (request: GatewayRpcMethodMap["session/fork"]["params"]) => call("session/fork", request),
@@ -927,7 +920,6 @@ export function createSessionHttpRpc(call: GatewayHttpGroupCall<"session">) {
     get: (request: GatewayRpcMethodMap["session/get"]["params"]) => call("session/get", request),
     patch: (request: GatewayRpcMethodMap["session/patch"]["params"]) => call("session/patch", request),
     delete: (request: GatewayRpcMethodMap["session/delete"]["params"]) => call("session/delete", request),
-    close: (request: GatewayRpcMethodMap["session/close"]["params"]) => call("session/close", request),
     compact: (request: GatewayRpcMethodMap["session/compact"]["params"]) => call("session/compact", request),
     clear: (request: GatewayRpcMethodMap["session/clear"]["params"]) => call("session/clear", request),
     fork: (request: GatewayRpcMethodMap["session/fork"]["params"]) => call("session/fork", request),

@@ -88,13 +88,6 @@ pub trait AgentHarness: Send + Sync {
         expected: talos_types::SessionHistoryCursor,
     ) -> AgentFuture<'_, AgentResult<()>>;
 
-    /// Release Provider-owned live resources for one idle Session.
-    fn close_session(
-        &self,
-        params: AgentSessionContext,
-        expected_history_cursor: talos_types::SessionHistoryCursor,
-    ) -> AgentFuture<'_, AgentResult<()>>;
-
     /// Propose a title from one successful local Turn, retaining its result and actual usage.
     fn generate_session_title(
         &self,

@@ -352,13 +352,6 @@ impl AgentHarness for ControllableHarness {
     ) -> AgentFuture<'_, AgentResult<()>> {
         self.inner.retire_session(session, expected)
     }
-    fn close_session(
-        &self,
-        params: AgentSessionContext,
-        expected: talos_types::SessionHistoryCursor,
-    ) -> AgentFuture<'_, AgentResult<()>> {
-        self.inner.close_session(params, expected)
-    }
     fn generate_session_title(
         &self,
         params: AgentSessionTitleParams,

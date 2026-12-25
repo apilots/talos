@@ -66,7 +66,6 @@ export function createDesktopTalosClient(
     },
     sessions: {
       get: client.sessions.get,
-      close: client.sessions.close,
       delete: client.sessions.delete,
       compact: client.sessions.compact,
       clear: client.sessions.clear,

@@ -208,11 +208,6 @@ pub(crate) struct StatusLoad {
     pub(crate) auth: talos_sdk::AuthSessionReadResponse,
 }
 
-pub(crate) struct SessionCloseUpdate {
-    pub(crate) result: TalosResult<String>,
-    pub(crate) client_shutdown_completed: bool,
-}
-
 pub(crate) struct SessionUsageRefresh {
     pub(crate) session_id: String,
     pub(crate) result: TalosResult<SessionInfo>,

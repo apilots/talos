@@ -237,20 +237,6 @@ impl<P: AgentProvider> AgentHarness for DefaultAgentHarness<P> {
             self.inner.execution_store.retire(&session).await
         })
     }
-    fn close_session(
-        &self,
-        session: AgentSessionContext,
-        expected: talos_types::SessionHistoryCursor,
-    ) -> AgentFuture<'_, AgentResult<()>> {
-        Box::pin(async move {
-            self.ensure_not_retired()?;
-            let session = self
-                .prepare_idle_maintenance(session, &expected, super::IdleMaintenanceMode::Close)
-                .await?
-                .expect("close does not skip retired or cleared retry");
-            DefaultAgentHarness::close_session(self, session).await
-        })
-    }
     fn stop_execution(&self, timeout: Duration) -> AgentFuture<'_, AgentResult<()>> {
         Box::pin(DefaultAgentHarness::stop_execution(self, timeout))
     }

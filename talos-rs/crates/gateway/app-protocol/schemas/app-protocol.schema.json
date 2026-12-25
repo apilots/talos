@@ -5424,24 +5424,6 @@
           "properties": {
             "method": {
               "enum": [
-                "session/close"
-              ],
-              "type": "string"
-            },
-            "params": {
-              "$ref": "#/definitions/SessionCloseRequest"
-            }
-          },
-          "required": [
-            "method",
-            "params"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "method": {
-              "enum": [
                 "session/compact"
               ],
               "type": "string"
@@ -9646,9 +9628,6 @@
         "session/clear": {
           "$ref": "#/definitions/SessionClearResponse"
         },
-        "session/close": {
-          "$ref": "#/definitions/SessionCloseResponse"
-        },
         "session/compact": {
           "$ref": "#/definitions/SessionCompactResponse"
         },
@@ -9833,7 +9812,6 @@
         "session/active_turn",
         "session/activity",
         "session/clear",
-        "session/close",
         "session/compact",
         "session/delete",
         "session/fork",
@@ -16906,30 +16884,6 @@
       ],
       "type": "object"
     },
-    "SessionCloseRequest": {
-      "additionalProperties": false,
-      "properties": {
-        "sessionId": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "sessionId"
-      ],
-      "type": "object"
-    },
-    "SessionCloseResponse": {
-      "additionalProperties": false,
-      "properties": {
-        "success": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "success"
-      ],
-      "type": "object"
-    },
     "SessionCompactRequest": {
       "additionalProperties": false,
       "properties": {
@@ -22389,9 +22343,6 @@
     "session_clear_response": {
       "$ref": "#/definitions/SessionClearResponse"
     },
-    "session_close_response": {
-      "$ref": "#/definitions/SessionCloseResponse"
-    },
     "session_compact_response": {
       "$ref": "#/definitions/SessionCompactResponse"
     },
@@ -22624,7 +22575,6 @@
     "session_automation_read_request",
     "session_automation_snapshot",
     "session_clear_response",
-    "session_close_response",
     "session_compact_response",
     "session_delete_response",
     "session_get_response",
