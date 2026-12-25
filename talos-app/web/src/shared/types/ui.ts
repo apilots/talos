@@ -59,8 +59,11 @@ export type ChatRenderBlock =
     }
   | {
       id: string;
+      /** Stable React list key and scroll anchor key across optimistic -> ACK -> live -> history. */
+      rowKey?: string;
       kind: "user";
       turnId?: string;
+      messageId?: string;
       activationMode?: import("@talos/sdk-browser").AutomationMode;
       automationOrigin?: import("@talos/sdk-browser").AutomationTurnOrigin;
       createdAt?: number;
@@ -188,9 +191,28 @@ export type ChatTimelineItem =
 
 type PendingInputPhase = "local" | "accepted" | "completed";
 
+export interface RowIdentityEntry {
+  /** Stable React list key and scroll anchor key. */
+  rowKey: string;
+  clientMessageId?: string;
+  clientRequestId?: string;
+  messageId?: string;
+  turnId?: string;
+  visible: boolean;
+}
+
+export interface RowIdentityLedger {
+  byRowKey: Record<string, RowIdentityEntry>;
+  byClientMessageId: Record<string, string>;
+  byClientRequestId: Record<string, string>;
+  byMessageId: Record<string, string>;
+}
+
 export interface PendingInput extends ChatUserInput {
   clientMessageId: string;
+  clientRequestId?: string;
   serverMessageId?: string;
+  rowKey?: string;
   phase: PendingInputPhase;
 }
 
@@ -208,6 +230,8 @@ export interface SessionInputHistory {
 
 export interface StreamSessionState {
   isStreaming: boolean;
+  historyGeneration?: number;
+  serverHistoryGeneration?: number;
   connectionState?: StreamConnectionState;
   observationConnected?: boolean;
   lastEventId?: string;
@@ -222,6 +246,9 @@ export interface StreamSessionState {
   showReconnectControls?: boolean;
   activeInput?: ChatUserInput;
   activeClientMessageId?: string;
+  activeClientRequestId?: string;
+  retryOfMessageId?: string;
+  rowIdentities?: RowIdentityLedger;
   blocks: ChatRenderBlock[];
   pendingInput?: PendingInput;
   pendingUserAction?: PendingUserAction;

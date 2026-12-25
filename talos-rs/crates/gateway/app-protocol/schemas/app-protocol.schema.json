@@ -16622,6 +16622,15 @@
             }
           ]
         },
+        "historyGeneration": {
+          "description": "Durable Session history generation; changes only when history is reset.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "lastCompletedEventSeq": {
           "description": "Latest terminal Turn covered by the captured running offset (or idle tail). Parallel History reads must cover this position before restoring the Turn.",
           "format": "int64",
@@ -17206,6 +17215,15 @@
             "$ref": "#/definitions/SessionHistoryTurn"
           },
           "type": "array"
+        },
+        "historyGeneration": {
+          "description": "Durable Session history generation; changes only when history is reset.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "lastStableEventId": {
           "description": "Newest completed Turn in this page, independent of sort order. Ascending consumers finish pagination before replay; descending consumers use the first page boundary and load older pages independently. This never advances past unfinished execution; null means no completed Turn.",

@@ -63,13 +63,20 @@ export function createChatSlice(commit: ChatSliceSetter): ChatSlice {
         }
         return { transientStatuses: next };
       }),
-    resetStream: (sessionId) =>
-      updateStream(set, sessionId, (stream) => ({
-        isStreaming: false,
-        connectionState: "idle",
-        blocks: [],
-        ...(stream.observationConnected ? { observationConnected: true } : {}),
-      })),
+    resetStream: (sessionId, options) =>
+      updateStream(set, sessionId, (stream) => {
+        const nextGeneration = options?.historyGeneration ?? stream.historyGeneration;
+        const keepIdentities = !options?.clearIdentities && stream.rowIdentities !== undefined;
+        return {
+          isStreaming: false,
+          connectionState: "idle",
+          blocks: [],
+          ...(nextGeneration !== undefined ? { historyGeneration: nextGeneration } : {}),
+          ...(!options?.clearIdentities && stream.serverHistoryGeneration !== undefined ? { serverHistoryGeneration: stream.serverHistoryGeneration } : {}),
+          ...(keepIdentities ? { rowIdentities: stream.rowIdentities } : {}),
+          ...(stream.observationConnected ? { observationConnected: true } : {}),
+        };
+      }),
     resetLiveResponse: (sessionId, options) =>
       updateStream(set, sessionId, (stream) => ({
         ...stream,
@@ -96,9 +103,9 @@ export function createChatSlice(commit: ChatSliceSetter): ChatSlice {
         const index = blocks.findIndex((block) => block.id === id && block.kind === "user");
         const current = blocks[index];
         if (current?.kind === "user") {
-          blocks[index] = { ...current, ...input, live: false };
+          blocks[index] = { ...current, messageId, ...input, live: false };
         } else {
-          blocks.push({ id, kind: "user", turnId, ...input, live: false });
+          blocks.push({ id, kind: "user", turnId, messageId, ...input, live: false });
         }
         return { ...stream, blocks: bindUserInputMetadata(stream, blocks) };
       }),

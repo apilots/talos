@@ -100,7 +100,7 @@ export function useChatSession(
     const current = useAppStore.getState().streams[sessionId];
     if (activeTurn === null && !current?.isStreaming &&
       (!current?.activeTurnId || activeTurnQuery.data?.latestEventId === current.lastEventId)) {
-      clearInactiveTurnSnapshot(sessionId);
+      clearInactiveTurnSnapshot(sessionId, "idle_snapshot");
       return;
     }
     if (
@@ -109,7 +109,7 @@ export function useChatSession(
     ) {
       return;
     }
-    clearInactiveTurnSnapshot(sessionId);
+    clearInactiveTurnSnapshot(sessionId, "resource_not_found");
   }, [activeTurn, activeTurnQuery.data?.latestEventId, activeTurnQuery.error, sessionId]);
 
   useEffect(() => {

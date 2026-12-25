@@ -72,6 +72,10 @@ impl SessionHistoryTurn {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SessionHistoryResponse {
+    /// Durable Session history generation; changes only when history is reset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub history_generation: Option<u64>,
     pub data: Vec<SessionHistoryTurn>,
     pub next_cursor: Option<String>,
     /// Newest completed Turn in this page, independent of sort order.

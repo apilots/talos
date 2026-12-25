@@ -49,6 +49,7 @@ pub(crate) fn completed_history_response(
     duration_ms: Option<u64>,
 ) -> SessionHistoryResponse {
     SessionHistoryResponse {
+        history_generation: None,
         data: vec![SessionHistoryTurn {
             session_inputs: None,
             automation_input: None,

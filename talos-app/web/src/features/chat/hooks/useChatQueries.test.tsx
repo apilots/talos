@@ -309,5 +309,5 @@ it("clears canonical history and restarts observation before exposing an empty S
   await act(() => result.current.clear.mutateAsync());
   expect(queryClient.getQueryData(historyKey)).toEqual({ data: [], nextCursor: null, lastStableEventId: null });
   expect(restart).toHaveBeenCalledOnce();
-  expect(storeMocks.resetStream).toHaveBeenCalledWith("session-1");
+  expect(storeMocks.resetStream).toHaveBeenCalledWith("session-1", { clearIdentities: true, historyGeneration: 1 });
 });
