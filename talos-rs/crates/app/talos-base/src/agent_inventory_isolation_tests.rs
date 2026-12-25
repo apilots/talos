@@ -39,7 +39,6 @@ async fn open_desktop_runtime(config: Config) -> TalosApplicationRuntime {
         Some(&test_migrations_dir()),
         SessionOwnershipPolicy {
             kind: SessionOwnerKind::Desktop,
-            scan_scope: agent_protocol::SessionScanScope::All,
         },
         LocalProduct::Desktop,
         ComputerRegistration::Enabled,
@@ -54,10 +53,7 @@ async fn open_tui_runtime(config: Config, kind: SessionOwnerKind) -> TalosApplic
     build_application_runtime_with_policy(
         config,
         Some(&test_migrations_dir()),
-        SessionOwnershipPolicy {
-            kind,
-            scan_scope: agent_protocol::SessionScanScope::Selected,
-        },
+        SessionOwnershipPolicy { kind },
         LocalProduct::Tui,
         ComputerRegistration::LocalOnly,
     )

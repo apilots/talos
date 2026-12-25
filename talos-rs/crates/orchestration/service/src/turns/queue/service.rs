@@ -262,7 +262,7 @@ impl SessionMessageQueueService {
     }
 
     /// Automatic dispatch yields to a busy or replaced front. Explicit starts report conflicts.
-    pub(super) fn reserve_front(
+    pub(crate) fn reserve_front(
         &self,
         session_id: &str,
         automatic_source: Option<&talos_types::QueuedMessageSource>,
@@ -301,7 +301,7 @@ impl SessionMessageQueueService {
         Ok(())
     }
 
-    pub(super) fn finish_dispatch(
+    pub(crate) fn finish_dispatch(
         &self,
         reservation: MessageQueueReservation,
         result: &TalosResult<talos_types::StartTurnResponse>,

@@ -33,9 +33,12 @@ impl TalosService {
             close_on_terminal: request.close_on_terminal.unwrap_or(false),
         };
         let subscription = if request.turn_id.is_none() && session.tree_root_session_id.is_none() {
-            let automation = match self.turns.automation.get() {
-                Some(route) if events.event_service().source.is_some() => {
-                    Some(route.watch(session, self.turns.clone()).await)
+            let automation = match &self.session_automation {
+                Some(automation)
+                    if self.product_automation.get().is_some()
+                        && events.event_service().source.is_some() =>
+                {
+                    Some(automation.watch(session).await)
                 }
                 _ => None,
             };
@@ -77,7 +80,7 @@ impl TalosService {
             .ensure_execution_supported(&session.id)
             .await?;
         let session =
-            if self.turns.automation.get().is_some() && session.tree_root_session_id.is_none() {
+            if self.product_automation.get().is_some() && session.tree_root_session_id.is_none() {
                 self.sessions.resolve_settings(session).await?
             } else {
                 session
@@ -99,8 +102,6 @@ impl TalosService {
             Err(error) => return Err(error),
         };
         let (scope, state) = self.turns.refresh_execution_state(session).await?;
-        self.turns.select_automation_session(session).await;
-        self.turns.select_session_for_scan(&session.id);
         if !self.turns.has_local_delivery(&session.id) {
             if state
                 .as_ref()

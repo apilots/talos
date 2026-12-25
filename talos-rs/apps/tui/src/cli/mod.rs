@@ -37,40 +37,12 @@ pub(crate) enum TerminalMode {
 }
 
 pub(crate) fn session_ownership(mode: &TerminalMode) -> talos_base::SessionOwnershipPolicy {
-    let (kind, scan_scope) = match mode {
-        TerminalMode::Tui => (
-            talos_error::SessionOwnerKind::Tui,
-            talos_base::SessionScanScope::Selected,
-        ),
-        TerminalMode::Command(Commands::Exec(_)) => (
-            talos_error::SessionOwnerKind::Exec,
-            talos_base::SessionScanScope::Disabled,
-        ),
-        TerminalMode::Command(Commands::Goal(command))
-            if matches!(
-                command.command,
-                Some(types::GoalCommands::Start { .. } | types::GoalCommands::Resume)
-            ) =>
-        {
-            (
-                talos_error::SessionOwnerKind::Cli,
-                talos_base::SessionScanScope::Selected,
-            )
-        }
-        TerminalMode::Command(Commands::Loop(command))
-            if matches!(command.command, Some(types::LoopCommands::Start { .. })) =>
-        {
-            (
-                talos_error::SessionOwnerKind::Cli,
-                talos_base::SessionScanScope::Selected,
-            )
-        }
-        TerminalMode::Command(_) => (
-            talos_error::SessionOwnerKind::Cli,
-            talos_base::SessionScanScope::Disabled,
-        ),
+    let kind = match mode {
+        TerminalMode::Tui => talos_error::SessionOwnerKind::Tui,
+        TerminalMode::Command(Commands::Exec(_)) => talos_error::SessionOwnerKind::Exec,
+        TerminalMode::Command(_) => talos_error::SessionOwnerKind::Cli,
     };
-    talos_base::SessionOwnershipPolicy { kind, scan_scope }
+    talos_base::SessionOwnershipPolicy { kind }
 }
 
 /// Only these management commands need the existing local execution journal.

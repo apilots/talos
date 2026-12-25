@@ -35,6 +35,7 @@ mod usage;
 mod worktree;
 mod write;
 pub use history::ExecutionHistoryMessages;
+pub use read::CancelledDispatchBoundary;
 pub use session_title::ExecutionTitleText;
 pub use turn::{RecordRange, TurnLog};
 pub use worktree::{WorktreeOperationRecord, WorktreeRemoval};

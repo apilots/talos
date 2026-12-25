@@ -2,7 +2,6 @@ use super::*;
 impl SessionAutomationService {
     pub(crate) async fn execute(
         &self,
-        execution: &AgentExecutionDriver,
         session: &AgentContext,
         action: AutomationAction,
         source: AutomationCaller<'_>,
@@ -374,7 +373,7 @@ impl SessionAutomationService {
                         && !queued
                         && !running
                     {
-                        self.enqueue_loop(execution, session, &next).await?;
+                        self.enqueue_loop(session, &next).await?;
                     }
                 }
                 LoopAction::Stop { loop_id } => {

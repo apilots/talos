@@ -63,8 +63,9 @@ async fn running_parent(
         resources: None,
         finished: tokio_util::sync::CancellationToken::new(),
         kind: talos_error::SessionOwnerKind::Server,
-        scan_scope: std::sync::Mutex::new(agent_protocol::SessionScanScope::Disabled),
-        automation_started: std::sync::atomic::AtomicBool::new(false),
+        automation: Default::default(),
+        scheduler_stop: tokio_util::sync::CancellationToken::new(),
+        scheduler: std::sync::Mutex::new(None),
     });
     let capabilities = crate::turns::ExecutionCapabilities {
         execution_store: Some(store.clone()),
@@ -566,8 +567,9 @@ async fn ordinary_kernel_session_subagent_omits_bound_agent_id_while_dedicated_r
         resources: None,
         finished: tokio_util::sync::CancellationToken::new(),
         kind: talos_error::SessionOwnerKind::Server,
-        scan_scope: std::sync::Mutex::new(agent_protocol::SessionScanScope::Disabled),
-        automation_started: std::sync::atomic::AtomicBool::new(false),
+        automation: Default::default(),
+        scheduler_stop: tokio_util::sync::CancellationToken::new(),
+        scheduler: std::sync::Mutex::new(None),
     });
     let capabilities = crate::turns::ExecutionCapabilities {
         execution_store: Some(store.clone()),

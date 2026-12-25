@@ -295,7 +295,6 @@ impl AgentExecutionDriver {
                 .for_key(&send.origin.history.message_id)
                 .write_owned()
                 .await;
-            let policy = self.automation_mutations.clone().read_owned().await;
             let target = send.recheck(store).await?;
             let session = target
                 .as_ref()
@@ -312,13 +311,17 @@ impl AgentExecutionDriver {
                 .transpose()?;
             let context = if let Some(client) = &context {
                 client.clone()
-            } else if let Some((owner, saved, remote, _)) =
-                self.automation_service()?.store.binding(id).await?
-            {
-                if owner != send.owner || remote {
+            } else if let Some(record) = self.sessions.load_binding(id).await? {
+                if record.user_id != send.owner || record.tree_root_session_id.is_some() {
                     return Err(TalosError::authorization_denied());
                 }
-                saved
+                self.sessions
+                    .build_prepared_agent_context(
+                        &record,
+                        talos_types::AgentTurnRef::new(id, ""),
+                        None,
+                    )
+                    .await?
             } else {
                 store
                     .session_send_context(id, send.origin.target_generation)
@@ -332,7 +335,7 @@ impl AgentExecutionDriver {
             {
                 return Err(TalosError::authorization_denied());
             }
-            let binding = self.automation_binding(context, peer)?;
+            let binding = self.reuse_or_bind_session(context, peer)?;
             if target.as_ref().is_some_and(|state| {
                 state.active_turn_id.is_some()
                     && state.active_turn_state != Some(ActiveTurnState::Running)
@@ -351,7 +354,7 @@ impl AgentExecutionDriver {
             let target_provider = session.provider_kind;
             let target_agent = session.bound_agent_id.clone();
             let result: TalosResult<AgentTurnRef> = tokio::spawn(async move {
-                let _guards = (lock, policy, ownership);
+                let _guards = (lock, ownership);
                 let id = &origin.target_session_id;
                 if let Some(turn_id) = target.and_then(|state| state.active_turn_id) {
                     let identity = AgentTurnRef::new(id, turn_id);
@@ -397,6 +400,7 @@ impl AgentExecutionDriver {
                             input,
                             None,
                             LocalInputSource::Session(&origin),
+                            None,
                         )
                         .await?;
                     Ok(AgentTurnRef::new(id, started.turn_id))

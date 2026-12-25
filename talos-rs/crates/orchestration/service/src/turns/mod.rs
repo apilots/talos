@@ -36,8 +36,9 @@ pub(crate) use bound::BoundSession;
 pub(crate) use context::BeforeGateReleaseHook;
 pub(crate) use context::{
     admission_conflict, retry_idempotency_key, start_turn_hash, turn_submission_hash,
-    validate_retry_request, LocalExecutionPort, PreparedTurnSubmission, QueueResourceBinder,
-    SettingsRefreshOutcome, StartTurnPatch, TurnRetryParams, TurnSubmission,
+    validate_retry_request, LocalExecutionPort, MaintenanceBeforeCommit, PreparedTurnSubmission,
+    QueueBeforeCommit, QueueResourceBinder, SettingsRefreshOutcome, StartTurnPatch,
+    TurnBeforeCommit, TurnRetryParams, TurnSubmission,
 };
 pub use context::{ExecutionCapabilities, LocalResourceBinder};
 pub(crate) use driver::{durable_state_with, session_instance_key, AgentExecutionDriver};

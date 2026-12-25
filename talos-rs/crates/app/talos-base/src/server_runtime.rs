@@ -165,6 +165,10 @@ impl TalosServerRuntime {
         signal_task.abort();
         quiesce_task.abort();
 
+        let scheduler_result = match &execution_host {
+            Some(host) => host.stop_automation().await,
+            None => Ok(()),
+        };
         let background_result = match &host.execution {
             Some(execution) => execution.shutdown_background_tasks().await,
             None => Ok(()),
@@ -180,6 +184,7 @@ impl TalosServerRuntime {
             Some(registration) => registration.shutdown().await,
             None => Ok(()),
         };
+        let result = application_automation::combine(result, scheduler_result);
         let result = application_automation::combine(result, registration);
         let result = application_automation::combine(result, background_result);
         let result = match &host.execution {

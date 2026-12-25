@@ -1,12 +1,7 @@
 //! Short-lived authority for an explicit request delayed by the initial grace.
 //! This is not queued work and is deliberately not recovered after restart.
 use super::*;
-
-#[derive(Clone, PartialEq, Eq)]
-pub(crate) struct CancelledDispatchBoundary {
-    identity: AgentTurnRef,
-    event_seq: i64,
-}
+pub(crate) use talos_store::CancelledDispatchBoundary;
 
 pub(super) struct ExplicitDispatch {
     object: AutomationObjectRef,
@@ -30,12 +25,7 @@ impl SessionAutomationService {
         &self,
         session_id: &str,
     ) -> TalosResult<Option<CancelledDispatchBoundary>> {
-        if self.execution.session_scope(session_id).await?.is_none() {
-            return Ok(None);
-        }
-        Ok(self.execution.terminal_events(session_id,None,1).await?.pop()
-            .filter(|(_,event)|matches!(&event.payload, AgentEventPayload::TurnFailed(failed) if failed.error.code == ErrorCode::Cancelled))
-            .map(|(event_seq,event)| CancelledDispatchBoundary { identity:event.identity,event_seq }))
+        self.execution.cancelled_dispatch_boundary(session_id).await
     }
 
     pub(crate) fn allow_explicit_dispatch(

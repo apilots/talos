@@ -174,16 +174,24 @@ async fn test_service_with_storage(
     events.sessions = Some(sessions.clone());
     sessions.set_coordinator_id(peer.clone());
     let event_service = Arc::new(events);
-    let execution = AgentExecutionDriver::new(capabilities, event_service.clone(), sessions);
+    let execution =
+        AgentExecutionDriver::new(capabilities, event_service.clone(), sessions.clone());
+    let service = TurnService::new(execution, Arc::new(agent_protocol::KeyedLocks::default()));
+    let shared_turns = Arc::new(service.clone());
+    let automation = Arc::new(crate::automation::SessionAutomationService::new(
+        talos_store::SqliteExecutionAutomationStore::new(journal.clone()),
+        journal.clone(),
+        sessions,
+        shared_turns.clone(),
+        Arc::new(queue_dispatch_tests::TestAutomationSkills),
+    ));
     let runtime_handle =
-        crate::test_support::automation::AutomationHarness::new(execution.clone(), peer);
-    runtime_handle.install(Arc::new(queue_dispatch_tests::TestAutomationSkills));
+        crate::test_support::automation::AutomationHarness::new(shared_turns, automation, peer);
     let runtime: crate::test_support::runtime::TestRuntimeSlot = Default::default();
     let _ = runtime.set(runtime_handle);
     *agent_execution.execution_store.lock().unwrap() = Some(journal);
     *agent_execution.runtime.lock().unwrap() = Arc::downgrade(&runtime);
     let _ = faults._runtime.set(runtime);
-    let service = TurnService::new(execution, Arc::new(agent_protocol::KeyedLocks::default()));
     let timeline = crate::TimelineSubscriptionService::new(event_service).for_session(scope);
     (
         service,

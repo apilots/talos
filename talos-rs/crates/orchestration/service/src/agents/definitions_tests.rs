@@ -648,6 +648,7 @@ async fn definition_publication_updates_an_existing_execution_entry() {
             session.clone(),
             Default::default(),
             crate::turns::SessionMaintenance::Close,
+            None,
         )
         .await
         .err()
@@ -661,6 +662,7 @@ async fn definition_publication_updates_an_existing_execution_entry() {
             session.clone(),
             Default::default(),
             crate::turns::SessionMaintenance::Close,
+            None,
         )
         .await
         .unwrap();
@@ -681,6 +683,7 @@ async fn definition_publication_updates_an_existing_execution_entry() {
             session,
             Default::default(),
             crate::turns::SessionMaintenance::Close,
+            None,
         )
         .await
         .err()

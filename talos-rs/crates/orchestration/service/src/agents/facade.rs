@@ -56,6 +56,9 @@ impl TalosService {
 
     /// Install the presentation and inventory projection for Agent management.
     pub fn with_agent_management(mut self, store: Arc<dyn AgentStore>) -> Self {
+        if let Some(automation) = &self.session_automation {
+            automation.set_agent_metadata(store.clone());
+        }
         self.agent_metadata = Some(store);
         self
     }

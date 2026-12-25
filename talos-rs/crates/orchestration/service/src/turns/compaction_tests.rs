@@ -47,8 +47,6 @@ async fn dropped_compaction_request_holds_session_until_background_work_settles(
     .await
     .expect("an unrelated session must remain readable")
     .unwrap();
-    service.set_session_scan_scope(agent_protocol::SessionScanScope::Selected);
-    service.turns.select_session_for_scan("another-session");
     assert!(peer
         .pin(session_id)
         .err()

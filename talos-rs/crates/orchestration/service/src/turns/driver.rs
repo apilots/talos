@@ -72,8 +72,6 @@ pub(crate) struct AgentExecutionDriver {
     pub(crate) message_queue: crate::turns::queue::SessionMessageQueueService,
     pub(crate) queue_dispatch: crate::turns::queue::Dispatches,
     pub(crate) send_gates: Arc<KeyedLocks>,
-    pub(crate) automation_mutations: Arc<tokio::sync::RwLock<()>>,
-    pub(crate) automation: Arc<OnceLock<crate::automation::SessionAutomationService>>,
     pub(super) stopped: CancellationToken,
     pub(super) active: Arc<Mutex<HashSet<TurnKey>>>,
     pub(super) cleanup_failure: Arc<Mutex<Option<TalosError>>>,
@@ -82,7 +80,7 @@ pub(crate) struct AgentExecutionDriver {
     delivery_streams: Arc<Mutex<HashMap<String, ActiveTimelineStream>>>,
     delivery_tasks: tokio_util::task::TaskTracker,
     remote_observation_stop: CancellationToken,
-    pub(super) child_observer: Arc<OnceLock<std::sync::Weak<super::TurnService>>>,
+    pub(crate) child_observer: Arc<OnceLock<std::sync::Weak<super::TurnService>>>,
     #[cfg(all(
         test,
         any(
@@ -145,8 +143,6 @@ impl AgentExecutionDriver {
             message_queue,
             queue_dispatch: Default::default(),
             send_gates: Default::default(),
-            automation_mutations: Default::default(),
-            automation: Default::default(),
             stopped: CancellationToken::new(),
             active: Arc::new(Mutex::new(HashSet::new())),
             cleanup_failure: Arc::new(Mutex::new(None)),
@@ -187,8 +183,6 @@ impl AgentExecutionDriver {
             message_queue: self.message_queue.clone(),
             queue_dispatch: self.queue_dispatch.clone(),
             send_gates: self.send_gates.clone(),
-            automation_mutations: self.automation_mutations.clone(),
-            automation: self.automation.clone(),
             stopped: CancellationToken::new(),
             active: Default::default(),
             cleanup_failure: Default::default(),
@@ -488,7 +482,7 @@ impl AgentExecutionDriver {
         Ok(())
     }
 
-    pub(crate) fn automation_binding(
+    pub(crate) fn reuse_or_bind_session(
         &self,
         context: AgentContext,
         peer: &str,
@@ -612,13 +606,30 @@ impl AgentExecutionDriver {
             .ok_or_else(TalosError::authorization_denied)
     }
 
+    #[cfg(test)]
     pub(crate) async fn start(
         &self,
         identity: AgentTurnRef,
         prepare: impl std::future::Future<Output = TalosResult<AgentRunParams>>,
     ) -> TalosResult<oneshot::Receiver<TalosResult<AgentRunSettlement>>> {
-        self.start_with_admission(identity, RunAdmission::NewTurn, prepare)
-            .await
+        self.start_with_hook(identity, prepare, None).await
+    }
+
+    pub(crate) async fn start_with_hook(
+        &self,
+        identity: AgentTurnRef,
+        prepare: impl std::future::Future<Output = TalosResult<AgentRunParams>>,
+        before_commit: Option<super::TurnBeforeCommit>,
+    ) -> TalosResult<oneshot::Receiver<TalosResult<AgentRunSettlement>>> {
+        self.start_turn_run(
+            identity,
+            RunAdmission::NewTurn,
+            None,
+            None,
+            before_commit,
+            prepare,
+        )
+        .await
     }
 
     pub(crate) async fn start_with_admission(
@@ -636,7 +647,7 @@ impl AgentExecutionDriver {
         binding: &Arc<BoundSession>,
         mut params: AgentRunParams,
         bind: LocalResourceBinder,
-        before_commit: Option<agent_protocol::AgentFuture<'static, TalosResult<()>>>,
+        before_commit: Option<super::TurnBeforeCommit>,
     ) -> TalosResult<oneshot::Receiver<TalosResult<AgentRunSettlement>>> {
         if params.context.session.session_id != binding.context.session.session_id
             || params.context.turn_id.is_empty()

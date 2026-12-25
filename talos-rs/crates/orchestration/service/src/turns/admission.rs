@@ -33,7 +33,7 @@ impl AgentExecutionDriver {
         admission: RunAdmission,
         binding: Option<&Arc<BoundSession>>,
         bind_override: Option<LocalResourceBinder>,
-        before_commit: Option<agent_protocol::AgentFuture<'static, TalosResult<()>>>,
+        before_commit: Option<super::TurnBeforeCommit>,
         prepare: impl Future<Output = TalosResult<AgentRunParams>>,
     ) -> TalosResult<oneshot::Receiver<TalosResult<AgentRunSettlement>>> {
         self.ensure_active()?;
@@ -73,7 +73,6 @@ impl AgentExecutionDriver {
             };
             Self::validate_coordinator_id(&coordinator)?;
 
-            let activation = self.prepare_automation_input(&mut params).await?;
             if let Some(execution) = self.replay_admitted(&params, &coordinator).await? {
                 return self
                     .drive_replayed_execution(identity, execution, params.context.session, ingress)
@@ -98,66 +97,19 @@ impl AgentExecutionDriver {
                 )
                 .await?;
             }
-            prepared.reservation.execution = Some(match binding {
+            let bound = match binding {
                 Some(binding) => {
                     self.session_gate.ensure_current(binding)?;
                     binding.clone()
                 }
                 None => self.bind_resolved_session(params.context.clone(), &coordinator)?,
-            });
-            let id = &params.context.session.session_id;
-            let _policy_guard = if activation.is_some() || params.automation_origin.is_some() {
-                let policy = self.automation_service()?;
-                let guard = policy.lock(id).await;
-                if let Some(mode) = activation {
-                    let own = binding.map(|_| params.input.message_id.as_str());
-                    policy.validate_mode(id, mode, None, own).await?;
-                    policy.select(id);
-                }
-                Some(guard)
+            };
+            let _before_commit_guard = if let Some(check) = before_commit {
+                Some(check(bound.context(), &coordinator).await?)
             } else {
                 None
             };
-            if let Some(origin) = params.automation_origin.as_ref() {
-                let object = crate::automation::automation_object(origin);
-                if !self
-                    .automation_service()?
-                    .can_dispatch_automation(id, &object)
-                    .await?
-                {
-                    return Err(TalosError::new(
-                        ErrorCode::Conflict,
-                        "Automation awaits an explicit request after cancellation.",
-                    ));
-                }
-                let waiting = self
-                    .message_queue
-                    .list(&params.context.session.session_id)?
-                    .messages;
-                let human_waiting = waiting
-                    .iter()
-                    .any(|message| message.source == talos_types::QueuedMessageSource::User);
-                if human_waiting
-                    || (matches!(origin, talos_types::AutomationTurnOrigin::Goal { .. })
-                        && !waiting.is_empty())
-                {
-                    return Err(TalosError::new(
-                        ErrorCode::Conflict,
-                        "Automatic work must wait for queued User messages.",
-                    ));
-                }
-            }
-            if params.automation_origin.is_none()
-                && params.intent != agent_protocol::AgentRunIntent::RespondUserAction
-            {
-                if let Some(current) = &prepared.reservation.execution {
-                    self.refresh_automation_context(current, /*idle_refresh*/ false)
-                        .await?;
-                }
-            }
-            if let Some(check) = before_commit {
-                check.await?;
-            }
+            prepared.reservation.execution = Some(bound);
             let bind = bind_override.unwrap_or_else(|| self.default_binder());
             let resource_guard = bind(&prepared.session).await?;
             #[cfg(any(test, feature = "test-support"))]
@@ -173,8 +125,7 @@ impl AgentExecutionDriver {
                     faults.apply_start_fault(&mut execution);
                 }
             }
-            self.commit_and_drive(prepared, execution, resource_guard, ingress)
-                .await
+            Box::pin(self.commit_and_drive(prepared, execution, resource_guard, ingress)).await
         })
         .await
     }
@@ -211,8 +162,7 @@ impl AgentExecutionDriver {
                     "Agent compaction admission must contain one TurnStarted event",
                 ));
             };
-            self.commit_and_drive(prepared, execution, resource_guard, ingress)
-                .await
+            Box::pin(self.commit_and_drive(prepared, execution, resource_guard, ingress)).await
         })
         .await?;
         let settlement = completion.await.map_err(|error| {
@@ -337,14 +287,6 @@ impl AgentExecutionDriver {
         };
         match consumed {
             Some(Ok(())) => {
-                if let Some(policy) = self.automation.get() {
-                    if let Ok(Some(origin)) = policy.store.origin(&identity).await {
-                        policy.forget_explicit_dispatch(
-                            &identity.session_id,
-                            &crate::automation::automation_object(&origin),
-                        );
-                    }
-                }
                 ingress.release_if_handed_off();
             }
             Some(Err(error)) => {

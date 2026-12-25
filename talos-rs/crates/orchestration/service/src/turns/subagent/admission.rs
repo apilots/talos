@@ -202,8 +202,14 @@ impl SubagentService {
         let binder = host.child_resources(self.session.clone());
         let service = self.clone();
         let caller_ref = caller.clone();
-        let before_commit =
-            Box::pin(async move { service.authorize_caller(&caller_ref).await.map(|_| ()) });
+        let before_commit: crate::turns::TurnBeforeCommit = Box::new(move |_, _| {
+            Box::pin(async move {
+                service
+                    .authorize_caller(&caller_ref)
+                    .await
+                    .map(|_| Box::new(()) as Box<dyn Send>)
+            })
+        });
         let completion = execution
             .start_bound(
                 &binding,

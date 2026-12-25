@@ -139,15 +139,34 @@ impl TalosService {
             }
             true
         };
-        let result = if apply_patch {
-            self.turns
-                .submit_start_turn_with_patch(session, request, prepared)
-                .await
-        } else {
-            self.turns
-                .submit_start_turn(session, request, prepared)
-                .await
-        };
+        let start_patch = apply_patch.then(|| StartTurnPatch {
+            model_selection: request.model_selection.clone(),
+            user_permission_mode: request.user_permission_mode,
+            current_directory: request.current_directory.clone(),
+        });
+        let prev_conf = session.conf.clone();
+        let prev_dir = session.current_directory.clone();
+        let (normalized_input, before_commit) = self
+            .prepare_automation_turn_hook(&session, request.input)
+            .await?;
+        request.input = normalized_input;
+        let result = Box::pin(self.turns.submit_start_turn_inner(
+            session,
+            request,
+            prepared,
+            start_patch,
+            before_commit,
+        ))
+        .await;
+        if result.is_err() && apply_patch {
+            if let Ok(Some(current)) = self.sessions.load_record(&session_id).await {
+                if current.conf != prev_conf || current.current_directory != prev_dir {
+                    if let Err(error) = self.refresh_automation_binding(&current).await {
+                        talos_logging::report_error(&error);
+                    }
+                }
+            }
+        }
         if let (true, Err(error)) = (creating_session, &result) {
             self.rollback_first_turn(&session_id, error).await;
         }
@@ -295,7 +314,65 @@ impl TurnService {
                 )
             })
     }
+}
 
+impl TalosService {
+    pub(crate) async fn prepare_automation_turn_hook(
+        &self,
+        session: &SessionRecord,
+        mut input: talos_types::AgentUserInput,
+    ) -> ServiceResult<(talos_types::AgentUserInput, Option<super::TurnBeforeCommit>)> {
+        let activation = talos_types::explicit_automation_mode(&input)?;
+        if activation.is_some() {
+            let automation = self.automation()?;
+            let context = self
+                .sessions
+                .build_prepared_agent_context(session, AgentTurnRef::new(&session.id, ""), None)
+                .await?;
+            input = automation.normalize_activation(&context, input).await?;
+        }
+        let before_commit = self.session_automation.clone().map(|automation| {
+            let hook: super::TurnBeforeCommit = Box::new(move |context, peer| {
+                let context = context.clone();
+                let peer = peer.to_owned();
+                Box::pin(async move {
+                    let guard = if let Some(mode) = activation {
+                        let guard = automation.lock(&context.session.session_id).await;
+                        automation
+                            .validate_mode(&context.session.session_id, mode, None, None)
+                            .await?;
+                        Some(guard)
+                    } else {
+                        None
+                    };
+                    if matches!(
+                        context.tree_identity,
+                        talos_types::SessionTreeIdentity::Primary
+                    ) {
+                        automation.refresh_context(&context, &peer, false).await?;
+                    }
+                    Ok(Box::new(guard) as Box<dyn Send>)
+                })
+            });
+            hook
+        });
+        Ok((input, before_commit))
+    }
+
+    pub(crate) async fn refresh_automation_binding(
+        &self,
+        session: &SessionRecord,
+    ) -> ServiceResult<()> {
+        if let Some(automation) = &self.session_automation {
+            if self.turns.supports_binding_refresh() {
+                automation.refresh_session_binding(session).await?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl TurnService {
     pub fn validate_start_turn_request(request: &StartTurnRequest) -> TalosResult<()> {
         validate_user_input(&request.input)
     }
@@ -404,40 +481,27 @@ impl TurnService {
         }))
     }
 
+    #[cfg(test)]
     pub async fn submit_start_turn(
         &self,
         session: SessionRecord,
         request: StartTurnRequest,
         prepared: PreparedTurnSubmission,
     ) -> TalosResult<StartTurnResponse> {
-        self.submit_start_turn_inner(session, request, prepared, None)
+        self.submit_start_turn_inner(session, request, prepared, None, None)
             .await
     }
 
-    pub(crate) async fn submit_start_turn_with_patch(
-        &self,
-        session: SessionRecord,
-        request: StartTurnRequest,
-        prepared: PreparedTurnSubmission,
-    ) -> TalosResult<StartTurnResponse> {
-        let start_patch = Some(StartTurnPatch {
-            model_selection: request.model_selection.clone(),
-            user_permission_mode: request.user_permission_mode,
-            current_directory: request.current_directory.clone(),
-        });
-        self.submit_start_turn_inner(session, request, prepared, start_patch)
-            .await
-    }
-
-    async fn submit_start_turn_inner(
+    pub(crate) async fn submit_start_turn_inner(
         &self,
         session: SessionRecord,
         request: StartTurnRequest,
         prepared: PreparedTurnSubmission,
         start_patch: Option<StartTurnPatch>,
+        before_commit: Option<super::TurnBeforeCommit>,
     ) -> TalosResult<StartTurnResponse> {
         Self::validate_start_turn_request(&request)?;
-        self.submit_turn(
+        self.submit_turn_with_hook(
             session,
             TurnSubmission {
                 input: request.input,
@@ -446,20 +510,22 @@ impl TurnService {
                 start_patch,
             },
             prepared,
+            before_commit,
         )
         .await
     }
 
-    pub(super) async fn submit_turn(
+    pub(super) async fn submit_turn_with_hook(
         &self,
         session: SessionRecord,
         submission: TurnSubmission,
         prepared: PreparedTurnSubmission,
+        before_commit: Option<super::TurnBeforeCommit>,
     ) -> TalosResult<StartTurnResponse> {
         let service = self.clone();
         await_admission(self.execution.track_admission()?, async move {
             service
-                .submit_turn_owned(session, submission, prepared)
+                .submit_turn_owned(session, submission, prepared, before_commit)
                 .await
         })
         .await
@@ -470,6 +536,7 @@ impl TurnService {
         session: SessionRecord,
         submission: TurnSubmission,
         prepared: PreparedTurnSubmission,
+        before_commit: Option<super::TurnBeforeCommit>,
     ) -> TalosResult<StartTurnResponse> {
         let ownership = self.pin_session(&session.id)?;
         let session_id = session.id.clone();
@@ -551,17 +618,19 @@ impl TurnService {
                 intent: submission.intent,
             })
         };
-        let execution_result = self
-            .execution
-            .start(identity.clone(), prepare)
-            .await
-            .map_err(|error| {
-                if placement_completed {
-                    PlacementAccepted::mark(error)
-                } else {
-                    error
-                }
-            });
+        let execution_result = Box::pin(self.execution.start_with_hook(
+            identity.clone(),
+            prepare,
+            before_commit,
+        ))
+        .await
+        .map_err(|error| {
+            if placement_completed {
+                PlacementAccepted::mark(error)
+            } else {
+                error
+            }
+        });
         if let (Err(error), Some(command)) = (&execution_result, replay) {
             if admission_conflict(error) {
                 self.execution.wait_for_admission(&session_id).await;

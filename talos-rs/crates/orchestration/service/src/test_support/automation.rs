@@ -4,9 +4,9 @@ use crate::automation::{
     AutomationSkillResolver,
 };
 use crate::turns::{
-    AgentExecutionDriver, LocalResourceBinder, QueueResourceBinder, SessionMessageQueueService,
+    LocalResourceBinder, QueueResourceBinder, SessionMessageQueueService, TurnService,
 };
-use agent_protocol::{AgentContext, SessionScanScope};
+use agent_protocol::AgentContext;
 use std::sync::Arc;
 use talos_agent_api::{AgentEvent, AgentRunMetrics, AgentUserInput};
 use talos_error::{TalosError, TalosResult};
@@ -17,46 +17,87 @@ use talos_types::{
 };
 #[derive(Clone)]
 pub struct AutomationHarness {
-    execution: AgentExecutionDriver,
+    turns: Arc<TurnService>,
+    automation: Arc<SessionAutomationService>,
     peer: String,
 }
 
 impl AutomationHarness {
     #[cfg(test)]
-    pub(crate) fn new(execution: AgentExecutionDriver, peer: String) -> Self {
-        Self { execution, peer }
+    pub(crate) fn new(
+        turns: Arc<TurnService>,
+        automation: Arc<SessionAutomationService>,
+        peer: String,
+    ) -> Self {
+        Self {
+            turns,
+            automation,
+            peer,
+        }
     }
     pub fn install(&self, skills: Arc<dyn AutomationSkillResolver>) {
-        let journal = self.execution.execution_store.clone().unwrap();
-        assert!(self
-            .execution
-            .automation
-            .set(SessionAutomationService::new(
-                SqliteExecutionAutomationStore::new(journal.clone()),
-                journal,
-                self.execution.message_queue.clone(),
-                skills
-            ))
-            .is_ok());
+        self.automation.set_skill_resolver(skills);
     }
     pub fn sibling(
         &self,
         queue: SessionMessageQueueService,
         skills: Arc<dyn AutomationSkillResolver>,
     ) -> Self {
-        let mut next = self.clone();
-        next.execution.automation = Default::default();
-        next.execution.message_queue = queue;
-        next.install(skills);
-        next
+        let mut execution = self.turns.execution.clone();
+        execution.message_queue = queue;
+        execution.child_observer = Default::default();
+        let turns =
+            TurnService::new(execution, Arc::new(agent_protocol::KeyedLocks::default())).shared();
+        if let Some(owner) = self.turns.session_owner() {
+            turns.set_session_owner(owner);
+        }
+        let automation = Arc::new(SessionAutomationService::new(
+            self.automation.store.clone(),
+            self.automation.execution.clone(),
+            self.automation.sessions.clone(),
+            turns.clone(),
+            skills,
+        ));
+        if let Some(store) = self.automation.agent_store() {
+            automation.set_agent_metadata(store);
+        }
+        Self {
+            turns,
+            automation,
+            peer: self.peer.clone(),
+        }
     }
     pub fn with_session_owner(&self, owner: talos_run_control::SessionOwner) -> Self {
-        let mut next = self.clone();
-        next.execution.session_owner = Arc::new(std::sync::RwLock::new(Some(owner)));
-        next
+        let mut execution = self.turns.execution.clone();
+        execution.session_owner = Arc::new(std::sync::RwLock::new(Some(owner.clone())));
+        execution.child_observer = Default::default();
+        let turns =
+            TurnService::new(execution, Arc::new(agent_protocol::KeyedLocks::default())).shared();
+        turns.set_session_owner(owner);
+        let skills = self
+            .automation
+            .resolver
+            .read()
+            .expect("skill resolver lock")
+            .clone();
+        let automation = Arc::new(SessionAutomationService::new(
+            self.automation.store.clone(),
+            self.automation.execution.clone(),
+            self.automation.sessions.clone(),
+            turns.clone(),
+            skills,
+        ));
+        if let Some(store) = self.automation.agent_store() {
+            automation.set_agent_metadata(store);
+        }
+        Self {
+            turns,
+            automation,
+            peer: self.peer.clone(),
+        }
     }
     fn policy(&self) -> &SessionAutomationService {
-        self.execution.automation_service().unwrap()
+        &self.automation
     }
     pub fn coordinator_id(&self) -> &str {
         &self.peer
@@ -78,7 +119,6 @@ impl AutomationHarness {
         let ctx = self.context(&request.caller.session_id).await?;
         self.policy()
             .execute(
-                &self.execution,
                 &ctx,
                 request.action,
                 AutomationCaller::Model {
@@ -94,12 +134,7 @@ impl AutomationHarness {
         action: AutomationAction,
     ) -> TalosResult<AutomationControlResult> {
         self.policy()
-            .execute(
-                &self.execution,
-                &self.context(id).await?,
-                action,
-                AutomationCaller::User,
-            )
+            .execute(&self.context(id).await?, action, AutomationCaller::User)
             .await
     }
     pub async fn settle(
@@ -136,19 +171,13 @@ impl AutomationHarness {
             .settle_pending(&self.context(id).await?)
             .await?;
         self.policy()
-            .scan(&self.execution, &self.context(id).await?, now, lease)
+            .scan(&self.context(id).await?, now, lease)
             .await
     }
     pub async fn scan_all(&self, now: i64) -> TalosResult<()> {
         let binder: LocalResourceBinder =
             Arc::new(|_| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) }));
-        self.execution.scan_automation_at(&binder, now).await
-    }
-    pub fn scope(&self, scope: SessionScanScope) {
-        *self.policy().scope.lock().unwrap() = (scope, None);
-    }
-    pub fn select(&self, id: &str) {
-        self.policy().select(id);
+        self.policy().scan_automation_at(&binder, now).await
     }
     pub async fn lock(&self, id: &str) -> tokio::sync::OwnedMutexGuard<()> {
         self.policy().lock(id).await
@@ -171,11 +200,10 @@ impl AutomationHarness {
     }
     pub async fn continue_goal(&self, id: &str, explicit: bool) -> TalosResult<()> {
         let binding = self
-            .execution
+            .turns
             .bind_session(self.context(id).await?, &self.peer)?;
         self.policy()
             .continue_goal(
-                &self.execution,
                 &binding,
                 &Self::binder(),
                 chrono::Utc::now().timestamp(),
@@ -185,10 +213,10 @@ impl AutomationHarness {
     }
     pub async fn dispatch(&self, id: &str) -> TalosResult<()> {
         let binding = self
-            .execution
+            .turns
             .bind_session(self.context(id).await?, &self.peer)?;
-        self.execution
-            .advance_local_queue(&binding, &Self::binder())
+        self.policy()
+            .advance_loop_queue(&binding, &Self::binder())
             .await
     }
 }

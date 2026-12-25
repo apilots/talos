@@ -174,14 +174,9 @@ pub(crate) async fn build_application_runtime_with_policy(
             config.talos_paths().talos_home,
         ))?;
     service.set_coordinator_id(host_id.as_str().into());
-    let loop_scan_enabled = if let Some(host) = &execution_host {
+    if let Some(host) = &execution_host {
         service.set_session_owner(host.session_owner());
-        host.set_automation_scan_scope(session_ownership.scan_scope);
-        service.set_session_scan_scope(session_ownership.scan_scope);
-        service.background_scan_enabled()
-    } else {
-        runtime_policy == talos_types::RuntimePolicy::SharedServer
-    };
+    }
     service.install_session_automation(session_store_impl.automation_store())?;
     let stores = Arc::new(super::application_host::ApplicationStores {
         #[cfg(test)]
@@ -245,19 +240,30 @@ pub(crate) async fn build_application_runtime_with_policy(
         config.source_path(),
     ));
     let initial_paused = native_job_controls.load_paused(host_id.as_str()).await?;
+    let host_maintenance_enabled = matches!(
+        session_ownership.kind,
+        talos_error::SessionOwnerKind::Server | talos_error::SessionOwnerKind::Desktop
+    );
+    let session_automation_enabled = matches!(
+        session_ownership.kind,
+        talos_error::SessionOwnerKind::Server | talos_error::SessionOwnerKind::Desktop
+    );
     let automation = application_automation::start_maintenance(
         node_store,
         service.clone(),
         &config,
         dream_memory_maintenance,
         initial_paused,
-        loop_scan_enabled,
+        host_maintenance_enabled,
     )
     .await?;
 
-    // No external MCP starts until every fallible assembly step has completed.
+    // No external MCP or Session automation scheduler starts until every fallible assembly step has completed.
     if let Some(execution) = &execution {
         execution.activate_mcp()?;
+    }
+    if session_automation_enabled && execution_host.is_some() {
+        service.start_session_automation()?;
     }
     let registration_failures = tokio::sync::watch::channel(None).0;
     // A shared home can contain another host's runner. Leave it untouched.

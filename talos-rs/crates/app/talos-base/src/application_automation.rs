@@ -47,7 +47,11 @@ pub(super) async fn shutdown_signal() {
 
 impl TalosApplicationRuntime {
     pub async fn shutdown(&self) -> TalosResult<()> {
-        let automation_result = self.automation.shutdown().await;
+        let scheduler_result = match &self.execution_host {
+            Some(host) => host.stop_automation().await,
+            None => Ok(()),
+        };
+        let automation_result = combine(self.automation.shutdown().await, scheduler_result);
         self.service.begin_execution_drain();
         let execution_result = match &self.execution {
             Some(execution) => {
@@ -112,10 +116,10 @@ pub(super) async fn start_maintenance(
     config: &Config,
     memory: DreamMemoryMaintenance,
     initial_paused: Vec<talos_types::BuiltinJobId>,
-    loop_scan_enabled: bool,
+    host_maintenance_enabled: bool,
 ) -> TalosResult<Automation> {
     let timezone = talos_config::parse_timezone(&config.timezone)?;
-    if !loop_scan_enabled {
+    if !host_maintenance_enabled {
         return Automation::start(Vec::new()).await;
     }
     let lock_path = maintenance_lock_path(config);

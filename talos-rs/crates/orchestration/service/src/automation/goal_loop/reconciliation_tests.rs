@@ -62,7 +62,7 @@ async fn started_turns(store: &AutomationStore) -> usize {
 }
 
 #[tokio::test]
-async fn a_personal_view_selects_the_idle_goal_without_starting_it() {
+async fn timeline_reads_do_not_start_an_idle_goal_even_after_owner_release() {
     let (service, store) = fixture().await;
     let service = service.with_runtime_policy(talos_types::RuntimePolicy::PersonalDesktop);
     let locks = tempfile::tempdir().unwrap();
@@ -72,9 +72,7 @@ async fn a_personal_view_selects_the_idle_goal_without_starting_it() {
     let tui =
         talos_run_control::SessionOwner::new(locks.path(), talos_error::SessionOwnerKind::Tui);
     service.set_session_owner(tui.clone());
-    service.set_session_scan_scope(agent_protocol::SessionScanScope::Selected);
     let harness = service.automation_harness().with_session_owner(tui);
-    harness.scope(agent_protocol::SessionScanScope::Selected);
     let original = goal("g", "alice", GoalStatus::Active);
     let automation = store.automation_store();
     automation.create_goal(&original, None).await.unwrap();

@@ -118,7 +118,7 @@ async fn maintenance_fixture(
 }
 
 #[tokio::test]
-async fn start_maintenance_disables_background_jobs_when_loop_scan_is_false() {
+async fn start_maintenance_disables_background_jobs_when_host_maintenance_is_false() {
     let home = tempfile::tempdir().unwrap();
     let (config, nodes, service, memory) = maintenance_fixture(home.path()).await;
 
@@ -251,4 +251,409 @@ async fn start_maintenance_skips_while_shared_data_dir_lock_held_and_takes_over_
     assert_eq!(nodes.get_calls.load(Ordering::SeqCst), 1);
 
     automation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn desktop_and_server_start_maintenance_and_session_scheduler_while_cli_roles_and_management_start_neither(
+) {
+    use talos_config::ProviderModelConfig;
+    use talos_error::SessionOwnerKind;
+
+    let migrations =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite");
+
+    let build_config = |home: &std::path::Path| {
+        let paths = TalosPaths::from_home(home.to_path_buf());
+        paths.ensure_base_dirs().unwrap();
+        let mut config = Config::default().with_runtime_paths(paths);
+        config.apply_derived_paths();
+        config.gateway.auth = false;
+        config.storage.connection_string = ":memory:".into();
+        config.agent.kernel.plugins.sources.clear();
+        config.agent.kernel.plugins.roots.clear();
+        config.llm.anthropic.models = vec![ProviderModelConfig {
+            name: config.llm.model.clone(),
+            context_window: 32_768,
+            ..ProviderModelConfig::new(config.llm.model.clone())
+        }];
+        std::fs::create_dir_all(config.source_path().parent().unwrap()).unwrap();
+        crate::tests::persist_fixture_config(&config);
+        config
+    };
+
+    // Desktop starts host maintenance (2 jobs) AND one Session automation scheduler.
+    let desktop_home = tempfile::tempdir().unwrap();
+    let desktop = crate::application_runtime::build_application_runtime_with_policy(
+        build_config(desktop_home.path()),
+        Some(&migrations),
+        crate::SessionOwnershipPolicy {
+            kind: SessionOwnerKind::Desktop,
+        },
+        crate::LocalProduct::Desktop,
+        crate::ComputerRegistration::LocalOnly,
+    )
+    .await
+    .unwrap();
+    assert_eq!(desktop.automation.jobs().await.unwrap().len(), 2);
+    assert!(desktop
+        .execution_host
+        .as_ref()
+        .unwrap()
+        .has_automation_scheduler());
+    desktop.shutdown().await.unwrap();
+    assert!(!desktop
+        .execution_host
+        .as_ref()
+        .unwrap()
+        .has_automation_scheduler());
+    desktop.shutdown_host().await.unwrap();
+    desktop.auth_service.shutdown().await;
+
+    #[cfg(feature = "server")]
+    {
+        let server_home = tempfile::tempdir().unwrap();
+        let server = crate::application_runtime::build_application_runtime_with_policy(
+            build_config(server_home.path()),
+            Some(&migrations),
+            crate::SessionOwnershipPolicy {
+                kind: SessionOwnerKind::Server,
+            },
+            crate::LocalProduct::Server,
+            crate::ComputerRegistration::LocalOnly,
+        )
+        .await
+        .unwrap();
+        assert_eq!(server.automation.jobs().await.unwrap().len(), 2);
+        assert!(server
+            .execution_host
+            .as_ref()
+            .unwrap()
+            .has_automation_scheduler());
+        server.shutdown().await.unwrap();
+        assert!(!server
+            .execution_host
+            .as_ref()
+            .unwrap()
+            .has_automation_scheduler());
+        server.shutdown_host().await.unwrap();
+        server.auth_service.shutdown().await;
+    }
+
+    // Tui | Exec | Cli start NEITHER host maintenance NOR the Session automation scheduler.
+    for kind in [
+        SessionOwnerKind::Tui,
+        SessionOwnerKind::Exec,
+        SessionOwnerKind::Cli,
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let runtime = crate::application_runtime::build_application_runtime_with_policy(
+            build_config(home.path()),
+            Some(&migrations),
+            crate::SessionOwnershipPolicy { kind },
+            crate::LocalProduct::Tui,
+            crate::ComputerRegistration::LocalOnly,
+        )
+        .await
+        .unwrap();
+        assert!(
+            runtime.automation.jobs().await.unwrap().is_empty(),
+            "{kind:?} must not start host maintenance"
+        );
+        assert!(
+            !runtime
+                .execution_host
+                .as_ref()
+                .unwrap()
+                .has_automation_scheduler(),
+            "{kind:?} must not start Session automation scheduler"
+        );
+        runtime.shutdown().await.unwrap();
+        runtime.shutdown_host().await.unwrap();
+        runtime.auth_service.shutdown().await;
+    }
+
+    // Management-only assembly starts neither host maintenance nor an execution host/scheduler.
+    let mgmt_home = tempfile::tempdir().unwrap();
+    let mut mgmt_config = build_config(mgmt_home.path());
+    mgmt_config.storage.connection_string = mgmt_home
+        .path()
+        .join("management.sqlite")
+        .to_string_lossy()
+        .into();
+    let mgmt = crate::application_runtime::build_product_runtime(
+        mgmt_config.clone(),
+        Some(&migrations),
+        false,
+    )
+    .await
+    .unwrap();
+    let exec_lock = mgmt_config
+        .talos_paths()
+        .data_dir
+        .join("worker")
+        .join("execution.lock");
+    assert!(talos_fs::std_fs()
+        .try_file_lock(&exec_lock)
+        .unwrap()
+        .is_some());
+    mgmt.auth_service.shutdown().await;
+}
+
+#[tokio::test]
+async fn tui_role_does_not_implicitly_trigger_goal_on_turn_completion_or_queue_advance() {
+    use talos_error::SessionOwnerKind;
+    use talos_types::{
+        AgentProviderKind, AgentUserContent, AgentUserInput, GoalStatus, MessageQueueAddRequest,
+        SessionGoal, SessionHistoryRequest, StartTurnRequest, UserPermissionMode,
+        AUTOMATION_INITIAL_DELAY_SECONDS,
+    };
+
+    let turn1_entered = Arc::new(Notify::new());
+    let turn1_release = Arc::new(Notify::new());
+    let stream_calls = Arc::new(AtomicUsize::new(0));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let model = axum::Router::new().route(
+        "/v1/chat/completions",
+        axum::routing::post({
+            let turn1_entered = turn1_entered.clone();
+            let turn1_release = turn1_release.clone();
+            let stream_calls = stream_calls.clone();
+            move |axum::Json(request): axum::Json<serde_json::Value>| async move {
+                use axum::response::IntoResponse;
+                if request["stream"] != true {
+                    return axum::Json(serde_json::json!({
+                        "id":"title", "model":"review",
+                        "choices":[{"index":0,"message":{"role":"assistant","content":"TUI session"},"finish_reason":"stop"}],
+                        "usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}
+                    }))
+                    .into_response();
+                }
+                if stream_calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                    turn1_entered.notify_one();
+                    turn1_release.notified().await;
+                }
+                (
+                    [("content-type", "text/event-stream")],
+                    concat!(
+                        "data: {\"id\":\"reply\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Done.\"}}]}\n\n",
+                        "data: {\"id\":\"reply\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+                        "data: [DONE]\n\n",
+                    ),
+                )
+                    .into_response()
+            }
+        }),
+    );
+    let upstream = tokio::spawn(async move { axum::serve(listener, model).await.unwrap() });
+
+    let migrations =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite");
+    let home = tempfile::tempdir().unwrap();
+    let paths = TalosPaths::from_home(home.path().to_path_buf());
+    paths.ensure_base_dirs().unwrap();
+    let mut config = Config::default().with_runtime_paths(paths);
+    config.apply_derived_paths();
+    config.gateway.auth = false;
+    config.storage.connection_string = ":memory:".into();
+    config.agent.kernel.plugins.sources.clear();
+    config.agent.kernel.plugins.roots.clear();
+    config.llm = serde_json::from_value(serde_json::json!({
+        "provider":"local-test","model":"review","custom_providers":{
+            "local-test":{"name":"Local test","protocol":"chat","base_url":endpoint,"models":[{"id":"review"}]}
+        }
+    }))
+    .unwrap();
+    std::fs::create_dir_all(config.source_path().parent().unwrap()).unwrap();
+    crate::tests::persist_fixture_config(&config);
+
+    let runtime = crate::application_runtime::build_application_runtime_with_policy(
+        config,
+        Some(&migrations),
+        crate::SessionOwnershipPolicy {
+            kind: SessionOwnerKind::Tui,
+        },
+        crate::LocalProduct::Tui,
+        crate::ComputerRegistration::LocalOnly,
+    )
+    .await
+    .unwrap();
+    assert!(!runtime
+        .execution_host
+        .as_ref()
+        .unwrap()
+        .has_automation_scheduler());
+
+    let actor = talos_service::Actor::auth_disabled();
+    let session_id = "tui-no-implicit-goal";
+    runtime
+        .gateway
+        .start_turn(
+            &actor,
+            talos_types::talos::SessionSource::http(),
+            StartTurnRequest {
+                provider_kind: Some(AgentProviderKind::Kernel),
+                git_placement: None,
+                node_id: None,
+                session_id: session_id.into(),
+                input: AgentUserInput {
+                    content: vec![AgentUserContent::Text {
+                        text: "first turn".into(),
+                    }],
+                },
+                model_selection: None,
+                user_permission_mode: Some(UserPermissionMode::FullAccess),
+                project_id: None,
+                current_directory: None,
+                client_request_id: Some("tui-turn-1".into()),
+            },
+            None,
+        )
+        .await
+        .unwrap();
+
+    tokio::time::timeout(Duration::from_secs(5), turn1_entered.notified())
+        .await
+        .unwrap();
+
+    // Seed a due active Goal AND enqueue a user message while Turn 1 is active so Turn 1
+    // completion triggers user queue advance -> Turn 2 completion under Tui.
+    let now = chrono::Utc::now().timestamp();
+    let exec_store = runtime.execution.as_ref().unwrap().execution_store();
+    let automation_store = talos_store::SqliteExecutionAutomationStore::new(exec_store.clone());
+    let session_ctx = exec_store.session_scope(session_id).await.unwrap().unwrap();
+    let record = runtime
+        .session_store
+        .load_hydrated_session(session_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let model_selection = record.conf.model_selection.clone().unwrap_or_else(|| {
+        talos_types::resolve_default_model_selection(&runtime.config.llm).unwrap()
+    });
+    let agent_context = agent_protocol::AgentContext {
+        tree_identity: talos_types::SessionTreeIdentity::Primary,
+        history_cursor: None,
+        session: session_ctx,
+        turn_id: String::new(),
+        project_id: record.project_id,
+        working_directory: record.current_directory,
+        environment: None,
+        model: None,
+        model_selection,
+        permission_mode: record.conf.user_permission_mode,
+    };
+    automation_store
+        .register_session(&record.user_id, &agent_context, false, &runtime.host_id)
+        .await
+        .unwrap();
+    automation_store
+        .create_goal(
+            &SessionGoal {
+                id: "tui-due-goal".into(),
+                session_id: session_id.into(),
+                objective: "must not auto-start under Tui".into(),
+                status: GoalStatus::Active,
+                objective_revision: 1,
+                token_budget: None,
+                tokens_used: 0,
+                latest_turn_id: None,
+                completion_evidence: None,
+                pause_reason: None,
+                reason: None,
+                created_at: now - AUTOMATION_INITIAL_DELAY_SECONDS - 5,
+                updated_at: now - AUTOMATION_INITIAL_DELAY_SECONDS - 5,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+
+    runtime
+        .service
+        .add_queued_message(
+            &actor,
+            MessageQueueAddRequest {
+                session_id: session_id.into(),
+                input: AgentUserInput {
+                    content: vec![AgentUserContent::Text {
+                        text: "queued user message".into(),
+                    }],
+                },
+            },
+        )
+        .await
+        .unwrap();
+
+    turn1_release.notify_one();
+
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let active = runtime
+                .service
+                .get_active_turn(&actor, session_id)
+                .await
+                .unwrap()
+                .active_turn;
+            let history = runtime
+                .service
+                .get_session_history(
+                    &actor,
+                    SessionHistoryRequest {
+                        passive: false,
+                        session_id: session_id.into(),
+                        cursor: None,
+                        limit: Some(20),
+                        sort: None,
+                    },
+                )
+                .await
+                .unwrap();
+            let completed_turns = history.data.len();
+            if active.is_none() && completed_turns >= 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let goal = automation_store.goal("tui-due-goal").await.unwrap();
+    assert!(
+        goal.latest_turn_id.is_none(),
+        "TUI role must never implicitly advance a Goal on turn completion or queue advance"
+    );
+    let history = runtime
+        .service
+        .get_session_history(
+            &actor,
+            SessionHistoryRequest {
+                passive: false,
+                session_id: session_id.into(),
+                cursor: None,
+                limit: Some(20),
+                sort: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(history.data.len(), 2);
+    for turn in &history.data {
+        assert!(
+            exec_store
+                .turn_automation_origin(&turn.identity)
+                .await
+                .unwrap()
+                .is_none(),
+            "no Goal/Loop turn may be admitted under Tui"
+        );
+    }
+
+    upstream.abort();
+    let _ = upstream.await;
+    runtime.shutdown().await.unwrap();
+    runtime.shutdown_host().await.unwrap();
+    runtime.auth_service.shutdown().await;
 }

@@ -2,7 +2,9 @@ use agent_protocol::{
     AgentCommittedEvent, AgentExecutionSettlement, AgentSessionContext, AgentSessionEventsParams,
     AgentSessionEventsResult, MAX_EXECUTION_PAGE_BYTES, MAX_EXECUTION_PAGE_EVENTS,
 };
-use talos_agent_api::{trajectory::SessionHistorySupplement, AgentEvent, AgentTurnRef};
+use talos_agent_api::{
+    trajectory::SessionHistorySupplement, AgentEvent, AgentEventPayload, AgentTurnRef,
+};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
 use super::turn::RecordRange;
@@ -494,6 +496,29 @@ impl SqliteExecutionStore {
         Ok(events)
     }
 
+    pub async fn cancelled_dispatch_boundary(
+        &self,
+        session_id: &str,
+    ) -> TalosResult<Option<CancelledDispatchBoundary>> {
+        if self.session_scope(session_id).await?.is_none() {
+            return Ok(None);
+        }
+        Ok(self
+            .terminal_events(session_id, None, 1)
+            .await?
+            .pop()
+            .filter(|(_, event)| {
+                matches!(
+                    &event.payload,
+                    AgentEventPayload::TurnFailed(failed) if failed.error.code == ErrorCode::Cancelled
+                )
+            })
+            .map(|(event_seq, event)| CancelledDispatchBoundary {
+                identity: event.identity,
+                event_seq,
+            }))
+    }
+
     pub async fn memory_progress(&self, session_id: &str) -> TalosResult<u64> {
         let value: Option<i64> = sqlx::query_scalar(
             "SELECT memory_processed_until FROM sessions WHERE session_key = ? AND binding_json IS NOT NULL",
@@ -520,6 +545,12 @@ impl SqliteExecutionStore {
             .bind(&identity.session_id).bind(&identity.turn_id).bind(&identity.session_id).fetch_optional(&self.pool).await.map_err(database_error)?;
         value.as_deref().map(decode).transpose()
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CancelledDispatchBoundary {
+    pub identity: AgentTurnRef,
+    pub event_seq: i64,
 }
 
 fn invalid_cursor() -> TalosError {

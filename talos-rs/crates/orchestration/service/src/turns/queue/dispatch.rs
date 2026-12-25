@@ -28,14 +28,14 @@ impl AgentExecutionDriver {
         {
             return Ok(None);
         }
-        if self.execution_store.is_some()
-            && self
-                .automation_service()?
+        if let Some(store) = &self.execution_store {
+            if store
                 .cancelled_dispatch_boundary(session_id)
                 .await?
                 .is_some()
-        {
-            return Ok(None);
+            {
+                return Ok(None);
+            }
         }
         let Some(reservation) = self
             .message_queue
@@ -104,6 +104,7 @@ impl AgentExecutionDriver {
                 reservation.input().clone(),
                 None,
                 LocalInputSource::Queue(Some(reservation.message_id())),
+                None,
             )
             .await;
         self.message_queue.finish_dispatch(reservation, &result)?;
@@ -117,6 +118,7 @@ impl AgentExecutionDriver {
         input: talos_types::AgentUserInput,
         origin: Option<AutomationTurnOrigin>,
         source: LocalInputSource<'_>,
+        before_commit: Option<crate::turns::TurnBeforeCommit>,
     ) -> TalosResult<StartTurnResponse> {
         let session_id = binding.context().session.session_id.clone();
         let request_id = format!("req_{}", Uuid::new_v4().simple());
@@ -147,7 +149,6 @@ impl AgentExecutionDriver {
         let subagent_limit = self.subagent_limit(&context);
         let binder = bind.clone();
         let target = turn_id.clone();
-        let automatic = origin.is_some();
         let completion = self
             .start_bound(
                 binding,
@@ -166,14 +167,9 @@ impl AgentExecutionDriver {
                     intent: AgentRunIntent::Start,
                 },
                 Arc::new(move |session| binder(session, &target)),
-                None,
+                before_commit,
             )
             .await?;
-        if automatic {
-            if let Some(policy) = self.automation.get() {
-                policy.emit(&session_id);
-            }
-        }
         drop(completion);
         Ok(StartTurnResponse {
             request_id,

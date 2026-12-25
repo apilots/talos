@@ -16,7 +16,17 @@ impl TalosService {
         request: TurnRetryParams,
     ) -> ServiceResult<StartTurnResponse> {
         let session = self.access.load_session_binding(actor, session_id).await?;
-        self.turns.submit_retry(actor, session, request).await
+        let (input, before_commit) = self
+            .prepare_automation_turn_hook(&session, request.input)
+            .await?;
+        self.turns
+            .submit_retry_with_hook(
+                actor,
+                session,
+                TurnRetryParams { input, ..request },
+                before_commit,
+            )
+            .await
     }
 
     pub async fn retry_turn(
@@ -39,11 +49,23 @@ impl TalosService {
 }
 
 impl TurnService {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) async fn submit_retry(
+        &self,
+        actor: &Actor,
+        session: SessionRecord,
+        request: TurnRetryParams,
+    ) -> TalosResult<StartTurnResponse> {
+        self.submit_retry_with_hook(actor, session, request, None)
+            .await
+    }
+
+    pub(crate) async fn submit_retry_with_hook(
         &self,
         _actor: &Actor,
         session: SessionRecord,
         request: TurnRetryParams,
+        before_commit: Option<super::TurnBeforeCommit>,
     ) -> TalosResult<StartTurnResponse> {
         validate_retry_request(&request)?;
         validate_user_input(&request.input)?;
@@ -55,7 +77,7 @@ impl TurnService {
         if let Some(response) = self.replay_start_turn(&session, &prepared).await? {
             return Ok(response);
         }
-        self.submit_turn(
+        self.submit_turn_with_hook(
             session,
             TurnSubmission {
                 input: request.input,
@@ -66,6 +88,7 @@ impl TurnService {
                 start_patch: None,
             },
             prepared,
+            before_commit,
         )
         .await
     }

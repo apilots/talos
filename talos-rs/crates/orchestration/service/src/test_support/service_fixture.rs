@@ -498,7 +498,11 @@ pub(crate) async fn test_application_with_execution_storage(
         capabilities,
     );
     let runtime_handle = crate::test_support::automation::AutomationHarness::new(
-        service.turns().execution.clone(),
+        service.turns().clone(),
+        service
+            .session_automation
+            .clone()
+            .expect("fixture session automation"),
         peer_id.clone(),
     );
     let runtime: crate::test_support::runtime::TestRuntimeSlot = Default::default();

@@ -36,6 +36,16 @@ pub type LocalResourceBinder =
     Arc<dyn Fn(&agent_protocol::AgentSessionContext) -> ResourceGuardFuture + Send + Sync>;
 pub(crate) type QueueResourceBinder =
     Arc<dyn Fn(&agent_protocol::AgentSessionContext, &str) -> ResourceGuardFuture + Send + Sync>;
+pub(crate) type TurnBeforeCommit = Box<
+    dyn FnOnce(
+            &agent_protocol::AgentContext,
+            &str,
+        ) -> agent_protocol::AgentFuture<'static, TalosResult<Box<dyn Send>>>
+        + Send,
+>;
+pub(crate) type QueueBeforeCommit =
+    agent_protocol::AgentFuture<'static, TalosResult<Box<dyn Send>>>;
+pub(crate) type MaintenanceBeforeCommit = agent_protocol::AgentFuture<'static, TalosResult<()>>;
 
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) type BeforeGateReleaseHook = Arc<
@@ -48,6 +58,15 @@ pub(crate) trait LocalExecutionPort: Send + Sync {
     fn install_execution_driver(self: Arc<Self>, driver: AgentExecutionDriver);
     fn local_resources(&self) -> LocalResourceBinder;
     fn child_resources(&self, parent: agent_protocol::AgentSessionContext) -> LocalResourceBinder;
+    fn install_automation(
+        &self,
+        automation: std::sync::Weak<crate::automation::SessionAutomationService>,
+    );
+    fn session_automation(&self) -> TalosResult<Arc<crate::automation::SessionAutomationService>>;
+    fn start_automation(
+        self: Arc<Self>,
+        automation: Arc<crate::automation::SessionAutomationService>,
+    );
 }
 
 /// Injected optional execution capabilities for `TalosService`.

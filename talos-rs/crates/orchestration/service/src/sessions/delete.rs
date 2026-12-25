@@ -60,6 +60,9 @@ impl TalosService {
                     }
                     for (record, cursor) in prepared {
                         self.turns.retire_session(record, cursor).await?;
+                        if let Some(automation) = &self.session_automation {
+                            automation.forget_session_dispatch(&record.id);
+                        }
                     }
                     Ok::<_, TalosError>((session, (guard, leases)))
                 })

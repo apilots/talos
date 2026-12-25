@@ -1,6 +1,12 @@
 use super::*;
 use agent_protocol::{EnvironmentContext, NodeEnvironment};
 pub(super) struct LocalSkills(pub Option<Arc<dyn NodeEnvironment>>);
+
+pub(crate) fn local_skills(
+    environment: Option<Arc<dyn NodeEnvironment>>,
+) -> Arc<dyn AutomationSkillResolver> {
+    Arc::new(LocalSkills(environment))
+}
 impl AutomationSkillResolver for LocalSkills {
     fn resolve<'a>(
         &'a self,

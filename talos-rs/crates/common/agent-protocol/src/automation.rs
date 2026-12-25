@@ -15,7 +15,6 @@ pub enum AutomationCommandAction {
     Execute(AutomationAction),
     List(AutomationListRequest),
     Watch(u64),
-    Select,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AutomationReply {

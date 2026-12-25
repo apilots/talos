@@ -56,9 +56,21 @@ async fn bound_driver(
     let mut events = TimelineEventService::new(store.clone());
     events.sessions = Some(sessions.clone());
     sessions.set_coordinator_id(peer.clone());
-    let driver = AgentExecutionDriver::new(capabilities, Arc::new(events), sessions);
+    let driver = AgentExecutionDriver::new(capabilities, Arc::new(events), sessions.clone());
+    let turns = crate::turns::TurnService::new(
+        driver.clone(),
+        Arc::new(agent_protocol::KeyedLocks::default()),
+    )
+    .shared();
+    let automation = Arc::new(crate::automation::SessionAutomationService::new(
+        talos_store::SqliteExecutionAutomationStore::new(journal.clone()),
+        journal.clone(),
+        sessions,
+        turns.clone(),
+        crate::automation::local_skills(None),
+    ));
     let runtime_handle =
-        crate::test_support::automation::AutomationHarness::new(driver.clone(), peer.clone());
+        crate::test_support::automation::AutomationHarness::new(turns, automation, peer.clone());
     let runtime: crate::test_support::runtime::TestRuntimeSlot = Default::default();
     let _ = runtime.set(runtime_handle);
     *recording.execution_store.lock().unwrap() = Some(journal);

@@ -61,20 +61,16 @@ mod startup;
 #[cfg(test)]
 pub(crate) use application_runtime::build_application_runtime_with_migration_dir;
 
-pub use agent_protocol::SessionScanScope;
-
-/// Local owner diagnostics and background Session scan scope.
+/// Local owner diagnostics and runtime role policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionOwnershipPolicy {
     pub kind: talos_error::SessionOwnerKind,
-    pub scan_scope: agent_protocol::SessionScanScope,
 }
 
 impl Default for SessionOwnershipPolicy {
     fn default() -> Self {
         Self {
             kind: talos_error::SessionOwnerKind::Server,
-            scan_scope: agent_protocol::SessionScanScope::All,
         }
     }
 }
@@ -423,7 +419,6 @@ fn desktop_session_options() -> TalosServerOptions {
     TalosServerOptions {
         session_ownership: Some(SessionOwnershipPolicy {
             kind: talos_error::SessionOwnerKind::Desktop,
-            scan_scope: agent_protocol::SessionScanScope::All,
         }),
         ..TalosServerOptions::default()
     }

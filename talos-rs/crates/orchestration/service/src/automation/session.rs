@@ -2,12 +2,13 @@
 pub(crate) use super::dispatch::automation_object;
 #[cfg(test)]
 pub(crate) use super::management::next_due_at;
-use crate::turns::{AgentExecutionDriver, SessionMessageQueueService};
+use crate::sessions::SessionService;
+use crate::turns::{SessionMessageQueueService, TurnService};
 use agent_protocol::AgentContext;
 use futures_util::future::BoxFuture;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, Weak};
-use talos_agent_api::{AgentMessageBlockContent, AgentTurnRef};
+use std::sync::{Arc, Mutex, RwLock, Weak};
+use talos_agent_api::AgentTurnRef;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::{SqliteExecutionAutomationStore, SqliteExecutionStore};
 use talos_types::*;
@@ -27,13 +28,19 @@ pub(crate) enum AutomationCaller<'a> {
         call_id: &'a str,
     },
 }
+#[derive(Clone)]
 pub(crate) struct SessionAutomationService {
-    pub(crate) scope: Mutex<(agent_protocol::SessionScanScope, Option<String>)>,
-
     pub(crate) store: SqliteExecutionAutomationStore,
     pub(crate) execution: Arc<SqliteExecutionStore>,
+    pub(crate) sessions: Arc<SessionService>,
+    pub(crate) turns: Arc<TurnService>,
+    pub(crate) agent_metadata: Arc<RwLock<Option<Arc<dyn talos_store::agent::AgentStore>>>>,
+    pub(crate) mutations: Arc<tokio::sync::RwLock<()>>,
     pub(super) queue: SessionMessageQueueService,
+    #[cfg(not(test))]
     resolver: Arc<dyn AutomationSkillResolver>,
+    #[cfg(test)]
+    pub(crate) resolver: Arc<RwLock<Arc<dyn AutomationSkillResolver>>>,
     changed: tokio::sync::broadcast::Sender<AutomationChangedNotification>,
     gates: Arc<Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>>,
     pub(super) explicit_dispatch:
@@ -43,20 +50,61 @@ impl SessionAutomationService {
     pub(crate) fn new(
         store: SqliteExecutionAutomationStore,
         execution: Arc<SqliteExecutionStore>,
-        queue: SessionMessageQueueService,
+        sessions: Arc<SessionService>,
+        turns: Arc<TurnService>,
         resolver: Arc<dyn AutomationSkillResolver>,
     ) -> Self {
+        let queue = turns.message_queue_service().clone();
         Self {
             store,
             execution,
+            sessions,
+            turns,
+            agent_metadata: Default::default(),
+            mutations: Default::default(),
             queue,
+            #[cfg(not(test))]
             resolver,
-
-            scope: Mutex::new((agent_protocol::SessionScanScope::All, None)),
+            #[cfg(test)]
+            resolver: Arc::new(RwLock::new(resolver)),
             changed: tokio::sync::broadcast::channel(128).0,
             gates: Default::default(),
             explicit_dispatch: Default::default(),
         }
+    }
+
+    pub(crate) fn set_agent_metadata(&self, store: Arc<dyn talos_store::agent::AgentStore>) {
+        *self
+            .agent_metadata
+            .write()
+            .expect("automation agent metadata lock") = Some(store);
+    }
+
+    pub(crate) fn agent_store(&self) -> Option<Arc<dyn talos_store::agent::AgentStore>> {
+        self.agent_metadata
+            .read()
+            .expect("automation agent metadata lock")
+            .clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_skill_resolver(&self, resolver: Arc<dyn AutomationSkillResolver>) {
+        *self.resolver.write().expect("skill resolver lock") = resolver;
+    }
+
+    fn skill_resolver(&self) -> Arc<dyn AutomationSkillResolver> {
+        #[cfg(not(test))]
+        {
+            self.resolver.clone()
+        }
+        #[cfg(test)]
+        {
+            self.resolver.read().expect("skill resolver lock").clone()
+        }
+    }
+
+    pub(crate) async fn write_lock(&self) -> tokio::sync::OwnedRwLockWriteGuard<()> {
+        self.mutations.clone().write_owned().await
     }
     pub(crate) fn subscribe_changed(
         &self,
@@ -182,7 +230,8 @@ impl SessionAutomationService {
         mode: AutomationMode,
         text: String,
     ) -> TalosResult<AgentUserInput> {
-        let selector = self.resolver.resolve(session, mode).await?;
+        let resolver = self.skill_resolver();
+        let selector = resolver.resolve(session, mode).await?;
         if selector.name.as_deref() != Some(mode.skill_name()) {
             return Err(TalosError::new(
                 ErrorCode::ServiceUnavailable,
@@ -227,7 +276,6 @@ impl SessionAutomationService {
     }
     pub(crate) async fn enqueue_loop(
         &self,
-        execution: &AgentExecutionDriver,
         session: &AgentContext,
         task: &SessionLoop,
     ) -> TalosResult<()> {
@@ -251,19 +299,17 @@ impl SessionAutomationService {
                 Err(error) => return Err(error),
             }
         }
-        self.enqueue_prepared_loop(execution, session, &claimed, input)
-            .await?;
+        self.enqueue_prepared_loop(session, &claimed, input).await?;
         self.emit(&session.session.session_id);
         Ok(())
     }
     async fn enqueue_prepared_loop(
         &self,
-        execution: &AgentExecutionDriver,
         session: &AgentContext,
         task: &SessionLoop,
         input: AgentUserInput,
     ) -> TalosResult<()> {
-        match execution.with_queue_write(|| {
+        match self.turns.with_queue_write(|| {
             self.queue.add_loop(
                 &session.session.session_id,
                 input,
@@ -369,104 +415,147 @@ impl SessionAutomationService {
     }
 }
 
-impl AgentExecutionDriver {
-    pub(crate) fn automation_service(&self) -> TalosResult<&SessionAutomationService> {
-        let store = self.execution_store.as_ref().ok_or_else(|| {
-            TalosError::new(
-                ErrorCode::ServiceUnavailable,
-                "Execution automation journal unavailable.",
-            )
-        })?;
-        Ok(self.automation.get_or_init(|| {
-            SessionAutomationService::new(
-                SqliteExecutionAutomationStore::new(store.clone()),
-                store.clone(),
-                self.message_queue.clone(),
-                Arc::new(super::skills::LocalSkills(self.environment.clone())),
-            )
-        }))
-    }
-}
-
-impl AgentExecutionDriver {
+impl SessionAutomationService {
     /// Preserve updated idle settings even when the Session has no automation.
     /// A binding alone does not create or schedule any automation.
-    pub(crate) async fn refresh_automation_context(
+    pub(crate) async fn refresh_context(
         &self,
-        binding: &crate::turns::BoundSession,
+        context: &AgentContext,
+        peer: &str,
         idle_refresh: bool,
     ) -> TalosResult<()> {
-        let context = binding.context();
         let id = &context.session.session_id;
-        if self.execution_store.is_none()
-            || !matches!(context.tree_identity, SessionTreeIdentity::Primary)
-        {
+        if !matches!(context.tree_identity, SessionTreeIdentity::Primary) {
             return Ok(());
         }
-        let policy = self.automation_service()?;
-        let Some((owner, previous, remote, peer)) = policy.store.binding(id).await? else {
-            if idle_refresh && policy.execution.session_scope(id).await?.is_some() {
-                let owner = binding
-                    .owner
-                    .as_ref()
-                    .unwrap_or(&context.session.workspace.user_id);
-                policy
-                    .store
-                    .register_session(owner, context, binding.owner.is_some(), &binding.peer)
+        let Some((owner, previous, remote, saved_peer)) = self.store.binding(id).await? else {
+            if idle_refresh && self.execution.session_scope(id).await?.is_some() {
+                let owner = &context.session.workspace.user_id;
+                self.store
+                    .register_session(owner, context, false, peer)
                     .await?;
             }
             return Ok(());
         };
-        if remote != binding.owner.is_some()
-            || binding
-                .owner
-                .as_ref()
-                .is_some_and(|actual| actual != &owner)
-        {
+        if remote {
             return Err(TalosError::authorization_denied());
         }
-        if &previous != context || peer != binding.peer {
-            policy
-                .store
-                .register_session(&owner, context, remote, &binding.peer)
+        if &previous != context || saved_peer != peer {
+            self.store
+                .register_session(&owner, context, remote, peer)
                 .await?;
         }
         Ok(())
     }
 
-    pub(crate) async fn prepare_automation_input(
+    pub(crate) async fn refresh_session_binding(
         &self,
-        params: &mut agent_protocol::AgentRunParams,
-    ) -> TalosResult<Option<AutomationMode>> {
-        if params.session_input.is_some()
-            || params.automation_origin.is_some()
-            || params.intent == agent_protocol::AgentRunIntent::RespondUserAction
-            || !matches!(params.context.tree_identity, SessionTreeIdentity::Primary)
-        {
-            return Ok(None);
+        session: &crate::automation::SessionRecord,
+    ) -> TalosResult<()> {
+        let automation = self.clone();
+        let before_commit: crate::turns::QueueBeforeCommit = Box::pin(async move {
+            let guard = automation.write_lock().await;
+            Ok(Box::new(guard) as Box<dyn Send>)
+        });
+        let context = self
+            .sessions
+            .build_prepared_agent_context(session, AgentTurnRef::new(&session.id, ""), None)
+            .await?;
+        let automation = self.clone();
+        let peer = self.turns.require_peer_id()?;
+        let hook_context = context.clone();
+        let hook: crate::turns::QueueBeforeCommit = Box::pin(async move {
+            let guard = automation.write_lock().await;
+            let validated = automation
+                .turns
+                .validate_local_session(hook_context.session.clone(), false)?;
+            let mut normalized = hook_context;
+            normalized.session = validated;
+            let bound = automation.turns.bind_session(normalized, &peer)?;
+            automation
+                .refresh_context(bound.context(), &bound.peer, true)
+                .await?;
+            Ok(Box::new(guard) as Box<dyn Send>)
+        });
+        drop(before_commit);
+        self.turns
+            .queue_command_with_hook(
+                session,
+                agent_protocol::QueueCommand::RefreshBinding,
+                Some(hook),
+            )
+            .await
+            .map(|_| ())
+    }
+
+    pub(crate) async fn settle_if_bound(&self, session_id: &str) -> TalosResult<()> {
+        if let Some((_, context, _, _)) = self.store.binding(session_id).await? {
+            self.settle_pending(&context).await?;
         }
-        let input = AgentUserInput {
-            content: params
-                .input
-                .blocks
-                .iter()
-                .filter_map(|block| match &block.content {
-                    AgentMessageBlockContent::UserContent(item) => Some(item.clone()),
-                    _ => None,
-                })
-                .collect(),
+        Ok(())
+    }
+
+    /// Watch automation snapshot changes for a Session without waking sleeping execution.
+    pub(crate) async fn watch(
+        &self,
+        session: crate::automation::SessionRecord,
+    ) -> tokio::sync::broadcast::Receiver<AutomationChangedNotification> {
+        let automation = self.clone();
+        let (tx, rx) = tokio::sync::broadcast::channel(8);
+        let ready = automation
+            .sessions
+            .ensure_execution_supported(&session.id)
+            .await
+            .is_ok();
+        let mut previous = if ready {
+            automation.snapshot(&session.id).await.ok()
+        } else {
+            None
         };
-        let Some(mode) = explicit_automation_mode(&input)? else {
-            return Ok(None);
-        };
-        let policy = self.automation_service()?;
-        let input = policy.normalize_activation(&params.context, input).await?;
-        params.input = agent_protocol::completed_agent_user_input(
-            &params.context.turn_id,
-            &params.input.message_id,
-            input,
-            params.input.created_at,
-        )?;
-        Ok(Some(mode))
+        tokio::spawn(async move {
+            let mut changes = automation.subscribe_changed();
+            loop {
+                if previous.is_none() {
+                    tokio::select! {
+                        _ = tx.closed() => return,
+                        _ = tokio::time::sleep(std::time::Duration::from_secs(5)) => {}
+                    }
+                    if automation
+                        .sessions
+                        .ensure_execution_supported(&session.id)
+                        .await
+                        .is_err()
+                    {
+                        continue;
+                    }
+                } else {
+                    loop {
+                        tokio::select! {
+                            _ = tx.closed() => return,
+                            recv = changes.recv() => match recv {
+                                Ok(change) if change.session_id == session.id => break,
+                                Ok(_) => continue,
+                                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => break,
+                                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                            }
+                        }
+                    }
+                }
+                let Ok(current) = automation.snapshot(&session.id).await else {
+                    previous = None;
+                    continue;
+                };
+                if previous.as_ref().is_none_or(|prev| prev != &current) {
+                    if !automation.turns.has_local_delivery(&session.id) {
+                        automation.turns.observe_execution(&session, u64::MAX);
+                    }
+                    let _ = tx.send(AutomationChangedNotification {
+                        session_id: session.id.clone(),
+                    });
+                }
+                previous = Some(current);
+            }
+        });
+        rx
     }
 }

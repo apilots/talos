@@ -4,8 +4,7 @@ use crate::turns::session_gate::SessionGate;
 use crate::turns::{
     AgentExecutionDriver, ExecutionCapabilities, LocalExecutionPort, LocalResourceBinder,
 };
-use agent_protocol::SessionScanScope;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use tokio_util::sync::CancellationToken;
 
@@ -19,8 +18,9 @@ pub struct ExecutionHost {
     pub(crate) resources: Option<crate::turns::resources::ResourceBindings>,
     pub(crate) finished: CancellationToken,
     pub(crate) kind: talos_error::SessionOwnerKind,
-    pub(crate) scan_scope: Mutex<agent_protocol::SessionScanScope>,
-    pub(crate) automation_started: std::sync::atomic::AtomicBool,
+    pub(crate) automation: OnceLock<Weak<crate::automation::SessionAutomationService>>,
+    pub(crate) scheduler_stop: CancellationToken,
+    pub(crate) scheduler: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
 impl ExecutionHost {
@@ -39,9 +39,6 @@ impl ExecutionHost {
 
     pub(crate) fn install_driver(self: &Arc<Self>, driver: AgentExecutionDriver) {
         let _ = self.driver.set(driver);
-        let scope = *self.scan_scope.lock().expect("automation scan scope");
-        self.set_automation_scan_scope(scope);
-        self.start_automation();
     }
 
     pub(crate) fn local_resources(&self) -> LocalResourceBinder {
@@ -78,41 +75,70 @@ impl ExecutionHost {
         self.finished.is_cancelled()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn has_automation_scheduler(&self) -> bool {
+        self.scheduler
+            .lock()
+            .expect("automation scheduler lock")
+            .as_ref()
+            .is_some_and(|handle| !handle.is_finished())
+    }
+
+    /// Stop the single Session automation scheduler and await any in-flight scan tick.
+    pub async fn stop_automation(&self) -> TalosResult<()> {
+        self.scheduler_stop.cancel();
+        let handle = self
+            .scheduler
+            .lock()
+            .expect("automation scheduler lock")
+            .take();
+        if let Some(handle) = handle {
+            if let Err(error) = handle.await {
+                if error.is_panic() {
+                    return Err(TalosError::internal_with_source(
+                        "Session automation scheduler task panicked.",
+                        error,
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub async fn shutdown(&self) -> TalosResult<()> {
         if let Some(driver) = self.driver.get() {
             driver.stop();
         }
         self.finished.cancel();
-        Ok(())
+        self.stop_automation().await
     }
 
-    pub fn set_automation_scan_scope(&self, scope: SessionScanScope) {
-        *self.scan_scope.lock().expect("automation scan scope") = scope;
-        if let Some(driver) = self.driver.get() {
-            driver.set_automation_scan_scope(scope);
-        }
-    }
-
-    pub(crate) fn start_automation(self: &Arc<Self>) {
-        if self
-            .automation_started
-            .swap(true, std::sync::atomic::Ordering::AcqRel)
-        {
+    pub(crate) fn start_automation(
+        self: &Arc<Self>,
+        automation: Arc<crate::automation::SessionAutomationService>,
+    ) {
+        let mut slot = self.scheduler.lock().expect("automation scheduler lock");
+        if self.finished.is_cancelled() || self.scheduler_stop.is_cancelled() || slot.is_some() {
             return;
         }
-        let weak = Arc::downgrade(self);
-        let stopped = self.finished.clone();
-        tokio::spawn(async move {
+        let weak_host = Arc::downgrade(self);
+        let weak_automation = Arc::downgrade(&automation);
+        let stopped = self.scheduler_stop.clone();
+        let handle = tokio::spawn(async move {
             let mut timer = tokio::time::interval(std::time::Duration::from_secs(1));
             timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             timer.tick().await;
             loop {
-                tokio::select! { _=stopped.cancelled()=>return,_=timer.tick()=>{} }
-                let Some(host) = weak.upgrade() else { return };
-                let Some(driver) = host.driver.get() else {
-                    continue;
+                tokio::select! {
+                    _ = stopped.cancelled() => return,
+                    _ = timer.tick() => {}
+                }
+                let (Some(host), Some(automation)) =
+                    (weak_host.upgrade(), weak_automation.upgrade())
+                else {
+                    return;
                 };
-                if let Err(error) = driver
+                if let Err(error) = automation
                     .scan_automation_at(&host.binder, chrono::Utc::now().timestamp())
                     .await
                 {
@@ -120,6 +146,7 @@ impl ExecutionHost {
                 }
             }
         });
+        *slot = Some(handle);
     }
 }
 
@@ -143,6 +170,29 @@ impl LocalExecutionPort for ExecutionHost {
     fn child_resources(&self, parent: agent_protocol::AgentSessionContext) -> LocalResourceBinder {
         ExecutionHost::child_resources(self, parent)
     }
+
+    fn install_automation(&self, automation: Weak<crate::automation::SessionAutomationService>) {
+        let _ = self.automation.set(automation);
+    }
+
+    fn session_automation(&self) -> TalosResult<Arc<crate::automation::SessionAutomationService>> {
+        self.automation
+            .get()
+            .and_then(Weak::upgrade)
+            .ok_or_else(|| {
+                TalosError::new(
+                    ErrorCode::ServiceUnavailable,
+                    "Session automation is unavailable.",
+                )
+            })
+    }
+
+    fn start_automation(
+        self: Arc<Self>,
+        automation: Arc<crate::automation::SessionAutomationService>,
+    ) {
+        ExecutionHost::start_automation(&self, automation);
+    }
 }
 
 impl Drop for ExecutionHost {
@@ -150,6 +200,7 @@ impl Drop for ExecutionHost {
         if let Some(driver) = self.driver.get() {
             driver.stop();
         }
+        self.scheduler_stop.cancel();
         self.finished.cancel();
     }
 }
@@ -196,8 +247,9 @@ impl crate::computer::ExecutionRuntime {
             resources: Some(self.resource_bindings.clone()),
             finished: CancellationToken::new(),
             kind: session_kind,
-            scan_scope: Mutex::new(agent_protocol::SessionScanScope::All),
-            automation_started: std::sync::atomic::AtomicBool::new(false),
+            automation: OnceLock::new(),
+            scheduler_stop: CancellationToken::new(),
+            scheduler: Mutex::new(None),
         });
         let host_port: Arc<dyn LocalExecutionPort> = host.clone();
         self.resource_bindings

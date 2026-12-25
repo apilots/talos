@@ -479,9 +479,6 @@ async fn automation_settlement_warning_preserves_usage_cleanup_and_queued_work()
     let execution = Arc::new(RecordingAgentExecution::default());
     let (service, _, store, queue) =
         test_service_with_storage(execution.clone(), storage.clone()).await;
-    service
-        .install_automation(store.automation_store())
-        .unwrap();
     create_test_session_record(&service, store.clone()).await;
     let identity = AgentTurnRef::new("s1", "recovered-turn");
     let mut original = test_user_input("Original work");
@@ -607,9 +604,6 @@ async fn explicit_automation_without_registration_keeps_completion_and_publishes
         });
         let (service, timeline, store, queue) =
             test_service_with_storage(execution.clone(), storage).await;
-        service
-            .install_automation(store.automation_store())
-            .unwrap();
         create_test_session_record(&service, store.clone()).await;
         let mut input = test_user_input("Register this task");
         input.content.push(AgentUserContent::SkillSelection {

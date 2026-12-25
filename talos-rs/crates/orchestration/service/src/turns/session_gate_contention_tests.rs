@@ -227,7 +227,11 @@ async fn build_contention_harness(
     store.insert_session_record(&record).await.unwrap();
     service.set_coordinator_id(peer.clone());
     let runtime_handle = crate::test_support::automation::AutomationHarness::new(
-        service.turns().execution.clone(),
+        service.turns().clone(),
+        service
+            .session_automation
+            .clone()
+            .expect("contention harness automation"),
         peer,
     );
     let runtime: crate::test_support::runtime::TestRuntimeSlot = Default::default();

@@ -1,16 +1,23 @@
 use super::*;
 use crate::turns::QueueResourceBinder;
 use agent_protocol::{AutomationCommand, AutomationCommandAction as Action, AutomationReply};
-impl AgentExecutionDriver {
+
+impl SessionAutomationService {
+    #[cfg(test)]
     pub(crate) async fn automation_command(
         &self,
         mut context: AgentContext,
         command: AutomationCommand,
     ) -> TalosResult<AutomationReply> {
-        let peer = self.require_peer_id()?;
-        Self::validate_coordinator_id(&peer)?;
-        context.session = self.validate_local_session(context.session, false)?;
-        let binder = self.default_binder();
+        let peer = self.turns.require_peer_id()?;
+        if uuid::Uuid::parse_str(&peer).is_err() {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Agent request is invalid",
+            ));
+        }
+        context.session = self.turns.validate_local_session(context.session, false)?;
+        let binder = self.turns.default_binder();
         let bind: QueueResourceBinder = Arc::new(move |session, _| binder(session));
         self.automation(context, &peer, bind, command).await
     }
@@ -26,24 +33,23 @@ impl AgentExecutionDriver {
         // Sleep takes the exclusive guard while collecting a wake deadline.
         // Watches and snapshots cannot delay it.
         let _mutation = if matches!(action, Action::Execute(_)) {
-            Some(self.automation_mutations.read().await)
+            Some(self.mutations.read().await)
         } else {
             None
         };
         let id = &context.session.session_id;
-        self.authorize_queue(&context.session)?;
+        self.turns.authorize_queue(&context.session)?;
         if owner.is_empty() || !matches!(context.tree_identity, SessionTreeIdentity::Primary) {
             return Err(TalosError::authorization_denied());
         }
         let remote = false;
-        let policy = self.automation_service()?;
-        if policy.execution.is_retired(id).await? {
+        if self.execution.is_retired(id).await? {
             return Err(TalosError::new(
                 ErrorCode::SessionNotFound,
                 "Session retired.",
             ));
         }
-        if let Some((saved, previous, registered, _)) = policy.store.binding(id).await? {
+        if let Some((saved, previous, registered, _)) = self.store.binding(id).await? {
             if saved != owner
                 || registered != remote
                 || previous.session.provider_kind != context.session.provider_kind
@@ -60,8 +66,8 @@ impl AgentExecutionDriver {
             Action::Snapshot => {}
             Action::Watch(seen) => {
                 // Subscribe before reading. A disconnected subscriber retains no Session state.
-                let mut changes = policy.subscribe_changed();
-                if snapshot_revision(&policy.snapshot(id).await?)? == seen {
+                let mut changes = self.subscribe_changed();
+                if snapshot_revision(&self.snapshot(id).await?)? == seen {
                     let _ = tokio::time::timeout(std::time::Duration::from_secs(5), async {
                         while let Ok(change) = changes.recv().await {
                             if change.session_id == *id {
@@ -71,15 +77,15 @@ impl AgentExecutionDriver {
                     })
                     .await;
                 }
-                self.authorize_queue(&context.session)?;
+                self.turns.authorize_queue(&context.session)?;
             }
             Action::List(request) => {
                 if request.session_id.as_ref().is_some_and(|key| key != id) {
                     return Err(TalosError::authorization_denied());
                 }
-                list = Some(policy.store.list(&owner, remote, &request).await?);
+                list = Some(self.store.list(&owner, remote, &request).await?);
             }
-            Action::Execute(action) if self.management_targets.is_some() => {
+            Action::Execute(action) if self.turns.is_management_only() => {
                 if !matches!(
                     &action,
                     AutomationAction::Goal {
@@ -97,8 +103,7 @@ impl AgentExecutionDriver {
                     return Err(TalosError::authorization_denied());
                 }
                 result = Some(
-                    policy
-                        .execute(self, &context, action, AutomationCaller::User)
+                    self.execute(&context, action, AutomationCaller::User)
                         .await?,
                 );
             }
@@ -106,26 +111,24 @@ impl AgentExecutionDriver {
                 // An in-flight Turn keeps its admitted authority. Once idle,
                 // prefer the authenticated settings over an older queue handle.
                 let binding = if self
+                    .turns
                     .durable_state(&context.session)
                     .await?
                     .active_turn
                     .is_some()
                 {
-                    self.automation_binding(context.clone(), peer)?
+                    self.turns.reuse_or_bind_session(context.clone(), peer)?
                 } else {
-                    self.bind_session(context.clone(), peer)?
+                    self.turns.bind_session(context.clone(), peer)?
                 };
-                policy
-                    .store
+                self.store
                     .register_session(&owner, binding.context(), remote, &binding.peer)
                     .await?;
-                policy.select(id);
                 result = Some(self.execute_user(&binding, &bind, action).await?);
-                self.notify_queue(id);
+                self.turns.notify_queue(id);
             }
-            Action::Select => policy.select(id),
         }
-        let snapshot = policy.snapshot(id).await?;
+        let snapshot = self.snapshot(id).await?;
         let revision = snapshot_revision(&snapshot)?;
         Ok(AutomationReply {
             snapshot,

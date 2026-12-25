@@ -8,32 +8,15 @@ use talos_types::SessionInfo;
 
 use super::queue::QueueRoute;
 use super::AgentExecutionDriver;
-use crate::automation::AutomationRoute;
 use crate::ServiceResult;
 use crate::TalosService;
 
 #[derive(Clone)]
 pub(crate) struct TurnService {
     pub(crate) execution: AgentExecutionDriver,
-    pub(crate) automation: Arc<std::sync::OnceLock<AutomationRoute>>,
     pub(crate) message_queue: QueueRoute,
     pub(super) execution_gate: Arc<KeyedLocks>,
     session_owner: Arc<std::sync::RwLock<Option<talos_run_control::SessionOwner>>>,
-    pub(crate) scan_policy: Arc<std::sync::RwLock<SessionScanPolicy>>,
-}
-
-pub(crate) struct SessionScanPolicy {
-    pub(crate) scope: agent_protocol::SessionScanScope,
-    pub(crate) selected_session: Option<String>,
-}
-
-impl Default for SessionScanPolicy {
-    fn default() -> Self {
-        Self {
-            scope: agent_protocol::SessionScanScope::All,
-            selected_session: None,
-        }
-    }
 }
 
 impl TurnService {
@@ -50,10 +33,11 @@ impl TurnService {
         self.execution.deliver_through(&context, Some(cutoff)).await
     }
 
-    pub(crate) async fn clear_session(
+    pub(crate) async fn clear_session_with_hook(
         &self,
         session: SessionRecord,
         expected: talos_types::SessionHistoryCursor,
+        before_clear: Option<super::MaintenanceBeforeCommit>,
     ) -> TalosResult<SessionInfo> {
         let context = self
             .execution
@@ -61,7 +45,12 @@ impl TurnService {
             .build_agent_session_context(&session)
             .await?;
         self.execution
-            .maintain_session(context, expected, super::SessionMaintenance::Clear)
+            .maintain_session(
+                context,
+                expected,
+                super::SessionMaintenance::Clear,
+                before_clear,
+            )
             .await?;
         let record = self.execution.sessions.resolve_settings(session).await?;
         self.execution.sessions.session_info(&record).await
@@ -78,7 +67,7 @@ impl TurnService {
             .build_agent_session_context(session)
             .await?;
         self.execution
-            .maintain_session(context, expected, super::SessionMaintenance::Retire)
+            .maintain_session(context, expected, super::SessionMaintenance::Retire, None)
             .await
     }
 
@@ -166,11 +155,133 @@ impl TurnService {
         Self {
             message_queue: QueueRoute::new(),
             execution,
-            automation: Default::default(),
             execution_gate,
             session_owner,
-            scan_policy: Default::default(),
         }
+    }
+
+    pub(crate) fn message_queue_service(&self) -> &super::queue::SessionMessageQueueService {
+        &self.execution.message_queue
+    }
+
+    pub(crate) fn with_queue_write<T>(
+        &self,
+        operation: impl FnOnce() -> TalosResult<T>,
+    ) -> TalosResult<T> {
+        self.execution.with_queue_write(operation)
+    }
+
+    pub(crate) fn notify_queue(&self, session_id: &str) {
+        self.execution.notify_queue(session_id);
+    }
+
+    pub(crate) fn supports_binding_refresh(&self) -> bool {
+        self.execution.supports_binding_refresh()
+    }
+
+    pub(crate) fn is_management_only(&self) -> bool {
+        self.execution.management_targets.is_some()
+    }
+
+    pub(crate) fn require_peer_id(&self) -> TalosResult<String> {
+        self.execution.require_peer_id()
+    }
+
+    pub(crate) fn validate_local_session(
+        &self,
+        session: agent_protocol::AgentSessionContext,
+        require_live_harness: bool,
+    ) -> TalosResult<agent_protocol::AgentSessionContext> {
+        self.execution
+            .validate_local_session(session, require_live_harness)
+    }
+
+    pub(crate) fn authorize_queue(
+        &self,
+        session: &agent_protocol::AgentSessionContext,
+    ) -> TalosResult<()> {
+        self.execution.authorize_queue(session)
+    }
+
+    pub(crate) async fn durable_state(
+        &self,
+        session: &agent_protocol::AgentSessionContext,
+    ) -> TalosResult<agent_protocol::SessionExecutionState> {
+        self.execution.durable_state(session).await
+    }
+
+    pub(crate) fn reuse_or_bind_session(
+        &self,
+        context: agent_protocol::AgentContext,
+        peer: &str,
+    ) -> TalosResult<Arc<super::BoundSession>> {
+        self.execution.reuse_or_bind_session(context, peer)
+    }
+
+    pub(crate) fn bind_session(
+        &self,
+        context: agent_protocol::AgentContext,
+        peer: &str,
+    ) -> TalosResult<Arc<super::BoundSession>> {
+        self.execution.bind_session(context, peer)
+    }
+
+    pub(crate) fn default_binder(&self) -> super::LocalResourceBinder {
+        self.execution.default_binder()
+    }
+
+    pub(crate) fn active_caller_peer(
+        &self,
+        session: &agent_protocol::AgentSessionContext,
+        caller: &talos_types::AgentCaller,
+    ) -> TalosResult<String> {
+        self.execution.active_caller_peer(session, caller)
+    }
+
+    pub(crate) fn child_parent(
+        &self,
+        caller: &agent_protocol::AgentSessionContext,
+        peer: &str,
+    ) -> TalosResult<Arc<super::BoundSession>> {
+        self.execution.child_parent(caller, peer)
+    }
+
+    pub(crate) async fn start_bound_input(
+        &self,
+        binding: &Arc<super::BoundSession>,
+        bind: &super::QueueResourceBinder,
+        input: talos_types::AgentUserInput,
+        origin: Option<talos_types::AutomationTurnOrigin>,
+        queued_message_id: Option<&str>,
+        before_commit: Option<super::TurnBeforeCommit>,
+    ) -> TalosResult<talos_types::StartTurnResponse> {
+        self.execution
+            .submit_local_input(
+                binding,
+                bind,
+                input,
+                origin,
+                super::queue::LocalInputSource::Queue(queued_message_id),
+                before_commit,
+            )
+            .await
+    }
+
+    pub(crate) async fn lock_queue_dispatch(
+        &self,
+        session_id: &str,
+    ) -> super::queue::QueueDispatchLock {
+        self.execution.lock_queue_dispatch(session_id).await
+    }
+
+    pub(crate) async fn dispatch_user_queue_if_head(
+        &self,
+        binding: &Arc<super::BoundSession>,
+        bind: &super::QueueResourceBinder,
+    ) -> TalosResult<bool> {
+        self.execution
+            .dispatch_user_queue_if_head(binding, bind)
+            .await
     }
 
     pub(crate) fn set_session_owner(&self, owner: talos_run_control::SessionOwner) {
@@ -192,28 +303,6 @@ impl TurnService {
         self.session_owner()
             .map(|owner| owner.pin(session_id))
             .transpose()
-    }
-
-    pub(crate) fn set_session_scan_scope(&self, scope: agent_protocol::SessionScanScope) {
-        self.scan_policy
-            .write()
-            .expect("Session scan policy lock")
-            .scope = scope;
-    }
-
-    pub(crate) fn background_scan_enabled(&self) -> bool {
-        self.scan_policy
-            .read()
-            .expect("Session scan policy lock")
-            .scope
-            != agent_protocol::SessionScanScope::Disabled
-    }
-
-    pub(crate) fn select_session_for_scan(&self, session_id: &str) {
-        let mut policy = self.scan_policy.write().expect("Session scan policy lock");
-        if policy.scope == agent_protocol::SessionScanScope::Selected {
-            policy.selected_session = Some(session_id.to_owned());
-        }
     }
 
     #[cfg(test)]

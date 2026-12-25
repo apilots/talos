@@ -342,6 +342,7 @@ impl AgentExecutionDriver {
         session: AgentSessionContext,
         expected: talos_types::SessionHistoryCursor,
         operation: SessionMaintenance,
+        before_clear: Option<super::MaintenanceBeforeCommit>,
     ) -> TalosResult<()> {
         let peer = self.require_peer_id()?;
         Self::validate_coordinator_id(&peer)?;
@@ -365,18 +366,9 @@ impl AgentExecutionDriver {
             .map(|owner| owner.pin(&session.session_id))
             .transpose()?;
         let cursor = self.durable_state(&session).await?.into_idle_cursor()?;
-        let clear_guard = if matches!(operation, SessionMaintenance::Clear) {
-            Some(self.automation_mutations.write().await)
-        } else {
-            None
-        };
         let _reservation = self.session_gate.maintenance(&session, &peer, &cursor)?;
-        if clear_guard.is_some() {
-            if let Some(policy) = self.automation.get() {
-                if let Some((_, context, _, _)) = policy.store.binding(&session.session_id).await? {
-                    policy.settle_pending(&context).await?;
-                }
-            }
+        if let Some(check) = before_clear {
+            check.await?;
         }
         let result = match (&operation, self.harness(&session_instance_key(&session))) {
             (SessionMaintenance::Clear, Ok(harness)) => {
@@ -415,8 +407,6 @@ impl AgentExecutionDriver {
         result?;
         if matches!(operation, SessionMaintenance::Retire) {
             self.forget_queue(&session.session_id)?;
-        } else if let Some(policy) = self.automation.get() {
-            policy.forget_session_dispatch(&session.session_id);
         }
         if let Some(store) = &self.execution_store {
             let saved = store

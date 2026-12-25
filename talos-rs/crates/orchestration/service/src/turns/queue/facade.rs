@@ -13,7 +13,49 @@ impl TalosService {
         if !matches!(command, QueueCommand::List) {
             self.sessions.ensure_execution_supported(id).await?;
         }
-        self.turns.queue_command(&session, command).await
+        let (command, before_commit) = match command {
+            QueueCommand::Add(input) => {
+                let (input, hook) = self.prepare_queue_automation(&session, input, None).await?;
+                (QueueCommand::Add(input), hook)
+            }
+            QueueCommand::Update { message_id, input } => {
+                let (input, hook) = self
+                    .prepare_queue_automation(&session, input, Some(message_id.clone()))
+                    .await?;
+                (QueueCommand::Update { message_id, input }, hook)
+            }
+            other => (other, None),
+        };
+        self.turns
+            .queue_command_with_hook(&session, command, before_commit)
+            .await
+    }
+
+    async fn prepare_queue_automation(
+        &self,
+        session: &talos_store::session::SessionRecord,
+        mut input: AgentUserInput,
+        own_message: Option<String>,
+    ) -> ServiceResult<(AgentUserInput, Option<crate::turns::QueueBeforeCommit>)> {
+        if explicit_automation_mode(&input)?.is_none() {
+            return Ok((input, None));
+        }
+        let automation = self.automation()?.clone();
+        let context = self
+            .sessions
+            .build_prepared_agent_context(session, AgentTurnRef::new(&session.id, ""), None)
+            .await?;
+        input = automation.normalize_activation(&context, input).await?;
+        let session_id = session.id.clone();
+        let normalized = input.clone();
+        let hook: crate::turns::QueueBeforeCommit = Box::pin(async move {
+            let guard = automation.lock(&session_id).await;
+            automation
+                .validate_user_input(&session_id, &normalized, own_message.as_deref())
+                .await?;
+            Ok(Box::new(guard) as Box<dyn Send>)
+        });
+        Ok((input, Some(hook)))
     }
     pub async fn add_queued_message(
         &self,

@@ -43,6 +43,15 @@ impl TurnService {
         session: &SessionRecord,
         command: QueueCommand,
     ) -> TalosResult<QueueReply> {
+        self.queue_command_with_hook(session, command, None).await
+    }
+
+    pub(crate) async fn queue_command_with_hook(
+        &self,
+        session: &SessionRecord,
+        command: QueueCommand,
+        before_commit: Option<crate::turns::QueueBeforeCommit>,
+    ) -> TalosResult<QueueReply> {
         let steer = matches!(command, QueueCommand::Steer { .. });
         let id = &session.id;
         let context = self
@@ -53,7 +62,7 @@ impl TurnService {
         let scope = context.session.clone();
         let reply = self
             .execution
-            .message_queue_command(context, command)
+            .message_queue_command_with_hook(context, command, before_commit)
             .await?;
         self.message_queue.publish(id, reply.queue.revision);
         let observe = reply.started.is_some() || (reply.active && !reply.queue.messages.is_empty());

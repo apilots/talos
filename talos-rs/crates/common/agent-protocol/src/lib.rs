@@ -91,5 +91,3 @@ mod failure;
 pub use failure::AgentRunFailure;
 mod desktop_transport;
 pub use desktop_transport::{validate_binding, DesktopTransport};
-mod session_scan_scope;
-pub use session_scan_scope::SessionScanScope;

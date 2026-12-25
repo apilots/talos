@@ -14,6 +14,12 @@ impl TalosService {
         self.nodes
             .validate_environment_node(talos_types::LOCAL_COMPUTER_ID)
             .await?;
+        if let Some(automation) = &self.session_automation {
+            if self.turns.supports_binding_refresh() {
+                automation.refresh_session_binding(record).await?;
+                return Ok(crate::turns::SettingsRefreshOutcome::Refreshed);
+            }
+        }
         self.turns.refresh_settings_binding(record).await
     }
 
@@ -166,7 +172,18 @@ impl TalosService {
         let session = self.access.load_session_binding(actor, session_id).await?;
         self.ensure_session_execution_ready(&session).await?;
         let _ownership = self.turns.pin_session(session_id)?;
-        self.turns
+        let _automation_write = match self.session_automation.as_ref() {
+            Some(automation) => Some(automation.write_lock().await),
+            None => None,
+        };
+        let before_clear: Option<crate::turns::MaintenanceBeforeCommit> =
+            self.session_automation.clone().map(|automation| {
+                let id = session.id.clone();
+                Box::pin(async move { automation.settle_if_bound(&id).await })
+                    as crate::turns::MaintenanceBeforeCommit
+            });
+        let cleared = self
+            .turns
             .run_session_maintenance(session_id, || async {
                 let _execution_guard = self
                     .execution_gate
@@ -174,9 +191,15 @@ impl TalosService {
                     .write_owned()
                     .await;
                 let cursor = self.turns.prepare_session_destruction(&session).await?;
-                self.turns.clear_session(session, cursor).await
+                self.turns
+                    .clear_session_with_hook(session, cursor, before_clear)
+                    .await
             })
-            .await
+            .await?;
+        if let Some(automation) = &self.session_automation {
+            automation.forget_session_dispatch(session_id);
+        }
+        Ok(cleared)
     }
 
     pub async fn close_session(&self, actor: &Actor, session_id: &str) -> ServiceResult<()> {

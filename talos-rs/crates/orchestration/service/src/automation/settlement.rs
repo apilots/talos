@@ -1,4 +1,5 @@
 use super::*;
+use talos_agent_api::AgentMessageBlockContent;
 
 const DEFAULT_GOAL_MAX_RUNTIME_SECONDS: i64 = 24 * 60 * 60;
 
@@ -221,7 +222,6 @@ impl SessionAutomationService {
 
     pub(crate) async fn scan(
         &self,
-        execution: &AgentExecutionDriver,
         session: &AgentContext,
         now: i64,
         ownership: Option<&talos_run_control::SessionLease>,
@@ -238,7 +238,7 @@ impl SessionAutomationService {
             .filter(|l| l.status == LoopStatus::Active)
         {
             if task.next_due_at.is_some_and(|due| due <= now) {
-                self.enqueue_loop(execution, session, &task).await?;
+                self.enqueue_loop(session, &task).await?;
             }
         }
         Ok(())

@@ -49,6 +49,10 @@ pub struct TalosService {
     pub files: Arc<FileGateway>,
     pub(crate) execution_gate: Arc<agent_protocol::KeyedLocks>,
     pub(crate) native_jobs: Arc<std::sync::OnceLock<Arc<crate::automation::NativeJobService>>>,
+    pub(crate) session_automation: Option<Arc<crate::automation::SessionAutomationService>>,
+    pub(crate) product_automation:
+        Arc<std::sync::OnceLock<talos_store::automation::goal_loop::SqliteAutomationStore>>,
+    pub(crate) execution_host: Option<Arc<dyn crate::turns::LocalExecutionPort>>,
 }
 
 impl TalosService {
@@ -75,13 +79,11 @@ impl TalosService {
         self.sessions.set_session_owner(owner);
     }
 
-    /// Configure product scheduling independently of the local runtime fence.
-    pub fn set_session_scan_scope(&self, scope: agent_protocol::SessionScanScope) {
-        self.turns.set_session_scan_scope(scope);
-    }
-
-    pub fn background_scan_enabled(&self) -> bool {
-        self.turns.background_scan_enabled()
+    pub fn start_session_automation(&self) -> ServiceResult<()> {
+        if let (Some(host), Some(automation)) = (&self.execution_host, &self.session_automation) {
+            host.clone().start_automation(automation.clone());
+        }
+        Ok(())
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -183,15 +185,29 @@ impl TalosService {
             &capabilities,
         );
         let execution_host = capabilities.host.clone();
+        let execution_store = capabilities.execution_store.clone();
+        let environment = capabilities.environment.clone();
         let execution = crate::turns::AgentExecutionDriver::new(
             capabilities,
             event_service.clone(),
             sessions.clone(),
         );
-        if let Some(host) = execution_host {
-            host.install_execution_driver(execution.clone());
+        if let Some(host) = &execution_host {
+            host.clone().install_execution_driver(execution.clone());
         }
         let turns = TurnService::new(execution, execution_gate.clone()).shared();
+        let session_automation = execution_store.map(|store| {
+            Arc::new(crate::automation::SessionAutomationService::new(
+                talos_store::SqliteExecutionAutomationStore::new(store.clone()),
+                store,
+                sessions.clone(),
+                turns.clone(),
+                crate::automation::local_skills(environment),
+            ))
+        });
+        if let (Some(host), Some(automation)) = (&execution_host, &session_automation) {
+            host.install_automation(Arc::downgrade(automation));
+        }
         let files = Arc::new(FileGateway::new(
             base_config.storage.files.limits.clone(),
             access.clone(),
@@ -202,6 +218,9 @@ impl TalosService {
             file_previews: Default::default(),
             management_host: Default::default(),
             native_jobs: Default::default(),
+            session_automation,
+            product_automation: Default::default(),
+            execution_host,
             oauth_relay_origin: base_config.cloud.agent_base_url.clone(),
             runtime_policy: talos_types::RuntimePolicy::SharedServer,
             oauth_routes: Arc::default(),

@@ -276,13 +276,6 @@ impl AgentExecutionDriver {
         {
             hook(identity).await;
         }
-        if let Some(policy) = self.automation.get() {
-            if let Ok(binding) = self.session_gate.active_binding(&identity.session_id) {
-                if let Err(error) = policy.settle_pending(binding.context()).await {
-                    talos_logging::report_error(&error);
-                }
-            }
-        }
         self.session_gate.cleaned(identity)?;
         let finished = matches!(settlement, AgentRunSettlement::Finished { .. });
         if finished || !harness.capabilities().durable_continuation {
