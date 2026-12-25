@@ -67,6 +67,7 @@ jobs:
           python3 -m unittest discover -s .github/scripts -p '*_test.py'
           python3 -m py_compile .github/scripts/ci_*.py .github/scripts/pr_change_scope.py
           python3 scripts/check_spec_registry.py --base "${{ steps.range.outputs.base }}"
+          python3 scripts/check_postmortems.py
           python3 scripts/check_error_contract.py
           scripts/check-commit-message-tests.sh
           scripts/generate-release-notes-tests.sh
@@ -116,6 +117,12 @@ jobs:
         run: >-
           python3 scripts/check_changed_files.py
           --base "${{ steps.range.outputs.base }}"
+          --head "${{ steps.range.outputs.head }}"
+
+      - name: Match changed files to postmortems
+        run: >-
+          python3 scripts/check_postmortems.py
+          --match-changed "${{ steps.range.outputs.base }}"
           --head "${{ steps.range.outputs.head }}"
 
       - name: Validate Server Compose examples without starting containers
