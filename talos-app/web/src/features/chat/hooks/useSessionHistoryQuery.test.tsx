@@ -19,11 +19,11 @@ function harness() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0, gcTime: 0 } } });
   return createQueryWrapper(client);
 }
-function page(seq: number, nextCursor: string | null): SessionHistoryResponse {
+function page(seq: number, nextCursor: string | null, historyGeneration = 0): SessionHistoryResponse {
   const value = sessionHistory([]);
   value.data[0].completedEventSeq = seq;
   value.data[0].identity.turnId = `turn-${seq}`;
-  return { ...value, nextCursor, lastStableEventId: `ev_${seq}` };
+  return { ...value, historyGeneration, nextCursor, lastStableEventId: `ev_${seq}` };
 }
 it("recovers the initial live replay cursor after a transient timeout", async () => {
   mocks.read.mockRejectedValueOnce(new TalosApiError({ code: "timeout", message: "Timeout", localization: null }))
@@ -100,9 +100,9 @@ it("discards retained history when clear removes the previous terminal", async (
   mocks.read.mockResolvedValueOnce(page(20, "old"));
   const { result } = renderHook(() => useSessionHistoryQuery("session-1"), { wrapper: harness() });
   await waitFor(() => expect(result.current.isSuccess).toBe(true));
-  mocks.read.mockResolvedValueOnce({ data: [], nextCursor: null, lastStableEventId: null });
+  mocks.read.mockResolvedValueOnce({ historyGeneration: 1, data: [], nextCursor: null, lastStableEventId: null });
   await act(() => result.current.refetch());
-  await waitFor(() => expect(result.current.data).toEqual({ data: [], nextCursor: null, lastStableEventId: null }));
+  await waitFor(() => expect(result.current.data).toEqual({ historyGeneration: 1, data: [], nextCursor: null, lastStableEventId: null }));
 });
 it("keeps live readiness after a background refresh fails", async () => {
   mocks.read.mockResolvedValueOnce(page(20, "old"));
@@ -118,7 +118,7 @@ it("ignores an older page that completes after clear replaced the cached boundar
   let finishOlder!: (value: SessionHistoryResponse) => void;
   mocks.read.mockResolvedValueOnce(page(20, "old"))
     .mockImplementationOnce(() => new Promise(resolve => { finishOlder = resolve; }))
-    .mockResolvedValueOnce({ data: [], nextCursor: null, lastStableEventId: null });
+    .mockResolvedValueOnce({ historyGeneration: 1, data: [], nextCursor: null, lastStableEventId: null });
   const { result } = renderHook(() => useSessionHistoryQuery("session-1"), { wrapper: harness() });
   await waitFor(() => expect(result.current.isSuccess).toBe(true));
   act(() => result.current.fetchNextPage());
@@ -167,7 +167,7 @@ it("loads another Session's older page while the previous Session's request is p
 it("discards an older-page error when clear replaces its cached boundary", async () => {
   mocks.read.mockResolvedValueOnce(page(20, "older"))
     .mockRejectedValueOnce(new Error("older unavailable"))
-    .mockResolvedValueOnce(page(40, null));
+    .mockResolvedValueOnce(page(40, null, 1));
   const { result } = renderHook(() => useSessionHistoryQuery("session-1"), { wrapper: harness() });
   await waitFor(() => expect(result.current.isSuccess).toBe(true));
   act(() => result.current.fetchNextPage());
@@ -188,22 +188,23 @@ it("bounds a refresh and keeps all earlier Turns reachable through paging", asyn
     .mockResolvedValueOnce(page(80, "page-4"))
     .mockResolvedValueOnce(page(70, null));
   await act(() => result.current.refetch());
-  await waitFor(() => expect(result.current.data).toEqual(page(100, "page-2")));
+  await waitFor(() => expect(result.current.data?.data.map(turn => turn.completedEventSeq)).toEqual([10, 100]));
+  expect(result.current.data?.nextCursor).toBe("page-2");
   expect(mocks.read).toHaveBeenCalledTimes(4);
-  for (const count of [2, 3, 4]) {
+  for (const count of [3, 4, 5]) {
     act(() => result.current.fetchNextPage());
     await waitFor(() => expect(result.current.data?.data).toHaveLength(count));
   }
-  expect(result.current.data?.data.map(turn => turn.completedEventSeq)).toEqual([70, 80, 90, 100]);
+  expect(result.current.data?.data.map(turn => turn.completedEventSeq)).toEqual([10, 70, 80, 90, 100]);
 });
 
 it("keeps only the newest page when a replacement generation ends without overlap", async () => {
   mocks.read.mockResolvedValueOnce(page(10, null));
   const { result } = renderHook(() => useSessionHistoryQuery("session-1"), { wrapper: harness() });
   await waitFor(() => expect(result.current.isSuccess).toBe(true));
-  mocks.read.mockResolvedValueOnce(page(100, "page-2")).mockResolvedValueOnce(page(90, null));
+  mocks.read.mockResolvedValueOnce(page(100, "page-2", 1));
   await act(() => result.current.refetch());
-  await waitFor(() => expect(result.current.data).toEqual(page(100, "page-2")));
+  await waitFor(() => expect(result.current.data).toEqual(page(100, "page-2", 1)));
 });
 
 it("rejects an in-flight older page after clear bumps historyGeneration even when the new generation has the same boundary seq", async () => {
@@ -278,7 +279,26 @@ it("preserves the server nextCursor to the gap when a concurrent terminal arrive
   cache = appendHistoryTurn(cache, page(20, null).data[0], "ev_20");
   resolveFirst(page(100, "page-2"));
   const refreshed = await pending;
-  expect(refreshed.data.map(t => t.completedEventSeq)).toEqual([100]);
+  expect(refreshed.data.map(t => t.completedEventSeq)).toEqual([10, 20, 100]);
   expect(refreshed.nextCursor).toBe("page-2");
   expect(refreshed.lastStableEventId).toBe("ev_100");
+});
+
+
+it("keeps same-generation history after an empty read without any concurrent append", async () => {
+  const cache = { ...page(20, null), data: [page(10, null).data[0], page(20, null).data[0]] };
+  mocks.read.mockResolvedValueOnce({ historyGeneration: 0, data: [], nextCursor: null, lastStableEventId: null });
+  expect(await refreshSessionHistory("session-1", undefined, () => cache)).toEqual(cache);
+});
+
+it("initial read preserves the cursor into a gap despite an earlier concurrent terminal", async () => {
+  const state: { cache?: SessionHistoryResponse } = {};
+  let finish!: (value: SessionHistoryResponse) => void;
+  mocks.read.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const reading = refreshSessionHistory("session-1", undefined, () => state.cache);
+  state.cache = appendHistoryTurn(undefined, page(20, null).data[0], "ev_20");
+  finish(page(100, "p2"));
+  const result = await reading;
+  expect(result.data.map(turn => turn.completedEventSeq)).toEqual([20, 100]);
+  expect(result.nextCursor).toBe("p2");
 });

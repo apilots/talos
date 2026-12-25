@@ -139,6 +139,10 @@ pub struct RecoverTimelineResponse {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SessionActiveTurnResponse {
+    /// Durable Session history generation; changes only when history is reset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub history_generation: Option<u64>,
     pub active_turn: Option<ActiveTurnSnapshot>,
     /// Latest terminal Turn covered by the captured running offset (or idle tail).
     /// Parallel History reads must cover this position before restoring the Turn.

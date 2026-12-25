@@ -167,15 +167,6 @@ export function resolveRowKey(
   return lookup.fallbackId;
 }
 
-export function isClientMessageBoundToCommitted(
-  ledger: RowIdentityLedger | undefined,
-  clientMessageId: string | undefined,
-): boolean {
-  if (!ledger || !clientMessageId) return false;
-  const rowKey = ledger.byClientMessageId[clientMessageId];
-  return Boolean(rowKey && ledger.byRowKey[rowKey]?.messageId);
-}
-
 // ---------------------------------------------------------------------------
 // Snapshot Guard
 // ---------------------------------------------------------------------------

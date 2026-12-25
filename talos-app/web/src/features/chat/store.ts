@@ -72,6 +72,7 @@ export function createChatSlice(commit: ChatSliceSetter): ChatSlice {
           connectionState: "idle",
           blocks: [],
           ...(nextGeneration !== undefined ? { historyGeneration: nextGeneration } : {}),
+          ...(!options?.clearIdentities && stream.serverHistoryGeneration !== undefined ? { serverHistoryGeneration: stream.serverHistoryGeneration } : {}),
           ...(keepIdentities ? { rowIdentities: stream.rowIdentities } : {}),
           ...(stream.observationConnected ? { observationConnected: true } : {}),
         };

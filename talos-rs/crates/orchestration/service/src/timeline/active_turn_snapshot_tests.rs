@@ -148,6 +148,7 @@ async fn running_turn_query_returns_content_and_resumes_only_after_its_offset() 
     }
     let response = f.service.read_active_turn("session-1").await.unwrap();
     let snapshot = response.active_turn.clone().unwrap();
+    assert_eq!(response.history_generation, Some(0));
     assert_eq!(response.last_completed_event_seq, 0);
     assert_eq!(
         snapshot.last_event_seq,

@@ -2,10 +2,10 @@ import { useCallback, useState } from "react";
 import { sessionFileListKey } from "@/features/files/api";
 
 import {
-  chatKeys,
   type useActiveTurnQuery,
   type useSessionHistoryQuery,
 } from "./useChatQueries";
+import { chatKeys } from "./chat-query-keys";
 import { useSessionTimelineEvents } from "./useSessionTimelineEvents";
 import { useSessionQueryInvalidation } from "./useSessionQueryInvalidation";
 import type { useSessionMessageQueue } from "./useSessionMessageQueue";
@@ -16,6 +16,7 @@ import {
 } from "../timeline-state";
 import type { SessionHistoryResponse } from "@talos/sdk-browser";
 import { appendHistoryNotice, appendHistoryTurn } from "../session-history-pages";
+import { useAppStore } from "@/shared/store/app-store";
 import type { StreamSessionState } from "@/shared/types/ui";
 
 interface UseChatSessionTimelineLifecycleOptions {
@@ -41,6 +42,11 @@ export function useChatSessionTimelineLifecycle({
   const [observedMaintenanceSessionId, setObservedMaintenanceSessionId] = useState<string>();
   const { connectionKey, queryClient, invalidateSessionQueries } = useSessionQueryInvalidation(sessionId);
   const history = sessionHistoryQuery.data;
+  const historyKey = chatKeys.sessionHistory(connectionKey, sessionId, observerComputerId);
+  const mayApplyLiveHistory = (cached: SessionHistoryResponse | undefined) => {
+    const generation = useAppStore.getState().streams[sessionId]?.serverHistoryGeneration;
+    return generation === undefined || cached?.historyGeneration === undefined || generation === cached.historyGeneration;
+  };
   const activeTurn = activeTurnQuery.data?.activeTurn;
   const streamedTurnIsComplete = history?.data.some((turn) =>
     turn.identity.turnId === streamState?.activeTurnId,
@@ -71,17 +77,17 @@ export function useChatSessionTimelineLifecycle({
     messageQueue,
     {
       onCompletedTurn: (turn, eventId) => {
-        queryClient.setQueryData<SessionHistoryResponse>(chatKeys.sessionHistory(connectionKey, sessionId, observerComputerId),
-          current => appendHistoryTurn(current, turn, eventId));
+        queryClient.setQueryData<SessionHistoryResponse>(historyKey,
+          current => mayApplyLiveHistory(current) ? appendHistoryTurn(current, turn, eventId) : current);
         void queryClient.invalidateQueries({ queryKey: sessionFileListKey(connectionKey, sessionId) });
       },
-      onNotice: event => queryClient.setQueryData<SessionHistoryResponse>(chatKeys.sessionHistory(connectionKey, sessionId, observerComputerId),
-        current => appendHistoryNotice(current, event)),
+      onNotice: event => queryClient.setQueryData<SessionHistoryResponse>(historyKey,
+        current => mayApplyLiveHistory(current) ? appendHistoryNotice(current, event) : current),
       onActiveTurnMetadata: snapshot => {
-        const key = chatKeys.sessionHistory(connectionKey, sessionId, observerComputerId);
-        const known = queryClient.getQueryData<SessionHistoryResponse>(key)?.data.some(turn => turn.identity.turnId === snapshot.identity.turnId) ?? false;
+        const cached = queryClient.getQueryData<SessionHistoryResponse>(historyKey);
+        const known = mayApplyLiveHistory(cached) && (cached?.data.some(turn => turn.identity.turnId === snapshot.identity.turnId) ?? false);
         if (known && snapshot.automationInput) {
-          queryClient.setQueryData<SessionHistoryResponse>(key, current => current
+          queryClient.setQueryData<SessionHistoryResponse>(historyKey, current => current && mayApplyLiveHistory(current)
             ? { ...current, data: current.data.map(turn => turn.identity.turnId === snapshot.identity.turnId
               ? { ...turn, automationInput: snapshot.automationInput ?? turn.automationInput } : turn) } : current);
         }

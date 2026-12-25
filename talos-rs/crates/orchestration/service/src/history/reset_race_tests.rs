@@ -75,6 +75,7 @@ async fn concurrent_reset_restarts_a_cursorless_history_page() {
     assert_eq!(
         page,
         talos_agent_api::SessionHistoryResponse {
+            history_generation: Some(1),
             data: vec![],
             next_cursor: None,
             last_stable_event_id: None,

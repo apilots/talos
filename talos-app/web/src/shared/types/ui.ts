@@ -231,6 +231,7 @@ export interface SessionInputHistory {
 export interface StreamSessionState {
   isStreaming: boolean;
   historyGeneration?: number;
+  serverHistoryGeneration?: number;
   connectionState?: StreamConnectionState;
   observationConnected?: boolean;
   lastEventId?: string;
@@ -246,6 +247,7 @@ export interface StreamSessionState {
   activeInput?: ChatUserInput;
   activeClientMessageId?: string;
   activeClientRequestId?: string;
+  retryOfMessageId?: string;
   rowIdentities?: RowIdentityLedger;
   blocks: ChatRenderBlock[];
   pendingInput?: PendingInput;

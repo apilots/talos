@@ -35,14 +35,17 @@ export function useSessionHistoryQuery(sessionId: string, enabled = true, comput
         return;
       }
       queryClient.setQueryData<SessionHistoryResponse>(request.queryKey, current =>
-        current && request.history.data.length > 0 && hasHistoryTurn(current, request.history.data[0].completedEventSeq)
-          ? mergeHistoryPages(current, chronological(page)) : current);
+        current && current.nextCursor === request.cursor &&
+          current.historyGeneration === request.history.historyGeneration &&
+          (page.historyGeneration === undefined || current.historyGeneration === undefined || page.historyGeneration === current.historyGeneration)
+          ? { ...mergeHistoryPages(current, chronological(page)), nextCursor: page.nextCursor } : current);
     },
   });
   const olderBoundary = older.variables?.history.data[0]?.completedEventSeq;
   const ownsOlderRequest = older.variables?.sessionId === sessionId && older.variables.computerId === computerId &&
     older.variables.queryKey[1] === connectionKey &&
     older.variables.generation === currentGeneration &&
+    older.variables.history.historyGeneration === query.data?.historyGeneration &&
     olderBoundary !== undefined && Boolean(query.data && hasHistoryTurn(query.data, olderBoundary));
   return {
     ...query,

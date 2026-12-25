@@ -62,6 +62,7 @@ export interface ChatSlice {
         StreamSessionState,
         | "isStreaming"
         | "historyGeneration"
+        | "serverHistoryGeneration"
         | "automationInput"
         | "pendingAutomationInputs" | "pendingPlacementNotices"
         | "activeTurnId"
@@ -76,6 +77,7 @@ export interface ChatSlice {
         | "activeInput"
         | "activeClientMessageId"
         | "activeClientRequestId"
+        | "retryOfMessageId"
         | "rowIdentities"
       >
     >,

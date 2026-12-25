@@ -3,7 +3,7 @@ import { AppProtocol, TalosApiError, TalosStreamTerminatedError, type SessionAct
 
 import { getActiveTurn, subscribeTimelineEvents } from "../api";
 import { applyStreamEventBatch, restoreActiveTurn } from "../stream-events";
-import { applyTimelineRecoverySnapshot } from "../timeline-recovery";
+import { applyTimelineRecoverySnapshot, observeHistoryGeneration } from "../timeline-recovery";
 import type { useSessionMessageQueue } from "./useSessionMessageQueue";
 import { useConnectionKey } from "./useChatQueries";
 import { sessionRouteComputer } from "@/shared/api/session-route";
@@ -38,6 +38,7 @@ export function useSessionTimelineEvents(
   const routeComputerId = computerId ?? sessionRouteComputer(sessionId);
   const generationScopeKey = sessionGenerationScopeKey(scope, sessionId, routeComputerId);
   const sessionGeneration = useSessionGeneration(generationScopeKey);
+  const historyGeneration = historyOptions.history?.historyGeneration;
   const stopSubscriptionRef = useRef<(() => void) | undefined>(undefined);
   const prevGenerationRef = useRef(sessionGeneration);
   const [retryGeneration, setRetryGeneration] = useState(0);
@@ -52,6 +53,9 @@ export function useSessionTimelineEvents(
 
   useEffect(() => {
     if (!enabled) return;
+    // A regular History refresh can also discover a remote clear. Fence old
+    // callbacks before opening a subscription against the new History.
+    if (observeHistoryGeneration(sessionId, generationScopeKey, historyGeneration)) return;
     const readCurrentTurn = () => computerId ? getActiveTurn(sessionId, computerId) : getActiveTurn(sessionId);
     const activeGeneration = sessionGeneration;
     let disposed = false;
@@ -71,11 +75,14 @@ export function useSessionTimelineEvents(
         ? stream?.lastEventId ?? afterEventIdRef.current
         : afterEventIdRef.current;
 
-    const initialState = historyOptionsRef.current.activeTurnState;
+    const candidateState = historyOptionsRef.current.activeTurnState;
+    const initialState = candidateState?.historyGeneration !== undefined && historyGeneration !== undefined &&
+      candidateState.historyGeneration !== historyGeneration ? undefined : candidateState;
     const initialSnapshot = initialState?.activeTurn;
     if (initialSnapshot && stream?.activeTurnId === initialSnapshot.identity.turnId) {
       restoreActiveTurn(sessionId, initialSnapshot, undefined, generationScopeKey);
     }
+    const expiredCursors = new Set<string>();
     let needsBootstrap = initialSnapshot !== undefined &&
       (initialSnapshot === null ? !stream?.isStreaming :
         !stream?.lastEventId || stream.activeTurnId !== initialSnapshot.identity.turnId ||
@@ -94,6 +101,7 @@ export function useSessionTimelineEvents(
     };
     const reconcileHistory = async (current: SessionActiveTurnResponse, history: SessionHistoryResponse) => {
       const coversCompleted = (value: SessionHistoryResponse) =>
+        (current.historyGeneration === undefined || value.historyGeneration === undefined || current.historyGeneration === value.historyGeneration) &&
         (value.data.at(-1)?.completedEventSeq ?? 0) >= current.lastCompletedEventSeq;
       if (!coversCompleted(history)) {
         history = await historyOptionsRef.current.reloadHistory();
@@ -128,7 +136,11 @@ export function useSessionTimelineEvents(
           const completedBeforeSubscription = historyOptionsRef.current.history?.data.at(-1)?.completedEventSeq ?? 0;
           const attemptBatcher = createTimelineEventBatcher((events) => {
             if (!isCurrentSubscription(subscriptionController.signal)) return events.length;
-            const accepted = events.filter((event) => event.eventSeq > historyOptionsRef.current.stableEventSeq);
+            const knownGeneration = useAppStore.getState().streams[sessionId]?.serverHistoryGeneration;
+            const loadedGeneration = historyOptionsRef.current.history?.historyGeneration;
+            const floor = knownGeneration !== undefined && loadedGeneration !== knownGeneration
+              ? 0 : historyOptionsRef.current.stableEventSeq;
+            const accepted = events.filter((event) => event.eventSeq > floor);
             const consumed = applyStreamEventBatch(
               sessionId, accepted, 8,
               (turn, eventId) => historyOptionsRef.current.onCompletedTurn?.(turn, eventId),
@@ -171,7 +183,9 @@ export function useSessionTimelineEvents(
                     readCurrentTurn().then(async (current) => {
                       if (!isCurrentSubscription(subscriptionController.signal)) return;
                       if (current.activeTurn) bindActiveMetadata(current.activeTurn);
-                      if (current.lastCompletedEventSeq > completedBeforeSubscription) await historyOptionsRef.current.reloadHistory();
+                      if (current.historyGeneration !== undefined &&
+                        current.historyGeneration !== useAppStore.getState().streams[sessionId]?.serverHistoryGeneration ||
+                        current.lastCompletedEventSeq > completedBeforeSubscription) await historyOptionsRef.current.reloadHistory();
                     }),
                   ]);
                 })().catch((error) => { reconciliationError = error; subscriptionController.abort(); });
@@ -202,7 +216,9 @@ export function useSessionTimelineEvents(
                   ]);
                 })().catch((error) => { reconciliationError = error; subscriptionController.abort(); });
               },
-              onMessageQueueChanged: (change) => queueRef.current?.onMessageQueueChanged(change),
+              onMessageQueueChanged: (change) => {
+                if (isCurrentSubscription(subscriptionController.signal)) queueRef.current?.onMessageQueueChanged(change);
+              },
             },
             computerId,
           );
@@ -217,6 +233,7 @@ export function useSessionTimelineEvents(
           const cursorExpired = error instanceof TalosApiError && error.code === EVENT_CURSOR_EXPIRED_CODE;
           const lagged = error instanceof TalosStreamTerminatedError && error.reason === "lagged";
           if (cursorExpired || lagged) {
+            if (cursorExpired && subscriptionCursor !== undefined) expiredCursors.add(subscriptionCursor);
             try {
               const [current, loadedHistory] = await Promise.all([
                 readCurrentTurn(), historyOptionsRef.current.reloadHistory(),
@@ -225,9 +242,10 @@ export function useSessionTimelineEvents(
               const history = await reconcileHistory(current, loadedHistory);
               if (!isCurrentSubscription(subscriptionController.signal)) return;
               const recovery = applyTimelineRecoverySnapshot({
-                sessionId, generationScopeKey, current, history, rejectedCursor: subscriptionCursor, cursorExpired,
+                sessionId, generationScopeKey, current, history, rejectedCursor: subscriptionCursor, cursorExpired, expiredCursors,
               });
               subscriptionCursor = recovery.cursor;
+              if (!isCurrentSubscription(subscriptionController.signal)) return;
               await onTerminalTurnRef.current?.();
               if (!recovery.progressed) {
                 await new Promise<void>((resolve) => {
@@ -274,7 +292,7 @@ export function useSessionTimelineEvents(
       stopSubscription();
       if (stopSubscriptionRef.current === stopSubscription) stopSubscriptionRef.current = undefined;
     };
-  }, [scope, enabled, retryGeneration, sessionGeneration, generationScopeKey, sessionId, computerId, routeComputerId]);
+  }, [scope, enabled, retryGeneration, sessionGeneration, generationScopeKey, sessionId, computerId, routeComputerId, historyGeneration]);
 
   return {
     retryTimeline: () => { stopSubscriptionRef.current?.(); setRetryGeneration((generation) => generation + 1); },

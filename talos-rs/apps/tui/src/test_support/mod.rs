@@ -702,6 +702,7 @@ impl GatewayClient for MockGatewayClient {
         }
         let data = state.session_history_turns.clone();
         Ok(SessionHistoryResponse {
+            history_generation: None,
             last_stable_event_id: data
                 .last()
                 .map(|turn| format!("ev_{}", turn.completed_event_seq)),

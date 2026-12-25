@@ -16,65 +16,39 @@ export async function refreshSessionHistory(
   const previous = cached();
   const previousTail = previous?.data.at(-1)?.completedEventSeq ?? 0;
 
-  const firstPage = await getSessionHistory(sessionId, computerId, null, true);
-  if (getSessionGeneration(scopeKey) !== startGeneration) {
-    // Session generation advanced (e.g. clear) while this read was in flight.
-    return cached() ?? EMPTY_HISTORY;
-  }
+  const firstPage = chronological(await getSessionHistory(sessionId, computerId, null, true));
+  const stale = () => getSessionGeneration(scopeKey) !== startGeneration;
+  if (stale()) return cached() ?? EMPTY_HISTORY;
+  const retainedAtRead = cached();
+  const compareGeneration = (retained: SessionHistoryResponse | undefined, page: SessionHistoryResponse) =>
+    retained?.historyGeneration !== undefined && page.historyGeneration !== undefined
+      ? page.historyGeneration - retained.historyGeneration : 0;
+  const change = compareGeneration(retainedAtRead, firstPage);
+  if (change < 0) return retainedAtRead!;
+  if (change > 0) return firstPage;
+  if (!firstPage.data.length) return retainedAtRead ?? firstPage;
 
   let fresh = firstPage;
-  if (!previous?.data.length) {
-    const retained = cached();
-    return retained?.data.length ? mergeHistoryPages(chronological(fresh), retained) : chronological(fresh);
-  }
-
-  if (!fresh.data.length) {
-    const retained = cached();
-    const retainedTail = retained?.data.at(-1)?.completedEventSeq ?? 0;
-    // Preserve turns appended locally during the request when the empty response lacks a generation bump.
-    if (retained && retainedTail > previousTail) {
-      return chronological(retained);
-    }
-    return chronological(fresh);
-  }
-
-  // Bound background work; the first-page cursor keeps earlier Turns reachable.
-  const maxRefreshPages = 3;
-  let pagesRead = 1;
-  while (pagesRead < maxRefreshPages && fresh.nextCursor && fresh.data.at(-1)!.completedEventSeq > previousTail) {
+  // Bound background reads; retain the first page's cursor if coverage is
+  // disjoint so manual pagination can still traverse the gap.
+  for (let pagesRead = 1; previousTail && pagesRead < 3 && fresh.nextCursor &&
+    fresh.data[0].completedEventSeq > previousTail; pagesRead += 1) {
     const page = await getSessionHistory(sessionId, computerId, fresh.nextCursor, true);
-    if (getSessionGeneration(scopeKey) !== startGeneration) {
-      return cached() ?? EMPTY_HISTORY;
-    }
-    fresh = { ...fresh, data: [...fresh.data, ...page.data], nextCursor: page.nextCursor };
-    pagesRead += 1;
+    if (stale()) return cached() ?? EMPTY_HISTORY;
+    if (compareGeneration(firstPage, page) !== 0) throw new Error("Session history changed while refreshing.");
+    fresh = chronological({ ...fresh, data: [...fresh.data, ...page.data], nextCursor: page.nextCursor });
   }
 
   const retained = cached();
-  if (hasHistoryTurn(fresh, previousTail) && retained && hasHistoryTurn(retained, previousTail)) {
-    return mergeHistoryPages(retained, chronological(fresh));
-  }
-
-  const freshChronological = chronological(firstPage);
-  const freshMaxSeq = freshChronological.data.at(-1)?.completedEventSeq ?? 0;
-  const retainedTail = retained?.data.at(-1)?.completedEventSeq ?? 0;
-
-  if (retained && freshMaxSeq < retainedTail) {
-    // Never regress History or lastStableEventId to an older same-generation snapshot.
-    const newerThanFresh = retained.data.filter((turn) => turn.completedEventSeq > freshMaxSeq);
-    if (hasHistoryTurn(retained, freshMaxSeq) || !freshChronological.nextCursor) {
-      return mergeHistoryPages(retained, freshChronological);
-    }
-    // Non-overlapping cap with an even newer concurrent terminal: keep server's nextCursor to the gap.
-    return {
-      data: [...freshChronological.data, ...newerThanFresh].sort((a, b) => a.completedEventSeq - b.completedEventSeq),
-      nextCursor: freshChronological.nextCursor,
-      lastStableEventId: retained.lastStableEventId ?? freshChronological.lastStableEventId,
-    };
-  }
-
-  // At the 3-page cap without overlap, keep firstPage's server nextCursor so the gap stays loadable.
-  return freshChronological;
+  const finalChange = compareGeneration(retained, firstPage);
+  if (finalChange < 0) return retained!;
+  if (finalChange > 0 || !retained?.data.length) return firstPage;
+  const overlap = fresh.data.some(turn => retained.data.some(known => known.identity.turnId === turn.identity.turnId));
+  const merged = mergeHistoryPages(retained, overlap ? fresh : firstPage);
+  return overlap ? merged : {
+    ...merged,
+    nextCursor: firstPage.nextCursor ?? retained.nextCursor,
+  };
 }
 
 export function hasHistoryTurn(history: SessionHistoryResponse, terminal: number) {
@@ -93,6 +67,7 @@ export function mergeHistoryPages(previous: SessionHistoryResponse | undefined, 
   const turns = new Map(previous.data.map(turn => [turn.identity.turnId, turn]));
   for (const turn of incoming.data) turns.set(turn.identity.turnId, turn);
   return {
+    ...previous,
     ...incoming,
     data: [...turns.values()].sort((left, right) => left.completedEventSeq - right.completedEventSeq),
     nextCursor: oldest.nextCursor,
@@ -118,7 +93,7 @@ export function appendHistoryTurn(history: SessionHistoryResponse | undefined, t
     notices: [...notices.values()].sort((left, right) => left.eventSeq - right.eventSeq) };
   const data = [...(history?.data.filter(entry => entry.identity.turnId !== turn.identity.turnId) ?? []), completed]
     .sort((left, right) => left.completedEventSeq - right.completedEventSeq);
-  return { data, nextCursor: history?.nextCursor ?? null,
+  return { ...history, data, nextCursor: history?.nextCursor ?? null,
     lastStableEventId: !history?.data.length || turn.completedEventSeq >= history.data.at(-1)!.completedEventSeq ? eventId : history.lastStableEventId };
 }
 

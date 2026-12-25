@@ -166,4 +166,86 @@ describe("useSessionTimelineEvents — ledger invariants", () => {
     expect(useAppStore.getState().streams["sess-1"]?.isStreaming).toBe(false);
     expect(useAppStore.getState().streams["sess-1"]?.pendingUserAction).toBeUndefined();
   });
+
+  it("uses the remote generation to clear live state and resumes the new history boundary", async () => {
+    vi.useFakeTimers();
+    const state = useAppStore.getState();
+    restoreActiveTurn("sess-1", runningTurn({ lastEventSeq: 15, lastEventId: "ev_15" }));
+    state.setStreamMeta("sess-1", { serverHistoryGeneration: 0 });
+    state.setPendingUserAction("sess-1", pendingUserAction({ actionId: "old-approval" }));
+    const freshHistory = sessionHistory([]);
+    freshHistory.historyGeneration = 1;
+    freshHistory.data[0].identity.turnId = "new-turn";
+    freshHistory.data[0].completedEventSeq = 30;
+    freshHistory.lastStableEventId = "ev_30";
+    apiMocks.subscribeTimelineEvents
+      .mockRejectedValueOnce(new TalosApiError({ code: AppProtocol.ErrorCode.EventCursorExpired, message: "expired", localization: null }))
+      .mockImplementation(() => new Promise(() => undefined));
+    apiMocks.getActiveTurn.mockResolvedValue({ activeTurn: null, historyGeneration: 1, lastCompletedEventSeq: 30, latestEventId: "ev_30" });
+    apiMocks.getSessionHistory.mockResolvedValue(freshHistory);
+    renderHook(() => useSessionTimelineEvents("sess-1", "ev_15", true, undefined, undefined, {
+      ...historyOptions, history: { ...historyOptions.history, historyGeneration: 0 },
+    }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(useAppStore.getState().streams["sess-1"]).toMatchObject({
+      isStreaming: false, lastEventId: "ev_30", serverHistoryGeneration: 1, blocks: [],
+    });
+    expect(useAppStore.getState().streams["sess-1"]?.pendingUserAction).toBeUndefined();
+    expect(apiMocks.subscribeTimelineEvents.mock.calls.at(-1)?.[3]).toBe("ev_30");
+  });
+
+  it("does not settle an ACK without a Turn ID using the previous terminal", async () => {
+    vi.useFakeTimers();
+    useAppStore.getState().setStreamMeta("sess-1", {
+      isStreaming: true, connectionState: "awaiting", activeMessageId: "new-message",
+      lastEventSeq: 15, lastEventId: "ev_15",
+    });
+    const history = sessionHistory([]);
+    history.data[0].completedEventSeq = 15;
+    history.lastStableEventId = "ev_15";
+    apiMocks.getSessionHistory.mockResolvedValue(history);
+    apiMocks.getActiveTurn.mockResolvedValue({ activeTurn: null, lastCompletedEventSeq: 15, latestEventId: "ev_15" });
+    apiMocks.subscribeTimelineEvents
+      .mockRejectedValueOnce(new TalosStreamTerminatedError({ reason: "lagged", message: "lagged" }))
+      .mockImplementation(() => new Promise(() => undefined));
+    renderHook(() => useSessionTimelineEvents("sess-1", "ev_15", true, undefined, undefined, historyOptions));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(useAppStore.getState().streams["sess-1"]).toMatchObject({ isStreaming: true, activeMessageId: "new-message" });
+    expect(apiMocks.subscribeTimelineEvents).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+    expect(apiMocks.subscribeTimelineEvents).toHaveBeenCalledTimes(2);
+  });
+
+
+  it("excludes the rejected cursor even when the active snapshot repeats it", async () => {
+    vi.useFakeTimers();
+    restoreActiveTurn("sess-1", runningTurn({ lastEventSeq: 15, lastEventId: "ev_15" }));
+    apiMocks.subscribeTimelineEvents
+      .mockRejectedValueOnce(new TalosApiError({ code: AppProtocol.ErrorCode.EventCursorExpired, message: "expired", localization: null }))
+      .mockImplementation(() => new Promise(() => undefined));
+    apiMocks.getActiveTurn.mockResolvedValue({ activeTurn: runningTurn({ lastEventSeq: 15, lastEventId: "ev_15" }), lastCompletedEventSeq: 0, latestEventId: "ev_15" });
+    apiMocks.getSessionHistory.mockResolvedValue({ data: [], nextCursor: null, lastStableEventId: null });
+    renderHook(() => useSessionTimelineEvents("sess-1", "ev_15", true, undefined, undefined, historyOptions));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(apiMocks.subscribeTimelineEvents.mock.calls[1]?.[3]).toBeUndefined();
+    expect(apiMocks.subscribeTimelineEvents).toHaveBeenCalledTimes(2);
+  });
+
+  it("backs off on repeated idle lagged snapshots at the same cursor", async () => {
+    vi.useFakeTimers();
+    const history = sessionHistory([]);
+    history.data[0].completedEventSeq = 15;
+    history.lastStableEventId = "ev_15";
+    apiMocks.getSessionHistory.mockResolvedValue(history);
+    apiMocks.getActiveTurn.mockResolvedValue({ activeTurn: null, lastCompletedEventSeq: 15, latestEventId: "ev_15" });
+    apiMocks.subscribeTimelineEvents.mockRejectedValue(new TalosStreamTerminatedError({ reason: "lagged", message: "lagged" }));
+    renderHook(() => useSessionTimelineEvents("sess-1", "ev_15", true, undefined, undefined, {
+      ...historyOptions, history, stableEventSeq: 15,
+    }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(apiMocks.subscribeTimelineEvents).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+    expect(apiMocks.subscribeTimelineEvents).toHaveBeenCalledTimes(2);
+  });
+
 });
