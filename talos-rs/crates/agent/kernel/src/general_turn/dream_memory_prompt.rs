@@ -52,14 +52,10 @@ impl DreamMemoryFormationMode {
     }
 }
 
-pub(super) fn formation_user_prompt(
-    mode: DreamMemoryFormationMode,
-    transcript: &str,
-    snapshot: &DreamMemoryDaySnapshot,
+pub(super) fn render_previous_working_memory_block(
     previous_working_memory: Option<&crate::KernelWorkingMemory>,
 ) -> talos_error::TalosResult<String> {
-    let existing = render_same_day_entries(snapshot.entries())?;
-    let previous_working_memory_block = match previous_working_memory {
+    match previous_working_memory {
         Some(working_memory) if !working_memory.is_empty() => {
             let serialized = serde_json::to_string(working_memory).map_err(|error| {
                 talos_error::TalosError::internal_with_source(
@@ -67,10 +63,21 @@ pub(super) fn formation_user_prompt(
                     error,
                 )
             })?;
-            format!("\nPrevious working memory:\n{serialized}\n")
+            Ok(format!("\nPrevious working memory:\n{serialized}\n"))
         }
-        _ => String::new(),
-    };
+        _ => Ok(String::new()),
+    }
+}
+
+pub(super) fn formation_user_prompt(
+    mode: DreamMemoryFormationMode,
+    transcript: &str,
+    snapshot: &DreamMemoryDaySnapshot,
+    previous_working_memory: Option<&crate::KernelWorkingMemory>,
+) -> talos_error::TalosResult<String> {
+    let existing = render_same_day_entries(snapshot.entries())?;
+    let previous_working_memory_block =
+        render_previous_working_memory_block(previous_working_memory)?;
     Ok(format!(
         "Mode: {}\nDream Memory date: {}\nExisting memories for this date:\n{}{}\n\nConversation transcript:\n{}",
         mode.as_str(),

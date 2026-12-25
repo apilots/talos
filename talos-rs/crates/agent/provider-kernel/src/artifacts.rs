@@ -12,7 +12,6 @@ use talos_error::{TalosError, TalosResult};
 mod artifact_reader;
 
 use artifact_reader::{load_recent_artifacts, repair_partial_tail_before_append};
-use tokio::io::{AsyncSeekExt, AsyncWriteExt, SeekFrom};
 
 const DAILY_FILE_NAME_LEN: usize = 16;
 const LEGACY_ARTIFACT_SCHEMA_VERSION: u8 = 1;
@@ -134,58 +133,13 @@ async fn append_artifact(
         )
     })?;
     let path = day_file(workspace_root, session_id, timestamp);
-    if let Some(parent) = path.parent() {
-        talos_fs::create_directory(parent, true)?;
-    }
-    let mut file = tokio::fs::OpenOptions::new()
-        .create(true)
-        .read(true)
-        .write(true)
-        .truncate(false)
-        .open(&path)
-        .await
-        .map_err(|error| {
-            let diagnostic = format!(
-                "open session artifact {} for append: {error}",
-                path.display()
-            );
-            TalosError::internal_with_source(
-                "Open session artifact for append; technical details were withheld.",
-                error,
-            )
-            .context(diagnostic)
-        })?;
-    repair_partial_tail_before_append(&mut file, &path, session_id).await?;
-    file.seek(SeekFrom::End(0)).await.map_err(|error| {
-        let diagnostic = format!(
-            "seek session artifact {} for append: {error}",
-            path.display()
-        );
-        TalosError::internal_with_source(
-            "Seek session artifact for append; technical details were withheld.",
-            error,
-        )
-        .context(diagnostic)
-    })?;
-    file.write_all(format!("{line}\n").as_bytes())
-        .await
-        .map_err(|error| {
-            let diagnostic = format!("write session artifact {}: {error}", path.display());
-            TalosError::internal_with_source(
-                "Write session artifact; technical details were withheld.",
-                error,
-            )
-            .context(diagnostic)
-        })?;
-    file.sync_data().await.map_err(|error| {
-        let diagnostic = format!("sync session artifact {}: {error}", path.display());
-        TalosError::internal_with_source(
-            "Sync session artifact; technical details were withheld.",
-            error,
-        )
-        .context(diagnostic)
-    })?;
-    Ok(())
+    let needs_leading_newline = repair_partial_tail_before_append(&path, session_id).await?;
+    let payload = if needs_leading_newline {
+        format!("\n{line}\n")
+    } else {
+        format!("{line}\n")
+    };
+    talos_fs::append_file(&path, &payload).await
 }
 
 async fn load_artifacts(
@@ -239,12 +193,14 @@ fn parse_artifact_bytes(
 ) -> TalosResult<Option<SessionArtifactRecord>> {
     let line = match std::str::from_utf8(raw_line) {
         Ok(line) => line,
-        Err(error) if is_file_tail && !line_is_newline_terminated => {
+        Err(error)
+            if is_file_tail && !line_is_newline_terminated && error.error_len().is_none() =>
+        {
             tracing::warn!(
                 path = %path.display(),
                 location,
                 error = %error,
-                "ignoring partial non-utf8 trailing session artifact record"
+                "ignoring truncated utf8 trailing session artifact record"
             );
             return Ok(None);
         }
@@ -262,12 +218,12 @@ fn parse_artifact_bytes(
     };
     let value = match serde_json::from_str(line) {
         Ok(value) => value,
-        Err(error) if is_file_tail && (!line_is_newline_terminated || error.is_eof()) => {
+        Err(error) if is_file_tail && !line_is_newline_terminated && error.is_eof() => {
             tracing::warn!(
                 path = %path.display(),
                 location,
                 error = %error,
-                "ignoring partial trailing session artifact record"
+                "ignoring truncated json trailing session artifact record"
             );
             return Ok(None);
         }
@@ -284,27 +240,6 @@ fn parse_artifact_bytes(
         }
     };
     parse_artifact_value(path, location, value, session_id).map(Some)
-}
-
-#[cfg(test)]
-fn parse_artifact_record(
-    path: &Path,
-    location: &str,
-    line: &str,
-    session_id: &str,
-) -> TalosResult<SessionArtifactRecord> {
-    let value = serde_json::from_str(line).map_err(|error| {
-        let diagnostic = format!(
-            "parse session artifact {} at {location}: {error}",
-            path.display(),
-        );
-        TalosError::internal_with_source(
-            "Parse session artifact; technical details were withheld.",
-            error,
-        )
-        .context(diagnostic)
-    })?;
-    parse_artifact_value(path, location, value, session_id)
 }
 
 fn parse_artifact_value(

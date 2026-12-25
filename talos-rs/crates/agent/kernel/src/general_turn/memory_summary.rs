@@ -1,6 +1,6 @@
 use super::dream_memory_prompt::{
-    date_for_timestamp, formation_user_prompt, DreamMemoryFormationMode,
-    DREAM_MEMORY_FORMATION_PROMPT,
+    date_for_timestamp, formation_user_prompt, render_previous_working_memory_block,
+    DreamMemoryFormationMode, DREAM_MEMORY_FORMATION_PROMPT,
 };
 use super::*;
 use talos_llm_provider::Usage;
@@ -570,9 +570,33 @@ pub async fn compact_session_memory(
             .map(|summary| talos_prompt::CompactPromptCursor {
                 covers_until_seq: summary.covers_until_seq,
             });
+    let total_input_budget_tokens = policy.compact_input_budget_tokens.unwrap_or_default();
     let previous_working_memory = previous_summary
         .as_ref()
-        .and_then(|summary| summary.working_memory.as_ref());
+        .and_then(|summary| summary.working_memory.as_ref())
+        .and_then(|wm| {
+            if total_input_budget_tokens == 0 {
+                wm.clone().normalized()
+            } else {
+                // Keep previous working memory within at most half the compaction input
+                // budget so uncovered transcript turns always retain room.
+                let max_wm_chars = (total_input_budget_tokens / 2).saturating_mul(4);
+                wm.fit_to_char_budget(max_wm_chars)
+            }
+        });
+    let working_memory_prompt_tokens = if total_input_budget_tokens == 0 {
+        0
+    } else {
+        let block = render_previous_working_memory_block(previous_working_memory.as_ref())?;
+        estimate_transcript_tokens(&block)
+    };
+    let transcript_budget_tokens = if total_input_budget_tokens == 0 {
+        0
+    } else {
+        total_input_budget_tokens
+            .saturating_sub(working_memory_prompt_tokens)
+            .max(1)
+    };
     let previous_covers_until_seq = compact_cursor
         .map(|cursor| cursor.covers_until_seq)
         .unwrap_or_default();
@@ -586,7 +610,7 @@ pub async fn compact_session_memory(
             kernel_config.compaction.source_recent_tool_results_limit,
         ),
         super::memory_context::MemoryContextBudget {
-            tokens: policy.compact_input_budget_tokens.unwrap_or_default(),
+            tokens: transcript_budget_tokens,
             message_max_chars: None,
             tool_results_keep: kernel_config.compaction.tool_output_keep_last,
             tool_exchanges_keep: kernel_config.compaction.tool_exchange_keep_last,
@@ -626,7 +650,7 @@ pub async fn compact_session_memory(
         llm_provider,
         &history.transcript,
         &snapshot,
-        previous_working_memory,
+        previous_working_memory.as_ref(),
     )
     .await?;
     usage_report.record_usage(&summary_usage);

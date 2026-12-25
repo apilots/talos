@@ -130,13 +130,16 @@ fn legacy_session_state_is_migrated_into_the_typed_payload() {
         },
     });
 
-    let record = parse_artifact_record(
+    let record = parse_artifact_bytes(
         std::path::Path::new("legacy.jsonl"),
         "line 1",
-        &legacy.to_string(),
+        legacy.to_string().as_bytes(),
         "session-1",
+        false,
+        true,
     )
-    .expect("migrate legacy transcript");
+    .expect("migrate legacy transcript")
+    .expect("legacy transcript should decode");
 
     let SessionArtifactRecord::Transcript { record } = record else {
         panic!("expected transcript record");
@@ -177,13 +180,16 @@ fn legacy_default_actions_are_removed_from_regular_transcript_events() {
         },
     });
 
-    let record = parse_artifact_record(
+    let record = parse_artifact_bytes(
         std::path::Path::new("legacy.jsonl"),
         "line 1",
-        &legacy.to_string(),
+        legacy.to_string().as_bytes(),
         "session-1",
+        false,
+        true,
     )
-    .expect("migrate legacy transcript");
+    .expect("migrate legacy transcript")
+    .expect("legacy transcript should decode");
 
     let SessionArtifactRecord::Transcript { record } = record else {
         panic!("expected transcript record");
@@ -389,7 +395,7 @@ async fn partial_trailing_record_without_newline_recovers_last_complete_summary_
 }
 
 #[tokio::test]
-async fn partial_trailing_record_with_newline_recovers_and_allows_safe_retry() {
+async fn newline_terminated_corrupt_tail_is_rejected_and_left_untouched() {
     let workspace = tempfile::tempdir().expect("temp workspace");
     let store = FileKernelSessionArtifactStore;
     let t1 = Utc.with_ymd_and_hms(2026, 7, 17, 10, 0, 0).unwrap();
@@ -405,7 +411,74 @@ async fn partial_trailing_record_with_newline_recovers_and_allows_safe_retry() {
     let path = day_file(workspace.path(), "session-1", t1);
     let mut raw = std::fs::read(&path).expect("read artifact file");
     raw.extend_from_slice(b"{\"schema_version\":2,\"kind\":\"summary\"\n");
-    std::fs::write(&path, raw).expect("write truncated newline-terminated tail");
+    std::fs::write(&path, &raw).expect("write corrupt newline-terminated tail");
+
+    store
+        .load_summaries(workspace.path(), "session-1", 2)
+        .await
+        .expect_err("newline-terminated corrupt tail must fail on load");
+    store
+        .load_transcript_events(workspace.path(), "session-1", None, None)
+        .await
+        .expect_err("newline-terminated corrupt tail must fail on transcript load");
+    assert_eq!(
+        std::fs::read(&path).expect("read artifact file after failed load"),
+        raw
+    );
+}
+
+#[tokio::test]
+async fn non_eof_corrupt_tail_without_newline_is_rejected_and_left_untouched() {
+    let workspace = tempfile::tempdir().expect("temp workspace");
+    let store = FileKernelSessionArtifactStore;
+    let t1 = Utc.with_ymd_and_hms(2026, 7, 17, 10, 0, 0).unwrap();
+    let t2 = Utc.with_ymd_and_hms(2026, 7, 17, 10, 5, 0).unwrap();
+    let first = summary(t1, "summary-1");
+    let second = summary(t2, "summary-2");
+
+    store
+        .save_summary(workspace.path(), &first)
+        .await
+        .expect("save first summary");
+    let path = day_file(workspace.path(), "session-1", t1);
+    let mut raw = std::fs::read(&path).expect("read artifact file");
+    raw.extend_from_slice(b"{\"corrupt\": ]}");
+    std::fs::write(&path, &raw).expect("write syntax-corrupt tail without newline");
+
+    store
+        .load_summaries(workspace.path(), "session-1", 2)
+        .await
+        .expect_err("syntax corruption without newline must surface error on load");
+    store
+        .save_summary(workspace.path(), &second)
+        .await
+        .expect_err("syntax corruption without newline must reject append");
+    assert_eq!(
+        std::fs::read(&path).expect("read artifact file after rejected append"),
+        raw
+    );
+}
+
+#[tokio::test]
+async fn incomplete_utf8_tail_without_newline_recovers_and_allows_safe_retry() {
+    let workspace = tempfile::tempdir().expect("temp workspace");
+    let store = FileKernelSessionArtifactStore;
+    let t1 = Utc.with_ymd_and_hms(2026, 7, 17, 10, 0, 0).unwrap();
+    let t2 = Utc.with_ymd_and_hms(2026, 7, 17, 10, 5, 0).unwrap();
+    let first = summary(t1, "summary-1");
+    let mut second = summary(t2, "summary-2");
+    second.covers_until_seq = 16;
+
+    store
+        .save_summary(workspace.path(), &first)
+        .await
+        .expect("save first summary");
+    let path = day_file(workspace.path(), "session-1", t1);
+    let mut raw = std::fs::read(&path).expect("read artifact file");
+    // Leading 2 bytes of a 3-byte UTF-8 character ('中' = E4 B8 AD) with no newline.
+    raw.extend_from_slice(b"{\"schema_version\":2,\"kind\":\"summary\",\"record\":\"");
+    raw.extend_from_slice(&[0xE4, 0xB8]);
+    std::fs::write(&path, &raw).expect("write truncated utf8 tail");
 
     assert_eq!(
         store
@@ -414,11 +487,10 @@ async fn partial_trailing_record_with_newline_recovers_and_allows_safe_retry() {
             .expect("recover last complete summary"),
         vec![first.clone()]
     );
-
     store
         .save_summary(workspace.path(), &second)
         .await
-        .expect("retry save_summary after truncated tail");
+        .expect("retry save_summary after truncated utf8 tail");
     assert_eq!(
         store
             .load_summaries(workspace.path(), "session-1", 4)
@@ -426,6 +498,22 @@ async fn partial_trailing_record_with_newline_recovers_and_allows_safe_retry() {
             .expect("load summaries after retry"),
         vec![first, second]
     );
+}
+
+#[tokio::test]
+async fn append_write_failure_returns_error() {
+    let workspace = tempfile::tempdir().expect("temp workspace");
+    let store = FileKernelSessionArtifactStore;
+    let t1 = Utc.with_ymd_and_hms(2026, 7, 17, 10, 0, 0).unwrap();
+    let record = summary(t1, "summary-1");
+    let path = day_file(workspace.path(), "session-1", t1);
+    // Create a directory at the target file path so append fails deterministically.
+    std::fs::create_dir_all(&path).expect("create blocking directory at day_file path");
+
+    store
+        .save_summary(workspace.path(), &record)
+        .await
+        .expect_err("write failure must return an error");
 }
 
 #[tokio::test]

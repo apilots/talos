@@ -715,25 +715,28 @@ async fn test_working_memory_persists_across_completed_turns_and_clears_on_reset
     )
     .await
     .expect("turn 2 prepare should succeed");
-    let turn2_rendered = turn2_prepared
+    let turn2_system = turn2_prepared
         .messages
         .iter()
+        .filter(|message| message.role == talos_llm_provider::Role::System)
         .map(|message| message.content.as_str())
         .collect::<Vec<_>>()
         .join("\n");
-    let anchor_pos = turn2_rendered
+    let anchor_pos = turn2_system
         .find("## Working Memory Anchor")
         .expect("working memory should persist across completed turns");
-    let summary_id_pos = turn2_rendered
+    let summary_id_pos = turn2_system
         .find("- summary_id:")
         .expect("summary_id should be rendered");
     assert!(anchor_pos < summary_id_pos);
-    assert!(turn2_rendered.contains("Complete multi-turn migration"));
-    assert!(turn2_rendered.contains("Execute step 2"));
-    assert!(turn2_rendered.contains("Cancel step 2 and only verify step 1"));
-    assert!(turn2_rendered.contains(
-        "Latest user instructions, explicit cancellation, `/clear`, or objective revision always override stale entries"
-    ));
+    assert!(turn2_system.contains("Complete multi-turn migration"));
+    assert!(turn2_system.contains("Execute step 2"));
+    let final_user = turn2_prepared
+        .messages
+        .last()
+        .expect("turn 2 should end with the latest user message");
+    assert_eq!(final_user.role, talos_llm_provider::Role::User);
+    assert_eq!(final_user.content, "Cancel step 2 and only verify step 1");
 
     // `/clear` (`reset_session`) clears summaries including working_memory.
     memory_store

@@ -252,48 +252,15 @@ fn build_recent_task_continuity_payload(builder: &PromptBuilder<'_>) -> Option<S
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
-fn render_working_memory_block(working_memory: &crate::SessionWorkingMemory) -> String {
-    let mut lines = vec![
-        "## Working Memory Anchor".to_string(),
-        "Resumable multi-turn context across Turns (Turn completion does not imply the overarching user task is finished). Latest user instructions, explicit cancellation, `/clear`, or objective revision always override stale entries.".to_string(),
-    ];
-    if let Some(original_request) = working_memory.original_request.as_deref() {
-        lines.push(format!("- original_request: {original_request}"));
-    }
-    for (label, items) in [
-        ("done", &working_memory.done),
-        ("in_progress", &working_memory.in_progress),
-        ("not_done", &working_memory.not_done),
-        ("promised", &working_memory.promised),
-        ("waiting_on", &working_memory.waiting_on),
-    ] {
-        if items.is_empty() {
-            continue;
-        }
-        lines.push(format!("- {label}:"));
-        for item in items {
-            lines.push(format!("  - {item}"));
-        }
-    }
-    if let Some(first_next_action) = working_memory.first_next_action.as_deref() {
-        lines.push(format!("- first_next_action: {first_next_action}"));
-    }
-    if !working_memory.hard_facts.is_empty() {
-        lines.push("- hard_facts:".to_string());
-        for fact in &working_memory.hard_facts {
-            lines.push(format!("  - {fact}"));
-        }
-    }
-    lines.join("\n")
-}
-
 fn build_session_summary_payload(
     summary_id: &str,
     content: &str,
-    hoisted_working_memory: Option<&crate::SessionWorkingMemory>,
+    working_memory: Option<&crate::SessionWorkingMemory>,
 ) -> Option<String> {
     let content = content.trim();
-    let working_memory_block = hoisted_working_memory.map(render_working_memory_block);
+    let working_memory_block = working_memory
+        .filter(|wm| !wm.is_empty())
+        .map(crate::SessionWorkingMemory::render_anchor_block);
     match (working_memory_block, content.is_empty()) {
         (Some(block), false) => Some(format!(
             "{block}\n\n- summary_id: {summary_id}\n- summary: {content}"
@@ -625,22 +592,15 @@ async fn load_dynamic_sections(builder: &PromptBuilder<'_>) -> TalosResult<Vec<P
         let include_recent_tool_history = builder.config.load_policy.include_recent_tool_history;
         let include_recent_tool_outputs = builder.config.load_policy.include_recent_tool_outputs;
         if include_summary {
-            let mut hoisted_working_memory = context.summaries.iter().rev().find_map(|summary| {
-                summary
-                    .working_memory
-                    .clone()
-                    .and_then(|wm| wm.normalized())
-            });
-            for summary in &context.summaries {
-                let working_memory = hoisted_working_memory.take();
-                if let Some(payload) = build_session_summary_payload(
-                    &summary.id,
-                    &summary.content,
-                    working_memory.as_ref(),
-                ) {
+            let last_index = context.summaries.len().checked_sub(1);
+            for (index, summary) in context.summaries.iter().enumerate() {
+                let working_memory = (Some(index) == last_index)
+                    .then_some(summary.working_memory.as_ref())
+                    .flatten();
+                if let Some(payload) =
+                    build_session_summary_payload(&summary.id, &summary.content, working_memory)
+                {
                     sections.push(section(PromptSectionKind::SessionSummary, payload));
-                } else {
-                    hoisted_working_memory = working_memory;
                 }
             }
         }

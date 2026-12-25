@@ -1,7 +1,51 @@
 use super::*;
-use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt, SeekFrom};
+use std::io::ErrorKind;
+use tokio::io::{AsyncReadExt, AsyncSeekExt, SeekFrom};
 
 const READ_CHUNK_BYTES: u64 = 8 * 1024;
+
+async fn read_chunk_at(
+    file: &mut tokio::fs::File,
+    path: &Path,
+    offset: u64,
+    len: usize,
+) -> TalosResult<Vec<u8>> {
+    file.seek(SeekFrom::Start(offset)).await.map_err(|error| {
+        let diagnostic = format!("seek session artifact {}: {error}", path.display());
+        TalosError::internal_with_source(
+            "Seek session artifact; technical details were withheld.",
+            error,
+        )
+        .context(diagnostic)
+    })?;
+    let mut data = vec![0; len];
+    file.read_exact(&mut data).await.map_err(|error| {
+        let diagnostic = format!("read session artifact {}: {error}", path.display());
+        TalosError::internal_with_source(
+            "Read session artifact; technical details were withheld.",
+            error,
+        )
+        .context(diagnostic)
+    })?;
+    Ok(data)
+}
+
+async fn find_last_newline_start(
+    file: &mut tokio::fs::File,
+    path: &Path,
+    file_len: u64,
+) -> TalosResult<u64> {
+    let mut position = file_len;
+    while position > 0 {
+        let chunk_len = position.min(READ_CHUNK_BYTES);
+        position -= chunk_len;
+        let chunk = read_chunk_at(file, path, position, chunk_len as usize).await?;
+        if let Some(index) = chunk.iter().rposition(|byte| *byte == b'\n') {
+            return Ok(position + (index as u64) + 1);
+        }
+    }
+    Ok(0)
+}
 
 pub(super) async fn load_recent_artifacts(
     path: &Path,
@@ -39,25 +83,7 @@ pub(super) async fn load_recent_artifacts(
     while position > 0 && records.len() < limit {
         let chunk_len = position.min(READ_CHUNK_BYTES);
         position -= chunk_len;
-        file.seek(SeekFrom::Start(position))
-            .await
-            .map_err(|error| {
-                let diagnostic = format!("seek session artifact {}: {error}", path.display());
-                TalosError::internal_with_source(
-                    "Seek session artifact; technical details were withheld.",
-                    error,
-                )
-                .context(diagnostic)
-            })?;
-        let mut data = vec![0; chunk_len as usize];
-        file.read_exact(&mut data).await.map_err(|error| {
-            let diagnostic = format!("read session artifact {}: {error}", path.display());
-            TalosError::internal_with_source(
-                "Read session artifact; technical details were withheld.",
-                error,
-            )
-            .context(diagnostic)
-        })?;
+        let mut data = read_chunk_at(&mut file, path, position, chunk_len as usize).await?;
         if file_ends_with_newline.is_none() {
             file_ends_with_newline = Some(data.last() == Some(&b'\n'));
         }
@@ -101,13 +127,37 @@ pub(super) async fn load_recent_artifacts(
     Ok(records)
 }
 
-/// Truncates a partial trailing JSONL record left by an interrupted append so
-/// that retrying an append cannot concatenate onto corrupted tail bytes.
+/// Repairs a proven truncated trailing JSONL record (no newline terminator and
+/// unexpected EOF / incomplete trailing UTF-8) before appending.
+///
+/// Normal files ending with `\n` return `Ok(false)` in O(1) without scanning or
+/// deserializing. Returns `Ok(true)` when a complete unterminated record needs
+/// a leading `\n` before the next append. Non-truncation corruption returns an
+/// error without modifying the file.
 pub(super) async fn repair_partial_tail_before_append(
-    file: &mut tokio::fs::File,
     path: &Path,
     session_id: &str,
-) -> TalosResult<()> {
+) -> TalosResult<bool> {
+    let mut file = match tokio::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .await
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(error) => {
+            let diagnostic = format!(
+                "open session artifact {} for tail check: {error}",
+                path.display()
+            );
+            return Err(TalosError::internal_with_source(
+                "Open session artifact for tail check; technical details were withheld.",
+                error,
+            )
+            .context(diagnostic));
+        }
+    };
     let file_len = file
         .metadata()
         .await
@@ -121,69 +171,33 @@ pub(super) async fn repair_partial_tail_before_append(
         })?
         .len();
     if file_len == 0 {
-        return Ok(());
+        return Ok(false);
     }
 
-    let mut position = file_len;
-    let mut suffix = Vec::new();
-    let mut file_ends_with_newline: Option<bool> = None;
+    let last_byte = read_chunk_at(&mut file, path, file_len - 1, 1).await?;
+    if last_byte[0] == b'\n' {
+        return Ok(false);
+    }
 
-    let (tail_line_start, tail_line_bytes) = loop {
-        let chunk_len = position.min(READ_CHUNK_BYTES);
-        position -= chunk_len;
-        file.seek(SeekFrom::Start(position))
-            .await
-            .map_err(|error| {
-                let diagnostic = format!("seek session artifact {}: {error}", path.display());
-                TalosError::internal_with_source(
-                    "Seek session artifact; technical details were withheld.",
-                    error,
-                )
-                .context(diagnostic)
-            })?;
-        let mut chunk = vec![0; chunk_len as usize];
-        file.read_exact(&mut chunk).await.map_err(|error| {
-            let diagnostic = format!("read session artifact {}: {error}", path.display());
-            TalosError::internal_with_source(
-                "Read session artifact; technical details were withheld.",
-                error,
-            )
-            .context(diagnostic)
-        })?;
-        if file_ends_with_newline.is_none() {
-            file_ends_with_newline = Some(chunk.last() == Some(&b'\n'));
-        }
-        chunk.extend_from_slice(&suffix);
-        suffix = chunk;
+    let tail_line_start = find_last_newline_start(&mut file, path, file_len).await?;
+    let tail_len = usize::try_from(file_len - tail_line_start).map_err(|_| {
+        TalosError::internal("session artifact trailing line exceeds memory bounds")
+    })?;
+    let tail_line_bytes = read_chunk_at(&mut file, path, tail_line_start, tail_len).await?;
+    let is_truncated = tail_line_bytes
+        .iter()
+        .all(|byte| byte.is_ascii_whitespace())
+        || parse_artifact_bytes(
+            path,
+            "append tail check",
+            &tail_line_bytes,
+            session_id,
+            true,
+            false,
+        )?
+        .is_none();
 
-        let trimmed_end = suffix
-            .iter()
-            .rposition(|byte| !byte.is_ascii_whitespace())
-            .map(|index| index + 1);
-        if let Some(end) = trimmed_end {
-            if let Some(nl_index) = suffix[..end].iter().rposition(|byte| *byte == b'\n') {
-                let line_start = position + (nl_index as u64) + 1;
-                let line_bytes = suffix[nl_index + 1..end].to_vec();
-                break (line_start, line_bytes);
-            }
-            if position == 0 {
-                break (0, suffix[..end].to_vec());
-            }
-        } else if position == 0 {
-            return Ok(());
-        }
-    };
-
-    let ends_with_newline = file_ends_with_newline.unwrap_or(true);
-    let parsed = parse_artifact_bytes(
-        path,
-        "append tail check",
-        &tail_line_bytes,
-        session_id,
-        true,
-        ends_with_newline,
-    )?;
-    if parsed.is_none() {
+    if is_truncated {
         file.set_len(tail_line_start).await.map_err(|error| {
             let diagnostic = format!(
                 "truncate partial tail in session artifact {}: {error}",
@@ -206,26 +220,8 @@ pub(super) async fn repair_partial_tail_before_append(
             )
             .context(diagnostic)
         })?;
-    } else if !ends_with_newline {
-        file.seek(SeekFrom::End(0)).await.map_err(|error| {
-            let diagnostic = format!("seek session artifact {}: {error}", path.display());
-            TalosError::internal_with_source(
-                "Seek session artifact; technical details were withheld.",
-                error,
-            )
-            .context(diagnostic)
-        })?;
-        file.write_all(b"\n").await.map_err(|error| {
-            let diagnostic = format!(
-                "terminate trailing line in session artifact {}: {error}",
-                path.display()
-            );
-            TalosError::internal_with_source(
-                "Write session artifact; technical details were withheld.",
-                error,
-            )
-            .context(diagnostic)
-        })?;
+        Ok(false)
+    } else {
+        Ok(true)
     }
-    Ok(())
 }

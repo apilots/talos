@@ -260,12 +260,20 @@ async fn subsequent_compaction_passes_previous_working_memory_and_applies_user_r
             .requests
             .lock()
             .expect("second provider requests mutex should lock");
-        assert!(requests[0].messages[1]
-            .content
-            .contains("Previous working memory:"));
-        assert!(requests[0].messages[1]
-            .content
-            .contains("Build feature A and write docs"));
+        let user_prompt = &requests[0].messages[1].content;
+        let (before_transcript, transcript_part) = user_prompt
+            .split_once("\n\nConversation transcript:\n")
+            .expect("compaction prompt should include conversation transcript");
+        assert!(before_transcript.contains("Previous working memory:"));
+        assert!(before_transcript.contains("Build feature A and write docs"));
+        assert!(
+            transcript_part.contains("Cancel docs and pivot to feature B instead"),
+            "second compaction transcript must contain the new user revision instruction"
+        );
+        assert!(
+            !transcript_part.contains("Build feature A and write docs"),
+            "second compaction transcript must not duplicate already-covered Turn 1"
+        );
     }
     let latest = memory_store
         .load_summaries(&scope.workspace_root, "s1", 1)
@@ -282,5 +290,100 @@ async fn subsequent_compaction_passes_previous_working_memory_and_applies_user_r
         Some("Pivot to feature B (docs cancelled by user)")
     );
     assert_eq!(wm.not_done, vec!["Implement feature B".to_string()]);
+    std::fs::remove_dir_all(scope.workspace_root).expect("remove workspace");
+}
+
+#[tokio::test]
+async fn second_compaction_accounts_for_previous_working_memory_within_small_input_budget() {
+    let (config, scope) = memory_workspace();
+    let memory_store = TestMemoryStore::new();
+    memory_store
+        .save_summary(
+            &scope.workspace_root,
+            &KernelSessionSummary {
+                version: 2,
+                header: crate::KernelArtifactHeader {
+                    id: "summary-1".to_string(),
+                    session_id: "s1".to_string(),
+                    turn_id: None,
+                    timestamp: Utc::now(),
+                },
+                covers_until_seq: 5,
+                source_turn_count: 1,
+                content: "First summary".to_string(),
+                working_memory: Some(crate::KernelWorkingMemory {
+                    original_request: Some("Deliver small-window compaction".to_string()),
+                    done: (0..8)
+                        .map(|index| format!("done item {index} {}", "d".repeat(160)))
+                        .collect(),
+                    in_progress: (0..4)
+                        .map(|index| format!("in progress {index} {}", "p".repeat(120)))
+                        .collect(),
+                    not_done: vec!["Finish verification".to_string()],
+                    promised: vec!["Report exact test output".to_string()],
+                    waiting_on: vec!["Review".to_string()],
+                    first_next_action: Some("Run unit tests".to_string()),
+                    hard_facts: (0..6)
+                        .map(|index| format!("fact {index} {}", "f".repeat(140)))
+                        .collect(),
+                }),
+            },
+        )
+        .await
+        .expect("seed previous summary");
+
+    for index in 0..6 {
+        memory_store.append_prompt_turn(
+            format!("turn-{}", index + 2),
+            10 + index,
+            vec![(
+                SessionPromptMessageRole::User,
+                format!("uncovered turn {index} {}", "u".repeat(240)),
+            )],
+        );
+    }
+
+    let provider = Arc::new(SummaryProvider::new(vec![r#"{
+        "mode": "compaction",
+        "title": "Small window compaction",
+        "working_memory": {
+            "original_request": "Deliver small-window compaction",
+            "first_next_action": "Run unit tests"
+        },
+        "memory_candidates": []
+    }"#
+    .to_string()]));
+    let budget_tokens = 300;
+    let report = crate::general_turn::memory_summary::compact_session_memory(
+        memory_store.formation(&config, &scope),
+        "summary-model",
+        provider.clone(),
+        MemoryCompactionPolicy::for_compaction()
+            .with_compaction_input_budget_tokens(Some(budget_tokens)),
+    )
+    .await
+    .expect("small-window second compaction should succeed");
+
+    assert_eq!(report.request_count, 1);
+    assert!(report.trimmed_context_unit_count > 0);
+    let requests = provider
+        .requests
+        .lock()
+        .expect("provider requests mutex should lock");
+    let user_prompt = &requests[0].messages[1].content;
+    let (_, wm_and_transcript) = user_prompt
+        .split_once("\nPrevious working memory:\n")
+        .expect("previous working memory should be included");
+    let (wm_part, transcript_part) = wm_and_transcript
+        .split_once("\n\nConversation transcript:\n")
+        .expect("conversation transcript should follow previous working memory");
+    let combined_tokens = crate::general_turn::memory_summary::estimate_transcript_tokens(wm_part)
+        + crate::general_turn::memory_summary::estimate_transcript_tokens(transcript_part);
+    assert!(
+        combined_tokens <= budget_tokens + 16,
+        "combined previous working memory + transcript ({combined_tokens} tokens) should fit within budget ({budget_tokens})"
+    );
+    assert!(wm_part.contains("Deliver small-window compaction"));
+    assert!(wm_part.contains("Run unit tests"));
     std::fs::remove_dir_all(scope.workspace_root).expect("remove workspace");
 }
