@@ -85,6 +85,10 @@ async fn running_parent(
         },
         harnesses,
         binder,
+        crate::computer::runtime::model_router(
+            Arc::new(std::sync::RwLock::new(talos_config::Config::default())),
+            crate::computer::runtime::test_llm_provider_factory(),
+        ),
         host.finished.clone(),
         host.clone(),
         attachment.clone(),
@@ -583,6 +587,10 @@ async fn ordinary_kernel_session_subagent_omits_bound_agent_id_while_dedicated_r
         },
         harnesses,
         binder,
+        crate::computer::runtime::model_router(
+            Arc::new(std::sync::RwLock::new(talos_config::Config::default())),
+            crate::computer::runtime::test_llm_provider_factory(),
+        ),
         host.finished.clone(),
         host.clone(),
         attachment.clone(),

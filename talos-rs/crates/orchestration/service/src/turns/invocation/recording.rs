@@ -1,12 +1,10 @@
-//! Durable recovery and replay for the existing Harness execution lifecycle.
+//! Durable recovery and admission registration for the Harness execution lifecycle.
 use super::DefaultAgentHarness;
 use agent_protocol::*;
-use std::time::Duration;
 use talos_agent::{AgentEventPipeline, AgentProvider};
 use talos_agent_api::{AgentEvent, AgentEventPayload};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::SqliteExecutionStore;
-use tokio::sync::{mpsc, oneshot};
 
 pub(crate) struct WaitingRunState {
     pub checkpoint: AgentRunCheckpoint,
@@ -88,142 +86,6 @@ pub(crate) async fn waiting_run_state(
         checkpoint,
         continuation,
     }))
-}
-
-impl<P: AgentProvider> DefaultAgentHarness<P> {
-    pub(super) async fn admitted_run(
-        &self,
-        params: &AgentRunParams,
-    ) -> AgentResult<Option<Vec<AgentEvent>>> {
-        let session = params.context.session.clone();
-        if self
-            .inner
-            .execution_store
-            .is_retired(&session.session_id)
-            .await?
-        {
-            return Err(TalosError::new(
-                ErrorCode::SessionNotFound,
-                "Execution Session was permanently deleted.",
-            ));
-        }
-        let state = self.inner.execution_store.execution_state(&session).await?;
-        let generation = state
-            .as_ref()
-            .map_or(0, |state| state.history_cursor.history_generation);
-        if params
-            .context
-            .history_cursor
-            .as_ref()
-            .map_or(0, |cursor| cursor.history_generation)
-            != generation
-        {
-            return Err(TalosError::new(
-                ErrorCode::EventCursorExpired,
-                "Execution command targets a cleared Session generation.",
-            ));
-        }
-        let command = AgentExecutionCommand::Run {
-            params: Box::new(params.clone()),
-        };
-        self.inner
-            .execution_store
-            .admission(&session, &params.context.identity(), &command)
-            .await
-    }
-
-    pub(super) async fn replay(
-        &self,
-        session: AgentSessionContext,
-        events: Vec<AgentEvent>,
-    ) -> TalosResult<AgentRunExecution> {
-        let identity = events
-            .first()
-            .ok_or_else(|| TalosError::internal("Execution replay admission is empty."))?
-            .identity
-            .clone();
-        let sequence = events.last().expect("nonempty admission").sequence;
-        let (tx, rx) = mpsc::channel(32);
-        let (settled_tx, settled_rx) = oneshot::channel();
-        let (start_tx, start_rx) = oneshot::channel();
-        let store = self.inner.execution_store.clone();
-        tokio::spawn(async move {
-            if start_rx.await.is_err() {
-                return;
-            }
-            let mut after_cursor = None;
-            loop {
-                let page = match store
-                    .read_events(AgentSessionEventsParams {
-                        session: session.clone(),
-                        after_cursor,
-                        limit: MAX_EXECUTION_PAGE_EVENTS,
-                    })
-                    .await
-                {
-                    Ok(page) => page,
-                    Err(error) => {
-                        let _ = settled_tx.send(Err(error));
-                        return;
-                    }
-                };
-                for committed in page.events {
-                    if committed.event.identity != identity || committed.event.sequence <= sequence
-                    {
-                        continue;
-                    }
-                    if let Some(settlement) = committed.settlement {
-                        let outcome = match settlement {
-                            AgentExecutionSettlement::WaitingForInput { metrics } => {
-                                AgentRunSettlement::WaitingForInput {
-                                    event: committed.event,
-                                    metrics,
-                                }
-                            }
-                            AgentExecutionSettlement::Finished { metrics, .. } => {
-                                let result = match &committed.event.payload {
-                                    AgentEventPayload::TurnFailed(failed) => {
-                                        Err(failed.error.clone().into())
-                                    }
-                                    _ => Ok(()),
-                                };
-                                AgentRunSettlement::Finished {
-                                    event: committed.event,
-                                    metrics,
-                                    result,
-                                }
-                            }
-                        };
-                        drop(tx);
-                        let _ = settled_tx.send(Ok(outcome));
-                        return;
-                    }
-                    if tx.send(committed.event).await.is_err() {
-                        return;
-                    }
-                }
-                after_cursor = Some(page.next_cursor);
-                if !page.has_more {
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                }
-            }
-        });
-        Ok(AgentRunExecution {
-            admission: AgentAdmission {
-                events,
-                permit: AgentAdmissionPermit::new(async move {
-                    start_tx.send(()).map_err(|_| {
-                        TalosError::new(
-                            ErrorCode::ServiceUnavailable,
-                            "Execution replay closed before admission.",
-                        )
-                    })
-                }),
-            },
-            events: AgentProgressEventReceiver::new(rx),
-            settlement: AgentRunSettlementReceiver::new(settled_rx),
-        })
-    }
 }
 
 impl<P: AgentProvider> DefaultAgentHarness<P> {

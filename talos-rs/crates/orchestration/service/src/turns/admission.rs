@@ -1,13 +1,17 @@
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
 
 use agent_protocol::{
-    AgentContext, AgentHarness, AgentProgressEventReceiver, AgentRunExecution, AgentRunParams,
-    AgentRunSettlement, AgentRunSettlementReceiver, AgentSessionContext,
+    AgentAdmission, AgentAdmissionPermit, AgentContext, AgentExecutionSettlement, AgentHarness,
+    AgentProgressEventReceiver, AgentRunExecution, AgentRunParams, AgentRunSettlement,
+    AgentRunSettlementReceiver, AgentSessionContext, AgentSessionEventsParams,
+    MAX_EXECUTION_PAGE_EVENTS,
 };
-use talos_agent_api::{AgentEventPayload, AgentTurnRef};
+use talos_agent_api::{AgentEvent, AgentEventPayload, AgentTurnRef};
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use tokio::sync::{oneshot, watch};
+use talos_store::SqliteExecutionStore;
+use tokio::sync::{mpsc, oneshot, watch};
 
 use super::delivery::{next_execution_id, ActiveTimelineStream};
 use super::driver::{execution_unavailable, invalid_request};
@@ -140,14 +144,12 @@ impl TurnService {
                 }
                 self.core.session_gate.ensure_current(binding)?;
                 self.core
-                    .harness(&session_instance_key(&params.context.session))?;
-                self.core
                     .session_gate
                     .check_owner(&params.context.session, None)?;
             } else {
                 params.context.session = self
                     .core
-                    .validate_local_session(params.context.session, true)?;
+                    .validate_local_session(params.context.session, false)?;
             }
             if params.automation_origin.is_some() && binding.is_none() {
                 return Err(TalosError::authorization_denied());
@@ -367,23 +369,26 @@ impl TurnService {
                 ingress.release_if_handed_off();
             }
             Some(Err(error)) => {
-                match harness.read_session_execution_state(session.clone()).await {
+                match self.core.read_store_execution_state(&session).await {
                     Ok(None) if error.is_code(ErrorCode::SessionBudgetExceeded) => {
                         reservation.rollback();
                         self.core.release_turn(&identity);
                     }
-                    Ok(Some(state))
-                        if state.active_turn.is_none()
-                            && state.history_cursor.completed_turn_id.as_deref()
-                                != Some(identity.turn_id.as_str()) =>
+                    Ok(state)
+                        if state.as_ref().is_none_or(|state| {
+                            state.active_turn.is_none()
+                                && state.history_cursor.completed_turn_id.as_deref()
+                                    != Some(identity.turn_id.as_str())
+                        }) =>
                     {
+                        let cursor = state.map(|s| s.history_cursor).unwrap_or_default();
                         drop(reservation);
                         self.core.release_turn(&identity);
-                        if let Err(cleanup) = self.core.session_gate.reconcile_unadmitted(
-                            &session,
-                            &identity,
-                            state.history_cursor,
-                        ) {
+                        if let Err(cleanup) = self
+                            .core
+                            .session_gate
+                            .reconcile_unadmitted(&session, &identity, cursor)
+                        {
                             talos_logging::report_error(&cleanup);
                         }
                     }
@@ -406,11 +411,12 @@ impl TurnService {
         {
             self.report_warning(&identity, error).await;
         }
+        let durable_continuation = harness.capabilities().durable_continuation;
         Ok(self.spawn_drive_task(
             admitted_through,
             identity,
             session,
-            harness,
+            durable_continuation,
             events,
             settlement,
             Some((ownership, resource_guard, reservation)),
@@ -445,12 +451,15 @@ impl TurnService {
         {
             self.report_warning(&identity, error).await;
         }
-        let harness = self.core.harness(&session_instance_key(&session))?;
+        let durable_continuation = self
+            .core
+            .harness(&session_instance_key(&session))
+            .is_ok_and(|harness| harness.capabilities().durable_continuation);
         Ok(self.spawn_drive_task(
             admitted_through,
             identity,
             session,
-            harness,
+            durable_continuation,
             events,
             settlement,
             None,
@@ -464,7 +473,7 @@ impl TurnService {
         admitted_through: u64,
         identity: AgentTurnRef,
         session: AgentSessionContext,
-        harness: Arc<dyn AgentHarness>,
+        durable_continuation: bool,
         events: AgentProgressEventReceiver,
         settlement: AgentRunSettlementReceiver,
         owned: Option<(
@@ -488,8 +497,11 @@ impl TurnService {
         let task_active = active.clone();
         let cleanup_session = session.clone();
         let cleanup_identity = identity.clone();
-        let cleanup_state =
-            std::sync::Arc::new(std::sync::Mutex::new(Some((owned, ingress, harness))));
+        let cleanup_state = std::sync::Arc::new(std::sync::Mutex::new(Some((
+            owned,
+            ingress,
+            durable_continuation,
+        ))));
         let task_cleanup = cleanup_state.clone();
         let task = tokio::spawn(async move {
             turns
@@ -551,31 +563,49 @@ impl TurnService {
         params: &AgentRunParams,
         coordinator: &str,
     ) -> TalosResult<Option<AgentRunExecution>> {
+        let store = self
+            .core
+            .execution_store
+            .as_ref()
+            .ok_or_else(execution_unavailable)?;
+        let native_sessions = self
+            .core
+            .harness(&session_instance_key(&params.context.session))
+            .map(|harness| harness.capabilities().native_sessions)
+            .unwrap_or(
+                params.context.session.provider_kind != talos_types::AgentProviderKind::Kernel,
+            );
         let marker = self.core.session_gate.read(&params.context.session)?;
         if marker.active_turn.is_none() && marker.history_cursor.completed_turn_id.is_some() {
-            return self
-                .core
-                .harness(&session_instance_key(&params.context.session))?
-                .replay_admitted_run(params.clone())
-                .await;
+            return replay_admitted_run(
+                store,
+                self.core.config.as_deref(),
+                native_sessions,
+                params.clone(),
+            )
+            .await;
         }
         if marker.active_turn.as_ref() != Some(&params.context.identity())
             || marker.coordinator_id.as_deref() != Some(coordinator)
         {
             return Ok(None);
         }
-        let harness = self
+        let state = self
             .core
-            .harness(&session_instance_key(&params.context.session))?;
-        let state = harness
-            .read_session_execution_state(params.context.session.clone())
+            .read_store_execution_state(&params.context.session)
             .await?;
         if !state
             .is_some_and(|state| state.active_turn.as_ref() == Some(&params.context.identity()))
         {
             return Ok(None);
         }
-        harness.replay_admitted_run(params.clone()).await
+        replay_admitted_run(
+            store,
+            self.core.config.as_deref(),
+            native_sessions,
+            params.clone(),
+        )
+        .await
     }
 
     /// The Session reservation fences other admissions and generation changes.
@@ -610,4 +640,176 @@ impl TurnService {
             Some(_) => Err(TalosError::internal("Expected a terminal Agent event.")),
         }
     }
+}
+
+pub(crate) async fn admitted_run(
+    store: &SqliteExecutionStore,
+    params: &AgentRunParams,
+) -> TalosResult<Option<Vec<AgentEvent>>> {
+    let session = &params.context.session;
+    if store.is_retired(&session.session_id).await? {
+        return Err(TalosError::new(
+            ErrorCode::SessionNotFound,
+            "Execution Session was permanently deleted.",
+        ));
+    }
+    let state = store.execution_state(session).await?;
+    let generation = state
+        .as_ref()
+        .map_or(0, |state| state.history_cursor.history_generation);
+    if params
+        .context
+        .history_cursor
+        .as_ref()
+        .map_or(0, |cursor| cursor.history_generation)
+        != generation
+    {
+        return Err(TalosError::new(
+            ErrorCode::EventCursorExpired,
+            "Execution command targets a cleared Session generation.",
+        ));
+    }
+    let command = agent_protocol::AgentExecutionCommand::Run {
+        params: Box::new(params.clone()),
+    };
+    store
+        .admission(session, &params.context.identity(), &command)
+        .await
+}
+
+pub(crate) async fn replay_admitted_run(
+    store: &Arc<SqliteExecutionStore>,
+    config: Option<&RwLock<talos_config::Config>>,
+    native_sessions: bool,
+    mut params: AgentRunParams,
+) -> TalosResult<Option<AgentRunExecution>> {
+    let Some(saved) = store.saved_session(&params.context.session).await? else {
+        if store.is_retired(&params.context.session.session_id).await? {
+            return Err(TalosError::new(
+                ErrorCode::SessionNotFound,
+                "Execution Session was permanently deleted.",
+            ));
+        }
+        return Ok(None);
+    };
+    params.context.session = saved;
+    if !native_sessions && params.context.model.is_none() {
+        if let Some(cfg) = config {
+            let resolved = {
+                let cfg = cfg.read().expect("Execution config lock poisoned");
+                let catalog = talos_types::resolve_model_catalog(&cfg.llm);
+                params.context.model_selection.resolve_in_catalog(catalog)
+            };
+            if let Ok(model) = resolved {
+                let mut with_model = params.clone();
+                with_model.context.model = Some(model);
+                if let Some(events) = admitted_run(store, &with_model).await? {
+                    return replay_admitted_events(
+                        store.clone(),
+                        with_model.context.session,
+                        events,
+                    )
+                    .await
+                    .map(Some);
+                }
+            }
+        }
+    }
+    match admitted_run(store, &params).await? {
+        Some(events) => replay_admitted_events(store.clone(), params.context.session, events)
+            .await
+            .map(Some),
+        None => Ok(None),
+    }
+}
+
+pub(crate) async fn replay_admitted_events(
+    store: Arc<SqliteExecutionStore>,
+    session: AgentSessionContext,
+    events: Vec<AgentEvent>,
+) -> TalosResult<AgentRunExecution> {
+    let identity = events
+        .first()
+        .ok_or_else(|| TalosError::internal("Execution replay admission is empty."))?
+        .identity
+        .clone();
+    let sequence = events.last().expect("nonempty admission").sequence;
+    let (tx, rx) = mpsc::channel(32);
+    let (settled_tx, settled_rx) = oneshot::channel();
+    let (start_tx, start_rx) = oneshot::channel();
+    tokio::spawn(async move {
+        if start_rx.await.is_err() {
+            return;
+        }
+        let mut after_cursor = None;
+        loop {
+            let page = match store
+                .read_events(AgentSessionEventsParams {
+                    session: session.clone(),
+                    after_cursor,
+                    limit: MAX_EXECUTION_PAGE_EVENTS,
+                })
+                .await
+            {
+                Ok(page) => page,
+                Err(error) => {
+                    let _ = settled_tx.send(Err(error));
+                    return;
+                }
+            };
+            for committed in page.events {
+                if committed.event.identity != identity || committed.event.sequence <= sequence {
+                    continue;
+                }
+                if let Some(settlement) = committed.settlement {
+                    let outcome = match settlement {
+                        AgentExecutionSettlement::WaitingForInput { metrics } => {
+                            AgentRunSettlement::WaitingForInput {
+                                event: committed.event,
+                                metrics,
+                            }
+                        }
+                        AgentExecutionSettlement::Finished { metrics, .. } => {
+                            let result = match &committed.event.payload {
+                                AgentEventPayload::TurnFailed(failed) => {
+                                    Err(failed.error.clone().into())
+                                }
+                                _ => Ok(()),
+                            };
+                            AgentRunSettlement::Finished {
+                                event: committed.event,
+                                metrics,
+                                result,
+                            }
+                        }
+                    };
+                    drop(tx);
+                    let _ = settled_tx.send(Ok(outcome));
+                    return;
+                }
+                if tx.send(committed.event).await.is_err() {
+                    return;
+                }
+            }
+            after_cursor = Some(page.next_cursor);
+            if !page.has_more {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
+    });
+    Ok(AgentRunExecution {
+        admission: AgentAdmission {
+            events,
+            permit: AgentAdmissionPermit::new(async move {
+                start_tx.send(()).map_err(|_| {
+                    TalosError::new(
+                        ErrorCode::ServiceUnavailable,
+                        "Execution replay closed before admission.",
+                    )
+                })
+            }),
+        },
+        events: AgentProgressEventReceiver::new(rx),
+        settlement: AgentRunSettlementReceiver::new(settled_rx),
+    })
 }

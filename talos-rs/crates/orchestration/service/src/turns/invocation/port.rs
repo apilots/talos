@@ -17,6 +17,12 @@ impl<P: AgentProvider> AgentHarness for DefaultAgentHarness<P> {
         Box::pin(async move {
             let _permit = self.execution_permit().await?;
             self.validate_session_context(&session)?;
+            if !self.inner.capabilities.native_sessions {
+                return Err(TalosError::new(
+                    ErrorCode::InvalidRequest,
+                    "This Provider has no native Session activity.",
+                ));
+            }
             let saved = self.saved_session(&session).await?.ok_or_else(|| {
                 TalosError::new(
                     ErrorCode::ResourceNotFound,
@@ -32,7 +38,12 @@ impl<P: AgentProvider> AgentHarness for DefaultAgentHarness<P> {
             let handle = self
                 .session(saved, &self.inner.provider_control, owner_invocation_id)
                 .await?;
-            handle.session.activity(action).await
+            handle.session.activity(action).await?.ok_or_else(|| {
+                TalosError::new(
+                    ErrorCode::InvalidRequest,
+                    "This Provider has no native Session activity.",
+                )
+            })
         })
     }
 
@@ -91,61 +102,18 @@ impl<P: AgentProvider> AgentHarness for DefaultAgentHarness<P> {
         })
     }
 
-    fn form_dream_memory(
-        &self,
-        params: agent_protocol::DreamMemoryParams,
-    ) -> AgentFuture<'_, AgentResult<agent_protocol::DreamMemoryResult>> {
-        Box::pin(async move {
-            let _guard = self.execution_permit().await?;
-            let mut params = params;
-            params.session = self.resolve_session(params.session).await?;
-            DefaultAgentHarness::form_dream_memory(self, params).await
-        })
-    }
-
-    fn read_session_execution_state(
+    fn form_session_memory(
         &self,
         session: AgentSessionContext,
-    ) -> AgentFuture<'_, AgentResult<Option<SessionExecutionState>>> {
+        observe: MemoryUsageObserver,
+    ) -> AgentFuture<'_, AgentResult<Option<u64>>> {
         Box::pin(async move {
-            self.validate_session_context(&session)?;
-            let saved = self.saved_session(&session).await?;
-            let Some(session) = saved else {
-                if self.unadmitted_agent_child(&session) {
-                    return Ok(None);
-                }
-                return Ok(Some(SessionExecutionState {
-                    history_cursor: Default::default(),
-                    active_turn: None,
-                    coordinator_id: None,
-                    handoff_ready: true,
-                }));
-            };
-            Ok(Some(
-                self.inner
-                    .execution_store
-                    .execution_state(&session)
-                    .await?
-                    .unwrap_or(SessionExecutionState {
-                        history_cursor: Default::default(),
-                        active_turn: None,
-                        coordinator_id: None,
-                        handoff_ready: true,
-                    }),
-            ))
-        })
-    }
-
-    fn replay_admitted_run(
-        &self,
-        mut params: AgentRunParams,
-    ) -> AgentFuture<'_, AgentResult<Option<AgentRunExecution>>> {
-        Box::pin(async move {
-            self.resolve_context(&mut params.context).await?;
-            match self.admitted_run(&params).await? {
-                Some(events) => self.replay(params.context.session, events).await.map(Some),
-                None => Ok(None),
+            let _guard = self.execution_permit().await?;
+            if !self.inner.capabilities.dream_memory {
+                return Ok(None);
             }
+            let session = self.resolve_session(session).await?;
+            DefaultAgentHarness::run_session_memory(self, session, observe).await
         })
     }
     fn start(&self, mut params: AgentRunParams) -> AgentFuture<'_, AgentResult<AgentRunExecution>> {
@@ -246,78 +214,57 @@ impl<P: AgentProvider> AgentHarness for DefaultAgentHarness<P> {
     fn shutdown(&self, timeout: Duration) -> AgentFuture<'_, AgentResult<()>> {
         Box::pin(DefaultAgentHarness::shutdown(self, timeout))
     }
-    fn fork_session_history(
+    fn fork_native_session(
         &self,
-        params: agent_protocol::AgentSessionForkParams,
-    ) -> AgentFuture<'_, AgentResult<i64>> {
+        source: AgentSessionContext,
+        target: AgentSessionContext,
+        at_turn_id: String,
+    ) -> AgentFuture<'_, AgentResult<()>> {
         Box::pin(async move {
-            if params.source.bound_agent_id.is_some() {
-                return Err(TalosError::new(
-                    ErrorCode::InvalidRequest,
-                    "Fork is available for ordinary Provider Sessions only.",
-                ));
-            }
             let _admission = self.execution_permit().await?;
-            let source = self.resolve_session(params.source).await?;
-            let mut target = self.resolve_session(params.target).await?;
+            if !self.inner.capabilities.native_sessions {
+                return Ok(());
+            }
+            let source = self.resolve_session(source).await?;
+            let mut target = self.resolve_session(target).await?;
             if target.provider_kind != source.provider_kind
                 || target.bound_agent_id != source.bound_agent_id
                 || target.workspace.user_id != source.workspace.user_id
                 || target.workspace.workspace_id != source.workspace.workspace_id
             {
-                return Err(talos_error::TalosError::authorization_denied());
+                return Err(TalosError::authorization_denied());
             }
             target.definition = source.definition.clone();
             target.workspace = source.workspace.clone();
-            let store = &self.inner.execution_store;
-            let replay = if self.inner.capabilities.native_sessions
-                && store.session_scope(&target.session_id).await?.is_none()
-            {
-                Some(self.reserve_native_replay(&source).await?)
-            } else {
-                None
-            };
-            let owner_invocation_id = replay.as_ref().map(|replay| replay.invocation_id);
-            store
-                .fork_session_history(&source, &target, &params.at_turn_id, async {
-                    if !self.inner.capabilities.native_sessions {
-                        return Ok(());
-                    }
-                    // Native forks inherit the cwd, but a checkout belongs to one Session.
-                    if store
-                        .worktree_binding(&source.workspace.user_id, &source.session_id)
-                        .await?
-                        .is_some()
-                    {
-                        return Err(TalosError::new(
-                            ErrorCode::InvalidRequest,
-                            "Cannot fork a native Session bound to a managed worktree.",
-                        ));
-                    }
-                    let cached = self
-                        .session(
-                            source.clone(),
-                            &self.inner.provider_control,
-                            owner_invocation_id,
-                        )
-                        .await?;
-                    cached.session.fork(&target, &params.at_turn_id).await
-                })
-                .await
+            let replay = self.reserve_replay_operation(&source)?;
+            let cached = self
+                .session(
+                    source,
+                    &self.inner.provider_control,
+                    Some(replay.invocation_id),
+                )
+                .await?;
+            if !cached.session.fork(&target, &at_turn_id).await? {
+                return Err(TalosError::new(
+                    ErrorCode::InvalidRequest,
+                    "This Provider does not support native Session forks.",
+                ));
+            }
+            Ok(())
         })
     }
 
-    fn generate_session_title(
+    fn native_session_title(
         &self,
-        mut params: AgentSessionTitleParams,
-    ) -> AgentFuture<'_, AgentResult<Option<AgentSessionTitleResult>>> {
+        session: AgentSessionContext,
+    ) -> AgentFuture<'_, AgentResult<Option<String>>> {
         Box::pin(async move {
-            params.session = self.resolve_session(params.session).await?;
             let _guard = self.execution_permit().await?;
-            match &self.inner.services.generate_title {
-                Some(generate) => generate(params).await,
-                None => Ok(None),
+            if !self.inner.capabilities.native_sessions {
+                return Ok(None);
             }
+            let session = self.resolve_session(session).await?;
+            self.inner.provider.native_session_title(&session).await
         })
     }
 }

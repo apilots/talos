@@ -46,6 +46,8 @@ pub(crate) struct ExecutionCore {
     pub(crate) worktrees: Option<Arc<crate::workspace::WorktreeService>>,
     pub(crate) resource_binder: Option<LocalResourceBinder>,
     pub(crate) environment: Option<Arc<dyn NodeEnvironment>>,
+    pub(crate) llm_provider_router: Option<Arc<dyn talos_llm_provider::LlmProviderRouter>>,
+    pub(crate) title_locks: Arc<agent_protocol::KeyedLocks>,
     pub(super) stopped: CancellationToken,
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) test_faults: Option<Arc<crate::test_support::runtime::TestExecutionFaults>>,
@@ -85,6 +87,8 @@ impl ExecutionCore {
             worktrees: None,
             resource_binder: None,
             environment: None,
+            llm_provider_router: None,
+            title_locks: Arc::new(agent_protocol::KeyedLocks::default()),
             stopped: CancellationToken::new(),
             #[cfg(any(test, feature = "test-support"))]
             test_faults: None,
@@ -111,12 +115,14 @@ impl ExecutionCore {
                 journal,
                 harnesses,
                 resource_binder,
+                llm_provider_router,
                 stopped,
                 ..
             } => {
                 apply_journal(&mut core, journal);
                 core.harnesses = Some(harnesses);
                 core.resource_binder = Some(resource_binder);
+                core.llm_provider_router = Some(llm_provider_router);
                 core.stopped = stopped;
             }
             #[cfg(any(test, feature = "test-support"))]
@@ -129,6 +135,7 @@ impl ExecutionCore {
                 core.config = fixture.config;
                 core.worktrees = fixture.worktrees;
                 core.environment = fixture.environment;
+                core.llm_provider_router = fixture.llm_provider_router;
                 core.test_faults = fixture.test_faults;
             }
         }

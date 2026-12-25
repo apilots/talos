@@ -74,6 +74,7 @@ static TEST_AGENT_CAPABILITIES: std::sync::LazyLock<agent_protocol::AgentCapabil
         durable_continuation: true,
         context_compaction: true,
         native_sessions: false,
+        dream_memory: false,
     });
 
 pub(crate) struct TestAgentSession {

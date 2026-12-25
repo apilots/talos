@@ -114,11 +114,7 @@ impl TurnService {
         };
         let copied_through = self
             .core
-            .fork_session_history(agent_protocol::AgentSessionForkParams {
-                source: source.clone(),
-                target,
-                at_turn_id,
-            })
+            .fork_session_history(source.clone(), target, at_turn_id)
             .await?;
         self.sessions
             .insert_forked_session(binding, &source, child_exists, child_id, copied_through)
@@ -278,17 +274,11 @@ impl TalosService {
         self.turns.core.form_dream_memory(params).await
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub async fn generate_session_title(
         &self,
         params: agent_protocol::AgentSessionTitleParams,
     ) -> ServiceResult<Option<agent_protocol::AgentSessionTitleResult>> {
         self.turns.core.generate_session_title(params).await
-    }
-
-    pub async fn read_session_execution_state(
-        &self,
-        session: agent_protocol::AgentSessionContext,
-    ) -> ServiceResult<Option<agent_protocol::SessionExecutionState>> {
-        self.turns.core.read_session_execution_state(session).await
     }
 }

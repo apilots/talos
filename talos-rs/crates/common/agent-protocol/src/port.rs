@@ -12,6 +12,10 @@ use crate::{
 /// Object-safe future used only by the outer Agent Harness port.
 pub type AgentFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
+/// Records model usage before Provider commits a formed memory batch.
+pub type MemoryUsageObserver =
+    Box<dyn FnOnce(crate::AgentMemoryModelUsage) -> AgentFuture<'static, AgentResult<()>> + Send>;
+
 /// Provider-neutral execution host for Turn admission, invocation, and Provider lifecycle.
 ///
 /// Implementations own live admission, event settlement, input delivery, and
@@ -35,23 +39,13 @@ pub trait AgentHarness: Send + Sync {
         refresh: bool,
     ) -> AgentFuture<'_, AgentResult<Option<talos_types::ModelListResponse>>>;
 
-    /// Copy a Session's completed prefix into a separately owned Session.
-    fn fork_session_history(
+    /// Create the native Provider counterpart of a verified canonical Fork.
+    fn fork_native_session(
         &self,
-        params: crate::AgentSessionForkParams,
-    ) -> AgentFuture<'_, AgentResult<i64>>;
-
-    /// Read the execution causal boundary; no history or execution claim is returned.
-    fn read_session_execution_state(
-        &self,
-        session: AgentSessionContext,
-    ) -> AgentFuture<'_, AgentResult<Option<crate::SessionExecutionState>>>;
-
-    /// Lookup an exact committed start request without reserving or starting Provider work.
-    fn replay_admitted_run(
-        &self,
-        params: AgentRunParams,
-    ) -> AgentFuture<'_, AgentResult<Option<AgentRunExecution>>>;
+        source: AgentSessionContext,
+        target: AgentSessionContext,
+        at_turn_id: String,
+    ) -> AgentFuture<'_, AgentResult<()>>;
 
     /// Admit one fresh or continued logical Turn.
     fn start(&self, params: AgentRunParams) -> AgentFuture<'_, AgentResult<AgentRunExecution>>;
@@ -88,17 +82,18 @@ pub trait AgentHarness: Send + Sync {
         expected: talos_types::SessionHistoryCursor,
     ) -> AgentFuture<'_, AgentResult<()>>;
 
-    /// Propose a title from one successful local Turn, retaining its result and actual usage.
-    fn generate_session_title(
+    /// Read a native Session title maintained by the bound Provider, if supported.
+    fn native_session_title(
         &self,
-        params: crate::AgentSessionTitleParams,
-    ) -> AgentFuture<'_, AgentResult<Option<crate::AgentSessionTitleResult>>>;
+        session: AgentSessionContext,
+    ) -> AgentFuture<'_, AgentResult<Option<String>>>;
 
-    /// Form one idle Session's memory using execution-node policy, date and files.
-    fn form_dream_memory(
+    /// Form one idle Session's memory through the Provider when `capabilities().dream_memory` is true.
+    fn form_session_memory(
         &self,
-        params: crate::DreamMemoryParams,
-    ) -> AgentFuture<'_, AgentResult<crate::DreamMemoryResult>>;
+        session: AgentSessionContext,
+        observe: MemoryUsageObserver,
+    ) -> AgentFuture<'_, AgentResult<Option<u64>>>;
 
     /// Stop admission and settle active execution while retaining Provider resources.
     fn stop_execution(&self, timeout: Duration) -> AgentFuture<'_, AgentResult<()>>;

@@ -90,8 +90,15 @@ where
     pub async fn start(&self, mut params: AgentRunParams) -> AgentResult<AgentRunExecution> {
         params.validate()?;
         self.validate_session_context(&params.context.session)?;
-        if let Some(events) = self.admitted_run(&params).await? {
-            return self.replay(params.context.session, events).await;
+        if let Some(events) =
+            crate::turns::admission::admitted_run(&self.inner.execution_store, &params).await?
+        {
+            return crate::turns::admission::replay_admitted_events(
+                self.inner.execution_store.clone(),
+                params.context.session,
+                events,
+            )
+            .await;
         }
         let command = AgentExecutionCommand::Run {
             params: Box::new(params.clone()),
@@ -564,26 +571,8 @@ where
         };
         // Ingress drains progress to EOF before releasing its Session reservation.
         drop(pipeline);
-        let completed = matches!(
-            &result,
-            Ok(AgentRunSettlement::Finished { result: Ok(()), .. })
-        );
         self.remove_exact(&cache_key, &identity, invocation_id);
         let _ = settlement_tx.send(result);
-        // A lost Server connection must not suppress a local title or delay the next Turn.
-        if completed {
-            if let Some(generate) = &self.inner.services.generate_title {
-                if let Err(error) = generate(agent_protocol::AgentSessionTitleParams {
-                    session: session_context,
-                    identity,
-                    mode: agent_protocol::AgentSessionTitleMode::Generate,
-                })
-                .await
-                {
-                    talos_logging::report_error(&error);
-                }
-            }
-        }
     }
 
     async fn settle_execution_failure(

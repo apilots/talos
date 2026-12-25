@@ -29,7 +29,7 @@ pub(super) type TurnCleanupState = std::sync::Arc<
                 session_gate::Reservation,
             )>,
             Option<IngressReservation>,
-            Arc<dyn AgentHarness>,
+            bool,
         )>,
     >,
 >;
@@ -42,13 +42,13 @@ impl TurnService {
         settlement: &AgentRunSettlement,
     ) {
         let taken = cleanup_state.lock().expect("cleanup state lock").take();
-        let Some((mut owned, ingress, harness)) = taken else {
+        let Some((mut owned, ingress, durable_continuation)) = taken else {
             return;
         };
         if let Ok(binding) = self.core.session_gate.active_binding(&identity.session_id) {
             if let Err(error) = self
                 .finish_settlement(
-                    harness.as_ref(),
+                    durable_continuation,
                     &binding.context.session,
                     identity,
                     settlement,
@@ -60,7 +60,7 @@ impl TurnService {
         } else if let Some(store) = &self.core.execution_store {
             if let Ok(Some(scope)) = store.session_scope(&identity.session_id).await {
                 if let Err(error) = self
-                    .finish_settlement(harness.as_ref(), &scope, identity, settlement)
+                    .finish_settlement(durable_continuation, &scope, identity, settlement)
                     .await
                 {
                     talos_logging::report_error(&error);
@@ -247,7 +247,7 @@ impl TurnService {
 
     async fn finish_settlement(
         &self,
-        harness: &dyn AgentHarness,
+        durable_continuation: bool,
         session: &AgentSessionContext,
         identity: &AgentTurnRef,
         settlement: &AgentRunSettlement,
@@ -263,15 +263,17 @@ impl TurnService {
         }
         self.core.session_gate.cleaned(identity)?;
         let finished = matches!(settlement, AgentRunSettlement::Finished { .. });
-        if finished || !harness.capabilities().durable_continuation {
-            match harness
-                .read_session_execution_state(session.clone())
-                .await?
-            {
+        if finished || !durable_continuation {
+            match self.core.read_store_execution_state(session).await? {
                 Some(state) if state.active_turn.is_none() => {
                     self.core
                         .session_gate
                         .settled(session, identity, state.history_cursor)?;
+                }
+                None => {
+                    self.core
+                        .session_gate
+                        .settled(session, identity, Default::default())?;
                 }
                 _ if !finished => return Ok(()),
                 _ => {}
@@ -308,8 +310,13 @@ impl TurnService {
         };
         let cleanup = match receipt {
             Ok(receipt) if confirms_cleanup(&receipt) => {
-                self.finish_settlement(harness.as_ref(), session, identity, &receipt)
-                    .await
+                self.finish_settlement(
+                    harness.capabilities().durable_continuation,
+                    session,
+                    identity,
+                    &receipt,
+                )
+                .await
             }
             Ok(_) => Err(TalosError::new(
                 ErrorCode::RunCleanupUnconfirmed,

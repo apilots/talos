@@ -131,7 +131,7 @@ impl TitleFixture {
         owner_kind: talos_error::SessionOwnerKind,
     ) -> Self {
         use std::sync::atomic::{AtomicUsize, Ordering};
-        use talos_agent::{AgentHarnessServices, AgentTitleGenerator};
+        use talos_agent::AgentHarnessServices;
 
         run_test_migrations(storage.pool()).await;
         let config = configured_test_config();
@@ -152,39 +152,54 @@ impl TitleFixture {
             .with_execution_history(journal.clone())
             .with_worktrees(worktrees.clone()),
         );
-        let title_calls = Arc::new(AtomicUsize::new(0));
-        let (calls, t_store) = (title_calls.clone(), journal.clone());
-        let title_gen: Arc<AgentTitleGenerator> = Arc::new(move |params| {
-            let (calls, store) = (calls.clone(), t_store.clone());
-            Box::pin(async move {
-                if let Some(existing) = store.read_session_title(&params).await? {
-                    return Ok(Some(existing));
-                }
-                calls.fetch_add(1, Ordering::SeqCst);
-                let res = agent_protocol::AgentSessionTitleResult {
-                    outcome: agent_protocol::AgentSessionTitleOutcome::Generated {
-                        title: "Recovered Title".into(),
+        struct TestTitleModel(Arc<AtomicUsize>);
+        #[async_trait::async_trait]
+        impl talos_llm_provider::LlmProvider for TestTitleModel {
+            fn name(&self) -> &str {
+                "anthropic"
+            }
+            fn default_model(&self) -> String {
+                "claude-sonnet-4-5".into()
+            }
+            async fn chat(
+                &self,
+                request: talos_llm_provider::ChatRequest,
+            ) -> TalosResult<talos_llm_provider::ChatResponse> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Ok(talos_llm_provider::ChatResponse {
+                    content: "Recovered Title".into(),
+                    reasoning: Default::default(),
+                    model: request.model,
+                    usage: talos_llm_provider::Usage {
+                        prompt_tokens: 11,
+                        completion_tokens: 4,
+                        total_tokens: 15,
+                        ..Default::default()
                     },
-                    model_usage: Some(agent_protocol::AgentMemoryModelUsage {
-                        request_id: format!("title-req-{}", params.identity.turn_id),
-                        model_ref: talos_types::ModelRef {
-                            provider: "anthropic".into(),
-                            id: "claude-sonnet-4-5".into(),
-                        },
-                        usage: TokenUsage {
-                            input_tokens: 11,
-                            output_tokens: 4,
-                            total_tokens: 15,
-                            ..Default::default()
-                        },
-                        completed_at: 42,
-                        timezone: "UTC".into(),
-                    }),
-                };
-                store.save_session_title(&params, &res).await?;
-                Ok(Some(res))
-            })
-        });
+                    finish_reason: Some("stop".into()),
+                    tool_calls: None,
+                })
+            }
+            async fn stream(
+                &self,
+                _: talos_llm_provider::ChatRequest,
+            ) -> TalosResult<talos_llm_provider::ChatStream> {
+                unreachable!()
+            }
+        }
+        struct TestTitleRouter(Arc<TestTitleModel>);
+        impl talos_llm_provider::LlmProviderRouter for TestTitleRouter {
+            fn provider_for(
+                &self,
+                _: &talos_types::ModelRef,
+            ) -> TalosResult<Arc<dyn talos_llm_provider::LlmProvider>> {
+                Ok(self.0.clone())
+            }
+        }
+        let title_calls = Arc::new(AtomicUsize::new(0));
+        let title_router: Arc<dyn talos_llm_provider::LlmProviderRouter> = Arc::new(
+            TestTitleRouter(Arc::new(TestTitleModel(title_calls.clone()))),
+        );
         let harness = crate::turns::create_agent_harness(
             talos_types::AgentProviderKind::Kernel,
             None,
@@ -192,10 +207,7 @@ impl TitleFixture {
                 mode: TestAgentExecutionMode::Accepted,
             },
             journal.clone(),
-            AgentHarnessServices {
-                generate_title: Some(title_gen),
-                ..Default::default()
-            },
+            AgentHarnessServices::default(),
         );
         let key = talos_agent::ProviderInstanceKey::Shared(talos_types::AgentProviderKind::Kernel);
         let peer_id = uuid::Uuid::new_v4().to_string();
@@ -209,6 +221,7 @@ impl TitleFixture {
                 session_owner: Some(talos_run_control::SessionOwner::new(locks_dir, owner_kind)),
                 environment: Some(env),
                 peer_id: Some(peer_id.clone()),
+                llm_provider_router: Some(title_router),
                 ..Default::default()
             },
         );

@@ -188,18 +188,6 @@ impl<P: AgentProvider> DefaultAgentHarness<P> {
         context.model = Some(context.model_selection.resolve_in_catalog(catalog)?);
         Ok(())
     }
-    pub(super) fn unadmitted_agent_child(&self, session: &AgentSessionContext) -> bool {
-        self.inner.services.binding.as_ref().is_some_and(|binding| {
-            binding.definition.as_ref().is_some_and(|definition| {
-                definition
-                    .read()
-                    .expect("Agent definition lock")
-                    .conversation_session_id
-                    .as_deref()
-                    .is_some_and(|root| root != session.session_id)
-            })
-        })
-    }
 
     pub(super) fn ensure_not_retired(&self) -> AgentResult<()> {
         if self

@@ -1,7 +1,6 @@
 use agent_protocol::{
-    AgentSessionContext, AgentSessionEventsParams, AgentSessionEventsResult,
-    AgentSessionForkParams, AgentSessionTitleParams, AgentSessionTitleResult, DreamMemoryParams,
-    DreamMemoryResult, NodeEnvironment, SessionExecutionState,
+    AgentHarness, AgentSessionContext, AgentSessionEventsParams, AgentSessionEventsResult,
+    NodeEnvironment, SessionExecutionState,
 };
 use talos_agent_api::AgentTurnRef;
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -20,28 +19,16 @@ pub(crate) async fn durable_state_with(
     session_gate: &SessionGate,
     session_owner: Option<&talos_run_control::SessionOwner>,
     execution_store: Option<&std::sync::Arc<SqliteExecutionStore>>,
-    environment: Option<&std::sync::Arc<dyn NodeEnvironment>>,
-    harnesses: Option<&crate::agents::InstanceHarnesses>,
     management_only: bool,
     session: &AgentSessionContext,
 ) -> TalosResult<SessionExecutionState> {
     let mut marker = session_gate.read(session)?;
-    let state = if let Some(store) = execution_store {
-        let saved = store
-            .saved_session(session)
-            .await?
-            .unwrap_or_else(|| session.clone());
-        store.execution_state(&saved).await?
-    } else if let Some(env) = environment {
-        env.read_session_execution_state(session.clone()).await?
-    } else if let Some(harnesses) = harnesses {
-        harnesses
-            .harness(&session_instance_key(session))?
-            .read_session_execution_state(session.clone())
-            .await?
-    } else {
-        return Err(execution_unavailable());
-    };
+    let store = execution_store.ok_or_else(execution_unavailable)?;
+    let saved = store
+        .saved_session(session)
+        .await?
+        .unwrap_or_else(|| session.clone());
+    let state = store.execution_state(&saved).await?;
     if management_only {
         if let Some(state) = state {
             marker.active_turn = state.active_turn.or(marker.active_turn);
@@ -199,12 +186,25 @@ impl ExecutionCore {
             &self.session_gate,
             owner.as_ref(),
             self.execution_store.as_ref(),
-            self.environment.as_ref(),
-            self.harnesses.as_ref(),
             self.management_targets.is_some(),
             session,
         )
         .await
+    }
+
+    pub(crate) async fn read_store_execution_state(
+        &self,
+        session: &AgentSessionContext,
+    ) -> TalosResult<Option<SessionExecutionState>> {
+        let store = self
+            .execution_store
+            .as_ref()
+            .ok_or_else(execution_unavailable)?;
+        let saved = store
+            .saved_session(session)
+            .await?
+            .unwrap_or_else(|| session.clone());
+        store.execution_state(&saved).await
     }
 
     pub(crate) async fn read_session_execution_state(
@@ -218,8 +218,7 @@ impl ExecutionCore {
                 return fault(&session).await;
             }
         }
-        if self.execution_store.is_none() && self.environment.is_none() && self.harnesses.is_none()
-        {
+        if self.execution_store.is_none() {
             return Err(execution_unavailable());
         }
         let session = self.validate_local_session(session, false)?;
@@ -241,69 +240,6 @@ impl ExecutionCore {
         .await
     }
 
-    pub(crate) async fn generate_session_title(
-        &self,
-        mut params: AgentSessionTitleParams,
-    ) -> TalosResult<Option<AgentSessionTitleResult>> {
-        params.session = self.validate_local_session(params.session, false)?;
-        self.ensure_active()?;
-        self.session_gate.check_owner(&params.session, None)?;
-        let request = async {
-            #[cfg(any(test, feature = "test-support"))]
-            if let Some(faults) = &self.test_faults {
-                if let Some(error) = faults.take_title_fault() {
-                    return Err(error);
-                }
-            }
-            match self.harness(&session_instance_key(&params.session)) {
-                Ok(harness) => harness.generate_session_title(params).await,
-                Err(error)
-                    if error.is_code(ErrorCode::ResourceNotFound)
-                        || error.is_code(ErrorCode::ServiceUnavailable) =>
-                {
-                    let Some(store) = &self.execution_store else {
-                        return Err(error);
-                    };
-                    params.session = store.saved_session(&params.session).await?.ok_or(error)?;
-                    store.read_session_title(&params).await
-                }
-                Err(error) => Err(error),
-            }
-        };
-        tokio::select! {
-            biased;
-            _ = self.stopped.cancelled() => Err(execution_unavailable()),
-            result = request => result,
-        }
-    }
-
-    pub(crate) async fn form_dream_memory(
-        &self,
-        mut params: DreamMemoryParams,
-    ) -> TalosResult<DreamMemoryResult> {
-        let peer = self.require_peer_id()?;
-        Self::validate_coordinator_id(&peer)?;
-        let session = self.validate_local_session(params.session, true)?;
-        params.session = session.clone();
-        let _owner = self.pin_session(&session.session_id)?;
-        let _reflection = self.session_gate.reflection(&session, &peer)?;
-        let bind = self.default_binder();
-        let _resources = bind(&session).await?;
-        let harness = self.harness(&session_instance_key(&session))?;
-        let result = tokio::select! {
-            biased;
-            _ = self.stopped.cancelled() => Err(execution_unavailable()),
-            result = harness.form_dream_memory(params) => result,
-        };
-        if let Err(error) = &result {
-            if error.is_code(ErrorCode::RunCleanupUnconfirmed) {
-                self.session_gate
-                    .mark_maintenance_cleanup_unconfirmed(&session.session_id)?;
-            }
-        }
-        result
-    }
-
     pub(crate) async fn reserve_binding_update(
         &self,
         session: &AgentSessionContext,
@@ -315,49 +251,57 @@ impl ExecutionCore {
 
     pub(crate) async fn fork_session_history(
         &self,
-        mut params: AgentSessionForkParams,
+        source: AgentSessionContext,
+        target: AgentSessionContext,
+        at_turn_id: String,
     ) -> TalosResult<i64> {
         let peer = self.require_peer_id()?;
         Self::validate_coordinator_id(&peer)?;
-        if params.source.provider_kind != params.target.provider_kind
-            || params.source.bound_agent_id != params.target.bound_agent_id
-            || params.target.workspace.user_id != params.source.workspace.user_id
+        if source.provider_kind != target.provider_kind
+            || source.bound_agent_id != target.bound_agent_id
+            || target.workspace.user_id != source.workspace.user_id
         {
             return Err(TalosError::new(
                 ErrorCode::PermissionDenied,
                 "Agent Session fork binding does not match request",
             ));
         }
-        if params.source.bound_agent_id.is_some() {
+        if source.bound_agent_id.is_some() {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
                 "Fork is available for ordinary Provider Sessions only.",
             ));
         }
-        params.source = self.validate_local_session(params.source, true)?;
-        params.target = self.validate_local_session(params.target, true)?;
+        let source = self.validate_local_session(source, false)?;
+        let target = self.validate_local_session(target, false)?;
         #[cfg(any(test, feature = "test-support"))]
         if let Some(faults) = &self.test_faults {
-            faults.maybe_pause_fork(&params.target.session_id).await;
+            faults.maybe_pause_fork(&target.session_id).await;
         }
-        let harness = self.harness(&session_instance_key(&params.source))?;
-        let target_exists = match &self.execution_store {
-            Some(store) => store.saved_session(&params.target).await?.is_some(),
-            None => false,
+        let store = self
+            .execution_store
+            .as_ref()
+            .ok_or_else(execution_unavailable)?;
+        let target_exists = store.saved_session(&target).await?.is_some();
+        let harness = self.harness(&session_instance_key(&source));
+        let native_sessions = match &harness {
+            Ok(harness) => harness.capabilities().native_sessions,
+            Err(_) if source.provider_kind == talos_types::AgentProviderKind::Kernel => false,
+            Err(error) => {
+                if target_exists {
+                    false
+                } else {
+                    return Err(error.clone());
+                }
+            }
         };
-        let lock_source = harness.capabilities().native_sessions && !target_exists;
+        let lock_source = native_sessions && !target_exists;
         let owner = self.session_owner();
         let (_first_owner, _second_owner) = if lock_source {
-            let (first_id, second_id) = if params.source.session_id < params.target.session_id {
-                (
-                    params.source.session_id.as_str(),
-                    params.target.session_id.as_str(),
-                )
+            let (first_id, second_id) = if source.session_id < target.session_id {
+                (source.session_id.as_str(), target.session_id.as_str())
             } else {
-                (
-                    params.target.session_id.as_str(),
-                    params.source.session_id.as_str(),
-                )
+                (target.session_id.as_str(), source.session_id.as_str())
             };
             (
                 owner
@@ -373,18 +317,65 @@ impl ExecutionCore {
             (
                 owner
                     .as_ref()
-                    .map(|owner| owner.pin(&params.target.session_id))
+                    .map(|owner| owner.pin(&target.session_id))
                     .transpose()?,
                 None,
             )
         };
-        let _reservations = self.session_gate.fork_sessions(
-            lock_source.then_some(&params.source),
-            &params.target,
-            &peer,
-        )?;
-        harness.fork_session_history(params).await
+        let _reservations =
+            self.session_gate
+                .fork_sessions(lock_source.then_some(&source), &target, &peer)?;
+        fork_execution_history(store, harness.ok().as_deref(), source, target, &at_turn_id).await
     }
+}
+
+pub(crate) async fn fork_execution_history(
+    store: &SqliteExecutionStore,
+    harness: Option<&dyn AgentHarness>,
+    source: AgentSessionContext,
+    target: AgentSessionContext,
+    at_turn_id: &str,
+) -> TalosResult<i64> {
+    if source.bound_agent_id.is_some() {
+        return Err(TalosError::new(
+            ErrorCode::InvalidRequest,
+            "Fork is available for ordinary Provider Sessions only.",
+        ));
+    }
+    let source = store.saved_session(&source).await?.unwrap_or(source);
+    let mut target = store.saved_session(&target).await?.unwrap_or(target);
+    if target.provider_kind != source.provider_kind
+        || target.bound_agent_id != source.bound_agent_id
+        || target.workspace.user_id != source.workspace.user_id
+        || target.workspace.workspace_id != source.workspace.workspace_id
+    {
+        return Err(TalosError::authorization_denied());
+    }
+    target.definition = source.definition.clone();
+    target.workspace = source.workspace.clone();
+    let native_sessions = harness.is_some_and(|harness| harness.capabilities().native_sessions);
+    store
+        .fork_session_history(&source, &target, at_turn_id, async {
+            if !native_sessions {
+                return Ok(());
+            }
+            // Native forks inherit the cwd, but a checkout belongs to one Session.
+            if store
+                .worktree_binding(&source.workspace.user_id, &source.session_id)
+                .await?
+                .is_some()
+            {
+                return Err(TalosError::new(
+                    ErrorCode::InvalidRequest,
+                    "Cannot fork a native Session bound to a managed worktree.",
+                ));
+            }
+            let harness = harness.ok_or_else(execution_unavailable)?;
+            harness
+                .fork_native_session(source.clone(), target.clone(), at_turn_id.to_owned())
+                .await
+        })
+        .await
 }
 
 impl TurnService {

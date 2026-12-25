@@ -39,13 +39,13 @@ pub type AgentResult<T> = talos_error::TalosResult<T>;
 pub use capability::{AgentCapabilities, AgentUserActionKind, AgentUserContentKind};
 pub use checkpoint::AgentRunCheckpoint;
 pub use context::{AgentContext, AgentSessionContext};
-pub use port::{AgentFuture, AgentHarness};
+pub use port::{AgentFuture, AgentHarness, MemoryUsageObserver};
 pub use reducer::AgentEventReducer;
 pub use run::{
     AgentAdmission, AgentAdmissionPermit, AgentAdmissionUnconfirmed, AgentCommandIdentity,
     AgentInputParams, AgentInterruptParams, AgentProgressEventReceiver, AgentRunExecution,
     AgentRunIntent, AgentRunParams, AgentRunSettlement, AgentRunSettlementReceiver,
-    AgentSessionForkParams, SessionInputOrigin,
+    SessionInputOrigin,
 };
 
 #[derive(Debug, Default, Clone)]

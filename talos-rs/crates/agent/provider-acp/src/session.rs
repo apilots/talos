@@ -319,7 +319,7 @@ impl AgentSession for AcpSession {
     async fn activity(
         &self,
         action: talos_types::SessionActivityAction,
-    ) -> AgentResult<talos_types::SessionActivityResponse> {
+    ) -> AgentResult<Option<talos_types::SessionActivityResponse>> {
         use talos_types::{SessionActivityAction as Action, SessionActivityResponse as Response};
         if action == Action::AccountStatus {
             let handle = self.handle().await?;
@@ -338,7 +338,7 @@ impl AgentSession for AcpSession {
                     "This ACP Agent does not support account status",
                 )
             })?;
-            return Ok(Response::AccountStatus { status });
+            return Ok(Some(Response::AccountStatus { status }));
         }
         if action == Action::NativeHistory {
             let connection = self.handle().await?;
@@ -349,14 +349,14 @@ impl AgentSession for AcpSession {
                 ));
             }
             let _exclusive = self.detach_for_replay().await?;
-            return Ok(Response::NativeHistory {
+            return Ok(Some(Response::NativeHistory {
                 messages: crate::native::history(
                     &connection,
                     self.provider.bindings.as_ref(),
                     &self.binding_key,
                 )
                 .await?,
-            });
+            }));
         }
         let binding = Binding::load(self.provider.bindings.as_ref(), &self.binding_key)
             .await?
@@ -383,14 +383,14 @@ impl AgentSession for AcpSession {
                         "Native work is no longer available",
                     )
                 })?;
-            return Ok(Response::CancelWork { item });
+            return Ok(Some(Response::CancelWork { item }));
         }
         connection.require_background_work()?;
         let items = work.lock().unwrap().items()?;
-        Ok(Response::BackgroundWork { items })
+        Ok(Some(Response::BackgroundWork { items }))
     }
 
-    async fn fork(&self, target: &AgentSessionContext, at_turn_id: &str) -> AgentResult<()> {
+    async fn fork(&self, target: &AgentSessionContext, at_turn_id: &str) -> AgentResult<bool> {
         let connection = self.handle().await?;
         if !connection.can_fork() {
             return Err(TalosError::new(
@@ -407,7 +407,8 @@ impl AgentSession for AcpSession {
             &target,
             at_turn_id,
         )
-        .await
+        .await?;
+        Ok(true)
     }
 
     async fn turn(&self, mut turn: SessionTurnParams) -> AgentResult<SessionTurnResult> {

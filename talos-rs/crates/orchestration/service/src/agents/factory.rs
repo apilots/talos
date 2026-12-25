@@ -84,14 +84,7 @@ impl DefinitionFactory {
             feature = "acp-claude"
         ))]
         if let Some(provider) = self.prepare_acp(config, kind, launch)? {
-            let generate_title = match kind {
-                #[cfg(feature = "acp-pi")]
-                AgentProviderKind::Pi => {
-                    crate::sessions::title::from_user_input(self.execution_store.clone())
-                }
-                _ => provider.title_generator(),
-            };
-            return Ok(self.assemble(definition, provider, prepare_config, generate_title));
+            return Ok(self.assemble(definition, provider, prepare_config));
         }
 
         // Keep definitions for omitted Providers manageable without a callable route.
@@ -116,7 +109,7 @@ impl DefinitionFactory {
             kernel.tools.sandbox_policy.user_permission_mode =
                 config.agent.default_kernel_permission_mode(&kernel).clone();
             crate::workspace::output_logs::validate_policy(config, &kernel)?;
-            let (provider, generate_title) =
+            let provider =
                 self.build_kernel_provider(None, "Talos".into(), String::new(), kernel)?;
             let prepare_config: Arc<crate::agents::definitions::ProviderOnlyConfigPrepare> =
                 Arc::new({
@@ -132,8 +125,7 @@ impl DefinitionFactory {
                         }))
                     }
                 });
-            let harness =
-                self.assemble_harness(key, kind, None, None, None, provider, generate_title);
+            let harness = self.assemble_harness(key, kind, None, None, None, provider);
             return Ok(crate::agents::definitions::ProviderRuntime {
                 kind,
                 harness: Some(harness),
@@ -151,15 +143,7 @@ impl DefinitionFactory {
                 feature = "acp-claude"
             ))]
             if let Some(provider) = self.prepare_acp(config, kind, &_launch)? {
-                let generate_title = match kind {
-                    #[cfg(feature = "acp-pi")]
-                    AgentProviderKind::Pi => {
-                        crate::sessions::title::from_user_input(self.execution_store.clone())
-                    }
-                    _ => provider.title_generator(),
-                };
-                let harness =
-                    self.assemble_harness(key, kind, None, None, None, provider, generate_title);
+                let harness = self.assemble_harness(key, kind, None, None, None, provider);
                 return Ok(crate::agents::definitions::ProviderRuntime {
                     kind,
                     harness: Some(harness),
@@ -257,7 +241,7 @@ impl DefinitionFactory {
         name: String,
         description: String,
         kernel: AgentKernelConfig,
-    ) -> TalosResult<(KernelAgentProvider, Arc<talos_agent::AgentTitleGenerator>)> {
+    ) -> TalosResult<KernelAgentProvider> {
         let active_config = &self.config;
         let llm_provider_router = &self.llm_provider_router;
         let tool_registry = &self.tool_registry;
@@ -306,20 +290,7 @@ impl DefinitionFactory {
                 })
             }
         }));
-        let generate_title = Arc::new({
-            let config = self.config.clone();
-            let router = self.llm_provider_router.clone();
-            let history = self.execution_store.clone();
-            move |params| -> talos_agent::AgentFuture<'static, _> {
-                let config = config.clone();
-                let router = router.clone();
-                let history = history.clone();
-                Box::pin(async move {
-                    crate::sessions::title::generate_title(&config, &router, &history, params).await
-                })
-            }
-        });
-        Ok((provider, generate_title))
+        Ok(provider)
     }
 
     fn prepare_kernel(
@@ -328,7 +299,7 @@ impl DefinitionFactory {
         config: &Config,
     ) -> TalosResult<crate::agents::definitions::AgentRuntime> {
         let kernel = kernel_config(config, &definition)?;
-        let (provider, generate_title) = self.build_kernel_provider(
+        let provider = self.build_kernel_provider(
             Some(definition.id.clone()),
             definition.name.clone(),
             definition.description.clone(),
@@ -344,7 +315,7 @@ impl DefinitionFactory {
                 }))
             }
         });
-        Ok(self.assemble(definition, provider, prepare_config, generate_title))
+        Ok(self.assemble(definition, provider, prepare_config))
     }
 
     fn assemble<P: AgentProvider>(
@@ -352,7 +323,6 @@ impl DefinitionFactory {
         definition: AgentDefinition,
         provider: P,
         prepare_config: Arc<crate::agents::definitions::ProviderConfigPrepare>,
-        generate_title: Arc<talos_agent::AgentTitleGenerator>,
     ) -> crate::agents::definitions::AgentRuntime {
         let agent_id = definition.id.clone();
         let provider_kind = definition.provider_kind();
@@ -366,7 +336,6 @@ impl DefinitionFactory {
             Some(admission_gate.clone()),
             Some(retired.clone()),
             provider,
-            generate_title,
         );
         crate::agents::definitions::AgentRuntime {
             agent_id,
@@ -387,7 +356,6 @@ impl DefinitionFactory {
         admission_gate: Option<Arc<tokio::sync::RwLock<bool>>>,
         retired: Option<Arc<std::sync::atomic::AtomicBool>>,
         provider: P,
-        generate_title: Arc<talos_agent::AgentTitleGenerator>,
     ) -> Arc<dyn agent_protocol::AgentHarness> {
         let kernel = provider_kind == AgentProviderKind::Kernel;
         let mut services = talos_agent::AgentHarnessServices {
@@ -418,10 +386,6 @@ impl DefinitionFactory {
                 let browser = self.browser.clone();
                 move |identity| browser.finish_turn(&identity.session_id, &identity.turn_id)
             })),
-            generate_title: Some(crate::sessions::title::retained(
-                self.execution_store.clone(),
-                generate_title,
-            )),
             ..Default::default()
         };
         // Never send a native Agent's transcript to the built-in LLM.

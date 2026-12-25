@@ -578,20 +578,22 @@ async fn native_history_and_native_fork_source_exclude_via_session_gate() {
         async fn activity(
             &self,
             action: SessionActivityAction,
-        ) -> AgentResult<SessionActivityResponse> {
+        ) -> AgentResult<Option<SessionActivityResponse>> {
             match action {
                 SessionActivityAction::NativeHistory => {
                     self.barriers.activity.maybe_pause().await;
-                    Ok(SessionActivityResponse::NativeHistory { messages: vec![] })
+                    Ok(Some(SessionActivityResponse::NativeHistory {
+                        messages: vec![],
+                    }))
                 }
                 SessionActivityAction::AccountStatus => {
-                    Ok(SessionActivityResponse::AccountStatus {
+                    Ok(Some(SessionActivityResponse::AccountStatus {
                         status: talos_types::AgentAccountStatus {
                             authentication: None,
                             billing_mode: None,
                             quota: None,
                         },
-                    })
+                    }))
                 }
                 _ => unreachable!("unused"),
             }
@@ -604,9 +606,9 @@ async fn native_history_and_native_fork_source_exclude_via_session_gate() {
                 usage: Default::default(),
             })
         }
-        async fn fork(&self, _: &AgentSessionContext, _: &str) -> AgentResult<()> {
+        async fn fork(&self, _: &AgentSessionContext, _: &str) -> AgentResult<bool> {
             self.barriers.fork.maybe_pause().await;
-            Ok(())
+            Ok(true)
         }
         async fn clear(&self, _: AgentOperationControl) -> AgentResult<()> {
             Ok(())
@@ -646,8 +648,9 @@ async fn native_history_and_native_fork_source_exclude_via_session_gate() {
         fwd_env! {
             read_session_events(p: agent_protocol::AgentSessionEventsParams) -> agent_protocol::AgentSessionEventsResult;
             read_execution_payload(p: agent_protocol::AgentExecutionPayloadParams) -> agent_protocol::AgentExecutionPayloadResult;
-            read_session_execution_state(s: AgentSessionContext) -> Option<agent_protocol::SessionExecutionState>;
             history_generation(s: AgentSessionContext) -> Option<u64>;
+            upload_file_stream(c: agent_protocol::EnvironmentContext, r: talos_types::FileUploadRequest, b: agent_protocol::managed_files::FileByteStream) -> talos_types::FileUploadResponse;
+            read_file_content(c: agent_protocol::EnvironmentContext, r: talos_types::FileReadRequest, m: u64) -> agent_protocol::managed_files::FileContent;
             worktree(c: agent_protocol::EnvironmentContext, r: talos_types::WorktreeRequest) -> agent_protocol::WorktreeUpdateStream;
         }
     }

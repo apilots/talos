@@ -245,15 +245,6 @@ impl NodeEnvironment for Manager {
             self.execution_store()?.read_payload(params).await
         })
     }
-    fn read_session_execution_state(
-        &self,
-        session: agent_protocol::AgentSessionContext,
-    ) -> AgentFuture<'_, TalosResult<Option<agent_protocol::SessionExecutionState>>> {
-        Box::pin(async move {
-            let session = self.history_scope(session).await?;
-            self.execution_store()?.execution_state(&session).await
-        })
-    }
     fn history_generation(
         &self,
         session: agent_protocol::AgentSessionContext,

@@ -45,6 +45,7 @@ pub struct ExecutionRuntime {
     browser: Arc<talos_browser::BrowserRuntime>,
     mcp_credentials: McpCredentialStore,
     config_service: crate::config::ConfigService,
+    pub(crate) llm_provider_router: Arc<dyn LlmProviderRouter>,
     background_tasks: Arc<talos_guard_task::GuardTasks>,
     pub(crate) execution_store: Arc<talos_store::SqliteExecutionStore>,
     pub(crate) worktrees: Arc<crate::workspace::WorktreeService>,
@@ -388,6 +389,7 @@ impl ExecutionRuntime {
             browser,
             mcp_credentials,
             config_service,
+            llm_provider_router,
         })
     }
 

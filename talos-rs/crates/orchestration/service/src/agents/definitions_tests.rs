@@ -404,8 +404,9 @@ async fn bound_definition_and_canonical_history_survive_edit_restart_and_removal
         )
         .await
         .unwrap();
-    assert!(harness
-        .read_session_execution_state(params.context.session.clone())
+    assert!(execution
+        .execution_store()
+        .execution_state(&saved)
         .await
         .unwrap()
         .is_some());
@@ -420,16 +421,15 @@ async fn bound_definition_and_canonical_history_survive_edit_restart_and_removal
             .unwrap(),
         changed
     );
-    let (_, harness) = execution
-        .harnesses()
-        .into_iter()
-        .find(|(key, _)| key == &talos_agent::ProviderInstanceKey::Agent(first.agent_id.clone()))
-        .unwrap();
-    assert!(harness
-        .replay_admitted_run(params.clone())
-        .await
-        .unwrap()
-        .is_some());
+    assert!(crate::turns::replay_admitted_run(
+        &execution.execution_store(),
+        None,
+        false,
+        params.clone(),
+    )
+    .await
+    .unwrap()
+    .is_some());
     assert_eq!(
         execution
             .execution_store()
@@ -438,7 +438,6 @@ async fn bound_definition_and_canonical_history_survive_edit_restart_and_removal
             .unwrap(),
         Some(saved)
     );
-    drop(harness);
     execution
         .agent_definitions()
         .delete(
@@ -450,6 +449,16 @@ async fn bound_definition_and_canonical_history_survive_edit_restart_and_removal
         )
         .await
         .unwrap();
+    // Replay of an admitted run still works offline from SqliteExecutionStore after Agent deletion.
+    assert!(crate::turns::replay_admitted_run(
+        &execution.execution_store(),
+        None,
+        false,
+        params.clone(),
+    )
+    .await
+    .unwrap()
+    .is_some());
     execution.shutdown().await.unwrap();
     drop(execution);
     let execution = build_execution_runtime(home.path()).await;
@@ -502,8 +511,9 @@ async fn session_maintenance_uses_the_execution_binding_and_preserves_identity_c
     let session = params.context.session.clone();
 
     admit(harness.as_ref(), params).await;
-    let state = harness
-        .read_session_execution_state(session.clone())
+    let state = execution
+        .execution_store()
+        .execution_state(&session)
         .await
         .unwrap()
         .unwrap();
@@ -528,8 +538,9 @@ async fn session_maintenance_uses_the_execution_binding_and_preserves_identity_c
         .clear_session(session.clone(), state.history_cursor)
         .await
         .unwrap();
-    let cleared = harness
-        .read_session_execution_state(session.clone())
+    let cleared = execution
+        .execution_store()
+        .execution_state(&session)
         .await
         .unwrap()
         .unwrap();

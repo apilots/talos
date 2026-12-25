@@ -237,6 +237,10 @@ impl HostFixture {
             },
             harnesses,
             binder.clone(),
+            crate::computer::runtime::model_router(
+                settings.clone(),
+                crate::computer::runtime::test_llm_provider_factory(),
+            ),
             host.finished.clone(),
             host.clone(),
             attachment,

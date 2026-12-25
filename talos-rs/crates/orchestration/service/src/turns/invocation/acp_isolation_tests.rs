@@ -535,10 +535,15 @@ async fn durable_sqlite_bindings_enforce_isolation_fail_closed_cleanup_and_snaps
         session_id: "fork-child".into(),
         ..ctx.clone()
     };
-    harness
-        .fork_session_history(fork_params(&ctx, &fork_target, "t1"))
-        .await
-        .unwrap();
+    crate::turns::recovery::fork_execution_history(
+        &journal,
+        Some(harness.as_ref()),
+        ctx.clone(),
+        fork_target.clone(),
+        "t1",
+    )
+    .await
+    .unwrap();
     let mut child_rec = crate::test_support::test_session_record("fork-child");
     child_rec.user_id = "user-1".into();
     child_rec.provider_kind = AgentProviderKind::Codex;
@@ -626,8 +631,8 @@ async fn durable_sqlite_bindings_enforce_isolation_fail_closed_cleanup_and_snaps
     ));
 
     // Clear fork-child removes its durable binding row cleanly.
-    let child_cursor = reopened
-        .read_session_execution_state(fork_target.clone())
+    let child_cursor = journal
+        .execution_state(&fork_target)
         .await
         .unwrap()
         .unwrap()

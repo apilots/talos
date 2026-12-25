@@ -23,17 +23,15 @@ impl AgentHarness for ControllableHarness {
     fwd! {
         session_activity(s: AgentSessionContext, a: talos_types::SessionActivityAction) -> talos_types::SessionActivityResponse;
         model_catalog(w: talos_config::EffectiveWorkspace, r: bool) -> Option<talos_types::ModelListResponse>;
-        fork_session_history(p: AgentSessionForkParams) -> i64;
-        read_session_execution_state(s: AgentSessionContext) -> Option<SessionExecutionState>;
-        replay_admitted_run(p: AgentRunParams) -> Option<AgentRunExecution>;
+        fork_native_session(s: AgentSessionContext, t: AgentSessionContext, a: String) -> ();
         start(p: AgentRunParams) -> AgentRunExecution;
         submit_input(p: AgentInputParams) -> AgentAdmission;
         interrupt(p: AgentInterruptParams) -> talos_agent_api::AgentInterruptOutcome;
         compact_session(c: AgentContext) -> AgentRunExecution;
         clear_session(p: AgentSessionContext, e: talos_types::SessionHistoryCursor) -> ();
         retire_session(s: AgentSessionContext, e: talos_types::SessionHistoryCursor) -> ();
-        generate_session_title(p: AgentSessionTitleParams) -> Option<AgentSessionTitleResult>;
-        form_dream_memory(p: DreamMemoryParams) -> DreamMemoryResult;
+        native_session_title(s: AgentSessionContext) -> Option<String>;
+        form_session_memory(s: AgentSessionContext, o: MemoryUsageObserver) -> Option<u64>;
         stop_execution(t: std::time::Duration) -> ();
         shutdown(t: std::time::Duration) -> ();
     }

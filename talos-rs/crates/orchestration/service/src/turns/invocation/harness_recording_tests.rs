@@ -223,54 +223,6 @@ async fn waiting_interrupt_and_local_memory_usage_settle_at_the_runtime() {
 }
 
 #[tokio::test]
-async fn runtime_schedules_title_after_commit_without_a_server_request() {
-    let (_directory, store, harness, provider) = fixture(FakeMode::Release).await;
-    let ready = Arc::new(tokio::sync::Notify::new());
-    let signal = ready.clone();
-    let release = Arc::new(tokio::sync::Notify::new());
-    let blocked = release.clone();
-    drop(harness);
-    let harness = DefaultAgentHarness::new(
-        talos_agent::ProviderInstanceKey::Agent("agent-1".into()),
-        provider.clone(),
-        store.clone(),
-    )
-    .with_services(AgentHarnessServices {
-        generate_title: Some(Arc::new(move |params| {
-            let store = store.clone();
-            let signal = signal.clone();
-            let blocked = blocked.clone();
-            Box::pin(async move {
-                assert_eq!(params.identity.turn_id, "turn-title");
-                assert!(store.settlement(&params.identity).await?.is_some());
-                signal.notify_one();
-                blocked.notified().await;
-                Ok(None)
-            })
-        })),
-        ..Default::default()
-    });
-    let params = run_params(
-        AgentTurnRef::new("session-1", "turn-title"),
-        "message-title",
-    );
-    let mut execution = harness.start(params).await.unwrap();
-    execution.admission.permit.consume().await.unwrap();
-    provider.wait_started().await;
-    provider.release.notify_one();
-    tokio::time::timeout(std::time::Duration::from_secs(5), ready.notified())
-        .await
-        .expect("Execution runtime must schedule the title locally");
-    tokio::time::timeout(std::time::Duration::from_secs(2), async {
-        while execution.events.recv().await.is_some() {}
-        execution.settlement.recv().await.unwrap();
-    })
-    .await
-    .expect("a slow title must not keep progress or settlement open");
-    release.notify_one();
-}
-
-#[tokio::test]
 async fn local_memory_observer_usage_is_committed_with_the_original_terminal_fact() {
     let (_directory, store, harness, provider) = fixture(FakeMode::Release).await;
     let observed = Arc::new(std::sync::atomic::AtomicBool::new(false));

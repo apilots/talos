@@ -564,18 +564,21 @@ async fn server_without_connections_enforces_runtime_eligibility_and_history() {
                 .unwrap()
                 .active_turn
                 .is_none();
-            let handoff_ready = runtime
-                .service
-                .read_session_execution_state(session_context.clone())
-                .await
-                .unwrap()
-                .is_some_and(|state| {
-                    state.handoff_ready
-                        && state.active_turn.is_none()
-                        && state.history_cursor.completed_turn_id.as_deref()
-                            == Some(first_turn.turn_id.as_str())
-                });
-            if active_cleared && handoff_ready {
+            let store = runtime
+                .execution
+                .as_ref()
+                .expect("execution runtime")
+                .execution_store();
+            let state = match store.saved_session(&session_context).await.unwrap() {
+                Some(saved) => store.execution_state(&saved).await.unwrap(),
+                None => None,
+            };
+            let settled = state.is_some_and(|state| {
+                state.active_turn.is_none()
+                    && state.history_cursor.completed_turn_id.as_deref()
+                        == Some(first_turn.turn_id.as_str())
+            });
+            if active_cleared && settled {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;

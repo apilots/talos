@@ -98,6 +98,7 @@ impl RecordingProvider {
                 ],
                 context_compaction: true,
                 native_sessions: false,
+                dream_memory: false,
             },
         }
     }

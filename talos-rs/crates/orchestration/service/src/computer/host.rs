@@ -244,6 +244,7 @@ impl crate::computer::ExecutionRuntime {
             },
             self.harnesses.clone(),
             host.local_resources(),
+            self.llm_provider_router.clone(),
             host.finished.clone(),
             host.clone(),
             self.resource_bindings.attachment.clone(),

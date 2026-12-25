@@ -9,6 +9,7 @@ mod completion;
 mod context;
 mod delivery;
 mod destruction;
+mod dream;
 pub(crate) mod driver;
 mod git_placement;
 pub(crate) mod history;
@@ -31,6 +32,8 @@ mod title;
 pub(crate) mod tools;
 mod user_action_resume;
 
+#[cfg(test)]
+pub(crate) use admission::replay_admitted_run;
 pub(crate) use bound::BoundSession;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use context::BeforeGateReleaseHook;

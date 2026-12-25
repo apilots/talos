@@ -24,7 +24,6 @@ pub(crate) struct SessionService {
     pub(super) environment: Option<Arc<dyn agent_protocol::NodeEnvironment>>,
     pub(super) worktrees: Option<Arc<crate::workspace::WorktreeService>>,
     pub(crate) execution_store: Option<Arc<talos_store::SqliteExecutionStore>>,
-    pub(super) harnesses: Option<crate::agents::InstanceHarnesses>,
     pub(super) management_targets:
         Option<Arc<std::collections::HashSet<talos_agent::ProviderInstanceKey>>>,
     pub(super) session_gate: crate::turns::SessionGate,
@@ -59,7 +58,6 @@ impl SessionService {
             environment: capabilities.environment().cloned(),
             worktrees: capabilities.worktrees().cloned(),
             execution_store: capabilities.execution_store().cloned(),
-            harnesses: capabilities.harnesses().cloned(),
             management_targets: capabilities.management_targets().cloned(),
             session_gate: capabilities.session_gate(),
             session_owner: Arc::new(RwLock::new(capabilities.session_owner().cloned())),
@@ -620,7 +618,9 @@ impl SessionService {
         }
         let settings_changed =
             previous_conf != record.conf || previous_directory != record.current_directory;
-        let (_session, _) = self.ensure_session_idle(&record).await?;
+        if self.execution_store.is_some() {
+            self.ensure_session_idle(&record).await?;
+        }
         let next_settings = settings::settings(&record)?;
         let Some(pinned) = self
             .session_store

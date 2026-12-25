@@ -126,46 +126,14 @@ pub(crate) fn make_test_harness<P: talos_agent::AgentProvider>(
     bound_agent_id: Option<&str>,
     provider: P,
     store: Arc<talos_store::SqliteExecutionStore>,
-    faults: Arc<TestExecutionFaults>,
-) -> Arc<dyn AgentHarness> {
-    let title_store = store.clone();
-    create_harness_with_services(
-        provider_kind,
-        bound_agent_id,
-        provider,
-        store,
-        faults,
-        title_store,
-    )
-}
-
-#[cfg(test)]
-fn create_harness_with_services<P: talos_agent::AgentProvider>(
-    provider_kind: talos_types::AgentProviderKind,
-    bound_agent_id: Option<&str>,
-    provider: P,
-    store: Arc<talos_store::SqliteExecutionStore>,
-    faults: Arc<TestExecutionFaults>,
-    title_store: Arc<talos_store::SqliteExecutionStore>,
+    _faults: Arc<TestExecutionFaults>,
 ) -> Arc<dyn AgentHarness> {
     crate::turns::create_agent_harness(
         provider_kind,
         bound_agent_id,
         provider,
         store,
-        talos_agent::AgentHarnessServices {
-            generate_title: Some(Arc::new(move |params| {
-                let faults = faults.clone();
-                let title_store = title_store.clone();
-                Box::pin(async move {
-                    if let Some(error) = faults.take_title_fault() {
-                        return Err(error);
-                    }
-                    title_store.read_session_title(&params).await
-                })
-            })),
-            ..Default::default()
-        },
+        talos_agent::AgentHarnessServices::default(),
     )
 }
 

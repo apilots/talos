@@ -471,14 +471,14 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
             .is_code(ErrorCode::SessionHeld));
         assert!(driver
             .core
-            .fork_session_history(agent_protocol::AgentSessionForkParams {
-                target: agent_protocol::AgentSessionContext {
+            .fork_session_history(
+                source.clone(),
+                agent_protocol::AgentSessionContext {
                     session_id: format!("{id}-fork"),
-                    ..source.clone()
+                    ..source
                 },
-                source,
-                at_turn_id: params.context.turn_id.clone(),
-            })
+                params.context.turn_id.clone(),
+            )
             .await
             .unwrap_err()
             .is_code(ErrorCode::InvalidRequest));

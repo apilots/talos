@@ -45,21 +45,28 @@ impl<P> DefaultAgentHarness<P>
 where
     P: AgentProvider,
 {
-    /// Native replay detaches the source. Exclude both in-flight Turns and
-    /// settled interactions that still own an outstanding user action.
-    pub(super) async fn reserve_native_replay(
+    pub(super) fn reserve_replay_operation(
         &self,
         session: &AgentSessionContext,
     ) -> AgentResult<ReplayReservation<'_, P>> {
         let cache_key = SessionCacheKey::from(session);
         let (operation_id, invocation_id, _, _) =
             self.reserve_session_operation(&cache_key, false)?;
-        let reservation = ReplayReservation {
+        Ok(ReplayReservation {
             harness: self,
             cache_key,
             operation_id,
             invocation_id,
-        };
+        })
+    }
+
+    /// Native replay detaches the source. Exclude both in-flight Turns and
+    /// settled interactions that still own an outstanding user action.
+    pub(super) async fn reserve_native_replay(
+        &self,
+        session: &AgentSessionContext,
+    ) -> AgentResult<ReplayReservation<'_, P>> {
+        let reservation = self.reserve_replay_operation(session)?;
         if self
             .inner
             .execution_store
@@ -96,7 +103,12 @@ where
             .admission(&context.session, &context.identity(), &command)
             .await?
         {
-            return self.replay(context.session, events).await;
+            return crate::turns::admission::replay_admitted_events(
+                self.inner.execution_store.clone(),
+                context.session,
+                events,
+            )
+            .await;
         }
         let identity = context.identity();
         let control = Arc::new(ActiveRunControl::new(RunControlScope::SessionOperation {

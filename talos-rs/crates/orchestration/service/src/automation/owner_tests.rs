@@ -270,6 +270,10 @@ async fn execution_host(
         },
         harnesses,
         binder,
+        crate::computer::runtime::model_router(
+            settings.clone(),
+            crate::computer::runtime::test_llm_provider_factory(),
+        ),
         host.finished.clone(),
         host.clone(),
         attachment,

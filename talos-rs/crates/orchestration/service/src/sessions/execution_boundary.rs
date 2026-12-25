@@ -48,8 +48,7 @@ impl SessionService {
                 return fault(&session).await;
             }
         }
-        if self.execution_store.is_none() && self.environment.is_none() && self.harnesses.is_none()
-        {
+        if self.execution_store.is_none() && self.environment.is_none() {
             return Ok(None);
         }
         let owner = self
@@ -61,8 +60,6 @@ impl SessionService {
             &self.session_gate,
             owner.as_ref(),
             self.execution_store.as_ref(),
-            self.environment.as_ref(),
-            self.harnesses.as_ref(),
             self.management_targets.is_some(),
             &session,
         )

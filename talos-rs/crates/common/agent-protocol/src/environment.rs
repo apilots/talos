@@ -149,48 +149,16 @@ pub trait NodeEnvironment: Send + Sync {
     /// These reads remain available after the executable Agent definition is removed.
     fn read_session_events(
         &self,
-        _params: crate::AgentSessionEventsParams,
-    ) -> AgentFuture<'_, AgentResult<crate::AgentSessionEventsResult>> {
-        Box::pin(async {
-            Err(talos_error::TalosError::new(
-                talos_error::ErrorCode::ServiceUnavailable,
-                "Execution history is unavailable.",
-            ))
-        })
-    }
+        params: crate::AgentSessionEventsParams,
+    ) -> AgentFuture<'_, AgentResult<crate::AgentSessionEventsResult>>;
     fn read_execution_payload(
         &self,
-        _params: crate::AgentExecutionPayloadParams,
-    ) -> AgentFuture<'_, AgentResult<crate::AgentExecutionPayloadResult>> {
-        Box::pin(async {
-            Err(talos_error::TalosError::new(
-                talos_error::ErrorCode::ServiceUnavailable,
-                "Execution payloads are unavailable.",
-            ))
-        })
-    }
-    fn read_session_execution_state(
-        &self,
-        _session: crate::AgentSessionContext,
-    ) -> AgentFuture<'_, AgentResult<Option<crate::SessionExecutionState>>> {
-        Box::pin(async {
-            Err(talos_error::TalosError::new(
-                talos_error::ErrorCode::ServiceUnavailable,
-                "Execution state is unavailable.",
-            ))
-        })
-    }
+        params: crate::AgentExecutionPayloadParams,
+    ) -> AgentFuture<'_, AgentResult<crate::AgentExecutionPayloadResult>>;
     fn history_generation(
         &self,
-        _session: crate::AgentSessionContext,
-    ) -> AgentFuture<'_, AgentResult<Option<u64>>> {
-        Box::pin(async {
-            Err(talos_error::TalosError::new(
-                talos_error::ErrorCode::ServiceUnavailable,
-                "Execution history generation is unavailable.",
-            ))
-        })
-    }
+        session: crate::AgentSessionContext,
+    ) -> AgentFuture<'_, AgentResult<Option<u64>>>;
 
     // Inventory reads observe earlier definition writes on the same Connect stream,
     // including writes whose replies were lost.
@@ -202,42 +170,18 @@ pub trait NodeEnvironment: Send + Sync {
         context: EnvironmentContext,
         request: talos_types::FileUploadRequest,
         body: crate::managed_files::FileByteStream,
-    ) -> AgentFuture<'_, AgentResult<talos_types::FileUploadResponse>> {
-        let _ = (context, request, body);
-        Box::pin(async {
-            Err(talos_error::TalosError::new(
-                talos_error::ErrorCode::ServiceUnavailable,
-                "Environment file upload is unavailable.",
-            ))
-        })
-    }
+    ) -> AgentFuture<'_, AgentResult<talos_types::FileUploadResponse>>;
 
     fn read_file_content(
         &self,
         context: EnvironmentContext,
         request: talos_types::FileReadRequest,
         max_bytes: u64,
-    ) -> AgentFuture<'_, AgentResult<crate::managed_files::FileContent>> {
-        let _ = (context, request, max_bytes);
-        Box::pin(async {
-            Err(talos_error::TalosError::new(
-                talos_error::ErrorCode::ServiceUnavailable,
-                "Environment file reads are unavailable.",
-            ))
-        })
-    }
+    ) -> AgentFuture<'_, AgentResult<crate::managed_files::FileContent>>;
 
     fn worktree(
         &self,
         context: EnvironmentContext,
         request: talos_types::WorktreeRequest,
-    ) -> AgentFuture<'_, AgentResult<WorktreeUpdateStream>> {
-        let _ = (context, request);
-        Box::pin(async {
-            Err(talos_error::TalosError::new(
-                talos_error::ErrorCode::ServiceUnavailable,
-                "Environment worktree operations are unavailable.",
-            ))
-        })
-    }
+    ) -> AgentFuture<'_, AgentResult<WorktreeUpdateStream>>;
 }

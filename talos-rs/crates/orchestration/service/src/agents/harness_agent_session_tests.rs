@@ -48,8 +48,9 @@ async fn personal_subagents_inherit_the_admitted_parent_scope_and_resume() {
         tree_root_session_id: root_id.clone(),
         path: AgentPath::root().join("child").unwrap(),
     };
-    assert!(harness
-        .read_session_execution_state(child.context.session.clone())
+    assert!(execution
+        .execution_store()
+        .execution_state(&child.context.session)
         .await
         .unwrap()
         .is_none());
@@ -62,8 +63,9 @@ async fn personal_subagents_inherit_the_admitted_parent_scope_and_resume() {
         .unwrap();
     assert_eq!(saved.workspace, parent.workspace);
     assert_eq!(saved.definition, parent.definition);
-    assert!(harness
-        .read_session_execution_state(child.context.session.clone())
+    assert!(execution
+        .execution_store()
+        .execution_state(&saved)
         .await
         .unwrap()
         .is_some());
@@ -172,12 +174,12 @@ async fn personal_subagent_fix_preserves_ordinary_admission_without_a_saved_pare
         tree_root_session_id: "ordinary-root".into(),
         path: AgentPath::root().join("child").unwrap(),
     };
-    let state = harness
-        .read_session_execution_state(child.context.session.clone())
+    assert!(execution
+        .execution_store()
+        .execution_state(&child.context.session)
         .await
         .unwrap()
-        .unwrap();
-    assert!(state.active_turn.is_none());
+        .is_none());
     // A fabricated root cannot supply tree authority.
     let attempt = harness.start(child.clone()).await.unwrap();
     assert!(attempt

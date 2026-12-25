@@ -732,7 +732,48 @@ async fn desktop_relay_delegated_auth_works_end_to_end_with_real_host() {
     }
 
     impl NodeEnvironment for DesktopNodeEnv {
+        fn read_session_events(
+            &self,
+            _: agent_protocol::AgentSessionEventsParams,
+        ) -> AgentFuture<'_, TalosResult<agent_protocol::AgentSessionEventsResult>> {
+            Box::pin(async { Err(TalosError::internal("unused")) })
+        }
+        fn read_execution_payload(
+            &self,
+            _: agent_protocol::AgentExecutionPayloadParams,
+        ) -> AgentFuture<'_, TalosResult<agent_protocol::AgentExecutionPayloadResult>> {
+            Box::pin(async { Err(TalosError::internal("unused")) })
+        }
+        fn history_generation(
+            &self,
+            _: agent_protocol::AgentSessionContext,
+        ) -> AgentFuture<'_, TalosResult<Option<u64>>> {
+            Box::pin(async { Err(TalosError::internal("unused")) })
+        }
         agent_protocol::for_each_environment_method!(expand_desktop_env_method);
+        fn upload_file_stream(
+            &self,
+            _: EnvironmentContext,
+            _: talos_types::FileUploadRequest,
+            _: agent_protocol::managed_files::FileByteStream,
+        ) -> AgentFuture<'_, TalosResult<talos_types::FileUploadResponse>> {
+            Box::pin(async { Err(TalosError::internal("unused")) })
+        }
+        fn read_file_content(
+            &self,
+            _: EnvironmentContext,
+            _: talos_types::FileReadRequest,
+            _: u64,
+        ) -> AgentFuture<'_, TalosResult<agent_protocol::managed_files::FileContent>> {
+            Box::pin(async { Err(TalosError::internal("unused")) })
+        }
+        fn worktree(
+            &self,
+            _: EnvironmentContext,
+            _: talos_types::WorktreeRequest,
+        ) -> AgentFuture<'_, TalosResult<agent_protocol::WorktreeUpdateStream>> {
+            Box::pin(async { Err(TalosError::internal("unused")) })
+        }
     }
 
     let desktop_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

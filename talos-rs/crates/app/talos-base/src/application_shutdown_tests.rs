@@ -171,28 +171,12 @@ impl agent_protocol::AgentHarness for FailingRetiredHarness {
     > {
         Box::pin(async { Err(talos_error::TalosError::internal("unused")) })
     }
-    fn fork_session_history(
-        &self,
-        _: agent_protocol::AgentSessionForkParams,
-    ) -> agent_protocol::AgentFuture<'_, agent_protocol::AgentResult<i64>> {
-        Box::pin(async { Err(talos_error::TalosError::internal("unused")) })
-    }
-    fn read_session_execution_state(
+    fn fork_native_session(
         &self,
         _: agent_protocol::AgentSessionContext,
-    ) -> agent_protocol::AgentFuture<
-        '_,
-        agent_protocol::AgentResult<Option<agent_protocol::SessionExecutionState>>,
-    > {
-        Box::pin(async { Err(talos_error::TalosError::internal("unused")) })
-    }
-    fn replay_admitted_run(
-        &self,
-        _: agent_protocol::AgentRunParams,
-    ) -> agent_protocol::AgentFuture<
-        '_,
-        agent_protocol::AgentResult<Option<agent_protocol::AgentRunExecution>>,
-    > {
+        _: agent_protocol::AgentSessionContext,
+        _: String,
+    ) -> agent_protocol::AgentFuture<'_, agent_protocol::AgentResult<()>> {
         Box::pin(async { Err(talos_error::TalosError::internal("unused")) })
     }
     fn start(
@@ -243,23 +227,18 @@ impl agent_protocol::AgentHarness for FailingRetiredHarness {
     ) -> agent_protocol::AgentFuture<'_, agent_protocol::AgentResult<()>> {
         Box::pin(async { Ok(()) })
     }
-    fn generate_session_title(
+    fn native_session_title(
         &self,
-        _: agent_protocol::AgentSessionTitleParams,
-    ) -> agent_protocol::AgentFuture<
-        '_,
-        agent_protocol::AgentResult<Option<agent_protocol::AgentSessionTitleResult>>,
-    > {
+        _: agent_protocol::AgentSessionContext,
+    ) -> agent_protocol::AgentFuture<'_, agent_protocol::AgentResult<Option<String>>> {
         Box::pin(async { Ok(None) })
     }
-    fn form_dream_memory(
+    fn form_session_memory(
         &self,
-        _: agent_protocol::DreamMemoryParams,
-    ) -> agent_protocol::AgentFuture<
-        '_,
-        agent_protocol::AgentResult<agent_protocol::DreamMemoryResult>,
-    > {
-        Box::pin(async { Err(talos_error::TalosError::internal("unused")) })
+        _: agent_protocol::AgentSessionContext,
+        _: agent_protocol::MemoryUsageObserver,
+    ) -> agent_protocol::AgentFuture<'_, agent_protocol::AgentResult<Option<u64>>> {
+        Box::pin(async { Ok(None) })
     }
     fn stop_execution(
         &self,

@@ -65,14 +65,33 @@ async fn production_harness_replays_only_committed_commands_without_starting_wor
         )
         .await
         .unwrap();
-    // Match the effective owner context even if the caller supplies a different path.
+    let native_sessions = harness.capabilities().native_sessions;
+    execution.shutdown().await.unwrap();
+    // Match the effective owner context even if the caller supplies a different path,
+    // and verify replay reads SqliteExecutionStore directly even after Harness shutdown.
     params.context.model = None;
     params.context.session.workspace.root = home.path().join("untrusted-root");
-    let replay = harness.replay_admitted_run(params.clone()).await.unwrap();
+    let cfg = std::sync::RwLock::new(config);
+    let replay = crate::turns::admission::replay_admitted_run(
+        &store,
+        Some(&cfg),
+        native_sessions,
+        params.clone(),
+    )
+    .await
+    .unwrap();
     assert!(replay.is_some());
     drop(replay);
     params.input.message_id = "new-input".into();
-    assert!(harness.replay_admitted_run(params).await.unwrap().is_none());
+    assert!(crate::turns::admission::replay_admitted_run(
+        &store,
+        Some(&cfg),
+        native_sessions,
+        params
+    )
+    .await
+    .unwrap()
+    .is_none());
     assert_eq!(
         store
             .read_events(AgentSessionEventsParams {
@@ -86,5 +105,4 @@ async fn production_harness_replays_only_committed_commands_without_starting_wor
             .len(),
         1
     );
-    execution.shutdown().await.unwrap();
 }

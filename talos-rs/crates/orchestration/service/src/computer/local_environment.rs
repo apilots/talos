@@ -121,8 +121,6 @@ impl LocalEnvironment {
             &self.session_gate,
             Some(&self.session_owner),
             self.execution_store.as_ref(),
-            Some(&self.environment),
-            None,
             self.management_only,
             session,
         )
@@ -210,20 +208,6 @@ impl NodeEnvironment for LocalEnvironment {
             let environment = self.environment.as_ref();
             self.invoke_environment(false, || environment.read_execution_payload(params))
                 .await
-        })
-    }
-
-    fn read_session_execution_state(
-        &self,
-        session: agent_protocol::AgentSessionContext,
-    ) -> AgentFuture<'_, TalosResult<Option<agent_protocol::SessionExecutionState>>> {
-        Box::pin(async move {
-            self.ensure_active()?;
-            tokio::select! {
-                biased;
-                _ = self.stopped.cancelled() => Err(service_unavailable()),
-                result = self.durable_state(&session) => result.map(Some),
-            }
         })
     }
 

@@ -103,15 +103,9 @@ impl Fixture {
         let harness = crate::turns::invocation::create_default_agent_harness(
             talos_types::AgentProviderKind::Kernel,
             bound_agent_id,
-            provider.clone(),
+            provider,
             journal.clone(),
-            talos_agent::AgentHarnessServices {
-                generate_title: Some(crate::sessions::title::retained(
-                    journal.clone(),
-                    provider.title_generator(),
-                )),
-                ..Default::default()
-            },
+            Default::default(),
         );
         let mut session = session_params();
         session.bound_agent_id = bound_agent_id.map(str::to_owned);
@@ -246,18 +240,6 @@ fn user_action_reply(
         response,
     })];
     params
-}
-
-fn fork_params(
-    source: &AgentSessionContext,
-    target: &AgentSessionContext,
-    at_turn_id: &str,
-) -> agent_protocol::AgentSessionForkParams {
-    agent_protocol::AgentSessionForkParams {
-        source: source.clone(),
-        target: target.clone(),
-        at_turn_id: at_turn_id.into(),
-    }
 }
 
 fn make_provider(home: &Path, log: &Path, journal: Store, script: &str) -> AcpProvider {
@@ -403,11 +385,24 @@ async fn acp_snapshot_is_canonical_through_execution_replay_and_history() {
         identity: identity.clone(),
         mode: agent_protocol::AgentSessionTitleMode::Generate,
     };
-    let title = fixture
-        .harness
-        .generate_session_title(request.clone())
-        .await
-        .unwrap();
+    let locks = agent_protocol::KeyedLocks::default();
+    let title = crate::sessions::title::retain_session_title(
+        &fixture.journal,
+        &locks,
+        &request,
+        || async {
+            Ok(fixture
+                .harness
+                .native_session_title(fixture.session.clone())
+                .await?
+                .map(|title| agent_protocol::AgentSessionTitleResult {
+                    outcome: agent_protocol::AgentSessionTitleOutcome::Generated { title },
+                    model_usage: None,
+                }))
+        },
+    )
+    .await
+    .unwrap();
     assert_eq!(
         title,
         Some(agent_protocol::AgentSessionTitleResult {
@@ -467,11 +462,14 @@ async fn acp_snapshot_is_canonical_through_execution_replay_and_history() {
     assert_eq!(page.events.len(), stored.len());
     request.mode = agent_protocol::AgentSessionTitleMode::ReadRetained;
     assert_eq!(
-        fixture
-            .harness
-            .generate_session_title(request)
-            .await
-            .unwrap(),
+        crate::sessions::title::retain_session_title(
+            &fixture.journal,
+            &locks,
+            &request,
+            || async { unreachable!("ReadRetained must not invoke native_session_title") },
+        )
+        .await
+        .unwrap(),
         title
     );
     fixture
@@ -730,8 +728,9 @@ async fn acp_shared_connection_survives_session_close_and_native_restart_resume(
 
     // Another process can clear the same home while this handle is idle.
     let peer = fixture.reopen();
-    let cursor = peer
-        .read_session_execution_state(fixture.session.clone())
+    let cursor = fixture
+        .journal
+        .execution_state(&fixture.session)
         .await
         .unwrap()
         .unwrap()
@@ -743,8 +742,9 @@ async fn acp_shared_connection_survives_session_close_and_native_restart_resume(
     let before = fixture.methods().len();
     let mut next = fixture.params("session-1", "after-clear", "new conversation");
     next.context.history_cursor = Some(
-        reopened
-            .read_session_execution_state(fixture.session.clone())
+        fixture
+            .journal
+            .execution_state(&fixture.session)
             .await
             .unwrap()
             .unwrap()
@@ -825,14 +825,15 @@ async fn native_replay_and_exact_fork_preserve_the_canonical_journal() {
         events
     );
     let target = fixture.params("forked", "next-turn", "fast");
-    harness
-        .fork_session_history(fork_params(
-            &fixture.session,
-            &target.context.session,
-            "source-turn",
-        ))
-        .await
-        .unwrap();
+    crate::turns::recovery::fork_execution_history(
+        &fixture.journal,
+        Some(harness),
+        fixture.session.clone(),
+        target.context.session.clone(),
+        "source-turn",
+    )
+    .await
+    .unwrap();
     finished(invoke(harness, target).await.1);
     let calls = fixture.requests();
     let fork = calls
@@ -864,12 +865,16 @@ async fn worktree_binding_blocks_new_native_forks_but_preserves_retries() {
     std::fs::create_dir(&checkout).unwrap();
     params.context.working_directory = Some(checkout.clone());
     finished(invoke(harness, params).await.1);
-    let mut fork = fork_params(
-        &fixture.session,
-        &fixture.params("first", "next", "fast").context.session,
+    let fork_target = fixture.params("first", "next", "fast").context.session;
+    let cutoff = crate::turns::recovery::fork_execution_history(
+        &fixture.journal,
+        Some(harness),
+        fixture.session.clone(),
+        fork_target.clone(),
         "source",
-    );
-    let cutoff = harness.fork_session_history(fork.clone()).await.unwrap();
+    )
+    .await
+    .unwrap();
     let before = fixture.methods();
 
     // The source acquired an execution-owned checkout after the first Fork committed.
@@ -878,20 +883,33 @@ async fn worktree_binding_blocks_new_native_forks_but_preserves_retries() {
         git_directory: fixture._home.path().join(".git/worktrees/checkout"),
         git_common_directory: fixture._home.path().join(".git"),
     };
-    let source = &fork.source;
+    let source = &fixture.session;
     let journal = &fixture.journal;
     journal
         .claim_worktree(&source.workspace.user_id, &source.session_id, &binding)
         .await
         .unwrap();
-    let retry = harness.fork_session_history(fork.clone()).await.unwrap();
+    let retry = crate::turns::recovery::fork_execution_history(
+        journal,
+        Some(harness),
+        source.clone(),
+        fork_target,
+        "source",
+    )
+    .await
+    .unwrap();
     assert_eq!(retry, cutoff);
-    fork.target.session_id = "blocked".into();
-    assert!(harness
-        .fork_session_history(fork)
-        .await
-        .unwrap_err()
-        .is_code(ErrorCode::InvalidRequest));
+    let blocked = fixture.params("blocked", "next", "fast").context.session;
+    assert!(crate::turns::recovery::fork_execution_history(
+        journal,
+        Some(harness),
+        source.clone(),
+        blocked,
+        "source",
+    )
+    .await
+    .unwrap_err()
+    .is_code(ErrorCode::InvalidRequest));
     assert_eq!(fixture.methods(), before);
     assert!(journal.session_scope("blocked").await.unwrap().is_none());
     fixture.shutdown().await;
@@ -910,14 +928,15 @@ async fn oversized_native_preview_closes_replay_but_preserves_exact_fork() {
         .await;
     assert!(preview.is_err_and(|error| error.is_code(ErrorCode::InvalidRequest)));
     assert_eq!(fixture.methods().last().unwrap(), "session/close");
-    harness
-        .fork_session_history(fork_params(
-            &fixture.session,
-            &fixture.params("forked", "next", "fast").context.session,
-            "source",
-        ))
-        .await
-        .unwrap();
+    crate::turns::recovery::fork_execution_history(
+        &fixture.journal,
+        Some(harness),
+        fixture.session.clone(),
+        fixture.params("forked", "next", "fast").context.session,
+        "source",
+    )
+    .await
+    .unwrap();
     fixture.shutdown().await;
 }
 
@@ -1154,20 +1173,10 @@ async fn agy_v1_streams_before_prompt_completion_and_loads_without_echoing_histo
         if turn == "first" {
             let title = fixture
                 .harness
-                .generate_session_title(agent_protocol::AgentSessionTitleParams {
-                    session: fixture.session.clone(),
-                    identity: AgentTurnRef::new("session-1", turn),
-                    mode: agent_protocol::AgentSessionTitleMode::Generate,
-                })
+                .native_session_title(fixture.session.clone())
                 .await
-                .unwrap()
                 .unwrap();
-            assert_eq!(
-                title.outcome,
-                agent_protocol::AgentSessionTitleOutcome::Generated {
-                    title: "first".into()
-                }
-            );
+            assert_eq!(title.as_deref(), Some("first"));
             let SessionActivityResponse::AccountStatus { status } =
                 fixture.activity(SessionActivityAction::AccountStatus).await
             else {
@@ -1210,7 +1219,20 @@ async fn v1_fork_requires_an_exact_still_authorized_turn_boundary() {
     }
     let target = fixture.params("forked", "next-turn", "next");
     let fork = |turn: &str| {
-        harness.fork_session_history(fork_params(&fixture.session, &target.context.session, turn))
+        let turn = turn.to_owned();
+        let journal = &fixture.journal;
+        let source = fixture.session.clone();
+        let target = target.context.session.clone();
+        async move {
+            crate::turns::recovery::fork_execution_history(
+                journal,
+                Some(harness),
+                source,
+                target,
+                &turn,
+            )
+            .await
+        }
     };
     for turn in ["anonymous", "revoked"] {
         assert!(fork(turn)

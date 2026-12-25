@@ -18,6 +18,7 @@ pub use agent_protocol::{
     AgentHarness, AgentInputParams, AgentInterruptParams, AgentProgressEventReceiver, AgentResult,
     AgentRunCheckpoint, AgentRunExecution, AgentRunIntent, AgentRunParams, AgentRunSettlement,
     AgentRunSettlementReceiver, AgentSessionContext, AgentUserActionKind, AgentUserContentKind,
+    MemoryUsageObserver,
 };
 pub use definition::{AgentDefinition, AgentDefinitionLoader};
 pub use event_handle::{AgentMessageBlockHandle, AgentMessageHandle};
@@ -29,13 +30,13 @@ pub use history::{
     SessionHistoryReadParams, SessionHistoryReadTurn, SessionHistoryReader, SessionHistoryWindow,
 };
 pub use provider::{
-    AgentOperationControl, AgentProvider, AgentSession, MemoryUsageObserver,
-    SessionCompactionParams, SessionCompactionResult, SessionTurnInputDelivery,
-    SessionTurnInputReceiver, SessionTurnInputSender, SessionTurnParams, SessionTurnResult,
+    AgentOperationControl, AgentProvider, AgentSession, SessionCompactionParams,
+    SessionCompactionResult, SessionTurnInputDelivery, SessionTurnInputReceiver,
+    SessionTurnInputSender, SessionTurnParams, SessionTurnResult,
 };
 pub use services::{
-    AgentHarnessBinding, AgentHarnessServices, AgentTitleGenerator, AgentTurnFinalizer,
-    AgentWorkspaceLock, AgentWorkspacePreparation, LocalTerminalObserver,
+    AgentHarnessBinding, AgentHarnessServices, AgentTurnFinalizer, AgentWorkspaceLock,
+    AgentWorkspacePreparation, LocalTerminalObserver,
 };
 
 /// Internal runtime lookup key separating shared Provider instances from dedicated Agent instances.

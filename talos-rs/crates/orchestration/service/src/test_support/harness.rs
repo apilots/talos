@@ -89,6 +89,7 @@ impl FakeProvider {
                 durable_continuation: !matches!(mode, FakeMode::LiveWaiting),
                 context_compaction: true,
                 native_sessions: false,
+                dream_memory: false,
             },
             started: Arc::new(AtomicBool::new(false)),
             continuations: Default::default(),

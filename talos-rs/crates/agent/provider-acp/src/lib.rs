@@ -173,34 +173,6 @@ impl AcpProvider {
         self
     }
 
-    /// Supply the existing Harness title hook without invoking a runtime model.
-    pub fn title_generator(&self) -> Arc<talos_agent::AgentTitleGenerator> {
-        let provider = self.clone();
-        Arc::new(move |params| {
-            let provider = provider.clone();
-            Box::pin(async move {
-                Ok(provider.session_title(&params.session).await?.map(|title| {
-                    agent_protocol::AgentSessionTitleResult {
-                        outcome: agent_protocol::AgentSessionTitleOutcome::Generated { title },
-                        model_usage: None,
-                    }
-                }))
-            })
-        })
-    }
-
-    async fn session_title(&self, context: &AgentSessionContext) -> AgentResult<Option<String>> {
-        let Some(connection) = self.inner.existing_handle().await else {
-            return Ok(None);
-        };
-        let key = binding::AcpBindingKey::from_context(&self.inner.provider_id, context);
-        let Some(binding) = binding::Binding::load(self.inner.bindings.as_ref(), &key).await?
-        else {
-            return Ok(None);
-        };
-        Ok(connection.title(&binding.session_id).await)
-    }
-
     fn prepare(
         params: AcpProviderParams,
         allow_compatibility: bool,
@@ -262,6 +234,21 @@ impl AgentProvider for AcpProvider {
 
     fn capabilities(&self) -> &AgentCapabilities {
         &self.capabilities
+    }
+
+    async fn native_session_title(
+        &self,
+        session: &AgentSessionContext,
+    ) -> AgentResult<Option<String>> {
+        let Some(connection) = self.inner.existing_handle().await else {
+            return Ok(None);
+        };
+        let key = binding::AcpBindingKey::from_context(&self.inner.provider_id, session);
+        let Some(binding) = binding::Binding::load(self.inner.bindings.as_ref(), &key).await?
+        else {
+            return Ok(None);
+        };
+        Ok(connection.title(&binding.session_id).await)
     }
 
     async fn supports_dynamic_input(&self) -> bool {

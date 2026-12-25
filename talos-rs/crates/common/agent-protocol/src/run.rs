@@ -308,11 +308,3 @@ impl std::error::Error for AgentAdmissionUnconfirmed {
         Some(&self.0)
     }
 }
-
-/// Typed Session Fork request shared by both Harness transports.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct AgentSessionForkParams {
-    pub source: crate::AgentSessionContext,
-    pub target: crate::AgentSessionContext,
-    pub at_turn_id: String,
-}

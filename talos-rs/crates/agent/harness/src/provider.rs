@@ -6,7 +6,10 @@ use tokio::sync::{mpsc, oneshot};
 
 use talos_agent_api::{AgentContinuationRef, AgentMessage, AgentPendingInput, AgentStopReason};
 
-use crate::{AgentCapabilities, AgentContext, AgentEventSink, AgentResult, AgentSessionContext};
+use crate::{
+    AgentCapabilities, AgentContext, AgentEventSink, AgentResult, AgentSessionContext,
+    MemoryUsageObserver,
+};
 
 const SESSION_TURN_INPUT_CAPACITY: usize = 32;
 
@@ -199,14 +202,6 @@ pub enum SessionTurnResult {
 /// resources. Turn execution and Session state management belong to the
 /// associated `AgentSession`; product admission, history, persistence, routing,
 /// and terminal settlement remain in Talos.
-/// Records model usage before Provider commits a formed memory batch.
-pub type MemoryUsageObserver = Box<
-    dyn FnOnce(
-            agent_protocol::AgentMemoryModelUsage,
-        ) -> crate::AgentFuture<'static, AgentResult<()>>
-        + Send,
->;
-
 pub trait AgentProvider: Clone + Send + Sync + 'static {
     /// In-process Session handle created by this Provider.
     type Session: AgentSession;
@@ -255,6 +250,14 @@ pub trait AgentProvider: Clone + Send + Sync + 'static {
         control: AgentOperationControl,
     ) -> impl Future<Output = AgentResult<Self::Session>> + Send;
 
+    /// Read a native Session title maintained by this Provider, if supported.
+    fn native_session_title(
+        &self,
+        _session: &AgentSessionContext,
+    ) -> impl Future<Output = AgentResult<Option<String>>> + Send {
+        async { Ok(None) }
+    }
+
     /// Form long-term Session memory and report usage before committing its result.
     fn form_dream_memory(
         &self,
@@ -262,12 +265,7 @@ pub trait AgentProvider: Clone + Send + Sync + 'static {
         _observe: MemoryUsageObserver,
         _control: AgentOperationControl,
     ) -> impl Future<Output = AgentResult<Option<u64>>> + Send {
-        async {
-            Err(talos_error::TalosError::new(
-                talos_error::ErrorCode::InvalidRequest,
-                "This Agent Provider does not support Dream Memory formation.",
-            ))
-        }
+        async { Ok(None) }
     }
 
     /// Release all idle process-wide Provider resources during shutdown.
@@ -310,13 +308,9 @@ pub trait AgentSession: Send + Sync + 'static {
     fn activity(
         &self,
         _action: talos_types::SessionActivityAction,
-    ) -> impl Future<Output = AgentResult<talos_types::SessionActivityResponse>> + Send {
-        async {
-            Err(talos_error::TalosError::new(
-                talos_error::ErrorCode::InvalidRequest,
-                "This Provider has no native Session activity.",
-            ))
-        }
+    ) -> impl Future<Output = AgentResult<Option<talos_types::SessionActivityResponse>>> + Send
+    {
+        async { Ok(None) }
     }
 
     /// Create the native counterpart of a verified canonical fork.
@@ -324,13 +318,8 @@ pub trait AgentSession: Send + Sync + 'static {
         &self,
         _target: &AgentSessionContext,
         _at_turn_id: &str,
-    ) -> impl Future<Output = AgentResult<()>> + Send {
-        async {
-            Err(talos_error::TalosError::new(
-                talos_error::ErrorCode::InvalidRequest,
-                "This Provider does not support native Session forks.",
-            ))
-        }
+    ) -> impl Future<Output = AgentResult<bool>> + Send {
+        async { Ok(false) }
     }
 
     /// Compact Provider-owned context for this Session.
