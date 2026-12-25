@@ -38,8 +38,11 @@ Trusted User + configured WorkspaceDefinition
 Arrows indicate resolution or use, not filesystem nesting. Ownership is strictly
 single-direction:
 
-- `Session -> Provider`: Every Session persists its immutable `AgentProviderKind`
-  and optional `bound_agent_id`, resolved through `ProviderInstanceKey`
+- `Session -> Provider`: Every Session persists **only** its immutable
+  `provider_kind` (`AgentProviderKind`). Optional `bound_agent_id` is **not**
+  persisted on `sessions`; it is derived read-only by joining
+  `agents.conversation_session_id = COALESCE(sessions.tree_root_session_id, sessions.session_key)`.
+  Turn dispatch resolves the execution instance through `ProviderInstanceKey`
   (`Shared(AgentProviderKind)` or `Agent(agent_id)`).
 - `Agent -> Session`: A configured Agent binds its primary conversation Session
   one-way via `agents.conversation_session_id`. An Agent does not own a User's
@@ -51,8 +54,13 @@ single-direction:
   2. **Agent Provider** (`AgentProviderKind` + `ProviderInstanceKey`, e.g.
      Kernel or ACP providers): the execution runtime implementing `AgentProvider`
      and owning live `AgentSession` handles.
-  3. **LLM Provider** (`LlmProvider` resolved from `ModelSelection`): the
+  3. **LLM Provider** (`LlmProviderRouter` resolved from `ModelSelection`): the
      upstream model transport used inside an Agent Provider such as Kernel.
+- **Memory provenance** (`generated.by`): Workspace and Dream memory are scoped
+  by `User + Workspace`, independent of User Agent identity. `OkfGenerated.by`
+  records `MemoryProducer` as `user:<user_id>` for user edits and
+  `provider/<provider_kind>` (e.g., `provider/kernel`) for Provider-generated
+  memory.
 
 | Object | Owner and meaning | Not equivalent to |
 | --- | --- | --- |
@@ -61,9 +69,9 @@ single-direction:
 | EffectiveWorkspace | Config resolves Workspace and User to an authorized root | Arbitrary client-supplied path |
 | Project | Product-owned work target and directory association | The shared memory scope |
 | Product Session | Service/Store own durable binding, configuration and lifecycle | Provider handle or prompt transcript |
-| Agent Identity | Configured Agent definition (`AgentDefinition` / `bound_agent_id`) and optional `conversation_session_id` | Agent Provider or LLM Provider |
-| Agent Provider | Execution backend (`AgentProviderKind`, indexed by `ProviderInstanceKey`) | Agent identity or LLM Provider |
-| LLM Provider | Model API adapter selected by `ModelSelection` | Agent identity or Agent Provider |
+| Agent Identity | Configured Agent definition (`AgentDefinition` / `bound_agent_id`) and one-way `agents.conversation_session_id` | Agent Provider or LLM Provider |
+| Agent Provider | Execution backend (`AgentProviderKind`: `Kernel`, `Codex`, `Claude`, `Pi`, `Antigravity`; indexed by `ProviderInstanceKey`) | Agent identity or LLM Provider |
+| LLM Provider | Model API adapter (`LlmProviderRouter`) selected by `ModelSelection` | Agent identity or Agent Provider |
 | AgentSession | Provider-owned live execution/management handle | A second persisted Session record |
 | Turn | One logical interaction identified by `AgentTurnRef` | Exactly one model call or invocation |
 | AgentContext | Service-authorized inputs resolved on the Computer for one Turn | A serialized duplicate of Session state |
@@ -109,10 +117,13 @@ target does not itself create a new memory scope.
   the saved identity even after an Agent is retired.
 - A logical Turn can release its live invocation while waiting for input and
   continue under the same identity. A terminal Turn is distinct from a waiting one.
-- Provider `close` releases live resources without deleting resumable state;
-  Provider `clear` clears private execution state while keeping the handle usable.
-  Kernel clear deletes private Session artifacts. Product clear/history semantics
-  belong to `TalosService`, not those SPI names.
+- Provider `clear_session` / `AgentSession::clear` deletes reconstructable
+  Provider-owned state while keeping the handle usable (Kernel clear deletes
+  private Session artifacts). `AgentHarness::retire_session` permanently retires
+  a deleted Session after confirmed cleanup, using internal `AgentSession::close`
+  to release live resources during `retire_session` / `shutdown` (with no
+  separate public Session-close RPC). Product clear/history semantics belong to
+  `TalosService`, not those SPI names.
 - Control-plane connectivity configures `connectionsEndpoint` / `connections_endpoint`
   (single `RELAY_VERSION = 1` relay protocol for Computer registration, lease
   authority, and HTTP/SSE/Media forwarding).

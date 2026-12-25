@@ -39,33 +39,31 @@ All crates under `crates/agent/*` are strictly stateless with zero `talos-store`
 - `crates/infra/`: errors (`error`), configuration (`config`), logging (`logging`), storage (`storage`), authentication (`auth`), automation (`automation`), and system metadata (`system-info`).
 - `crates/infra/system-info/`: bounded Linux/macOS hardware collection (`collect()` using `sysinfo` and `wgpu`). Identity, authorization, and heartbeat remain with their existing owners.
 - `crates/perception/channels/`: external channel adapters.
-- `crates/cognition/memory/`: typed memory documents (`MemoryRecord`, `MemoryKind`) and reader/writer ports; `talos-service::turns::invocation` drives Dream formation and `talos-store` owns the derived SQLite FTS5 index.
+- `crates/cognition/memory/`: typed memory documents (`MemoryRecord`, `MemoryKind`, `MemoryProducer`) and reader/writer ports; `talos-service::turns::dream` owns Dream policy/cursors/receipts, `turns::invocation::dream` runs bounded Provider formation when `AgentCapabilities::dream_memory` is true, and `talos-store` owns the derived SQLite FTS5 index.
 - `crates/action/`: tools, Skills, plugins, MCP, permission policy, sandbox execution, and browser host backends (`crates/action/browser/`, with no gateway dependency).
 
 ## Orchestration, connections, and gateways
 
 - `crates/orchestration/store/` (`talos-store`): the **sole** single-node
   persistence crate. Owns the unified SQLite schema (`conf/migrations/sqlite/0001_init.sql`),
-  read-only legacy database rejection, Turn JSONL logs (`TurnLog`) under
+  read-only legacy database rejection (`inspect_embedded_schema_read_only`), Turn JSONL logs (`TurnLog`) under
   `TALOS_HOME/data/history/`, local `turn_usage` accounting, derived `memory`
   FTS5 search index, `files` catalog, `timeline` event positions (seeded at
   `1 << 50`), local Computer ownership cache (`agent_nodes`), single-direction
   `Agent -> Session` claims (`agents.conversation_session_id`), unified `projects`
-  and `sessions` (`Session -> Provider` via immutable `provider_kind` and optional
-  `bound_agent_id`), and execution recovery state. (Authoritative Computer
-  registrations belong to `talos-connections`.)
+  and `sessions` (`sessions` persists **only** immutable `provider_kind`; optional
+  `bound_agent_id` is derived read-only by joining `agents.conversation_session_id = COALESCE(tree_root_session_id, session_key)`),
+  and execution recovery state. (Authoritative Computer registrations belong to `talos-connections`.)
 - `crates/orchestration/service/` (`talos-service`): authorizes requests and owns
-  single-node business orchestration across `lib.rs`, `service.rs` (`TalosService`),
-  named root domain modules (`access/`, `account/`, `computer/`, `config/`,
-  `desktop/`, `file/`, `model/`, `profile/`, `project/`), feature-gated
-  `test_support/`, and seven core domains:
-  1. `agents/` (user-defined Agents, catalog, definitions, bindings),
-  2. `sessions/` (CRUD, settings, history, fork, child tree, deletion),
-  3. `turns/` (single Turn orchestration path: admission, `session_gate.rs`
-     + `session_gate/marker.rs`, delivery, recovery, `queue/`, `subagent/`,
-     `tools/`, `ExecutionCapabilities::for_provider`, and private `invocation/`
-     implementing `AgentHarness` and `ExecutionEventJournal`),
-  4. `timeline/` (events, cursor, subscription, replay, snapshot),
+  single-node business orchestration with zero direct dependencies on concrete
+  `talos-agent-provider-*` or `talos-llm-*` provider crates, across `lib.rs`,
+  `service.rs` (`TalosService`), named root domain modules (`access/`, `account/`,
+  `computer/`, `config/`, `desktop/`, `file/`, `model/`, `profile/`, `project/`),
+  feature-gated `test_support/`, and seven core domains:
+  1. `agents/` (user-defined Agents, catalog, definitions, `RetiredHarnesses` single shutdown owner, `RuntimeAgentFactory` + `ProviderBinder` traits),
+  2. `sessions/` (CRUD, settings, history, title retention `title.rs`, `send.rs`, `fork.rs`, child tree, deletion),
+  3. `turns/` (single Turn orchestration path: typed `ExecutionCapabilities` / `ExecutionMode` (`Bare | Management | ManagementJournal | Live`), `ExecutionAttachment`, admission, `session_gate.rs` + `session_gate/marker.rs`, delivery, recovery, `dream.rs`, `reflection.rs`, `queue/`, `subagent/`, `tools/`, and private `invocation/` implementing `AgentHarness` and `ExecutionEventJournal`),
+  4. `timeline/` (strictly read-only Store queries, cursor, subscription, post-commit replay/broadcast, snapshot),
   5. `automation/` (goals, jobs, scheduler, actions, dispatch),
   6. `workspace/` (`fs/`, `worktree/`, `memory/`, `skills/`, `docs/`),
   7. `plugins/` (catalog, configuration, credentials, MCP, OAuth).
@@ -87,11 +85,15 @@ All crates under `crates/agent/*` are strictly stateless with zero `talos-store`
 
 ## Composition and entry points
 
-- `crates/app/talos-base/`: shared runtime composition for product binaries and
-  embedded clients. `server` gates channel orchestration and HTTP server
-  assembly, while `relay-client` composes personal outbound publishing over
-  `connectionsEndpoint` / `connections_endpoint` (`RELAY_VERSION = 1`). Personal
-  entry points do not depend on Server implementation libraries.
+- `crates/app/talos-base/`: shared runtime composition (`src/assembly/` hosting
+  `ExecutionRuntime`, `ExecutionStartup`, `ExecutionManagement`, `ExecutionHost`,
+  `DefinitionFactory` implementing `RuntimeAgentFactory`, and `acp*` provider/binding
+  wiring) plus `application_runtime.rs` / `application_automation.rs` (`shutdown_runtime_sequence`
+  and separate host-maintenance vs Session-automation switches). `server` gates
+  channel orchestration and HTTP server assembly, while `relay-client` composes
+  personal outbound publishing over `connectionsEndpoint` / `connections_endpoint`
+  (`RELAY_VERSION = 1`). Personal entry points do not depend on Server implementation
+  libraries.
 - `crates/app/talos-files/` (`talos-files`): single-node file catalog, validation,
   and object storage (`FileService`), retaining both local filesystem
   (`data/uploads/`) and S3 backends via OpenDAL.

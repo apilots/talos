@@ -57,8 +57,8 @@ public inbound execution listener is required on the Computer.
 Note the distinction between configuration keys and the Desktop JSON-RPC schema:
 runner configuration uses `agent_node.runner.connections_endpoint` (and optional
 `agent_node.runner.trusted_ca_file`), whereas the generated Desktop JSON-RPC
-`DesktopComputerIdentityResponse` exposes `controlPlaneEndpoint` and
-`controlPlaneTrustedCaPem`. Do not use `control_plane_endpoint` in YAML
+`DesktopComputerIdentityResponse` exposes `connectionsEndpoint` and
+`connectionsTrustedCaPem`. Do not use `control_plane_endpoint` in YAML
 configuration.
 
 Configuration, models, and MCP operations authorize the selected Computer owner.

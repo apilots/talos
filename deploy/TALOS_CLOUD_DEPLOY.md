@@ -29,7 +29,7 @@ Managed Talo (`feat-054`), `compose.managed-worker.yml`, standalone
   TLS/WSS connections to `talos-connections` (`agent_node.runner.connections_endpoint`
   in YAML configuration, or `cloud.agent_base_url`; separately, the Desktop
   JSON-RPC `DesktopComputerIdentityResponse` schema reports
-  `controlPlaneEndpoint` / `controlPlaneTrustedCaPem`). They require no public
+  `connectionsEndpoint` / `connectionsTrustedCaPem`). They require no public
   inbound listener or port mapping.
 - Reverse proxies routing to `talos-connections` or `talos-server` HTTP port
   `8080` must preserve `Host` and `Origin` headers for WebSocket upgrades,
