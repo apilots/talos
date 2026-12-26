@@ -216,7 +216,8 @@ async fn read_only_local_session_hydrates_persisted_display_and_falls_back_clean
     let expected_selection = persisted.conf.model_selection.clone().unwrap();
 
     let (access, storage, store) = access_service_with_store([persisted]).await;
-    let legacy = record_for("owner", "legacy-read-only");
+    let mut legacy = record_for("owner", "legacy-read-only");
+    legacy.conf.model_selection = None;
     store.insert_session_record(&legacy).await.unwrap();
     for id in ["persisted-read-only", "legacy-read-only"] {
         storage
@@ -238,6 +239,14 @@ async fn read_only_local_session_hydrates_persisted_display_and_falls_back_clean
     assert_eq!(info.title, talos_types::DEFAULT_SESSION_TITLE);
     assert_eq!(info.model_selection, expected_selection);
 
+    assert!(store
+        .load_hydrated_session("legacy-read-only")
+        .await
+        .unwrap()
+        .unwrap()
+        .conf
+        .model_selection
+        .is_none());
     let fallback = access
         .load_session(&local, "legacy-read-only")
         .await

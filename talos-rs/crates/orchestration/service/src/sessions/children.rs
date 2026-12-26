@@ -7,12 +7,12 @@ use talos_store::session::{SessionBinding, SessionRecord, SessionTreeIdentity};
 use talos_types::DEFAULT_SESSION_TITLE;
 
 impl SessionService {
-    async fn tree_root(&self, row: &SessionBinding) -> TalosResult<SessionRecord> {
+    async fn tree_root(&self, row: &SessionBinding) -> TalosResult<SessionBinding> {
         match &row.tree_root_session_id {
-            None => self.resolve_settings(row.clone()).await,
+            None => Ok(row.clone()),
             Some(root_id) => {
                 let root = self
-                    .load_record(root_id)
+                    .load_binding(root_id)
                     .await?
                     .ok_or_else(TalosError::authorization_denied)?;
                 if root.tree_root_session_id.is_some()
@@ -36,7 +36,7 @@ impl SessionService {
             return Ok(SessionTreeIdentity::Primary);
         }
         let root = self.tree_root(&row.binding()).await?;
-        let scope = self.child_scope(&root).await?;
+        let scope = self.build_agent_session_context(&root).await?;
         let mut cursor = None;
         loop {
             let page = self
@@ -72,17 +72,14 @@ impl SessionService {
         }
     }
 
-    async fn child_scope(&self, root: &SessionRecord) -> TalosResult<AgentSessionContext> {
-        self.build_agent_session_context(&root.binding()).await
-    }
-
     pub(crate) async fn session_subagents(
         &self,
         root: &SessionRecord,
         request: talos_types::SessionSubagentsRequest,
     ) -> TalosResult<talos_types::SessionSubagentsResponse> {
-        let scope = self.child_scope(root).await?;
-        self.child_page(root, &scope, request)
+        let scope = self.build_agent_session_context(&root.binding()).await?;
+        let page = self.subagent_page(&scope, request).await?;
+        self.project_child_page(root, &scope, page)
             .await
             .map(|(page, _)| page)
     }
@@ -103,17 +100,15 @@ impl SessionService {
         crate::turns::subagent::session_page(store, scope, request).await
     }
 
-    async fn child_page(
+    async fn project_child_page(
         &self,
         root: &SessionRecord,
         scope: &AgentSessionContext,
-        request: talos_types::SessionSubagentsRequest,
+        agent_protocol::ChildPage { page, children }: agent_protocol::ChildPage,
     ) -> TalosResult<(
         talos_types::SessionSubagentsResponse,
         Vec<(SessionRecord, usize)>,
     )> {
-        let agent_protocol::ChildPage { page, children } =
-            self.subagent_page(scope, request).await?;
         if !page
             .data
             .iter()
@@ -172,20 +167,24 @@ impl SessionService {
     ) -> TalosResult<Vec<(SessionRecord, usize)>> {
         let mut found = Vec::new();
         let root = self.tree_root(row).await?;
-        let scope = self.child_scope(&root).await?;
-        let mut cursor = None;
+        let scope = self.build_agent_session_context(&root).await?;
+        let request = |cursor| talos_types::SessionSubagentsRequest {
+            session_id: scope.session_id.clone(),
+            cursor,
+            limit: Some(100),
+        };
+        let mut batch = self.subagent_page(&scope, request(None)).await?;
+        // Retirement clears the execution tree before product deletion. A retry
+        // still owns cleanup, but there are no children to inherit root settings.
+        if batch.children.is_empty()
+            && batch.page.data.is_empty()
+            && batch.page.next_cursor.is_none()
+        {
+            return Ok(found);
+        }
+        let root = self.resolve_settings(root).await?;
         loop {
-            let (page, children) = self
-                .child_page(
-                    &root,
-                    &scope,
-                    talos_types::SessionSubagentsRequest {
-                        session_id: root.id.clone(),
-                        cursor,
-                        limit: Some(100),
-                    },
-                )
-                .await?;
+            let (page, children) = self.project_child_page(&root, &scope, batch).await?;
             match pending.as_mut() {
                 Some(ids) => {
                     found.extend(
@@ -202,7 +201,7 @@ impl SessionService {
             let Some(next) = page.next_cursor else {
                 return Ok(found);
             };
-            cursor = Some(next);
+            batch = self.subagent_page(&scope, request(Some(next))).await?;
         }
     }
 }

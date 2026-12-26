@@ -335,6 +335,20 @@ async fn failed_clear_then_failed_delete_can_retry_without_exhausting_source_gen
         .await
         .unwrap();
 
+    // Retirement hides the Session from normal reads while retaining cleanup authority.
+    assert!(fixture
+        .service
+        .sessions
+        .load_record(&source.identity.session_id)
+        .await
+        .unwrap()
+        .is_none());
+    assert!(fixture
+        .service
+        .delete_session(&Actor::regular("other-user"), &source.identity.session_id)
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::ResourceNotFound));
     assert!(fixture.service.delete_session(&fixture.actor, &source.identity.session_id)
         .await.expect("changing cleanup operations must not make the retained product permanently undeletable"));
     fixture.assert_source_removed(&source, true).await;
