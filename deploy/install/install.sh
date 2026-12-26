@@ -2,7 +2,6 @@
 set +x
 set -eu
 
-tty_state=""
 PROGRAM_NAME="talos-install"
 DEFAULT_RELEASE_BASE_URL="https://github.com/apilots/talos/releases"
 release_base_url="${TALOS_RELEASE_BASE_URL:-${DEFAULT_RELEASE_BASE_URL}}"
@@ -21,9 +20,9 @@ usage() {
 Install a Talos release bundle (TUI, Server, or Connections) for the current platform.
 
 Usage:
-  install.sh [--tui | --server | --connections] [--version <version>] [--package <path>]
+  install.sh [--server | --connections] [--version <version>] [--package <path>]
 
-Choose a component interactively or supply one of --tui, --server, or --connections.
+Installs TUI by default. Use --server or --connections to install a self-hosted service.
 --package installs a local Talos-<TUI|Server|Connections>-<version>-<platform>-<arch>.tar.gz
 with checksums.txt from the same directory, without downloading the bundle.
 An explicit version must match the package filename.
@@ -93,9 +92,6 @@ die() {
 
 cleanup() {
   stop_progress
-  if [ -n "${tty_state}" ]; then
-    stty "${tty_state}" </dev/tty >/dev/null || true
-  fi
   if [ -n "${staging_dir}" ] && [ -d "${staging_dir}" ]; then
     rm -rf "${staging_dir}" || true
   fi
@@ -309,137 +305,10 @@ acquire_install_lock() {
   lock_acquired=1
 }
 
-# curl | sh owns stdin. Read only the interactive steps from the controlling TTY.
-open_prompt() {
-  require_command stty
-  require_command dd
-  tty_state="$(stty -g 2>/dev/null </dev/tty)" || die "$1"
-  escape="$(printf '\033')"
-  enter="$(printf '\r')"
-  lf_marker="$(printf '\n.')"
-  eof="$(printf '\004')"
-  accent="" bold="" reset=""
-  if [ "${TERM:-dumb}" != dumb ] && [ -z "${NO_COLOR:-}" ]; then
-    accent="${escape}[1;36m"
-    bold="${escape}[1m"
-    reset="${escape}[0m"
-  fi
-  stty -echo -icanon -icrnl min 1 time 0 </dev/tty >/dev/null
-}
-
-close_prompt() {
-  stty "${tty_state}" </dev/tty >/dev/null
-  tty_state=""
-  printf '\n' >/dev/tty
-}
-
-read_key() {
-  # Command substitution strips LF. Preserve an empty read separately from Enter.
-  key="$(dd bs=1 count=1 2>/dev/null </dev/tty && printf .)" || die "could not read terminal"
-  case "${key}" in
-    .|"${eof}.") die "installation cancelled" ;;
-    "${lf_marker}") key="${enter}" ;;
-    *) key="${key%.}" ;;
-  esac
-}
-
-# Consume a complete CSI or SS3 sequence so arrow keys do not leak bytes.
-read_escape() {
-  stty min 0 time 2 </dev/tty >/dev/null
-  sequence="$(dd bs=1 count=1 2>/dev/null </dev/tty)"
-  case "${sequence}" in
-    O) sequence="O$(dd bs=1 count=1 2>/dev/null </dev/tty)" ;;
-    '[')
-      while :; do
-        byte="$(dd bs=1 count=1 2>/dev/null </dev/tty)"
-        [ -n "${byte}" ] || break
-        sequence="${sequence}${byte}"
-        case "${byte}" in
-          [0123456789]|[" !\"#\$%&'()*+,-./:;<=>?"]) continue ;;
-          *) break ;;
-        esac
-      done
-      ;;
-  esac
-  stty min 1 time 0 </dev/tty >/dev/null
-}
-
-draw_choices() {
-  tui_mark="  " server_mark="  " connections_mark="  "
-  case "${component}" in
-    tui) tui_mark="${accent}> " ;;
-    server) server_mark="${accent}> " ;;
-    connections) connections_mark="${accent}> " ;;
-  esac
-  printf '  %s1  TUI          %sRun Talos in this terminal\n' "${tui_mark}" "${reset}"
-  printf '  %s2  Server       %sRun the Talos Server and WebUI\n' "${server_mark}" "${reset}"
-  printf '  %s3  Connections  %sRun the Talos Connections relay server\n' "${connections_mark}" "${reset}"
-}
-
-step_component() {
-  direction="$1"
-  case "${component}:${direction}" in
-    tui:next|connections:prev) component=server ;;
-    server:next|tui:prev) component=connections ;;
-    connections:next|server:prev) component=tui ;;
-  esac
-}
-
-choose_component() {
-  open_prompt "no terminal available; specify --tui, --server, or --connections"
-  component=tui
-  hint='↑ ↓ Move   Enter Select   1 / 2 / 3 Quick select   q Quit'
-  {
-    printf '\n  %sTalos%s  /  Install\n\n' "${bold}" "${reset}"
-    printf '  What would you like to install?\n\n'
-    if [ "${TERM:-dumb}" = dumb ]; then
-      draw_choices
-      printf '\n  Choose 1, 2, or 3: '
-    else
-      draw_choices
-      printf '\n  %s' "${hint}"
-    fi
-    while :; do
-      read_key
-      case "${key}" in
-        1) component=tui; break ;;
-        2) component=server; break ;;
-        3) component=connections; break ;;
-        "${enter}") break ;;
-        q|Q) die "installation cancelled" ;;
-        "${escape}")
-          read_escape
-          case "${sequence}" in
-            '[A'|OA) step_component prev ;;
-            '[B'|OB) step_component next ;;
-            *) continue ;;
-          esac
-          if [ "${TERM:-dumb}" != dumb ]; then
-            printf '\r\033[4A'
-            draw_choices
-            printf '\n  %s' "${hint}"
-          fi
-          ;;
-      esac
-    done
-    if [ "${TERM:-dumb}" != dumb ]; then
-      printf '\r\033[4A'
-      draw_choices
-      printf '\n\033[2K'
-    fi
-    case "${component}" in
-      tui) printf '  %sSelected%s  TUI\n' "${accent}" "${reset}" ;;
-      server) printf '  %sSelected%s  Server\n' "${accent}" "${reset}" ;;
-      connections) printf '  %sSelected%s  Connections\n' "${accent}" "${reset}" ;;
-    esac
-  } >/dev/tty
-  close_prompt
-}
-
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --tui|--server|--connections)
-      [ -z "${component}" ] || die "choose only one of --tui, --server, or --connections"
+    --server|--connections)
+      [ -z "${component}" ] || die "choose only one of --server or --connections"
       component="${1#--}"
       shift
       ;;
@@ -462,7 +331,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-[ -n "${component}" ] || choose_component
+component="${component:-tui}"
 case "${component}" in
   tui) product=TUI; binary=talos ;;
   server) product=Server; binary=talos-server ;;

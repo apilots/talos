@@ -34,11 +34,9 @@ class BenchmarkConfigTests(unittest.TestCase):
 
 class InstallationTests(unittest.TestCase):
     def test_unattended_tui_installation(self):
-        with patch("arena_agent.VERSION", "0.1.20"):
-            self.assertIn("sh /tmp/talos/install.sh --version 0.1.20", installation_command("/tmp/talos"))
-        for version in ("0.1.21-SNAPSHOT", "0.1.21"):
+        for version in (VERSION, "0.1.25-SNAPSHOT", "0.1.25"):
             with self.subTest(version=version), patch("arena_agent.VERSION", version):
-                self.assertIn(f"sh /tmp/talos/install.sh --tui --version {version}", installation_command("/tmp/talos"))
+                self.assertIn(f"sh /tmp/talos/install.sh --version {version}", installation_command("/tmp/talos"))
 
 
 class ConnectionTests(unittest.TestCase):

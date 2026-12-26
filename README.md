@@ -41,13 +41,13 @@ ownership authorizes execution and environment changes. See
 
 ## Install
 
-Run the installer and choose TUI, Server, or Connections.
+Install the TUI, then run `talos` in your terminal.
 
 ```bash
-curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh | sh
+curl --proto '=https' --tlsv1.2 -fsSL https://talos.love/install.sh | sh
 ```
 
-Use `sh -s -- --tui`, `sh -s -- --server`, or `sh -s -- --connections` after the pipe to skip the menu.
+For self-hosting, use `sh -s -- --server` or `sh -s -- --connections` after the pipe.
 For a new Computer, sign in to Talos Desktop or redeem a one-time code from **Connect a computer** using the command generated there.
 Linux AMD64/ARM64 and Apple silicon Macs are supported. See the [installation guide](deploy/install/README.md).
 

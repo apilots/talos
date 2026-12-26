@@ -24,21 +24,20 @@ The installer selects the requested release bundle for the current supported CPU
 verifies its release checksum, installs immutable product resources, and activates a stable
 launcher.
 
-Choose one command. The first opens a menu. The others select the product directly.
+The first command installs TUI without prompting. Use the other commands to install Server or Connections.
 
 ```bash
-curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh | sh
-curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh | sh -s -- --tui
-curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh | sh -s -- --server
-curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh | sh -s -- --connections
+curl --proto '=https' --tlsv1.2 -fsSL https://talos.love/install.sh | sh
+curl --proto '=https' --tlsv1.2 -fsSL https://talos.love/install.sh | sh -s -- --server
+curl --proto '=https' --tlsv1.2 -fsSL https://talos.love/install.sh | sh -s -- --connections
 ```
 
 Install a specific TUI version:
 
 ```bash
 curl --proto '=https' --tlsv1.2 -fsSL \
-  https://github.com/apilots/talos/releases/latest/download/install.sh \
-  | sh -s -- --tui --version 0.1.7
+  https://talos.love/install.sh \
+  | sh -s -- --version 0.1.24
 ```
 
 Install a local release bundle without network access or `curl`. Keep the original
@@ -46,9 +45,9 @@ Install a local release bundle without network access or `curl`. Keep the origin
 `checksums.txt` in the same directory:
 
 ```bash
-sh install.sh --tui --package ./Talos-TUI-0.1.12-linux-arm64.tar.gz
-sh install.sh --server --package ./Talos-Server-0.1.12-linux-arm64.tar.gz
-sh install.sh --connections --package ./Talos-Connections-0.1.12-linux-arm64.tar.gz
+sh install.sh --package ./Talos-TUI-0.1.24-linux-arm64.tar.gz
+sh install.sh --server --package ./Talos-Server-0.1.24-linux-arm64.tar.gz
+sh install.sh --connections --package ./Talos-Connections-0.1.24-linux-arm64.tar.gz
 ```
 
 The installer derives the version from the filename and checks the current platform,

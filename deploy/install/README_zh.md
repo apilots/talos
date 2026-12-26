@@ -9,21 +9,20 @@ Server release 支持 Linux AMD64/ARM64。macOS Intel 构建与原生安装 CI �
 Installer 根据当前 macOS 或 Linux CPU target 选择对应组件的 release bundle，校验 release
 checksum，安装不可变产品资源并启用稳定 launcher。
 
-以下命令任选一条。第一条交互选择组件，后三条直接安装指定组件：
+第一条命令默认安装 TUI，无需交互。自托管时可用后两条命令安装 Server 或 Connections。
 
 ```bash
-curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh | sh
-curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh | sh -s -- --tui
-curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh | sh -s -- --server
-curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh | sh -s -- --connections
+curl --proto '=https' --tlsv1.2 -fsSL https://talos.love/install.sh | sh
+curl --proto '=https' --tlsv1.2 -fsSL https://talos.love/install.sh | sh -s -- --server
+curl --proto '=https' --tlsv1.2 -fsSL https://talos.love/install.sh | sh -s -- --connections
 ```
 
 安装指定版本的 TUI：
 
 ```bash
 curl --proto '=https' --tlsv1.2 -fsSL \
-  https://github.com/apilots/talos/releases/latest/download/install.sh \
-  | sh -s -- --tui --version 0.1.7
+  https://talos.love/install.sh \
+  | sh -s -- --version 0.1.24
 ```
 
 离线安装本地 release 包，无需网络或 `curl`。保留原始
@@ -31,9 +30,9 @@ curl --proto '=https' --tlsv1.2 -fsSL \
 `checksums.txt` 放在同一目录：
 
 ```bash
-sh install.sh --tui --package ./Talos-TUI-0.1.12-linux-arm64.tar.gz
-sh install.sh --server --package ./Talos-Server-0.1.12-linux-arm64.tar.gz
-sh install.sh --connections --package ./Talos-Connections-0.1.12-linux-arm64.tar.gz
+sh install.sh --package ./Talos-TUI-0.1.24-linux-arm64.tar.gz
+sh install.sh --server --package ./Talos-Server-0.1.24-linux-arm64.tar.gz
+sh install.sh --connections --package ./Talos-Connections-0.1.24-linux-arm64.tar.gz
 ```
 
 Installer 从文件名解析版本，并校验当前系统、架构、checksum 和包内资源。
