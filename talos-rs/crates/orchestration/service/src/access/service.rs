@@ -137,6 +137,13 @@ impl ResourceAccessService {
             provider_kind: request.provider_kind,
             bound_agent_id: request.bound_agent_id,
             project_id: request.project_id,
+            pinned: request.pinned,
+            without_project: request.without_project.unwrap_or_default(),
+            after: request
+                .after
+                .as_deref()
+                .map(parse_session_cursor)
+                .transpose()?,
             limit: request.limit,
             offset: request.offset,
             ..SessionQuery::default()
@@ -344,3 +351,20 @@ impl ResourceAccessService {
 #[cfg(test)]
 #[path = "service_tests.rs"]
 mod tests;
+
+fn parse_session_cursor(raw: &str) -> TalosResult<talos_store::session::SessionPageCursor> {
+    let invalid = || {
+        TalosError::new(
+            talos_error::ErrorCode::InvalidRequest,
+            "Invalid Session list cursor.",
+        )
+    };
+    let (timestamp, id) = raw
+        .split_once(':')
+        .filter(|(_, id)| !id.is_empty())
+        .ok_or_else(invalid)?;
+    Ok(talos_store::session::SessionPageCursor {
+        timestamp: timestamp.parse().map_err(|_| invalid())?,
+        session_id: id.to_owned(),
+    })
+}

@@ -99,6 +99,8 @@ export async function listAllComputersProjects(
 
 /** Options for {@link listAllComputersSessions}. */
 export interface ListAllComputersSessionsOptions {
+  pinned?: boolean;
+  withoutProject?: boolean;
   providerKind?: AppProtocol.AgentProviderKind | null;
   boundAgentId?: string | null;
   projectId?: string | null;
@@ -151,7 +153,7 @@ export async function listAllComputersSessions(
             nodeId: computer.nodeId,
             providerKind: options.providerKind ?? null,
             boundAgentId: options.boundAgentId ?? null,
-            projectId: options.projectId ?? null,
+            pinned: options.pinned, withoutProject: options.withoutProject, projectId: options.projectId ?? null,
             limit: pageOptions.limit,
             offset: batchOffset,
           }, options.signal);
@@ -182,7 +184,7 @@ export async function listAllComputersSessions(
         nodeId: computer.nodeId,
         providerKind: options.providerKind ?? null,
         boundAgentId: options.boundAgentId ?? null,
-        projectId: options.projectId ?? null,
+        pinned: options.pinned, withoutProject: options.withoutProject, projectId: options.projectId ?? null,
         limit: null,
         offset: null,
       }, options.signal).then((response) => response.sessions);

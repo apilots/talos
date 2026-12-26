@@ -8,6 +8,7 @@ import type { ProjectView } from "@/shared/types/ui";
 import { SidebarProjectActionsMenu } from "./SidebarProjectActionsMenu";
 import { SidebarProjectRemoveDialog } from "./SidebarProjectRemoveDialog";
 import { SidebarProjectRenameDialog } from "./SidebarProjectRenameDialog";
+import { SessionPageEnd } from "./SessionPageEnd";
 import { SidebarSectionHeader } from "./SidebarSectionHeader";
 import { SidebarSessionRow, type SidebarSessionItem } from "./SidebarSessionRow";
 import { sidebarInteractiveRowClass } from "./sidebarRowStyles";
@@ -15,6 +16,9 @@ import { sidebarInteractiveRowClass } from "./sidebarRowStyles";
 export interface SidebarProjectGroup {
   project: ProjectView;
   sessions: SidebarSessionItem[];
+  retry?: () => void;
+  loadNext?: () => void;
+  onOpenChange?: (open: boolean) => void;
 }
 
 interface SidebarProjectSectionProps {
@@ -48,7 +52,6 @@ export function SidebarProjectSection({
   const [menuProjectId, setMenuProjectId] = useState<string | null>(null);
   const [renameProject, setRenameProject] = useState<ProjectView | null>(null);
   const [removeProject, setRemoveProject] = useState<ProjectView | null>(null);
-  const [expandedSessionProjectIds, setExpandedSessionProjectIds] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
     if (!menuProjectId) {
@@ -124,17 +127,12 @@ export function SidebarProjectSection({
                   setMenuProjectId(null);
                   setRenameProject(group.project);
                 }}
-                onShowMoreSessions={() => {
-                  setExpandedSessionProjectIds((current) => new Set(current).add(group.project.id));
-                }}
                 onDeleteSession={onDeleteSession}
                 onSelectSession={onSelectSession}
                 onTogglePinSession={onTogglePinSession}
                 pendingPinSessionIds={pendingPinSessionIds}
-                onToggleProject={() => toggleProject(group.project.id)}
+                onToggleProject={() => { group.onOpenChange?.(!projectOpen); toggleProject(group.project.id); }}
                 open={projectOpen}
-                sessionsExpanded={expandedSessionProjectIds.has(group.project.id)}
-                showMoreLabel={t("common:showMore")}
               />
             );
           })}
@@ -174,15 +172,12 @@ function ProjectGroup({
   onRemoveProject,
   onCreateProjectThread,
   onRenameProject,
-  onShowMoreSessions,
   onDeleteSession,
   onSelectSession,
   onTogglePinSession,
   pendingPinSessionIds,
   onToggleProject,
   open,
-  sessionsExpanded,
-  showMoreLabel,
 }: {
   currentPath: string;
   group: SidebarProjectGroup;
@@ -191,18 +186,13 @@ function ProjectGroup({
   onRemoveProject: () => void;
   onCreateProjectThread: () => void;
   onRenameProject: () => void;
-  onShowMoreSessions: () => void;
   onDeleteSession: (session: SidebarSessionItem) => void;
   onSelectSession: (sessionId: string) => void;
   onTogglePinSession?: (sessionId: string, pinned: boolean) => Promise<void> | void;
   pendingPinSessionIds?: ReadonlySet<string>;
   onToggleProject: () => void;
   open: boolean;
-  sessionsExpanded: boolean;
-  showMoreLabel: string;
 }) {
-  const visibleSessions = sessionsExpanded ? group.sessions : group.sessions.slice(0, 5);
-
   return (
     <div>
       <div
@@ -270,7 +260,7 @@ function ProjectGroup({
       </div>
       {open ? (
         <div className="mt-1 space-y-1">
-          {visibleSessions.map((session) => (
+          {group.sessions.map((session) => (
             <SidebarSessionRow
               currentPath={currentPath}
               indent
@@ -282,15 +272,7 @@ function ProjectGroup({
               session={session}
             />
           ))}
-          {group.sessions.length > 5 && !sessionsExpanded ? (
-            <button
-              className="ml-10 px-3 py-2 text-left text-sm text-muted transition hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/30"
-              onClick={onShowMoreSessions}
-              type="button"
-            >
-              {showMoreLabel}
-            </button>
-          ) : null}
+          <SessionPageEnd load={group.loadNext} retry={group.retry} />
         </div>
       ) : null}
     </div>

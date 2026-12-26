@@ -64,14 +64,22 @@ function showSidebar(path = "/", pinnedIds: string[] = []) {
     id, title, projectId, lastActivity, createdAt: 1, pinned: pinnedIds.includes(id),
     modelSelection: { modelRef: { provider: "mock", id: "model-1" }, reasoningEffort: null },
   });
-  const setSessions = (hasActiveTurn: boolean) => client.setQueryData(chatKeys.sessions(key), [
-    { ...session("session-known-project", "Known project session", "project-known", 3), hasActiveTurn },
-    session("session-missing-project", "Missing project session", "project-missing", 2),
-    session("session-chat", "Chat session", null, 1),
-  ]);
+  const setSessions = (hasActiveTurn: boolean) => {
+    const sessions = [
+      { ...session("session-known-project", "Known project session", "project-known", 3), hasActiveTurn },
+      session("session-missing-project", "Missing project session", "project-missing", 2),
+      session("session-chat", "Chat session", null, 1),
+    ];
+    for (const group of [{ pinned: true, projectId: null }, { pinned: false, projectId: null }, { pinned: false, projectId: "project-known" }]) {
+      client.setQueryData([...chatKeys.sessions(scope), "local", group], {
+        sessions: sessions.filter(row => row.pinned === group.pinned && (group.pinned || Boolean(group.projectId) === (row.projectId === "project-known"))),
+      });
+    }
+  };
   setSessions(true);
   const sidebar = () => <MemoryRouter initialEntries={[path]}><SidebarContainer /></MemoryRouter>;
   const { rerender } = render(sidebar(), { wrapper: createQueryWrapper(client) });
+  act(() => mocks.sidebarProps?.projectGroups[0]?.onOpenChange?.(true));
   return (hasActiveTurn: boolean) => {
     setSessions(hasActiveTurn);
     rerender(sidebar());
@@ -91,7 +99,7 @@ describe("SidebarContainer", () => {
     vi.useFakeTimers();
     const state = useAppStore.getState();
     state.selectComputer(connectionScope(state.connection), "computer");
-    mocks.listSessions.mockResolvedValue([]);
+    mocks.listSessions.mockResolvedValue({ sessions: [] });
     mocks.listProjects.mockRejectedValueOnce(new TypeError("Unavailable")).mockResolvedValue([]);
     const sidebar = (available: boolean) => (
       <MemoryRouter>
@@ -107,13 +115,47 @@ describe("SidebarContainer", () => {
     rerender(sidebar(true));
     await act(async () => { await vi.advanceTimersByTimeAsync(100); });
     expect(mocks.listProjects).toHaveBeenCalledExactlyOnceWith("computer");
-    expect(mocks.listSessions).toHaveBeenCalledExactlyOnceWith("computer");
+    expect(mocks.listSessions).toHaveBeenCalledTimes(2);
+    expect(mocks.listSessions).toHaveBeenCalledWith("computer", expect.objectContaining({ pinned: true }));
+    expect(mocks.listSessions).toHaveBeenCalledWith("computer", expect.objectContaining({ withoutProject: true, limit: 20 }));
     expect(screen.getByRole("button", { name: "Retry now" })).toBeTruthy();
     await act(async () => { await vi.advanceTimersByTimeAsync(5_100); });
     expect(screen.queryByRole("alert")).toBeNull();
     expect(mocks.listProjects).toHaveBeenCalledTimes(2);
     await act(async () => { await vi.advanceTimersByTimeAsync(5_100); });
     expect(mocks.listProjects).toHaveBeenCalledTimes(2);
+  });
+
+  it("polls the head and preserves the loaded depth when activity moves a chat", async () => {
+    vi.useFakeTimers();
+    const state = useAppStore.getState();
+    state.selectComputer(connectionScope(state.connection), "computer");
+    mocks.listProjects.mockResolvedValue([]);
+    let order = ["a", "b", "c", "d", "e"];
+    const cursors: string[] = [];
+    mocks.listSessions.mockImplementation((_: string, { pinned, after }: { pinned: boolean; after?: string }) => {
+      if (after) cursors.push(after);
+      if (pinned) return Promise.resolve({ sessions: [] });
+      const start = after ? order.indexOf(after) + 1 : 0;
+      const sessions = order.slice(start, start + 2).map((id, index) => ({
+        id, title: id, projectId: null, pinned: false, lastActivity: 10 - start - index,
+        modelSelection: { modelRef: { id: "model-1" } },
+      }));
+      return Promise.resolve({ sessions, nextCursor: start + 2 < order.length ? order[start + 1] : undefined });
+    });
+    render(<MemoryRouter><SidebarContainer /></MemoryRouter>, { wrapper: createQueryWrapper() });
+    const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    const ids = () => mocks.sidebarProps?.chats.map(row => row.id);
+    await tick(100);
+    expect(ids()).toEqual(["a", "b"]);
+    mocks.sidebarProps?.loadNextChats?.();
+    await tick(100);
+    await tick(5_100);
+    expect(ids()).toEqual(["a", "b", "c", "d"]);
+    expect(cursors).toEqual(["b"]);
+    order = ["e", "a", "b", "c", "d"];
+    await tick(5_100);
+    expect(ids()).toEqual(["e", "a", "b", "c"]);
   });
 
   it("keeps sessions visible when their project is missing from the project list", () => {

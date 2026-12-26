@@ -8,9 +8,9 @@ import {
   useDeleteProjectMutation,
   useDeleteSessionMutation,
   useProjectsView,
-  useSessionsQuery,
   useUpdateProjectNameMutation,
 } from "../hooks/useChatQueries";
+import { useSidebarSessions } from "../hooks/useSidebarSessions";
 import { useToggleSessionPinMutation } from "../hooks/useToggleSessionPinMutation";
 import { useLogout } from "@/features/auth";
 import { useAppStore } from "@/shared/store/app-store";
@@ -33,7 +33,7 @@ export function SidebarContainer({ computer, computerEntry }: { computer?: impor
   const resetStream = useAppStore((state) => state.resetStream);
   const setSessionStatus = useAppStore((state) => state.setSessionStatus);
   const available = computer?.available !== false;
-  const sessionsQuery = useSessionsQuery(available);
+
   const deleteSession = useDeleteSessionMutation();
   const toggleSessionPin = useToggleSessionPinMutation();
   const [pendingPinSessionIds, setPendingPinSessionIds] = useState<Set<string>>(() => new Set());
@@ -41,6 +41,8 @@ export function SidebarContainer({ computer, computerEntry }: { computer?: impor
   const updateProjectName = useUpdateProjectNameMutation();
   const projectsView = useProjectsView(undefined, available, "sidebar");
   const projects = projectsView.projects;
+  const [open, setOpen] = useState<string[]>([]);
+  const sessionsQuery = useSidebarSessions(available, open.filter(id => projects.some(project => project.id === id)));
   const loadError = sessionsQuery.error ?? projectsView.error;
   const workspaceError = !available || loadError ? (
     <div role="alert" className="px-3 py-2 text-xs text-danger">
@@ -90,6 +92,9 @@ export function SidebarContainer({ computer, computerEntry }: { computer?: impor
     .filter((project) => !isUnboundProject(project.id))
     .map((project) => ({
       project,
+      loadNext: sessionsQuery.next.get(project.id),
+      retry: sessionsQuery.retry.get(project.id),
+      onOpenChange: (expanded) => setOpen(ids => expanded ? [...new Set([...ids, project.id])] : ids.filter(id => id !== project.id)),
       sessions: unpinnedThreads.filter((thread) => thread.projectId === project.id),
     }));
 
@@ -101,6 +106,8 @@ export function SidebarContainer({ computer, computerEntry }: { computer?: impor
       showAccount={false}
       pinnedSessions={pinnedSessions}
       chats={chats}
+      loadNextChats={sessionsQuery.next.get(null)}
+      retryChats={sessionsQuery.retry.get(null)}
       connection={connection}
       currentPath={location.pathname}
       onCreateThread={() => {

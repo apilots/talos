@@ -28,6 +28,8 @@ interface SidebarProps {
   showAccount?: boolean;
   pinnedSessions?: SidebarSessionItem[];
   chats: SidebarSessionItem[];
+  retryChats?: () => void;
+  loadNextChats?: () => void;
   connection: AuthConnectionState;
   currentPath: string;
   projectGroups: SidebarProjectGroup[];
@@ -51,6 +53,8 @@ export function Sidebar({
   showAccount = true,
   pinnedSessions = [],
   chats,
+  loadNextChats,
+  retryChats,
   connection,
   currentPath,
   projectGroups,
@@ -163,7 +167,7 @@ export function Sidebar({
       <SidebarHomeEntry computer={computer} />
       <SidebarPrimaryNav onCreateThread={onCreateThread} computerEntry={computerEntry} />
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div data-session-scroll className="min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]">
         {pinError ? (
           <div
             className="mb-2 rounded-[var(--radius-control)] border border-danger/20 bg-danger/5 px-3 py-2 text-xs text-danger"
@@ -200,6 +204,8 @@ export function Sidebar({
             onTogglePinSession={onTogglePinSession ? handleTogglePinSession : undefined}
             pendingPinSessionIds={pendingPinSessionIds}
             sessions={chats}
+            loadNext={loadNextChats}
+            retry={retryChats}
           />
         </>}
       </div>
