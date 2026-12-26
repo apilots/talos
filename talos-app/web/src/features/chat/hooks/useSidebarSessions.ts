@@ -4,8 +4,10 @@ import { useProductScope, useSelectedComputerId } from "@/features/computers";
 import { listSessions } from "../api";
 import { chatKeys } from "./chat-query-keys";
 
+const WINDOW_REFRESH_MS = 30_000;
+
 type Group = { pinned: boolean; projectId: string | null };
-type SessionWindow = AppProtocol.SessionListResponse & { headCursor?: string; depth: number };
+type SessionWindow = AppProtocol.SessionListResponse & { headCursor?: string; depth: number; refreshedAt: number };
 
 async function readWindow(
   nodeId: string, group: Group, previous?: SessionWindow, append = false, invalidated = false,
@@ -24,8 +26,10 @@ async function readWindow(
   }
   const head = await read();
   const headCursor = head.nextCursor;
-  // Poll only the head unless its boundary moved. Publish a rebuilt window atomically.
-  if (previous && headCursor && previous.headCursor === headCursor && !invalidated) {
+  // Changes on another client can leave the head unchanged. Periodically refresh
+  // already loaded pages without advancing past the user's scroll position.
+  if (previous && headCursor && previous.headCursor === headCursor && !invalidated
+    && Date.now() - previous.refreshedAt < WINDOW_REFRESH_MS) {
     return { ...previous, sessions: [...head.sessions, ...previous.sessions.slice(head.sessions.length)] };
   }
   let depth = 1;
@@ -37,7 +41,7 @@ async function readWindow(
     nextCursor = page.nextCursor;
     depth++;
   }
-  return { sessions, nextCursor, headCursor, depth };
+  return { sessions, nextCursor, headCursor, depth, refreshedAt: Date.now() };
 }
 
 export function useSidebarSessions(available: boolean, openProjects: string[]) {

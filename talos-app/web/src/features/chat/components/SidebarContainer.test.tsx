@@ -153,6 +153,11 @@ describe("SidebarContainer", () => {
     await tick(5_100);
     expect(ids()).toEqual(["a", "b", "c", "d"]);
     expect(cursors).toEqual(["b"]);
+    // Changes from a second client below the first page must reach the open list.
+    order = ["a", "b", "d", "e", "f"];
+    await tick(30_000);
+    expect(ids()).toEqual(["a", "b", "d", "e"]);
+    expect(cursors).toEqual(["b", "b"]);
     order = ["e", "a", "b", "c", "d"];
     await tick(5_100);
     expect(ids()).toEqual(["e", "a", "b", "c"]);
