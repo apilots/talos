@@ -28,7 +28,7 @@ struct MemoryProvider {
     inner: FakeProvider,
     capabilities: AgentCapabilities,
     calls: Arc<AtomicUsize>,
-    fail_after_usage: bool,
+    failure_after_usage: Option<ErrorCode>,
     block_after_usage: Option<Arc<tokio::sync::Notify>>,
     cleanup_barrier: Option<Arc<CleanupBarrier>>,
 }
@@ -86,11 +86,8 @@ impl AgentProvider for MemoryProvider {
             started.notify_one();
             std::future::pending::<()>().await;
         }
-        if self.fail_after_usage {
-            return Err(TalosError::new(
-                ErrorCode::ServiceUnavailable,
-                "Memory persistence failed.",
-            ));
+        if let Some(code) = self.failure_after_usage {
+            return Err(TalosError::new(code, "Memory persistence failed."));
         }
         Ok(Some(2))
     }
@@ -136,7 +133,7 @@ async fn memory_formation_retains_usage_and_replays_without_another_provider_cal
                     ..inner.capabilities().clone()
                 },
                 calls: calls.clone(),
-                fail_after_usage,
+                failure_after_usage: fail_after_usage.then_some(ErrorCode::ServiceUnavailable),
                 block_after_usage: None,
                 cleanup_barrier: None,
             },
@@ -257,7 +254,7 @@ async fn unsupported_dream_memory_capability_skips_provider_without_error() {
                 ..inner.capabilities().clone()
             },
             calls: calls.clone(),
-            fail_after_usage: false,
+            failure_after_usage: None,
             block_after_usage: None,
             cleanup_barrier: None,
         },
@@ -304,7 +301,7 @@ async fn memory_cancellation_keeps_usage_and_excludes_session_maintenance() {
                     ..inner.capabilities().clone()
                 },
                 calls: Default::default(),
-                fail_after_usage: false,
+                failure_after_usage: None,
                 block_after_usage: Some(started.clone()),
                 cleanup_barrier: None,
             },
@@ -409,7 +406,7 @@ async fn cancelled_dream_holds_lease_until_cleanup_and_fences_unconfirmed_restar
                 ..inner.capabilities().clone()
             },
             calls: Default::default(),
-            fail_after_usage: false,
+            failure_after_usage: None,
             block_after_usage: Some(started.clone()),
             cleanup_barrier: Some(barrier.clone()),
         },
@@ -543,8 +540,16 @@ async fn dream_owner_exit_after_settlement_preserves_usage_without_second_model_
     use talos_run_control::SessionOwner;
 
     const CHILD: &str = "TALOS_TEST_DREAM_CLEANUP_HOME";
+    const OUTCOME: &str = "TALOS_TEST_DREAM_OUTCOME";
     let session = session_params();
     if let Some(home) = std::env::var_os(CHILD).map(std::path::PathBuf::from) {
+        let failure_after_usage = match std::env::var(OUTCOME).unwrap().as_str() {
+            "success" => None,
+            "failure" => Some(ErrorCode::ServiceUnavailable),
+            "cancelled" => Some(ErrorCode::Cancelled),
+            "unknown" => Some(ErrorCode::RunCleanupUnconfirmed),
+            _ => unreachable!(),
+        };
         let journal = super::test_support::open_journal(&home).await;
         let inner = FakeProvider::new(FakeMode::Release);
         let harness = DefaultAgentHarness::new(
@@ -556,7 +561,7 @@ async fn dream_owner_exit_after_settlement_preserves_usage_without_second_model_
                 },
                 inner,
                 calls: Default::default(),
-                fail_after_usage: false,
+                failure_after_usage,
                 block_after_usage: None,
                 cleanup_barrier: None,
             },
@@ -588,9 +593,13 @@ async fn dream_owner_exit_after_settlement_preserves_usage_without_second_model_
         });
         reservation
             .track_cleanup::<()>(CleanupOperation::Dream, async {
-                harness
+                let result = harness
                     .form_session_memory(session, observe, Default::default())
-                    .await?;
+                    .await;
+                assert_eq!(
+                    result.err().map(|error| error.error_code()),
+                    failure_after_usage
+                );
                 // No return to track_cleanup, final formation write or destructor.
                 std::process::exit(42)
             })
@@ -598,43 +607,62 @@ async fn dream_owner_exit_after_settlement_preserves_usage_without_second_model_
             .unwrap();
         unreachable!();
     }
-    let (directory, journal) = super::test_support::execution_store().await;
-    journal.clear(&session, 0).await.unwrap();
-    drop(journal);
-    let status = tokio::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            std::thread::current().name().unwrap(),
-            "--nocapture",
-        ])
-        .env(CHILD, directory.path())
-        .kill_on_drop(true)
-        .status()
+    for outcome in ["success", "failure", "cancelled", "unknown"] {
+        let (directory, journal) = super::test_support::execution_store().await;
+        journal.clear(&session, 0).await.unwrap();
+        drop(journal);
+        let status = tokio::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                std::thread::current().name().unwrap(),
+                "--nocapture",
+            ])
+            .env(CHILD, directory.path())
+            .env(OUTCOME, outcome)
+            .kill_on_drop(true)
+            .status()
+            .await
+            .unwrap();
+        assert_eq!(status.code(), Some(42));
+        let owner = SessionOwner::new(directory.path(), SessionOwnerKind::Tui);
+        let _lease = owner.pin(&session.session_id).unwrap();
+        let gate = SessionGate::new(directory.path().join("gate"));
+        assert_eq!(
+            gate.read(&session).unwrap().handoff_ready,
+            outcome != "unknown",
+            "{outcome}"
+        );
+        if outcome == "unknown" {
+            continue;
+        }
+        let journal = super::test_support::open_journal(directory.path()).await;
+        let retained = run_dream_policy(
+            &journal,
+            None,
+            DreamMemoryParams {
+                session: session.clone(),
+                after_cursor: None,
+                managed: false,
+                acknowledge: false,
+            },
+        )
+        .await
+        .unwrap()
+        .formation
+        .unwrap();
+        assert_eq!(retained.model_usage.request_id, "memory-model-call");
+        assert_eq!(
+            retained.failure.unwrap().code,
+            ErrorCode::ServiceUnavailable
+        );
+        assert_eq!(retained.covers_until_seq, None);
+        let usage: (i64, i64) = sqlx::query_as(
+            "SELECT COUNT(*), SUM(total_tokens) FROM turn_usage WHERE session_id = ?",
+        )
+        .bind(&session.session_id)
+        .fetch_one(talos_store::test_fixtures::pool(&journal))
         .await
         .unwrap();
-    assert_eq!(status.code(), Some(42));
-    let owner = SessionOwner::new(directory.path(), SessionOwnerKind::Tui);
-    let _lease = owner.pin(&session.session_id).unwrap();
-    let gate = SessionGate::new(directory.path().join("gate"));
-    assert!(gate.read(&session).unwrap().handoff_ready);
-    let journal = super::test_support::open_journal(directory.path()).await;
-    let retained = run_dream_policy(
-        &journal,
-        None,
-        DreamMemoryParams {
-            session,
-            after_cursor: None,
-            managed: false,
-            acknowledge: false,
-        },
-    )
-    .await
-    .unwrap()
-    .formation
-    .unwrap();
-    assert_eq!(retained.model_usage.request_id, "memory-model-call");
-    assert_eq!(
-        retained.failure.unwrap().code,
-        ErrorCode::ServiceUnavailable
-    );
+        assert_eq!(usage, (1, 3));
+    }
 }

@@ -59,12 +59,14 @@ impl<P: AgentProvider> DefaultAgentHarness<P> {
                 .await;
             let result = if cleanup_confirmed(&settlement) {
                 harness.finish_session_operation(&cache_key, &operation_id, invocation_id, None);
-                result.and_then(|progress| {
-                    if let Some(owner) = owner {
-                        owner.complete(crate::turns::session_gate::CleanupOperation::Dream)?;
-                    }
-                    Ok(progress)
-                })
+                // Cleanup and formation have independent outcomes. Persist release
+                // before notifying the caller even when formation failed or was cancelled.
+                match owner {
+                    Some(owner) => owner
+                        .complete(crate::turns::session_gate::CleanupOperation::Dream)
+                        .and(result),
+                    None => result,
+                }
             } else {
                 harness.keep_session_cleanup_pending(
                     &cache_key,
@@ -101,7 +103,11 @@ impl<P: AgentProvider> DefaultAgentHarness<P> {
                 () = cancellation.requested() => Err(TalosError::new(ErrorCode::Cancelled, "Dream Memory formation was cancelled.")),
                 result = provider.form_dream_memory(context, observe, provider_control) => result,
             };
-            RunTaskCompletion::Confirmed(result)
+            if result.as_ref().is_err_and(|error| error.is_code(ErrorCode::RunCleanupUnconfirmed)) {
+                RunTaskCompletion::CleanupUnconfirmed(result)
+            } else {
+                RunTaskCompletion::Confirmed(result)
+            }
         }).map_err(spawn_error)?;
         task.await.map_err(|error| {
             TalosError::internal_with_source("Dream Memory Provider task stopped.", error)
