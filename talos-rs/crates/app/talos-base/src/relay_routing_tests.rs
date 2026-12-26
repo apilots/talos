@@ -428,176 +428,12 @@ async fn exercise_preview_and_oauth_for_product(
 }
 
 async fn exercise_desktop_open_for_policy(label: &str, policy: RuntimePolicy) {
-    use agent_protocol::{AgentFuture, EnvironmentContext, NodeEnvironment};
-    use talos_browser::{
-        BrowserAction, BrowserBackend, BrowserDispatch, BrowserFuture, BrowserRuntime,
-    };
     use talos_service::{ExecutionCapabilities, NodeAccess, TalosService, TimelineEventService};
     use talos_store::{
         node::{NodeStore, SqliteNodeStore},
         project::{ProjectStore, SqliteProjectStore},
         session::{SessionStore, SqliteSessionStore},
     };
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-    struct DesktopEchoBackend(std::net::SocketAddr);
-    impl BrowserBackend for DesktopEchoBackend {
-        fn desktop_available(&self) -> bool {
-            true
-        }
-        fn desktop(&self) -> BrowserFuture<'_, tokio::net::TcpStream> {
-            let addr = self.0;
-            Box::pin(async move {
-                tokio::net::TcpStream::connect(addr)
-                    .await
-                    .map_err(|e| talos_error::TalosError::internal_with_source("connect", e))
-            })
-        }
-        fn readiness(&self, _: BrowserTargetKind) -> BrowserReadiness {
-            BrowserReadiness::Ready
-        }
-        fn execute(
-            &self,
-            _: BrowserAction,
-            _: BrowserDispatch,
-        ) -> BrowserFuture<'_, McpCallToolResponse> {
-            Box::pin(async {
-                Err(talos_error::TalosError::new(
-                    talos_error::ErrorCode::ServiceUnavailable,
-                    "unused",
-                ))
-            })
-        }
-        fn connect(&self, _: String) -> BrowserFuture<'_, ()> {
-            Box::pin(async { Ok(()) })
-        }
-        fn disconnect(&self, _: String) -> BrowserFuture<'_, ()> {
-            Box::pin(async { Ok(()) })
-        }
-        fn open_local(&self, _: String) -> BrowserFuture<'_, ()> {
-            Box::pin(async { Ok(()) })
-        }
-        fn release_inputs(&self) -> BrowserFuture<'_, ()> {
-            Box::pin(async { Ok(()) })
-        }
-        fn shutdown(&self) -> BrowserFuture<'_, ()> {
-            Box::pin(async { Ok(()) })
-        }
-    }
-
-    struct DesktopEnv(Arc<BrowserRuntime>);
-    macro_rules! env_arm {
-        (desktop_open, ($params:ty), $result:ty, ($reserve:expr)) => {
-            fn desktop_open(
-                &self,
-                context: EnvironmentContext,
-                params: $params,
-            ) -> AgentFuture<'_, talos_error::TalosResult<$result>> {
-                Box::pin(async move { self.0.open_desktop(context.user_id, params).await })
-            }
-        };
-        (browser, ($params:ty), $result:ty, ($reserve:expr)) => {
-            fn browser(
-                &self,
-                context: EnvironmentContext,
-                params: $params,
-            ) -> AgentFuture<'_, talos_error::TalosResult<$result>> {
-                Box::pin(async move { self.0.operate(context.user_id, params.operation).await })
-            }
-        };
-        ($method:ident, ($($params:ty)?), $result:ty, ($reserve:expr)) => {
-            fn $method(
-                &self,
-                _: EnvironmentContext,
-                $(_: $params,)?
-            ) -> AgentFuture<'_, talos_error::TalosResult<$result>> {
-                Box::pin(async {
-                    Err(talos_error::TalosError::new(
-                        talos_error::ErrorCode::ServiceUnavailable,
-                        "unused",
-                    ))
-                })
-            }
-        };
-    }
-    macro_rules! impl_env {
-        ($(($method:ident, ($($params:ty)?), $result:ty, ($reserve:expr)))*) => {
-            $(env_arm!($method, ($($params)?), $result, ($reserve));)*
-        };
-    }
-    impl NodeEnvironment for DesktopEnv {
-        fn read_session_events(
-            &self,
-            _: agent_protocol::AgentSessionEventsParams,
-        ) -> AgentFuture<'_, talos_error::TalosResult<agent_protocol::AgentSessionEventsResult>>
-        {
-            Box::pin(async { Err(talos_error::TalosError::internal("unused")) })
-        }
-        fn read_execution_payload(
-            &self,
-            _: agent_protocol::AgentExecutionPayloadParams,
-        ) -> AgentFuture<'_, talos_error::TalosResult<agent_protocol::AgentExecutionPayloadResult>>
-        {
-            Box::pin(async { Err(talos_error::TalosError::internal("unused")) })
-        }
-        fn history_generation(
-            &self,
-            _: agent_protocol::AgentSessionContext,
-        ) -> AgentFuture<'_, talos_error::TalosResult<Option<u64>>> {
-            Box::pin(async { Err(talos_error::TalosError::internal("unused")) })
-        }
-        agent_protocol::for_each_environment_method!(impl_env);
-        fn upload_file_stream(
-            &self,
-            _: EnvironmentContext,
-            _: talos_types::FileUploadRequest,
-            _: agent_protocol::managed_files::FileByteStream,
-        ) -> AgentFuture<'_, talos_error::TalosResult<talos_types::FileUploadResponse>> {
-            Box::pin(async { Err(talos_error::TalosError::internal("unused")) })
-        }
-        fn read_file_content(
-            &self,
-            _: EnvironmentContext,
-            _: talos_types::FileReadRequest,
-            _: u64,
-        ) -> AgentFuture<'_, talos_error::TalosResult<agent_protocol::managed_files::FileContent>>
-        {
-            Box::pin(async { Err(talos_error::TalosError::internal("unused")) })
-        }
-        fn worktree(
-            &self,
-            _: EnvironmentContext,
-            _: talos_types::WorktreeRequest,
-        ) -> AgentFuture<'_, talos_error::TalosResult<agent_protocol::WorktreeUpdateStream>>
-        {
-            Box::pin(async { Err(talos_error::TalosError::internal("unused")) })
-        }
-    }
-
-    let desktop_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let desktop_addr = desktop_listener.local_addr().unwrap();
-    let desktop_stop = CancellationToken::new();
-    let stop_accept = desktop_stop.clone();
-    tokio::spawn(async move {
-        loop {
-            tokio::select! {
-                _ = stop_accept.cancelled() => break,
-                accepted = desktop_listener.accept() => {
-                    let Ok((mut stream, _)) = accepted else { break; };
-                    tokio::spawn(async move {
-                        let mut buf = [0u8; 64];
-                        if let Ok(n) = stream.read(&mut buf).await {
-                            if &buf[..n] == b"RFB 003.008\n" {
-                                let _ = stream.write_all(b"desktop:RFB-OK").await;
-                            }
-                        }
-                        let mut drain = [0u8; 64];
-                        while matches!(stream.read(&mut drain).await, Ok(n) if n > 0) {}
-                    });
-                }
-            }
-        }
-    });
 
     let conn_storage = talos_storage::SqliteStorage::new_with_max_connections(":memory:", 1)
         .await
@@ -649,27 +485,14 @@ async fn exercise_desktop_open_for_policy(label: &str, policy: RuntimePolicy) {
     let project_store: Arc<dyn ProjectStore> = projects_impl;
     let media_stop = CancellationToken::new();
     let media = crate::desktop_relay::DesktopRelay::new(media_stop.clone());
-    let browser = BrowserRuntime::new(
-        home.path().to_path_buf(),
-        BrowserHostKind::Docker,
-        Arc::new(|| Ok(true)),
+    let desktop = crate::desktop_relay_fixture::desktop_fixture(
+        home.path(),
+        &media,
+        media_stop.clone(),
+        b"RFB 003.008\n",
     )
-    .unwrap();
-    browser
-        .set_backend(Arc::new(DesktopEchoBackend(desktop_addr)))
-        .unwrap();
-    let media_clone = media.clone();
-    browser
-        .set_desktop_connector(Arc::new(move |req| {
-            let media = media_clone.clone();
-            Box::pin(async move { media.attach_local_session(req).await })
-        }))
-        .unwrap();
-    let generation = browser
-        .snapshot()
-        .expect("browser snapshot")
-        .control
-        .generation;
+    .await;
+    let generation = desktop.generation;
     let event_service = Arc::new(TimelineEventService::new());
     let auth_service: Arc<dyn talos_auth::AuthService> = Arc::new(Phase2Auth);
     let service = Arc::new(
@@ -681,7 +504,7 @@ async fn exercise_desktop_open_for_policy(label: &str, policy: RuntimePolicy) {
             config.clone(),
             auth_service.clone(),
             Arc::new(talos_auth::OpenModeUserService),
-            ExecutionCapabilities::with_environment(Arc::new(DesktopEnv(browser))),
+            ExecutionCapabilities::with_environment(desktop.env),
         )
         .unwrap()
         .with_runtime_policy(policy),
@@ -878,7 +701,7 @@ async fn exercise_desktop_open_for_policy(label: &str, policy: RuntimePolicy) {
     relay_stop.cancel();
     let _ = relay_handle.await;
     media_stop.cancel();
-    desktop_stop.cancel();
+    desktop.peer.await.unwrap();
     shutdown.cancel();
     let _ = srv_task.await;
 }

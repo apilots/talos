@@ -52,6 +52,8 @@ mod desktop_cloud;
 mod desktop_enrollment;
 mod desktop_media;
 mod desktop_relay;
+#[cfg(all(test, feature = "relay-client"))]
+mod desktop_relay_fixture;
 #[cfg(test)]
 mod dream_memory_maintenance_tests;
 mod host_identity;
