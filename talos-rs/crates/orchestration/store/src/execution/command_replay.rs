@@ -54,7 +54,10 @@ impl SqliteExecutionStore {
     ) -> TalosResult<Option<CommandReplay>> {
         use agent_protocol::AgentExecutionCommand;
         let user = &scope.workspace.user_id;
-        if user.trim().is_empty() || scope.session_id.is_empty() {
+        if user.trim().is_empty()
+            || scope.session_id.trim().is_empty()
+            || scope.workspace.workspace_id.trim().is_empty()
+        {
             return Err(TalosError::authorization_denied());
         }
         if request.idempotency_key.is_empty() || request.request_hash.is_empty() {
@@ -73,9 +76,10 @@ impl SqliteExecutionStore {
             "SELECT CASE WHEN s.binding_json IS NOT NULL THEN
                 s.retired=0 AND json_extract(s.binding_json,'$.workspace.user_id')=?2
                 AND json_extract(s.binding_json,'$.provider_kind')=?3
+                AND json_extract(s.binding_json,'$.workspace.workspace_id')=?6
                 AND COALESCE(json_extract(s.binding_json,'$.bound_agent_id'),'')=COALESCE(?4,'')
              WHEN s.session_key IS NOT NULL THEN
-                s.retired=0 AND COALESCE(s.workspace_user_id,s.user_id)=?2 AND s.provider_kind=?3
+                s.retired=0 AND COALESCE(s.workspace_user_id,s.user_id)=?2 AND s.provider_kind=?3 AND s.workspace_id=?6
              ELSE 1 END, a.request_json
              FROM (SELECT ?1 AS session_key) b LEFT JOIN sessions s USING(session_key)
              LEFT JOIN turn_admissions a ON a.session_id=s.session_key
@@ -86,6 +90,7 @@ impl SqliteExecutionStore {
         .bind(scope.provider_kind.as_str())
         .bind(scope.bound_agent_id.as_deref())
         .bind(&key)
+        .bind(&scope.workspace.workspace_id)
         .fetch_one(&self.pool)
         .await
         .map_err(database_error)?;
@@ -152,6 +157,20 @@ mod tests {
             store.command_replay(&session(), &request).await.unwrap(),
             None
         );
+        sqlx::query("INSERT INTO sessions(session_key,user_id,workspace_id,provider_kind) VALUES ('unbound','alice','workspace','kernel')")
+        .execute(&store.pool).await.unwrap();
+        let mut unbound = session();
+        unbound.session_id = "unbound".into();
+        assert_eq!(
+            store.command_replay(&unbound, &request).await.unwrap(),
+            None
+        );
+        unbound.workspace.workspace_id = "another".into();
+        assert!(store
+            .command_replay(&unbound, &request)
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::PermissionDenied));
         store
             .admit(
                 &session(),
@@ -174,6 +193,15 @@ mod tests {
                 message_id: "message".into(),
             })
         );
+        for workspace in ["another", "", "   "] {
+            let mut foreign = session();
+            foreign.workspace.workspace_id = workspace.into();
+            assert!(store
+                .command_replay(&foreign, &request)
+                .await
+                .unwrap_err()
+                .is_code(ErrorCode::PermissionDenied));
+        }
         let mut foreign = session();
         foreign.workspace.user_id = "bob".into();
         assert!(store

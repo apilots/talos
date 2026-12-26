@@ -19,6 +19,23 @@ type StoredExecutionEvent = (
     Option<String>,
 );
 
+fn validate_history_identity(requested: &AgentSessionContext) -> TalosResult<()> {
+    if requested
+        .bound_agent_id
+        .as_deref()
+        .is_some_and(|id| id.trim().is_empty())
+        || requested.session_id.trim().is_empty()
+        || requested.workspace.user_id.trim().is_empty()
+        || requested.workspace.workspace_id.trim().is_empty()
+    {
+        return Err(TalosError::new(
+            ErrorCode::InvalidRequest,
+            "Execution history requires a complete Session identity.",
+        ));
+    }
+    Ok(())
+}
+
 impl SqliteExecutionStore {
     /// Resolve authorized IDs against the persisted binding, even after Agent removal.
     pub async fn read_history_events(
@@ -33,19 +50,7 @@ impl SqliteExecutionStore {
         &self,
         requested: agent_protocol::AgentSessionContext,
     ) -> TalosResult<agent_protocol::AgentSessionContext> {
-        if requested
-            .bound_agent_id
-            .as_deref()
-            .is_some_and(str::is_empty)
-            || requested.session_id.is_empty()
-            || requested.workspace.user_id.is_empty()
-            || requested.workspace.workspace_id.is_empty()
-        {
-            return Err(TalosError::new(
-                ErrorCode::InvalidRequest,
-                "Execution history requires a complete Session identity.",
-            ));
-        }
+        validate_history_identity(&requested)?;
         Ok(self.saved_session(&requested).await?.unwrap_or(requested))
     }
 
@@ -70,6 +75,7 @@ impl SqliteExecutionStore {
         &self,
         session: &AgentSessionContext,
     ) -> TalosResult<Option<u64>> {
+        validate_history_identity(session)?;
         let _reader = self.session_gate(&session.session_id)?.read_owned().await;
         let row: Option<(String, i64)> = sqlx::query_as(
             "SELECT binding_json, generation FROM sessions WHERE session_key = ? AND binding_json IS NOT NULL",

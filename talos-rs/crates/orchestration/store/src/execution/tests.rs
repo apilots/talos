@@ -31,6 +31,36 @@ pub(super) async fn admitted_store() -> (tempfile::TempDir, SqliteExecutionStore
     (directory, store)
 }
 
+#[tokio::test]
+async fn history_identity_must_be_complete_even_before_admission() {
+    let (_dir, store) = admitted_store().await;
+    let mut absent = session();
+    absent.session_id = "absent".into();
+    assert_eq!(store.history_generation(&absent).await.unwrap(), None);
+    for blank in ["", "  "] {
+        let mut no_session = absent.clone();
+        no_session.session_id = blank.into();
+        let mut no_user = absent.clone();
+        no_user.workspace.user_id = blank.into();
+        let mut no_workspace = absent.clone();
+        no_workspace.workspace.workspace_id = blank.into();
+        let mut no_agent = session();
+        no_agent.bound_agent_id = Some(blank.into());
+        for scope in [no_session, no_user, no_workspace, no_agent] {
+            assert!(store
+                .history_generation(&scope)
+                .await
+                .unwrap_err()
+                .is_code(ErrorCode::InvalidRequest));
+            assert!(store
+                .history_scope(scope)
+                .await
+                .unwrap_err()
+                .is_code(ErrorCode::InvalidRequest));
+        }
+    }
+}
+
 async fn seal_and_read_capture(
     store: &SqliteExecutionStore,
 ) -> agent_protocol::AgentSessionEventsResult {
