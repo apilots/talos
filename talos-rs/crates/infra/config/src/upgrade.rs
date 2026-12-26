@@ -59,14 +59,12 @@ struct NormalizeReport {
 pub fn inspect_product_settings_read_only(paths: &TalosPaths) -> TalosResult<()> {
     let explicit = crate::loader::explicit_config_path(None);
     let path = explicit.as_deref().unwrap_or(&paths.config_file);
-    if explicit.is_none()
-        && !path.try_exists().map_err(|error| {
-            TalosError::internal_with_source("Inspect product configuration.", error)
-        })?
-    {
-        return Ok(());
+    // Only confirmed legacy keys block admission. The normal loader reports
+    // missing, unreadable or malformed YAML once logging is initialized.
+    if let Ok(settings) = read_yaml_file(path) {
+        reject_legacy_settings(&settings)?;
     }
-    reject_legacy_settings(&read_yaml_file(path)?)
+    Ok(())
 }
 
 fn reject_legacy_settings(original: &YamlValue) -> TalosResult<()> {
