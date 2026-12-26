@@ -155,12 +155,13 @@ def verify_workspace_exit(page, panel, prefix):
 
 
 def run(cluster):
+    port = free_port()
+    cluster.connections_allowed_origins = [f'http://127.0.0.1:{port}']
     cluster.start_connections()
     # Start a real managed Computer for the Computer selected by the Web UI.
     node_id, token, _ = cluster.enroll_node('alice', 'Workspace test Computer')
     cluster.start_node('workspace-computer', owner='alice', node_id=node_id, credential_token=token)
     computer = {'node': {'nodeId': node_id}}
-    port = free_port()
     cluster.start_process('web', ['pnpm', '--dir', str(ROOT / 'talos-app'), '--filter', 'talos-web', 'dev', '--host', '127.0.0.1', '--port', str(port), '--strictPort'], dict(os.environ, VITE_API_PROXY_TARGET=cluster.url))
     url = f'http://127.0.0.1:{port}'
     wait_for(lambda: urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url, timeout=2).status == 200, 'Product Web server')
@@ -252,6 +253,7 @@ def run(cluster):
             # Upload and open Markdown through the actual product and File owner.
             with page.expect_response(lambda response: response.url.endswith('/v1/files') and response.request.method == 'POST') as uploaded:
                 page.locator('input[type=file]').set_input_files({'name': 'workspace-review.md', 'mimeType': 'text/markdown', 'buffer': b'# Workspace acceptance\n\nPrivate **Markdown** rendered by the product.\n'})
+            require(uploaded.value.ok, f'Markdown upload failed: HTTP {uploaded.value.status}')
             upload_result = uploaded.value.json()
             require(uploaded.value.ok and 'data' in upload_result, f'Markdown upload failed: {upload_result}')
             file_id = upload_result['data']['file']['fileId']

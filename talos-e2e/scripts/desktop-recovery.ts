@@ -100,7 +100,8 @@ try {
   await mkdir(path.join(connectionsHome, "conf"), { recursive: true });
   const connectionsConfig = {
     gateway: { host: "127.0.0.1", port: connectionsPort, auth: true },
-    timezone: config.timezone, logging: config.logging,
+    // Only the product configs resolve the recovery timezone placeholder.
+    timezone: process.env.TALOS_DESKTOP_RECOVERY_TIMEZONE, logging: config.logging,
     cloud: { api_base_url: config.cloud.api_base_url, web_base_url: config.cloud.web_base_url },
     connections: { base_url: origin, preview_base_url: null, allowed_origins: [], trust_forwarded_proto: false },
   };
@@ -147,10 +148,10 @@ try {
   await controller.connect();
   // Desktop enrollment intentionally owns its managed config path. The Server
   // also verifies startup settings selected through a different TALOS_CONFIG.
-  for (const logHome of [home, serverHome]) {
+  for (const [logHome, logName] of [[home, "talos.log"], [serverHome, "talos.log"], [connectionsHome, "talos-connections.log"]] as const) {
     let startupTimestamp = "";
     await waitFor(async () => {
-      startupTimestamp = (await readFile(path.join(logHome, "logs/talos.log"), "utf8")).split(/\s+/)[0] ?? "";
+      startupTimestamp = (await readFile(path.join(logHome, "logs", logName), "utf8")).split(/\s+/)[0] ?? "";
       return startupTimestamp.length > 0;
     });
     const expectedOffset = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", timeZoneName: "longOffset" })

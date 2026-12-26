@@ -346,7 +346,7 @@ class Cluster:
         )
         product = yaml.safe_load(Path(self.connections_env['TALOS_CONFIG']).read_text())
         connections_config = write_connections_config(self.connections_home, product,
-            port=self.connections_port, base_url=self.connections_url,
+            port=self.connections_port, base_url=product['connections']['base_url'],
             preview_base_url=getattr(self, 'preview_base_url', None))
         self.connections_env.pop('TALOS_CONFIG', None)
         self.connections_env['TALOS_CONNECTIONS_CONFIG'] = str(connections_config)

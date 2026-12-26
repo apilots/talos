@@ -27,6 +27,8 @@ def public(cluster, path, method='GET', body=None, user='alice', computer_id=Non
 
 
 def run(cluster):
+    port = free_port()
+    cluster.connections_allowed_origins = [f'http://127.0.0.1:{port}']
     cluster.start_connections()
     records = []
     for name in ('开发笔记本', '旧测试工作站'):
@@ -63,9 +65,8 @@ def run(cluster):
     old = nodes[1]
     path = '/v1/computers/' + old
     require(public(cluster, path, 'DELETE', user='bob')['error']['code'] == 'resourceNotFound', 'Non-owner deletion was accepted')
-    port = free_port()
     env = dict(os.environ, VITE_API_PROXY_TARGET=cluster.url)
-    cluster.start_process('web', ['pnpm', '--dir', str(ROOT / 'talos-app'), '--filter', 'talos-web', 'dev', '--port', str(port)], env)
+    cluster.start_process('web', ['pnpm', '--dir', str(ROOT / 'talos-app'), '--filter', 'talos-web', 'dev', '--host', '127.0.0.1', '--port', str(port), '--strictPort'], env)
     url = f'http://127.0.0.1:{port}'
     wait_for(lambda: urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url, timeout=2).status == 200, 'Web development server')
     with sync_playwright() as playwright:
