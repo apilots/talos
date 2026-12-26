@@ -173,7 +173,7 @@ pub fn validate_attachment_usage(
 }
 
 /// Validates standard inline images (`png`/`jpeg`/`webp`) and documents
-/// (`pdf` only when `pdf_only_files`, else standard office/pdf/csv types).
+/// (`pdf` only when `pdf_only_files`, else office, PDF, CSV and UTF-8 text files).
 pub fn validate_standard_inline_attachments(
     attachments: &[Attachment],
     pdf_only_files: bool,
@@ -184,16 +184,22 @@ pub fn validate_standard_inline_attachments(
             "image/png" | "image/jpeg" | "image/webp"
         ),
         AttachmentKind::File if pdf_only_files => attachment.media_type == "application/pdf",
-        AttachmentKind::File => matches!(
-            attachment.media_type.as_str(),
+        AttachmentKind::File => match attachment.media_type.as_str() {
+            "text/plain" | "text/markdown" | "application/json" => {
+                std::str::from_utf8(&attachment.bytes).is_ok_and(|text| {
+                    text.chars()
+                        .all(|ch| !ch.is_control() || matches!(ch, '\n' | '\r' | '\t'))
+                })
+            }
             "application/pdf"
-                | "application/msword"
-                | "application/vnd.ms-excel"
-                | "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-                | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                | "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                | "text/csv"
-        ),
+            | "application/msword"
+            | "application/vnd.ms-excel"
+            | "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+            | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            | "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            | "text/csv" => true,
+            _ => false,
+        },
     })
 }
 

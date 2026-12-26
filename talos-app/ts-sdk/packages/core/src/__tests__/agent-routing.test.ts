@@ -100,21 +100,17 @@ it("aggregates All Computers Agents concurrently with global cursor and unavaila
   ]);
 });
 
-it("requests Session Agent identity only when explicitly enabled", async () => {
+it("forwards Session filters (providerKind and boundAgentId)", async () => {
   const request = vi.fn<HttpAdapter["request"]>().mockResolvedValue({});
   const stream: StreamAdapter = { stream: vi.fn().mockResolvedValue(undefined) };
   const client = new TalosClient({ request: request as HttpAdapter["request"] }, stream, "https://talos.test");
   await client.sessions.get({ sessionId: "session" });
-  await client.sessions.get({ sessionId: "session", includeAgentIdentity: false });
-  await client.sessions.get({ sessionId: "session", includeAgentIdentity: true });
   await client.sessions.list();
-  await client.sessions.list({ projectId: null, limit: null, offset: null, includeAgentIdentity: false });
-  await client.sessions.list({ projectId: null, limit: null, offset: null, includeAgentIdentity: true, nodeId: "computer" });
+  await client.sessions.list({ projectId: null, limit: null, offset: null, providerKind: "codex", boundAgentId: "reviewer", nodeId: "computer" });
   expect(request.mock.calls.map(([url]) => url)).toEqual([
-    "https://talos.test/v1/sessions/session", "https://talos.test/v1/sessions/session",
-    "https://talos.test/v1/sessions/session?includeAgentIdentity=true",
+    "https://talos.test/v1/sessions/session",
     "https://talos.test/v1/capabilities",
-    "https://talos.test/v1/sessions", "https://talos.test/v1/sessions",
-    "https://talos.test/v1/sessions?includeAgentIdentity=true&nodeId=computer",
+    "https://talos.test/v1/sessions",
+    "https://talos.test/v1/sessions?providerKind=codex&boundAgentId=reviewer&nodeId=computer",
   ]);
 });

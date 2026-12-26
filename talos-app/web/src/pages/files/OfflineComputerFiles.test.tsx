@@ -27,7 +27,7 @@ function offlineLocalComputer(localComputer: boolean = true) {
   const http = vi.fn();
   vi.stubGlobal("fetch", http);
   useAppStore.getState().setConnection({ authStatus: "authenticated", userId: "alice",
-    accountType: "Max", authToken: "alice-token", controlPlaneEndpoint: "https://server.example" });
+    accountType: "Max", authToken: "alice-token", connectionsEndpoint: "https://server.example" });
   const nodeId = "registered-computer";
   const sessionId = "saved-chat";
   const projectId = "project";

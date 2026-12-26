@@ -1,6 +1,5 @@
 use std::error::Error;
 
-use agent_protocol::AgentRunFailure;
 use talos_error::{ErrorCode, TalosError};
 
 #[tokio::test]
@@ -41,18 +40,4 @@ async fn source_and_capture_location_survive_agent_task_propagation() {
     );
     assert_eq!(result.location(), location);
     assert!(std::ptr::eq(result.backtrace(), original.backtrace()));
-}
-
-#[test]
-fn terminal_retry_policy_preserves_the_product_error() {
-    let original = TalosError::new(ErrorCode::ProviderUnavailable, "provider unavailable");
-    let expected = original.to_api_error();
-    let failure = AgentRunFailure::from(original.clone()).retryable();
-
-    assert!(failure.is_retryable());
-    assert_eq!(failure.error().to_api_error(), expected);
-    assert!(std::ptr::eq(
-        failure.error().backtrace(),
-        original.backtrace()
-    ));
 }

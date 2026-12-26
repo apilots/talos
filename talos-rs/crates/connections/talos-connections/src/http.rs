@@ -45,9 +45,24 @@ const RETIRED_SOURCE_PEER_HEADER: &str = "x-talos-source-peer";
 pub struct ConnectionsConfig {
     pub preview_base_url: Option<String>,
     pub callback_origin: Option<String>,
+    pub public_origin: Option<String>,
+    pub trust_forwarded_proto: bool,
+    pub listener_tls: bool,
     pub cloud_auth_url: Option<String>,
     pub allowed_origins: Vec<String>,
     pub ticket_limits: TicketRouterLimits,
+}
+
+#[cfg(test)]
+pub(crate) type RouteHookFuture = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
+#[cfg(test)]
+pub(crate) type RouteHook = Arc<dyn Fn() -> RouteHookFuture + Send + Sync>;
+
+#[cfg(test)]
+#[derive(Clone, Default)]
+pub(crate) struct RouteTestHooks {
+    pub(crate) before_lock: Option<RouteHook>,
+    pub(crate) after_insert: Option<RouteHook>,
 }
 
 #[derive(Clone)]
@@ -62,12 +77,18 @@ pub struct ConnectionsServer {
     webui_dir: Option<PathBuf>,
     config: ConnectionsConfig,
     allowed_origins: Arc<HashSet<String>>,
+    public_origin: Option<edge::NormalizedOrigin>,
+    callback_origin: Option<edge::NormalizedOrigin>,
+    #[cfg(test)]
+    route_test_hooks: Arc<tokio::sync::Mutex<Option<RouteTestHooks>>>,
 }
 
 struct ConnectionsRelayAuthority {
     directory: Arc<ConnectionsDirectory>,
     desktop_tickets: Arc<DesktopTicketRouter>,
     oauth_callbacks: Arc<OAuthCallbackRouter>,
+    #[cfg(test)]
+    route_test_hooks: Arc<tokio::sync::Mutex<Option<RouteTestHooks>>>,
 }
 
 #[async_trait::async_trait]
@@ -97,32 +118,62 @@ impl talos_relay_server::RelayAuthority for ConnectionsRelayAuthority {
     async fn register_response_route(
         &self,
         actor: &Actor,
-        computer_id: &str,
+        auth: &ConnectionAuth,
         registration: &talos_app_protocol::relay::RelayRouteRegistration,
     ) -> TalosResult<()> {
-        self.directory.authorize_target(actor, computer_id).await?;
+        #[cfg(test)]
+        let hooks = self.route_test_hooks.lock().await.clone();
+        #[cfg(test)]
+        if let Some(before) = hooks.as_ref().and_then(|h| h.before_lock.as_ref()) {
+            before().await;
+        }
+        let _guard = self.directory.lock_lifecycle(&auth.node_id).await;
+        let principal = self.directory.authenticate_lease(auth).await?;
+        if principal.node_id != auth.node_id
+            || principal.cancellation.is_cancelled()
+            || *principal.deadline.borrow() <= tokio::time::Instant::now()
+        {
+            return Err(TalosError::new(
+                ErrorCode::ServiceUnavailable,
+                "Personal computer product connection is unavailable.",
+            ));
+        }
+        if principal.owner_user_id != actor.user_id {
+            return Err(TalosError::new(
+                ErrorCode::PermissionDenied,
+                "Only the Computer owner may access this Computer.",
+            ));
+        }
+        self.directory
+            .authorize_target(actor, &auth.node_id)
+            .await?;
         match registration {
             talos_app_protocol::relay::RelayRouteRegistration::McpOAuthCallback {
                 state_digest,
                 expires_at,
             } => self.oauth_callbacks.remember_digest(
-                computer_id,
+                &auth.node_id,
                 &actor.user_id,
                 state_digest,
                 *expires_at,
-            ),
+            )?,
             talos_app_protocol::relay::RelayRouteRegistration::DesktopMedia {
                 ticket_digest,
                 media_stream_id,
                 expires_at,
             } => self.desktop_tickets.remember_digest(
-                computer_id,
+                &auth.node_id,
                 &actor.user_id,
                 ticket_digest,
                 media_stream_id,
                 *expires_at,
-            ),
+            )?,
         }
+        #[cfg(test)]
+        if let Some(after) = hooks.as_ref().and_then(|h| h.after_insert.as_ref()) {
+            after().await;
+        }
+        Ok(())
     }
 }
 
@@ -145,10 +196,14 @@ impl ConnectionsServer {
                 },
             )),
         );
+        #[cfg(test)]
+        let route_test_hooks = Arc::new(tokio::sync::Mutex::new(None));
         let authority = Arc::new(ConnectionsRelayAuthority {
             directory: directory.clone(),
             desktop_tickets: desktop_tickets.clone(),
             oauth_callbacks: oauth_callbacks.clone(),
+            #[cfg(test)]
+            route_test_hooks: route_test_hooks.clone(),
         });
         let relay = RelayServer::with_presence(authority, presence);
         let allowed_origins = Arc::new(
@@ -158,6 +213,14 @@ impl ConnectionsServer {
                 .filter_map(|origin| edge::normalize_origin(origin))
                 .collect(),
         );
+        let public_origin = config
+            .public_origin
+            .as_deref()
+            .and_then(edge::parse_origin_parts);
+        let callback_origin = config
+            .callback_origin
+            .as_deref()
+            .and_then(edge::parse_origin_parts);
         Self {
             directory,
             relay,
@@ -169,21 +232,21 @@ impl ConnectionsServer {
             webui_dir: None,
             config,
             allowed_origins,
+            public_origin,
+            callback_origin,
+            #[cfg(test)]
+            route_test_hooks,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn set_route_test_hooks(&self, hooks: Option<RouteTestHooks>) {
+        *self.route_test_hooks.lock().await = hooks;
     }
 
     #[must_use]
     pub fn with_relay_validation_interval(mut self, interval: Duration) -> Self {
         self.relay = self.relay.with_validation_interval(interval);
-        self
-    }
-
-    #[must_use]
-    pub fn with_relay_handshake_policy(
-        mut self,
-        policy: talos_app_protocol::relay::RelayHandshakePolicy,
-    ) -> Self {
-        self.relay = self.relay.with_handshake_policy(policy);
         self
     }
 

@@ -30,7 +30,10 @@ use talos_memory::UserWorkspaceMemoryReader;
 use tokio::sync::Mutex;
 
 pub use account::AcpAuthAccount;
-pub use binding::{check_working_directory_change, provider_id};
+pub use binding::{
+    check_working_directory_change, provider_id, AcpBindingKey, AcpBindingStore,
+    InMemoryAcpBindingStore,
+};
 pub use configuration::ObservedThought;
 pub use inspect::{AcpInspectContext, AcpProviderInspector, DefaultAcpInspector, InspectFuture};
 pub use permissions::PermissionMapping;
@@ -45,6 +48,7 @@ pub struct AcpProviderParams {
     pub args: Vec<String>,
     pub env: BTreeMap<String, String>,
     pub state_root: PathBuf,
+    pub binding_store: Arc<dyn AcpBindingStore>,
     pub attachment_reader: prompt::AttachmentReaderResolver,
     pub save_file: files::SaveFile,
     pub file_limits: talos_config::FileStorageLimits,
@@ -71,6 +75,7 @@ struct ProviderInner {
     allow_compatibility: bool,
     permissions: PermissionMapping,
     state_root: PathBuf,
+    bindings: Arc<dyn AcpBindingStore>,
     attachment_reader: prompt::AttachmentReaderResolver,
     save_file: files::SaveFile,
     file_limits: talos_config::FileStorageLimits,
@@ -168,33 +173,6 @@ impl AcpProvider {
         self
     }
 
-    /// Supply the existing Harness title hook without invoking a runtime model.
-    pub fn title_generator(&self) -> Arc<talos_agent::AgentTitleGenerator> {
-        let provider = self.clone();
-        Arc::new(move |params| {
-            let provider = provider.clone();
-            Box::pin(async move {
-                Ok(provider.session_title(&params.session).await?.map(|title| {
-                    agent_protocol::AgentSessionTitleResult {
-                        outcome: agent_protocol::AgentSessionTitleOutcome::Generated { title },
-                        model_usage: None,
-                    }
-                }))
-            })
-        })
-    }
-
-    async fn session_title(&self, context: &AgentSessionContext) -> AgentResult<Option<String>> {
-        let Some(connection) = self.inner.existing_handle().await else {
-            return Ok(None);
-        };
-        let path = binding::path(&self.inner.state_root, &self.inner.provider_id, context);
-        let Some(binding) = binding::Binding::load(&path)? else {
-            return Ok(None);
-        };
-        Ok(connection.title(&binding.session_id).await)
-    }
-
     fn prepare(
         params: AcpProviderParams,
         allow_compatibility: bool,
@@ -240,6 +218,7 @@ impl AcpProvider {
                     .args(params.args)
                     .envs(params.env),
                 state_root: params.state_root,
+                bindings: params.binding_store,
                 attachment_reader: params.attachment_reader,
                 save_file: params.save_file,
                 file_limits: params.file_limits,
@@ -255,6 +234,21 @@ impl AgentProvider for AcpProvider {
 
     fn capabilities(&self) -> &AgentCapabilities {
         &self.capabilities
+    }
+
+    async fn native_session_title(
+        &self,
+        session: &AgentSessionContext,
+    ) -> AgentResult<Option<String>> {
+        let Some(connection) = self.inner.existing_handle().await else {
+            return Ok(None);
+        };
+        let key = binding::AcpBindingKey::from_context(&self.inner.provider_id, session);
+        let Some(binding) = binding::Binding::load(self.inner.bindings.as_ref(), &key).await?
+        else {
+            return Ok(None);
+        };
+        Ok(connection.title(&binding.session_id).await)
     }
 
     async fn supports_dynamic_input(&self) -> bool {
@@ -281,7 +275,8 @@ impl AgentProvider for AcpProvider {
     async fn model_catalog(
         &self,
         workspace: &talos_config::EffectiveWorkspace,
-        agent_id: &str,
+        provider_kind: talos_types::AgentProviderKind,
+        bound_agent_id: Option<&str>,
         session_id: Option<&str>,
         refresh: bool,
     ) -> AgentResult<Option<talos_types::ModelListResponse>> {
@@ -304,17 +299,17 @@ impl AgentProvider for AcpProvider {
         }
         let connection = self.inner.handle(self.concurrent_prompts).await?;
         let binding = if let Some(session_id) = session_id {
-            let path = binding::path(
-                &self.inner.state_root,
+            let binding_key = binding::AcpBindingKey::from_context(
                 &self.inner.provider_id,
                 &AgentSessionContext {
                     workspace: workspace.clone(),
-                    agent_id: agent_id.into(),
+                    provider_kind,
+                    bound_agent_id: bound_agent_id.map(str::to_owned),
                     session_id: session_id.into(),
                     definition: None,
                 },
             );
-            binding::Binding::load(&path)?
+            binding::Binding::load(self.inner.bindings.as_ref(), &binding_key).await?
         } else {
             None
         };

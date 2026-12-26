@@ -80,17 +80,17 @@ impl SqliteAgentStore {
                          MAX(
                              CASE WHEN s.binding_json IS NOT NULL AND s.retired = 0
                                  AND json_extract(s.binding_json, '$.workspace.user_id') = ?
-                                 AND json_extract(s.binding_json, '$.agent_id') = a.agent_id
+                                 AND json_extract(s.binding_json, '$.bound_agent_id') = a.agent_id
                              THEN MAX(COALESCE(CAST(json_extract(s.binding_json, '$._execution_scope.last_activity') AS INTEGER), 0), 0) * 1000
                              ELSE 0 END,
                              CASE WHEN (
                                  (s.binding_json IS NOT NULL AND s.retired = 0
                                      AND json_extract(s.binding_json, '$.workspace.user_id') = ?
-                                     AND json_extract(s.binding_json, '$.agent_id') = a.agent_id)
+                                     AND json_extract(s.binding_json, '$.bound_agent_id') = a.agent_id)
                                  OR
                                  (s.binding_json IS NULL AND s.retired = 0
                                      AND COALESCE(s.workspace_user_id, s.user_id) = ?
-                                     AND s.agent_id = a.agent_id)
+                                     AND s.session_key = a.conversation_session_id)
                              )
                              THEN MAX(COALESCE(CAST(json_extract(s.initial_statistics, '$.last_activity') AS INTEGER), 0), 0)
                              ELSE 0 END

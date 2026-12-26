@@ -17,6 +17,7 @@ describe("authenticated Server recovery", () => {
       .mockResolvedValueOnce(success({ turnId: "turn-1" }));
     const client = createBrowserTalosClient({ baseUrl, getToken, getUserId, fetch: request });
     const turn: AppProtocol.StartTurnRequest = {
+      providerKind: "kernel",
       sessionId: "session", input: { content: [{ type: "text", text: "hello" }] },
       userPermissionMode: null, modelSelection: null, projectId: null, currentDirectory: null, clientRequestId: null,
     };

@@ -1,9 +1,32 @@
 //! Thin authenticated automation adaptation through the original Service.
-use crate::ServiceGateway;
+use crate::Gateway;
 use talos_error::TalosResult;
 use talos_service::Actor;
-impl ServiceGateway {
-    pub(crate) async fn session_automation(
+impl Gateway {
+    /// The embedded foreground owner needs the assigned ID even for immediate dispatch.
+    pub async fn add_queued_message_with_receipt(
+        &self,
+        actor: &Actor,
+        request: talos_types::MessageQueueAddRequest,
+    ) -> TalosResult<(talos_types::MessageQueue, String)> {
+        self.service
+            .add_queued_message_with_receipt(actor, request)
+            .await
+    }
+
+    /// An explicit local foreground command advances only the object it started.
+    pub async fn advance_foreground_automation(
+        &self,
+        actor: &Actor,
+        session_id: &str,
+        object: &talos_types::AutomationObjectRef,
+    ) -> TalosResult<()> {
+        self.service
+            .advance_foreground_automation(actor, session_id, object)
+            .await
+    }
+
+    pub async fn session_automation(
         &self,
         actor: &Actor,
         request: talos_types::SessionAutomationReadRequest,
@@ -12,7 +35,7 @@ impl ServiceGateway {
             .session_automation(actor, &request.session_id)
             .await
     }
-    pub(crate) async fn automation_command_catalog(
+    pub async fn automation_command_catalog(
         &self,
         actor: &Actor,
         request: talos_types::AutomationCommandCatalogRequest,
@@ -22,7 +45,7 @@ impl ServiceGateway {
             data: talos_types::automation_command_catalog(),
         })
     }
-    pub(crate) async fn resolve_automation_command(
+    pub async fn resolve_automation_command(
         &self,
         actor: &Actor,
         request: talos_types::AutomationCommandResolveRequest,

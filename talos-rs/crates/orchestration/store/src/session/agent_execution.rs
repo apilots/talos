@@ -9,7 +9,9 @@ pub struct TimelineEventRecord<E = TimelineEventPayload> {
 }
 
 /// Public cursor metadata. Only Server notices carry a body on this path.
+#[derive(Debug, Clone, PartialEq)]
 pub struct TimelinePosition {
+    pub execution_event_offset: Option<i64>,
     pub identity: AgentTurnRef,
     pub sequence: Option<u64>,
     pub terminal: bool,

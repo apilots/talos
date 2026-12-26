@@ -28,6 +28,7 @@ describe("TalosClient streaming", () => {
     const streamAdapter: StreamAdapter = { stream };
     const client = new TalosClient(http, streamAdapter, "http://localhost:8080");
     const startRequest: StartTurnRequest = {
+      providerKind: "kernel",
       sessionId: "session-1",
       input: { content: [{ type: "text", text: "hello" }] },
       modelSelection: null,
@@ -122,6 +123,18 @@ describe("TalosClient streaming", () => {
         name: TalosStreamTerminatedError.name,
         error: { code: "runCleanupUnconfirmed" },
       });
+  });
+
+  it.each([false, true])("forwards closeOnTerminal=%s independently of idle closure", async (closeOnTerminal) => {
+    const stream = vi.fn<StreamAdapter["stream"]>().mockResolvedValue(undefined);
+    const client = new TalosClient({ request: vi.fn() }, { stream }, "http://localhost:8080");
+    await client.turns.events("session-1", undefined, vi.fn(), undefined, {
+      turnId: "turn-1", persistent: true, closeOnTerminal,
+    });
+    const url = new URL(stream.mock.calls[0]?.[0] ?? "");
+    expect(url.searchParams.get("close_when_idle")).toBe("false");
+    expect(url.searchParams.get("close_on_terminal")).toBe(String(closeOnTerminal));
+    expect(url.searchParams.get("turn_id")).toBe("turn-1");
   });
 
   it("keeps timeline streams persistent only when explicitly requested", async () => {

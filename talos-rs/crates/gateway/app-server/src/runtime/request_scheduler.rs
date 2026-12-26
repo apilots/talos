@@ -7,9 +7,9 @@ use std::{
 
 use futures_util::future::BoxFuture;
 use talos_app_protocol::requests::{ClientMethod, ClientRequest, ClientRequestParams};
+use talos_auth::Actor;
 use talos_error::{ApiError, ErrorCode, TalosError};
 use talos_logging::report_error;
-use talos_service::Actor;
 use talos_types::talos::SessionSource;
 use tokio::{
     sync::{mpsc, OwnedSemaphorePermit, Semaphore},

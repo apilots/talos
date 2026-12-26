@@ -1,28 +1,28 @@
 import { useState } from "react";
+import type { AppProtocol } from "@talos/sdk-core";
 import { AgentProviderSelect, useAgentProviders, type AgentProviderBrand } from "@/features/agents";
 import { useModelsQuery } from "@/features/chat";
 
 export function useSessionProviderDraft(
   nodeId: string | undefined,
   agentId: string | undefined,
-  restoredAgentId: string | null | undefined,
+  restoredProviderKind: AppProtocol.AgentProviderKind | null | undefined,
   enabled: boolean,
   online: boolean,
   onChange: () => void,
 ) {
-  const [provider, setProvider] = useState<AgentProviderBrand>(() => {
-    const kind = restoredAgentId?.match(/^session-provider-(codex|antigravity|pi|claude)$/)?.[1];
-    return (enabled ? kind as AgentProviderBrand | undefined : undefined) ?? "kernel";
-  });
-  // These IDs are registered as immutable ordinary Session routes.
-  const providerAgentId = enabled && provider !== "kernel" ? `session-provider-${provider}` : undefined;
+  const [provider, setProvider] = useState<AgentProviderBrand>(
+    () => (enabled && restoredProviderKind ? restoredProviderKind : undefined) ?? "kernel",
+  );
+  const providerKind = enabled ? provider : undefined;
   const providers = useAgentProviders(nodeId, enabled && online);
-  const catalog = useModelsQuery(nodeId, agentId ?? providerAgentId);
+  const catalog = useModelsQuery(nodeId, agentId, agentId ? undefined : providerKind);
+  const requiresProbe = Boolean(providerKind && providerKind !== "kernel");
   return {
-    providerAgentId,
+    providerKind,
     catalog,
-    providerError: enabled && online ? providers.error ?? (providerAgentId ? catalog.error : null) : null,
-    providerReady: !providerAgentId || Boolean(
+    providerError: enabled && online ? providers.error ?? (requiresProbe ? catalog.error : null) : null,
+    providerReady: !requiresProbe || Boolean(
       providers.data?.data.some(item => item.providerKind === provider && item.available) &&
       catalog.data && !catalog.isError
     ),

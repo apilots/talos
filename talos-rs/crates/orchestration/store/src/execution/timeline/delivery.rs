@@ -1,15 +1,6 @@
 //! Advance delivery only over facts committed by this execution runtime.
 use super::*;
-use agent_protocol::PendingEffect;
-
-pub(super) async fn apply(
-    store: &SqliteExecutionStore,
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    request: &SessionTimelineRequest,
-    reply: &mut SessionTimeline,
-) -> TalosResult<()> {
-    let id = &request.session_id;
-    let generation = request.generation as i64;
+async fn current(tx: &mut Transaction<'_, Sqlite>, id: &str, generation: i64) -> TalosResult<i64> {
     let current: i64 = sqlx::query_scalar(
         "SELECT delivered_offset FROM sessions WHERE session_key=? AND generation=? AND binding_json IS NOT NULL",
     )
@@ -19,36 +10,61 @@ pub(super) async fn apply(
     .await
     .map_err(database_error)?
     .unwrap_or_default();
-    reply.previous_offset = Some(current);
-    reply.delivered_offset = current;
-    if let Some(end) = request.acknowledge_offset {
-        if request.after_execution_event_offset.unwrap_or_default() > current {
-            return Err(TalosError::new(
-                ErrorCode::Conflict,
-                "Delivery page starts after the acknowledged cursor.",
-            ));
-        }
-        if end > current {
-            let changed=sqlx::query("UPDATE sessions SET delivered_offset=?1 WHERE session_key=?2 AND generation=?3 AND binding_json IS NOT NULL
+    Ok(current)
+}
+pub(super) async fn update(
+    store: &SqliteExecutionStore,
+    tx: &mut Transaction<'_, Sqlite>,
+    id: &str,
+    epoch: u64,
+    change: DeliveryWrite,
+) -> TalosResult<i64> {
+    let generation = epoch as i64;
+    let current = current(tx, id, generation).await?;
+    match change {
+        DeliveryWrite::Acknowledge {
+            after,
+            through: end,
+        } => {
+            if after > current {
+                return Err(TalosError::new(
+                    ErrorCode::Conflict,
+                    "Delivery page starts after the acknowledged cursor.",
+                ));
+            }
+            if end > current {
+                let changed=sqlx::query("UPDATE sessions SET delivered_offset=?1 WHERE session_key=?2 AND generation=?3 AND binding_json IS NOT NULL
                 AND EXISTS(SELECT 1 FROM execution_events WHERE session_id=?2 AND generation=?3 AND event_offset=?1)")
                 .bind(end).bind(id).bind(generation).execute(&mut **tx).await.map_err(database_error)?;
-            if changed.rows_affected() != 1 {
+                if changed.rows_affected() != 1 {
+                    return Err(expired());
+                }
+            }
+        }
+        DeliveryWrite::Settle { offset } => {
+            if offset > current {
                 return Err(expired());
             }
-            reply.delivered_offset = end;
-        }
-    }
-    if let Some(offset) = request.settled_offset {
-        if offset > current {
-            return Err(expired());
-        }
-        store
-            .retry_usage(tx, id, request.generation, offset)
-            .await?;
-        sqlx::query("UPDATE execution_events SET settled=1 WHERE session_id=? AND generation=? AND event_offset=? AND settlement_json IS NOT NULL")
+            store.retry_usage(tx, id, epoch, offset).await?;
+            sqlx::query("UPDATE execution_events SET settled=1 WHERE session_id=? AND generation=? AND event_offset=? AND settlement_json IS NOT NULL")
             .bind(id).bind(generation).bind(offset).execute(&mut **tx).await.map_err(database_error)?;
+        }
     }
-    if request.pending_effects {
+    Ok(current)
+}
+pub(super) async fn read(
+    tx: &mut Transaction<'_, Sqlite>,
+    id: &str,
+    epoch: u64,
+    query: DeliveryRead,
+) -> TalosResult<DeliveryState> {
+    let generation = epoch as i64;
+    let current = current(tx, id, generation).await?;
+    let mut reply = DeliveryState {
+        delivered_offset: current,
+        ..Default::default()
+    };
+    if matches!(query, DeliveryRead::Pending) {
         let rows: Vec<(String, i64, i64, bool, Option<String>)> = sqlx::query_as(
             "SELECT e.turn_id,e.event_offset,t.persisted_at,e.event_kind='turnCompleted',
              json_extract(e.settlement_json,'$.missing_registration')
@@ -65,15 +81,31 @@ pub(super) async fn apply(
         reply.pending = rows
             .into_iter()
             .map(
-                |(turn_id, offset, occurred_at, completed, missing_registration)| PendingEffect {
-                    turn_id,
-                    offset,
-                    occurred_at,
-                    completed,
-                    missing_registration,
+                |(turn_id, offset, occurred_at, completed, missing_registration)| {
+                    let registration_warning = match missing_registration.as_deref() {
+                        None => None,
+                        Some("goal") => Some(talos_types::AutomationMode::Goal),
+                        Some("loop") => Some(talos_types::AutomationMode::Loop),
+                        _ => {
+                            return Err(TalosError::internal(
+                                "Execution store returned an invalid automation mode.",
+                            ))
+                        }
+                    };
+                    Ok(PendingEffect {
+                        cursor: AgentSessionEventCursor {
+                            session_id: id.into(),
+                            generation: epoch,
+                            offset,
+                        },
+                        identity: talos_agent_api::AgentTurnRef::new(id, turn_id),
+                        occurred_at,
+                        completed,
+                        registration_warning,
+                    })
                 },
             )
-            .collect();
+            .collect::<TalosResult<_>>()?;
     }
-    Ok(())
+    Ok(reply)
 }

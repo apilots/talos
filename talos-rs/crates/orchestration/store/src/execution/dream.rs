@@ -192,6 +192,7 @@ impl SqliteExecutionStore {
             None => (None, 0),
         };
         if child
+            || session.provider_kind != talos_types::AgentProviderKind::Kernel
             || session.definition.as_ref().is_some_and(|definition| {
                 definition.provider_kind != talos_types::AgentProviderKind::Kernel
             })

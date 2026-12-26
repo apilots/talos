@@ -1,4 +1,4 @@
-import type { SessionActiveTurnResponse, SessionHistoryResponse } from "@talos/sdk-browser";
+import type { AppProtocol, SessionActiveTurnResponse, SessionHistoryResponse } from "@talos/sdk-browser";
 import { useAppStore } from "@/shared/store/app-store";
 import { clearInactiveTurnSnapshot, restoreActiveTurn } from "./stream-events";
 import { bumpSessionGeneration, getSessionGeneration } from "./hooks/rowIdentityLedger";
@@ -96,4 +96,33 @@ export function applyTimelineRecoverySnapshot(params: {
     nextCursor = remote.lastEventId;
   }
   return result(nextCursor, Boolean(local?.isStreaming && settled) || Boolean(remote && !remoteCompleted && remote.lastEventSeq > localSeq));
+}
+
+/** Losing the subscription does not terminate the Turn. */
+export function timelineDisconnected(sessionId: string, error: AppProtocol.ApiError) {
+  const state = useAppStore.getState();
+  const current = state.streams[sessionId];
+  if (!current?.isStreaming) {
+    if (!current?.error) state.setStreamError(sessionId, error);
+    return;
+  }
+  const failures = (current.reconnectAttempt ?? 0) + 1;
+  state.setStreamMeta(sessionId, {
+    error,
+    reconnectAttempt: failures,
+    showReconnectControls: failures >= 4,
+    connectionState: current.connectionState === "cancelling" ? "cancelling" : "detached",
+  });
+}
+
+export function timelineRecovered(sessionId: string) {
+  const state = useAppStore.getState();
+  const current = state.streams[sessionId];
+  if (!current?.isStreaming || !current.reconnectAttempt) return;
+  state.setStreamMeta(sessionId, {
+    error: undefined,
+    reconnectAttempt: undefined,
+    showReconnectControls: false,
+    connectionState: current.connectionState === "cancelling" ? "cancelling" : "streaming",
+  });
 }

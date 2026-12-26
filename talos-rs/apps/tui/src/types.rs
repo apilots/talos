@@ -2,6 +2,11 @@ use ratatui::text::Line;
 use talos_error::TalosResult;
 use talos_sdk::{RecoverTimelineResponse, SessionHistoryResponse, SessionInfo};
 
+pub(crate) struct ShutdownUpdate {
+    pub(crate) close: TalosResult<()>,
+    pub(crate) shutdown: TalosResult<()>,
+}
+
 // ── Suggestions ──────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone)]
@@ -206,11 +211,6 @@ pub(crate) struct SessionHistoryLoad {
 pub(crate) struct StatusLoad {
     pub(crate) session: Option<SessionInfo>,
     pub(crate) auth: talos_sdk::AuthSessionReadResponse,
-}
-
-pub(crate) struct SessionCloseUpdate {
-    pub(crate) result: TalosResult<String>,
-    pub(crate) client_shutdown_completed: bool,
 }
 
 pub(crate) struct SessionUsageRefresh {

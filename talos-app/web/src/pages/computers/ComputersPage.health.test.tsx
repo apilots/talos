@@ -5,7 +5,7 @@ import { mocks, show } from "./ComputersPage.test-support";
 import { useAppStore } from "@/shared/store/app-store";
 
 it("shows Talos Connections' online status and reported service details", async () => {
-  useAppStore.getState().setConnection({ controlPlaneEndpoint: "https://control.example" });
+  useAppStore.getState().setConnection({ connectionsEndpoint: "https://control.example" });
   mocks.fetch.mockResolvedValueOnce(Response.json({
     status: "healthy",
     service: "talos-gateway-http",
@@ -46,7 +46,7 @@ it("shows an unconfigured Desktop Talos Connections hub without sending a probe"
 
 it("checks the Desktop Talos Connections hub through its native transport", async () => {
   mocks.desktop.mockReturnValue({});
-  useAppStore.getState().setConnection({ controlPlaneEndpoint: "https://control.example" });
+  useAppStore.getState().setConnection({ connectionsEndpoint: "https://control.example" });
   mocks.fetch.mockReturnValue(new Promise(() => {}));
   await show();
   fireEvent.click(screen.getByRole("button", { name: "Inspect Talos Connections" }));

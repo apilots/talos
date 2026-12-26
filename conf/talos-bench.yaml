@@ -163,64 +163,6 @@ agent:
     max_depth: 3
     max_active_turns: 20
   timeline_replay_batch_size: 1024
-channels:
-  whatsapp:
-    enabled: false
-    allow_from: []
-    dm_policy: open
-    dm_scope: per_channel_peer_topic
-    token: null
-  telegram:
-    enabled: false
-    token: ${TALOS_TELEGRAM_BOT_TOKEN}
-    allow_from: []
-    dm_policy: open
-    group_policy: mention
-    group_allow_from: []
-    dm_scope: per_channel_peer_topic
-    mode: polling
-    webhook_url: null
-    accounts:
-    - id: telegram-default
-      enabled: false
-      token: ${TALOS_TELEGRAM_ACCOUNT_1_TOKEN}
-      dm_policy: open
-      group_policy: mention
-      allow_from: []
-      group_allow_from: []
-      mode: polling
-      webhook_url: ${TALOS_TELEGRAM_ACCOUNT_1_WEBHOOK_URL}
-      groups:
-      - id: ${TALOS_TELEGRAM_GROUP_ID}
-        require_mention: true
-        allow_from: []
-        topics:
-        - id: ${TALOS_TELEGRAM_TOPIC_ID}
-          require_mention: false
-          allow_from: []
-    - id: telegram-webhook
-      enabled: false
-      token: ${TALOS_TELEGRAM_ACCOUNT_2_TOKEN}
-      dm_policy: open
-      group_policy: mention
-      allow_from: []
-      group_allow_from: []
-      mode: webhook
-      webhook_url: ${TALOS_TELEGRAM_ACCOUNT_2_WEBHOOK_URL}
-      groups: []
-    webhook_secret: null
-  discord:
-    enabled: false
-    allow_from: []
-    dm_policy: open
-    dm_scope: per_channel_peer_topic
-    token: null
-  feishu:
-    enabled: false
-    allow_from: []
-    dm_policy: open
-    dm_scope: per_channel_peer_topic
-    token: null
 llm:
   provider: deepseek
   model: deepseek-flash

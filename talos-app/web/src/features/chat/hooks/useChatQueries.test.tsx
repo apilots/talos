@@ -222,12 +222,12 @@ describe("useSessionActions", () => {
     apiMocks.compactSession.mockResolvedValue(compactedSession);
     const { queryClient, wrapper } = createQueryHarness();
     const sessionKey = chatKeys.conversation(useAppStore((state) => connectionScope(state.connection)), "session-1");
-    queryClient.setQueryData(sessionKey, { owner: "server", session: { ...previousSession, agentId: "reviewer" } });
+    queryClient.setQueryData(sessionKey, { owner: "server", session: { ...previousSession, boundAgentId: "reviewer" } });
     const { result } = renderHook(() => useSessionActions("session-1"), { wrapper });
 
     await act(async () => result.current.compact.mutateAsync());
 
-    expect(queryClient.getQueryData(sessionKey)).toEqual({ owner: "server", session: { ...compactedSession, agentId: "reviewer" } });
+    expect(queryClient.getQueryData(sessionKey)).toEqual({ owner: "server", session: { ...compactedSession, boundAgentId: "reviewer" } });
   });
 });
 

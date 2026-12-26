@@ -29,7 +29,7 @@ mod login;
 pub use app_server::{AppServerClient, AppServerClientConfig, AppServerOwnership};
 pub use contract::{
     AutomationChangeStream, GatewayClient, MessageQueueChangeStream, TimelineEventStream,
-    TimelineStreamSubscription,
+    TimelineReaders, TimelineStreamSubscription,
 };
 pub use login::{now_ms, open_external_url};
 pub use talos_agent_api::{
@@ -63,9 +63,9 @@ pub use talos_types::talos::{
 };
 pub use talos_types::RecoverTimelineRequest;
 pub use talos_types::{
-    AgentPath, AgentTreeNode, AgentTreeSnapshot, AgentTurnRef, AuthLogoutRequest,
-    AuthLogoutResponse, AuthSessionClearRequest, AuthSessionClearResponse, AuthSessionReadRequest,
-    AuthSessionReadResponse, AuthSessionSnapshot, AuthSessionUserSnapshot,
+    AgentPath, AgentProviderKind, AgentTreeNode, AgentTreeSnapshot, AgentTurnRef,
+    AuthLogoutRequest, AuthLogoutResponse, AuthSessionClearRequest, AuthSessionClearResponse,
+    AuthSessionReadRequest, AuthSessionReadResponse, AuthSessionSnapshot, AuthSessionUserSnapshot,
     CloudLoginCancelResponse, CollaborationToolResult, ConfigDeleteRequest, ConfigDeleteResponse,
     ConfigGetRequest, ConfigReloadRequest, ConfigReloadResponse, ConfigResponse,
     ConfigUpdateRequest, ConfigValue, ContextUsage, CustomProviderConfig, DocUpdateRequest,

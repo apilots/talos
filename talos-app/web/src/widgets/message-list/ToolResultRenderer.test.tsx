@@ -150,7 +150,8 @@ describe("buildToolResultModel", () => {
                 turnId: "root-turn",
               },
             },
-            agentId: "reviewer",
+            providerKind: "kernel",
+            boundAgentId: "reviewer",
             latestUpdate: null,
             outcome: {
               status: "completed",
@@ -167,11 +168,11 @@ describe("buildToolResultModel", () => {
 
     expect({ summary: model.summary, preview: model.preview }).toEqual({
       summary: "Completed · /root/review · completed",
-      preview: ["agent: reviewer", "session: child-session"],
+      preview: ["provider: kernel", "agent id: reviewer"],
     });
   });
 
-  it("renders the server-owned send-message acknowledgement", () => {
+  it("renders the server-owned send-message acknowledgement without boundAgentId", () => {
     const model = buildToolResultModel({
       contentItems: [{
         type: "subagent_result",
@@ -186,7 +187,7 @@ describe("buildToolResultModel", () => {
                 turnId: "root-turn",
               },
             },
-            agentId: "reviewer",
+            providerKind: "kernel",
             turn: {
               sessionId: "child-session",
               turnId: "child-turn",
@@ -201,7 +202,8 @@ describe("buildToolResultModel", () => {
 
     expect({ summary: model.summary, preview: model.preview }).toEqual({
       summary: "Completed · Message accepted by /root/review",
-      preview: ["agent: /root/review", "agent id: reviewer"],
+      preview: ["agent: /root/review", "provider: kernel"],
     });
+    expect(renderToStaticMarkup(model.body)).not.toContain("agent id:");
   });
 });

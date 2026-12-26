@@ -38,7 +38,7 @@ it.each([
   resetChatSessionPageMocks();
   const mocks = getChatSessionPageMocks();
   mocks.realSessionQuery = true;
-  const wireSession = { ...mocks.session as object, id: "sess-1", agentId: "reviewer", nodeId: "local", projectId: "project-1", messageCount: 0 };
+  const wireSession = { ...mocks.session as object, id: "sess-1", boundAgentId: "reviewer", providerKind: "kernel", nodeId: "local", projectId: "project-1", messageCount: 0 };
   const modelCatalog = { models: [], defaultModelSelection: { modelRef: { provider: "mock", id: "model-1" }, reasoningEffort: null } };
   const projects = { projects: [{ project_id: "project-1", nodeId: "local", name: "Host project", directory: "/project", status: "available", session_count: 1 }] };
   const invoke = vi.fn().mockImplementation((method: string) => Promise.resolve({ status: "success", data:
@@ -67,16 +67,15 @@ it.each([
   </Routes></HashRouter></QueryClientProvider>);
   await waitFor(() => expect(useAppStore.getState().selectedComputers[scope]).toBe(computerId));
   await waitFor(() => expect(screen.getByTestId("chat-composer")).toHaveAttribute("data-disabled", String(disabled)));
-  expect(productQueries.getQueryData(sessionDetailKey(scope, "sess-1", computerId, true))).toMatchObject({ session: { nodeId: computerId, agentId: "reviewer" } });
+  expect(productQueries.getQueryData(sessionDetailKey(scope, "sess-1", computerId))).toMatchObject({ session: { nodeId: computerId, boundAgentId: "reviewer" } });
   await waitFor(() => expect(productQueries.getQueryData(["talos", JSON.stringify([scope, computerId]), "projects"])).toMatchObject([{ nodeId: computerId }]));
   if (disabled) {
-    expect(http.mock.calls.some(([url]) => requestUrl(url).includes("includeAgentIdentity=true"))).toBe(true);
     await waitFor(() => expect(http.mock.calls.some(([url]) => requestUrl(url).includes("agentId=reviewer"))).toBe(true));
     for (const [url, init] of http.mock.calls.filter(([url]) => /\/v1\/(models|projects)/.test(requestUrl(url)))) {
       expect(new Headers(init?.headers).get("x-talos-computer"), requestUrl(url)).toBe(computerId);
     }
   } else {
-    expect(invoke).toHaveBeenCalledWith("session/get", { sessionId: "sess-1", includeAgentIdentity: true }, expect.anything());
+    expect(invoke).toHaveBeenCalledWith("session/get", { sessionId: "sess-1" }, expect.anything());
     expect(invoke).toHaveBeenCalledWith("model/list", expect.objectContaining({ nodeId: computerId, agentId: "reviewer" }), expect.anything());
   }
 });

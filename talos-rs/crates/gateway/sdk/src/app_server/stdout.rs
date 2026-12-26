@@ -71,19 +71,33 @@ pub(super) fn spawn_stdout_reader(
                     {
                         let mut streams = subscription_senders.lock().await;
                         if let Some(stream) = streams.remove(&terminated.subscription_id) {
-                            if let (Some(close), Some(error)) = (stream.close, terminated.error) {
-                                let _ = close.send(error);
+                            if let Some(close) = stream.close {
+                                let _ = close.send(SubscriptionTerminatedEvent {
+                                    reason: terminated.reason,
+                                    message: terminated.message,
+                                    error: terminated.error,
+                                });
                             }
                         }
                         continue;
                     }
                     if let Ok(Some(change)) = response::decode_message_queue_changed(&notification)
                     {
-                        dispatch_message_queue_change(&subscription_senders, change).await;
+                        dispatch_message_queue_change(
+                            &subscription_senders,
+                            &change.subscription_id,
+                            change.change,
+                        )
+                        .await;
                         continue;
                     }
                     if let Ok(Some(change)) = response::decode_automation_changed(&notification) {
-                        dispatch_automation_change(&subscription_senders, change).await;
+                        dispatch_automation_change(
+                            &subscription_senders,
+                            &change.subscription_id,
+                            change.change,
+                        )
+                        .await;
                         continue;
                     }
                     let Ok(Some(notification)) = response::decode_event_notification(notification)
@@ -118,21 +132,33 @@ pub(super) async fn complete_response(
     result: TalosResult<Value>,
     subscription_senders: &Arc<Mutex<HashMap<String, SubscriptionStream>>>,
 ) {
-    let PendingResponse { sender, stream } = pending;
-    if let (Some(route), Ok(value)) = (stream, &result) {
-        let response = serde_json::from_value::<SubscribeTimelineResponse>(value.clone())
-            .ok()
-            .filter(|response| response.session_id == route.session_id);
-        if let Some(response) = response {
+    let PendingResponse {
+        sender,
+        stream,
+        cleanup,
+    } = pending;
+    if let (Some(cleanup), Ok(value)) = (cleanup, &result) {
+        let Ok(response) = serde_json::from_value::<SubscribeTimelineResponse>(value.clone())
+        else {
+            let _ = sender.send(Err(TalosError::internal(
+                "Invalid app-server subscription response.",
+            )));
+            return;
+        };
+        let id = response.subscription_id;
+        if let Some(mut route) = stream.filter(|route| response.session_id == route.session_id) {
             let mut streams = subscription_senders.lock().await;
             if sender.send(result).is_ok() {
-                streams.insert(response.subscription_id, route);
+                cleanup.monitor(subscription_senders, id.clone(), &mut route);
+                streams.insert(id, route);
+                return;
             }
-            return;
+        } else {
+            let _ = sender.send(Err(TalosError::internal(
+                "Invalid app-server subscription response.",
+            )));
         }
-        let _ = sender.send(Err(TalosError::internal(
-            "Invalid app-server subscription response.",
-        )));
+        tokio::spawn(cleanup.unsubscribe(id));
     } else {
         let _ = sender.send(result);
     }

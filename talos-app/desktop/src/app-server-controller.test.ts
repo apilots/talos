@@ -95,6 +95,48 @@ describe("DesktopAppServerController", () => {
     vi.useRealTimers();
   });
 
+  it("replays independent subscriptions for identical Session IDs on two Computers", async () => {
+    vi.useFakeTimers();
+    const initial = new FakeBridge("first");
+    const replacement = new FakeBridge("second");
+    const invoke = vi.spyOn(replacement, "invoke");
+    const queue = vi.fn();
+    const events = vi.fn<(event: AppProtocol.TimelineEvent, id: string) => void>();
+    const ended = vi.fn();
+    const controller = new DesktopAppServerController({
+      bridgeFactory: vi.fn().mockReturnValueOnce(initial).mockReturnValue(replacement),
+      onMessageQueueChanged: queue, onEvent: events, onSubscriptionTerminated: ended,
+    });
+    try {
+      await controller.connect();
+      const params = { sessionId: "same", sinceEventId: null, replayLimit: null, turnId: null, closeWhenIdle: false, closeOnTerminal: false };
+      for (const computerId of ["a", "b"]) await controller.invoke("event/subscribe", params, { computerId });
+      initial.emitEvent(createTimelineEvent("cursor-a", "same", "turnStarted"), "first-1");
+      initial.emitEvent(createTimelineEvent("cursor-b", "same", "turnStarted"), "first-2");
+      initial.emitExit();
+      await vi.advanceTimersByTimeAsync(300);
+      for (const computerId of ["a", "b"]) {
+        expect(invoke).toHaveBeenCalledWith("event/subscribe", { ...params, sinceEventId: "cursor-" + computerId }, { computerId, actorCredentials: null });
+      }
+      const notice = (subscriptionId: string) => ({ jsonrpc: "2.0" as const, method: "messageQueue/changed", params: { sessionId: "same", subscriptionId, revision: 4 } });
+      initial.emitNotification(notice("first-1"));
+      replacement.emitNotification(notice("second-2"));
+      expect(queue.mock.calls).toEqual([[notice("first-2").params]]);
+      await expect(controller.invoke("event/unsubscribe", { subscriptionId: "first-1" }, { computerId: "b" })).rejects.toThrow("different Computer");
+      await controller.invoke("event/unsubscribe", { subscriptionId: "first-1" });
+      expect(invoke).toHaveBeenCalledWith("event/unsubscribe", { subscriptionId: "second-1" }, { computerId: "a" });
+      replacement.emitEvent(createTimelineEvent("stale", "same", "turnStarted"), "second-1");
+      replacement.emitEvent(createTimelineEvent("current", "same", "turnStarted"), "second-2");
+      expect(events.mock.calls.map(([event, id]) => [event.eventId, id])).toEqual([
+        ["cursor-a", "first-1"], ["cursor-b", "first-2"], ["current", "first-2"],
+      ]);
+      for (const subscriptionId of ["second-1", "second-2"]) {
+        replacement.emitSubscriptionTerminated({ subscriptionId, sessionId: "same", reason: "lagged", message: "Replay" });
+      }
+      expect(ended.mock.calls).toEqual([[{ subscriptionId: "first-2", sessionId: "same", reason: "lagged", message: "Replay" }]]);
+    } finally { await controller.close(); vi.useRealTimers(); }
+  });
+
   it("does not replay renderer subscriptions after they are unsubscribed", async () => {
     vi.useFakeTimers();
     const bridges: FakeBridge[] = [];
@@ -132,7 +174,7 @@ describe("DesktopAppServerController", () => {
     vi.useFakeTimers();
     const bridges: FakeBridge[] = [];
     const lifecycle: TalosRuntimeState[] = [];
-    const rendererHandlers = new Set<(event: AppProtocol.TimelineEvent) => void>();
+    const rendererHandlers = new Set<(event: AppProtocol.TimelineEvent, id: string) => void>();
     const rendererEvents: AppProtocol.TimelineEvent[] = [];
     const controller = new DesktopAppServerController({
       restartDelayMs: 10,
@@ -141,10 +183,10 @@ describe("DesktopAppServerController", () => {
         bridges.push(bridge);
         return bridge;
       },
-      onEvent: (event) => {
+      onEvent: (event, id) => {
         rendererEvents.push(event);
         for (const handler of rendererHandlers) {
-          handler(event);
+          handler(event, id);
         }
       },
       onRuntimeState: (state) => lifecycle.push(state),

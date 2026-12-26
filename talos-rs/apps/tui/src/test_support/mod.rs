@@ -33,6 +33,10 @@ impl MockGatewayClient {
                 automation: None,
                 automation_reads: 0,
                 automation_requests: Vec::new(),
+                advances: Vec::new(),
+                advance_gate: None,
+                advance_error: None,
+                dispatch_on_add: false,
                 builtin_jobs: Vec::new(),
                 models: vec![
                     mock_model_info("qwen-plus", 128_000),
@@ -56,9 +60,11 @@ impl MockGatewayClient {
                 connect_delay_ms: 0,
                 stream_failures_remaining: 0,
                 next_start_error: None,
-                close_session_delay_ms: 0,
-                close_session_error: None,
+                shutdown_delay_ms: 0,
+                shutdown_error: None,
                 shutdown_calls: 0,
+                closed_sessions: Vec::new(),
+                close_error: None,
                 cancelled_sessions: Vec::new(),
                 last_cancelled_turn_id: None,
                 active_turn_id: None,
@@ -109,6 +115,24 @@ impl MockGatewayClient {
 
 #[async_trait]
 impl GatewayClient for MockGatewayClient {
+    fn owns_foreground_automation(&self) -> bool {
+        true
+    }
+    async fn advance_foreground_automation(
+        &self,
+        session_id: &str,
+        object: &talos_sdk::AutomationObjectRef,
+    ) -> TalosResult<()> {
+        let (gate, error) = {
+            let mut state = self.state.lock().unwrap();
+            state.advances.push((session_id.into(), object.clone()));
+            (state.advance_gate.clone(), state.advance_error.take())
+        };
+        if let Some(gate) = gate {
+            gate.notified().await;
+        }
+        error.map_or(Ok(()), Err)
+    }
     async fn session_automation(
         &self,
         request: talos_sdk::SessionAutomationReadRequest,
@@ -280,18 +304,11 @@ impl GatewayClient for MockGatewayClient {
         Ok(state.session_info(3))
     }
 
-    async fn close_session(&self, _session_id: &str) -> TalosResult<()> {
-        let (delay, error) = {
-            let mut state = self.state.lock().unwrap();
-            (
-                state.close_session_delay_ms,
-                state.close_session_error.take(),
-            )
-        };
-        if delay > 0 {
-            tokio::time::sleep(Duration::from_millis(delay)).await;
-        }
-        error.map_or(Ok(()), Err)
+    async fn close_session(&self, session_id: &str) -> TalosResult<()> {
+        let mut state = self.state.lock().unwrap();
+        assert_eq!(state.shutdown_calls, 0);
+        state.closed_sessions.push(session_id.to_owned());
+        state.close_error.take().map_or(Ok(()), Err)
     }
 
     async fn cancel_active_turn(&self, session_id: &str, turn_id: &str) -> TalosResult<()> {
@@ -304,7 +321,7 @@ impl GatewayClient for MockGatewayClient {
     async fn add_queued_message(
         &self,
         request: talos_sdk::MessageQueueAddRequest,
-    ) -> TalosResult<MessageQueue> {
+    ) -> TalosResult<(MessageQueue, Option<String>)> {
         let mut state = self.state.lock().unwrap();
         if state.message_queue.messages.len() >= state.message_queue.max_messages as usize {
             return Err(TalosError::new(
@@ -316,12 +333,15 @@ impl GatewayClient for MockGatewayClient {
         let id = format!("q{}", state.next_queued_message_id);
         state.message_queue.messages.push(QueuedMessage {
             source: talos_sdk::QueuedMessageSource::User,
-            id,
+            id: id.clone(),
             input: request.input,
         });
+        if state.dispatch_on_add {
+            state.message_queue.messages.pop();
+        }
         state.message_queue.revision = state.message_queue.revision.saturating_add(1);
         state.publish_message_queue_changed();
-        Ok(state.message_queue.clone())
+        Ok((state.message_queue.clone(), Some(id)))
     }
 
     async fn list_message_queue(
@@ -756,9 +776,15 @@ impl GatewayClient for MockGatewayClient {
     }
 
     async fn shutdown(&self) -> TalosResult<()> {
-        let mut state = self.state.lock().unwrap();
-        state.shutdown_calls = state.shutdown_calls.saturating_add(1);
-        Ok(())
+        let (delay, error) = {
+            let mut state = self.state.lock().unwrap();
+            state.shutdown_calls = state.shutdown_calls.saturating_add(1);
+            (state.shutdown_delay_ms, state.shutdown_error.take())
+        };
+        if delay > 0 {
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+        }
+        error.map_or(Ok(()), Err)
     }
 }
 

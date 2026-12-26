@@ -214,7 +214,7 @@ impl TuiApp {
         let result = (&mut upload.task).await;
         if self.session_id != upload.session_id
             || self.current_project_id != upload.project_id
-            || self.close_in_progress
+            || self.shutdown_in_progress
         {
             return;
         }

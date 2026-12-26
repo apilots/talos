@@ -61,7 +61,8 @@ pub enum ToolExecutionMode {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PromptWarningEventData {
     pub warning: KernelWarning,
-    pub agent_id: String,
+    pub provider_kind: talos_types::AgentProviderKind,
+    pub bound_agent_id: Option<String>,
     pub session_id: String,
     pub phase: TurnPhase,
 }
@@ -293,7 +294,8 @@ pub struct InvocationContext {
     pub session_id: String,
     pub user_id: String,
     pub invocation_id: String,
-    pub agent_id: String,
+    pub provider_kind: talos_types::AgentProviderKind,
+    pub bound_agent_id: Option<String>,
     pub workspace_id: String,
     pub project_root: Option<PathBuf>,
     pub input: UserInput,

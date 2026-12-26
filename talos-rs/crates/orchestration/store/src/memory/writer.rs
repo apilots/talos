@@ -58,14 +58,15 @@ impl MemoryStore {
                 ));
             }
             let context = DreamMemoryDocumentContext::new(
-                request.producer_agent_id().clone(),
                 MemoryUserId::parse(scope.user_id.clone()).map_err(map_dream_memory_error)?,
                 DreamMemoryDate::parse(&source_date).map_err(map_dream_memory_error)?,
                 MemoryTimezone::new(timezone),
             );
             let mut document = match current.as_deref() {
                 Some(markdown) => DreamMemoryDocument::parse(context, markdown),
-                None => DreamMemoryDocument::new(context, batch.occurred_at),
+                None => {
+                    DreamMemoryDocument::new(context, request.producer().clone(), batch.occurred_at)
+                }
             }
             .map_err(map_dream_memory_error)?;
             match document
@@ -81,13 +82,8 @@ impl MemoryStore {
                 }
                 DreamMemoryAppendResult::Appended => {
                     let updated = document.render().map_err(map_dream_memory_error)?;
-                    let updated_source = source_from_markdown(
-                        &scope.workspace_id,
-                        &scope.user_id,
-                        &source_path,
-                        &updated,
-                        timezone,
-                    )?;
+                    let updated_source =
+                        source_from_markdown(&scope.user_id, &source_path, &updated, timezone)?;
                     let mut sources = load_sources(scope, memory_dirname, timezone).await?;
                     sources.retain(|source| source.source_path != source_path);
                     sources.push(updated_source);

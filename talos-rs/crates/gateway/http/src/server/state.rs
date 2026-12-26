@@ -3,7 +3,8 @@ use std::sync::Arc;
 use talos_auth::AuthService;
 #[cfg(test)]
 use talos_auth::CloudSessionCache;
-use talos_gateway::{Gateway, ServiceGateway};
+use talos_gateway::Gateway;
+#[cfg(test)]
 use talos_service::TalosService;
 #[cfg(test)]
 use talos_service::TimelineEventService;
@@ -14,8 +15,9 @@ use super::lifecycle::ServerLifecycle;
 #[derive(Clone)]
 pub(super) struct HttpApiState {
     pub(super) computer_router: Option<Arc<dyn super::computer_routing::ProductRequestRouter>>,
+    #[cfg(test)]
     pub(super) app: Arc<TalosService>,
-    pub(super) gateway: Arc<dyn Gateway>,
+    pub(super) gateway: Arc<Gateway>,
     #[cfg(test)]
     pub(super) event_service: Arc<TimelineEventService>,
     pub(super) base_config: TalosConfig,
@@ -25,18 +27,19 @@ pub(super) struct HttpApiState {
 }
 
 impl HttpApiState {
-    pub(super) fn from_service(
-        app: Arc<TalosService>,
+    pub(super) fn new(
+        gateway: Arc<Gateway>,
+        #[cfg(test)] app: Arc<TalosService>,
         #[cfg(test)] event_service: Arc<TimelineEventService>,
         base_config: TalosConfig,
         auth_service: Arc<dyn AuthService>,
         auth_disabled: bool,
         lifecycle: Arc<ServerLifecycle>,
     ) -> Self {
-        let gateway: Arc<dyn Gateway> = Arc::new(ServiceGateway::new(app.clone()));
         Self {
             computer_router: None,
-            app: app.clone(),
+            #[cfg(test)]
+            app,
             gateway,
             #[cfg(test)]
             event_service,

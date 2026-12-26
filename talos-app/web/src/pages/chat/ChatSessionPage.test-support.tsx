@@ -11,7 +11,7 @@ const mocks = {
   refetchProjects: vi.fn(),
   refetchSession: vi.fn(),
   refetchHistory: vi.fn(),
-  catalog: vi.fn<(nodeId?: string, agentId?: string) => import("@talos/sdk-browser").ModelListResponse | undefined>(),
+  catalog: vi.fn<(nodeId?: string, agentId?: string, providerKind?: import("@talos/sdk-browser").AgentProviderKind) => import("@talos/sdk-browser").ModelListResponse | undefined>(),
   mutateModel: vi.fn(),
   mutatePermissionMode: vi.fn(),
   submitUserAction: vi.fn(),
@@ -99,10 +99,10 @@ export async function createChatFeatureMock(
         isSuccess: mocks.sessionHistoryIsSuccess,
       },
     }),
-    useModelsQuery: (nodeId?: string, agentId?: string) => ({
+    useModelsQuery: (nodeId?: string, agentId?: string, providerKind?: import("@talos/sdk-browser").AgentProviderKind) => ({
       isPending: mocks.catalogPending,
       error: mocks.catalogError,
-      data: mocks.catalogPending || mocks.catalogError ? undefined : mocks.catalog(nodeId, agentId) ?? {
+      data: mocks.catalogPending || mocks.catalogError ? undefined : mocks.catalog(nodeId, agentId, providerKind) ?? {
         defaultPermissionMode: "fullAccess",
         defaultModelSelection: {
           modelRef: { provider: "mock", id: "model-1" },
@@ -133,9 +133,9 @@ export async function createChatFeatureMock(
       ],
       setActiveProjectId: vi.fn(),
     }),
-    useSessionQuery: (sessionId: string, enabled?: boolean, options?: { includeAgentIdentity?: boolean }) => {
+    useSessionQuery: (sessionId: string, enabled?: boolean) => {
       mocks.sessionQueryEnabled = enabled;
-      if (mocks.realSessionQuery) return actual.useSessionQuery(sessionId, enabled, options);
+      if (mocks.realSessionQuery) return actual.useSessionQuery(sessionId, enabled);
       return { data: mocks.session, error: mocks.sessionError, refetch: mocks.refetchSession, isFetchedAfterMount: true };
     },
     useUpdateSessionModelMutation: () => ({ mutate: mocks.mutateModel }),

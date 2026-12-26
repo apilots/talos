@@ -14,7 +14,7 @@ export type DesktopComputerIdentityResponse = {
 /**
  * Static metadata collected by the local Computer at startup, independent of Server connectivity.
  */
-systemInfo: NodeSystemInfo, nodeId: string | null, controlPlaneEndpoint: string | null, controlPlaneTrustedCaPem?: string | null, };
+systemInfo: NodeSystemInfo, nodeId: string | null, connectionsEndpoint: string | null, connectionsTrustedCaPem?: string | null, };
 
 export type DesktopComputerEnrollParams = {
 /**

@@ -70,8 +70,7 @@ impl talos_auth::AuthService for ProductAuth {
 }
 fn http(runtime: &TalosApplicationRuntime, token: &'static str) -> HttpServer {
     HttpServer::new(
-        runtime.service.clone(),
-        runtime.event_service.clone(),
+        runtime.gateway.clone(),
         Arc::new(ProductAuth(token)),
         runtime.config.clone(),
         "127.0.0.1",
@@ -523,7 +522,7 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
             &actor,
             talos_types::talos::SessionSource::http(),
             StartTurnRequest {
-                agent_id: None,
+                provider_kind: Some(talos_types::AgentProviderKind::Kernel),
                 git_placement: None,
                 node_id: Some(talos_types::LOCAL_COMPUTER_ID.into()),
                 session_id: "personal-html-preview".into(),

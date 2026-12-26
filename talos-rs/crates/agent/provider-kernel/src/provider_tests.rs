@@ -18,7 +18,7 @@ use talos_llm_provider::{
 };
 use talos_memory::{
     DreamMemoryDate, DreamMemoryDayRevision, DreamMemoryDaySnapshot, DreamMemoryFormationStore,
-    DreamMemoryWriteRequest, MemoryAgentId, MemoryScope, UserWorkspaceMemoryDocument,
+    DreamMemoryWriteRequest, MemoryProducer, MemoryScope, UserWorkspaceMemoryDocument,
     UserWorkspaceMemoryEntry, UserWorkspaceMemoryEntryQuery, UserWorkspaceMemoryProducer,
     UserWorkspaceMemoryReader, UserWorkspaceMemorySnapshot,
 };
@@ -147,7 +147,7 @@ impl UserWorkspaceMemoryReader for MissingUserWorkspaceMemory {
         Box::pin(async {
             Ok(UserWorkspaceMemorySnapshot::Missing {
                 template: UserWorkspaceMemoryDocument::template(UserWorkspaceMemoryProducer::new(
-                    MemoryAgentId::parse("agent-1").unwrap(),
+                    MemoryProducer::User("user-1".to_string()),
                     1_784_251_800,
                 ))
                 .unwrap(),
@@ -260,7 +260,7 @@ fn provider_params(
     session_artifact_store: Arc<dyn KernelSessionArtifactStore>,
 ) -> KernelAgentProviderParams {
     KernelAgentProviderParams {
-        agent_id: "agent-1".to_string(),
+        bound_agent_id: Some("agent-1".into()),
         name: "Test Agent".to_string(),
         description: "Kernel Provider contract test".to_string(),
         llm_provider_router: Arc::new(StaticRouter(Arc::new(TextProvider))),
@@ -305,7 +305,8 @@ fn context(identity: AgentTurnRef, workspace_root: &Path) -> AgentContext {
         history_cursor: None,
         session: AgentSessionContext {
             definition: None,
-            agent_id: "agent-1".to_string(),
+            provider_kind: talos_types::AgentProviderKind::Kernel,
+            bound_agent_id: Some("agent-1".into()),
             session_id: identity.session_id,
             workspace: workspace(workspace_root),
         },
@@ -335,4 +336,34 @@ fn workspace(root: &Path) -> EffectiveWorkspace {
         user_id: "user-1".to_string(),
         root: root.to_path_buf(),
     }
+}
+
+#[tokio::test]
+async fn ordinary_and_dedicated_kernel_sessions_keep_provider_kind_separate_from_bound_agent_id() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let mut shared_params =
+        provider_params(temp_dir.path(), Arc::new(FileKernelSessionArtifactStore));
+    shared_params.bound_agent_id = None;
+    let shared_provider = KernelAgentProvider::new(shared_params).unwrap();
+    let dedicated_provider = provider(temp_dir.path());
+
+    let ordinary_ctx = AgentSessionContext {
+        definition: None,
+        provider_kind: talos_types::AgentProviderKind::Kernel,
+        bound_agent_id: None,
+        session_id: "ordinary".into(),
+        workspace: workspace(temp_dir.path()),
+    };
+    let dedicated_ctx = AgentSessionContext {
+        definition: None,
+        provider_kind: talos_types::AgentProviderKind::Kernel,
+        bound_agent_id: Some("agent-1".into()),
+        session_id: "dedicated".into(),
+        workspace: workspace(temp_dir.path()),
+    };
+
+    assert!(shared_provider.validate_session(&ordinary_ctx).is_ok());
+    assert!(shared_provider.validate_session(&dedicated_ctx).is_err());
+    assert!(dedicated_provider.validate_session(&dedicated_ctx).is_ok());
+    assert!(dedicated_provider.validate_session(&ordinary_ctx).is_err());
 }

@@ -10,8 +10,8 @@ pub use document::DreamMemoryDocument;
 pub use error::{DreamMemoryError, DreamMemoryErrorKind, DreamMemoryResult};
 pub use types::{
     DreamMemoryAppendResult, DreamMemoryDate, DreamMemoryDocumentContext, DreamMemoryEntry,
-    DreamMemoryEntryBuilder, DreamMemoryProvenance, DreamMemorySourceRange, MemoryAgentId,
-    MemoryId, MemorySessionId, MemoryTimezone, MemoryUserId,
+    DreamMemoryEntryBuilder, DreamMemoryProvenance, DreamMemorySourceRange, MemoryId,
+    MemorySessionId, MemoryTimezone, MemoryUserId,
 };
 
 #[cfg(test)]

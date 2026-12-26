@@ -42,7 +42,7 @@ pub(super) fn decode_event_notification(
 
 pub(super) fn decode_message_queue_changed(
     notification: &JsonRpcNotification,
-) -> TalosResult<Option<talos_types::MessageQueueChangedNotification>> {
+) -> TalosResult<Option<talos_app_protocol::events::SubscribedMessageQueueChanged>> {
     if notification.method != "messageQueue/changed" {
         return Ok(None);
     }
@@ -115,7 +115,7 @@ pub(super) fn trajectory_method_absent(error: &TalosError) -> bool {
 
 pub(super) fn decode_automation_changed(
     notification: &JsonRpcNotification,
-) -> TalosResult<Option<talos_types::AutomationChangedNotification>> {
+) -> TalosResult<Option<talos_app_protocol::events::SubscribedAutomationChanged>> {
     if notification.method != "automation/changed" {
         return Ok(None);
     }

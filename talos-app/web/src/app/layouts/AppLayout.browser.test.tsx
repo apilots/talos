@@ -189,18 +189,6 @@ it("keeps middle navigation in its inert region while the modal workspace owns o
 it("aligns three full-height regions and keeps business versus workspace controls in their own headers",()=>{
  useAppStore.setState({sidebarOpen:true});show();open("computer");
  const business=screen.getByRole("region",{name:"Business area"});
- fireEvent.click(screen.getByRole("button",{name:"Expand workspace"}));
- expect(business).toHaveAttribute("inert");expect(business).toHaveAttribute("aria-hidden","true");
- const panel=screen.getByRole("dialog",{name:"Right workspace"});
- expect(within(panel).queryByRole("button",{name:/sidebar/})).not.toBeInTheDocument();
- fireEvent.click(within(panel).getByRole("button",{name:"Restore workspace"}));
- expect(business).not.toHaveAttribute("inert");expect(screen.getByRole("button",{name:"Collapse sidebar"})).toBeInTheDocument();
- expect(fixture.closed).toHaveLength(0);
-});
-
-it("aligns three full-height regions and keeps business versus workspace controls in their own headers",()=>{
- useAppStore.setState({sidebarOpen:true});show();open("computer");
- const business=screen.getByRole("region",{name:"Business area"});
  const workspace=screen.getByRole("dialog",{name:"Right workspace"});
  expect(workspace.parentElement).toBe(business.parentElement);
  expect(within(business).getByRole("main")).toBeInTheDocument();

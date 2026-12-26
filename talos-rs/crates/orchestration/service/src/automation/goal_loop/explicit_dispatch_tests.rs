@@ -1,11 +1,12 @@
 use super::*;
 use talos_error::ErrorCode;
 
-async fn cancel_user_turn(service: &TalosService, store: &AutomationStore) {
+async fn cancel_user_turn(service: &TalosService, store: &AutomationStore) -> String {
     let identity = AgentTurnRef::new("alice", format!("cancelled-{}", uuid::Uuid::new_v4()));
-    let input = crate::turn::completed_agent_user_input(
+    let message_id = format!("input-{}", identity.turn_id);
+    let input = crate::turns::completed_agent_user_input(
         &identity.turn_id,
-        &format!("input-{}", identity.turn_id),
+        &message_id,
         crate::test_support::test_user_input("Ordinary User work"),
         chrono::Utc::now().timestamp(),
     )
@@ -21,9 +22,8 @@ async fn cancel_user_turn(service: &TalosService, store: &AutomationStore) {
             retryable: false,
         }),
     });
-    crate::test_runtime::seed_execution_events(
-        (service.access.coordinator(), &service.test_runtime),
-        service.sessions.as_ref(),
+    crate::test_support::runtime::seed_execution_events(
+        service.turns(),
         store,
         &store.journal,
         events,
@@ -35,6 +35,38 @@ async fn cancel_user_turn(service: &TalosService, store: &AutomationStore) {
         .reconcile_execution_events("alice")
         .await
         .unwrap();
+    message_id
+}
+
+#[tokio::test]
+async fn explicit_goal_and_loop_retries_use_saved_settings_and_replay_once() {
+    for mode in [AutomationMode::Goal, AutomationMode::Loop] {
+        let (service, store) = fixture().await;
+        let retry_of_message_id = cancel_user_turn(&service, &store).await;
+        let request = RetryTurnRequest {
+            session_id: "alice".into(),
+            input: service
+                .automation_harness()
+                .skill_input("alice", mode, "Check CI".into())
+                .await
+                .unwrap(),
+            client_message_id: "retry-once".into(),
+            retry_of_message_id,
+        };
+        let actor = Actor::regular("alice");
+        let first = service.retry_turn(&actor, request.clone()).await.unwrap();
+        assert_eq!(first.status, TurnCommandStatus::Accepted);
+        let denied = service
+            .retry_turn(&Actor::regular("bob"), request.clone())
+            .await
+            .unwrap_err();
+        assert!(denied.is_code(ErrorCode::ResourceNotFound));
+        let replay = service.retry_turn(&actor, request).await.unwrap();
+        assert_eq!(first.request_id, replay.request_id);
+        assert_eq!(first.turn_id, replay.turn_id);
+        assert_eq!(first.message_id, replay.message_id);
+        assert_eq!(store.active_turn().await.unwrap().turn_id, first.turn_id);
+    }
 }
 
 async fn make_due(store: &AutomationStore, result: &AutomationControlResult) -> i64 {

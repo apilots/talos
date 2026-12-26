@@ -3,11 +3,11 @@ use chrono_tz::Asia::Shanghai;
 use talos_types::{MemoryImportance, MemoryKind};
 
 use super::*;
-use crate::{MemoryCandidate, MemoryWriteBatch};
+use crate::{MemoryCandidate, MemoryProducer, MemoryWriteBatch};
+use talos_types::AgentProviderKind;
 
 fn context(date: &str) -> DreamMemoryDocumentContext {
     DreamMemoryDocumentContext::new(
-        MemoryAgentId::parse("agent-1").expect("valid agent"),
         MemoryUserId::parse("user-1").expect("valid user"),
         DreamMemoryDate::parse(date).expect("valid date"),
         MemoryTimezone::new(Shanghai),
@@ -41,15 +41,19 @@ fn batch(from_seq: u64, until_seq: u64) -> MemoryWriteBatch {
 #[test]
 fn document_round_trip_is_canonical() {
     let context = context("2026-08-27");
-    let mut document = DreamMemoryDocument::new(context.clone(), batch(10, 24).occurred_at)
-        .expect("create document");
+    let mut document = DreamMemoryDocument::new(
+        context.clone(),
+        MemoryProducer::Provider(AgentProviderKind::Kernel),
+        batch(10, 24).occurred_at,
+    )
+    .expect("create document");
     let result = document.append_batch(&batch(10, 24)).expect("append batch");
     assert_eq!(result, DreamMemoryAppendResult::Appended);
     let memory_id = document.entries()[0].memory_id();
     let markdown = document.render().expect("render document");
     assert!(markdown.contains("type: DreamMemory"));
     assert!(markdown.contains("generated:"));
-    assert!(markdown.contains("by: talos-agent/agent-1"));
+    assert!(markdown.contains("by: provider/kernel"));
     assert!(markdown.contains("<!-- talos:dream-memory:start -->"));
     assert!(markdown.contains(&format!(
         "<!-- talos:dream-memory:entry key=\"{}\" -->",
@@ -136,8 +140,12 @@ fn document_round_trip_is_canonical() {
 
 #[test]
 fn append_is_idempotent_and_rejects_overlap_or_wrong_partition() {
-    let mut document = DreamMemoryDocument::new(context("2026-08-27"), batch(10, 24).occurred_at)
-        .expect("create document");
+    let mut document = DreamMemoryDocument::new(
+        context("2026-08-27"),
+        MemoryProducer::Provider(AgentProviderKind::Kernel),
+        batch(10, 24).occurred_at,
+    )
+    .expect("create document");
     document.append_batch(&batch(10, 24)).expect("first append");
     assert!(matches!(
         document.append_batch(&batch(10, 24)).expect("retry"),
@@ -160,8 +168,12 @@ fn append_is_idempotent_and_rejects_overlap_or_wrong_partition() {
         kind: MemoryKind::Fact,
         importance: MemoryImportance::High,
     });
-    let mut probe = DreamMemoryDocument::new(context("2026-08-27"), colliding_batch.occurred_at)
-        .expect("probe document");
+    let mut probe = DreamMemoryDocument::new(
+        context("2026-08-27"),
+        MemoryProducer::Provider(AgentProviderKind::Kernel),
+        colliding_batch.occurred_at,
+    )
+    .expect("probe document");
     probe
         .append_batch(&colliding_batch)
         .expect("derive stable ids");
@@ -186,4 +198,24 @@ fn append_is_idempotent_and_rejects_overlap_or_wrong_partition() {
         .expect_err("later id collision must fail atomically");
     assert_eq!(collision.kind(), DreamMemoryErrorKind::Conflict);
     assert_eq!(document, before);
+}
+
+#[test]
+fn dream_document_validates_user_and_provider_provenance() {
+    let ctx = context("2026-08-27");
+    let user_doc = DreamMemoryDocument::new(
+        ctx.clone(),
+        MemoryProducer::User("user-1".to_string()),
+        timestamp(2026, 8, 27, 9),
+    )
+    .expect("create user doc");
+    let user_md = user_doc.render().expect("render user doc");
+    assert!(user_md.contains("by: user:user-1"));
+    assert!(DreamMemoryDocument::parse(ctx.clone(), &user_md).is_ok());
+
+    let legacy_md = user_md.replace("by: user:user-1", "by: talos-agent/kernel");
+    assert!(DreamMemoryDocument::parse(ctx.clone(), &legacy_md).is_err());
+
+    let bad_provider = user_md.replace("by: user:user-1", "by: provider/unknown");
+    assert!(DreamMemoryDocument::parse(ctx, &bad_provider).is_err());
 }

@@ -4,13 +4,12 @@ use ts_rs::TS;
 
 use crate::events::{SubscriptionTerminatedNotification, TimelineEventNotification};
 use crate::version::ProtocolVersion;
-use talos_types::MessageQueueChangedNotification;
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(tag = "method", content = "params", rename_all = "snake_case")]
 pub enum ServerNotification {
     #[serde(rename = "session/activeTurnChanged")]
-    ActiveTurnChanged(talos_agent_api::SessionActiveTurnChangedNotification),
+    ActiveTurnChanged(crate::events::SubscribedActiveTurnChanged),
     #[serde(rename = "initialized")]
     Initialized(InitializedNotification),
     #[serde(rename = "timeline/turn/started")]
@@ -40,9 +39,9 @@ pub enum ServerNotification {
     #[serde(rename = "subscription/terminated")]
     SubscriptionTerminated(SubscriptionTerminatedNotification),
     #[serde(rename = "messageQueue/changed")]
-    MessageQueueChanged(MessageQueueChangedNotification),
+    MessageQueueChanged(crate::events::SubscribedMessageQueueChanged),
     #[serde(rename = "automation/changed")]
-    AutomationChanged(talos_types::AutomationChangedNotification),
+    AutomationChanged(crate::events::SubscribedAutomationChanged),
     #[serde(rename = "desktop/computer/failed")]
     DesktopComputerFailed(talos_error::ApiError),
     #[serde(rename = "desktop/computer/ready")]

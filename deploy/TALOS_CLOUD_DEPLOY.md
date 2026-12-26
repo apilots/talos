@@ -26,8 +26,11 @@ Managed Talo (`feat-054`), `compose.managed-worker.yml`, standalone
   `talos-server` in standalone mode) over HTTPS/SSE for product APIs and
   WebSocket (`RelayLane::Media`) for Remote Desktop media.
 - Registered `talos-server` and Desktop `app-server` Computers initiate outbound
-  TLS/WSS connections to `talos-connections` (`control_plane_endpoint`). They
-  require no public inbound listener or port mapping.
+  TLS/WSS connections to `talos-connections` (`agent_node.runner.connections_endpoint`
+  in YAML configuration, or `cloud.agent_base_url`; separately, the Desktop
+  JSON-RPC `DesktopComputerIdentityResponse` schema reports
+  `connectionsEndpoint` / `connectionsTrustedCaPem`). They require no public
+  inbound listener or port mapping.
 - Reverse proxies routing to `talos-connections` or `talos-server` HTTP port
   `8080` must preserve `Host` and `Origin` headers for WebSocket upgrades,
   disable SSE buffering and compression on `/v1/sessions/*/events`, route

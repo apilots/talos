@@ -68,7 +68,8 @@ async fn registration_control_operations_share_the_original_trusted_read() {
     let control = control(Some(goal_origin()), None);
     let context = ToolContext::new("s1", "u1")
         .with_turn_id("turn-1")
-        .with_agent_id("agent-1")
+        .with_provider_kind(talos_types::AgentProviderKind::Kernel)
+        .with_bound_agent_id("agent-1")
         .with_automation_control(control.clone());
     let guard = guard(AutomationMode::Goal);
     guard.check(&context, "create", "automation").await.unwrap();
@@ -116,7 +117,8 @@ async fn admitted_automatic_work_uses_its_original_business_tools() {
             .status = status;
         let context = ToolContext::new("s1", "u1")
             .with_turn_id("turn-1")
-            .with_agent_id("agent-1")
+            .with_provider_kind(talos_types::AgentProviderKind::Kernel)
+            .with_bound_agent_id("agent-1")
             .with_automation_control(control);
         guard(mode).check(&context, "work", "Bash").await.unwrap();
     }

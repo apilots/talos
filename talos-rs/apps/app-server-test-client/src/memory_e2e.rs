@@ -1,8 +1,6 @@
 use super::*;
 
 pub(super) fn canonical_memory_template() -> Result<String> {
-    let agent_id = talos_memory::MemoryAgentId::parse("app-server-test-client")
-        .map_err(|error| anyhow!("build test Agent id: {error}"))?;
     let generated_at = i64::try_from(
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -11,7 +9,10 @@ pub(super) fn canonical_memory_template() -> Result<String> {
     )
     .map_err(|error| anyhow!("current time exceeds i64: {error}"))?;
     talos_memory::UserWorkspaceMemoryDocument::template(
-        talos_memory::UserWorkspaceMemoryProducer::new(agent_id, generated_at),
+        talos_memory::UserWorkspaceMemoryProducer::new(
+            talos_memory::MemoryProducer::User("local".to_string()),
+            generated_at,
+        ),
     )
     .map_err(|error| anyhow!("build canonical User Workspace Memory template: {error}"))?
     .render()
@@ -21,8 +22,6 @@ pub(super) fn canonical_memory_template() -> Result<String> {
 pub(super) fn canonical_dream_memory_document(date: &str) -> Result<String> {
     let generated_at = 4_102_358_400;
     let context = talos_memory::DreamMemoryDocumentContext::new(
-        talos_memory::MemoryAgentId::parse("app-server-test-client")
-            .map_err(|error| anyhow!("build test Agent id: {error}"))?,
         talos_memory::MemoryUserId::parse("local")
             .map_err(|error| anyhow!("build test User id: {error}"))?,
         talos_memory::DreamMemoryDate::parse(date)
@@ -33,8 +32,12 @@ pub(super) fn canonical_dream_memory_document(date: &str) -> Result<String> {
                 .map_err(|error| anyhow!("build test timezone: {error}"))?,
         ),
     );
-    let mut document = talos_memory::DreamMemoryDocument::new(context, generated_at)
-        .map_err(|error| anyhow!("build canonical Dream Memory document: {error}"))?;
+    let mut document = talos_memory::DreamMemoryDocument::new(
+        context,
+        talos_memory::MemoryProducer::User("local".to_string()),
+        generated_at,
+    )
+    .map_err(|error| anyhow!("build canonical Dream Memory document: {error}"))?;
     document
         .create_entry(
             talos_memory::DreamMemoryEntry::builder()

@@ -1,20 +1,18 @@
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use talos_error::{TalosError, TalosResult};
 use tokio::sync::mpsc;
 use tracing::error;
 
-use crate::client::GatewayClient;
 use crate::input_history::InputHistoryNavigation;
 use crate::model_picker::ModelPickerState;
 use crate::permission_picker::PermissionPickerState;
 use crate::session_picker::SessionPickerState;
 use crate::types::{
-    resolve_command, CommandSuggestion, CommandUpdate, NativeCommand, SessionCloseUpdate,
-    SessionHistoryLoad, StatusLoad,
+    resolve_command, CommandSuggestion, CommandUpdate, NativeCommand, SessionHistoryLoad,
+    StatusLoad,
 };
-use crate::{TuiApp, SESSION_CLOSE_FORCE_TIMEOUT};
+use crate::{TuiApp, SHUTDOWN_FORCE_TIMEOUT};
 use talos_sdk::{SessionInfo, SkillSuggestion};
 
 mod permission;
@@ -151,8 +149,8 @@ impl TuiApp {
         let cmd = parts.next().unwrap_or_default();
         let args = parts.collect::<Vec<_>>().join(" ");
 
-        if self.close_in_progress && cmd != "quit" {
-            self.show_status_hint("Session is closing.", Duration::from_secs(2));
+        if self.shutdown_in_progress && cmd != "quit" {
+            self.show_status_hint("TUI is shutting down.", Duration::from_secs(2));
             return Ok(false);
         }
 
@@ -264,25 +262,25 @@ impl TuiApp {
                 Ok(false)
             }
             "quit" => {
-                if self.close_in_progress {
-                    if self.can_force_close() {
-                        if let Some(task) = self.pending_close_task.take() {
+                if self.shutdown_in_progress {
+                    if self.can_force_shutdown() {
+                        if let Some(task) = self.pending_shutdown_task.take() {
                             task.abort();
                         }
-                        self.pending_close_update = None;
-                        self.push_right_event("session force exit".to_string());
+                        self.pending_shutdown_update = None;
+                        self.push_right_event("shutdown force exit".to_string());
                         self.push_system_notice(
-                            "Forcing local exit before session close completes.".to_string(),
+                            "Forcing local exit before shutdown completes.".to_string(),
                         );
                         self.force_exit_without_shutdown = true;
                         self.should_exit = true;
                         return Ok(false);
                     }
 
-                    self.show_status_hint("Session is still closing.", Duration::from_secs(2));
+                    self.show_status_hint("Shutdown is still in progress.", Duration::from_secs(2));
                     return Ok(false);
                 }
-                self.close_session_command()?;
+                self.quit_command()?;
                 Ok(false)
             }
             unknown => {
@@ -328,9 +326,9 @@ impl TuiApp {
         if self.reject_input_while_context_compacting() {
             return Ok(false);
         }
-        if self.close_in_progress {
+        if self.shutdown_in_progress {
             self.show_status_hint(
-                "Session is closing. New messages are blocked.",
+                "TUI is shutting down. New messages are blocked.",
                 Duration::from_secs(2),
             );
             return Ok(false);
@@ -733,43 +731,41 @@ impl TuiApp {
         );
     }
 
-    pub(crate) fn close_session_command(&mut self) -> TalosResult<()> {
-        if self.close_in_progress {
+    pub(crate) fn quit_command(&mut self) -> TalosResult<()> {
+        if self.shutdown_in_progress {
             return Ok(());
         }
 
         let Some(client) = self.gateway_client.clone() else {
             return Err(TalosError::internal("missing gateway client"));
         };
-        let session_id = self.session_id.clone();
-        let closing_session_id = session_id.clone().unwrap_or_else(|| "none".to_string());
         let (tx, rx) = mpsc::channel(1);
-        self.pending_close_update = Some(rx);
-        self.close_in_progress = true;
+        self.pending_shutdown_update = Some(rx);
+        self.shutdown_in_progress = true;
+        self.foreground_automation = Default::default();
         self.pending_image_upload = None;
         self.pending_reconnect = None;
         self.pending_interrupt = None;
-        self.close_started_at = Some(Instant::now());
-        self.close_slow_notice_reported = false;
-        self.closing_session_id = Some(closing_session_id.clone());
-        self.connection_status = "closing".to_string();
-        self.show_status_hint(
-            "Closing session and flushing memory.",
-            Duration::from_secs(2),
-        );
-        self.push_right_event(format!("session close started: {}", closing_session_id));
+        self.shutdown_started_at = Some(Instant::now());
+        self.shutdown_slow_notice_reported = false;
+        self.connection_status = "shutting down".to_string();
+        self.show_status_hint("Shutting down TUI.", Duration::from_secs(2));
+        self.push_right_event("shutdown started".to_string());
 
+        // An observing TUI must never close another owner's running Turn.
+        let idle_session = self.session_id.clone().filter(|_| !self.in_flight);
         let handle = tokio::spawn(async move {
-            let result =
-                close_session_and_shutdown(client, session_id, closing_session_id.clone()).await;
-            if tx.send(result).await.is_err() {
-                error!(
-                    session_id = %closing_session_id,
-                    "failed to deliver close session result to TUI task"
-                );
+            let close = match idle_session {
+                Some(id) => client.close_session(&id).await,
+                None => Ok(()),
+            };
+            let shutdown = client.shutdown().await;
+            let update = crate::types::ShutdownUpdate { close, shutdown };
+            if tx.send(update).await.is_err() {
+                error!("failed to deliver shutdown result to TUI task");
             }
         });
-        self.pending_close_task = Some(handle);
+        self.pending_shutdown_task = Some(handle);
         Ok(())
     }
 
@@ -799,9 +795,9 @@ impl TuiApp {
         Ok(())
     }
 
-    pub(crate) fn can_force_close(&self) -> bool {
-        self.close_started_at
-            .map(|started_at| started_at.elapsed() >= SESSION_CLOSE_FORCE_TIMEOUT)
+    pub(crate) fn can_force_shutdown(&self) -> bool {
+        self.shutdown_started_at
+            .map(|started_at| started_at.elapsed() >= SHUTDOWN_FORCE_TIMEOUT)
             .unwrap_or(false)
     }
 }
@@ -814,36 +810,4 @@ fn command_should_enter_transcript(command_line: &str) -> bool {
         .next()
         .unwrap_or_default();
     !matches!(command, "sessions" | "s")
-}
-
-async fn close_session_and_shutdown(
-    client: Arc<dyn GatewayClient>,
-    session_id: Option<String>,
-    fallback_session_id: String,
-) -> SessionCloseUpdate {
-    let close_result = if let Some(session_id) = session_id.as_deref() {
-        client
-            .close_session(session_id)
-            .await
-            .map(|_| session_id.to_string())
-    } else {
-        Ok(fallback_session_id)
-    };
-    let shutdown_result = client.shutdown().await;
-    let client_shutdown_completed = shutdown_result.is_ok();
-    let result = match (close_result, shutdown_result) {
-        (Ok(session_id), Ok(())) => Ok(session_id),
-        (Err(error), Ok(())) => Err(error),
-        (Ok(_), Err(error)) => Err(error),
-        (Err(close_error), Err(shutdown_error)) => Err(TalosError::internal(
-            "Close session failed; shutdown failed; technical details were withheld.",
-        )
-        .context(format!(
-            "close session failed: {close_error}; shutdown failed: {shutdown_error}"
-        ))),
-    };
-    SessionCloseUpdate {
-        result,
-        client_shutdown_completed,
-    }
 }

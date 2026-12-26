@@ -9,7 +9,7 @@ const ownerKey = workspaceOwnerKey(owner);
 const computer = (nodeId: string) => ({ kind: "computer" as const, nodeId });
 const key = (nodeId: string) => workspaceWindowKey(computer(nodeId));
 beforeEach(() => {
-  useAppStore.getState().setConnection({ userId: "workspace-review", controlPlaneEndpoint: "http://localhost:8080" });
+  useAppStore.getState().setConnection({ userId: "workspace-review", connectionsEndpoint: "http://localhost:8080" });
   useAppStore.setState({ desktopBrowser: null, workspaceFocusRevision: 0, workspaceOwner: null, workspaceSnapshots: {}, workspaceWindows: [], workspaceActiveKey: null, workspaceOpen: false, workspaceExpanded: false });
   useAppStore.getState().setWorkspaceContext(owner, true);
 });
@@ -60,7 +60,7 @@ it("retires every descriptor on account or endpoint changes, but not credential 
   store.setConnection({ authToken: "rotation" });expect(useAppStore.getState().workspaceWindows).toHaveLength(1);
   store.setConnection({ userId: "other-account" });expect(useAppStore.getState().workspaceWindows).toHaveLength(0);
   store.openWorkspaceWindow({ kind: "file", fileId: "private" });
-  store.setConnection({ controlPlaneEndpoint: "http://localhost:8081" });
+  store.setConnection({ connectionsEndpoint: "http://localhost:8081" });
   expect(useAppStore.getState()).toMatchObject({ workspaceWindows: [], workspaceActiveKey: null, workspaceOpen: false, workspaceExpanded: false });
 });
 

@@ -72,7 +72,7 @@ export type ProfileDailyUsage = { date: string, usage: TokenUsage, usageAvailabl
 
 export type ProfileModelUsage = { modelRef: ModelRef, turnCount: number, usage: TokenUsage, usageAvailable: boolean, };
 
-export type SessionListRequest = { includeAgentIdentity?: boolean, agentId?: string | null,
+export type SessionListRequest = { providerKind?: AgentProviderKind | null, boundAgentId?: string | null,
 /**
  * Omitted or null preserves the existing target selection.
  */
@@ -83,7 +83,7 @@ export type SessionListEntry = {
  * Includes running, waiting-for-input and cancelling Turns.
  * False does not assert a successful terminal outcome.
  */
-hasActiveTurn: boolean, agentId?: string | null, nodeId: string, id: string, sessionKind: "standard", title: string, userId: string, sourceType: SessionSourceType, sourceProvider: SessionSourceProvider, modelSelection: ModelSelection, configuredDefaultMode?: UserPermissionMode | null, effectiveMode: UserPermissionMode | null, createdAt: number, lastActivity: number, messageCount: number, usage: SessionUsage, projectId: string | null, currentDirectory: string | null, pinned: boolean, };
+hasActiveTurn: boolean, providerKind: AgentProviderKind, boundAgentId?: string | null, nodeId: string, id: string, sessionKind: "standard", title: string, userId: string, sourceType: SessionSourceType, sourceProvider: SessionSourceProvider, modelSelection: ModelSelection, configuredDefaultMode?: UserPermissionMode | null, effectiveMode: UserPermissionMode | null, createdAt: number, lastActivity: number, messageCount: number, usage: SessionUsage, projectId: string | null, currentDirectory: string | null, pinned: boolean, };
 
 export type SessionListResponse = { sessions: Array<SessionListEntry>, };
 
@@ -91,7 +91,7 @@ export type SessionGetRequest = {
 /**
  * Background refreshes may only read an already running execution runtime.
  */
-passive?: boolean, sessionId: string, includeAgentIdentity?: boolean, };
+passive?: boolean, sessionId: string, };
 
 export type SessionGetResponse = { session: SessionInfo, };
 
@@ -131,7 +131,7 @@ export type SessionRebuildViewRequest = { sessionId: string, };
 
 export type SessionRebuildViewResponse = { session: SessionInfo, };
 
-export type SessionInfo = { agentId?: string | null, nodeId: string, id: string, sessionKind: "standard", title: string, userId: string, sourceType: SessionSourceType, sourceProvider: SessionSourceProvider, modelSelection: ModelSelection, configuredDefaultMode?: UserPermissionMode | null, effectiveMode: UserPermissionMode | null, createdAt: number, lastActivity: number, messageCount: number, usage: SessionUsage, projectId: string | null, currentDirectory: string | null, pinned: boolean, };
+export type SessionInfo = { providerKind: AgentProviderKind, boundAgentId?: string | null, nodeId: string, id: string, sessionKind: "standard", title: string, userId: string, sourceType: SessionSourceType, sourceProvider: SessionSourceProvider, modelSelection: ModelSelection, configuredDefaultMode?: UserPermissionMode | null, effectiveMode: UserPermissionMode | null, createdAt: number, lastActivity: number, messageCount: number, usage: SessionUsage, projectId: string | null, currentDirectory: string | null, pinned: boolean, };
 
 export type SessionUsage = { tokens: TokenUsage, context: ContextUsage | null, };
 
@@ -481,9 +481,9 @@ export type GitPlacement = { "kind": "checkoutBranch", name: string, } | { "kind
 
 export type StartTurnRequest = {
 /**
- * Explicit Agent on the selected Computer when creating a Session; immutable thereafter.
+ * Explicit execution Provider when creating an ordinary Session; omitted for dedicated Agent first Turn or continuation.
  */
-agentId?: string | null,
+providerKind?: AgentProviderKind | null,
 /**
  * Omitted or null preserves the existing target selection.
  */
@@ -545,9 +545,9 @@ export type RecoverTimelineRequest = { sessionId: string, afterEventId: string |
 
 export type TurnCommandStatus = "pending" | "accepted" | "failed" | "failedNoFirstEvent";
 
-export type SessionSourceType = "http" | "desktop" | "im" | "cli" | "ws" | "system";
+export type SessionSourceType = "http" | "desktop" | "cli" | "ws" | "system";
 
-export type SessionSourceProvider = "http" | "sdk" | "cli" | "telegram" | "web_socket" | "system";
+export type SessionSourceProvider = "http" | "sdk" | "cli" | "web_socket" | "system";
 
 export type TalosSessionEnvironment = { directory: string, connection_mode: TalosConnectionMode, };
 
@@ -1457,7 +1457,13 @@ export type SubscriptionTerminatedEvent = { reason: SubscriptionTerminatedReason
 
 export type SubscriptionTerminatedReason = "completed" | "interrupted" | "server_shutdown" | "session_deleted" | "lagged" | "slow_consumer";
 
-export type ServerNotification = { "method": "session/activeTurnChanged", "params": SessionActiveTurnChangedNotification } | { "method": "initialized", "params": InitializedNotification } | { "method": "timeline/turn/started", "params": TimelineEventNotification } | { "method": "timeline/message/started", "params": TimelineEventNotification } | { "method": "timeline/message/block/started", "params": TimelineEventNotification } | { "method": "timeline/message/block/delta", "params": TimelineEventNotification } | { "method": "timeline/message/block/completed", "params": TimelineEventNotification } | { "method": "timeline/message/snapshot", "params": TimelineEventNotification } | { "method": "timeline/message/completed", "params": TimelineEventNotification } | { "method": "timeline/waiting_for_input", "params": TimelineEventNotification } | { "method": "timeline/metrics/updated", "params": TimelineEventNotification } | { "method": "timeline/turn/completed", "params": TimelineEventNotification } | { "method": "timeline/turn/failed", "params": TimelineEventNotification } | { "method": "timeline/systemNotice", "params": TimelineEventNotification } | { "method": "subscription/terminated", "params": SubscriptionTerminatedNotification } | { "method": "messageQueue/changed", "params": MessageQueueChangedNotification } | { "method": "automation/changed", "params": AutomationChangedNotification } | { "method": "desktop/computer/failed", "params": ApiError } | { "method": "desktop/computer/ready" };
+export type SubscribedActiveTurnChanged = { subscriptionId: string, sessionId: string, state: SessionActiveTurnStatus, };
+
+export type SubscribedMessageQueueChanged = { subscriptionId: string, sessionId: string, revision: number, };
+
+export type SubscribedAutomationChanged = { subscriptionId: string, sessionId: string, };
+
+export type ServerNotification = { "method": "session/activeTurnChanged", "params": SubscribedActiveTurnChanged } | { "method": "initialized", "params": InitializedNotification } | { "method": "timeline/turn/started", "params": TimelineEventNotification } | { "method": "timeline/message/started", "params": TimelineEventNotification } | { "method": "timeline/message/block/started", "params": TimelineEventNotification } | { "method": "timeline/message/block/delta", "params": TimelineEventNotification } | { "method": "timeline/message/block/completed", "params": TimelineEventNotification } | { "method": "timeline/message/snapshot", "params": TimelineEventNotification } | { "method": "timeline/message/completed", "params": TimelineEventNotification } | { "method": "timeline/waiting_for_input", "params": TimelineEventNotification } | { "method": "timeline/metrics/updated", "params": TimelineEventNotification } | { "method": "timeline/turn/completed", "params": TimelineEventNotification } | { "method": "timeline/turn/failed", "params": TimelineEventNotification } | { "method": "timeline/systemNotice", "params": TimelineEventNotification } | { "method": "subscription/terminated", "params": SubscriptionTerminatedNotification } | { "method": "messageQueue/changed", "params": SubscribedMessageQueueChanged } | { "method": "automation/changed", "params": SubscribedAutomationChanged } | { "method": "desktop/computer/failed", "params": ApiError } | { "method": "desktop/computer/ready" };
 
 export type InitializedNotification = { protocol_version: ProtocolVersion, };
 

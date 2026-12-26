@@ -43,6 +43,7 @@ import json
 import os
 
 payload = {
+    "providerKind": "kernel",
     "modelSelection": {
         "modelRef": {
             "provider": os.environ["PRIMARY_PROVIDER"],
@@ -247,7 +248,7 @@ description: Durable memories formed for {os.environ["MEMORY_DATE"]}.
 tags: [talos, dream-memory]
 status: stable
 generated:
-  by: talos-agent/default
+  by: user:anonymous
   at: "{generated_at}"
 ---
 

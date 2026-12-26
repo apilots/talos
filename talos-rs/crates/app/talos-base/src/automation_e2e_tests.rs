@@ -196,7 +196,7 @@ async fn run(finish: Finish) {
     let session = uuid::Uuid::new_v4().to_string();
     client
         .start_turn(StartTurnRequest {
-            agent_id: None,
+            provider_kind: Some(talos_types::AgentProviderKind::Kernel),
             git_placement: None,
             node_id: None,
             session_id: session.clone(),

@@ -5,12 +5,11 @@ use super::{
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-#[cfg(feature = "server")]
+#[cfg(all(feature = "server", feature = "relay-client"))]
 use std::sync::Arc;
 use talos_config::{
     AgentDefinitionConfig, AgentProviderConfig, Config, ProviderModelConfig, TalosPaths,
 };
-use talos_service::coordinator::AgentCoordinator;
 use tokio::time::Duration;
 
 #[path = "upload_process_test.rs"]
@@ -95,7 +94,6 @@ fn desktop_uses_turn_scoped_ownership() {
         super::desktop_session_options().session_ownership,
         Some(super::SessionOwnershipPolicy {
             kind: talos_error::SessionOwnerKind::Desktop,
-            scan_scope: agent_protocol::SessionScanScope::All,
         }),
     );
 }
@@ -187,7 +185,6 @@ fn apply_runtime_options_updates_gateway_and_logging() {
         port: Some(18080),
         logging_stdout: Some(false),
         auth_disabled: None,
-        enable_channels: None,
         webui_dir: None,
         session_ownership: None,
         computer_registration: Default::default(),
@@ -346,7 +343,6 @@ async fn application_runtime_registers_configured_default_agent() {
     config.llm.anthropic.models = vec![provider_model("global-model")];
     config.agent.agents = vec![AgentDefinitionConfig {
         conversation_session_id: None,
-        revision: 1,
         workspace_scope: Default::default(),
         id: "reviewer".to_string(),
         name: "Reviewer".to_string(),
@@ -362,8 +358,13 @@ async fn application_runtime_registers_configured_default_agent() {
         .expect("runtime should build with configured agent");
 
     runtime
-        .coordinator
-        .ensure_new_session_eligible("reviewer", "user", None)
+        .service
+        .ensure_new_session_eligible(
+            &talos_service::Actor::regular("user"),
+            talos_types::AgentProviderKind::Kernel,
+            Some("reviewer"),
+            None,
+        )
         .await
         .expect("configured agent should be eligible for new sessions");
     runtime.shutdown().await.unwrap();
@@ -371,7 +372,7 @@ async fn application_runtime_registers_configured_default_agent() {
 }
 
 #[tokio::test]
-async fn application_runtime_routes_new_sessions_to_enabled_agent_and_keeps_disabled_route() {
+async fn application_runtime_checks_agent_eligibility_explicitly() {
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "runtime-disabled-agent");
     config.gateway.auth = false;
@@ -381,7 +382,6 @@ async fn application_runtime_routes_new_sessions_to_enabled_agent_and_keeps_disa
     config.agent.agents = vec![
         AgentDefinitionConfig {
             conversation_session_id: None,
-            revision: 1,
             workspace_scope: Default::default(),
             id: "disabled".to_string(),
             name: "Disabled".to_string(),
@@ -391,7 +391,6 @@ async fn application_runtime_routes_new_sessions_to_enabled_agent_and_keeps_disa
         },
         AgentDefinitionConfig {
             conversation_session_id: None,
-            revision: 1,
             workspace_scope: Default::default(),
             id: "enabled".to_string(),
             name: "Enabled".to_string(),
@@ -407,17 +406,34 @@ async fn application_runtime_routes_new_sessions_to_enabled_agent_and_keeps_disa
         .await
         .expect("runtime should build with enabled agent");
 
-    let selection = talos_service::coordinator::AgentSelectionParams::for_session_source(
-        talos_types::talos::SessionSource::sdk(),
-        "user".into(),
-    );
-    assert_eq!(
-        runtime.coordinator.resolve_agent(selection).await.unwrap(),
-        "enabled"
-    );
+    runtime
+        .service
+        .ensure_new_session_eligible(
+            &talos_service::Actor::regular("user"),
+            talos_types::AgentProviderKind::Kernel,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    runtime
+        .service
+        .ensure_new_session_eligible(
+            &talos_service::Actor::regular("user"),
+            talos_types::AgentProviderKind::Kernel,
+            Some("enabled"),
+            None,
+        )
+        .await
+        .unwrap();
     let err = runtime
-        .coordinator
-        .ensure_new_session_eligible("disabled", "user", None)
+        .service
+        .ensure_new_session_eligible(
+            &talos_service::Actor::regular("user"),
+            talos_types::AgentProviderKind::Kernel,
+            Some("disabled"),
+            None,
+        )
         .await
         .unwrap_err();
     assert!(err.is_code(talos_error::ErrorCode::Conflict));
@@ -507,21 +523,23 @@ async fn server_without_connections_enforces_runtime_eligibility_and_history() {
         .conversation_session_id
         .clone()
         .expect("created agent should have fixed conversation");
-    let start_req = |agent_id: Option<&str>, node_id: Option<&str>, sid: &str| StartTurnRequest {
-        agent_id: agent_id.map(str::to_owned),
-        git_placement: None,
-        node_id: node_id.map(str::to_owned),
-        session_id: sid.to_owned(),
-        input: talos_agent_api::AgentUserInput {
-            content: vec![talos_types::AgentUserContent::Text {
-                text: "hello".into(),
-            }],
-        },
-        model_selection: None,
-        user_permission_mode: None,
-        project_id: None,
-        current_directory: None,
-        client_request_id: None,
+    let start_req = |provider_kind: Option<AgentProviderKind>, node_id: Option<&str>, sid: &str| {
+        StartTurnRequest {
+            provider_kind,
+            git_placement: None,
+            node_id: node_id.map(str::to_owned),
+            session_id: sid.to_owned(),
+            input: talos_agent_api::AgentUserInput {
+                content: vec![talos_types::AgentUserContent::Text {
+                    text: "hello".into(),
+                }],
+            },
+            model_selection: None,
+            user_permission_mode: None,
+            project_id: None,
+            current_directory: None,
+            client_request_id: None,
+        }
     };
 
     // Foreign-target request fails before creating a Session.
@@ -530,7 +548,7 @@ async fn server_without_connections_enforces_runtime_eligibility_and_history() {
         .start_turn(
             &alice,
             talos_types::talos::SessionSource::http(),
-            start_req(Some("reviewer"), Some("foreign-computer"), &session_id),
+            start_req(None, Some("foreign-computer"), &session_id),
             None,
         )
         .await
@@ -549,7 +567,7 @@ async fn server_without_connections_enforces_runtime_eligibility_and_history() {
         .start_turn(
             &alice,
             talos_types::talos::SessionSource::http(),
-            start_req(Some("reviewer"), Some(LOCAL_COMPUTER_ID), &session_id),
+            start_req(None, Some(LOCAL_COMPUTER_ID), &session_id),
             None,
         )
         .await
@@ -567,7 +585,8 @@ async fn server_without_connections_enforces_runtime_eligibility_and_history() {
         .unwrap()
         .unwrap_or_else(|| session_record.user_id.clone());
     let session_context = agent_protocol::AgentSessionContext::from_saved_ids(
-        session_record.agent_id.clone(),
+        session_record.provider_kind,
+        session_record.bound_agent_id.clone(),
         session_record.id.clone(),
         session_record.workspace_id.clone(),
         workspace_user_id,
@@ -581,18 +600,21 @@ async fn server_without_connections_enforces_runtime_eligibility_and_history() {
                 .unwrap()
                 .active_turn
                 .is_none();
-            let handoff_ready = runtime
-                .coordinator
-                .read_session_execution_state(session_context.clone())
-                .await
-                .unwrap()
-                .is_some_and(|state| {
-                    state.handoff_ready
-                        && state.active_turn.is_none()
-                        && state.history_cursor.completed_turn_id.as_deref()
-                            == Some(first_turn.turn_id.as_str())
-                });
-            if active_cleared && handoff_ready {
+            let store = runtime
+                .execution
+                .as_ref()
+                .expect("execution runtime")
+                .execution_store();
+            let state = match store.saved_session(&session_context).await.unwrap() {
+                Some(saved) => store.execution_state(&saved).await.unwrap(),
+                None => None,
+            };
+            let settled = state.is_some_and(|state| {
+                state.active_turn.is_none()
+                    && state.history_cursor.completed_turn_id.as_deref()
+                        == Some(first_turn.turn_id.as_str())
+            });
+            if active_cleared && settled {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -613,7 +635,7 @@ async fn server_without_connections_enforces_runtime_eligibility_and_history() {
         .start_turn(
             &bob,
             talos_types::talos::SessionSource::http(),
-            start_req(Some("reviewer"), Some(LOCAL_COMPUTER_ID), &session_id),
+            start_req(None, Some(LOCAL_COMPUTER_ID), &session_id),
             None,
         )
         .await
@@ -643,8 +665,13 @@ async fn server_without_connections_enforces_runtime_eligibility_and_history() {
         .await
         .unwrap();
     assert!(runtime
-        .coordinator
-        .ensure_new_session_eligible("reviewer", "alice", Some(LOCAL_COMPUTER_ID))
+        .service
+        .ensure_new_session_eligible(
+            &alice,
+            AgentProviderKind::Kernel,
+            Some("reviewer"),
+            Some(LOCAL_COMPUTER_ID),
+        )
         .await
         .unwrap_err()
         .is_code(talos_error::ErrorCode::Conflict));
@@ -653,11 +680,7 @@ async fn server_without_connections_enforces_runtime_eligibility_and_history() {
         .start_turn(
             &alice,
             talos_types::talos::SessionSource::http(),
-            start_req(
-                Some("reviewer"),
-                Some(LOCAL_COMPUTER_ID),
-                "new-disabled-reviewer-session",
-            ),
+            start_req(None, Some(LOCAL_COMPUTER_ID), &session_id),
             None,
         )
         .await
@@ -676,13 +699,17 @@ async fn server_without_connections_enforces_runtime_eligibility_and_history() {
         .start_turn(
             &alice,
             talos_types::talos::SessionSource::http(),
-            start_req(Some("other-agent"), Some(LOCAL_COMPUTER_ID), &session_id),
+            start_req(
+                Some(AgentProviderKind::Codex),
+                Some(LOCAL_COMPUTER_ID),
+                &session_id,
+            ),
             None,
         )
         .await
         .unwrap_err()
         .is_code(talos_error::ErrorCode::InvalidRequest));
-    // Omitting agent_id on the existing Session preserves its `reviewer` binding
+    // Omitting providerKind on the existing Session preserves its `reviewer` binding
     // (failing because `reviewer` is disabled) instead of silently switching.
     let err = runtime
         .service
@@ -705,8 +732,9 @@ async fn server_without_connections_enforces_runtime_eligibility_and_history() {
             .await
             .unwrap()
             .unwrap()
-            .agent_id,
-        "reviewer"
+            .bound_agent_id
+            .as_deref(),
+        Some("reviewer")
     );
 
     // Retire `reviewer` and verify the historical Session remains readable by its owner.
@@ -722,8 +750,8 @@ async fn server_without_connections_enforces_runtime_eligibility_and_history() {
         .await
         .unwrap();
     assert!(runtime
-        .coordinator
-        .ensure_new_session_eligible("reviewer", "alice", None)
+        .service
+        .ensure_new_session_eligible(&alice, AgentProviderKind::Kernel, Some("reviewer"), None)
         .await
         .unwrap_err()
         .is_code(talos_error::ErrorCode::ResourceNotFound));

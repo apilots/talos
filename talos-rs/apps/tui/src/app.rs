@@ -60,6 +60,7 @@ impl TuiApp {
             rendered_chat_cache_key: None,
             chat_content_rect: None,
             chat_viewport_height: 0,
+            foreground_automation: Default::default(),
             automation_snapshot: None,
             automation_error: None,
             automation_edit: None,
@@ -95,8 +96,8 @@ impl TuiApp {
             pending_command_task: None,
             pending_session_usage_refresh: None,
             pending_session_usage_refresh_task: None,
-            pending_close_update: None,
-            pending_close_task: None,
+            pending_shutdown_update: None,
+            pending_shutdown_task: None,
             active_stream_turn_id: None,
             last_stream_sequence: None,
             last_stream_event_id: None,
@@ -119,10 +120,9 @@ impl TuiApp {
             skill_suggestions: Vec::new(),
             skill_autocomplete_selected: 0,
             selected_skills: Vec::new(),
-            close_in_progress: false,
-            close_started_at: None,
-            close_slow_notice_reported: false,
-            closing_session_id: None,
+            shutdown_in_progress: false,
+            shutdown_started_at: None,
+            shutdown_slow_notice_reported: false,
             client_shutdown_completed: false,
             force_exit_without_shutdown: false,
             should_exit: false,
@@ -316,11 +316,17 @@ impl TuiApp {
     }
 
     pub(crate) fn apply_session_snapshot(&mut self, session: &SessionInfo) {
-        // Patch responses omit the Agent ID. Keep the selected route within this Session.
-        if self.session_id.as_deref() != Some(session.id.as_str()) || session.agent_id.is_some() {
-            self.model_request.agent_id = session.agent_id.clone();
+        if let Some(agent_id) = &session.bound_agent_id {
+            self.model_request.provider_kind = None;
+            self.model_request.agent_id = Some(agent_id.clone());
+        } else {
+            self.model_request.provider_kind = Some(session.provider_kind);
+            self.model_request.agent_id = None;
         }
         self.model_request.node_id = Some(session.node_id.clone());
+        if self.session_id.as_deref() != Some(session.id.as_str()) {
+            self.foreground_automation = Default::default();
+        }
         self.session_id = Some(session.id.clone());
         self.set_current_model_selection(&session.model_selection);
         self.native_session = session.model_selection.agent_options.is_some();

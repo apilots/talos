@@ -151,9 +151,9 @@ def run(cluster):
     second = None
     try:
         initial = first.call('desktop/computerIdentity')
-        require(initial['nodeId'] == 'local' and initial['controlPlaneEndpoint'] == cluster.ingress,
+        require(initial['nodeId'] == 'local' and initial['connectionsEndpoint'] == cluster.ingress,
                 'Fresh Desktop must expose its unregistered identity and configured Server')
-        require(initial['controlPlaneTrustedCaPem'] == cluster.cert.read_text(), 'Desktop omitted its public trust roots')
+        require(initial['connectionsTrustedCaPem'] == cluster.cert.read_text(), 'Desktop omitted its public trust roots')
         require(initial['systemInfo']['architecture'] and initial['systemInfo']['logicalCpuCount'] > 0,
                 'Desktop omitted its local system information')
         first.login('alice')

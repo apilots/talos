@@ -9,11 +9,16 @@ from pathlib import Path
 import socket
 import ssl
 import subprocess
+import sys
 import threading
 import time
 from typing import Any
 import urllib.error
 import urllib.request
+
+
+# Never prompt for the developer's macOS keychain in a disposable browser home.
+MACOS_BROWSER_FLAGS = ("--use-mock-keychain", "--password-store=basic") if sys.platform == "darwin" else ()
 
 
 def allocate_ephemeral_port() -> int:

@@ -61,6 +61,7 @@ export interface ChatSlice {
       Pick<
         StreamSessionState,
         | "isStreaming"
+        | "error"
         | "historyGeneration"
         | "serverHistoryGeneration"
         | "automationInput"

@@ -7,6 +7,7 @@ import uuid
 from playwright.sync_api import expect, sync_playwright
 
 import fixture
+from e2e_net import MACOS_BROWSER_FLAGS
 from lifecycle import own_process
 from native_engine import stop_owned
 from workspace_resources.desktop_runtime import cdp_ready, prepare_entry, prepare_renderer
@@ -37,6 +38,7 @@ def drive_turn(page, mode, navigate, filled, click):
     session = str(uuid.uuid4())
     prompt = f'Fill and submit the {mode} browser fixture.'
     fixture.data(page.evaluate("""params => window.talos.invoke('turn/start', params)""", {
+        'providerKind': 'kernel',
         'nodeId': 'local', 'sessionId': session, 'clientRequestId': str(uuid.uuid4()),
         'input': {'content': [{'type': 'text', 'text': prompt}]},
         'modelSelection': {'modelRef': {'provider': fixture.MODEL_PROVIDER, 'id': fixture.MODEL['id']},
@@ -81,7 +83,7 @@ def exercise_panel(home, electron, env, mock):
     renderer = prepare_renderer(home, fixture.REPORT)
     port = fixture.free_port()
     endpoint = f'http://127.0.0.1:{port}'
-    process = subprocess.Popen([str(electron), str(prepare_entry(home)), f'--remote-debugging-port={port}'],
+    process = subprocess.Popen([str(electron), *MACOS_BROWSER_FLAGS, str(prepare_entry(home)), f'--remote-debugging-port={port}'],
         env=dict(env, TALOS_DESKTOP_RENDERER_URL=renderer.as_uri()), start_new_session=True)
     own_process(process)
     try:

@@ -51,6 +51,11 @@ impl TuiApp {
             }
             match client.get_session_history(&session_id).await {
                 Ok(history) => {
+                    if !self.native_session {
+                        for turn in &history.data {
+                            self.foreground_automation.settle_queued(turn);
+                        }
+                    }
                     self.reset_chat_surface();
                     self.replay_history_snapshot(history);
                     self.session_history_expired = false;
@@ -175,11 +180,19 @@ impl TuiApp {
             return false;
         };
         let request = MessageQueueAddRequest {
-            session_id,
+            session_id: session_id.clone(),
             input: build_terminal_input(message, &skills, file_ids),
         };
         match client.add_queued_message(request).await {
-            Ok(queue) => {
+            Ok((queue, receipt)) => {
+                if let (Some(id), Some(mode)) = (
+                    receipt,
+                    crate::automation::foreground::selected_mode(&skills),
+                ) {
+                    self.message_queue_turn_reconcile_pending |=
+                        !queue.messages.iter().any(|message| message.id == id);
+                    self.foreground_automation.queue(session_id, id, mode);
+                }
                 self.apply_message_queue(queue);
                 true
             }
@@ -312,11 +325,14 @@ impl TuiApp {
         match client
             .delete_queued_message(MessageQueueDeleteRequest {
                 session_id,
-                message_id,
+                message_id: message_id.clone(),
             })
             .await
         {
-            Ok(queue) => self.apply_message_queue(queue),
+            Ok(queue) => {
+                self.foreground_automation.forget_queued(&message_id);
+                self.apply_message_queue(queue)
+            }
             Err(error) => self.show_message_queue_error(&error),
         }
     }
@@ -566,6 +582,11 @@ impl TuiApp {
                 {
                     active = None;
                 }
+                if !self.native_session {
+                    for turn in &history.data {
+                        self.foreground_automation.settle_queued(turn);
+                    }
+                }
                 self.reset_chat_surface();
                 let item_count = self.replay_history_snapshot(history);
                 if let Some(subscription) = self.session_subscription.as_mut() {
@@ -584,11 +605,17 @@ impl TuiApp {
             }
             if let Some(active) = active {
                 self.refresh_automation().await;
-                let turn_id = active.identity.turn_id;
+                let turn_id = active.identity.turn_id.clone();
                 let receiver = client
                     .observe_turn(&session_id, Some(turn_id.clone()), None)
                     .await
                     .map(talos_sdk::TimelineEventStream::into_inner)?;
+                if !self.native_session {
+                    if let Some(id) = &active.initial_message_id {
+                        self.foreground_automation
+                            .accept_queued(&active.identity, id);
+                    }
+                }
                 self.abort_pending_stream_task();
                 self.pending_stream_connect = None;
                 self.pending_stream = Some(receiver);

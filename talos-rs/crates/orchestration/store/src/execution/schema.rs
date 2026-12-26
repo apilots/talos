@@ -66,5 +66,6 @@ async fn check_schema(pool: &SqlitePool) -> TalosResult<()> {
             "Run Upgrade before opening this execution database.",
         ));
     }
-    Ok(())
+    let mut conn = pool.acquire().await.map_err(database_error)?;
+    crate::migration::inspect_embedded_schema_read_only(&mut conn).await
 }

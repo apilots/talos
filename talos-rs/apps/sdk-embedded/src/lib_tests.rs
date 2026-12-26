@@ -5,7 +5,7 @@ use talos_types::{AgentUserContent, AgentUserInput};
 
 fn start_turn_request(current_directory: Option<PathBuf>) -> StartTurnRequest {
     StartTurnRequest {
-        agent_id: None,
+        provider_kind: Some(talos_types::AgentProviderKind::Kernel),
         git_placement: None,
         node_id: None,
         session_id: "session-1".to_string(),

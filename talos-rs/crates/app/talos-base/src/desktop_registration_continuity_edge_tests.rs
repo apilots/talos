@@ -22,8 +22,7 @@ async fn restart_runtime(fixture: &mut DesktopFixture) {
     .unwrap();
     rebuilt.auth_service = Arc::new(TestAuth);
     rebuilt
-        .service
-        .account
+        .gateway
         .set_cloud_session_cache(CloudSessionCache::for_talos_home(fixture.home.path()))
         .unwrap();
     fixture.runtime = rebuilt;
@@ -61,7 +60,7 @@ async fn create_project_and_session(
         actor,
         talos_types::talos::SessionSource::http(),
         talos_types::StartTurnRequest {
-            agent_id: None,
+            provider_kind: Some(talos_types::AgentProviderKind::Kernel),
             git_placement: None,
             node_id: Some(node_id.into()),
             session_id: session_id.into(),
@@ -275,7 +274,7 @@ async fn repeated_registration_removal_and_reenrollment_preserves_business_conti
         &actor,
         talos_types::talos::SessionSource::http(),
         talos_types::StartTurnRequest {
-            agent_id: None,
+            provider_kind: Some(talos_types::AgentProviderKind::Kernel),
             git_placement: None,
             node_id: Some(uuid_3),
             session_id: "repeated-session".into(),
@@ -731,8 +730,8 @@ async fn cross_account_isolation_blocks_other_user_reads_after_removal_and_reenr
         .list_sessions(
             &user_2,
             talos_types::SessionListRequest {
-                include_agent_identity: false,
-                agent_id: None,
+                provider_kind: None,
+                bound_agent_id: None,
                 node_id: None,
                 limit: None,
                 offset: None,

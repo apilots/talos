@@ -122,6 +122,7 @@ fn test_harness(
             args: vec![],
             env: BTreeMap::new(),
             state_root: workspace_root.join(".state"),
+            binding_store: Arc::new(crate::InMemoryAcpBindingStore::new()),
             attachment_reader: Arc::new(|_| {
                 Err(TalosError::new(ErrorCode::InvalidRequest, "unused"))
             }),
@@ -138,7 +139,8 @@ fn test_harness(
             user_id: "user-1".into(),
             root: workspace_root,
         },
-        agent_id: "agent-1".into(),
+        provider_kind: talos_types::AgentProviderKind::Codex,
+        bound_agent_id: Some("agent-1".into()),
         session_id: "session-1".into(),
         definition: None,
     };

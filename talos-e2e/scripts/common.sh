@@ -636,9 +636,11 @@ message_payload["sessionId"] = os.environ["SESSION_ID"]
 payload_path = Path(os.environ["SESSION_PAYLOAD_PATH"])
 if payload_path.is_file():
     session_payload = json.loads(payload_path.read_text())
-    for key in ("modelSelection", "userPermissionMode", "projectId", "currentDirectory", "clientRequestId"):
+    for key in ("providerKind", "modelSelection", "userPermissionMode", "projectId", "currentDirectory", "clientRequestId"):
         if key in session_payload and message_payload.get(key) is None:
             message_payload[key] = session_payload[key]
+if message_payload.get("providerKind") is None:
+    message_payload["providerKind"] = "kernel"
 
 print(json.dumps(message_payload, ensure_ascii=False, separators=(",", ":")))
 PY

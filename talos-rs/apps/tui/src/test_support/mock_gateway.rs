@@ -18,6 +18,10 @@ impl TestTuiAppExt for TuiApp {
 pub(crate) struct MockGatewayState {
     pub(crate) automation: Option<talos_sdk::SessionAutomationSnapshot>,
     pub(crate) automation_reads: usize,
+    pub(crate) advance_gate: Option<Arc<tokio::sync::Notify>>,
+    pub(crate) advance_error: Option<TalosError>,
+    pub(crate) dispatch_on_add: bool,
+    pub(crate) advances: Vec<(String, talos_sdk::AutomationObjectRef)>,
     pub(crate) automation_requests: Vec<talos_sdk::AutomationRequest>,
     pub(crate) builtin_jobs: Vec<talos_sdk::BuiltinJobInfo>,
     pub(crate) models: Vec<ModelInfo>,
@@ -36,9 +40,11 @@ pub(crate) struct MockGatewayState {
     pub(crate) connect_delay_ms: u64,
     pub(crate) stream_failures_remaining: u8,
     pub(crate) next_start_error: Option<TalosError>,
-    pub(crate) close_session_delay_ms: u64,
-    pub(crate) close_session_error: Option<TalosError>,
+    pub(crate) shutdown_delay_ms: u64,
+    pub(crate) shutdown_error: Option<TalosError>,
     pub(crate) shutdown_calls: usize,
+    pub(crate) closed_sessions: Vec<String>,
+    pub(crate) close_error: Option<TalosError>,
     pub(crate) cancelled_sessions: Vec<String>,
     pub(crate) last_cancelled_turn_id: Option<String>,
     pub(crate) active_turn_id: Option<String>,
@@ -93,7 +99,8 @@ pub(crate) fn mock_model_info(id: &str, context_window: u32) -> ModelInfo {
 impl MockGatewayState {
     pub(super) fn session_info(&self, message_count: u64) -> SessionInfo {
         SessionInfo {
-            agent_id: None,
+            provider_kind: talos_types::AgentProviderKind::Kernel,
+            bound_agent_id: None,
             session_kind: talos_types::SessionKind::Standard,
             node_id: talos_types::LOCAL_COMPUTER_ID.into(),
             id: self.session_id.clone(),
