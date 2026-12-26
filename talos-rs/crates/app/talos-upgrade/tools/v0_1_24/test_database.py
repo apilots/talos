@@ -12,11 +12,12 @@ from database import import_database
 
 
 class NativeImportTests(unittest.TestCase):
-    def test_read_only_history_reopens_with_native_codec(self):
+    def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name).resolve()
-        source, stage = root / "snapshot", root / "stage"
+        source = self.source = root / "snapshot"
+        self.stage = root / "stage"
         (source / "data/worker").mkdir(parents=True)
         with closing(sqlite3.connect(source / "data/worker/execution.sqlite")) as db:
             db.executescript("""
@@ -28,7 +29,8 @@ class NativeImportTests(unittest.TestCase):
             db.executescript("""
                 CREATE TABLE projects(id);
                 CREATE TABLE files(file_id);
-                CREATE TABLE worker_event_projection(product_event_seq, worker_offset);
+                CREATE TABLE worker_event_projection(session_id,history_generation,product_event_seq,worker_offset);
+                CREATE TABLE worker_projection_cursors(session_id,execution_node_id,history_generation,worker_offset);
                 CREATE TABLE profile_turn_usage(id,user_id,usage_kind,session_id,turn_id,last_request_id,
                     model_provider,model_id,input_tokens,output_tokens,total_tokens,reasoning_tokens,
                     cache_creation_input_tokens,cache_read_input_tokens,usage_available,finalized,usage_date,
@@ -73,7 +75,11 @@ class NativeImportTests(unittest.TestCase):
                 (json.dumps(payload),),
             )
             db.commit()
-        report = import_database(source, stage)
+        self.payload = payload
+
+    def test_read_only_history_reopens_with_native_codec(self):
+        stage = self.stage
+        report = import_database(self.source, stage)
         self.assertEqual(report["sessions"]["retired"]["outcome"], "retired")
         self.assertEqual(report["sessions"]["history"]["outcome"], "read_only")
         self.assertEqual(report["pending"], [])
@@ -82,7 +88,7 @@ class NativeImportTests(unittest.TestCase):
             / "data/history"
             / (hashlib.sha256(b"history").hexdigest() + "-0.jsonl")
         )
-        self.assertEqual(json.loads(log.read_bytes())["payload"], payload)
+        self.assertEqual(json.loads(log.read_bytes())["payload"], self.payload)
         with closing(sqlite3.connect(stage / "data/talos.db")) as db:
             self.assertEqual(
                 db.execute("""
@@ -101,4 +107,35 @@ class NativeImportTests(unittest.TestCase):
                         2,
                     )
                 ],
+            )
+
+    def test_remote_nodes_reusing_worker_offset_keep_both_histories(self):
+        with closing(sqlite3.connect(self.source / "data/talos.db")) as db:
+            db.executescript("""
+                UPDATE sessions SET execution_node_id='remote-a' WHERE session_key='history';
+                INSERT INTO sessions VALUES(2,'another','default',NULL,'owner','default','remote-b',NULL,0,
+                    '{}',NULL,NULL,1,3,NULL,1,'cli','cli','Another',0,NULL,NULL);
+                INSERT INTO agent_events
+                    SELECT 11,'another',0,'turn',1,2,3,payload_json FROM agent_events WHERE event_seq=10;
+                INSERT INTO worker_projection_cursors VALUES
+                    ('history','remote-a',0,1),('another','remote-b',0,1);
+                INSERT INTO worker_event_projection VALUES
+                    ('history',0,10,1),('another',0,11,1);
+            """)
+        report = import_database(self.source, self.stage)
+        for key in ("history", "another"):
+            session = report["sessions"][key]
+            self.assertEqual(session["outcome"], "read_only")
+            self.assertEqual(session["history_events"], 1)
+            self.assertEqual(
+                session["reasons"], ["remote history only; verify provider provenance"]
+            )
+        with closing(sqlite3.connect(self.stage / "data/talos.db")) as db:
+            self.assertEqual(
+                db.execute("""
+                    SELECT s.session_key,s.read_only,t.persisted_at,e.message_id
+                    FROM sessions s JOIN execution_events e ON e.session_id=s.session_key
+                    JOIN timeline t ON t.execution_event_offset=e.event_offset AND t.session_id=e.session_id
+                    ORDER BY t.event_seq""").fetchall(),
+                [("history", 1, 2, "message"), ("another", 1, 3, "message")],
             )

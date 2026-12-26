@@ -111,12 +111,24 @@ def same_projection(a, b):
 
 def import_execution(db, source, codec, worker, entry):
     key, gen = worker["session_id"], worker["generation"]
+    # The legacy projection has no node column. Its Session and generation cursor
+    # must both identify this embedded journal before interpreting worker offsets.
+    cursor = db.execute(
+        """SELECT c.worker_offset FROM prod.worker_projection_cursors c
+           JOIN prod.sessions s ON s.session_key=c.session_id
+             AND s.history_generation=c.history_generation AND s.execution_node_id=c.execution_node_id
+           WHERE c.session_id=? AND c.history_generation=? AND c.execution_node_id='embedded'""",
+        (key, gen),
+    ).fetchone()
+    if not cursor:
+        raise Pending("execution cursor")
     name = hashlib.sha256(key.encode()).hexdigest() + f"-{gen}.jsonl"
     path = source / "data/worker/execution.sqlite.history" / name
     if not path.is_file() or path.is_symlink():
         raise Pending("missing execution log")
     batch = []
-    end = count = offset = mismatches = pos = 0
+    end = offset = mismatches = pos = 0
+    projections = []
     ranges = []
     origins = {}
     for (admission,) in db.execute(
@@ -195,7 +207,7 @@ def import_execution(db, source, codec, worker, entry):
                 ranges.append((pos, len(record), offset))
             pos += len(record) + 1
             batch.append(record)
-            count += 1
+            projections.append((row["event_seq"], offset))
             if len(batch) >= 1024:
                 end = append(codec, key, gen, end, batch)
         end = append(codec, key, gen, end, batch)
@@ -203,12 +215,7 @@ def import_execution(db, source, codec, worker, entry):
     if mismatches:
         entry["fingerprint_conflicts"] = mismatches
         raise Pending("projection fingerprint")
-    cursor = db.execute(
-        "SELECT worker_offset FROM prod.worker_projection_cursors WHERE session_id=? "
-        "AND history_generation=? AND execution_node_id='embedded'",
-        (key, gen),
-    ).fetchone()
-    if not cursor or cursor[0] != offset or stream_end != worker["log_end"]:
+    if cursor[0] != offset or stream_end != worker["log_end"]:
         raise Pending("execution cursor")
     db.execute(
         """INSERT INTO execution_events SELECT e.*,e.settlement_json IS NOT NULL,0
@@ -228,7 +235,9 @@ def import_execution(db, source, codec, worker, entry):
         "UPDATE sessions SET log_end=?,memory_processed_until=?,delivered_offset=? WHERE session_key=?",
         (end, worker["memory_processed_until"], offset, key),
     )
-    entry["projected_events"] = count
+    # Keep these mappings inside the same Session savepoint as the indexed events.
+    db.executemany("INSERT INTO projected VALUES(?,?)", projections)
+    entry["projected_events"] = len(projections)
 
 
 def index(payload):

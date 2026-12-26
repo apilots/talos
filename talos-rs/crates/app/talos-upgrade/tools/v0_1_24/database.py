@@ -536,9 +536,6 @@ def convert(db, source, stage, codec):
     db.execute(
         "CREATE TEMP TABLE projected(product_seq INTEGER PRIMARY KEY,event_offset INTEGER UNIQUE)"
     )
-    db.execute(
-        "INSERT INTO projected SELECT product_event_seq,worker_offset FROM prod.worker_event_projection"
-    )
     sessions = result["sessions"]
     counts = dict(
         db.execute(
