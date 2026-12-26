@@ -68,29 +68,29 @@ async fn provider_failure_closes_open_output_before_terminal_settlement() {
         ] if completed.block.status == talos_agent_api::AgentMessageBlockStatus::Failed
             && message.status == talos_agent_api::AgentMessageStatus::Failed
     ));
-    if let AgentRunSettlement::Finished { result, .. } = &settlement {
-        let error = result
-            .as_ref()
-            .expect_err("failed settlement retains its cause");
-        let source = std::error::Error::source(error)
-            .and_then(|source| source.downcast_ref::<std::io::Error>())
-            .expect("original Provider source survives terminal settlement");
-        assert_eq!(source.to_string(), "provider transport disconnected");
-        assert_eq!(
-            error.backtrace().status(),
-            std::backtrace::BacktraceStatus::Captured
-        );
-    }
-    assert!(matches!(
-        settlement,
-        AgentRunSettlement::Finished {
-            event: AgentEvent {
-                payload: AgentEventPayload::TurnFailed(_),
+    let AgentRunSettlement::Finished {
+        event:
+            AgentEvent {
+                payload: AgentEventPayload::TurnFailed(failure),
                 ..
             },
-            ..
-        }
-    ));
+        result: Err(error),
+        ..
+    } = settlement
+    else {
+        panic!("provider failure must retain its cause and emit TurnFailed");
+    };
+    assert!(!failure.retryable);
+    assert!(error.is_code(talos_error::ErrorCode::InternalError));
+    assert_eq!(failure.error, error.to_api_error());
+    let source = std::error::Error::source(&error)
+        .and_then(|source| source.downcast_ref::<std::io::Error>())
+        .expect("original Provider source survives terminal settlement");
+    assert_eq!(source.to_string(), "provider transport disconnected");
+    assert_eq!(
+        error.backtrace().status(),
+        std::backtrace::BacktraceStatus::Captured
+    );
 }
 
 #[tokio::test]
@@ -184,7 +184,7 @@ async fn interrupt_wins_over_pending_input_delivery_failure() {
                 ..
             },
             ..
-        } if failure.error.code == talos_error::ErrorCode::Cancelled
+        } if failure.error.code == talos_error::ErrorCode::Cancelled && !failure.retryable
     ));
 }
 

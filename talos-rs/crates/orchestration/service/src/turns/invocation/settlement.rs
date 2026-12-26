@@ -1,4 +1,4 @@
-use agent_protocol::{AgentExecutionSettlement, AgentRunFailure};
+use agent_protocol::AgentExecutionSettlement;
 use std::sync::Arc;
 use talos_agent_api::{
     AgentContinuationRef, AgentEvent, AgentEventPayload, AgentInterruptOutcome,
@@ -54,11 +54,10 @@ pub(super) async fn settle_completed(
 
 pub(super) async fn settle_failure(
     pipeline: &AgentEventPipeline,
-    error: impl Into<AgentRunFailure>,
+    error: talos_error::TalosError,
     observer: Option<TerminalObserver<'_>>,
 ) -> AgentResult<AgentRunSettlement> {
-    let error = error.into();
-    let cancelled = error.error().is_code(talos_error::ErrorCode::Cancelled);
+    let cancelled = error.is_code(talos_error::ErrorCode::Cancelled);
     pipeline
         .close_open_lifecycle(
             if cancelled {
@@ -73,16 +72,15 @@ pub(super) async fn settle_failure(
             },
         )
         .await
-        .inspect_err(|_| talos_logging::report_error(error.error()))?;
-    let product_error = error.clone().into_error();
+        .inspect_err(|_| talos_logging::report_error(&error))?;
     let event = pipeline
         .record(AgentEventPayload::TurnFailed(AgentTurnFailed {
-            error: product_error.to_api_error(),
-            retryable: error.is_retryable(),
+            error: error.to_api_error(),
+            retryable: false,
         }))
         .await
-        .inspect_err(|_| talos_logging::report_error(error.error()))?;
-    finished_settlement(pipeline, event, Err(product_error), observer).await
+        .inspect_err(|_| talos_logging::report_error(&error))?;
+    finished_settlement(pipeline, event, Err(error), observer).await
 }
 
 async fn finished_settlement(

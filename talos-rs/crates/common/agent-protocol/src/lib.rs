@@ -87,7 +87,5 @@ pub use agent_publication::*;
 
 mod attachment;
 pub use attachment::{AttachmentReader, ResolvedAttachment, TurnFileScope};
-mod failure;
-pub use failure::AgentRunFailure;
 mod desktop_transport;
 pub use desktop_transport::{validate_binding, DesktopTransport};
