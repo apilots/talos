@@ -10,7 +10,22 @@ import sys
 
 NUMBERED = re.compile(r"^[0-9]{2}_.+")
 FIELDS = {"commands", "python_modules", "checks", "platforms", "env", "binaries"}
+MODEL_MODES = {"mock", "live_only", "incomplete"}
+RUNTIME_MODEL_MODES = {"mock", "live"}
 CHECKS = {"docker", "cloud", "model", "chrome", "display", "caddy", "connections_image", "server_image", "sandbox", "standalone_docker"}
+
+
+def resolve_model_mode(mode=None):
+    selected = (os.environ.get("TALOS_E2E_MODEL_MODE") if mode is None else mode) or "mock"
+    if selected not in RUNTIME_MODEL_MODES:
+        raise ValueError(f"Unknown model mode: {selected} (expected mock or live)")
+    return selected
+
+
+def case_model_classification(req):
+    if "model" not in req.get("checks", []):
+        return "free"
+    return req.get("model_mode", "incomplete")
 
 
 def discover(root):
@@ -61,11 +76,23 @@ def requirements(root, case):
         if Path(name).name != name or not (folder / name).is_file():
             raise ValueError(f"Unknown case override {name}: {path}")
     result = {**document.get("default", {}), **overrides.get(Path(case).name, {})}
-    if set(result) - FIELDS or any(not isinstance(v, list) or
-            any(not isinstance(item, str) for item in v) for v in result.values()):
+    if set(result) - (FIELDS | {"model_mode"}):
+        raise ValueError(f"Invalid dependency declaration: {path}")
+    if "model_mode" in result and result["model_mode"] not in MODEL_MODES:
+        raise ValueError(f"Invalid model_mode in dependency declaration: {path}")
+    if any(not isinstance(v, list) or any(not isinstance(item, str) for item in v)
+           for k, v in result.items() if k != "model_mode"):
         raise ValueError(f"Invalid dependency declaration: {path}")
     if set(result.get("checks", [])) - CHECKS or set(result.get("binaries", [])) - {"server", "cli", "connections", "app_server", "test_client", "mockllm", "sandbox"}:
         raise ValueError(f"Unknown dependency or binary: {path}")
+    if case_model_classification(result) == "mock":
+        binaries = list(result.get("binaries", []))
+        if resolve_model_mode() == "mock":
+            if "mockllm" not in binaries:
+                binaries.append("mockllm")
+        else:
+            binaries = [b for b in binaries if b != "mockllm"]
+        result["binaries"] = binaries
     return result
 
 
@@ -81,7 +108,7 @@ def executable(name):
     return bool(shutil.which(name))
 
 
-def check_dependency(kind, value, root):
+def check_dependency(kind, value, root, model_mode="mock"):
     if kind == "commands":
         return None if executable(value) else f"install executable {value}"
     if kind == "python_modules":
@@ -90,12 +117,33 @@ def check_dependency(kind, value, root):
         return None if os.environ.get(value) else f"set {value} (value is never printed)"
     if kind == "platforms":
         return None if platform.system() in value.split(",") else f"requires platform {value}; current {platform.system()}"
+    if kind == "model_mode":
+        if value == "live_only":
+            return "case requires live model execution; rerun with --model-mode live (or TALOS_E2E_MODEL_MODE=live) and configured provider credentials"
+        if value == "incomplete":
+            return "case is not yet migrated to local mock mode; migrate it to mock fixtures or rerun with --model-mode live"
+        if value == "mock":
+            supplied = os.environ.get("TALOS_E2E_MOCKLLM_BIN")
+            if supplied and not (os.path.isfile(supplied) and os.access(supplied, os.X_OK)):
+                return f"TALOS_E2E_MOCKLLM_BIN is not an executable file: {supplied}"
+            if not probe([sys.executable, "-c", "import mockllm"]):
+                return "ensure mockllm Python helper is on PYTHONPATH (talos-rs/crates/common/llm/mock/python)"
+            return None
+        return None
+    if kind == "mock_handler":
+        scripts_dir = str(root.parent / "scripts")
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        from mock_handlers import has_handler
+        return None if has_handler(value) else f"register a mock LLM handler for {value} in talos-e2e/scripts/mock_handlers.py"
     if value == "docker":
         return None if probe(["docker", "info"]) else "start an accessible Docker daemon"
     if value == "cloud":
         binary = os.environ.get("TALOS_CLOUD_SERVER_BIN", "cloud-server")
         return None if executable(binary) else "set TALOS_CLOUD_SERVER_BIN to an executable Cloud fixture"
     if value == "model":
+        if model_mode == "mock":
+            return None
         common = root.parent / "scripts/common.sh"
         return None if probe(["bash", "-c", 'source "$1"; has_real_llm_key', "preflight", str(common)]) else "configure a real provider key in .env (existing has_real_llm_key contract)"
     if value == "chrome":
@@ -120,27 +168,72 @@ def check_dependency(kind, value, root):
     return None
 
 
-def preflight(root, cases):
+def preflight(root, cases, model_mode=None):
+    mode = resolve_model_mode(model_mode)
+    explicit_single_case = bool(os.environ.get("TALOS_E2E_SINGLE_CASE"))
     dependencies = {("commands", "ps"): set(cases)}
     if platform.system() == "Darwin":
         dependencies[("commands", "lsof")] = set(cases)
+    counts = {"free": 0, "mock": 0, "live_only": 0, "incomplete": 0}
+    batch_live_only = []
+    batch_incomplete = []
     for case in cases:
         req = requirements(root, case)
+        classification = case_model_classification(req)
+        counts[classification] += 1
+        if mode == "mock" and classification in ("live_only", "incomplete"):
+            if explicit_single_case:
+                dependencies.setdefault(("model_mode", classification), set()).add(case)
+            else:
+                (batch_live_only if classification == "live_only" else batch_incomplete).append(case)
+                continue
+        if mode == "mock" and classification == "mock":
+            dependencies.setdefault(("model_mode", "mock"), set()).add(case)
+            dependencies.setdefault(("mock_handler", case), set()).add(case)
         for kind, values in req.items():
-            if kind == "binaries":
+            if kind in ("binaries", "model_mode"):
                 continue
             entries = [",".join(values)] if kind == "platforms" else values
             for value in entries:
+                if mode == "mock" and kind == "checks" and value == "model":
+                    continue
                 dependencies.setdefault((kind, value), set()).add(case)
+    summary = (
+        f"model_mode={mode} "
+        f"(free={counts['free']}, mock={counts['mock']}, "
+        f"live_only={counts['live_only']}, incomplete={counts['incomplete']})"
+    )
     failures = []
     for (kind, value), affected in sorted(dependencies.items()):
-        problem = check_dependency(kind, value, root)
+        problem = check_dependency(kind, value, root, model_mode=mode)
         if problem:
             failures.append(f"BLOCKED {kind}:{value}: {problem}\n  cases: {', '.join(sorted(affected))}")
+    batch_notices = []
+    if batch_live_only:
+        batch_notices.append(
+            "LIVE_ONLY (not executed in mock mode; rerun with --model-mode live): "
+            + ", ".join(sorted(batch_live_only))
+        )
+    if batch_incomplete:
+        batch_notices.append(
+            "INCOMPLETE (not executed in mock mode; migrate or rerun with --model-mode live): "
+            + ", ".join(sorted(batch_incomplete))
+        )
     if failures:
+        print(f"Preflight summary: {summary}", file=sys.stderr)
+        for notice in batch_notices:
+            print(notice, file=sys.stderr)
         print("\n".join(failures), file=sys.stderr)
         return 1
-    print(f"Preflight PASS: {len(cases)} selected scenarios; no model calls or services started")
+    for notice in batch_notices:
+        print(notice)
+    if batch_incomplete:
+        print(
+            f"Preflight INCOMPLETE: {len(cases)} selected scenarios; {summary}; "
+            "eligible cases can run, but coverage is incomplete"
+        )
+        return 3
+    print(f"Preflight PASS: {len(cases)} selected scenarios; {summary}; no model calls or services started")
     return 0
 
 
@@ -157,8 +250,17 @@ def main(argv):
         raise ValueError("Preflight/build selection must come from the discovered catalog")
     if action == "check":
         return preflight(root, args)
+    if action == "classify":
+        for case in args:
+            print(case_model_classification(requirements(root, case)))
+        return 0
     if action == "binaries":
-        print("\n".join(sorted({binary for case in args for binary in requirements(root, case).get("binaries", [])})))
+        mode = resolve_model_mode()
+        active_cases = [
+            case for case in args
+            if not (mode == "mock" and case_model_classification(requirements(root, case)) in ("live_only", "incomplete"))
+        ]
+        print("\n".join(sorted({binary for case in active_cases for binary in requirements(root, case).get("binaries", [])})))
         return 0
     raise ValueError(f"Unknown runner action: {action}")
 

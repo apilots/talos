@@ -30,7 +30,7 @@ class RunnerTests(unittest.TestCase):
         self.scenarios.mkdir()
         shutil.copy2(E2E / "run_e2e.sh", self.root / "run_e2e.sh")
         shutil.copy2(E2E / "scripts/runner.py", self.root / "scripts/runner.py")
-        for helper in ["case_run.py", "lifecycle.py", "e2e_net.py", "result_report.py", "result_usage.py", "report_failures.py"]:
+        for helper in ["case_run.py", "lifecycle.py", "e2e_net.py", "result_report.py", "result_usage.py", "report_failures.py", "mock_handlers.py"]:
             shutil.copy2(E2E / "scripts" / helper, self.root / "scripts" / helper)
         (self.root / "scripts/common.sh").write_text('''
 export TALOS_E2E_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -45,13 +45,17 @@ build_cli_binary() { echo cli >> "${TALOS_E2E_DIR}/built"; }
 build_sandbox_binary() { echo sandbox >> "${TALOS_E2E_DIR}/built"; }
 prepare_binary() { echo "$2:$3" >> "${TALOS_E2E_DIR}/built"; }
 default_talos_home() { printf '%s/homes/%s' "${E2E_TMP_ROOT}" "${TALOS_SCENARIO_NAME}"; }
-has_real_llm_key() { return 1; }
+has_real_llm_key() { [[ -n "${TALOS_LLM_DEEPSEEK_API_KEY:-}" ]]; }
 ''')
         self.bin = self.root / "bin"
         self.bin.mkdir()
         (self.bin / "cargo").write_text('#!/bin/sh\ntouch "$(dirname "$0")/../built"\n')
         (self.bin / "cargo").chmod(0o755)
-        self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ["PATH"])
+        self.env = {
+            k: v for k, v in os.environ.items()
+            if not k.startswith(("TALOS_LLM_", "TALOS_E2E_MODEL_MODE", "TALOS_E2E_MOCK_LLM_URL", "TALOS_E2E_CASE_MODEL_MODE"))
+        }
+        self.env["PATH"] = str(self.bin) + os.pathsep + os.environ["PATH"]
         self.add_case("01_root.sh")
         self.add_case("18_existing/one.sh")
         self.add_case("18_existing/two.sh")
@@ -415,17 +419,321 @@ exit "${FIXTURE_STATUS}"
                 self.assertFalse(requirements.get("env"))
         self.assertIn("model", runner.requirements(root, "03_messages_http_sse.sh")["checks"])
 
+    def test_model_mode_selection_preflight_and_batch_incomplete_reporting(self):
+        self.add_case("06_tools/free_case.sh")
+        self.add_case("06_tools/live_only.sh")
+        self.add_case("06_tools/pending.sh")
+        self.add_case("06_tools/unregistered.sh")
+        self.declare(
+            self.scenarios / "06_tools",
+            {"checks": ["model"]},
+            {
+                "free_case.sh": {"checks": []},
+                "live_only.sh": {"model_mode": "live_only", "env": ["TALOS_LLM_DEEPSEEK_API_KEY"]},
+                "unregistered.sh": {"model_mode": "mock"},
+            },
+        )
+        # Invalid mode fails fast without execution.
+        self.assertEqual(self.call("--model-mode", "invalid", "--check").returncode, 2)
+
+        # Provider key or model_mode=live in .env never implicitly enables live mode.
+        (self.root / "scripts/common.sh").write_text(
+            (self.root / "scripts/common.sh").read_text()
+            + '\nload_env() { touch "${TALOS_E2E_DIR}/env-loaded"; if [[ -f "${REPO_ROOT}/.env" ]]; then set -a; source "${REPO_ROOT}/.env"; set +a; fi; }\n'
+        )
+        (self.root.parent / ".env").write_text(
+            "model_mode=live\nTALOS_E2E_MODEL_MODE=live\nTALOS_LLM_DEEPSEEK_API_KEY=dummy-key\n"
+        )
+        self.env["TALOS_LLM_DEEPSEEK_API_KEY"] = "dummy-key"
+        for args in [("--case", "06_tools/pending", "--check"), ("--model-mode", "mock", "--case", "06_tools/pending", "--check")]:
+            pending_check = self.call(*args)
+            self.assertNotEqual(pending_check.returncode, 0)
+            self.assertIn("model_mode=mock", pending_check.stderr)
+            self.assertIn("BLOCKED model_mode:incomplete", pending_check.stderr)
+        (self.root.parent / ".env").unlink()
+
+        # Explicit live_only under mock fails with live guidance; missing handler rejected early.
+        live_check = self.call("--case", "06_tools/live_only", "--check")
+        self.assertNotEqual(live_check.returncode, 0)
+        self.assertIn("BLOCKED model_mode:live_only", live_check.stderr)
+        self.assertIn("--model-mode live", live_check.stderr)
+        missing_handler = self.call("--case", "06_tools/unregistered", "--check")
+        self.assertNotEqual(missing_handler.returncode, 0)
+        self.assertIn("BLOCKED mock_handler:06_tools/unregistered.sh", missing_handler.stderr)
+
+        # Explicit --model-mode live preserves real credential preflight.
+        self.assertEqual(self.call("--model-mode", "live", "--case", "06_tools/pending", "--check").returncode, 0)
+        self.env.pop("TALOS_LLM_DEEPSEEK_API_KEY", None)
+        live_blocked = self.call("--model-mode", "live", "--case", "06_tools/pending", "--check")
+        self.assertNotEqual(live_blocked.returncode, 0)
+        self.assertIn("has_real_llm_key", live_blocked.stderr)
+
+        # Batch --check reports INCOMPLETE and exits nonzero without a false green claim.
+        (self.scenarios / "06_tools/unregistered.sh").unlink()
+        self.declare(
+            self.scenarios / "06_tools",
+            {"checks": ["model"]},
+            {
+                "free_case.sh": {"checks": []},
+                "live_only.sh": {"model_mode": "live_only", "env": ["TALOS_LLM_DEEPSEEK_API_KEY"]},
+            },
+        )
+        batch_check = self.call("--group", "06_tools", "--check")
+        self.assertNotEqual(batch_check.returncode, 0)
+        self.assertIn("Preflight INCOMPLETE", batch_check.stdout)
+        self.assertNotIn("Preflight PASS", batch_check.stdout)
+
+        # Batch run executes eligible free_case, surfaces LIVE_ONLY & INCOMPLETE without running them,
+        # and returns nonzero because of incomplete coverage.
+        batch = self.call("--group", "06_tools")
+        self.assertEqual(batch.returncode, 1, batch.stdout + batch.stderr)
+        self.assertEqual((self.root / "executed").read_text().splitlines(), ["06_tools/free_case:06_tools"])
+        report = (self.root / "reports/latest_report.md").read_text()
+        self.assertIn("- 状态: LIVE_ONLY", report)
+        self.assertIn("- 状态: INCOMPLETE", report)
+        self.assertIn("- 通过: 1", report)
+
+        # Once no incomplete cases remain, batch with free + live_only succeeds without running live_only.
+        (self.scenarios / "06_tools/pending.sh").unlink()
+        (self.root / "executed").unlink()
+        clean_batch = self.call("--group", "06_tools")
+        self.assertEqual(clean_batch.returncode, 0, clean_batch.stdout + clean_batch.stderr)
+        self.assertEqual((self.root / "executed").read_text().splitlines(), ["06_tools/free_case:06_tools"])
+
+    def test_mockllm_binary_derivation_for_default_live_and_mixed_groups(self):
+        self.add_case("05_cli/full_flow.sh")
+        self.add_case("05_cli/exec_unattended.sh")
+        self.declare(
+            self.scenarios / "05_cli",
+            {"checks": ["model"], "binaries": ["cli"]},
+            {
+                "full_flow.sh": {"model_mode": "mock", "binaries": ["cli"]},
+                "exec_unattended.sh": {"checks": [], "binaries": ["cli", "mockllm"]},
+            },
+        )
+        # Default mock mode: migrated case derives mockllm.
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("TALOS_E2E_MODEL_MODE", None)
+            self.assertEqual(
+                set(runner.requirements(self.scenarios, "05_cli/full_flow.sh")["binaries"]),
+                {"cli", "mockllm"},
+            )
+        # Live mode: migrated case drops mockllm, while free case retains mockllm in mixed group.
+        with patch.dict(os.environ, {"TALOS_E2E_MODEL_MODE": "live"}):
+            self.assertEqual(
+                runner.requirements(self.scenarios, "05_cli/full_flow.sh")["binaries"],
+                ["cli"],
+            )
+            self.assertEqual(
+                set(runner.requirements(self.scenarios, "05_cli/exec_unattended.sh")["binaries"]),
+                {"cli", "mockllm"},
+            )
+        cmd = [sys.executable, str(self.root / "scripts/runner.py"), "binaries", str(self.scenarios)]
+        live_env = dict(self.env, TALOS_E2E_MODEL_MODE="live")
+        migrated_live = subprocess.run(cmd + ["05_cli/full_flow.sh"], env=live_env, capture_output=True, text=True, check=True)
+        self.assertEqual(migrated_live.stdout.splitlines(), ["cli"])
+        mixed_live = subprocess.run(
+            cmd + ["05_cli/full_flow.sh", "05_cli/exec_unattended.sh"],
+            env=live_env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(mixed_live.stdout.splitlines(), ["cli", "mockllm"])
+
+        # Explicit invalid TALOS_E2E_MOCKLLM_BIN is rejected at --check without building.
+        self.env["TALOS_E2E_MOCKLLM_BIN"] = str(self.root / "missing-mockllm")
+        bad_bin = self.call("--case", "05_cli/full_flow", "--check")
+        self.assertNotEqual(bad_bin.returncode, 0)
+        self.assertIn("TALOS_E2E_MOCKLLM_BIN", bad_bin.stderr)
+        self.assert_no_execution()
+
+    def test_default_mock_isolates_free_case_env_while_live_preserves_caller_env(self):
+        shutil.copy2(E2E / "scripts/common.sh", self.root / "scripts/scenario-common.sh")
+        ext_cfg = self.root / "external.yaml"
+        ext_cfg.write_text("gateway:\n  auth: true\n")
+        ext_env = self.root / "external.env"
+        ext_env.write_text(
+            "TALOS_LLM_BASE_URL=http://198.51.100.99:9999/v1\n"
+            "TALOS_LLM_OPENAI_API_KEY=SUPER_SECRET_SENTINEL_KEY\n"
+            "TALOS_CONFIG=/external/config.yaml\n"
+        )
+        own_cfg = self.root / "own-fixture.yaml"
+        own_cfg.write_text(
+            "gateway:\n  auth: true\nagent:\n  kernel:\n    plugins:\n      roots: []\n"
+            "llm:\n  openai:\n    base_url: http://127.0.0.1:18982/v1\n"
+        )
+        case = self.scenarios / "18_existing/one.sh"
+        case.write_text(
+            f'''#!/bin/bash
+set -euo pipefail
+printf "INHERITED:%s|%s|%s|%s|%s|%s\\n" "${{TALOS_HOME:-UNSET}}" "${{TALOS_CONFIG:-UNSET}}" "${{TALOS_LLM_BASE_URL:-UNSET}}" "${{TALOS_TEST_CONFIG_TEMPLATE:-UNSET}}" "${{TALOS_TEST_ENV_TEMPLATE:-UNSET}}" "${{TALOS_E2E_PREFERRED_MODELS:-UNSET}}" > "${{TALOS_E2E_DIR}}/seen_env"
+source "${{TALOS_E2E_DIR}}/scripts/scenario-common.sh"
+export TALOS_TEST_CONFIG_TEMPLATE="{own_cfg}"
+export TALOS_TEST_ENV_TEMPLATE="{ext_env}"
+export TALOS_LLM_OPENAI_API_KEY="fixture-own-key"
+prepare_talos_home
+printf "OWN_KEY=%s\\n" "${{TALOS_LLM_OPENAI_API_KEY}}" >> "${{TALOS_E2E_DIR}}/seen_env"
+grep -q "http://127.0.0.1:18982/v1" "${{TALOS_HOME}}/conf/talos.yaml"
+if grep -Eq 'TALOS_LLM_|TALOS_CONFIG|SUPER_SECRET_SENTINEL_KEY' "${{TALOS_HOME}}/.env"; then exit 1; fi
+'''
+        )
+        self.env.update(
+            TALOS_HOME="/tmp/user-talos-home",
+            TALOS_CONFIG=str(ext_cfg),
+            TALOS_LLM_BASE_URL="http://198.51.100.99:9999/v1",
+            TALOS_LLM_OPENAI_API_KEY="SUPER_SECRET_SENTINEL_KEY",
+            TALOS_TEST_CONFIG_TEMPLATE=str(ext_cfg),
+            TALOS_TEST_ENV_TEMPLATE=str(ext_env),
+            TALOS_E2E_PREFERRED_MODELS="gpt-6.2-astra",
+        )
+        mock_run = self.call("--case", "18_existing/one")
+        self.assertEqual(mock_run.returncode, 0, mock_run.stdout + mock_run.stderr)
+        self.assertNotIn("SUPER_SECRET_SENTINEL_KEY", mock_run.stdout + mock_run.stderr)
+        seen = (self.root / "seen_env").read_text().splitlines()
+        self.assertEqual(seen[0], "INHERITED:UNSET|UNSET|UNSET|UNSET|UNSET|UNSET")
+        self.assertEqual(seen[1], "OWN_KEY=fixture-own-key")
+
+        # Explicit --model-mode live preserves caller's TALOS_HOME and preferred models.
+        live_case = self.scenarios / "18_existing/two.sh"
+        live_case.write_text('#!/bin/bash\nprintf "%s|%s" "${TALOS_HOME:-UNSET}" "${TALOS_E2E_PREFERRED_MODELS:-UNSET}" > "${TALOS_E2E_DIR}/live_home"\n')
+        live_run = self.call("--model-mode", "live", "--case", "18_existing/two")
+        self.assertEqual(live_run.returncode, 0, live_run.stdout + live_run.stderr)
+        self.assertEqual((self.root / "live_home").read_text(), "/tmp/user-talos-home|gpt-6.2-astra")
+
+    def test_mock_fixture_exit_oserror_records_fail_without_leaking_payload(self):
+        for exc_name in ("OSError", "InterruptedError"):
+            with self.subTest(exc=exc_name):
+                stub_dir = self.root / f"stub_mockllm_{exc_name}"
+                stub_dir.mkdir()
+                (stub_dir / "mockllm.py").write_text(
+                    'class MockLlmServer:\n'
+                    '    def __init__(self, handler): self.url = "http://127.0.0.1:1"\n'
+                    '    def __enter__(self): return self\n'
+                    f'    def __exit__(self, *args): raise {exc_name}("SENSITIVE_INTERNAL_PAYLOAD")\n'
+                )
+                res_root = self.root / f"res_root_{exc_name}"
+                res_root.mkdir()
+                result_file = self.root / f"fixture_exit_result_{exc_name}.json"
+                env = dict(
+                    self.env,
+                    PYTHONPATH=str(stub_dir) + os.pathsep + str(self.root / "scripts"),
+                    TALOS_E2E_RESOURCE_ROOT=str(res_root),
+                    TALOS_E2E_CASE_ID="05_cli/full_flow",
+                    TALOS_E2E_CASE_MODEL_MODE="mock",
+                    TALOS_E2E_RUN_ID=f"fixture-exit-{exc_name}",
+                )
+                proc = subprocess.run(
+                    [sys.executable, str(self.root / "scripts/case_run.py"), "/dev/null", str(result_file)],
+                    env=env,
+                    text=True,
+                    capture_output=True,
+                    timeout=15,
+                )
+                self.assertEqual(proc.returncode, 1)
+                self.assertIn(f"Mock LLM fixture error: {exc_name}", proc.stderr)
+                self.assertNotIn("SENSITIVE_INTERNAL_PAYLOAD", proc.stdout + proc.stderr)
+                receipt = json.loads(result_file.read_text())
+                self.assertEqual(receipt["status"], "FAIL")
+                self.assertEqual(receipt["exit_code"], 1)
+
+    def test_signal_during_mock_case_retains_cancelled_across_fixture_exit_error(self):
+        stub_dir = self.root / "stub_sig_mockllm"
+        stub_dir.mkdir()
+        (stub_dir / "mockllm.py").write_text(
+            'import os, signal\n'
+            'class MockLlmServer:\n'
+            '    def __init__(self, handler): self.url = "http://127.0.0.1:1"\n'
+            '    def __enter__(self): return self\n'
+            '    def __exit__(self, *args):\n'
+            '        os.kill(os.getpid(), signal.SIGTERM)\n'
+            '        raise OSError("teardown error after cancel")\n'
+        )
+        case = self.root / "sig_case.sh"
+        case.write_text('#!/bin/bash\nkill -TERM "$PPID"\nsleep 5\n')
+        res_root = self.root / "sig_res_root"
+        res_root.mkdir()
+        result_file = self.root / "sig_result.json"
+        env = dict(
+            self.env,
+            PYTHONPATH=str(stub_dir) + os.pathsep + str(self.root / "scripts"),
+            TALOS_E2E_RESOURCE_ROOT=str(res_root),
+            TALOS_E2E_CASE_ID="05_cli/full_flow",
+            TALOS_E2E_CASE_MODEL_MODE="mock",
+            TALOS_E2E_RUN_ID="sig-teardown-test",
+        )
+        proc = subprocess.run(
+            [sys.executable, str(self.root / "scripts/case_run.py"), str(case), str(result_file)],
+            env=env,
+            text=True,
+            capture_output=True,
+            timeout=15,
+        )
+        self.assertEqual(proc.returncode, 143)
+        receipt = json.loads(result_file.read_text())
+        self.assertEqual(receipt["status"], "CANCELLED")
+        self.assertEqual(receipt["exit_code"], 143)
+
+    def test_rerun_of_rejects_mismatched_and_legacy_model_modes_before_execution(self):
+        failing = self.scenarios / "18_existing/one.sh"
+        failing.write_text('#!/bin/bash\necho ran >> "${TALOS_E2E_DIR}/executed"\nexit 1\n')
+        live_initial = self.call("--model-mode", "live", "--case", "18_existing/one")
+        self.assertEqual(live_initial.returncode, 1)
+        report, = (self.root / "reports").glob("e2e_results_*.md")
+        initial_id = report.stem.removeprefix("e2e_results_")
+        (self.root / "executed").unlink()
+
+        # Default mock rerun against a live initial run is rejected before execution.
+        mismatch = self.call("--case", "18_existing/one", "--rerun-of", initial_id)
+        self.assertNotEqual(mismatch.returncode, 0)
+        self.assertIn("model_mode mismatch", mismatch.stderr)
+        self.assertIn("--model-mode live", mismatch.stderr)
+        self.assertFalse((self.root / "executed").exists())
+
+        # Legacy run.json without model_mode is treated as live and also rejected under mock.
+        run_json_path = self.root / "reports/runs" / initial_id / "run.json"
+        run_data = json.loads(run_json_path.read_text())
+        run_data.pop("model_mode", None)
+        run_json_path.write_text(json.dumps(run_data))
+        legacy_mismatch = self.call("--case", "18_existing/one", "--rerun-of", initial_id)
+        self.assertNotEqual(legacy_mismatch.returncode, 0)
+        self.assertIn("model_mode mismatch", legacy_mismatch.stderr)
+        self.assertFalse((self.root / "executed").exists())
+
+        # Matching --model-mode live rerun is allowed.
+        failing.write_text('#!/bin/bash\necho recovered >> "${TALOS_E2E_DIR}/executed"\nexit 0\n')
+        compatible = self.call("--model-mode", "live", "--case", "18_existing/one", "--rerun-of", initial_id)
+        self.assertEqual(compatible.returncode, 0, compatible.stdout + compatible.stderr)
+        self.assertEqual((self.root / "executed").read_text().strip(), "recovered")
+
     def test_real_catalog_has_valid_dependencies_and_build_ownership(self):
         catalog = runner.discover(E2E / "scenarios")
         self.assertTrue(catalog)
+        mock_cases = set()
         for case in catalog:
             with self.subTest(case=case):
-                runner.requirements(E2E / "scenarios", case)
+                req = runner.requirements(E2E / "scenarios", case)
+                if runner.case_model_classification(req) == "mock":
+                    mock_cases.add(case.removesuffix(".sh"))
+        sys.path.insert(0, str(E2E / "scripts"))
+        try:
+            import mock_handlers
+            self.assertEqual(mock_cases, set(mock_handlers.HANDLERS))
+        finally:
+            sys.path.pop(0)
         command = [sys.executable, str(E2E / "scripts/runner.py"), "binaries", str(E2E / "scenarios")]
         smoke = subprocess.run(command + ["09_app_server/smoke_e2e.sh"], capture_output=True, text=True, check=True)
         self.assertEqual(smoke.stdout.splitlines(), ["app_server", "test_client"])
         cli = subprocess.run(command + ["06_tools/cli_bash.sh"], capture_output=True, text=True, check=True)
-        self.assertEqual(cli.stdout.strip(), "cli")
+        self.assertEqual(cli.stdout.splitlines(), ["cli", "mockllm"])
+        cli_live = subprocess.run(
+            command + ["06_tools/cli_bash.sh"],
+            env={**os.environ, "TALOS_E2E_MODEL_MODE": "live"},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(cli_live.stdout.splitlines(), ["cli"])
 
 
 if __name__ == "__main__":

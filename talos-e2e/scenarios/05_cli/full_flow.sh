@@ -20,8 +20,24 @@ models_json="$(run_cli models --format json)"
 log_case_json "cli_select_models" "{}" "${models_json}"
 primary_model="$(select_e2e_model_from_cli_json "${models_json}")"
 primary_provider="$(select_e2e_model_provider_from_cli_json "${models_json}" "${primary_model}")"
-secondary_model="$(python3 -c 'import json,sys; payload=json.load(sys.stdin); arr=payload.get("models", []) if isinstance(payload, dict) else payload; print((arr[1].get("id") if len(arr) > 1 else (arr[0].get("id") if arr else "")))' <<< "${models_json}")"
-secondary_provider="$(select_e2e_model_provider_from_cli_json "${models_json}" "${secondary_model}")"
+secondary_pair="$(MODELS_JSON="${models_json}" PRIMARY_PROVIDER="${primary_provider}" PRIMARY_MODEL="${primary_model}" python3 - <<'PY'
+import json
+import os
+
+payload = json.loads(os.environ["MODELS_JSON"])
+arr = payload.get("models", []) if isinstance(payload, dict) else payload
+primary = (os.environ["PRIMARY_PROVIDER"], os.environ["PRIMARY_MODEL"])
+for item in arr:
+    if isinstance(item, dict):
+        pair = (item.get("provider", ""), item.get("id", ""))
+        if pair[0] and pair[1] and pair != primary:
+            print(f"{pair[0]}\t{pair[1]}")
+            raise SystemExit(0)
+print("\t")
+PY
+)"
+secondary_provider="${secondary_pair%%$'\t'*}"
+secondary_model="${secondary_pair#*$'\t'}"
 if [[ -z "${primary_model}" || -z "${primary_provider}" || -z "${secondary_model}" || -z "${secondary_provider}" ]]; then
   echo "CASE cli_select_models FAIL models=${models_json}"
   exit 1
@@ -45,6 +61,10 @@ if [[ -z "${in_output}" || "${in_output}" == Error:* ]]; then
   echo "CASE cli_exec_in_session FAIL output=${in_output}"
   exit 1
 fi
+if is_e2e_mock_case && ! echo "${in_output}" | grep -Fq "MOCK_CLI_FULL_FLOW_PRIMARY_REPLY_OK"; then
+  echo "CASE cli_exec_in_session FAIL missing_scripted_reply output=${in_output}"
+  exit 1
+fi
 echo "CASE cli_exec_in_session PASS"
 echo "DETAIL cli_exec_in_session_output=${in_output}"
 
@@ -52,6 +72,12 @@ set_model_output="$(run_cli session set-model "${session_id}" "${secondary_provi
 log_case_json "cli_set_model" "{\"command\":\"session set-model\",\"session_id\":\"${session_id}\",\"model\":\"${secondary_model}\"}" "${set_model_output}"
 if ! echo "${set_model_output}" | grep -q "Session model updated"; then
   echo "CASE cli_set_model FAIL output=${set_model_output}"
+  exit 1
+fi
+info_output="$(run_cli session info "${session_id}")"
+log_case_json "cli_session_info" "{\"command\":\"session info\",\"session_id\":\"${session_id}\"}" "${info_output}"
+if ! echo "${info_output}" | grep -Fq "${secondary_provider}:${secondary_model}"; then
+  echo "CASE cli_set_model FAIL model_not_persisted expected=${secondary_provider}:${secondary_model} info=${info_output}"
   exit 1
 fi
 echo "CASE cli_set_model PASS"

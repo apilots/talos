@@ -39,6 +39,7 @@ def read_json(path):
 
 
 def start(root, run_id, rerun_of, note, price_path, cases):
+    current_mode = os.environ.get("TALOS_E2E_MODEL_MODE") or "mock"
     baseline = None
     if rerun_of:
         if not re.fullmatch(r"\d{8}_\d{6}-\d+", rerun_of):
@@ -48,6 +49,13 @@ def start(root, run_id, rerun_of, note, price_path, cases):
             raise ValueError("--rerun-of must name a finished initial run")
         if not set(cases) <= set(baseline["cases"]):
             raise ValueError("The selected case is outside the initial run")
+        # Legacy runs predating model_mode were always live runs.
+        baseline_mode = baseline.get("model_mode") or "live"
+        if baseline_mode != current_mode:
+            raise ValueError(
+                f"--rerun-of model_mode mismatch: initial run {rerun_of} used {baseline_mode!r}, "
+                f"current run uses {current_mode!r}; rerun with --model-mode {baseline_mode}"
+            )
     if "\r" in note or "\n" in note:
         raise ValueError("--note must be a single line")
     note = redact(note, os.environ)
@@ -62,6 +70,7 @@ def start(root, run_id, rerun_of, note, price_path, cases):
     write_json(directory / "run.json", {
         "id": run_id, "campaign": rerun_of or run_id, "cases": cases, "note": note,
         "prices": prices, "revision": revision,
+        "model_mode": current_mode,
         "started_ns": time.time_ns(),
     })
 
@@ -170,7 +179,7 @@ def render(root, runs, current):
             snapshot_links.append(f"[{run['id']}]({quote(snapshot.relative_to(root).as_posix())})")
     lines = [
         "# Talos E2E 执行结果", "",
-        f"- 首轮 `{baseline['id']}`，本次 `{current['id']}`，退出码 {current['exit_code']}。",
+        f"- 首轮 `{baseline['id']}`，本次 `{current['id']}`，退出码 {current['exit_code']}，模型模式 `{current.get('model_mode', 'mock')}`。",
         f"- 本次结束阶段 `{current['stage']}`。[预检日志](preflight_{current['id']}.log)。",
         f"- {len(groups)} 组，{len(histories)} 个 case，执行 {sum(map(len, histories))} 次。"
         f"首次成功 / 失败 / 其他为 {first}，最终为 {final}，补跑恢复 {sum(map(recovered, histories))} 个。",

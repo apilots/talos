@@ -38,7 +38,16 @@ Direct runner usage is also supported:
 ```bash
 talos-e2e/run_e2e.sh --case 09_app_server/protocol_e2e
 talos-e2e/run_e2e.sh --group 15_tui_install
+talos-e2e/run_e2e.sh --model-mode live --case 06_tools/public_deepseek_recovery
 ```
+
+Model execution defaults to local `mock` mode (`--model-mode mock`, or
+`TALOS_E2E_MODEL_MODE=mock`). `--model-mode` takes precedence over
+`TALOS_E2E_MODEL_MODE`. Provider keys in the environment or `.env` never
+implicitly enable live execution; live runs require explicit
+`--model-mode live` (or `TALOS_E2E_MODEL_MODE=live`), as used by
+`.github/workflows/trusted-e2e.yml`. `--rerun-of` requires the same model mode
+as the initial run (legacy runs without `model_mode` are treated as `live`).
 
 Default, `--case` and `--group` use one sorted filesystem catalog: numbered
 `NN_name.sh` files at `scenarios/` root and top-level `*.sh` cases inside numbered
@@ -48,11 +57,31 @@ relative paths take precedence over basename lookup; ambiguous basenames fail.
 Selectors cannot be combined or repeated. Optional `.sh` suffixes remain supported.
 
 `--list` can accompany a selector and only prints its selected relative paths. It
-does not load `.env`, probe dependencies, create reports, build or run anything.
+does not load `.env`, import mock helpers, probe dependencies, create reports,
+build or run anything.
 `--check` uses the same scope and loads the normal `.env`; it checks prerequisites
-without building, starting services or calling models. Missing prerequisites are
-reported together with affected cases in `reports/preflight_*.log` and block the
-whole selected run before any build/case. Docker cases are never silently omitted.
+(including mock helper availability and any explicitly supplied `TALOS_E2E_MOCKLLM_BIN`
+path in mock mode) without building, starting services or calling models. Missing
+prerequisites are reported together with affected cases in `reports/preflight_*.log`
+and block the whole selected run before any build/case. Docker cases are never
+silently omitted.
+
+Model-dependent cases (`"checks": ["model"]`) are classified via optional
+`"model_mode"` in `requirements.json`:
+- `"mock"`: runs against the local loopback `mockllm` fixture by default (and
+  remains runnable under explicit `--model-mode live`). Currently migrated cases
+  plus existing secretless cases run without external model calls; remaining
+  functional cases are not yet zero-cost.
+- `"live_only"`: requires a real provider endpoint. Always visible in `--list`
+  and reports. Explicit `--case` under `mock` fails at preflight with
+  `--model-mode live` guidance; batch (`--group`/full) runs record it as
+  `LIVE_ONLY` without executing or charging it.
+- `"incomplete"` (default for unmigrated `"model"` cases): explicit `--case`
+  under `mock` fails at preflight. Batch `--check` reports `INCOMPLETE` and exits
+  nonzero without claiming green status; batch execution runs all eligible cases,
+  records unmigrated cases as `INCOMPLETE`, and exits nonzero for incomplete
+  coverage.
+
 A prerequisite check does not prove credentials, network reachability, browser
 policy or runtime behavior; original scenario checks remain authoritative.
 
@@ -63,13 +92,16 @@ empty lists for secretless/platform-independent exceptions. Root legacy cases us
 The declaration is not a case registry: new files inherit their group defaults,
 and a new group must declare its dependencies before execution. Unknown fields,
 stale overrides and missing declarations fail explicitly. Supported fields are
-`commands`, `python_modules`, `checks`, `platforms`, `env`, and `binaries`.
+`commands`, `python_modules`, `checks`, `platforms`, `env`, `binaries`, and
+optional `model_mode`.
 `checks` covers concrete existing prerequisites: Docker daemon, Cloud fixture,
-real model key via `has_real_llm_key`, installed Chrome, Linux Desktop display,
+real model key via `has_real_llm_key` (in live mode), installed Chrome, Linux Desktop display,
 Caddy, current Server image availability and native sandbox dependencies.
-`binaries` declares the shared `server`, `connections`, `cli`, `app_server` and
-`test_client`/`sandbox` prebuild; scenario-owned specialized
-builds stay with their existing wrappers. The Linux launcher is prepared only for selected native binary/sandbox cases;
+`binaries` declares the shared `server`, `connections`, `cli`, `app_server`,
+`test_client`, `mockllm`, and `sandbox` prebuild; scenario-owned specialized
+builds stay with their existing wrappers. In default `mock` mode, mock-migrated
+cases include `mockllm` automatically (and omit it in `live` mode), while free
+cases declaring `mockllm` retain it in both modes. The Linux launcher is prepared only for selected native binary/sandbox cases;
 container-only cases do not build a host launcher.
 Environment values and secrets are never printed. Example:
 
