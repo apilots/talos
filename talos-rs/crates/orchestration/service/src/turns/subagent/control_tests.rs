@@ -13,6 +13,7 @@ use talos_types::*;
 async fn running_parent(
     mode: FakeMode,
     max_active: u32,
+    bound_agent_id: Option<&str>,
 ) -> (
     tempfile::TempDir,
     Arc<TestExecutionPort>,
@@ -34,13 +35,13 @@ async fn running_parent(
     let provider = FakeProvider::new(mode).with_waiting_session("waiting-child");
     let harness = create_agent_harness(
         talos_types::AgentProviderKind::Kernel,
-        Some(TEST_AGENT_ID),
-        provider.clone(),
+        bound_agent_id,
+        provider,
         store.clone(),
         Default::default(),
     );
     let harnesses = crate::agents::InstanceHarnesses::new(vec![(
-        talos_agent::ProviderInstanceKey::Agent(TEST_AGENT_ID.into()),
+        talos_agent::ProviderInstanceKey::for_session(AgentProviderKind::Kernel, bound_agent_id),
         harness,
     )]);
     let config_lock = Arc::new(std::sync::RwLock::new(config.clone()));
@@ -103,11 +104,12 @@ async fn running_parent(
     attachment.attach_turns(&turns).unwrap();
     let caller = AgentCaller {
         provider_kind: talos_types::AgentProviderKind::Kernel,
-        bound_agent_id: Some(TEST_AGENT_ID.into()),
+        bound_agent_id: bound_agent_id.map(str::to_owned),
         session_id: "root".into(),
         turn_id: "parent".into(),
     };
-    let parent = run_params(caller.turn_ref(), "p");
+    let mut parent = run_params(caller.turn_ref(), "p");
+    parent.context.session.bound_agent_id = caller.bound_agent_id.clone();
     let service = SubagentService {
         session: parent.context.session.clone(),
         store: store.clone(),
@@ -120,7 +122,8 @@ async fn running_parent(
 
 #[tokio::test]
 async fn child_controls_steer_once_and_interrupt_only_the_selected_turn() {
-    let (_home, _host, turns, peer, caller, service) = running_parent(FakeMode::Input, 20).await;
+    let (_home, _host, turns, peer, caller, service) =
+        running_parent(FakeMode::Input, 20, Some(TEST_AGENT_ID)).await;
     let store = service.store.clone();
     let target = AgentTarget::canonical("/root/child".parse().unwrap());
     let params = |id: &str| {
@@ -265,7 +268,8 @@ async fn interrupt_child(
 
 #[tokio::test]
 async fn child_spawn_reuses_the_bound_session_and_follow_up_excludes_competitors() {
-    let (_home, _host, turns, peer, caller, service) = running_parent(FakeMode::Input, 20).await;
+    let (_home, _host, turns, peer, caller, service) =
+        running_parent(FakeMode::Input, 20, Some(TEST_AGENT_ID)).await;
     let request = spawn_request(&caller, "review");
     let mut invalid = request.clone();
     invalid.prompt = "x".repeat(32 * 1024 + 1);
@@ -361,7 +365,8 @@ async fn child_spawn_reuses_the_bound_session_and_follow_up_excludes_competitors
 
 #[tokio::test]
 async fn child_admission_is_atomic_per_tree_and_releases_at_settlement() {
-    let (_home, _host, turns, peer, caller, service) = running_parent(FakeMode::Input, 1).await;
+    let (_home, _host, turns, peer, caller, service) =
+        running_parent(FakeMode::Input, 1, Some(TEST_AGENT_ID)).await;
     let (a, b) = tokio::join!(
         AgentControl::spawn(&service, spawn_request(&caller, "a")),
         AgentControl::spawn(&service, spawn_request(&caller, "b"))
@@ -395,7 +400,8 @@ async fn child_admission_is_atomic_per_tree_and_releases_at_settlement() {
 
 #[tokio::test]
 async fn child_spawn_supports_recursive_child_parent_and_enforces_depth() {
-    let (_home, _host, turns, peer, caller, service) = running_parent(FakeMode::Input, 20).await;
+    let (_home, _host, turns, peer, caller, service) =
+        running_parent(FakeMode::Input, 20, Some(TEST_AGENT_ID)).await;
     let first = AgentControl::spawn(&service, spawn_request(&caller, "review"))
         .await
         .unwrap();
@@ -430,7 +436,7 @@ async fn child_spawn_supports_recursive_child_parent_and_enforces_depth() {
 #[tokio::test]
 async fn child_input_admission_survives_provider_rejection() {
     let (_home, _host, turns, peer, caller, service) =
-        running_parent(FakeMode::RejectInput, 20).await;
+        running_parent(FakeMode::RejectInput, 20, Some(TEST_AGENT_ID)).await;
     let child = AgentControl::spawn(&service, spawn_request(&caller, "reject"))
         .await
         .unwrap();
@@ -465,7 +471,7 @@ async fn child_input_admission_survives_provider_rejection() {
 #[tokio::test]
 async fn child_waiting_interrupt_clears_its_durable_continuation() {
     let (_home, _host, turns, parent_peer, caller, service) =
-        running_parent(FakeMode::Input, 20).await;
+        running_parent(FakeMode::Input, 20, Some(TEST_AGENT_ID)).await;
     let _peer = turns
         .core
         .active_caller_peer(&service.session, &caller)
@@ -506,104 +512,8 @@ async fn child_waiting_interrupt_clears_its_durable_continuation() {
 #[tokio::test]
 async fn ordinary_kernel_session_subagent_omits_bound_agent_id_while_dedicated_retains_it() {
     // 1. Ordinary Kernel session (zero Agents: bound_agent_id = None).
-    let home = tempfile::tempdir().unwrap();
-    let mut config = talos_config::Config::default()
-        .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().to_owned()))
-        .with_workspace_definition(talos_config::WorkspaceDefinition::new(
-            "workspace-1",
-            "/tmp",
-        ));
-    config.agent.subagent_admission.max_depth = 2.try_into().unwrap();
-    let store = open_journal(home.path()).await;
-    let provider = FakeProvider::new(FakeMode::Input);
-    let harness = create_agent_harness(
-        AgentProviderKind::Kernel,
-        None,
-        provider.clone(),
-        store.clone(),
-        Default::default(),
-    );
-    let harnesses = crate::agents::InstanceHarnesses::new(vec![(
-        talos_agent::ProviderInstanceKey::Shared(AgentProviderKind::Kernel),
-        harness,
-    )]);
-    let config_lock = Arc::new(std::sync::RwLock::new(config.clone()));
-    let environment = Arc::new(crate::computer::Manager::new(
-        config_lock.clone(),
-        Some(home.path().to_owned()),
-    ));
-    let peer = uuid::Uuid::new_v4().to_string();
-    let host = Arc::new(TestExecutionPort::new(home.path()));
-    let session_gate = host.session_gate.clone();
-    let attachment = crate::turns::ExecutionAttachment::default();
-    let host_port: Arc<dyn crate::turns::LocalExecutionPort> = host.clone();
-    attachment.attach_host(&host_port).unwrap();
-    let capabilities = crate::turns::ExecutionCapabilities::live(
-        crate::turns::JournalCapabilities {
-            execution_store: store.clone(),
-            config: config_lock,
-            worktrees: Arc::new(crate::workspace::WorktreeService::new(
-                store.clone(),
-                home.path().to_owned(),
-            )),
-            session_gate,
-            session_owner: host.session_owner.clone(),
-            environment,
-            peer_id: peer.clone(),
-        },
-        harnesses,
-        host.binder.clone(),
-        Arc::new(talos_llm_provider::ReloadableLlmProviderRouter::new(
-            Arc::new(|_| Err(TalosError::internal("unused test router"))),
-        )),
-        host.finished.clone(),
-        host.clone(),
-        attachment.clone(),
-    );
-    let storage = talos_store::in_memory_storage().await.unwrap();
-    let session_store = Arc::new(
-        talos_store::session::SqliteSessionStore::new(storage.clone())
-            .await
-            .unwrap(),
-    );
-    let project_store = Arc::new(
-        talos_store::project::SqliteProjectStore::new(storage)
-            .await
-            .unwrap(),
-    );
-    let sessions = Arc::new(crate::sessions::SessionService::new(
-        session_store.clone(),
-        project_store,
-        None,
-        &capabilities,
-    ));
-    let events = Arc::new(crate::TimelineEventService::new(session_store));
-    let turns = Arc::new(crate::turns::TurnService::new(
-        capabilities,
-        events,
-        sessions,
-        Default::default(),
-    ));
-    attachment.attach_turns(&turns).unwrap();
-
-    let caller = AgentCaller {
-        provider_kind: AgentProviderKind::Kernel,
-        bound_agent_id: None,
-        session_id: "ordinary-root".into(),
-        turn_id: "parent".into(),
-    };
-    let mut parent = run_params(caller.turn_ref(), "p");
-    parent.context.session.bound_agent_id = None;
-    let service = SubagentService {
-        session: parent.context.session.clone(),
-        store: store.clone(),
-        execution: Some(attachment),
-    };
-    let _parent_settlement = turns
-        .start(parent.context.identity(), async { Ok(parent) })
-        .await
-        .unwrap();
-
+    let (_home, _host, turns, peer, caller, service) =
+        running_parent(FakeMode::Input, 20, None).await;
     let spawned = AgentControl::spawn(&service, spawn_request(&caller, "review"))
         .await
         .unwrap();
@@ -635,7 +545,7 @@ async fn ordinary_kernel_session_subagent_omits_bound_agent_id_while_dedicated_r
 
     // 2. Dedicated Agent on Kernel retains its real root bound_agent_id on descendants.
     let (_d_home, _d_host, d_turns, d_peer, d_caller, d_service) =
-        running_parent(FakeMode::Input, 20).await;
+        running_parent(FakeMode::Input, 20, Some(TEST_AGENT_ID)).await;
     let d_spawned = AgentControl::spawn(&d_service, spawn_request(&d_caller, "review"))
         .await
         .unwrap();

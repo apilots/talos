@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use agent_protocol::{AgentDefinitionCreateParams, AgentDefinitionUpdateParams};
+use agent_protocol::AgentDefinitionCreateParams;
 use talos_config::{Config, ProviderModelConfig, TalosPaths};
 use talos_error::{ErrorCode, SessionOwnerKind};
 use talos_service::Actor;
@@ -80,10 +80,7 @@ async fn pending_claim_count(runtime: &TalosApplicationRuntime) -> i64 {
 
 #[tokio::test]
 async fn tui_startup_and_refresh_preserve_desktop_name_reservations_and_reject_case_collision() {
-    let home = tempfile::Builder::new()
-        .prefix(".talos-s06-claim-")
-        .tempdir_in(std::env::var_os("HOME").unwrap())
-        .unwrap();
+    let home = tempfile::tempdir().unwrap();
     let config = isolated_home_config(home.path());
     let desktop = open_desktop_runtime(config.clone()).await;
     let alice = Actor::regular("alice").with_access_token("alice");
@@ -197,10 +194,7 @@ async fn tui_startup_and_refresh_preserve_desktop_name_reservations_and_reject_c
 
 #[tokio::test]
 async fn stale_tui_snapshot_never_hides_or_overwrites_newly_published_desktop_agent() {
-    let home = tempfile::Builder::new()
-        .prefix(".talos-s06-stale-")
-        .tempdir_in(std::env::var_os("HOME").unwrap())
-        .unwrap();
+    let home = tempfile::tempdir().unwrap();
     let config = isolated_home_config(home.path());
     let desktop = open_desktop_runtime(config.clone()).await;
     let alice = Actor::regular("alice").with_access_token("alice");
@@ -282,10 +276,7 @@ async fn stale_tui_snapshot_never_hides_or_overwrites_newly_published_desktop_ag
         })
         .await
         .unwrap();
-    let stale_home = tempfile::Builder::new()
-        .prefix(".talos-s06-stale-cfg-")
-        .tempdir_in(std::env::var_os("HOME").unwrap())
-        .unwrap();
+    let stale_home = tempfile::tempdir().unwrap();
     let mut stale_config = isolated_home_config(stale_home.path());
     stale_config.storage = config.storage.clone();
     let stale_tui = open_tui_runtime(stale_config, SessionOwnerKind::Cli).await;
@@ -360,20 +351,9 @@ async fn stale_tui_snapshot_never_hides_or_overwrites_newly_published_desktop_ag
 
 #[tokio::test]
 async fn interrupted_management_writes_recover_across_restart_preserving_deletions() {
-    let home = tempfile::Builder::new()
-        .prefix(".talos-s06-recovery-")
-        .tempdir_in(std::env::var_os("HOME").unwrap())
-        .unwrap();
+    let home = tempfile::tempdir().unwrap();
     let config = isolated_home_config(home.path());
     let alice = Actor::regular("alice").with_access_token("alice");
-    let reviewer_ref = AgentRef {
-        node_id: LOCAL_COMPUTER_ID.into(),
-        agent_id: "reviewer".into(),
-    };
-    let helper_ref = AgentRef {
-        node_id: LOCAL_COMPUTER_ID.into(),
-        agent_id: "helper".into(),
-    };
     let draft_ref = AgentRef {
         node_id: LOCAL_COMPUTER_ID.into(),
         agent_id: "draft-bot".into(),
@@ -397,65 +377,6 @@ async fn interrupted_management_writes_recover_across_restart_preserving_deletio
 
     {
         let desktop = open_desktop_runtime(config.clone()).await;
-        let created_reviewer = desktop
-            .service
-            .create_agent(
-                &alice,
-                AgentCreateRequest {
-                    agent_ref: reviewer_ref.clone(),
-                    name: "Reviewer".into(),
-                    enabled: true,
-                    description: "Initial".into(),
-                    provider_kind: AgentProviderKind::Kernel,
-                    avatar: AgentAvatar::Preset {
-                        shape: AgentAvatarShape::Orbit,
-                        color: AgentAvatarColor::Blue,
-                    },
-                    model_selection: None,
-                },
-            )
-            .await
-            .unwrap();
-        let updated_reviewer = desktop
-            .service
-            .update_agent(
-                &alice,
-                AgentUpdateRequest {
-                    agent_ref: reviewer_ref.clone(),
-                    expected_definition_revision: created_reviewer.definition.definition_revision,
-                    expected_metadata_revision: created_reviewer
-                        .summary
-                        .metadata
-                        .as_ref()
-                        .map(|m| m.metadata_revision),
-                    name: "Reviewer".into(),
-                    enabled: true,
-                    description: "With presentation".into(),
-                    avatar: updated_avatar.clone(),
-                    model_selection: Some(model_selection.clone()),
-                },
-            )
-            .await
-            .unwrap();
-        desktop
-            .service
-            .create_agent(
-                &alice,
-                AgentCreateRequest {
-                    agent_ref: helper_ref.clone(),
-                    name: "Helper".into(),
-                    enabled: true,
-                    description: String::new(),
-                    provider_kind: AgentProviderKind::Kernel,
-                    avatar: AgentAvatar::Preset {
-                        shape: AgentAvatarShape::Orbit,
-                        color: AgentAvatarColor::Blue,
-                    },
-                    model_selection: None,
-                },
-            )
-            .await
-            .unwrap();
         let created_deleted = desktop
             .service
             .create_agent(
@@ -466,8 +387,8 @@ async fn interrupted_management_writes_recover_across_restart_preserving_deletio
                     enabled: true,
                     description: String::new(),
                     provider_kind: AgentProviderKind::Kernel,
-                    avatar: updated_avatar.clone(),
-                    model_selection: Some(model_selection.clone()),
+                    avatar: updated_avatar,
+                    model_selection: Some(model_selection),
                 },
             )
             .await
@@ -501,26 +422,7 @@ async fn interrupted_management_writes_recover_across_restart_preserving_deletio
             task.abort();
         }
 
-        // 1. Interrupt AFTER YAML update (rename).
-        catalog
-            .reserve_name(&reviewer_ref, "Reviewer Renamed")
-            .await
-            .unwrap();
-        environment
-            .update_agent_definition(
-                ctx.clone(),
-                AgentDefinitionUpdateParams {
-                    agent_id: reviewer_ref.agent_id.clone(),
-                    expected_definition_revision: updated_reviewer.definition.definition_revision,
-                    name: "Reviewer Renamed".into(),
-                    enabled: true,
-                    description: "Renamed in YAML before crash".into(),
-                },
-            )
-            .await
-            .unwrap();
-
-        // 2. Interrupt AFTER YAML update (create).
+        // Leave one published definition pending. Service tests cover the full recovery matrix.
         catalog.reserve_name(&draft_ref, "Draft Bot").await.unwrap();
         environment
             .create_agent_definition(
@@ -536,12 +438,7 @@ async fn interrupted_management_writes_recover_across_restart_preserving_deletio
             .await
             .unwrap();
 
-        // 3. Interrupt BEFORE YAML update (pre-YAML pending claim).
-        catalog
-            .reserve_name(&helper_ref, "Abandoned Alias")
-            .await
-            .unwrap();
-        assert_eq!(pending_claim_count(&desktop).await, 3);
+        assert_eq!(pending_claim_count(&desktop).await, 1);
 
         desktop.shutdown().await.unwrap();
     }
@@ -551,23 +448,6 @@ async fn interrupted_management_writes_recover_across_restart_preserving_deletio
     let restarted = open_desktop_runtime(reloaded_config).await;
     assert_eq!(pending_claim_count(&restarted).await, 0);
 
-    let reviewer_after = restarted
-        .service
-        .read_agent(
-            &alice,
-            AgentReadRequest {
-                agent_ref: reviewer_ref,
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(reviewer_after.summary.name, "Reviewer Renamed");
-    let metadata = reviewer_after.summary.metadata.unwrap();
-    assert_eq!(metadata.avatar, updated_avatar);
-    assert_eq!(metadata.model_selection, Some(model_selection));
-    assert_eq!(metadata.metadata_revision, 2);
-
-    // Committed YAML create keeps its name and blocks case-insensitive duplicates.
     let draft_after = restarted
         .service
         .read_agent(
@@ -579,49 +459,6 @@ async fn interrupted_management_writes_recover_across_restart_preserving_deletio
         .await
         .unwrap();
     assert_eq!(draft_after.summary.name, "Draft Bot");
-    assert!(restarted
-        .service
-        .create_agent(
-            &alice,
-            AgentCreateRequest {
-                agent_ref: AgentRef {
-                    node_id: LOCAL_COMPUTER_ID.into(),
-                    agent_id: "collider".into(),
-                },
-                name: "draft bot".into(),
-                enabled: true,
-                description: String::new(),
-                provider_kind: AgentProviderKind::Kernel,
-                avatar: updated_avatar.clone(),
-                model_selection: None,
-            },
-        )
-        .await
-        .unwrap_err()
-        .is_code(ErrorCode::Conflict));
-
-    // Abandoned pre-YAML claim was released and can be claimed cleanly.
-    let reclaimed = restarted
-        .service
-        .create_agent(
-            &alice,
-            AgentCreateRequest {
-                agent_ref: AgentRef {
-                    node_id: LOCAL_COMPUTER_ID.into(),
-                    agent_id: "fresh-bot".into(),
-                },
-                name: "Abandoned Alias".into(),
-                enabled: true,
-                description: String::new(),
-                provider_kind: AgentProviderKind::Kernel,
-                avatar: updated_avatar,
-                model_selection: None,
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(reclaimed.summary.name, "Abandoned Alias");
-
     // Explicit deletion stays retired and cleared after management restart.
     let retired_row = restarted
         .host
