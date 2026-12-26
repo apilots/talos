@@ -17,11 +17,7 @@ impl SessionService {
             workspace_id,
         }
     }
-    pub(crate) async fn ensure_local_environment_available(
-        &self,
-        node_id: &str,
-        _user_id: &str,
-    ) -> TalosResult<()> {
+    pub(crate) async fn ensure_local_node_available(&self, node_id: &str) -> TalosResult<()> {
         if let Some(nodes) = &self.nodes {
             nodes.validate_environment_node(node_id).await?;
         } else if node_id != talos_types::LOCAL_COMPUTER_ID {
@@ -30,6 +26,14 @@ impl SessionService {
                 "Computer node was not found",
             ));
         }
+        Ok(())
+    }
+    pub(crate) async fn ensure_local_environment_available(
+        &self,
+        node_id: &str,
+        _user_id: &str,
+    ) -> TalosResult<()> {
+        self.ensure_local_node_available(node_id).await?;
         if self.environment.is_none() {
             return Err(talos_error::TalosError::new(
                 talos_error::ErrorCode::ServiceUnavailable,

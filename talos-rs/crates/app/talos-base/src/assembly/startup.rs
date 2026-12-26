@@ -177,7 +177,6 @@ impl ExecutionManagement {
                 std::env::var_os("HOME").map(PathBuf::from),
             )
             .with_session_owner(Some(session_owner.clone()))
-            .with_execution_history(store.clone())
             .with_worktrees(worktrees.clone()),
         );
         let mut targets: std::collections::HashSet<talos_agent::ProviderInstanceKey> =

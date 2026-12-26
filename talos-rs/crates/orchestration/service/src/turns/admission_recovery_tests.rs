@@ -175,7 +175,6 @@ impl TitleFixture {
                 Arc::new(std::sync::RwLock::new(config.clone())),
                 Some(std::env::temp_dir()),
             )
-            .with_execution_history(journal.clone())
             .with_worktrees(worktrees.clone()),
         );
         struct TestTitleModel {

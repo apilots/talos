@@ -88,8 +88,8 @@ async fn retention_target(storage: &SqliteStorage, id: &str) -> talos_store::nod
         .unwrap()
 }
 
-fn profile_retention_request() -> agent_protocol::ProfileRetentionRequest {
-    agent_protocol::ProfileRetentionRequest {
+fn profile_retention_request() -> talos_store::ProfileRetention {
+    talos_store::ProfileRetention {
         completed_before_ms: i64::MAX,
         batch_size: 10,
         max_batches: 1,

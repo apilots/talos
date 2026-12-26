@@ -161,13 +161,15 @@ async fn commit_completed_turn(store: &SqliteSessionStore, identity: AgentTurnRe
     store
         .test_journal()
         .await
-        .timeline(
-            &terminal.cursor.session_id,
+        .execution
+        .update_delivery(
+            &agent_protocol::AgentSessionContext {
+                session_id: terminal.cursor.session_id.clone(),
+                ..talos_store::test_fixtures::session()
+            },
             terminal.cursor.generation,
-            agent_protocol::SessionTimelineRequest {
-                delivery: true,
-                settled_offset: Some(terminal.cursor.offset),
-                ..Default::default()
+            talos_store::timeline::DeliveryWrite::Settle {
+                offset: terminal.cursor.offset,
             },
         )
         .await

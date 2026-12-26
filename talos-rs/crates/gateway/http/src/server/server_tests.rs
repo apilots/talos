@@ -326,7 +326,6 @@ async fn state_with_journal(
     let config_lock = Arc::new(std::sync::RwLock::new(execution_config));
     let environment = Arc::new(
         talos_service::computer::Manager::new(config_lock.clone(), Some(std::env::temp_dir()))
-            .with_execution_history(execution_store.clone())
             .with_files(Some(files))
             .with_worktrees(worktrees.clone())
             .with_config_service(config_service)

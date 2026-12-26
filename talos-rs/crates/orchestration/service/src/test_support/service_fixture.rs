@@ -484,7 +484,6 @@ pub(crate) async fn test_application_with_execution_storage(
                 Some(std::env::temp_dir()),
             )
             .with_files(Some(files))
-            .with_execution_history(journal.clone())
             .with_worktrees(worktrees),
         ));
     }

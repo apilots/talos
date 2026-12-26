@@ -472,7 +472,6 @@ impl ExecutionRuntime {
         )
         .with_files(self.resource_bindings.files.get().cloned())
         .with_session_owner(owner)
-        .with_execution_history(self.execution_store.clone())
         .with_agent_definitions(self.agent_definitions())
         .with_worktrees(self.worktrees.clone())
         .with_user_workspace_memory(self.user_workspace_memory.clone())

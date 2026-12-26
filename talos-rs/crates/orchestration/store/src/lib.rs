@@ -11,7 +11,7 @@ pub mod session;
 
 mod sqlite_helpers;
 
-pub use execution::SqliteExecutionAutomationStore;
+pub use execution::{timeline, CommandReplay, ProfileRetention, SqliteExecutionAutomationStore};
 pub use execution::{
     CancelledDispatchBoundary, ExecutionHistoryMessages, ExecutionTitleText, NativeBindingKey,
     PreparedSessionFork, PrimarySessionEntry, PrimarySessionPage, PrimarySessionState, RecordRange,

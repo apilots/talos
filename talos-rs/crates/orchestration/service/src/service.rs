@@ -186,7 +186,6 @@ impl TalosService {
         let event_service = Arc::new(event_service.with_readers(
             session_store.clone(),
             capabilities.execution_store().cloned(),
-            capabilities.environment().cloned(),
         ));
         let execution_gate = nodes.admission_gates();
         let access = ResourceAccessService::with_services(

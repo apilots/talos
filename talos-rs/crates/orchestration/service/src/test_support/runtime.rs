@@ -233,7 +233,6 @@ pub(crate) async fn execution_capabilities_with_provider<P: talos_agent::AgentPr
     let environment = environment.unwrap_or_else(|| {
         Arc::new(
             crate::computer::Manager::new(config_lock.clone(), Some(std::env::temp_dir()))
-                .with_execution_history(store.clone())
                 .with_worktrees(worktrees.clone()),
         )
     });

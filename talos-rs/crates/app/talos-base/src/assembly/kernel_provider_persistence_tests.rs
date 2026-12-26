@@ -636,7 +636,6 @@ async fn test_service(root: &Path, provider: KernelAgentProvider) -> TalosServic
     let environment = Arc::new(
         talos_service::computer::Manager::new(config_lock.clone(), Some(root.to_path_buf()))
             .with_worktrees(worktrees.clone())
-            .with_execution_history(journal.clone())
             .with_config_service(config_service),
     );
     let services = AgentHarnessServices {

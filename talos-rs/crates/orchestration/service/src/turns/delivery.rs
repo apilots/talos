@@ -319,9 +319,11 @@ impl TurnService {
                         .event_service
                         .timeline(
                             &session.session_id,
-                            agent_protocol::SessionTimelineRequest {
-                                after_execution_event_offset: Some(requested),
-                                through_execution_event_offset: Some(page.next_cursor.offset),
+                            talos_store::timeline::PositionQuery {
+                                filter: talos_store::timeline::PositionFilter::ExecutionRange {
+                                    after: requested,
+                                    through: page.next_cursor.offset,
+                                },
                                 ..Default::default()
                             },
                         )
@@ -330,7 +332,7 @@ impl TurnService {
                     if rows.len() != page.events.len()
                         || rows.iter().zip(&page.events).any(|(row, f)| {
                             row.execution_event_offset != Some(f.cursor.offset)
-                                || row.turn_id != f.event.identity.turn_id
+                                || row.identity != f.event.identity
                                 || row.sequence != Some(f.event.sequence)
                         })
                     {
@@ -355,15 +357,15 @@ impl TurnService {
                 }
                 return Ok(());
             }
-            let progress = match self
-                .write_timeline(
+            let previous = match self
+                .core
+                .execution_store()?
+                .update_delivery(
                     session,
-                    agent_protocol::SessionTimelineRequest {
-                        delivery: true,
-                        generation,
-                        after_execution_event_offset: Some(requested),
-                        acknowledge_offset: Some(page.next_cursor.offset),
-                        ..Default::default()
+                    generation,
+                    talos_store::timeline::DeliveryWrite::Acknowledge {
+                        after: requested,
+                        through: page.next_cursor.offset,
                     },
                 )
                 .await
@@ -387,7 +389,7 @@ impl TurnService {
                 }
                 result => result?,
             };
-            let previous = progress.previous_offset.unwrap_or_default();
+
             let mut events: Vec<_> = page
                 .events
                 .into_iter()

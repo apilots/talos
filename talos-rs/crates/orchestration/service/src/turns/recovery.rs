@@ -1,6 +1,6 @@
 use agent_protocol::{
     AgentHarness, AgentSessionContext, AgentSessionEventsParams, AgentSessionEventsResult,
-    NodeEnvironment, SessionExecutionState,
+    SessionExecutionState,
 };
 use talos_agent_api::AgentTurnRef;
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -126,20 +126,14 @@ pub(crate) async fn durable_state_with(
 
 pub(crate) async fn read_events_from(
     execution_store: Option<&std::sync::Arc<SqliteExecutionStore>>,
-    environment: Option<&std::sync::Arc<dyn NodeEnvironment>>,
     #[cfg(any(test, feature = "test-support"))] test_faults: Option<
         &std::sync::Arc<crate::test_support::runtime::TestExecutionFaults>,
     >,
     mut params: AgentSessionEventsParams,
 ) -> TalosResult<AgentSessionEventsResult> {
     let result = if let Some(store) = execution_store {
-        params.session = store
-            .saved_session(&params.session)
-            .await?
-            .unwrap_or(params.session);
+        params.session = store.history_scope(params.session).await?;
         store.read_events(params).await?
-    } else if let Some(environment) = environment {
-        environment.read_session_events(params).await?
     } else {
         return Err(execution_unavailable());
     };
@@ -234,7 +228,6 @@ impl ExecutionCore {
         params.session = self.validate_local_session(params.session, false)?;
         read_events_from(
             self.execution_store.as_ref(),
-            self.environment.as_ref(),
             #[cfg(any(test, feature = "test-support"))]
             self.test_faults.as_ref(),
             params,

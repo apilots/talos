@@ -52,10 +52,6 @@ macro_rules! for_each_environment_method {
             (delete_agent_definition, ($crate::AgentDefinitionDeleteParams), (), (|_: &$crate::AgentDefinitionDeleteParams| false))
             (list_agent_providers, (), talos_types::AgentProviderListResponse, (|_: &()| false))
             (session_activity, (talos_types::SessionActivityRequest), talos_types::SessionActivityResponse, (|_: &talos_types::SessionActivityRequest| false))
-            (session_timeline, ($crate::SessionTimelineRequest), $crate::SessionTimeline, (|_: &$crate::SessionTimelineRequest| false))
-            (command_replay, ($crate::CommandReplayRequest), $crate::CommandReplay, (|_: &$crate::CommandReplayRequest| false))
-            (read_profile, ($crate::ProfileRequest), talos_types::ProfileReadResponse, (|_: &$crate::ProfileRequest| false))
-            (retain_profile, ($crate::ProfileRetentionRequest), $crate::ProfileRetentionResponse, (|_: &$crate::ProfileRetentionRequest| false))
             // Config
             (get_config, (talos_types::ConfigGetRequest), talos_types::ConfigResponse, (|_: &talos_types::ConfigGetRequest| false))
             (update_config, (talos_types::ConfigUpdateRequest), talos_types::ConfigResponse, (|params: &talos_types::ConfigUpdateRequest| params.value.requires_runtime_reload()))
@@ -144,21 +140,6 @@ pub trait NodeEnvironment: Send + Sync {
     fn local_active_session_ids(&self) -> AgentFuture<'_, AgentResult<Vec<String>>> {
         Box::pin(async { Err(talos_error::TalosError::authorization_denied()) })
     }
-
-    /// Read canonical execution facts using an authorized saved Session identity.
-    /// These reads remain available after the executable Agent definition is removed.
-    fn read_session_events(
-        &self,
-        params: crate::AgentSessionEventsParams,
-    ) -> AgentFuture<'_, AgentResult<crate::AgentSessionEventsResult>>;
-    fn read_execution_payload(
-        &self,
-        params: crate::AgentExecutionPayloadParams,
-    ) -> AgentFuture<'_, AgentResult<crate::AgentExecutionPayloadResult>>;
-    fn history_generation(
-        &self,
-        session: crate::AgentSessionContext,
-    ) -> AgentFuture<'_, AgentResult<Option<u64>>>;
 
     // Inventory reads observe earlier definition writes on the same Connect stream,
     // including writes whose replies were lost.

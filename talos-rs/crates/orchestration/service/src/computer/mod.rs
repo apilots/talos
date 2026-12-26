@@ -1,6 +1,5 @@
 //! Computer access, local environment, and TLS trust.
 mod environment;
-mod history;
 pub mod local_environment;
 mod management;
 mod management_host;

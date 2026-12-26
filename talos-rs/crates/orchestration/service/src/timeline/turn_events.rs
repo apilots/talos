@@ -11,9 +11,11 @@ impl super::TimelineEventService {
         let page = self
             .timeline(
                 &first.session_id,
-                agent_protocol::SessionTimelineRequest {
-                    turn_id: Some(first.turn_id.clone()),
-                    sequence: Some(sequence),
+                talos_store::timeline::PositionQuery {
+                    filter: talos_store::timeline::PositionFilter::TurnEvent {
+                        turn_id: first.turn_id.clone(),
+                        sequence,
+                    },
                     limit: Some(1),
                     ..Default::default()
                 },

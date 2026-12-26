@@ -111,24 +111,6 @@ macro_rules! expand_desktop_env_method {
 }
 
 impl NodeEnvironment for DesktopNodeEnv {
-    fn read_session_events(
-        &self,
-        _: agent_protocol::AgentSessionEventsParams,
-    ) -> AgentFuture<'_, TalosResult<agent_protocol::AgentSessionEventsResult>> {
-        Box::pin(async { Err(TalosError::internal("unused")) })
-    }
-    fn read_execution_payload(
-        &self,
-        _: agent_protocol::AgentExecutionPayloadParams,
-    ) -> AgentFuture<'_, TalosResult<agent_protocol::AgentExecutionPayloadResult>> {
-        Box::pin(async { Err(TalosError::internal("unused")) })
-    }
-    fn history_generation(
-        &self,
-        _: agent_protocol::AgentSessionContext,
-    ) -> AgentFuture<'_, TalosResult<Option<u64>>> {
-        Box::pin(async { Err(TalosError::internal("unused")) })
-    }
     agent_protocol::for_each_environment_method!(expand_desktop_env_method);
     fn upload_file_stream(
         &self,

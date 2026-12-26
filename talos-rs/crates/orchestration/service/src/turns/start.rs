@@ -410,30 +410,17 @@ impl TurnService {
         &self,
         session: &SessionRecord,
         command: &agent_protocol::AgentCommandIdentity,
-    ) -> TalosResult<Option<agent_protocol::CommandReplay>> {
+    ) -> TalosResult<Option<talos_store::CommandReplay>> {
         let sessions = &self.sessions;
         sessions.ensure_execution_supported(&session.id).await?;
-        let environment = sessions
-            .local_environment(talos_types::LOCAL_COMPUTER_ID, &session.user_id)
+        sessions
+            .ensure_local_node_available(talos_types::LOCAL_COMPUTER_ID)
             .await?;
-        let namespace = sessions.workspace_user_id(session).await?;
-        let reply = environment
-            .command_replay(
-                crate::sessions::SessionService::environment_context(
-                    &namespace,
-                    Some(session.workspace_id.clone()),
-                ),
-                agent_protocol::CommandReplayRequest {
-                    session_id: session.id.clone(),
-                    provider_kind: session.provider_kind,
-                    bound_agent_id: session.bound_agent_id.clone(),
-                    key: command.idempotency_key.clone(),
-                    request_hash: command.request_hash.clone(),
-                    turn_input: command.command == talos_types::IdempotentCommand::TurnInput,
-                },
-            )
-            .await?;
-        Ok((!reply.request_id.is_empty()).then_some(reply))
+        let scope = sessions.build_agent_session_context(session).await?;
+        self.core
+            .execution_store()?
+            .command_replay(&scope, command)
+            .await
     }
 
     pub(crate) async fn replay_start_turn(

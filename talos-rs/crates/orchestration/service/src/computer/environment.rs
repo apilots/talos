@@ -9,22 +9,6 @@ use std::path::PathBuf;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::*;
 
-macro_rules! store_method {
-    ($method:ident($params:ident) -> $result:ty) => {
-        fn $method(
-            &self,
-            context: EnvironmentContext,
-            params: agent_protocol::$params,
-        ) -> AgentFuture<'_, TalosResult<$result>> {
-            Box::pin(async move {
-                self.execution_store()?
-                    .$method(&actor(&context)?.user_id, params)
-                    .await
-            })
-        }
-    };
-}
-
 macro_rules! plugin_environment_method {
     ($method:ident($params:ty) -> $result:ty => sync $owner:ident) => {
         fn $method(
@@ -177,34 +161,6 @@ impl NodeEnvironment for Manager {
             Ok(crate::agents::catalog::provider_availability(
                 self.definitions.as_ref(),
             ))
-        })
-    }
-
-    fn read_session_events(
-        &self,
-        mut params: agent_protocol::AgentSessionEventsParams,
-    ) -> AgentFuture<'_, TalosResult<agent_protocol::AgentSessionEventsResult>> {
-        Box::pin(async move {
-            params.session = self.history_scope(params.session).await?;
-            self.execution_store()?.read_events(params).await
-        })
-    }
-    fn read_execution_payload(
-        &self,
-        mut params: agent_protocol::AgentExecutionPayloadParams,
-    ) -> AgentFuture<'_, TalosResult<agent_protocol::AgentExecutionPayloadResult>> {
-        Box::pin(async move {
-            params.session = self.history_scope(params.session).await?;
-            self.execution_store()?.read_payload(params).await
-        })
-    }
-    fn history_generation(
-        &self,
-        session: agent_protocol::AgentSessionContext,
-    ) -> AgentFuture<'_, TalosResult<Option<u64>>> {
-        Box::pin(async move {
-            let session = self.history_scope(session).await?;
-            self.execution_store()?.history_generation(&session).await
         })
     }
 
@@ -656,10 +612,6 @@ impl NodeEnvironment for Manager {
     ) -> AgentFuture<'_, TalosResult<agent_protocol::WorktreeUpdateStream>> {
         self.workspace.worktree(context, request)
     }
-    store_method!(session_timeline(SessionTimelineRequest) -> agent_protocol::SessionTimeline);
-    store_method!(command_replay(CommandReplayRequest) -> agent_protocol::CommandReplay);
-    store_method!(read_profile(ProfileRequest) -> talos_types::ProfileReadResponse);
-    store_method!(retain_profile(ProfileRetentionRequest) -> agent_protocol::ProfileRetentionResponse);
 
     fn project_status(
         &self,

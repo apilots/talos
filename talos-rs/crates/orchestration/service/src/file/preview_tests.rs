@@ -203,7 +203,6 @@ async fn open_test_application(database: &std::path::Path) -> TalosService {
             Arc::new(std::sync::RwLock::new(config.clone())),
             Some(std::env::temp_dir()),
         )
-        .with_execution_history(execution_history.clone())
         .with_worktrees(Arc::new(crate::workspace::WorktreeService::new(
             execution_history,
             config.talos_paths().talos_home.clone(),

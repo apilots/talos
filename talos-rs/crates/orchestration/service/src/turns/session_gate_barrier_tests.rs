@@ -555,9 +555,6 @@ async fn native_history_and_native_fork_source_exclude_via_session_gate() {
     impl agent_protocol::NodeEnvironment for NativeTestEnv {
         agent_protocol::for_each_environment_method!(expand_native_env);
         fwd_env! {
-            read_session_events(p: agent_protocol::AgentSessionEventsParams) -> agent_protocol::AgentSessionEventsResult;
-            read_execution_payload(p: agent_protocol::AgentExecutionPayloadParams) -> agent_protocol::AgentExecutionPayloadResult;
-            history_generation(s: AgentSessionContext) -> Option<u64>;
             upload_file_stream(c: agent_protocol::EnvironmentContext, r: talos_types::FileUploadRequest, b: agent_protocol::managed_files::FileByteStream) -> talos_types::FileUploadResponse;
             read_file_content(c: agent_protocol::EnvironmentContext, r: talos_types::FileReadRequest, m: u64) -> agent_protocol::managed_files::FileContent;
             worktree(c: agent_protocol::EnvironmentContext, r: talos_types::WorktreeRequest) -> agent_protocol::WorktreeUpdateStream;

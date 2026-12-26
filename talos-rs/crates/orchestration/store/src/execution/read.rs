@@ -20,6 +20,26 @@ type StoredExecutionEvent = (
 );
 
 impl SqliteExecutionStore {
+    pub async fn history_scope(
+        &self,
+        requested: agent_protocol::AgentSessionContext,
+    ) -> TalosResult<agent_protocol::AgentSessionContext> {
+        if requested
+            .bound_agent_id
+            .as_deref()
+            .is_some_and(str::is_empty)
+            || requested.session_id.is_empty()
+            || requested.workspace.user_id.is_empty()
+            || requested.workspace.workspace_id.is_empty()
+        {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Execution history requires a complete Session identity.",
+            ));
+        }
+        Ok(self.saved_session(&requested).await?.unwrap_or(requested))
+    }
+
     /// Includes waiting Turns: removing their definition would strand a live interaction.
     pub async fn has_unfinished_agent_turns(&self, agent_id: &str) -> TalosResult<bool> {
         let exists: i64 = sqlx::query_scalar(

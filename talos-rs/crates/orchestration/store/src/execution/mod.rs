@@ -28,7 +28,9 @@ pub use session_list::{
     SessionListQuery, SessionPageCursor, SessionScope,
 };
 pub(crate) mod supplement_merge;
-mod timeline;
+pub mod timeline;
+pub use command_replay::CommandReplay;
+pub use profile::ProfileRetention;
 mod tree;
 mod turn;
 mod usage;

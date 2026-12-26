@@ -161,29 +161,13 @@ mod unit_helpers {
         )
         .await
         .unwrap();
-        let mut reply = journal
-            .timeline(
-                &scope.session_id,
-                generation,
-                agent_protocol::SessionTimelineRequest {
-                    notice_key: key,
-                    notice_json: Some(serde_json::to_string(&notice).unwrap()),
-                    ..Default::default()
-                },
-            )
+        let (record, inserted) = journal
+            .execution
+            .append_notice(&scope, generation, notice, key)
             .await
             .unwrap();
-        let row = reply.positions.pop().unwrap();
-        let stored: talos_agent_api::TimelineSystemNotice =
-            serde_json::from_str(row.notice_json.as_deref().unwrap()).unwrap();
-        let event = crate::timeline::mapping::map_timeline_record(
-            talos_store::session::TimelineEventRecord {
-                event_seq: row.event_seq,
-                persisted_at: row.persisted_at,
-                event: talos_agent_api::TimelineEventPayload::SystemNotice(stored),
-            },
-        );
-        if reply.inserted {
+        let event = crate::timeline::mapping::map_timeline_record(record);
+        if inserted {
             events.broadcast_committed(event.clone());
         }
         event
@@ -368,7 +352,6 @@ mod unit_helpers {
                 std::sync::Arc::new(std::sync::RwLock::new(config.clone())),
                 Some(std::env::temp_dir()),
             )
-            .with_execution_history(store.clone())
             .with_worktrees(worktrees.clone()),
         );
         let mut capabilities = crate::turns::ExecutionCapabilities::with_environment(environment);

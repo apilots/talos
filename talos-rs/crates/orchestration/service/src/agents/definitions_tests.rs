@@ -358,9 +358,9 @@ async fn bound_definition_and_canonical_history_survive_edit_restart_and_removal
     execution.shutdown().await.unwrap();
     drop(execution);
     let execution = build_execution_runtime(home.path()).await;
-    let environment = execution.environment();
-    let page = environment
-        .read_session_events(AgentSessionEventsParams {
+    let journal = execution.execution_store();
+    let page = journal
+        .read_events(AgentSessionEventsParams {
             session: params.context.session.clone(),
             after_cursor: None,
             limit: 20,
@@ -374,8 +374,8 @@ async fn bound_definition_and_canonical_history_survive_edit_restart_and_removal
         .any(|(key, _)| key == &talos_agent::ProviderInstanceKey::Agent(first.agent_id.clone())));
     let mut other = params.context.session;
     other.workspace.user_id = "other-user".into();
-    assert!(environment
-        .read_session_events(AgentSessionEventsParams {
+    assert!(journal
+        .read_events(AgentSessionEventsParams {
             session: other,
             after_cursor: None,
             limit: 20

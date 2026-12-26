@@ -334,16 +334,16 @@ impl TurnService {
         cursor: &agent_protocol::AgentSessionEventCursor,
     ) -> TalosResult<()> {
         let scope = self.timeline_scope(&cursor.session_id).await?;
-        self.write_timeline(
-            &scope,
-            agent_protocol::SessionTimelineRequest {
-                delivery: true,
-                generation: cursor.generation,
-                settled_offset: Some(cursor.offset),
-                ..Default::default()
-            },
-        )
-        .await?;
+        self.core
+            .execution_store()?
+            .update_delivery(
+                &scope,
+                cursor.generation,
+                talos_store::timeline::DeliveryWrite::Settle {
+                    offset: cursor.offset,
+                },
+            )
+            .await?;
         Ok(())
     }
 

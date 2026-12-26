@@ -44,10 +44,10 @@ async fn running_parent(
         harness,
     )]);
     let config_lock = Arc::new(std::sync::RwLock::new(config.clone()));
-    let environment = Arc::new(
-        crate::computer::Manager::new(config_lock.clone(), Some(home.path().to_owned()))
-            .with_execution_history(store.clone()),
-    );
+    let environment = Arc::new(crate::computer::Manager::new(
+        config_lock.clone(),
+        Some(home.path().to_owned()),
+    ));
     let peer = uuid::Uuid::new_v4().to_string();
     let host = Arc::new(TestExecutionPort::new(home.path()));
     let session_gate = host.session_gate.clone();
@@ -154,7 +154,6 @@ async fn child_controls_steer_once_and_interrupt_only_the_selected_turn() {
     let _ = _first_settlement.await.unwrap();
     let page = crate::turns::recovery::read_events_from(
         Some(&store),
-        None,
         None,
         agent_protocol::AgentSessionEventsParams {
             session: params("first").context.session,
@@ -529,10 +528,10 @@ async fn ordinary_kernel_session_subagent_omits_bound_agent_id_while_dedicated_r
         harness,
     )]);
     let config_lock = Arc::new(std::sync::RwLock::new(config.clone()));
-    let environment = Arc::new(
-        crate::computer::Manager::new(config_lock.clone(), Some(home.path().to_owned()))
-            .with_execution_history(store.clone()),
-    );
+    let environment = Arc::new(crate::computer::Manager::new(
+        config_lock.clone(),
+        Some(home.path().to_owned()),
+    ));
     let peer = uuid::Uuid::new_v4().to_string();
     let host = Arc::new(TestExecutionPort::new(home.path()));
     let session_gate = host.session_gate.clone();

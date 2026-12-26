@@ -39,17 +39,10 @@ async fn fixture() -> (
     let mut config = config_with_model("anthropic", "test-model")
         .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().into()));
     config.apply_derived_paths();
-    let environment = Arc::new(
-        crate::computer::Manager::new(
-            Arc::new(std::sync::RwLock::new(config)),
-            Some(home.path().into()),
-        )
-        .with_execution_history(Arc::new(
-            talos_store::SqliteExecutionStore::open(&home.path().join("history.sqlite"))
-                .await
-                .unwrap(),
-        )),
-    );
+    let environment = Arc::new(crate::computer::Manager::new(
+        Arc::new(std::sync::RwLock::new(config)),
+        Some(home.path().into()),
+    ));
     let state_reader = boundary.clone();
     let mut capabilities = crate::turns::ExecutionCapabilities::with_environment(environment);
     capabilities.test_fixture_mut().test_faults = Some(Arc::new(

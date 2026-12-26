@@ -62,7 +62,6 @@ async fn publication_conflicts_release_preparations_and_running_turns_allow_retr
                 Arc::new(std::sync::RwLock::new(config.clone())),
                 Some(root.path().to_path_buf()),
             )
-            .with_execution_history(environment_journal.clone())
             .with_worktrees(Arc::new(crate::workspace::WorktreeService::new(
                 environment_journal.clone(),
                 config.talos_paths().talos_home.clone(),

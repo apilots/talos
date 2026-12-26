@@ -194,7 +194,6 @@ impl ExecutionCore {
             .harness(key)
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn execution_store(&self) -> TalosResult<&Arc<talos_store::SqliteExecutionStore>> {
         self.execution_store
             .as_ref()

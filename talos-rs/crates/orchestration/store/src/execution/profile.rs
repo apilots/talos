@@ -3,12 +3,20 @@ use crate::profile::ProfileStore;
 use chrono::{Days, Utc};
 use talos_types::{ProfileDailyUsage, ProfileModelUsage, ProfileReadResponse};
 
+#[derive(Debug, Clone, Copy)]
+pub struct ProfileRetention {
+    pub completed_before_ms: i64,
+    pub batch_size: u32,
+    pub max_batches: u32,
+}
 impl SqliteExecutionStore {
-    pub async fn read_profile(
-        &self,
-        user: &str,
-        _request: agent_protocol::ProfileRequest,
-    ) -> TalosResult<ProfileReadResponse> {
+    pub async fn read_profile(&self, user: &str) -> TalosResult<ProfileReadResponse> {
+        if user.trim().is_empty() {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Execution actor cannot be empty",
+            ));
+        }
         self.read_profile_at(user, Utc::now()).await
     }
 
@@ -90,11 +98,7 @@ impl SqliteExecutionStore {
         Ok(())
     }
 
-    pub async fn retain_profile(
-        &self,
-        _user: &str,
-        request: agent_protocol::ProfileRetentionRequest,
-    ) -> TalosResult<agent_protocol::ProfileRetentionResponse> {
+    pub async fn retain_profile(&self, request: ProfileRetention) -> TalosResult<u64> {
         if request.batch_size == 0 || request.max_batches == 0 {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
@@ -112,7 +116,7 @@ impl SqliteExecutionStore {
                 break;
             }
         }
-        Ok(agent_protocol::ProfileRetentionResponse { deleted })
+        Ok(deleted)
     }
 
     pub(super) async fn record_model_usage_in(
@@ -253,10 +257,7 @@ mod tests {
         sqlx::query("INSERT INTO projects(project_id,user_id,name,directory,created_at,updated_at) VALUES('p','alice','Project','/first',1,1)")
             .execute(&first.pool).await.unwrap();
         for (store, count) in [(first, 1), (second, 0)] {
-            let profile = store
-                .read_profile("alice", agent_protocol::ProfileRequest {})
-                .await
-                .unwrap();
+            let profile = store.read_profile("alice").await.unwrap();
             assert_eq!(profile.project_count, count);
         }
     }

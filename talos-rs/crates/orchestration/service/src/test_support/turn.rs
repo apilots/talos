@@ -330,7 +330,6 @@ impl TestDefinitionsRuntime {
         let manager = std::sync::Arc::new(
             crate::computer::Manager::new(config_lock.clone(), Some(home.to_path_buf()))
                 .with_session_owner(Some(port.session_owner.clone()))
-                .with_execution_history(store.clone())
                 .with_agent_definitions(definitions.clone())
                 .with_worktrees(worktrees.clone())
                 .with_plugin_manager(plugins)
@@ -354,7 +353,6 @@ impl TestDefinitionsRuntime {
             crate::computer::Manager::new(self.config.clone(), None)
                 .with_files(Some(files))
                 .with_session_owner(Some(self.port.session_owner.clone()))
-                .with_execution_history(self.store.clone())
                 .with_agent_definitions(self.definitions.clone())
                 .with_worktrees(self.worktrees.clone()),
         );

@@ -352,16 +352,12 @@ pub async fn acknowledge(
         .await?
         .ok_or_else(super::conflict)?;
     store
-        .session_timeline(
-            &scope.workspace.user_id,
-            agent_protocol::SessionTimelineRequest {
-                session_id: cursor.session_id.clone(),
-                provider_kind: scope.provider_kind,
-                bound_agent_id: scope.bound_agent_id,
-                generation: cursor.generation,
-                delivery: true,
-                acknowledge_offset: Some(cursor.offset),
-                ..Default::default()
+        .update_delivery(
+            &scope,
+            cursor.generation,
+            crate::timeline::DeliveryWrite::Acknowledge {
+                after: 0,
+                through: cursor.offset,
             },
         )
         .await?;

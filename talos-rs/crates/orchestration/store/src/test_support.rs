@@ -167,10 +167,11 @@ impl ProjectTestEvents for SqliteSessionStore {
             cursor,
         };
         let page = journal
-            .timeline(
-                &session_id,
+            .execution
+            .timeline_positions(
+                &scope,
                 generation,
-                agent_protocol::SessionTimelineRequest {
+                &crate::timeline::PositionQuery {
                     descending: true,
                     limit: Some(commit.events.len() as u32),
                     ..Default::default()
@@ -179,23 +180,14 @@ impl ProjectTestEvents for SqliteSessionStore {
             .await?;
         for (event, position) in commit.events.iter_mut().rev().zip(page.positions) {
             assert_eq!(position.sequence, Some(event.event.sequence));
-            assert_eq!(position.turn_id, event.event.identity.turn_id);
+            assert_eq!(position.identity.turn_id, event.event.identity.turn_id);
             event.event_seq = position.event_seq;
             event.persisted_at = position.persisted_at;
         }
-        let page = journal
-            .timeline(
-                &session_id,
-                generation,
-                agent_protocol::SessionTimelineRequest {
-                    active: true,
-                    ..Default::default()
-                },
-            )
+        commit.active_turn = journal
+            .execution
+            .timeline_active_turn(&scope, generation)
             .await?;
-        commit.active_turn = page
-            .active_json
-            .map(|body| serde_json::from_str(&body).unwrap());
         Ok(commit)
     }
 }
@@ -242,22 +234,6 @@ impl Journal {
             execution: std::sync::Arc::new(execution),
             _dir: dir,
         }
-    }
-
-    pub async fn timeline(
-        &self,
-        id: &str,
-        generation: u64,
-        mut request: agent_protocol::SessionTimelineRequest,
-    ) -> TalosResult<agent_protocol::SessionTimeline> {
-        let scope = crate::test_fixtures::session();
-        request.provider_kind = scope.provider_kind;
-        request.bound_agent_id = scope.bound_agent_id;
-        request.session_id = id.into();
-        request.generation = generation;
-        self.execution
-            .session_timeline(&scope.workspace.user_id, request)
-            .await
     }
 }
 

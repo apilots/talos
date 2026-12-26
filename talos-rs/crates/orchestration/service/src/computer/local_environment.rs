@@ -189,33 +189,6 @@ impl NodeEnvironment for LocalEnvironment {
         })
     }
 
-    fn read_session_events(
-        &self,
-        params: agent_protocol::AgentSessionEventsParams,
-    ) -> AgentFuture<'_, TalosResult<agent_protocol::AgentSessionEventsResult>> {
-        Box::pin(
-            self.invoke_environment(false, move || self.environment.read_session_events(params)),
-        )
-    }
-
-    fn read_execution_payload(
-        &self,
-        params: agent_protocol::AgentExecutionPayloadParams,
-    ) -> AgentFuture<'_, TalosResult<agent_protocol::AgentExecutionPayloadResult>> {
-        Box::pin(self.invoke_environment(false, move || {
-            self.environment.read_execution_payload(params)
-        }))
-    }
-
-    fn history_generation(
-        &self,
-        session: agent_protocol::AgentSessionContext,
-    ) -> AgentFuture<'_, TalosResult<Option<u64>>> {
-        Box::pin(
-            self.invoke_environment(false, move || self.environment.history_generation(session)),
-        )
-    }
-
     agent_protocol::for_each_environment_method!(expand_local_environment_method);
 
     fn upload_file_stream(

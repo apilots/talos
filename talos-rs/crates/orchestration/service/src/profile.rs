@@ -33,7 +33,7 @@ impl ProfileUsageRetention {
 
     async fn run_at(&self, now: DateTime<Utc>) -> TalosResult<u64> {
         let retention_ms = i64::from(self.config.retention_days) * 24 * 60 * 60 * 1_000;
-        let request = agent_protocol::ProfileRetentionRequest {
+        let request = talos_store::ProfileRetention {
             completed_before_ms: now.timestamp_millis().saturating_sub(retention_ms),
             batch_size: u32::try_from(self.config.batch_size).map_err(|_| {
                 talos_error::TalosError::internal(
@@ -58,6 +58,15 @@ impl ProfileUsageRetention {
 }
 
 impl TalosService {
+    fn profile_store(&self) -> TalosResult<&talos_store::SqliteExecutionStore> {
+        self.sessions.execution_store.as_deref().ok_or_else(|| {
+            talos_error::TalosError::new(
+                talos_error::ErrorCode::ServiceUnavailable,
+                "Execution history is unavailable.",
+            )
+        })
+    }
+
     /// Reads the authenticated user's Profile usage view.
     pub async fn read_profile(
         &self,
@@ -81,24 +90,15 @@ impl TalosService {
                     .unwrap_or(talos_types::LOCAL_COMPUTER_ID),
             )
             .await?;
-        let environment = self.access.local_environment(actor, &node).await?;
-        environment
-            .read_profile(
-                agent_protocol::EnvironmentContext {
-                    user_id: actor.user_id.clone(),
-                    username: actor.username.clone(),
-                    workspace_id: None,
-                },
-                agent_protocol::ProfileRequest {},
-            )
-            .await
+        self.sessions.ensure_local_node_available(&node).await?;
+        self.profile_store()?.read_profile(&actor.user_id).await
     }
 
     /// Run bounded retention on an already running Computer without waking it.
     pub(crate) async fn retain_local_profile(
         &self,
         target: &talos_store::node::NodeRecord,
-        request: agent_protocol::ProfileRetentionRequest,
+        request: talos_store::ProfileRetention,
     ) -> ServiceResult<Option<u64>> {
         let node = target.node_id.as_str();
         if node != talos_types::LOCAL_COMPUTER_ID
@@ -107,15 +107,10 @@ impl TalosService {
         {
             return Ok(None);
         }
-        let actor = target
-            .owner_user_id
-            .as_deref()
-            .map(Actor::regular)
-            .unwrap_or_else(Actor::auth_disabled);
-        let environment = self.access.local_environment(&actor, node).await?;
-        let result = environment
-            .retain_profile(crate::access::environment_context(&actor), request)
-            .await?;
-        Ok(Some(result.deleted))
+        self.sessions.ensure_local_node_available(node).await?;
+        self.profile_store()?
+            .retain_profile(request)
+            .await
+            .map(Some)
     }
 }

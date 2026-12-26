@@ -30,12 +30,12 @@ async fn session_uses_local_catalog_and_saved_workspace_after_default_changes() 
             .unwrap(),
     );
     let environment = Arc::new(
-        crate::computer::Manager::new(config.clone(), Some(home.path().into()))
-            .with_execution_history(history.clone())
-            .with_worktrees(Arc::new(crate::workspace::WorktreeService::new(
+        crate::computer::Manager::new(config.clone(), Some(home.path().into())).with_worktrees(
+            Arc::new(crate::workspace::WorktreeService::new(
                 history.clone(),
                 home.path().into(),
-            ))),
+            )),
+        ),
     );
     let mut capabilities = crate::turns::ExecutionCapabilities::with_environment(environment);
     capabilities.test_fixture_mut().execution_store = Some(history);

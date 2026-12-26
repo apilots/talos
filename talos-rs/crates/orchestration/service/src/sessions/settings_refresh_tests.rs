@@ -456,18 +456,10 @@ async fn settings_refresh_returns_explicit_unsupported_without_execution_capabil
     let home = tempfile::tempdir().unwrap();
     config = config.with_runtime_paths(talos_config::TalosPaths::from_home(home.path().into()));
     config.apply_derived_paths();
-    let history = Arc::new(
-        talos_store::SqliteExecutionStore::open(&home.path().join("execution.sqlite"))
-            .await
-            .unwrap(),
-    );
-    let manager = Arc::new(
-        crate::computer::Manager::new(
-            Arc::new(std::sync::RwLock::new(config.clone())),
-            Some(home.path().to_owned()),
-        )
-        .with_execution_history(history),
-    );
+    let manager = Arc::new(crate::computer::Manager::new(
+        Arc::new(std::sync::RwLock::new(config.clone())),
+        Some(home.path().to_owned()),
+    ));
     let nodes = Arc::new(SqliteNodeStore::new(&storage));
     nodes
         .upsert_local(talos_types::NodeStatus::Enabled, 1)

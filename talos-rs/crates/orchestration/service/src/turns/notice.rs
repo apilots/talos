@@ -1,8 +1,7 @@
 //! Report secondary product failures without changing canonical execution outcomes.
 
 use talos_agent_api::{
-    AgentSystemNotice, AgentTurnRef, SystemNoticeContent, TimelineEvent, TimelineEventPayload,
-    TimelineSystemNotice,
+    AgentSystemNotice, AgentTurnRef, SystemNoticeContent, TimelineEvent, TimelineSystemNotice,
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
@@ -21,39 +20,6 @@ impl TurnService {
         self.sessions.build_agent_session_context(&binding).await
     }
 
-    pub(super) async fn write_timeline(
-        &self,
-        scope: &agent_protocol::AgentSessionContext,
-        mut request: agent_protocol::SessionTimelineRequest,
-    ) -> TalosResult<agent_protocol::SessionTimeline> {
-        request.session_id = scope.session_id.clone();
-        request.provider_kind = scope.provider_kind;
-        request.bound_agent_id = scope.bound_agent_id.clone();
-        if let Some(store) = &self.core.execution_store {
-            if request.acknowledge_offset.is_none() && request.settled_offset.is_none() {
-                request.generation = store.history_generation(scope).await?.unwrap_or_default();
-            }
-            return store
-                .session_timeline(&scope.workspace.user_id, request)
-                .await;
-        }
-        if let Some(environment) = &self.core.environment {
-            if request.acknowledge_offset.is_none() && request.settled_offset.is_none() {
-                request.generation = environment
-                    .history_generation(scope.clone())
-                    .await?
-                    .unwrap_or_default();
-            }
-            let context = agent_protocol::EnvironmentContext {
-                user_id: scope.workspace.user_id.clone(),
-                workspace_id: Some(scope.workspace.workspace_id.clone()),
-                username: None,
-            };
-            return environment.session_timeline(context, request).await;
-        }
-        Err(super::driver::execution_unavailable())
-    }
-
     pub(super) async fn persist_notice(
         &self,
         notice: TimelineSystemNotice,
@@ -61,35 +27,16 @@ impl TurnService {
         broadcast: bool,
     ) -> TalosResult<(TimelineEvent, bool)> {
         let scope = self.timeline_scope(&notice.identity.session_id).await?;
-        let request = agent_protocol::SessionTimelineRequest {
-            notice_key: key,
-            notice_json: Some(serde_json::to_string(&notice).map_err(|_| expired_notice_error())?),
-            ..Default::default()
-        };
-        let mut reply = self.write_timeline(&scope, request).await?;
-        let row = reply.positions.pop().ok_or_else(expired_notice_error)?;
-        let stored: TimelineSystemNotice = serde_json::from_str(
-            row.notice_json
-                .as_deref()
-                .ok_or_else(expired_notice_error)?,
-        )
-        .map_err(|_| expired_notice_error())?;
-        if stored.identity != notice.identity {
-            return Err(expired_notice_error());
-        }
-        let event = crate::timeline::mapping::map_timeline_record(
-            talos_store::session::TimelineEventRecord {
-                event_seq: row.event_seq,
-                persisted_at: row.persisted_at,
-                event: TimelineEventPayload::SystemNotice(stored),
-            },
-        );
-        if broadcast && reply.inserted {
+        let store = self.core.execution_store()?;
+        let generation = store.history_generation(&scope).await?.unwrap_or_default();
+        let (record, inserted) = store.append_notice(&scope, generation, notice, key).await?;
+        let event = crate::timeline::mapping::map_timeline_record(record);
+        if broadcast && inserted {
             self.delivery
                 .event_service
                 .broadcast_committed(event.clone());
         }
-        Ok((event, reply.inserted))
+        Ok((event, inserted))
     }
 
     /// Commit a product notice before broadcasting it on the existing Session stream.

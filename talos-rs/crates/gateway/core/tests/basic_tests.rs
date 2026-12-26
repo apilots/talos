@@ -121,7 +121,6 @@ async fn test_execution_capabilities<P: talos_agent::AgentProvider>(
     let environment = Arc::new(
         talos_service::computer::Manager::new(config_lock.clone(), Some(std::env::temp_dir()))
             .with_worktrees(worktrees.clone())
-            .with_execution_history(journal.clone())
             .with_config_service(settings),
     );
     ExecutionCapabilities::for_provider(

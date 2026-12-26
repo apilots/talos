@@ -13,7 +13,6 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 pub struct Manager {
     pub(super) files: Option<Arc<files::FileService>>,
     pub(super) session_owner: Option<talos_run_control::SessionOwner>,
-    pub(super) store: Option<Arc<talos_store::SqliteExecutionStore>>,
     pub(super) definitions: Option<crate::agents::definitions::AgentDefinitions>,
     pub(super) workspace: crate::workspace::Workspace,
     pub(super) plugins: Option<plugins::PluginManagerService>,
@@ -42,7 +41,6 @@ impl Manager {
         Self {
             files: None,
             session_owner: None,
-            store: None,
             definitions: None,
             workspace: crate::workspace::Workspace::new(config, home),
             plugins: None,
@@ -52,15 +50,6 @@ impl Manager {
     }
     pub fn with_session_owner(mut self, owner: Option<talos_run_control::SessionOwner>) -> Self {
         self.session_owner = owner;
-        self
-    }
-
-    #[must_use]
-    pub fn with_execution_history(
-        mut self,
-        history: Arc<talos_store::SqliteExecutionStore>,
-    ) -> Self {
-        self.store = Some(history);
         self
     }
 

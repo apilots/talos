@@ -150,7 +150,6 @@ async fn execution_host(
     let manager = Arc::new(
         Manager::new(settings.clone(), Some(home.path().into()))
             .with_plugin_manager(plugins)
-            .with_execution_history(store.clone())
             .with_agent_definitions(definitions)
             .with_worktrees(Arc::new(crate::workspace::WorktreeService::new(
                 store.clone(),
