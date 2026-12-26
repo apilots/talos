@@ -782,7 +782,7 @@ async fn product_http_streams_timeline_without_importing_remote_session_state() 
         .unwrap();
     assert_eq!(stream.stream.recv().await.unwrap(), expected);
     assert_eq!(
-        stream.stream.recv_with_termination().await.unwrap_err(),
+        *stream.stream.recv_with_termination().await.unwrap_err(),
         terminated
     );
     client.shutdown().await.unwrap();

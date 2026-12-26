@@ -80,7 +80,7 @@ mod tests {
         .await
         .unwrap();
         tx.closed().await;
-        assert_eq!(stream.recv_with_termination().await.unwrap_err(), closed);
+        assert_eq!(*stream.recv_with_termination().await.unwrap_err(), closed);
     }
 
     #[tokio::test]
