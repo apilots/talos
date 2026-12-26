@@ -82,6 +82,13 @@ struct ContentionHarness {
 async fn build_contention_harness(
     before_gate_release: Option<crate::turns::BeforeGateReleaseHook>,
 ) -> ContentionHarness {
+    build_contention_harness_for(before_gate_release, talos_types::AgentProviderKind::Kernel).await
+}
+
+async fn build_contention_harness_for(
+    before_gate_release: Option<crate::turns::BeforeGateReleaseHook>,
+    provider_kind: talos_types::AgentProviderKind,
+) -> ContentionHarness {
     let (store, project_store, nodes, config, pool) = init_test_stores(|cfg| {
         cfg.llm
             .anthropic
@@ -94,7 +101,10 @@ async fn build_contention_harness(
     })
     .await;
 
-    let execution = Arc::new(RecordingAgentExecution::default());
+    let execution = Arc::new(RecordingAgentExecution {
+        native_sessions: provider_kind == talos_types::AgentProviderKind::Codex,
+        ..Default::default()
+    });
     let queue = SessionMessageQueueService::new(10).unwrap();
     let (mut capabilities, journal, base_faults) =
         crate::test_support::runtime::execution_capabilities_with_provider(
@@ -205,6 +215,7 @@ async fn build_contention_harness(
 
     let actor = Actor::regular("user-1");
     let mut record = test_session();
+    record.provider_kind = provider_kind;
     record.user_id = actor.user_id.clone();
     store.insert_session_record(&record).await.unwrap();
     service.set_coordinator_id(peer.clone());

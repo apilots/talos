@@ -52,7 +52,10 @@ async fn unconfirmed_maintenance_cleanup_marks_session_gate_and_persists_across_
 // Replace all volatile Provider state and the OS owner. The Store, directory
 // and Session ID stay fixed, and every idle gate read reloads the durable marker.
 fn restart_maintenance_provider(h: &ContentionHarness) {
-    let kind = talos_types::AgentProviderKind::Kernel;
+    restart_provider_with_kind(h, talos_types::AgentProviderKind::Kernel);
+}
+
+fn restart_provider_with_kind(h: &ContentionHarness, kind: talos_types::AgentProviderKind) {
     let harness = crate::turns::create_agent_harness(
         kind,
         None,
@@ -454,4 +457,132 @@ async fn timed_out_retirement_finishes_without_deleting_the_product_record() {
     assert!(h.service.delete_session(&h.actor, "s1").await.unwrap());
     assert_eq!(*h.execution.closed_sessions.lock().unwrap(), ["s1"]);
     h.service.drain_execution_delivery().await;
+}
+
+async fn failed_native_reset(retire: bool) -> ContentionHarness {
+    let kind = talos_types::AgentProviderKind::Codex;
+    let h = build_contention_harness_for(None, kind).await;
+    let pool = talos_store::test_fixtures::pool(&h.journal);
+    sqlx::query("CREATE TRIGGER reject_native_reset BEFORE UPDATE OF generation ON sessions WHEN OLD.session_key='s1' AND NEW.generation<>OLD.generation BEGIN SELECT RAISE(FAIL,'unavailable'); END")
+            .execute(pool).await.unwrap();
+    if retire {
+        h.service.delete_session(&h.actor, "s1").await.unwrap_err();
+    } else {
+        h.service.clear_session(&h.actor, "s1").await.unwrap_err();
+    }
+    assert_eq!(h.execution.opened_sessions.lock().unwrap().len(), 1);
+    assert_eq!(
+        h.execution.closed_sessions.lock().unwrap().len(),
+        usize::from(retire)
+    );
+    sqlx::query("DROP TRIGGER reject_native_reset")
+        .execute(pool)
+        .await
+        .unwrap();
+    restart_provider_with_kind(&h, kind);
+    h
+}
+
+#[tokio::test]
+async fn native_maintenance_retries_a_failed_store_commit_without_reopening_the_provider() {
+    for retire in [false, true] {
+        let h = failed_native_reset(retire).await;
+        let peer = SessionOwner::new(h.locks_dir.path(), SessionOwnerKind::Tui);
+        let lease = peer.pin("s1").unwrap();
+        h.clear_err(ErrorCode::SessionHeld).await;
+        drop(lease);
+        if retire {
+            h.clear_err(ErrorCode::RunCleanupUnconfirmed).await;
+            assert!(h.service.delete_session(&h.actor, "s1").await.unwrap());
+            assert!(h.journal.is_retired("s1").await.unwrap());
+        } else {
+            assert!(h
+                .service
+                .delete_session(&h.actor, "s1")
+                .await
+                .unwrap_err()
+                .is_code(ErrorCode::RunCleanupUnconfirmed));
+            h.service
+                .turns()
+                .core
+                .harnesses
+                .as_ref()
+                .unwrap()
+                .replace([]);
+            h.clear_err(ErrorCode::ProviderUnavailable).await;
+            restart_provider_with_kind(&h, talos_types::AgentProviderKind::Codex);
+            h.service.clear_session(&h.actor, "s1").await.unwrap();
+            let scope = h.journal.session_scope("s1").await.unwrap().unwrap();
+            let gate = SessionGate::new(h.gate_dir.clone());
+            let state = gate.read(&scope).unwrap();
+            assert!(state.history_cursor.is_cleared_successor_of(0));
+            assert!(state.handoff_ready);
+        }
+        assert_eq!(h.execution.opened_sessions.lock().unwrap().len(), 1);
+        assert_eq!(
+            h.execution.closed_sessions.lock().unwrap().len(),
+            usize::from(retire)
+        );
+        h.service.drain_execution_delivery().await;
+    }
+}
+
+#[tokio::test]
+async fn native_retire_proof_allows_store_only_recovery_at_the_original_or_retired_cursor() {
+    enum Journal {
+        Original,
+        Retired,
+        Cleared,
+    }
+    for state in [Journal::Original, Journal::Retired, Journal::Cleared] {
+        let h = failed_native_reset(true).await;
+        let binding = h
+            .service
+            .sessions()
+            .load_binding("s1")
+            .await
+            .unwrap()
+            .unwrap();
+        let session = h
+            .service
+            .sessions()
+            .build_agent_session_context(&binding)
+            .await
+            .unwrap();
+        let session = h
+            .service
+            .turns()
+            .core
+            .validate_local_session(session, false)
+            .unwrap();
+        match state {
+            Journal::Original => (),
+            Journal::Retired => h.journal.retire(&session).await.unwrap(),
+            Journal::Cleared => h.journal.clear(&session, 0).await.unwrap(),
+        }
+        h.service
+            .turns()
+            .core
+            .harnesses
+            .as_ref()
+            .unwrap()
+            .replace([]);
+        let result = h.service.delete_session(&h.actor, "s1").await;
+        if matches!(state, Journal::Cleared) {
+            assert!(result.is_err());
+            assert!(!h.journal.is_retired("s1").await.unwrap());
+            assert!(
+                !SessionGate::new(h.gate_dir.clone())
+                    .read(&session)
+                    .unwrap()
+                    .handoff_ready
+            );
+        } else {
+            assert!(result.unwrap());
+            assert!(h.journal.is_retired("s1").await.unwrap());
+        }
+        assert_eq!(h.execution.opened_sessions.lock().unwrap().len(), 1);
+        assert_eq!(h.execution.closed_sessions.lock().unwrap().len(), 1);
+        h.service.drain_execution_delivery().await;
+    }
 }

@@ -4,7 +4,7 @@ use std::fs;
 use talos_run_control::SessionOwner;
 
 #[path = "cleanup.rs"]
-mod cleanup;
+pub(super) mod cleanup;
 
 impl SessionGate {
     fn load_required(&self, state: &State, session_id: &str) -> TalosResult<Marker> {

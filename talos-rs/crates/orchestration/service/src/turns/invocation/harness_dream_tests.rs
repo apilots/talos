@@ -535,3 +535,106 @@ async fn cancelled_dream_holds_lease_until_cleanup_and_fences_unconfirmed_restar
         .unwrap_err()
         .is_code(ErrorCode::RunCleanupUnconfirmed));
 }
+
+#[tokio::test]
+async fn dream_owner_exit_after_settlement_preserves_usage_without_second_model_call() {
+    use crate::turns::{session_gate::CleanupOperation, SessionGate};
+    use talos_error::SessionOwnerKind;
+    use talos_run_control::SessionOwner;
+
+    const CHILD: &str = "TALOS_TEST_DREAM_CLEANUP_HOME";
+    let session = session_params();
+    if let Some(home) = std::env::var_os(CHILD).map(std::path::PathBuf::from) {
+        let journal = super::test_support::open_journal(&home).await;
+        let inner = FakeProvider::new(FakeMode::Release);
+        let harness = DefaultAgentHarness::new(
+            talos_agent::ProviderInstanceKey::Agent(TEST_AGENT_ID.into()),
+            MemoryProvider {
+                capabilities: AgentCapabilities {
+                    dream_memory: true,
+                    ..inner.capabilities().clone()
+                },
+                inner,
+                calls: Default::default(),
+                fail_after_usage: false,
+                block_after_usage: None,
+                cleanup_barrier: None,
+            },
+            journal.clone(),
+        );
+        let owner = SessionOwner::new(&home, SessionOwnerKind::Server);
+        let _lease = owner.pin(&session.session_id).unwrap();
+        let gate = SessionGate::new(home.join("gate"));
+        let reservation = gate
+            .reflection(&session, &uuid::Uuid::new_v4().to_string())
+            .unwrap();
+        let observe: MemoryUsageObserver = Box::new(move |usage| {
+            Box::pin(async move {
+                journal
+                    .append_dream_formation(
+                        &session_params(),
+                        &agent_protocol::DreamMemoryFormation {
+                            model_usage: usage,
+                            covers_until_seq: None,
+                            failure: Some(
+                                TalosError::new(ErrorCode::ServiceUnavailable, "Interrupted")
+                                    .to_api_error(),
+                            ),
+                        },
+                    )
+                    .await?;
+                Ok(())
+            })
+        });
+        reservation
+            .track_cleanup::<()>(CleanupOperation::Dream, async {
+                harness
+                    .form_session_memory(session, observe, Default::default())
+                    .await?;
+                // No return to track_cleanup, final formation write or destructor.
+                std::process::exit(42)
+            })
+            .await
+            .unwrap();
+        unreachable!();
+    }
+    let (directory, journal) = super::test_support::execution_store().await;
+    journal.clear(&session, 0).await.unwrap();
+    drop(journal);
+    let status = tokio::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            std::thread::current().name().unwrap(),
+            "--nocapture",
+        ])
+        .env(CHILD, directory.path())
+        .kill_on_drop(true)
+        .status()
+        .await
+        .unwrap();
+    assert_eq!(status.code(), Some(42));
+    let owner = SessionOwner::new(directory.path(), SessionOwnerKind::Tui);
+    let _lease = owner.pin(&session.session_id).unwrap();
+    let gate = SessionGate::new(directory.path().join("gate"));
+    assert!(gate.read(&session).unwrap().handoff_ready);
+    let journal = super::test_support::open_journal(directory.path()).await;
+    let retained = run_dream_policy(
+        &journal,
+        None,
+        DreamMemoryParams {
+            session,
+            after_cursor: None,
+            managed: false,
+            acknowledge: false,
+        },
+    )
+    .await
+    .unwrap()
+    .formation
+    .unwrap();
+    assert_eq!(retained.model_usage.request_id, "memory-model-call");
+    assert_eq!(
+        retained.failure.unwrap().code,
+        ErrorCode::ServiceUnavailable
+    );
+}

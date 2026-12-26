@@ -25,10 +25,12 @@ impl<P: AgentProvider> DefaultAgentHarness<P> {
         self.validate_session_context(&session)?;
         let cache_key = super::SessionCacheKey::from(&session);
         // Memory formation requires the same idle Session admission as clear.
-        let (operation_id, invocation_id, control, _) =
-            self.reserve_session_operation(&cache_key, false)?;
-        let completion_id = operation_id.clone();
-        let session_id = session.session_id.clone();
+        let owner = crate::turns::session_gate::cleanup_owner(&session)?;
+        let (operation_id, invocation_id, control, _) = self.reserve_session_operation(
+            &cache_key,
+            false,
+            owner.as_ref().map(|owner| owner.operation_id()),
+        )?;
         let harness = self.clone();
         let (mut sender, receiver) = tokio::sync::oneshot::channel();
         tokio::spawn(async move {
@@ -57,7 +59,12 @@ impl<P: AgentProvider> DefaultAgentHarness<P> {
                 .await;
             let result = if cleanup_confirmed(&settlement) {
                 harness.finish_session_operation(&cache_key, &operation_id, invocation_id, None);
-                result
+                result.and_then(|progress| {
+                    if let Some(owner) = owner {
+                        owner.complete(crate::turns::session_gate::CleanupOperation::Dream)?;
+                    }
+                    Ok(progress)
+                })
             } else {
                 harness.keep_session_cleanup_pending(
                     &cache_key,
@@ -71,20 +78,13 @@ impl<P: AgentProvider> DefaultAgentHarness<P> {
                 talos_logging::report_error(&error);
             }
         });
-        let result = receiver.await.map_err(|error| {
+        receiver.await.map_err(|error| {
             TalosError::from_source(
                 ErrorCode::RunCleanupUnconfirmed,
                 "Dream Memory operation stopped.",
                 error,
             )
-        })??;
-        use crate::turns::session_gate;
-        session_gate::provider_cleanup_completed(
-            &session_id,
-            &completion_id,
-            session_gate::CleanupOperation::Dream,
-        );
-        Ok(result)
+        })?
     }
 
     async fn call_memory_provider(

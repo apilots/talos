@@ -571,22 +571,9 @@ impl SessionGate {
                 return Err(busy());
             }
             if !marker.cleanup_confirmed {
-                // A cold Close has no handle to prove release. Only Kernel can redo
-                // destructive maintenance without opening a native Session.
-                if marker.binding.provider_kind != AgentProviderKind::Kernel
-                    || !matches!(
-                        retry,
-                        Some(SessionMaintenance::Clear | SessionMaintenance::Retire)
-                    )
-                {
-                    return Err(cleanup_unconfirmed());
-                }
-                let pending = marker
-                    .pending
-                    .filter(|pending| {
-                        Some(pending.operation) == retry.map(CleanupOperation::Session)
-                    })
-                    .ok_or_else(cleanup_unconfirmed)?;
+                let operation = retry.ok_or_else(cleanup_unconfirmed)?;
+                marker.validate_retry(session_id, operation)?;
+                let pending = marker.pending.ok_or_else(cleanup_unconfirmed)?;
                 kind = IngressKind::Retry(pending);
             }
         }
@@ -772,60 +759,7 @@ fn io_error(error: std::io::Error) -> TalosError {
     )
 }
 
-// A fresh operation ID is shared with the Harness RunControl. Only the
-// matching invocation can attest to a completed Provider phase.
-tokio::task_local! {
-    static CLEANUP_CALL: CleanupCall;
-}
-
-struct CleanupCall {
-    session_id: String,
-    id: String,
-    completed: std::cell::Cell<Option<CleanupOperation>>,
-}
-
-impl CleanupCall {
-    async fn run<T>(
-        receipt: &CleanupReceipt,
-        future: impl std::future::Future<Output = T>,
-    ) -> (T, bool) {
-        let call = Self {
-            session_id: receipt.session_id.clone(),
-            id: receipt.id.clone(),
-            completed: std::cell::Cell::new(None),
-        };
-        CLEANUP_CALL
-            .scope(call, async {
-                let result = future.await;
-                (
-                    result,
-                    CLEANUP_CALL.with(|call| call.completed.get() == Some(receipt.operation)),
-                )
-            })
-            .await
-    }
-}
-
-pub(super) fn cleanup_operation_id(session_id: &str) -> Option<String> {
-    CLEANUP_CALL
-        .try_with(|call| (call.session_id == session_id).then(|| call.id.clone()))
-        .ok()
-        .flatten()
-}
-
-pub(super) fn provider_cleanup_completed(session_id: &str, id: &str, phase: CleanupOperation) {
-    let _ = CLEANUP_CALL.try_with(|call| {
-        if call.session_id == session_id && call.id == id {
-            use CleanupOperation::{Dream, Session};
-            use SessionMaintenance::{Clear, Close, Retire};
-            call.completed.set(match (call.completed.get(), phase) {
-                (None, Session(Clear | Close) | Dream) => Some(phase),
-                (Some(Session(Clear)), Session(Close)) => Some(Session(Retire)),
-                _ => None,
-            });
-        }
-    });
-}
+pub(super) use marker::cleanup::{cleanup_owner, replaying_cleanup};
 
 #[cfg(test)]
 #[path = "session_gate_tests.rs"]

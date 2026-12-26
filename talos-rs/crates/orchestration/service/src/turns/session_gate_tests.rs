@@ -522,6 +522,9 @@ async fn native_cleanup_receipts_bind_the_exact_call_and_survive_owner_restart()
             4 => proof.binding.provider_kind = AgentProviderKind::Claude,
             _ => proof.binding.workspace_id.push_str("-other"),
         }
+        assert!(wrong
+            .validate_retry(&scope.session_id, SessionMaintenance::Clear)
+            .is_err());
         wrong.reconcile_completion(&scope.session_id);
         assert!(!wrong.cleanup_confirmed);
     }
@@ -533,9 +536,26 @@ async fn native_cleanup_receipts_bind_the_exact_call_and_survive_owner_restart()
         .unwrap()
         .history_cursor;
     assert!(next.is_cleared_successor_of(0));
-    let observed = gate.read(&scope).unwrap();
-    gate.reconcile_idle_journal(&scope, &observed, &next, &owner)
+    assert!(!gate.read(&scope).unwrap().handoff_ready);
+    let token = gate.next_operation_token();
+    let ingress = gate
+        .reserve_maintenance_with_token(&scope.session_id, token, Some(SessionMaintenance::Clear))
         .unwrap();
+    with_maintenance_token(token, async {
+        let reservation = gate.maintenance(&scope, &manager, &next).unwrap();
+        let retry = reservation
+            .cleanup_retry(SessionMaintenance::Clear, Some(&lease))
+            .unwrap()
+            .unwrap();
+        retry
+            .resume_store(harness.clear_session(scope.clone(), retry.cursor.clone()))
+            .await
+            .unwrap();
+        gate.reset_cursor(&scope, next.clone(), Some(&retry))
+            .unwrap();
+    })
+    .await;
+    drop(ingress);
     let close = CleanupOperation::Session(SessionMaintenance::Close);
     let reservation = gate.binding_update(&scope, &manager, next.clone()).unwrap();
     reservation
@@ -571,4 +591,194 @@ async fn native_cleanup_receipts_bind_the_exact_call_and_survive_owner_restart()
     newer.reconcile_completion(&scope.session_id);
     assert!(!newer.cleanup_confirmed);
     assert!(!gate.read(&scope).unwrap().handoff_ready);
+}
+
+#[tokio::test]
+async fn native_owner_exit_before_store_commit_replays_only_the_store_phase() {
+    use crate::test_support::harness::{bind_harness_for_test, open_journal};
+    use crate::test_support::recording_provider::{RecordingAgentExecution, RecordingProvider};
+    use crate::turns::invocation::DefaultAgentHarness;
+    use SessionMaintenance::{Clear, Retire};
+
+    const CHILD: &str = "TALOS_TEST_NATIVE_CLEANUP_HOME";
+    let mut scope = context();
+    scope.provider_kind = AgentProviderKind::Codex;
+    let manager = uuid::Uuid::new_v4().to_string();
+    if let Some(home) = std::env::var_os(CHILD).map(PathBuf::from) {
+        let owner = SessionOwner::new(&home, SessionOwnerKind::Server);
+        let _lease = owner.pin(&scope.session_id).unwrap();
+        let gate = SessionGate::new(home.join("gate"));
+        let reservation = gate
+            .maintenance(&scope, &manager, &Default::default())
+            .unwrap();
+        let harness = DefaultAgentHarness::new(
+            talos_agent::ProviderInstanceKey::Shared(scope.provider_kind),
+            RecordingProvider::new(Default::default()),
+            open_journal(&home).await,
+        );
+        let retire = home.join("retire").exists();
+        let operation = if retire { Retire } else { Clear };
+        reservation
+            .track_cleanup::<()>(CleanupOperation::Session(operation), async {
+                harness.clear_session(scope.clone()).await?;
+                if retire && !home.join("partial").exists() {
+                    harness.close_session(scope.clone()).await?;
+                }
+                // Abrupt exit before the journal phase or the caller's cleanup handler.
+                std::process::exit(42)
+            })
+            .await
+            .unwrap();
+        unreachable!();
+    }
+
+    for (operation, partial) in [(Clear, false), (Retire, false), (Retire, true)] {
+        let home = tempfile::tempdir().unwrap();
+        if operation == Retire {
+            std::fs::write(home.path().join("retire"), []).unwrap();
+        }
+        if partial {
+            std::fs::write(home.path().join("partial"), []).unwrap();
+        }
+        let status = tokio::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                std::thread::current().name().unwrap(),
+                "--nocapture",
+            ])
+            .env(CHILD, home.path())
+            .kill_on_drop(true)
+            .status()
+            .await
+            .unwrap();
+        assert_eq!(status.code(), Some(42));
+        let owner = SessionOwner::new(home.path(), SessionOwnerKind::Tui);
+        let lease = owner.pin(&scope.session_id).unwrap();
+        let gate = SessionGate::new(home.path().join("gate"));
+        let journal = open_journal(home.path()).await;
+        assert!(journal.execution_state(&scope).await.unwrap().is_none());
+        assert!(!gate.read(&scope).unwrap().handoff_ready);
+        let token = gate.next_operation_token();
+        let other = if operation == Retire { Clear } else { Retire };
+        assert!(gate
+            .reserve_maintenance_with_token(&scope.session_id, token, Some(other))
+            .is_err());
+        let ingress =
+            gate.reserve_maintenance_with_token(&scope.session_id, token, Some(operation));
+        if partial {
+            assert!(ingress
+                .unwrap_err()
+                .is_code(ErrorCode::RunCleanupUnconfirmed));
+            continue;
+        }
+        let ingress = ingress.unwrap();
+        let execution = Arc::new(RecordingAgentExecution::default());
+        let harness = bind_harness_for_test(
+            scope.provider_kind,
+            None,
+            RecordingProvider::new(execution.clone()),
+            journal.clone(),
+        );
+        with_maintenance_token(token, async {
+            let reservation = gate
+                .maintenance(&scope, &manager, &Default::default())
+                .unwrap();
+            assert!(reservation.cleanup_retry(operation, None).is_err());
+            let retry = reservation
+                .cleanup_retry(operation, Some(&lease))
+                .unwrap()
+                .unwrap();
+            let call = if operation == Clear {
+                harness.clear_session(scope.clone(), retry.cursor.clone())
+            } else {
+                harness.retire_session(scope.clone(), retry.cursor.clone())
+            };
+            retry.resume_store(call).await.unwrap();
+            assert!(execution.opened_sessions.lock().unwrap().is_empty());
+            assert!(execution.closed_sessions.lock().unwrap().is_empty());
+            assert_eq!(
+                journal.is_retired(&scope.session_id).await.unwrap(),
+                operation == Retire
+            );
+            let cursor = journal
+                .execution_state(&scope)
+                .await
+                .unwrap()
+                .unwrap()
+                .history_cursor;
+            assert!(cursor.is_cleared_successor_of(0));
+            gate.reset_cursor(&scope, cursor.clone(), Some(&retry))
+                .unwrap();
+            assert!(gate.reset_cursor(&scope, cursor, Some(&retry)).is_err());
+        })
+        .await;
+        drop(ingress);
+        assert!(gate.read(&scope).unwrap().handoff_ready);
+    }
+}
+
+#[tokio::test]
+async fn failed_receipt_write_keeps_fence_and_revokes_late_owner() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("gate");
+    let backup = home.path().join("backup");
+    let gate = SessionGate::new(path.clone());
+    let session = context();
+    let peer = uuid::Uuid::new_v4().to_string();
+    let reservation = gate.reflection(&session, &peer).unwrap();
+    let mut late = None;
+    let result = reservation
+        .track_cleanup(CleanupOperation::Dream, async {
+            let owner = cleanup_owner(&session)?.unwrap();
+            let mut other = session.clone();
+            other.workspace.user_id.push_str("-other");
+            assert!(cleanup_owner(&other).is_err());
+            assert!(owner
+                .complete(CleanupOperation::Session(SessionMaintenance::Close))
+                .is_err());
+            std::fs::rename(&path, &backup).unwrap();
+            std::fs::write(&path, []).unwrap();
+            let result = owner.complete(CleanupOperation::Dream);
+            std::fs::remove_file(&path).unwrap();
+            std::fs::rename(&backup, &path).unwrap();
+            late = Some(owner);
+            result
+        })
+        .await;
+    assert!(result
+        .unwrap_err()
+        .is_code(ErrorCode::RunCleanupUnconfirmed));
+    drop(reservation);
+    assert!(late.unwrap().complete(CleanupOperation::Dream).is_err());
+    assert!(!SessionGate::new(path).read(&session).unwrap().handoff_ready);
+}
+
+#[tokio::test]
+async fn duplicate_cleanup_confirmation_cannot_consume_a_second_reservation() {
+    let home = tempfile::tempdir().unwrap();
+    let gate = SessionGate::new(home.path().join("gate"));
+    let session = context();
+    let peer = uuid::Uuid::new_v4().to_string();
+    let reservation = gate.reflection(&session, &peer).unwrap();
+    let old = reservation
+        .track_cleanup(CleanupOperation::Dream, async {
+            let owner = cleanup_owner(&session)?.unwrap();
+            owner.complete(CleanupOperation::Dream)?;
+            assert!(owner.complete(CleanupOperation::Dream).is_err());
+            Ok(owner)
+        })
+        .await
+        .unwrap();
+    drop(reservation);
+    let next = gate.reflection(&session, &peer).unwrap();
+    next.track_cleanup(CleanupOperation::Dream, async {
+        assert!(old.complete(CleanupOperation::Dream).is_err());
+        let current = cleanup_owner(&session)?.unwrap();
+        assert_ne!(current.operation_id(), old.operation_id());
+        current.complete(CleanupOperation::Dream)
+    })
+    .await
+    .unwrap();
+    drop(next);
+    assert!(gate.read(&session).unwrap().handoff_ready);
 }

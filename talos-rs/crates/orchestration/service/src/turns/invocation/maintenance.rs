@@ -51,7 +51,7 @@ where
     ) -> AgentResult<ReplayReservation<'_, P>> {
         let cache_key = SessionCacheKey::from(session);
         let (operation_id, invocation_id, _, _) =
-            self.reserve_session_operation(&cache_key, false)?;
+            self.reserve_session_operation(&cache_key, false, None)?;
         Ok(ReplayReservation {
             harness: self,
             cache_key,
@@ -500,8 +500,13 @@ where
     ) -> AgentResult<()> {
         self.validate_session_context(&params)?;
         let cache_key = SessionCacheKey::from(&params);
+        let owner = crate::turns::session_gate::cleanup_owner(&params)?;
         let (operation_id, invocation_id, control, previous_pending) = self
-            .reserve_session_operation(&cache_key, matches!(kind, SessionOperationKind::Close))?;
+            .reserve_session_operation(
+                &cache_key,
+                matches!(kind, SessionOperationKind::Close),
+                owner.as_ref().map(|owner| owner.operation_id()),
+            )?;
         // Cold and repeated closes must not acquire a new Provider handle just to release it.
         if matches!(kind, SessionOperationKind::Close)
             && !self.inner.sessions.contains_key(&cache_key)
@@ -559,21 +564,6 @@ where
                 Arc::ptr_eq(&current.session, &cached.session)
             });
         }
-        if result.is_ok() {
-            use crate::turns::{session_gate, SessionMaintenance};
-            let phase = match kind {
-                SessionOperationKind::Close => Some(SessionMaintenance::Close),
-                SessionOperationKind::Clear => Some(SessionMaintenance::Clear),
-                SessionOperationKind::CancelWaiting(_) => None,
-            };
-            if let Some(phase) = phase {
-                session_gate::provider_cleanup_completed(
-                    &cache_key.session_id,
-                    &operation_id,
-                    session_gate::CleanupOperation::Session(phase),
-                );
-            }
-        }
         self.finish_session_operation(
             &cache_key,
             &operation_id,
@@ -584,6 +574,17 @@ where
                 previous_pending
             },
         );
+        if result.is_ok() {
+            use crate::turns::{session_gate, SessionMaintenance};
+            let phase = match kind {
+                SessionOperationKind::Close => Some(SessionMaintenance::Close),
+                SessionOperationKind::Clear => Some(SessionMaintenance::Clear),
+                SessionOperationKind::CancelWaiting(_) => None,
+            };
+            if let (Some(owner), Some(phase)) = (owner, phase) {
+                owner.complete(session_gate::CleanupOperation::Session(phase))?;
+            }
+        }
         result
     }
 
@@ -591,6 +592,7 @@ where
         &self,
         cache_key: &SessionCacheKey,
         closing: bool,
+        cleanup_id: Option<&str>,
     ) -> AgentResult<(String, u64, Arc<ActiveRunControl>, Option<ActiveOperation>)> {
         if !self
             .inner
@@ -602,7 +604,8 @@ where
                 "Agent Harness is shutting down",
             ));
         }
-        let operation_id = crate::turns::session_gate::cleanup_operation_id(&cache_key.session_id)
+        let operation_id = cleanup_id
+            .map(str::to_owned)
             .unwrap_or_else(|| format!("session_operation_{}", Uuid::new_v4().simple()));
         let invocation_id = self.allocate_invocation_id();
         let control = Arc::new(ActiveRunControl::new(RunControlScope::SessionOperation {

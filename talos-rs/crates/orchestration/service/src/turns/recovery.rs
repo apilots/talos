@@ -425,11 +425,16 @@ impl TurnService {
         if let Some(check) = before_clear {
             check.await?;
         }
+        let replay = retry.as_ref().filter(|retry| retry.provider_completed());
         let result = match (
             &operation,
             self.core.harness(&session_instance_key(&session)),
         ) {
-            (_, Ok(harness)) if retry.is_some() && harness.capabilities().native_sessions => {
+            (_, Ok(harness))
+                if retry.is_some()
+                    && replay.is_none()
+                    && harness.capabilities().native_sessions =>
+            {
                 return Err(TalosError::new(
                     ErrorCode::RunCleanupUnconfirmed,
                     "Native Session cleanup requires confirmation from the original Provider.",
@@ -441,17 +446,22 @@ impl TurnService {
                     SessionMaintenance::Clear => harness.clear_session(session.clone(), expected),
                     SessionMaintenance::Retire => harness.retire_session(session.clone(), expected),
                 };
-                reservation
-                    .track_cleanup(
-                        super::session_gate::CleanupOperation::Session(operation),
-                        call,
-                    )
-                    .await
+                if let Some(retry) = replay {
+                    retry.resume_store(call).await
+                } else {
+                    reservation
+                        .track_cleanup(
+                            super::session_gate::CleanupOperation::Session(operation),
+                            call,
+                        )
+                        .await
+                }
             }
             (SessionMaintenance::Retire, Err(error))
-                if retry.is_none()
+                if (retry.is_none() || replay.is_some())
                     && (error.is_code(ErrorCode::ResourceNotFound)
-                        || error.is_code(ErrorCode::ServiceUnavailable)) =>
+                        || error.is_code(ErrorCode::ServiceUnavailable)
+                        || (replay.is_some() && error.is_code(ErrorCode::ProviderUnavailable))) =>
             {
                 let (Some(store), Some(worktrees)) =
                     (&self.core.execution_store, &self.core.worktrees)

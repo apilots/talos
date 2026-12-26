@@ -1,5 +1,6 @@
 use super::context::{guard_admission, guard_execution};
 use super::DefaultAgentHarness;
+use crate::turns::{session_gate::replaying_cleanup, SessionMaintenance};
 use agent_protocol::*;
 use std::time::Duration;
 use talos_agent::{AgentProvider, AgentSession};
@@ -183,7 +184,9 @@ impl<P: AgentProvider> AgentHarness for DefaultAgentHarness<P> {
                 return Ok(());
             };
             let generation = expected.history_generation;
-            DefaultAgentHarness::clear_session(self, session.clone()).await?;
+            if !replaying_cleanup(&session, SessionMaintenance::Clear, &expected)? {
+                DefaultAgentHarness::clear_session(self, session.clone()).await?;
+            }
             self.inner.execution_store.clear(&session, generation).await
         })
     }
@@ -217,8 +220,10 @@ impl<P: AgentProvider> AgentHarness for DefaultAgentHarness<P> {
             else {
                 return Ok(());
             };
-            DefaultAgentHarness::clear_session(self, session.clone()).await?;
-            DefaultAgentHarness::close_session(self, session.clone()).await?;
+            if !replaying_cleanup(&session, SessionMaintenance::Retire, &expected)? {
+                DefaultAgentHarness::clear_session(self, session.clone()).await?;
+                DefaultAgentHarness::close_session(self, session.clone()).await?;
+            }
             self.inner.execution_store.retire(&session).await
         })
     }

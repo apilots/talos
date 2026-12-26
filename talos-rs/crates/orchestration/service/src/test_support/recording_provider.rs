@@ -16,6 +16,7 @@ use tokio::sync::Notify;
 
 #[derive(Default)]
 pub(crate) struct RecordingAgentExecution {
+    pub(crate) native_sessions: bool,
     pub(crate) extra_rich_input: Vec<agent_protocol::AgentUserContentKind>,
     // The execution runtime owns this provider. A strong link back would leak the fixture.
     pub(crate) runtime: Mutex<std::sync::Weak<crate::test_support::runtime::TestRuntimeHandle>>,
@@ -86,6 +87,7 @@ pub(crate) struct RecordingProvider {
 }
 impl RecordingProvider {
     pub(crate) fn new(execution: Arc<RecordingAgentExecution>) -> Self {
+        let native_sessions = execution.native_sessions;
         let mut rich_input = vec![agent_protocol::AgentUserContentKind::File];
         rich_input.extend_from_slice(&execution.extra_rich_input);
         Self {
@@ -102,7 +104,7 @@ impl RecordingProvider {
                     agent_protocol::AgentUserActionKind::SandboxApproval,
                 ],
                 context_compaction: true,
-                native_sessions: false,
+                native_sessions,
                 dream_memory: false,
             },
         }
