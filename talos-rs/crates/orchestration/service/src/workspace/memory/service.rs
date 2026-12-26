@@ -5,6 +5,7 @@ use std::sync::{Arc, RwLock};
 
 use talos_config::{parse_timezone, validate_user_workspace_segment, TalosTimezone};
 use talos_error::{TalosError, TalosResult};
+use talos_llm_provider::LlmProviderRouter;
 use talos_memory::{
     DreamMemoryDate, DreamMemoryDayRevision, DreamMemoryDaySnapshot, DreamMemoryDocument,
     DreamMemoryDocumentContext, DreamMemoryFormationStore, DreamMemoryWriteRequest, MemoryReader,
@@ -39,7 +40,13 @@ pub struct MemoryService {
     workspace_indexes: Arc<Vec<WorkspaceMemoryIndex>>,
     memory_dirname: String,
     live_config: Option<Arc<RwLock<TalosConfig>>>,
+    session_search: Option<SessionSearch>,
+    query_rewrite_enabled: bool,
 }
+
+#[path = "session_search.rs"]
+mod session_search;
+use session_search::SessionSearch;
 
 #[derive(Debug, Clone)]
 struct WorkspaceMemoryIndex {
@@ -59,6 +66,8 @@ impl MemoryService {
             workspace_indexes: Arc::new(workspace_indexes),
             memory_dirname,
             live_config: None,
+            session_search: None,
+            query_rewrite_enabled: base_config.memory.query_rewrite_enabled,
         })
     }
 
@@ -67,6 +76,16 @@ impl MemoryService {
     #[must_use]
     pub fn with_live_config(mut self, config: Arc<RwLock<TalosConfig>>) -> Self {
         self.live_config = Some(config);
+        self
+    }
+
+    #[must_use]
+    pub fn with_session_search(
+        mut self,
+        history: Arc<talos_store::SqliteExecutionStore>,
+        router: Arc<dyn LlmProviderRouter>,
+    ) -> Self {
+        self.session_search = Some(SessionSearch { history, router });
         self
     }
 
@@ -240,6 +259,21 @@ impl MemoryService {
         MemoryReader::get(self, &memory_scope(&workspace), request).await
     }
 
+    async fn search_records(
+        &self,
+        scope: &MemoryScope,
+        query: &MemorySearchQuery,
+    ) -> TalosResult<MemorySearchResponse> {
+        let timezone = self.timezone_for_scope(scope)?;
+        let records = self
+            .store
+            .search_scope(scope, &self.memory_dirname, timezone, query)
+            .await?;
+        Ok(MemorySearchResponse {
+            data: records.into_iter().map(memory_search_hit).collect(),
+        })
+    }
+
     fn memory_dir(&self, config: &TalosConfig) -> PathBuf {
         resolve_workspace_root(config).join(&config.memory.memory_dirname)
     }
@@ -303,15 +337,20 @@ impl MemoryReader for MemoryService {
         Box::pin(async move {
             let service = self.snapshot()?;
             let query = validate_search_request(request)?;
-            let timezone = service.timezone_for_scope(scope)?;
-            let records = service
-                .store
-                .search_scope(scope, &service.memory_dirname, timezone, &query)
-                .await?;
-            Ok(MemorySearchResponse {
-                data: records.into_iter().map(memory_search_hit).collect(),
-            })
+            service.search_records(scope, &query).await
         })
+    }
+
+    fn search_in_session<'a>(
+        &'a self,
+        scope: &'a MemoryScope,
+        session_id: &'a str,
+        request: MemorySearchRequest,
+    ) -> Pin<Box<dyn Future<Output = TalosResult<MemorySearchResponse>> + Send + 'a>> {
+        let Some(runtime) = &self.session_search else {
+            return MemoryReader::search(self, scope, request);
+        };
+        Box::pin(runtime.search(self, scope, session_id, request))
     }
 
     fn get<'a>(
@@ -431,6 +470,7 @@ fn validate_search_request(request: MemorySearchRequest) -> TalosResult<MemorySe
         ));
     }
     Ok(MemorySearchQuery {
+        active_project_id: None,
         text,
         limit,
         kinds: request.kinds,
@@ -467,23 +507,26 @@ fn memory_info(record: MemoryRecord) -> MemoryInfo {
 }
 
 fn memory_source(record: &MemoryRecord) -> MemorySourceInfo {
-    match &record.provenance {
-        talos_memory::DreamMemoryProvenance::Generated {
-            session_id,
-            source_range,
-        } => MemorySourceInfo {
-            date: record.source_date.to_string(),
-            session_id: Some(session_id.as_str().to_string()),
-            from_seq: Some(source_range.from_seq()),
-            until_seq: Some(source_range.until_seq()),
-        },
-        talos_memory::DreamMemoryProvenance::UserAuthored => MemorySourceInfo {
-            date: record.source_date.to_string(),
-            session_id: None,
-            from_seq: None,
-            until_seq: None,
-        },
+    let mut source = MemorySourceInfo {
+        date: record.source_date.to_string(),
+        project_id: record
+            .metadata
+            .project_id
+            .as_ref()
+            .map(|id| id.as_str().to_string()),
+        expires_at: record.metadata.durability.expires_at(),
+        ..Default::default()
+    };
+    if let talos_memory::DreamMemoryProvenance::Generated {
+        session_id,
+        source_range,
+    } = &record.provenance
+    {
+        source.session_id = Some(session_id.as_str().to_string());
+        source.from_seq = Some(source_range.from_seq());
+        source.until_seq = Some(source_range.until_seq());
     }
+    source
 }
 
 fn memory_scope(workspace: &crate::workspace::EffectiveUserWorkspace) -> MemoryScope {

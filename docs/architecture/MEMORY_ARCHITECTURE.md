@@ -95,6 +95,24 @@ At or after the expiry second, ordinary search, ID lookup and formation prompts
 exclude an entry immediately, even without maintenance. Expiry does not change
 the archive flag, the editable Markdown or its index projection.
 
+### Session search
+
+The execution binding supplies the active project for tool searches. Within
+the authorized User, Workspace and root, rank matching entries from that
+project first, unassigned entries second and other projects last. Apply this
+order before the result limit for both short and full-text queries. Without an
+active project, retain the normal relevance order. Search and lookup results
+carry optional `source.projectId` and `source.expiresAt`. When the Kernel
+reuses retrieved entries in later prompt steps, it checks expiry again before
+budgeting and labels project-scoped memories with their origin.
+
+`memory.query_rewrite_enabled` defaults to false. When enabled, only a
+Session tool search with zero raw hits may ask the configured Inner Model
+once for another literal phrase. The model receives the query alone. The
+rewrite has a 1.5-second deadline. Failure, timeout, invalid or unchanged
+output preserves the raw result. The second search retains the same scope,
+project, filters and limit. Completed rewrite calls count as Memory usage.
+
 ## Writes and partial failure
 
 ```text

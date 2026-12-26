@@ -84,8 +84,9 @@ impl MemoryStore {
         ));
         sql.push_bind(fts_literal(query.text.trim()));
         push_search_filters(&mut sql, scope, query);
+        push_project_order(&mut sql, query);
         sql.push(
-            " ORDER BY bm25(memory_entries_fts, 2.0, 1.0) * CASE e.importance WHEN 'high' THEN 1.2 WHEN 'low' THEN 0.8 ELSE 1.0 END ASC, e.occurred_at DESC, e.memory_id ASC LIMIT ",
+            "bm25(memory_entries_fts, 2.0, 1.0) * CASE e.importance WHEN 'high' THEN 1.2 WHEN 'low' THEN 0.8 ELSE 1.0 END ASC, e.occurred_at DESC, e.memory_id ASC LIMIT ",
         );
         sql.push_bind(i64::from(query.limit));
         sql.build()
@@ -108,7 +109,8 @@ impl MemoryStore {
         sql.push_bind(query.text.trim());
         sql.push(")) > 0)");
         push_search_filters(&mut sql, scope, query);
-        sql.push(" ORDER BY CASE WHEN instr(lower(e.title), lower(");
+        push_project_order(&mut sql, query);
+        sql.push("CASE WHEN instr(lower(e.title), lower(");
         sql.push_bind(query.text.trim());
         sql.push(")) > 0 THEN 0 ELSE 1 END ASC, CASE WHEN instr(lower(e.title), lower(");
         sql.push_bind(query.text.trim());
@@ -122,6 +124,15 @@ impl MemoryStore {
             .fetch_all(&self.pool)
             .await
             .map_err(storage_error("search short memory query"))
+    }
+}
+
+fn push_project_order<'a>(sql: &mut QueryBuilder<'a, Sqlite>, query: &'a MemorySearchQuery) {
+    sql.push(" ORDER BY ");
+    if let Some(project_id) = &query.active_project_id {
+        sql.push("CASE WHEN e.project_id = ")
+            .push_bind(project_id)
+            .push(" THEN 0 WHEN e.project_id IS NULL THEN 1 ELSE 2 END, ");
     }
 }
 

@@ -119,6 +119,18 @@ impl SqliteExecutionStore {
         Ok(deleted)
     }
 
+    /// Account for an auxiliary memory call outside a Turn settlement or Dream receipt.
+    pub async fn record_memory_usage(
+        &self,
+        session: &AgentSessionContext,
+        call: &agent_protocol::AgentMemoryModelUsage,
+    ) -> TalosResult<()> {
+        let mut tx = self.pool.begin().await.map_err(database_error)?;
+        Self::record_model_usage_in(&mut tx, session, talos_types::ModelUsageKind::Memory, call)
+            .await?;
+        tx.commit().await.map_err(database_error)
+    }
+
     pub(super) async fn record_model_usage_in(
         tx: &mut Transaction<'_, Sqlite>,
         session: &AgentSessionContext,

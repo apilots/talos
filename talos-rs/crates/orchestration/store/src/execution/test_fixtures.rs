@@ -275,8 +275,7 @@ pub async fn truncate_event_log(store: &SqliteExecutionStore, id: &str) {
         .unwrap();
 }
 
-#[cfg(test)]
-pub(super) async fn start(
+pub async fn start(
     store: &super::SqliteExecutionStore,
     name: &str,
     project: Option<&str>,

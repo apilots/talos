@@ -46,6 +46,7 @@ pub struct MemoryRecord {
 /// Validated query consumed only by the memory store.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemorySearchQuery {
+    pub active_project_id: Option<String>,
     pub text: String,
     pub limit: u32,
     pub kinds: Option<Vec<MemoryKind>>,

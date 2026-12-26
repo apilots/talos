@@ -339,7 +339,8 @@ impl ExecutionRuntime {
             MemoryStore::open(&config.talos_paths().data_dir.join("memory-index.sqlite")).await?,
         );
         let memory_service = MemoryService::new(config.clone(), memory_store)?
-            .with_live_config(active_config.clone());
+            .with_live_config(active_config.clone())
+            .with_session_search(execution_store.clone(), llm_provider_router.clone());
         memory_service.rebuild_known_scopes().await?;
         tool_registry.set_memory_reader(Arc::new(memory_service.clone()));
         let user_workspace_memory = Arc::new(UserWorkspaceMemoryService::new());

@@ -76,6 +76,16 @@ pub trait MemoryReader: Send + Sync {
         request: MemorySearchRequest,
     ) -> Pin<Box<dyn Future<Output = TalosResult<MemorySearchResponse>> + Send + 'a>>;
 
+    /// Only the tool runtime supplies this Session identity, never model input.
+    fn search_in_session<'a>(
+        &'a self,
+        scope: &'a MemoryScope,
+        _session_id: &'a str,
+        request: MemorySearchRequest,
+    ) -> Pin<Box<dyn Future<Output = TalosResult<MemorySearchResponse>> + Send + 'a>> {
+        self.search(scope, request)
+    }
+
     fn get<'a>(
         &'a self,
         scope: &'a MemoryScope,

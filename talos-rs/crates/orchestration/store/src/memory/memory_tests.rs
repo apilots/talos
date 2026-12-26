@@ -264,6 +264,7 @@ fn search_query(text: &str) -> MemorySearchQuery {
 
 fn search_query_limit(text: &str, limit: u32) -> MemorySearchQuery {
     MemorySearchQuery {
+        active_project_id: None,
         text: text.to_string(),
         limit,
         kinds: None,
@@ -1101,4 +1102,54 @@ async fn expired_entries_remain_editable_but_are_not_retrieved_after_rebuild() {
         .await
         .unwrap();
     assert_eq!(search_len(&fresh, &scope, "edited").await, 1);
+}
+
+#[tokio::test]
+async fn session_memory_search_prioritizes_projects_before_limiting_both_query_paths() {
+    let (_workspace, store, scope) = test_memory_env().await;
+    for (index, project) in [Some("active"), None, Some("other")]
+        .into_iter()
+        .enumerate()
+    {
+        let mut batch = memory_batch(
+            &format!("s{index}"),
+            1_784_251_800 + index as i64,
+            1,
+            3,
+            "cinnamon",
+        );
+        batch.project_id = project.map(str::to_owned);
+        write_current_batch(&store, &scope, &batch).await.unwrap();
+    }
+    for text in ["ci", "cinnamon"] {
+        let mut query = search_query(text);
+        let original = store.search(&scope, &query).await.unwrap();
+        assert_eq!(
+            original[0]
+                .memory
+                .metadata
+                .project_id
+                .as_ref()
+                .unwrap()
+                .as_str(),
+            "other"
+        );
+        query.active_project_id = Some("active".into());
+        let ranked = store.search(&scope, &query).await.unwrap();
+        let projects = ranked
+            .iter()
+            .map(|row| {
+                row.memory
+                    .metadata
+                    .project_id
+                    .as_ref()
+                    .map(talos_memory::MemoryProjectId::as_str)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(projects, [Some("active"), None, Some("other")]);
+        query.limit = 1;
+        assert_eq!(store.search(&scope, &query).await.unwrap(), ranked[..1]);
+        let unrelated = memory_scope(&scope.workspace_root, "bob");
+        assert!(store.search(&unrelated, &query).await.unwrap().is_empty());
+    }
 }

@@ -106,6 +106,16 @@ impl SqliteExecutionStore {
         session_id: &str,
         scope: &talos_memory::MemoryScope,
     ) -> TalosResult<(u64, Option<String>)> {
+        let (_, progress, project_id) = self.memory_session(session_id, scope).await?;
+        Ok((progress, project_id))
+    }
+
+    /// Load the trusted execution identity for Session-scoped memory operations.
+    pub async fn memory_session(
+        &self,
+        session_id: &str,
+        scope: &talos_memory::MemoryScope,
+    ) -> TalosResult<(AgentSessionContext, u64, Option<String>)> {
         let (binding, generation, progress): (String, i64, i64) = sqlx::query_as(
             "SELECT binding_json, generation, memory_processed_until FROM sessions
              WHERE session_key = ? AND binding_json IS NOT NULL AND NOT retired",
@@ -128,6 +138,7 @@ impl SqliteExecutionStore {
             .await?
             .and_then(|saved| saved.project_id);
         Ok((
+            saved,
             u64::try_from(progress)
                 .map_err(|_| TalosError::internal("Invalid memory progress."))?,
             project,

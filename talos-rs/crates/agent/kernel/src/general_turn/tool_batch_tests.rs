@@ -157,6 +157,8 @@ fn memory_get_keeps_the_full_tool_result() {
                         importance: talos_types::MemoryImportance::High,
                         occurred_at: 1,
                         source: talos_types::MemorySourceInfo {
+                            project_id: None,
+                            expires_at: None,
                             date: "2026-07-17".to_string(),
                             session_id: None,
                             from_seq: None,

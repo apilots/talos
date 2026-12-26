@@ -151,9 +151,100 @@ async fn search_then_get_injects_only_the_complete_memory() {
 
 fn memory_source() -> MemorySourceInfo {
     MemorySourceInfo {
+        project_id: None,
+        expires_at: None,
         date: "2026-07-17".to_string(),
         session_id: Some("session-1".to_string()),
         from_seq: Some(1),
         until_seq: Some(2),
     }
+}
+
+#[test]
+fn untrimmed_round_filters_expired_memory_results_without_changing_history() {
+    let prepared = prepared_general_turn(
+        "s1",
+        "i1",
+        vec![ChatMessage::user("My own reference to expired body")],
+        "s1",
+        None,
+    );
+    let mut state = GeneralTurnLoopState::new(&prepared);
+    let expired = MemorySourceInfo {
+        expires_at: Some(2),
+        ..memory_source()
+    };
+    let memory = MemoryInfo {
+        memory_id: "old".into(),
+        title: "expired title".into(),
+        body: "expired body".into(),
+        kind: MemoryKind::Fact,
+        importance: MemoryImportance::Normal,
+        occurred_at: 1,
+        source: expired.clone(),
+    };
+    let hit = |rank, preview: &str, source| MemorySearchHit {
+        memory_id: format!("hit-{rank}"),
+        title: format!("title-{rank}"),
+        preview: preview.into(),
+        kind: MemoryKind::Fact,
+        importance: MemoryImportance::Normal,
+        occurred_at: 1,
+        rank,
+        source,
+    };
+    let search = MemorySearchResponse {
+        data: vec![
+            hit(1, "expired preview", expired),
+            hit(
+                2,
+                "live preview",
+                MemorySourceInfo {
+                    expires_at: Some(i64::MAX),
+                    ..memory_source()
+                },
+            ),
+            hit(3, "permanent preview", memory_source()),
+        ],
+    };
+    let output = |id: &str, name: &str, value| crate::ToolExecutionOutput {
+        metrics: None,
+        call_id: id.into(),
+        tool_name: name.into(),
+        arguments: json!({}),
+        outcome: ToolDispatchOutcome::executed(ToolOutputPayload::success_structured(value)),
+        is_error: false,
+    };
+    let results = super::super::tool_batch::collect_general_turn_tool_batch(vec![
+        output("get", "MemoryGet", json!(MemoryGetResponse { memory })),
+        output("search", "memory_search", json!(search)),
+    ])
+    .unwrap();
+    state.messages.push(ChatMessage::assistant_with_tool_calls(
+        "",
+        vec![
+            FunctionCall::new("get", "MemoryGet", json!({"memoryId":"old"})),
+            FunctionCall::new("search", "memory_search", json!({"query":"example"})),
+        ],
+    ));
+    state.messages.extend(results.tool_messages);
+    let request = build_general_turn_step_request(&prepared, &state, Vec::new(), false, 4, 2000);
+    assert_eq!(request.messages.len(), 4);
+    assert_eq!(
+        request.messages[0].content,
+        "My own reference to expired body"
+    );
+    assert_eq!(request.messages[2].tool_call_id.as_deref(), Some("get"));
+    assert_eq!(request.messages[3].tool_call_id.as_deref(), Some("search"));
+    assert!(request.messages[2].content.contains("memory has expired"));
+    assert!(request.messages[3].content.contains("live preview"));
+    assert!(request.messages[3].content.contains("permanent preview"));
+    for message in &request.messages[2..] {
+        assert_eq!(message.role, talos_llm_provider::Role::Tool);
+        for hidden in ["expired body", "expired title", "expired preview"] {
+            assert!(!message.content.contains(hidden));
+        }
+    }
+    assert!(state.messages[1].content.contains("expired body"));
+    assert!(state.messages[2].content.contains("expired preview"));
 }

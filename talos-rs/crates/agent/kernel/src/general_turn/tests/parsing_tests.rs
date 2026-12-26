@@ -11,6 +11,8 @@ fn test_parse_retrieved_memory_items_from_memory_get() {
             importance: talos_types::MemoryImportance::Normal,
             occurred_at: 1,
             source: talos_types::MemorySourceInfo {
+                project_id: None,
+                expires_at: None,
                 date: "2026-03-24".to_string(),
                 session_id: None,
                 from_seq: None,
