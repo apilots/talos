@@ -113,7 +113,7 @@ impl TimelineEventStream {
     /// Preserve the typed end of the stream when bridging to another transport.
     pub async fn recv_with_termination(
         &mut self,
-    ) -> Result<TimelineEvent, SubscriptionTerminatedEvent> {
+    ) -> Result<TimelineEvent, Box<SubscriptionTerminatedEvent>> {
         if let Some(event) = self.receiver.recv().await {
             return Ok(event);
         }
@@ -132,7 +132,7 @@ impl TimelineEventStream {
             None => {}
         }
         self.close = None;
-        Err(closed)
+        Err(Box::new(closed))
     }
 
     pub fn into_inner(self) -> mpsc::Receiver<TimelineEvent> {
