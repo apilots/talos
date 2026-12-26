@@ -470,13 +470,13 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
     assert!(!maintenance.process_session(&empty.id).await.unwrap());
     assert!(!dream_state(&execution, &exec_config, "s2", "u2").await.1);
     // A native Session must be skipped before resolving its environment, memory or model.
-    let calls = model.requests.lock().unwrap().len();
+    let calls = model_server.requests().len();
     let mut native = session_record("native-session", "u1", 0);
     native.provider_kind = talos_types::AgentProviderKind::Codex;
     native.workspace_id = "unavailable-native-workspace".into();
     sessions.insert_session_record(&native).await.unwrap();
     assert!(!maintenance.process_session(&native.id).await.unwrap());
-    assert_eq!(model.requests.lock().unwrap().len(), calls);
+    assert_eq!(model_server.requests().len(), calls);
     // Reuse the same real execution/model fixture for the migrated title path.
     let context = agent_protocol::AgentSessionContext {
         definition: None,
