@@ -31,18 +31,24 @@ class Provider:
     success = False
 
     @classmethod
+    def public_error(cls):
+        return f"controlled fixture provider message {cls.status}"
+
+    @classmethod
     def handle(cls, req):
         request = req["body"]
         if cls.success and not request.get("stream"):
             return {"text": '{"operation":"noop"}'}
         if cls.success:
             return {"text": "Successful fixture answer."}
+        error = {"message": cls.public_error(), "details": SENTINEL}
         if cls.status == 200:
+            payload = json.dumps({"error": {"code": "server_error", **error}})
             return {
                 "content_type": "text/event-stream",
-                "chunks": [{"delay_ms": 0, "data": 'data: {"error":{"code":"server_error","message":"' + SENTINEL + '"}}\n\n'}],
+                "chunks": [{"delay_ms": 0, "data": f"data: {payload}\n\n"}],
             }
-        return {"status": cls.status, "json": {"error": {"message": SENTINEL}}}
+        return {"status": cls.status, "json": {"error": error}}
 
 
 def free_port():
@@ -95,13 +101,13 @@ def run():
         fixture = {
             "workspaces": {"default_workspace_id": "default", "definitions": [{"workspace_id": "default", "root_prefix": "workspace"}]},
             "gateway": {"host": "127.0.0.1", "port": gateway_port, "auth": False},
-            "llm": {"provider": "openai", "model": "error-fixture", "openai": {
+            "llm": {"provider": "deepseek", "model": "error-fixture", "deepseek": {
                 "api_key": "dummy-fixture-key", "base_url": f"{provider.url}/v1",
                 "protocol": "chat", "models": [{"id": "error-fixture", "name": "Error Fixture",
                     "context_window": 32768, "input": ["text"], "reasoning": False}],
             }},
-            "agent": {"name": "talos", "inner_model": {"provider": "openai", "id": "error-fixture"}, "kernel": {
-                "plugins": {"sources": [], "roots": []}, "mcp": {"servers": []},
+            "agent": {"name": "talos", "inner_model": {"provider": "deepseek", "id": "error-fixture"}, "kernel": {
+                "plugins": {"sources": [], "roots": []},
                 "output": {"max_tokens": 1024, "upper_limit": 2048},
             }},
         }
@@ -148,13 +154,15 @@ def run():
                 for status in [401, 500, 200]:
                     Provider.success = False
                     Provider.status = status
-                    code = "ProviderUnavailable" if status == 401 else "InternalError"
+                    public_error = Provider.public_error()
+                    code = "ProviderUnavailable" if status in (401, 500) else "InternalError"
                     log_offset = log_path.stat().st_size
                     composer.fill(f"Report fixture failure {status}")
                     composer.press("Enter")
                     expected = "configured credentials" if status == 401 else (
-                        "HTTP 500" if status == 500 else "remote details were withheld")
+                        "HTTP 500" if status == 500 else "provider reported a model response failure")
                     expect(current.get_by_text(expected, exact=False).first).to_be_visible(timeout=60000)
+                    expect(current.get_by_text(public_error, exact=False).first).to_be_visible(timeout=60000)
                     assert SENTINEL not in current.locator("body").inner_text()
                     current.screenshot(path=str(artifacts / f"{mode}-{status}.png"))
                     for _ in range(100):
@@ -166,13 +174,15 @@ def run():
                             break
                         time.sleep(0.1)
                     assert len(reports) == 1, diagnostic
-                    assert expected in reports[0] and "backtrace_status=Captured" in reports[0], reports[0]
+                    assert expected in reports[0] and public_error in reports[0] and "backtrace_status=Captured" in reports[0], reports[0]
                     replay_offset = log_path.stat().st_size
                     print(f"{mode}: visible {status} failure", flush=True)
                     current.reload()
                     # Persistent SSE is intentionally never network-idle after session recovery.
                     current.wait_for_load_state("domcontentloaded")
                     expect(current.get_by_text(expected, exact=False).first).to_be_visible(timeout=30000)
+                    expect(current.get_by_text(public_error, exact=False).first).to_be_visible(timeout=30000)
+                    assert SENTINEL not in current.locator("body").inner_text()
                     with log_path.open("rb") as log_file:
                         log_file.seek(replay_offset)
                         assert not failure_reports(log_file.read().decode(), code), "Replay logged the same failure again"
