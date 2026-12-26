@@ -64,13 +64,30 @@ impl TalosService {
         actor: &Actor,
         request: AutomationRequest,
     ) -> ServiceResult<AutomationControlResult> {
-        self.automation()?
-            .execute_action(
-                self.automation_context(actor, &request.session_id).await?,
-                &actor.user_id,
-                request.action,
+        let context = self.automation_context(actor, &request.session_id).await?;
+        // Only an in-process foreground owner can progress work without a scheduler.
+        if actor.request_origin.is_remote()
+            && matches!(
+                &request.action,
+                AutomationAction::Goal {
+                    action: GoalAction::Create { .. } | GoalAction::Resume { .. }
+                } | AutomationAction::Loop {
+                    action: LoopAction::Create { .. }
+                }
             )
-            .await
+            && !self
+                .execution_host
+                .as_ref()
+                .is_some_and(|host| host.has_automation_scheduler())
+        {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::ServiceUnavailable,
+                "The selected host cannot schedule Session automation.",
+            ));
+        }
+        let automation = self.automation()?;
+        // Keep the execution state machine off the nested HTTP dispatch stack.
+        Box::pin(automation.execute_action(context, &actor.user_id, request.action)).await
     }
 
     /// Advance only the object whose foreground command is still running.

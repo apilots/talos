@@ -70,6 +70,7 @@ members = [
     # Apps
     "apps/sdk-embedded",
     "apps/app-server-test-client",
+    "apps/cli",
     "apps/tui",
     # Binary
     "bin/app-server",

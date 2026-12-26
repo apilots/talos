@@ -188,34 +188,44 @@ impl AppServerClient {
 
     /// Connect to one product through the account's Talos Server. The Server
     /// authenticates the target and routes personal products through its Relay.
-    /// Local products continue to use the embedded execution runtime without network I/O.
+    /// Use `connect_gateway` for a direct client without a Computer selection.
     pub fn connect_computer_http(
         endpoint: &str,
         access_token: String,
         computer_id: String,
         trusted_ca_pem: Option<&[u8]>,
     ) -> TalosResult<Self> {
-        let origin = reqwest::Url::parse(endpoint).map_err(http_error)?;
-        let loopback = origin.host_str().is_some_and(|host| {
-            host == "localhost"
-                || host
-                    .trim_matches(['[', ']'])
-                    .parse::<std::net::IpAddr>()
-                    .is_ok_and(|ip| ip.is_loopback())
-        });
-        if (origin.scheme() != "https" && !(origin.scheme() == "http" && loopback))
-            || origin.path() != "/"
-            || origin.query().is_some()
-            || origin.fragment().is_some()
-            || !origin.username().is_empty()
-            || origin.password().is_some()
+        Self::connect_http(endpoint, access_token, Some(computer_id), trusted_ca_pem)
+    }
+
+    pub(crate) fn connect_http(
+        endpoint: &str,
+        access_token: String,
+        computer_id: Option<String>,
+        trusted_ca_pem: Option<&[u8]>,
+    ) -> TalosResult<Self> {
+        let origin = reqwest::Url::parse(endpoint).map_err(|_| {
+            TalosError::new(ErrorCode::InvalidRequest, "Expected a Gateway origin.")
+        })?;
+        if access_token.trim().is_empty()
+            || reqwest::header::HeaderValue::from_str(&access_token).is_err()
         {
             return Err(TalosError::new(
-                ErrorCode::InvalidRequest,
-                "Talos Server requires a secure origin.",
+                ErrorCode::Unauthenticated,
+                "Invalid Gateway token.",
             ));
         }
+        let loopback = crate::connection::validate_origin(&origin)?;
         let mut client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
+        if computer_id.is_none() {
+            client = client.connect_timeout(std::time::Duration::from_secs(5));
+            if loopback {
+                client = client.no_proxy();
+            }
+            if trusted_ca_pem.is_some() {
+                client = client.use_rustls_tls().tls_built_in_root_certs(false);
+            }
+        }
         if let Some(pem) = trusted_ca_pem {
             for certificate in reqwest::Certificate::from_pem_bundle(pem).map_err(http_error)? {
                 client = client.add_root_certificate(certificate);
@@ -227,6 +237,7 @@ impl AppServerClient {
             computer_http: Some(super::ComputerHttpTransport {
                 client: client.build().map_err(http_error)?,
                 origin,
+                local_attachment: computer_id.is_none() && trusted_ca_pem.is_some(),
                 computer_id,
                 access_token,
                 tasks: Default::default(),
@@ -249,7 +260,10 @@ impl AppServerClient {
 impl super::ComputerHttpTransport {
     pub(super) fn authorized(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
         let request = request.bearer_auth(&self.access_token);
-        request.header("x-talos-computer", &self.computer_id)
+        match &self.computer_id {
+            Some(id) => request.header("x-talos-computer", id),
+            None => request,
+        }
     }
 
     /// Only the central account endpoint may establish a fresh Server's cached identity.
@@ -262,7 +276,7 @@ impl super::ComputerHttpTransport {
             .try_clone()
             .ok_or_else(|| TalosError::internal("Product request body is not replayable."))?;
         let response = request.send().await.map_err(http_error)?;
-        if response.status() != reqwest::StatusCode::UNAUTHORIZED {
+        if self.local_attachment || response.status() != reqwest::StatusCode::UNAUTHORIZED {
             return Ok(response);
         }
         drop(response);
@@ -298,7 +312,9 @@ impl super::ComputerHttpTransport {
         let params = serde_json::to_value(params).map_err(http_error)?;
         let mut request = talos_app_protocol::requests::ClientRequest::decode(method, Some(params))
             .map_err(super::response::map_app_server_error)?;
-        request.params.bind_computer_target(&self.computer_id)?;
+        if let Some(id) = &self.computer_id {
+            request.params.bind_computer_target(id)?;
+        }
         let (path, body) = match &request.params {
             talos_app_protocol::requests::ClientRequestParams::DesktopOpen(params) => (
                 "v1/desktop/open",
@@ -311,15 +327,28 @@ impl super::ComputerHttpTransport {
         };
         let url = self.origin.join(path).map_err(http_error)?;
         let mut outgoing = self.authorized(self.client.post(url));
+        // Only an explicit typed target selects a Computer on a direct Gateway.
+        // A Session-only operation keeps its persisted binding.
+        let target = request
+            .params
+            .computer_target()
+            .filter(|id| *id != talos_types::LOCAL_COMPUTER_ID);
+        if self.computer_id.is_none() {
+            if let Some(id) = target {
+                outgoing = outgoing.header("x-talos-computer", id);
+            }
+        }
         if request.params.is_file_transfer() {
             outgoing = outgoing.header("x-talos-file-transfer", "true");
         }
         let response = self
-            .send_authorized(
-                outgoing
-                    .json(&body)
-                    .timeout(APP_SERVER_PLUGIN_REQUEST_TIMEOUT),
-            )
+            .send_authorized(outgoing.json(&body).timeout(
+                if method.starts_with("plugin/") || self.computer_id.is_some() || target.is_some() {
+                    APP_SERVER_PLUGIN_REQUEST_TIMEOUT
+                } else {
+                    APP_SERVER_REQUEST_TIMEOUT
+                },
+            ))
             .await?;
         let status = response.status();
         let body = response.json::<Value>().await.map_err(http_error)?;

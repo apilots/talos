@@ -32,6 +32,42 @@ pub(super) async fn lifecycle_gate_middleware(
 #[derive(Clone, Copy)]
 pub(super) struct RelayDelegatedAuth;
 
+#[derive(Clone, Copy)]
+pub(super) struct LocalAttachment;
+
+async fn attached_user(
+    state: &HttpApiState,
+    token: &str,
+) -> talos_error::TalosResult<RequestIdentity> {
+    use talos_auth::CloudSessionCache;
+    let home = state.base_config.talos_paths().talos_home;
+    let candidate = tokio::task::spawn_blocking(move || {
+        CloudSessionCache::for_talos_home(home).load_candidate(CloudSessionCache::now_ms())
+    })
+    .await
+    .map_err(|e| talos_error::TalosError::internal_with_source("Read local login.", e))??;
+    let denied = || {
+        talos_error::TalosError::new(ErrorCode::Unauthenticated, "Sign in to this Talos profile.")
+    };
+    let login = candidate
+        .filter(|login| {
+            login.access_token == token
+                && !token.is_empty()
+                && login.cloud_api_base_url.trim_end_matches('/')
+                    == state.base_config.cloud.api_base_url.trim_end_matches('/')
+        })
+        .ok_or_else(denied)?;
+    // The snapshot selects the credential. Only the host's AuthService grants identity.
+    let identity = state.auth_service.verify_access_token(token).await?;
+    if identity.auth_disabled
+        || identity.user_id.is_empty()
+        || identity.user_id != login.user.user_id
+    {
+        return Err(denied());
+    }
+    Ok(identity)
+}
+
 pub(super) async fn auth_middleware(
     State(state): State<Arc<HttpApiState>>,
     mut req: axum::extract::Request,
@@ -40,6 +76,23 @@ pub(super) async fn auth_middleware(
     req.extensions_mut().remove::<RelayDelegatedAuth>();
     let path = req.uri().path().to_string();
     if is_public_route(path.as_str()) || is_webui_route(path.as_str()) {
+        return Ok(next.run(req).await);
+    }
+
+    // Private admission always verifies a user, even if the public Server allows open access.
+    if req.extensions_mut().remove::<LocalAttachment>().is_some() {
+        let token = req
+            .headers()
+            .get(axum::http::header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|s| s.strip_prefix("Bearer "))
+            .unwrap_or_default();
+        match attached_user(&state, token).await {
+            Ok(identity) => {
+                req.extensions_mut().insert(identity);
+            }
+            Err(error) => return Ok(ApiError::from_talos_error(error).into_response()),
+        }
         return Ok(next.run(req).await);
     }
 

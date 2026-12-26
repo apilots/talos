@@ -68,6 +68,7 @@ The Server image also includes the `talos` CLI/TUI from the validated TUI produc
 
 ~~~bash
 docker exec -it talos-server talos
+# With a valid user login in the mounted Talos Home and only Server running
 docker exec talos-server talos status
 ~~~
 

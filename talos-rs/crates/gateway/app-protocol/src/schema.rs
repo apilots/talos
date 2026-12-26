@@ -58,6 +58,7 @@ pub struct AppProtocolSchemaRoot {
     pub profile_read_response: talos_types::ProfileReadResponse,
     pub session_rebuild_view_response: talos_types::SessionRebuildViewResponse,
     pub session_get_response: talos_types::SessionGetResponse,
+    pub session_count_response: talos_types::SessionCountResponse,
     pub session_list_response: talos_types::SessionListResponse,
     pub start_turn_request: talos_types::StartTurnRequest,
     pub start_turn_response: talos_types::StartTurnResponse,
@@ -249,6 +250,8 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_types::ProfileReadResponse>());
     output.push_str(&export::<talos_types::ProfileDailyUsage>());
     output.push_str(&export::<talos_types::ProfileModelUsage>());
+    output.push_str(&export::<talos_types::SessionCountRequest>());
+    output.push_str(&export::<talos_types::SessionCountResponse>());
     output.push_str(&export::<talos_types::SessionListRequest>());
     output.push_str(&export::<talos_types::SessionListEntry>());
     output.push_str(&export::<talos_types::SessionListResponse>());

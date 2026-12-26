@@ -8,6 +8,7 @@ import sys
 from zipfile import ZipFile
 
 from plugin_fixture import ROOT, prepare_catalog
+from cli_gateway import fixture_login, running_host
 
 def git(repo, *args):
     return subprocess.check_output(['git', '-C', str(repo), *args], text=True).strip()
@@ -26,7 +27,13 @@ def run():
     def cli(*args, failure=None):
         return invoke_cli(args, evidence, failure=failure)
 
-    exercise_legacy_browser_upgrade(cli, NODE_HOME)
+    registry, browser = prepare_legacy_browser(NODE_HOME)
+    with fixture_login(os.environ), running_host(os.environ):
+        exercise_catalog(cli, REPO, NODE_HOME, REPORT, evidence, registry, browser)
+
+
+def exercise_catalog(cli, REPO, NODE_HOME, REPORT, evidence, registry, browser):
+    exercise_legacy_browser_upgrade(cli, registry, browser)
     initial_commit = git(REPO, 'rev-parse', 'HEAD')
     catalog = cli('marketplace', 'add', REPO.as_uri(), '--reference', 'main')
     source_id = catalog['source']['id']
@@ -67,7 +74,7 @@ def run():
         'commands': evidence}, indent=2))
 
 
-def exercise_legacy_browser_upgrade(cli, home):
+def prepare_legacy_browser(home):
     plugins = home / 'plugins'
     browser = plugins / 'mcp/talos_browser'
     browser.mkdir(parents=True)
@@ -96,6 +103,10 @@ def exercise_legacy_browser_upgrade(cli, home):
         'updated_at_ms': 1,
     }]}))
 
+    return registry, browser
+
+
+def exercise_legacy_browser_upgrade(cli, registry, browser):
     listed = cli('mcp', 'list')['plugins']
     migrated, = json.loads(registry.read_text())['installs']
     assert migrated['plugin_id'] != 'builtin_browser' and migrated['enabled']

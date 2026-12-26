@@ -23,8 +23,12 @@ talos_app_protocol::gateway_method_policy! {
 }
 
 pub mod app_server;
+mod connection;
 mod contract;
 mod login;
+pub use connection::{
+    connect_gateway, GatewayClientConfig, GatewayToken, LocalGatewayRegistration,
+};
 
 pub use app_server::{AppServerClient, AppServerClientConfig, AppServerOwnership};
 pub use contract::{
@@ -94,20 +98,21 @@ pub use talos_types::{
     RetryTurnRequest, SandboxApprovalDecision, SandboxApprovalParams, SandboxApprovalPresentation,
     SandboxApprovalReason, SendMessageResult, SessionActiveTurnRequest, SessionClearRequest,
     SessionClearResponse, SessionCloseRequest, SessionCloseResponse, SessionCompactRequest,
-    SessionCompactResponse, SessionConf, SessionDeleteRequest, SessionDeleteResponse,
-    SessionForkRequest, SessionGetRequest, SessionGetResponse, SessionHistoryInput,
-    SessionHistoryRequest, SessionHistorySort, SessionInfo, SessionKind, SessionListEntry,
-    SessionListRequest, SessionListResponse, SessionMessageAuthor, SessionPatchRequest,
-    SessionRebuildViewRequest, SessionRebuildViewResponse, SessionSendInput, SessionSendRequest,
-    SessionSendResponse, SessionUpdateResponse, SessionUsage, StartTurnRequest, StartTurnResponse,
-    SubagentOutcome, SubagentRef, SubagentSnapshot, SubagentSpawnResult, SubagentUpdate,
-    SubagentUpdateKind, SubscribeTimelineRequest, SubscribeTimelineResponse,
-    TimelineUserActionEvent, TurnCommandStatus, UserActionParams, UserActionResponse,
-    UserActionState, UserCurrentRequest, UserCurrentResponse, UserFormField, UserFormFieldKind,
-    UserFormNumber, UserFormOption, UserFormParams, UserFormResponse, UserFormTextFormat,
-    UserFormValue, UserPermissionMode, WorkspaceDocInfo, WorkspaceDocKind, WorkspaceDocListRequest,
-    WorkspaceDocListResponse, WorkspaceDocReadRequest, WorkspaceDocReadResponse,
-    WorkspaceDocSummary, WorkspaceDocWriteRequest, WorkspaceDocWriteResponse, WorkspaceInfoRequest,
+    SessionCompactResponse, SessionConf, SessionCountRequest, SessionCountResponse,
+    SessionDeleteRequest, SessionDeleteResponse, SessionForkRequest, SessionGetRequest,
+    SessionGetResponse, SessionHistoryInput, SessionHistoryRequest, SessionHistorySort,
+    SessionInfo, SessionKind, SessionListEntry, SessionListRequest, SessionListResponse,
+    SessionMessageAuthor, SessionPatchRequest, SessionRebuildViewRequest,
+    SessionRebuildViewResponse, SessionSendInput, SessionSendRequest, SessionSendResponse,
+    SessionUpdateResponse, SessionUsage, StartTurnRequest, StartTurnResponse, SubagentOutcome,
+    SubagentRef, SubagentSnapshot, SubagentSpawnResult, SubagentUpdate, SubagentUpdateKind,
+    SubscribeTimelineRequest, SubscribeTimelineResponse, TimelineUserActionEvent,
+    TurnCommandStatus, UserActionParams, UserActionResponse, UserActionState, UserCurrentRequest,
+    UserCurrentResponse, UserFormField, UserFormFieldKind, UserFormNumber, UserFormOption,
+    UserFormParams, UserFormResponse, UserFormTextFormat, UserFormValue, UserPermissionMode,
+    WorkspaceDocInfo, WorkspaceDocKind, WorkspaceDocListRequest, WorkspaceDocListResponse,
+    WorkspaceDocReadRequest, WorkspaceDocReadResponse, WorkspaceDocSummary,
+    WorkspaceDocWriteRequest, WorkspaceDocWriteResponse, WorkspaceInfoRequest,
     WorkspaceInfoResponse, WorktreeEntry,
 };
 pub use talos_types::{

@@ -90,7 +90,7 @@ class ChangeScopeTests(unittest.TestCase):
         self.assertIn(AUTOMATION_WEB_TARGET, impact(['talos-app/ts-sdk/packages/core/src/adapters.ts']).targets['webui'])
 
     def test_automation_cli_selects_real_process_acceptance_and_binaries(self):
-        for path in ['talos-rs/apps/tui/src/cli/automation.rs',
+        for path in ['talos-rs/apps/cli/src/automation.rs',
                      'talos-rs/apps/tui/src/automation_management.rs']:
             selected = plan([path])
             tasks = selected['categories']['server']['scenarios']['include']
@@ -215,11 +215,23 @@ class ChangeScopeTests(unittest.TestCase):
             self.assertTrue(SERVER_CONTAINER_CASES <= impact([path]).targets['server'], path)
 
     def test_plugin_cli_selects_its_secretless_lifecycle_and_current_binaries(self):
-        result = plan(['talos-rs/apps/tui/src/cli/plugin.rs'])
+        result = plan(['talos-rs/apps/cli/src/plugin.rs'])
         tasks = result['categories']['tui']['scenarios']['include']
         task = next(task for task in tasks if '05_cli/plugin_lifecycle.sh' in task['cases'])
         self.assertIn('cli', task['binaries'])
         self.assertNotIn('server', task['binaries'])
+
+    def test_private_attachment_selects_the_real_hosts(self):
+        for path in ('talos-rs/apps/cli/src/lib.rs',
+                     'talos-rs/crates/gateway/sdk/src/connection.rs',
+                     'talos-rs/crates/app/talos-base/src/local_gateway.rs',
+                     'talos-rs/crates/app/talos-base/src/desktop_cloud.rs',
+                     'talos-rs/crates/app/talos-base/src/server_routing.rs',
+                     'talos-e2e/scripts/cli_gateway.py',
+                     'talos-e2e/scenarios/05_cli/gateway_attachment.sh'):
+            tasks = plan([path])['categories']['tui']['scenarios']['include']
+            task = next(t for t in tasks if '05_cli/gateway_attachment.sh' in t['cases'])
+            self.assertTrue({'cli', 'app_server', 'server'} <= set(task['binaries']), path)
 
     def test_plugin_backend_and_catalog_fixture_select_both_lifecycles(self):
         for path in ('talos-rs/crates/action/plugin/src/manager.rs',
@@ -424,7 +436,7 @@ class ChangeScopeTests(unittest.TestCase):
             cli_task = scenario_task('tui', CLI_MOCK_TARGET)
             http_task = scenario_task('server', HTTP_CHAT_TARGET)
             mc_task = scenario_task('server', MULTI_COMPUTER_TARGET)
-        self.assertEqual(set(cli_task['binaries']), {'cli', 'mockllm', 'sandbox'})
+        self.assertEqual(set(cli_task['binaries']), {'cli', 'app_server', 'mockllm', 'sandbox'})
         self.assertEqual(set(http_task['binaries']), {'server', 'mockllm', 'sandbox'})
         self.assertEqual(set(mc_task['binaries']), {'server', 'connections', 'sandbox'})
         self.assertTrue(mc_task['contract_auth'])

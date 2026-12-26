@@ -2,8 +2,7 @@
 
 [English](README.md)
 
-`talos-tui` 构建公开的 `talos` 终端二进制。该二进制同时包含交互式 TUI 和非交互式
-command mode，两者使用同一个 embedded Talos Runtime 和 Rust SDK adapter。
+`talos-tui` 构建公开的 `talos` 终端二进制。交互式 TUI 和非交互式 `exec` 继续使用内嵌 Runtime。管理命令通过 Rust SDK 连接运行中的 Gateway。
 
 ## 使用
 
@@ -33,9 +32,9 @@ cargo run --manifest-path talos-rs/Cargo.toml -p talos-tui --bin talos -- sessio
 - `session list`：列出最近 Session。
 - `session info <session-id>`：显示 Session metadata。
 - `session set-model <session-id> <model>`：更新 Session 模型。
-- `status`：显示 embedded Runtime 可用性和基础统计。
+- `status`：显示 Gateway 的模型数量和当前用户的主 Session 数量。
 
-Command mode 复用 TUI `GatewayClient` adapter，不维护独立 CLI Runtime。
+管理命令需要同一 `TALOS_HOME` 下有一个已登录的宿主。缺少宿主、存在多个宿主或登录失效时会直接报错。也可以用 `talos --gateway https://gateway.example.org --token-stdin status < "$TOKEN_FILE"` 指定地址并从标准输入读取用户令牌。
 
 ## Interactive TUI
 
@@ -45,7 +44,7 @@ TUI 支持聊天与 Timeline streaming、模型选择、Session history、工具
 
 ## Runtime
 
-终端二进制在进程内运行 embedded Talos Runtime，不启动 app-server 子进程，也不监听本地端口。
+TUI 和 Exec 在进程内运行嵌入式 Talos Runtime，无需启动 app-server 子进程。它们在本机回环地址的临时端口上提供经过身份验证的 TLS 接口，供同一 Talos Home 下的管理命令使用。
 
 ## Goal、Loop 与 Automation
 
@@ -89,12 +88,7 @@ talos automation list --ended
 talos automation jobs --computer COMPUTER_ID list
 ```
 
-`goal start`、`goal resume`、`loop start` 在前台保持原 embedded owner 存活，直到
-精确目标被观察为暂停、完成、停止或移除。新建目标取 owner 返回的类型化
-创建引用，不按提示词猜测。需保持进程运行：定义持久化不表示离线执行，也不增加
-后台 daemon。其他管理命令只更新状态，不提供进程退出后的执行宿主。正常退出
-复用原 client shutdown；SIGINT 保持原进程终止行为。内置 Job 运行一次沿原
-scheduler shutdown / drain 完成，不另加轮询或调度器。
+`goal start`、`goal resume` 和 `loop start` 需要 Desktop 或 Server 的调度器。CLI 输出回执后只观察对应目标，Ctrl-C 结束观察，已接受的工作仍由宿主推进。没有调度器时，宿主在修改定义前拒绝启动。TUI 斜杠命令保留前台行为，常规 TUI 和 Exec 启动不会开启调度器。
 
 Goal 总耗时为当前时间减创建时间，包含暂停且跨 Turn 不归零；完成后按稳定的更新时间定格。Loop 只在本 Loop 精确触发 Input 对应的当前 Turn 显示本轮计时，空闲显示下次时间或结束结果。固定 Loop 无统一到期限制，模型决定模式可在正常结算后停止；这些只是时间展示，不运行客户端调度。
 

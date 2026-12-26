@@ -9,6 +9,9 @@ Server release 支持 Linux AMD64/ARM64。macOS Intel 构建与原生安装 CI �
 Installer 根据当前 macOS 或 Linux CPU target 选择对应组件的 release bundle，校验 release
 checksum，安装不可变产品资源并启用稳定 launcher。
 
+安装后可独立启动 `talos` 或 `talos exec`。`talos status` 等管理命令需要同一 Talos Home
+中有一个已登录且正在运行的宿主，也可[指定 Gateway 并通过标准输入提供用户令牌](../../talos-rs/apps/tui/README_zh.md)。
+
 第一条命令默认安装 TUI，无需交互。自托管时可用后两条命令安装 Server 或 Connections。
 
 ```bash

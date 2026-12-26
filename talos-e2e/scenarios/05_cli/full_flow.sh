@@ -7,8 +7,12 @@ source "${SCRIPT_DIR}/../../scripts/common.sh"
 
 require_command "${TALOS_E2E_CLI_BIN:-${TALOS_RS_DIR}/target/debug/talos}"
 
-build_binaries
-prepare_talos_home
+if [[ "${1:-}" != "--with-host" ]]; then
+  build_binaries
+  prepare_binary TALOS_E2E_APP_SERVER_BIN app-server app-server
+  prepare_talos_home
+  exec python3 "${TALOS_E2E_DIR}/scripts/cli_gateway.py" bash "$0" --with-host
+fi
 
 cli="${TALOS_E2E_CLI_BIN:-${TALOS_RS_DIR}/target/debug/talos}"
 
@@ -89,3 +93,10 @@ if ! echo "${list_output}" | grep -q "${session_id}"; then
   exit 1
 fi
 echo "CASE cli_session_list PASS"
+
+status_output="$(run_cli status)"
+log_case_json "cli_status" '{"command":"status"}' "${status_output}"
+grep -Fxq "Status: Talos runtime accessible" <<<"${status_output}"
+grep -Fxq "Active sessions: 1" <<<"${status_output}"
+grep -Eq '^Available models: [1-9][0-9]*$' <<<"${status_output}"
+echo "CASE cli_status PASS"

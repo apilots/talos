@@ -2,9 +2,9 @@
 
 [Chinese](README_zh.md)
 
-`talos-tui` builds the public `talos` terminal binary. The binary contains both
-interactive TUI mode and non-interactive command mode, backed by the same
-embedded Talos runtime and Rust SDK adapter.
+`talos-tui` builds the public `talos` terminal binary. Interactive TUI and
+non-interactive `exec` use the embedded runtime. Management commands use
+the [CLI library](../cli) and connect to a running Gateway through the Rust SDK.
 
 ## Usage
 
@@ -32,7 +32,7 @@ cargo run --manifest-path talos-rs/Cargo.toml -p talos-tui --bin talos -- exec "
 # Reuse a session in command mode.
 cargo run --manifest-path talos-rs/Cargo.toml -p talos-tui --bin talos -- exec --session <session-id> "continue"
 
-# List models and sessions.
+# With a signed-in host running, list models and sessions.
 cargo run --manifest-path talos-rs/Cargo.toml -p talos-tui --bin talos -- models
 cargo run --manifest-path talos-rs/Cargo.toml -p talos-tui --bin talos -- session list
 ```
@@ -46,11 +46,23 @@ Supported commands:
 - `session list`: list recent sessions.
 - `session info <session-id>`: show session metadata.
 - `session set-model <session-id> <model>`: update the session model.
-- `status`: show embedded runtime availability and basic counts.
+- `status` shows the Gateway's model count and your primary Session count.
+- `plugin` manages Skills, marketplace sources and MCP installations.
+- `goal`, `loop` and `automation` operate on existing Sessions and Jobs.
 
-Command mode intentionally reuses the TUI `GatewayClient` adapter for model,
-session, and turn streaming behavior. It does not maintain a separate
-standalone CLI runtime.
+### Migration for existing scripts
+
+Keep one signed-in Desktop, Server, TUI or Exec host running in the same
+`TALOS_HOME`. A management command exits with an error if no host is available,
+the profile is ambiguous or login has expired. It never opens a browser.
+For another Gateway, supply both options before the command. Use HTTPS outside
+loopback and pass a user token through stdin. For example, with a protected file
+
+```bash
+talos --gateway https://gateway.example.org --token-stdin status < "$TOKEN_FILE"
+```
+
+Help, version and argument parsing work without a running host.
 
 ### Interrupted runs
 
@@ -76,8 +88,9 @@ The TUI supports:
 
 ## Runtime
 
-The terminal binary runs the embedded Talos runtime in process. It does not
-start an app-server child process and does not open a local port.
+TUI and Exec run the embedded Talos runtime in process. They expose an
+authenticated TLS endpoint on an ephemeral loopback port for management
+commands in the same Talos Home. No app-server child process is required.
 
 ## Goal, Loop and Automation
 
@@ -129,11 +142,9 @@ talos automation list --ended
 talos automation jobs --computer COMPUTER_ID list
 ```
 
-`goal start`, `goal resume` and `loop start` keep the existing embedded owner in
-the foreground until the exact selected object is observed paused, complete,
-stopped or removed. Creation uses the typed owner receipt, not prompt
-matching. Keep the process running: persistent definitions do not imply offline
-execution or a daemon. Other management commands update state; they do not
-provide an execution host after process exit. Normal exit uses the original
-client shutdown path; SIGINT keeps the original process termination behavior.
-Native Job run-once uses the scheduler's existing shutdown/drain lifecycle.
+`goal start`, `goal resume` and `loop start` require a running scheduler
+on Desktop or Server. The CLI prints the accepted receipt and observes only
+that Goal or Loop. Ctrl-C stops observation. The host continues accepted work
+until it ends or you explicitly pause or stop it. Hosts without a scheduler
+reject these starts before changing a definition. TUI slash commands retain
+their foreground behavior. Ordinary TUI and Exec startup never starts a scheduler.

@@ -1,0 +1,19 @@
+[package]
+name = "talos-cli"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Talos terminal command parsing and Gateway operations"
+
+[dependencies]
+clap = { version = "4.0", features = ["derive"] }
+serde.workspace = true
+serde_json.workspace = true
+talos-error.workspace = true
+talos-sdk.workspace = true
+talos-types.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

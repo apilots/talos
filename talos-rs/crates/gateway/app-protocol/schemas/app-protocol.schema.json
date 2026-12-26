@@ -5352,6 +5352,24 @@
           "properties": {
             "method": {
               "enum": [
+                "session/count"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/SessionCountRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
                 "session/list"
               ],
               "type": "string"
@@ -9652,6 +9670,9 @@
         "session/compact": {
           "$ref": "#/definitions/SessionCompactResponse"
         },
+        "session/count": {
+          "$ref": "#/definitions/SessionCountResponse"
+        },
         "session/delete": {
           "$ref": "#/definitions/SessionDeleteResponse"
         },
@@ -9835,6 +9856,7 @@
         "session/clear",
         "session/close",
         "session/compact",
+        "session/count",
         "session/delete",
         "session/fork",
         "session/get",
@@ -16975,6 +16997,23 @@
       },
       "type": "object"
     },
+    "SessionCountRequest": {
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "SessionCountResponse": {
+      "properties": {
+        "count": {
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "count"
+      ],
+      "type": "object"
+    },
     "SessionDeleteRequest": {
       "additionalProperties": false,
       "properties": {
@@ -22451,6 +22490,9 @@
     "session_compact_response": {
       "$ref": "#/definitions/SessionCompactResponse"
     },
+    "session_count_response": {
+      "$ref": "#/definitions/SessionCountResponse"
+    },
     "session_delete_response": {
       "$ref": "#/definitions/SessionDeleteResponse"
     },
@@ -22682,6 +22724,7 @@
     "session_clear_response",
     "session_close_response",
     "session_compact_response",
+    "session_count_response",
     "session_delete_response",
     "session_get_response",
     "session_goal",

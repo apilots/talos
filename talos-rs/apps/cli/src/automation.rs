@@ -1,9 +1,7 @@
 //! Named terminal commands are adapters of the shared SDK contract.
 use super::types::*;
-use std::sync::Arc;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_sdk::*;
-use talos_tui::GatewayClient;
 
 pub(super) struct CommandOutput {
     pub(super) value: serde_json::Value,
@@ -53,7 +51,10 @@ pub(super) fn loop_create(
         schedule: loop_schedule(every, dynamic)?,
     })
 }
-async fn snapshot(client: &dyn GatewayClient, id: &str) -> TalosResult<SessionAutomationSnapshot> {
+async fn snapshot(
+    client: &mut impl GatewayClient,
+    id: &str,
+) -> TalosResult<SessionAutomationSnapshot> {
     client
         .session_automation(SessionAutomationReadRequest {
             session_id: id.into(),
@@ -61,7 +62,7 @@ async fn snapshot(client: &dyn GatewayClient, id: &str) -> TalosResult<SessionAu
         .await
 }
 async fn apply(
-    client: &dyn GatewayClient,
+    client: &mut impl GatewayClient,
     session_id: String,
     action: AutomationAction,
 ) -> TalosResult<AutomationControlResult> {
@@ -70,16 +71,21 @@ async fn apply(
         .await
 }
 pub(super) async fn goal(
-    client: Arc<dyn GatewayClient>,
+    client: &mut impl GatewayClient,
     command: GoalCmd,
 ) -> TalosResult<CommandOutput> {
     let session = command.session;
     let foreground = matches!(&command.command, Some(GoalCommands::Start { .. }));
-    client.get_session(&session).await?;
+    client
+        .get_session(SessionGetRequest {
+            session_id: session.clone(),
+            passive: false,
+        })
+        .await?;
     let action = match command.command.unwrap_or(GoalCommands::Show) {
         GoalCommands::Show => {
             return Ok(CommandOutput::read(encode(
-                snapshot(client.as_ref(), &session).await?,
+                snapshot(client, &session).await?,
             )?));
         }
         GoalCommands::Start {
@@ -90,7 +96,7 @@ pub(super) async fn goal(
             token_budget,
         },
         GoalCommands::Edit { prompt } => {
-            let g = snapshot(client.as_ref(), &session)
+            let g = snapshot(client, &session)
                 .await?
                 .goal
                 .ok_or_else(|| invalid("No current Goal"))?;
@@ -108,7 +114,7 @@ pub(super) async fn goal(
             let goal_id = match explicit {
                 Some(id) => id,
                 None => {
-                    snapshot(client.as_ref(), &session)
+                    snapshot(client, &session)
                         .await?
                         .goal
                         .ok_or_else(|| invalid("No current Goal"))?
@@ -129,12 +135,7 @@ pub(super) async fn goal(
         }),
         _ => None,
     };
-    let result = apply(
-        client.as_ref(),
-        session.clone(),
-        AutomationAction::Goal { action },
-    )
-    .await?;
+    let result = apply(client, session.clone(), AutomationAction::Goal { action }).await?;
     let reference = if foreground {
         Some(created_target(&result)?)
     } else {
@@ -147,16 +148,21 @@ pub(super) async fn goal(
     })
 }
 pub(super) async fn loop_task(
-    client: Arc<dyn GatewayClient>,
+    client: &mut impl GatewayClient,
     command: LoopCmd,
 ) -> TalosResult<CommandOutput> {
     let session = command.session;
     let foreground = matches!(&command.command, Some(LoopCommands::Start { .. }));
-    client.get_session(&session).await?;
+    client
+        .get_session(SessionGetRequest {
+            session_id: session.clone(),
+            passive: false,
+        })
+        .await?;
     let action = match command.command.unwrap_or(LoopCommands::List) {
         LoopCommands::List => {
             return Ok(CommandOutput::read(encode(
-                snapshot(client.as_ref(), &session).await?,
+                snapshot(client, &session).await?,
             )?));
         }
         LoopCommands::Start {
@@ -170,7 +176,7 @@ pub(super) async fn loop_task(
             every,
             dynamic,
         } => {
-            let task = snapshot(client.as_ref(), &session)
+            let task = snapshot(client, &session)
                 .await?
                 .loops
                 .into_iter()
@@ -196,12 +202,7 @@ pub(super) async fn loop_task(
         LoopCommands::Stop { id } => LoopAction::Stop { loop_id: id },
         LoopCommands::Clear { id } => LoopAction::Clear { loop_id: id },
     };
-    let result = apply(
-        client.as_ref(),
-        session.clone(),
-        AutomationAction::Loop { action },
-    )
-    .await?;
+    let result = apply(client, session.clone(), AutomationAction::Loop { action }).await?;
     let reference = if foreground {
         Some(created_target(&result)?)
     } else {
@@ -214,7 +215,7 @@ pub(super) async fn loop_task(
     })
 }
 pub(super) async fn management(
-    client: Arc<dyn GatewayClient>,
+    client: &mut impl GatewayClient,
     command: AutomationCmd,
 ) -> TalosResult<serde_json::Value> {
     match command.command {
@@ -268,5 +269,57 @@ pub(super) async fn management(
             serde_json::to_value(result)
                 .map_err(|e| TalosError::internal_with_source("Encode Job", e))
         }
+    }
+}
+
+/// Observe the exact receipt. A stopped object may still have a running Turn.
+pub(super) async fn observe(
+    client: &mut impl GatewayClient,
+    session_id: String,
+    object: AutomationObjectRef,
+) -> TalosResult<()> {
+    loop {
+        let state = snapshot(client, &session_id).await?;
+        if !is_active(&state, &object) {
+            let current = client
+                .get_active_turn(SessionActiveTurnRequest {
+                    session_id: session_id.clone(),
+                })
+                .await?;
+            let admitted = current.active_turn.is_some_and(|snapshot| {
+                let turn = snapshot.active_turn;
+                turn.state != ActiveTurnState::WaitingForInput
+                    && turn
+                        .automation_input
+                        .is_some_and(|input| match (&object, input.origin) {
+                            (
+                                AutomationObjectRef::Goal { goal_id },
+                                AutomationTurnOrigin::Goal { goal_id: bound, .. },
+                            ) => goal_id == &bound,
+                            (
+                                AutomationObjectRef::Loop { loop_id },
+                                AutomationTurnOrigin::Loop { loop_id: bound, .. },
+                            ) => loop_id == &bound,
+                            _ => false,
+                        })
+            });
+            if !admitted {
+                return Ok(());
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+}
+
+fn is_active(state: &SessionAutomationSnapshot, object: &AutomationObjectRef) -> bool {
+    match object {
+        AutomationObjectRef::Goal { goal_id: id } => state
+            .goal
+            .as_ref()
+            .is_some_and(|goal| &goal.id == id && goal.status == GoalStatus::Active),
+        AutomationObjectRef::Loop { loop_id: id } => state
+            .loops
+            .iter()
+            .any(|task| &task.id == id && task.status == LoopStatus::Active),
     }
 }

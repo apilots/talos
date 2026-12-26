@@ -313,6 +313,8 @@ export type {
   SessionGetRequest,
   SessionGetResponse,
   SessionInfo,
+  SessionCountRequest,
+  SessionCountResponse,
   SessionListRequest,
   SessionListResponse,
   SessionListEntry,

@@ -8,24 +8,7 @@ use talos_sdk::{
 };
 
 #[test]
-fn interactive_tui_uses_tui_session_ownership() {
-    assert_eq!(
-        session_ownership(&TerminalMode::Tui),
-        talos_base::SessionOwnershipPolicy {
-            kind: talos_error::SessionOwnerKind::Tui,
-        },
-    );
-}
-
-#[test]
-fn exec_uses_exec_ownership_and_prints_a_waiting_contract() {
-    let cli = Cli::try_parse_from(["talos", "exec", "hello"]).unwrap();
-    let Some(Commands::Exec(cmd)) = cli.command else {
-        panic!("exec command");
-    };
-    let policy = session_ownership(&TerminalMode::Command(Commands::Exec(cmd)));
-    assert_eq!(policy.kind, talos_error::SessionOwnerKind::Exec);
-
+fn exec_prints_a_waiting_contract() {
     let pending = AgentPendingInput::Message {
         action_id: "action-1".into(),
         prompt: "Need a choice".into(),
@@ -50,39 +33,6 @@ fn exec_uses_exec_ownership_and_prints_a_waiting_contract() {
             "status": "waiting",
         })
     );
-}
-
-#[test]
-fn goal_commands_use_cli_session_ownership() {
-    let resume = Cli::try_parse_from(["talos", "goal", "--session", "s1", "resume"]).unwrap();
-    let Some(Commands::Goal(cmd)) = resume.command else {
-        panic!("goal resume");
-    };
-    let policy = session_ownership(&TerminalMode::Command(Commands::Goal(cmd)));
-    assert_eq!(policy.kind, talos_error::SessionOwnerKind::Cli);
-
-    let show = Cli::try_parse_from(["talos", "goal", "--session", "s1", "show"]).unwrap();
-    let Some(Commands::Goal(cmd)) = show.command else {
-        panic!("goal show");
-    };
-    let policy = session_ownership(&TerminalMode::Command(Commands::Goal(cmd)));
-    assert_eq!(policy.kind, talos_error::SessionOwnerKind::Cli);
-}
-
-#[test]
-fn parses_exec_command() {
-    for (args, expected) in [
-        (vec!["talos", "exec", "hello"], false),
-        (
-            vec!["talos", "exec", "--dangerously-skip-permissions", "hello"],
-            true,
-        ),
-    ] {
-        let cli = Cli::try_parse_from(args).unwrap();
-        assert!(
-            matches!(cli.command, Some(Commands::Exec(cmd)) if cmd.dangerously_skip_permissions == expected)
-        );
-    }
 }
 
 #[tokio::test]
@@ -150,7 +100,10 @@ async fn exec_reports_a_stream_that_closes_without_a_terminal_event() {
 
 #[test]
 fn parses_tui_default_command() {
-    assert!(Cli::try_parse_from(["talos"]).is_ok());
+    assert!(matches!(
+        talos_cli::parse(["talos"]),
+        Ok(talos_cli::Mode::Tui)
+    ));
 }
 
 #[test]
@@ -278,236 +231,6 @@ fn exec_event_journal_is_readable_before_terminal_export() {
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
     assert_eq!(saved, vec![event, snapshot]);
-}
-
-#[test]
-fn plugin_install_keeps_target_commit_and_explicit_install_policy() {
-    let cli = Cli::try_parse_from([
-        "talos",
-        "plugin",
-        "install",
-        "plugin-browser",
-        "--node",
-        "computer-1",
-        "--commit",
-        "fixed-revision",
-        "--disabled",
-        "--replace",
-    ])
-    .unwrap();
-    let Some(Commands::Plugin(types::PluginCmd { node, command })) = cli.command else {
-        panic!("expected Plugin command");
-    };
-    assert_eq!(node.as_deref(), Some("computer-1"));
-    assert!(matches!(command, types::PluginCommands::Installation(
-        types::PluginInstallationCommand::Install {
-            plugin_id, commit: Some(commit), disabled: true, replace: true,
-        }
-    ) if plugin_id == "plugin-browser" && commit == "fixed-revision"));
-}
-
-#[test]
-fn plugin_lifecycle_uses_install_ids_and_preserves_the_selected_computer() {
-    for operation in ["enable", "disable", "update", "uninstall"] {
-        let cli = Cli::try_parse_from([
-            "talos",
-            "plugin",
-            "--node",
-            "computer-2",
-            operation,
-            "install-existing",
-        ])
-        .unwrap();
-        let Some(Commands::Plugin(types::PluginCmd { node, command })) = cli.command else {
-            panic!("expected Plugin command");
-        };
-        assert_eq!(node.as_deref(), Some("computer-2"));
-        use types::PluginInstallationCommand::{Disable, Enable, Uninstall, Update};
-        let install_id = match command {
-            types::PluginCommands::Installation(
-                Enable { install_id }
-                | Disable { install_id }
-                | Update { install_id, .. }
-                | Uninstall { install_id },
-            ) => install_id,
-            _ => panic!("expected existing installation command"),
-        };
-        assert_eq!(install_id, "install-existing");
-    }
-    let cli = Cli::try_parse_from(["talos", "plugin", "list"]).unwrap();
-    assert!(matches!(
-        cli.command,
-        Some(Commands::Plugin(types::PluginCmd {
-            node: None,
-            command: types::PluginCommands::List,
-        }))
-    ));
-}
-
-#[test]
-fn goal_and_loop_cli_require_an_existing_session_and_preserve_named_actions() {
-    assert!(Cli::try_parse_from(["talos", "goal", "start", "objective"]).is_err());
-    assert!(Cli::try_parse_from(["talos", "loop", "list"]).is_err());
-    let goal = Cli::try_parse_from([
-        "talos",
-        "goal",
-        "--session",
-        "s",
-        "clear",
-        "--id",
-        "old-goal",
-    ])
-    .unwrap();
-    assert!(
-        matches!(goal.command,Some(Commands::Goal(types::GoalCmd {session,command:Some(types::GoalCommands::Clear {id:Some(id)})})) if session=="s" && id=="old-goal")
-    );
-    let loop_cmd = Cli::try_parse_from([
-        "talos",
-        "loop",
-        "--session",
-        "s",
-        "edit",
-        "loop-1",
-        "--every",
-        "5",
-        "new prompt",
-    ])
-    .unwrap();
-    assert!(
-        matches!(loop_cmd.command,Some(Commands::Loop(types::LoopCmd {session,command:Some(types::LoopCommands::Edit {id,every:Some(5),dynamic:false,prompt})})) if session=="s" && id=="loop-1" && prompt==vec!["new prompt"])
-    );
-    assert!(Cli::try_parse_from([
-        "talos",
-        "loop",
-        "--session",
-        "s",
-        "start",
-        "--every",
-        "5",
-        "--dynamic",
-        "prompt"
-    ])
-    .is_err());
-}
-#[test]
-fn cli_flags_build_typed_schedules_without_parsing_or_rewriting_prompt() {
-    use talos_sdk::{LoopAction, LoopSchedule};
-    let prompt = "5m 每 10 分钟检查 CI";
-    assert_eq!(
-        automation::loop_create(prompt.into(), Some(5), false).unwrap(),
-        LoopAction::Create {
-            prompt: prompt.into(),
-            schedule: LoopSchedule::FixedInterval { minutes: 5 }
-        }
-    );
-    assert_eq!(
-        automation::loop_create(prompt.into(), None, true).unwrap(),
-        LoopAction::Create {
-            prompt: prompt.into(),
-            schedule: LoopSchedule::ModelDecided {}
-        }
-    );
-    assert_eq!(
-        automation::loop_schedule(None, false).unwrap(),
-        LoopSchedule::ModelDecided {}
-    );
-    assert!(automation::loop_schedule(Some(0), false).is_err());
-    assert!(automation::loop_schedule(Some(5), true).is_err());
-}
-#[test]
-fn native_jobs_cli_requires_computer_and_keeps_owner_scoped_action() {
-    assert!(Cli::try_parse_from(["talos", "automation", "jobs", "list"]).is_err());
-    let command = Cli::try_parse_from([
-        "talos",
-        "automation",
-        "jobs",
-        "--computer",
-        "computer-1",
-        "run-once",
-        "profile-usage-retention",
-    ])
-    .unwrap();
-    assert!(
-        matches!(command.command,Some(Commands::Automation(types::AutomationCmd {command:types::AutomationCommands::Jobs {computer,command:Some(types::JobCommands::RunOnce {id})}})) if computer=="computer-1" && id=="profile-usage-retention")
-    );
-}
-
-#[test]
-fn foreground_creation_uses_owner_receipt_even_when_snapshot_is_already_empty() {
-    use talos_sdk::{
-        AutomationControlResult, AutomationEffect, AutomationObjectRef, SessionAutomationSnapshot,
-    };
-    let mut result = AutomationControlResult {
-        snapshot: SessionAutomationSnapshot {
-            session_id: "s".into(),
-            goal: None,
-            loops: vec![],
-        },
-        effect: AutomationEffect::Applied,
-        bound_origin: None,
-        created_object: Some(AutomationObjectRef::Loop {
-            loop_id: "exact-created-loop".into(),
-        }),
-    };
-    assert_eq!(
-        automation::created_target(&result).unwrap(),
-        AutomationObjectRef::Loop {
-            loop_id: "exact-created-loop".into()
-        }
-    );
-    result.created_object = None;
-    assert!(automation::created_target(&result).is_err());
-}
-
-#[test]
-fn definition_commands_do_not_start_a_second_executor() {
-    for args in [
-        vec!["talos", "goal", "--session", "s1", "show"],
-        vec!["talos", "goal", "--session", "s1", "pause"],
-        vec!["talos", "goal", "--session", "s1", "clear"],
-        vec![
-            "talos",
-            "goal",
-            "--session",
-            "s1",
-            "edit",
-            "updated objective",
-        ],
-        vec!["talos", "loop", "--session", "s1", "list"],
-        vec!["talos", "loop", "--session", "s1", "stop", "loop-1"],
-        vec!["talos", "loop", "--session", "s1", "clear", "loop-1"],
-        vec!["talos", "automation", "list"],
-        vec!["talos", "session", "list"],
-        vec!["talos", "session", "info", "s1"],
-        vec!["talos", "session", "set-model", "s1", "provider:model"],
-        vec!["talos", "models"],
-        vec!["talos", "status"],
-    ] {
-        let command = Cli::try_parse_from(args).unwrap().command.unwrap();
-        assert!(product_only(&command));
-        assert_eq!(
-            needs_execution_management(&command),
-            !matches!(command, Commands::Models(_) | Commands::Status)
-        );
-    }
-    for args in [
-        vec!["talos", "exec", "task"],
-        vec!["talos", "goal", "--session", "s1", "start", "task"],
-        vec!["talos", "goal", "--session", "s1", "resume"],
-        vec![
-            "talos",
-            "loop",
-            "--session",
-            "s1",
-            "start",
-            "--every",
-            "1",
-            "task",
-        ],
-    ] {
-        let command = Cli::try_parse_from(args).unwrap().command.unwrap();
-        assert!(!product_only(&command));
-    }
 }
 
 #[tokio::test]

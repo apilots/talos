@@ -40,6 +40,7 @@ interface GatewayRpcResults {
   "trajectory/readRequest": AppProtocol.TrajectoryReadModelRequestResponse;
   "trajectory/readTool": AppProtocol.TrajectoryReadToolResponse;
   "trajectory/readPayload": AppProtocol.TrajectoryReadPayloadResponse;
+  "session/count": AppProtocol.SessionCountResponse;
   "session/list": AppProtocol.SessionListResponse;
   "session/get": AppProtocol.SessionGetResponse;
   "session/patch": AppProtocol.SessionUpdateResponse;
@@ -209,6 +210,7 @@ export const GATEWAY_HTTP_ROUTES = {
   "trajectory/readRequest": ["POST", "/v1/trajectory/request/read", "json"],
   "trajectory/readTool": ["POST", "/v1/trajectory/tool/read", "json"],
   "trajectory/readPayload": ["POST", "/v1/trajectory/payload/read", "json"],
+  "session/count": ["GET", "/v1/session/count", "query"],
   "session/list": ["GET", "/v1/sessions", "query", "computer"],
   "session/get": ["GET", "/v1/sessions/{sessionId}", "queryRest"],
   "session/patch": ["PATCH", "/v1/sessions/{sessionId}", "json"],
@@ -414,6 +416,10 @@ export abstract class GeneratedGatewayClient {
 
   readTrajectoryPayload(request: GatewayRpcMethodMap["trajectory/readPayload"]["params"]) {
     return this.call("trajectory/readPayload", request);
+  }
+
+  countSessions(request: GatewayRpcMethodMap["session/count"]["params"]) {
+    return this.call("session/count", request);
   }
 
   listSessions(request: GatewayRpcMethodMap["session/list"]["params"]) {
@@ -904,6 +910,7 @@ export function createProjectRpc(call: GatewayGroupCall<"project">) {
 
 export function createSessionRpc(call: GatewayGroupCall<"session">) {
   return {
+    count: (request: GatewayRpcMethodMap["session/count"]["params"]) => call("session/count", request),
     list: (request: GatewayRpcMethodMap["session/list"]["params"]) => call("session/list", request),
     get: (request: GatewayRpcMethodMap["session/get"]["params"]) => call("session/get", request),
     patch: (request: GatewayRpcMethodMap["session/patch"]["params"]) => call("session/patch", request),
@@ -923,6 +930,7 @@ export function createSessionRpc(call: GatewayGroupCall<"session">) {
 
 export function createSessionHttpRpc(call: GatewayHttpGroupCall<"session">) {
   return {
+    count: (request: GatewayRpcMethodMap["session/count"]["params"]) => call("session/count", request),
     list: (request: GatewayRpcMethodMap["session/list"]["params"]) => call("session/list", request),
     get: (request: GatewayRpcMethodMap["session/get"]["params"]) => call("session/get", request),
     patch: (request: GatewayRpcMethodMap["session/patch"]["params"]) => call("session/patch", request),

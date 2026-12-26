@@ -9,11 +9,13 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import time
 import uuid
 
 from lifecycle import stop_processes
+from cli_gateway import fixture_login, running_host
 
 
 class Acceptance:
@@ -29,7 +31,7 @@ class Acceptance:
         self.workspace = args.fixture_dir / "cli-workspace"
         self.workspace.mkdir()
         subprocess.run(["git", "init", "--quiet", str(self.workspace)], check=True)
-        self.env = dict(os.environ, TALOS_HOME=str(args.home),
+        self.env = dict(os.environ, TALOS_HOME=str(args.home), TALOS_E2E_CLI_BIN=str(args.talos_bin),
                         TALOS_CONFIG=str(args.home / "conf/talos.yaml"),
                         TALOS_TUI_NO_BROWSER="1")
 
@@ -151,6 +153,27 @@ class Acceptance:
         self.evidence.append({"case": "resumed Goal completes and exits zero",
                               "goalId": reference["goalId"], "ownerExit": child.returncode})
 
+    def interrupt_observer(self):
+        session = self.seed("interrupt-seed")
+        marker = case_marker("goal")
+        child = self.launch("interrupt", ["goal", "--session", session, "start",
+                            "AUTO_CASE={} controlled Goal work".format(marker)])
+        self.gate(marker, child)
+        reference = self.receipt("interrupt", "goal")
+        child.send_signal(signal.SIGINT)
+        child.wait(self.args.timeout)
+        assert child.returncode != 0
+        self.release(marker)
+        deadline = time.monotonic() + self.args.timeout
+        while True:
+            state = self.value("after-interrupt", ["goal", "--session", session])
+            assert state["goal"]["id"] == reference["goalId"]
+            if state["goal"]["status"] == "complete":
+                break
+            assert time.monotonic() < deadline, "host did not finish after observer exited"
+            time.sleep(0.5)
+        self.evidence.append({"case": "interrupt leaves accepted work running", "state": state})
+
     def loop(self):
         session = self.seed("loop-seed")
         marker = case_marker("fixed")
@@ -237,10 +260,12 @@ def main():
     acceptance = Acceptance(args)
     result = "failed"
     try:
-        session = acceptance.goal()
-        acceptance.resume(session)
-        acceptance.loop()
-        acceptance.model_stop()
+        with fixture_login(acceptance.env), running_host(acceptance.env):
+            session = acceptance.goal()
+            acceptance.resume(session)
+            acceptance.interrupt_observer()
+            acceptance.loop()
+            acceptance.model_stop()
         result = "passed"
         print("CASE automation_cli_foreground PASS goal=start,complete,pause,resume loop=first,second,exact-stop,model-stop")
     finally:

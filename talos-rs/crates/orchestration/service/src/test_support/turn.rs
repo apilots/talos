@@ -168,6 +168,10 @@ impl crate::turns::LocalExecutionPort for TestExecutionPort {
     ) -> crate::turns::LocalResourceBinder {
         self.binder.clone()
     }
+    fn has_automation_scheduler(&self) -> bool {
+        self.has_automation_scheduler()
+    }
+
     fn start_automation(
         self: std::sync::Arc<Self>,
         automation: std::sync::Arc<crate::automation::SessionAutomationService>,

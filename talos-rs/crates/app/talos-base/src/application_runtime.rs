@@ -247,7 +247,8 @@ pub(crate) async fn build_application_runtime_with_policy(
         lifecycle: Default::default(),
         background: Default::default(),
         agent_inventory: Default::default(),
-        reconciliation_stop: Default::default(),
+        drain_started: Default::default(),
+        local_gateway: Default::default(),
         reconciliation_task: Default::default(),
     });
     let automation = match application_automation::start_maintenance(

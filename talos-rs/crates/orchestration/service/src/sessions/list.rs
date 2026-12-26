@@ -41,6 +41,16 @@ impl crate::TalosService {
         self.sessions.local_session_count(&actor.user_id).await
     }
 
+    pub async fn count_sessions(
+        &self,
+        actor: &crate::Actor,
+        _request: talos_types::SessionCountRequest,
+    ) -> crate::ServiceResult<talos_types::SessionCountResponse> {
+        Ok(talos_types::SessionCountResponse {
+            count: self.local_session_count(actor).await?,
+        })
+    }
+
     pub async fn list_sessions(
         &self,
         actor: &crate::Actor,
