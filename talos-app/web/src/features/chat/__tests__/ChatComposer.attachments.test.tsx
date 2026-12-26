@@ -3,6 +3,7 @@
 import "@testing-library/jest-dom/vitest";
 
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FileInfo, FileUploadOptions } from "@talos/sdk-browser";
 
@@ -63,6 +64,55 @@ describe("ChatComposer attachments", () => {
     await waitFor(() => expect(screen.queryByText("pasted.png")).not.toBeInTheDocument());
   });
 
+  it("pastes a document and image without losing the native text selection replacement", async () => {
+    const user = userEvent.setup();
+    const onSend = vi.fn<(files: Pick<FileInfo, "fileId">[]) => void>();
+    renderControlledComposer({ initialDraft: "Review this", supportedAttachmentKinds: ["image", "file"], onSend });
+    const editor = getComposerInput();
+    editor.focus();
+    editor.setSelectionRange(7, 11);
+    const notes = new File(["notes"], "notes.txt", { type: "text/plain" });
+    const image = new File(["png"], "chart.png", { type: "image/png" });
+    fileApiMocks.upload.mockImplementation((_request, file: File) =>
+      Promise.resolve({ file: fileInfo(file.name, file.name, file.type, file.size) }));
+
+    await user.paste({ files: [notes, image], getData: () => "these" } as unknown as DataTransfer);
+
+    expect(editor).toHaveValue("Review these");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(onSend.mock.calls[0]?.[0].map(file => file.fileId)).toEqual(["notes.txt", "chart.png"]);
+  });
+
+  it("retains a file pasted for the next message while the previous submission is pending", async () => {
+    let accept!: () => void;
+    const onSend = vi.fn().mockImplementationOnce(() => new Promise<void>(resolve => { accept = resolve; }));
+    renderControlledComposer({ initialDraft: "First", supportedAttachmentKinds: ["file"], onSend });
+    fileApiMocks.upload.mockResolvedValue({ file: fileInfo("doc", "notes.pdf", "application/pdf", 4) });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    const file = new File(["data"], "notes.pdf", { type: "application/pdf" });
+    fireEvent.paste(getComposerInput(), { clipboardData: { files: [file] } });
+    await screen.findByRole("button", { name: "Remove notes.pdf" });
+    await act(async () => { accept(); await Promise.resolve(); });
+    expect(screen.getByText("notes.pdf")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(onSend.mock.calls[1][0]).toMatchObject([{ fileId: "doc" }]);
+  });
+
+  it("blocks partial sends after a failed upload until the failed item is removed", async () => {
+    const onSend = vi.fn();
+    fileApiMocks.upload.mockRejectedValueOnce(new Error("Upload interrupted"));
+    renderComposer({ onSend, supportedAttachmentKinds: ["image", "file"] });
+    const notes = new File(["notes"], "notes.txt", { type: "text/plain" });
+    const image = new File(["png"], "pasted.png", { type: "image/png" });
+    fireEvent.paste(getComposerInput(), { clipboardData: { files: [notes, image] } });
+    expect(await screen.findByText(/Upload interrupted/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    fireEvent.keyDown(getComposerInput(), { key: "Enter" });
+    expect(onSend).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Remove notes.txt" }));
+    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+  });
+
   it("uploads multiple files with independent progress and preserves selection order", async () => {
     const uploads = new Map<
       string,
@@ -80,21 +130,23 @@ describe("ChatComposer attachments", () => {
     const onSend = vi.fn<(files: Pick<FileInfo, "fileId">[]) => Promise<void>>().mockResolvedValue(undefined);
     const { container } = renderControlledComposer({
       onSend,
-      supportedAttachmentKinds: ["file"],
+      supportedAttachmentKinds: ["image", "file"],
     });
     const docx = new File(["docx"], "notes.docx", {
       type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     });
-    const csv = new File(["a,b"], "data.csv", { type: "text/csv" });
+    const image = new File(["png"], "chart.png", { type: "image/png" });
 
+    const csv = new File(["a,b"], "data.csv", { type: "text/csv" });
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
     fireEvent.click(screen.getByRole("button", { name: "Upload a file" }));
     const input = container.querySelector<HTMLInputElement>('input[type="file"]');
     expect(input).toHaveAttribute("multiple");
-    fireEvent.change(input!, { target: { files: [docx, csv] } });
+    fireEvent.change(input!, { target: { files: [docx, image, csv] } });
 
     expect(await screen.findByText("notes.docx")).toBeInTheDocument();
     expect(screen.getByText("data.csv")).toBeInTheDocument();
+    expect(screen.getByText("chart.png")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
 
     act(() => {
@@ -109,8 +161,9 @@ describe("ChatComposer attachments", () => {
     );
 
     await act(() => {
-      uploads.get("data.csv")?.resolve({
-        file: fileInfo("file-csv", "data.csv", "text/csv", 3),
+      uploads.get("data.csv")?.resolve({ file: fileInfo("file-csv", "data.csv", csv.type, 3) });
+      uploads.get("chart.png")?.resolve({
+        file: fileInfo("file-image", "chart.png", "image/png", 3),
       });
       uploads.get("notes.docx")?.resolve({
         file: fileInfo("file-docx", "notes.docx", docx.type, 4),
@@ -122,6 +175,7 @@ describe("ChatComposer attachments", () => {
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
     expect(onSend.mock.calls[0]?.[0].map((file: Pick<FileInfo, "fileId">) => file.fileId)).toEqual([
       "file-docx",
+      "file-image",
       "file-csv",
     ]);
   });

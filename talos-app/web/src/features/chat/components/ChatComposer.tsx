@@ -183,7 +183,7 @@ export function ChatComposer({
               inputHistoryNavigation.handleKeyDown(event);
             }}
             onKeyUp={(event) => setCursorIndex(event.currentTarget.selectionStart)}
-            onPaste={attachmentDraft.handlePaste}
+            onPaste={attachmentsDisabled ? undefined : attachmentDraft.handlePaste}
             placeholder={placeholder ?? t("chat:askTalos")}
             ref={editorRef}
             rows={1}

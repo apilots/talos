@@ -45,14 +45,10 @@ export function useChatComposerAttachmentDraft({
   }
 
   function handlePaste(event: ClipboardEvent<HTMLElement>): void {
-    const images = Array.from(event.clipboardData.files).filter((file) =>
-      file.type.startsWith("image/"),
-    );
-    if (images.length === 0) {
-      return;
-    }
-    event.preventDefault();
-    void draft.upload(images).catch(() => undefined);
+    const files = Array.from(event.clipboardData.files);
+    if (!files.length) return;
+    // Leave text insertion, selection replacement and undo to the textarea.
+    void draft.upload(files).catch(() => undefined);
   }
 
   async function submit(
@@ -63,7 +59,7 @@ export function useChatComposerAttachmentDraft({
       return;
     }
     await onSend(draft.attachments);
-    draft.clear();
+    draft.clearSubmitted();
   }
 
   return { ...draft, canSubmit, handlePaste, submit };
