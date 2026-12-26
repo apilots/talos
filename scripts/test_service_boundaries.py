@@ -47,6 +47,10 @@ class Boundaries(unittest.TestCase):
                 "self.sessions.local_environment(actor)?;",
                 "self.sessions.ensure_local_environment_available(actor)?;",
                 "crate::access::environment_context(actor)",
+                "self.local_execution_environment /* route */ (actor).await?",
+                "service.agent_management_environment(actor).await?",
+                "let env = capabilities.environment();",
+                "self.access.new_route_environment(actor).await?",
             ):
                 with self.subTest(layer=layer, source=source):
                     self.assertTrue(list(violations(source, layer)))
@@ -55,6 +59,9 @@ class Boundaries(unittest.TestCase):
                 #[cfg(test)] use agent_protocol::EnvironmentContext;
                 // NodeEnvironment is unnecessary.
                 let label = "EnvironmentContext";
+                let display_environment = metadata.local_environment_label();
+                render(display_environment);
+                #[cfg(test)] fn helper() { service.agent_management_environment(actor); }
             """, layer)))
         self.assertFalse(list(violations("use crate::automation::SessionAutomation;", "timeline_access")))
 
