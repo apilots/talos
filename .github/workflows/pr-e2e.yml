@@ -104,7 +104,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      CI_TASK: '{"name":"e2e-harness","kind":"harness","rust":[],"frontend":[],"binaries":["cli","sandbox"]}'
+      CI_TASK: '{"name":"e2e-harness","kind":"harness","rust":[],"frontend":[],"binaries":["cli","mockllm","sandbox"]}'
     steps:
       - uses: actions/checkout@v6
       - id: cache
@@ -121,13 +121,13 @@ jobs:
       - uses: actions/download-artifact@v8
         if: steps.cache.outputs.hit != 'true'
         with:
-          pattern: 'ci-binary-{cli,sandbox}'
+          pattern: 'ci-binary-{cli,mockllm,sandbox}'
           merge-multiple: true
           path: output/ci-binaries
       - name: Stage the current-run Arena product
         if: steps.cache.outputs.hit != 'true'
         env:
-          CI_BINARIES: '["cli","sandbox"]'
+          CI_BINARIES: '["cli","mockllm","sandbox"]'
         run: |
           python3 .github/scripts/ci_artifacts.py
           product=output/arena-ci-product

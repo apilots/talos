@@ -6,6 +6,7 @@ import { createServer as createTlsServer, type Server as TlsServer } from "node:
 import { spawn, execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { AppProtocol, TalosApiError } from "../../talos-app/ts-sdk/packages/core/src/index";
@@ -23,20 +24,6 @@ const events: AppProtocol.TimelineEvent[] = [];
 const auth = createServer(async (request, response) => {
   let body = "";
   for await (const chunk of request) body += chunk;
-  if (request.url === "/chat/completions") {
-    const completion = JSON.parse(body);
-    if (completion.tools?.length) completions += 1;
-    if (!completion.stream) {
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end(JSON.stringify({ id: "fixture", object: "chat.completion", created: 1, model: "deepseek-chat", choices: [{ index: 0, message: { role: "assistant", content: '{"operation":"noop"}' }, finish_reason: "stop" }], usage: { prompt_tokens: 5, completion_tokens: 2, total_tokens: 7 } }));
-      return;
-    }
-    const chunk = { id: "fixture", object: "chat.completion.chunk", created: 1, model: "deepseek-chat", choices: [{ index: 0, delta: { role: "assistant", content: completion.tools?.length ? "recovery response" : '{"operation":"noop"}' }, finish_reason: null }] };
-    const end = { ...chunk, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 5, completion_tokens: 2, total_tokens: 7 } };
-    response.writeHead(200, { "content-type": "text/event-stream" });
-    response.end(`data: ${JSON.stringify(chunk)}\n\ndata: ${JSON.stringify(end)}\n\ndata: [DONE]\n\n`);
-    return;
-  }
   if (request.url === "/v1/me") {
     accountReads += 1;
     if (!cloudAvailable) { response.writeHead(503).end(); return; }
@@ -54,12 +41,20 @@ const auth = createServer(async (request, response) => {
     entitlement: { can_use: true, plan: "free", reason: null }, expires_at_ms: null }));
 });
 await new Promise<void>((resolve) => auth.listen(0, "127.0.0.1", resolve));
+let mockLlm: { url: string; close: () => Promise<void> } | undefined;
 let controllerToClose: DesktopAppServerController | undefined;
 let connectionsToClose: ReturnType<typeof spawn> | undefined;
 let serverToClose: ReturnType<typeof spawn> | undefined;
 let tlsProxy: TlsServer | undefined;
 const tlsSockets = new Set<Socket>();
+let primaryFailed = false;
 try {
+  mockLlm = await startMockLlm((req) => {
+    assert.equal(req.path, "/chat/completions");
+    const completion = req.body as { stream?: boolean; tools?: unknown[] };
+    if (completion.tools?.length) completions += 1;
+    return { text: completion.stream && completion.tools?.length ? "recovery response" : '{"operation":"noop"}' };
+  });
   const address = auth.address();
   assert(address && typeof address !== "string");
   const api = `http://127.0.0.1:${address.port}`;
@@ -72,7 +67,7 @@ try {
   config.llm.provider = "deepseek";
   config.llm.model = "deepseek-chat";
   config.agent.inner_model = { provider: "deepseek", id: "deepseek-chat" };
-  config.llm.deepseek.base_url = api;
+  config.llm.deepseek.base_url = mockLlm.url;
   config.llm.deepseek.api_key = "controlled-fixture";
   config.llm.deepseek.models = [{ id: "deepseek-chat", name: "Controlled recovery", context_window: 65536, reasoning: false, input: ["text"], cost: {} }];
   const connectionsPort = await freePort();
@@ -273,6 +268,9 @@ try {
   console.log(`CASE desktop_cloud_offline_local_reads_and_idle_delete PASS ${(performance.now() - started).toFixed(1)}ms`);
   assert(introspections > 0);
   console.log("CASE desktop_authenticated_backend_restart PASS");
+} catch (error) {
+  primaryFailed = true;
+  throw error;
 } finally {
   try { await controllerToClose?.close(); }
   finally {
@@ -281,8 +279,92 @@ try {
     for (const socket of tlsSockets) socket.destroy();
     tlsSockets.clear();
     if (tlsProxy) await new Promise<void>((resolve) => tlsProxy!.close(() => resolve()));
-    await new Promise<void>((resolve, reject) => auth.close((error) => error ? reject(error) : resolve()));
+    let mockError: unknown;
+    try { await mockLlm?.close(); }
+    catch (error) { mockError = error; }
+    let authError: unknown;
+    try { await new Promise<void>((resolve, reject) => auth.close((error) => error ? reject(error) : resolve())); }
+    catch (error) { authError = error; }
+    if (!primaryFailed) {
+      if (mockError) throw mockError;
+      if (authError) throw authError;
+    }
   }
+}
+
+async function startMockLlm(
+  handler: (req: { path: string; headers: Record<string, string>; body: unknown }) => Record<string, unknown>,
+): Promise<{ url: string; close: () => Promise<void> }> {
+  const binary = process.env.TALOS_E2E_MOCKLLM_BIN;
+  assert(binary, "TALOS_E2E_MOCKLLM_BIN must be set by the runner");
+  const child = spawn(binary, ["--stdio"], { stdio: ["pipe", "pipe", "inherit"] });
+  let firstError: unknown;
+  const recordError = (error: unknown) => { if (firstError === undefined) firstError = error; };
+  child.stdin.on("error", recordError);
+  let exitCode: number | null = null;
+  let exitSignal: NodeJS.Signals | null = null;
+  const exitDone = new Promise<void>((resolve) => {
+    child.once("error", (error) => { recordError(error); resolve(); });
+    child.once("exit", (code, signal) => { exitCode = code; exitSignal = signal; resolve(); });
+  });
+  const lines = createInterface({ input: child.stdout });
+  lines.on("error", recordError);
+  const writeReply = (payload: string) => {
+    if (!child.stdin.writableEnded && !child.stdin.destroyed) {
+      child.stdin.write(payload + "\n");
+    }
+  };
+  let ready = false;
+  let url = "";
+  const urlReady = new Promise<void>((resolve) => {
+    lines.on("line", (line) => {
+      if (!ready) {
+        ready = true;
+        url = line.trim();
+        resolve();
+        return;
+      }
+      if (!line.trim()) return;
+      try {
+        const reply = handler(JSON.parse(line));
+        writeReply(JSON.stringify(reply));
+      } catch (error) {
+        recordError(error);
+        writeReply('{"status":500,"json":{"error":{"type":"mock_handler_error","message":"mock handler failed"}}}');
+        if (!child.stdin.writableEnded && !child.stdin.destroyed) child.stdin.end();
+      }
+    });
+    lines.once("close", () => { if (!ready) { ready = true; resolve(); } });
+  });
+  await urlReady;
+  let validLoopback = false;
+  try {
+    const parsed = new URL(url);
+    const port = Number(parsed.port);
+    validLoopback = parsed.protocol === "http:" && parsed.hostname === "127.0.0.1"
+      && !parsed.username && !parsed.password && parsed.pathname === "/"
+      && Number.isInteger(port) && port >= 1 && port <= 65535;
+  } catch {
+    validLoopback = false;
+  }
+  if (firstError !== undefined || !validLoopback) {
+    lines.close();
+    if (!child.stdin.writableEnded && !child.stdin.destroyed) child.stdin.end();
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+    await exitDone;
+    throw firstError ?? new Error(`mockllm failed to start: ${url}`);
+  }
+  return {
+    url,
+    close: async () => {
+      if (!child.stdin.writableEnded && !child.stdin.destroyed) child.stdin.end();
+      await exitDone;
+      lines.close();
+      if (firstError !== undefined) throw firstError;
+      if (exitSignal) throw new Error(`mockllm exited on signal ${exitSignal}`);
+      assert.equal(exitCode, 0, `mockllm exited with status ${exitCode}`);
+    },
+  };
 }
 
 async function stopChild(child: ReturnType<typeof spawn> | undefined): Promise<void> {

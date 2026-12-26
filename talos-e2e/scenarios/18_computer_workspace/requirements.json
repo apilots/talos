@@ -38,7 +38,8 @@
       ],
       "binaries": [
         "server",
-        "connections"
+        "connections",
+        "mockllm"
       ]
     },
     "01_registration.sh": {

@@ -64,7 +64,7 @@ def requirements(root, case):
     if set(result) - FIELDS or any(not isinstance(v, list) or
             any(not isinstance(item, str) for item in v) for v in result.values()):
         raise ValueError(f"Invalid dependency declaration: {path}")
-    if set(result.get("checks", [])) - CHECKS or set(result.get("binaries", [])) - {"server", "cli", "connections", "app_server", "test_client", "sandbox"}:
+    if set(result.get("checks", [])) - CHECKS or set(result.get("binaries", [])) - {"server", "cli", "connections", "app_server", "test_client", "mockllm", "sandbox"}:
         raise ValueError(f"Unknown dependency or binary: {path}")
     return result
 

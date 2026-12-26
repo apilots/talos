@@ -40,7 +40,8 @@ class CompiledArtifactsTests(unittest.TestCase):
         task = scenario_task('server', 'case:23_browser_container/02_docker_server')
         products = self.root / 'output/ci-binaries'
         products.mkdir(parents=True)
-        for name in ('talos', 'talos-server', 'talos-connections', 'talos-linux-sandbox-launcher'):
+        packaged = ('talos', 'talos-server', 'talos-connections', 'talos-linux-sandbox-launcher')
+        for name in (*packaged, 'mockllm'):
             binary = products / name
             binary.write_text('current run ' + name)
             binary.chmod(0o755)
@@ -56,10 +57,12 @@ class CompiledArtifactsTests(unittest.TestCase):
              'build/server/Dockerfile', '-t', 'talos-server:browser-e2e', '..'),
         ])
         self.assertFalse(any(command[0] == 'cargo' or command[:2] == ('just', 'build') for command in commands))
-        for binary in products.iterdir():
-            self.assertEqual((self.root / '.release-product/bin' / binary.name).read_bytes(), binary.read_bytes())
+        for name in packaged:
+            self.assertEqual((self.root / '.release-product/bin' / name).read_bytes(), (products / name).read_bytes())
+        self.assertFalse((self.root / '.release-product/bin/mockllm').exists())
         self.assertEqual((self.root / '.release-product/webui/index.html').read_text(), 'current production WebUI')
         self.assertEqual(execute.call_args.kwargs['env']['TALOS_E2E_SERVER_IMAGE'], 'talos-server:browser-e2e')
+        self.assertEqual(execute.call_args.kwargs['env']['TALOS_E2E_MOCKLLM_BIN'], str(products / 'mockllm'))
 
     def test_archive_cannot_escape_destination_or_replace_executable_with_symlink(self):
         path = self.root / 'binary-sandbox.tar.gz'

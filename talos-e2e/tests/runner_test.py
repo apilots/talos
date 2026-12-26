@@ -43,6 +43,7 @@ load_env() { touch "${TALOS_E2E_DIR}/env-loaded"; }
 build_server_binary() { echo server >> "${TALOS_E2E_DIR}/built"; }
 build_cli_binary() { echo cli >> "${TALOS_E2E_DIR}/built"; }
 build_sandbox_binary() { echo sandbox >> "${TALOS_E2E_DIR}/built"; }
+prepare_binary() { echo "$2:$3" >> "${TALOS_E2E_DIR}/built"; }
 default_talos_home() { printf '%s/homes/%s' "${E2E_TMP_ROOT}" "${TALOS_SCENARIO_NAME}"; }
 has_real_llm_key() { return 1; }
 ''')
@@ -171,23 +172,30 @@ has_real_llm_key() { return 1; }
 
     def test_prebuild_is_driven_by_selected_case_declaration(self):
         self.declare(self.scenarios / "18_existing", {"binaries": ["cli"]},
-                     {"one.sh": {"binaries": ["server"]}})
+                     {"one.sh": {"binaries": ["server", "mockllm"]}})
+        self.assertEqual(self.call("--case", "one", "--check").returncode, 0)
+        self.assert_no_execution()
         result = self.call("--case", "one")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("server", (self.root / "built").read_text())
-        self.assertNotIn("cli", (self.root / "built").read_text())
+        built = (self.root / "built").read_text()
+        self.assertIn("server", built)
+        self.assertIn("mockllm:talos-llm-mock", built)
+        self.assertNotIn("cli", built)
 
     def test_container_only_case_does_not_build_native_sandbox(self):
-        self.declare(self.scenarios, {'checks': ['docker']})
         uname = self.bin / 'uname'
         uname.write_text('#!/bin/sh\necho Linux\n')
         uname.chmod(0o755)
         docker = self.bin / 'docker'
         docker.write_text('#!/bin/sh\nexit 0\n')
         docker.chmod(0o755)
-        result = self.call('--case', '01_root')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertFalse((self.root/'built').exists())
+        for declaration in ({'checks': ['docker']}, {'checks': ['docker'], 'binaries': ['mockllm']}):
+            with self.subTest(declaration=declaration):
+                (self.root / 'built').unlink(missing_ok=True)
+                self.declare(self.scenarios, declaration)
+                result = self.call('--case', '01_root')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse((self.root / 'built').exists())
 
     def test_missing_or_stale_dependency_declarations_are_explicit_errors(self):
         folder = self.add_case("25_new/new.sh").parent
@@ -396,7 +404,8 @@ exit "${FIXTURE_STATUS}"
             with self.subTest(case=case):
                 self.assertEqual(runner.select(root, case=case.removesuffix(".sh")), [case])
                 requirements = runner.requirements(root, case)
-                self.assertEqual(requirements["binaries"], ["server"])
+                expected_binaries = ["server", "mockllm"] if case in {"01_models/protocol_compatibility.sh", "01_models/session_fork.sh"} else ["server"]
+                self.assertEqual(requirements["binaries"], expected_binaries)
                 self.assertEqual(requirements["python_modules"], ["yaml"])
                 commands = {"cargo", "curl"}
                 if case == "01_models/custom_providers.sh":

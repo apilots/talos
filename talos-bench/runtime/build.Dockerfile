@@ -37,6 +37,22 @@ RUN --mount=type=cache,id=talos-server-target-${TARGETPLATFORM},target=/workspac
     && cp talos/talos-rs/target/release/talos \
       talos/talos-rs/target/release/talos-linux-sandbox-launcher /artifacts/bin/
 
+FROM base AS mockllm-builder
+ARG TARGETPLATFORM
+WORKDIR /workspace
+
+COPY talos-rs ./talos/talos-rs
+
+RUN --mount=type=cache,id=talos-server-target-${TARGETPLATFORM},target=/workspace/talos/talos-rs/target,sharing=locked \
+    --mount=type=cache,id=talos-server-cargo-registry,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=talos-bench-cargo-git,target=/usr/local/cargo/git \
+    cargo build --locked --manifest-path talos/talos-rs/Cargo.toml \
+      -p talos-llm-mock --bin mockllm \
+    && cp talos/talos-rs/target/debug/mockllm /mockllm
+
+FROM scratch AS mockllm
+COPY --from=mockllm-builder /mockllm /mockllm
+
 FROM scratch
 COPY --from=builder /artifacts/ /
 COPY --from=ripgrep /rg /bin/rg

@@ -12,44 +12,37 @@ import socket
 import sqlite3
 import signal
 import subprocess
+import sys
 import tempfile
-import threading
 import time
 import yaml
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from playwright.sync_api import sync_playwright, expect
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "talos-rs/crates/common/llm/mock/python"))
+from mockllm import MockLlmServer
+
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 SENTINEL = "SECRET_PROVIDER_BODY_must_not_be_disclosed"
 
 
-class Provider(BaseHTTPRequestHandler):
+class Provider:
     status = 500
     success = False
 
-    def do_POST(self):
-        request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
-        if self.success and not request.get("stream"):
-            body = json.dumps({"id": "fixture", "object": "chat.completion", "created": 1, "model": "error-fixture", "choices": [{"index": 0, "message": {"role": "assistant", "content": '{"operation":"noop"}'}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}}).encode()
-        elif self.success:
-            chunks = [
-                {"id": "fixture", "object": "chat.completion.chunk", "created": 1, "model": "error-fixture", "choices": [{"index": 0, "delta": {"role": "assistant", "content": "Successful fixture answer."}, "finish_reason": None}]},
-                {"id": "fixture", "object": "chat.completion.chunk", "created": 1, "model": "error-fixture", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}},
-            ]
-            body = ("".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks) + "data: [DONE]\n\n").encode()
-        elif self.status == 200:
-            body = ('data: {"error":{"code":"server_error","message":"' + SENTINEL + '"}}\n\n').encode()
-        else:
-            body = json.dumps({"error": {"message": SENTINEL}}).encode()
-        self.send_response(self.status)
-        self.send_header("Content-Type", "text/event-stream" if self.status == 200 and request.get("stream") else "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_message(self, *_args):
-        pass
+    @classmethod
+    def handle(cls, req):
+        request = req["body"]
+        if cls.success and not request.get("stream"):
+            return {"text": '{"operation":"noop"}'}
+        if cls.success:
+            return {"text": "Successful fixture answer."}
+        if cls.status == 200:
+            return {
+                "content_type": "text/event-stream",
+                "chunks": [{"delay_ms": 0, "data": 'data: {"error":{"code":"server_error","message":"' + SENTINEL + '"}}\n\n'}],
+            }
+        return {"status": cls.status, "json": {"error": {"message": SENTINEL}}}
 
 
 def free_port():
@@ -85,8 +78,7 @@ def run():
     print(f"Artifacts: {artifacts}", flush=True)
     processes = []
     files = []
-    provider = ThreadingHTTPServer(("127.0.0.1", 0), Provider)
-    threading.Thread(target=provider.serve_forever, daemon=True).start()
+    provider = MockLlmServer(Provider.handle).start()
 
     def spawn(args, env, name, cwd=ROOT):
         log = open(artifacts / f"{name}.log", "w")
@@ -104,7 +96,7 @@ def run():
             "workspaces": {"default_workspace_id": "default", "definitions": [{"workspace_id": "default", "root_prefix": "workspace"}]},
             "gateway": {"host": "127.0.0.1", "port": gateway_port, "auth": False},
             "llm": {"provider": "openai", "model": "error-fixture", "openai": {
-                "api_key": "dummy-fixture-key", "base_url": f"http://127.0.0.1:{provider.server_port}/v1",
+                "api_key": "dummy-fixture-key", "base_url": f"{provider.url}/v1",
                 "protocol": "chat", "models": [{"id": "error-fixture", "name": "Error Fixture",
                     "context_window": 32768, "input": ["text"], "reasoning": False}],
             }},
@@ -237,9 +229,9 @@ def run():
                 os.killpg(process.pid, signal.SIGTERM)
             with contextlib.suppress(subprocess.TimeoutExpired):
                 process.wait(timeout=10)
-        provider.shutdown()
         for file in files:
             file.close()
+        provider.close()
 
 
 if __name__ == "__main__":

@@ -3,16 +3,19 @@
 The Agent owns the streaming tool loop. Non-streaming transport/tool coverage belongs
 in ProtocolProvider's Rust tests; this fixture never invents a completion API.
 """
-from http.server import ThreadingHTTPServer
 import json
 from pathlib import Path
 import re
+import signal
 import sys
 import threading
 import time
 import urllib.request
 
-from e2e_net import JsonFixtureHandler
+_MOCK_PY = Path(__file__).resolve().parents[2] / "talos-rs/crates/common/llm/mock/python"
+if str(_MOCK_PY) not in sys.path:
+    sys.path.insert(0, str(_MOCK_PY))
+from mockllm import MockLlmServer
 
 MODEL = "opaque-7f82"
 KEY = "controlled-loopback-key"
@@ -230,81 +233,83 @@ def serve(directory):
     directory = Path(directory)
     lock = threading.Lock()
     rounds = {}
-    class Fixture(JsonFixtureHandler):
-        def do_POST(self):
-            try:
-                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                provider = self.path.split("/")[1]
-                protocol, _ = PROVIDERS[provider]
-                endpoint = {"chat": "chat/completions", "responses": "responses", "messages": "messages"}[protocol]
-                assert self.path == f"/{provider}/v1/{endpoint}", self.path
-                headers = {key.lower(): value for key, value in self.headers.items()}
-                if not body.get("stream", False):
-                    # Existing InnerModel title calls are auxiliary, not Agent tool coverage.
-                    assert protocol == "chat" and headers.get("authorization") == f"Bearer {KEY}"
-                    self.reply({"id": "title_fixture", "model": MODEL, "choices": [{"index": 0, "message": {"role": "assistant", "content": "Controlled protocol session"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 10, "completion_tokens": 3, "total_tokens": 13}})
-                    return
-                matches = MARKER.findall(json.dumps(history(body, protocol)))
-                assert matches, "Agent case marker missing"
-                selected_provider, mode = matches[-1]
-                assert provider == selected_provider, "same-ID provider routing lost"
-                with lock:
-                    key = (provider, mode)
-                    rounds[key] = rounds.get(key, 0) + 1
-                    assert rounds[key] <= 2, "Agent exceeded the expected two-round tool loop"
-                call, done = check_request(body, headers, provider, mode)
-                # The HTTP scenario checks list activity during actual execution;
-                # the standalone TUI fixture has no HTTP gateway.
-                if (directory / "gateway-url").exists():
-                    base = (directory / "gateway-url").read_text()
-                    session_id = (directory / "current-session").read_text()
-                    # Execution admission can precede its product projection. Keep the
-                    # upstream response pending until visibility, within its 1s deadline.
-                    visible_until = time.monotonic() + 0.5
-                    while True:
-                        sessions = http(base, "/v1/sessions")["sessions"]
-                        session = next(row for row in sessions if row["id"] == session_id)
-                        if session["hasActiveTurn"] is True or time.monotonic() >= visible_until:
-                            break
-                        time.sleep(0.01)
-                    assert session["hasActiveTurn"] is True, session
 
-                with lock:
-                    with (directory / "requests.jsonl").open("a") as output:
-                        output.write(json.dumps({"provider": provider, "mode": mode, "followup": done, "body": body}) + "\n")
-                events = {"chat": chat_chunks, "responses": response_events, "messages": message_events}[protocol](call, mode, done)
-                data = "".join((f"event: {event['type']}\n" if protocol != "chat" else "") + f"data: {json.dumps(event)}\n\n" for event in events)
-                if protocol == "chat":
-                    data += "data: [DONE]\n\n"
-                encoded = data.encode()
-                self.send_response(200)
-                self.send_header("Content-Type", "text/event-stream")
-                heartbeat_count = 3 if provider == "chat-progress-fixture" else 15 if provider == "chat-total-fixture" else 0
-                heartbeat = b": heartbeat\n\n"
-                self.send_header("Content-Length", str(len(encoded) + heartbeat_count * len(heartbeat)))
-                self.end_headers()
-                self.wfile.flush()
-                if provider == "chat-idle-fixture":
-                    time.sleep(2)
-                for _ in range(heartbeat_count):
-                    time.sleep(0.4)
-                    self.wfile.write(heartbeat)
-                    self.wfile.flush()
-                self.wfile.write(encoded)
-            except (BrokenPipeError, ConnectionResetError):
-                if provider not in ("chat-idle-fixture", "chat-total-fixture"):
-                    raise
-            except Exception as error:
-                with lock:
-                    with (directory / "errors.jsonl").open("a") as output:
-                        output.write(json.dumps({"path": self.path, "error": repr(error)}) + "\n")
-                self.reply({"error": {"type": "fixture_assertion", "message": "controlled upstream assertion failed"}}, 400)
+    def handle(request):
+        path = request["path"]
+        headers = request["headers"]
+        body = request["body"]
+        try:
+            provider = path.split("/")[1]
+            protocol, _ = PROVIDERS[provider]
+            endpoint = {"chat": "chat/completions", "responses": "responses", "messages": "messages"}[protocol]
+            assert path == f"/{provider}/v1/{endpoint}", path
+            if not body.get("stream", False):
+                # Existing InnerModel title calls are auxiliary, not Agent tool coverage.
+                assert protocol == "chat" and headers.get("authorization") == f"Bearer {KEY}"
+                return {
+                    "status": 200,
+                    "json": {
+                        "id": "title_fixture",
+                        "model": MODEL,
+                        "choices": [{"index": 0, "message": {"role": "assistant", "content": "Controlled protocol session"}, "finish_reason": "stop"}],
+                        "usage": {"prompt_tokens": 10, "completion_tokens": 3, "total_tokens": 13},
+                    },
+                }
+            matches = MARKER.findall(json.dumps(history(body, protocol)))
+            assert matches, "Agent case marker missing"
+            selected_provider, mode = matches[-1]
+            assert provider == selected_provider, "same-ID provider routing lost"
+            with lock:
+                key = (provider, mode)
+                rounds[key] = rounds.get(key, 0) + 1
+                assert rounds[key] <= 2, "Agent exceeded the expected two-round tool loop"
+            call, done = check_request(body, headers, provider, mode)
+            # The HTTP scenario checks list activity during actual execution;
+            # the standalone TUI fixture has no HTTP gateway.
+            if (directory / "gateway-url").exists():
+                base = (directory / "gateway-url").read_text()
+                session_id = (directory / "current-session").read_text()
+                # Execution admission can precede its product projection. Keep the
+                # upstream response pending until visibility, within its 1s deadline.
+                visible_until = time.monotonic() + 0.5
+                while True:
+                    sessions = http(base, "/v1/sessions")["sessions"]
+                    session = next(row for row in sessions if row["id"] == session_id)
+                    if session["hasActiveTurn"] is True or time.monotonic() >= visible_until:
+                        break
+                    time.sleep(0.01)
+                assert session["hasActiveTurn"] is True, session
 
-        def reply(self, value, status=200):
-            self.send_json(status, value)
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Fixture)
-    (directory / "port").write_text(str(server.server_port))
-    server.serve_forever()
+            with lock:
+                with (directory / "requests.jsonl").open("a") as output:
+                    output.write(json.dumps({"provider": provider, "mode": mode, "followup": done, "body": body}) + "\n")
+            events = {"chat": chat_chunks, "responses": response_events, "messages": message_events}[protocol](call, mode, done)
+            if provider == "chat-idle-fixture":
+                return {
+                    "content_type": "text/event-stream",
+                    "chunks": [{"delay_ms": 2000, "data": encode_chat_sse(events).decode("utf-8")}],
+                }
+            if provider in ("chat-progress-fixture", "chat-total-fixture"):
+                heartbeat_count = 3 if provider == "chat-progress-fixture" else 15
+                chunks = [{"delay_ms": 400, "data": ": heartbeat\n\n"}] * heartbeat_count
+                chunks.append({"delay_ms": 0, "data": encode_chat_sse(events).decode("utf-8")})
+                return {"content_type": "text/event-stream", "chunks": chunks}
+            return {"sse": events}
+        except Exception as error:
+            with lock:
+                with (directory / "errors.jsonl").open("a") as output:
+                    output.write(json.dumps({"path": path, "error": repr(error)}) + "\n")
+            return {
+                "status": 400,
+                "json": {"error": {"type": "fixture_assertion", "message": "controlled upstream assertion failed"}},
+            }
+
+    stop = threading.Event()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, lambda *_args: stop.set())
+    with MockLlmServer(handle) as server:
+        (directory / "port").write_text(str(server.port))
+        stop.wait()
 
 
 def verify(base, directory):

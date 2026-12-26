@@ -3,7 +3,6 @@ import copy
 from contextlib import ExitStack
 import re
 from http.server import ThreadingHTTPServer
-from itertools import chain
 import base64
 import json
 import os
@@ -164,9 +163,90 @@ def has_download_receipt(value):
             return False
     return False
 
-def tool_call(call_id, name, args):
-    return {'role': 'assistant', 'tool_calls': [{'index': 0, 'id': call_id, 'type': 'function',
-            'function': {'name': name, 'arguments': json.dumps(args)}}]}
+def chat_completion_reply(request, *, browser_page_url='http://127.0.0.1:18080/', before_browser_action=None):
+    names = [t['function']['name'] for t in request.get('tools', [])]
+    if not names:
+        try:
+            content = auxiliary_response(request)
+        except (ValueError, KeyError, TypeError):
+            return {'status': 400, 'json': {'error': {'message': 'Unsupported auxiliary workload', 'type': 'invalid_request_error'}}}
+        return {'text': content}
+    tools = [m for m in request['messages'] if m['role'] == 'tool']
+    step = sum(call.get('function', {}).get('name', '').lower() != 'toolsearch'
+               for message in request['messages'] for call in message.get('tool_calls', []))
+    name, args = None, {}
+    file_match = re.search(r'BROWSER_UPLOAD_FILE_ID=([a-zA-Z0-9_-]+)', json.dumps(request['messages']))
+    sequence = ['browser_navigate', 'browser_state', 'browser_fill', 'browser_state', 'browser_click', 'browser_state', 'browser_screenshot']
+    if 'BROWSER_KEEP_HOME' in json.dumps(request['messages']):
+        sequence.insert(0, 'browser_tab')
+    if file_match:
+        sequence += ['browser_state', 'browser_upload', 'browser_upload', 'browser_state', 'browser_click', 'browser_download']
+        # Browser downloads complete asynchronously. Keep using the real MCP
+        # collection tool until it returns a persisted file, with a hard bound.
+        if step >= len(sequence) and not any(has_download_receipt(tool['content']) for tool in tools):
+            require(step < len(sequence) + 50, 'Completed browser download was not persisted')
+            sequence += ['browser_download'] * (step - len(sequence) + 1)
+            time.sleep(.05)
+    if not any('browser_navigate' in n for n in names):
+        name = next((n for n in names if n.lower() == 'toolsearch'), None)
+        args = {'query': 'browser', 'limit': 10}
+    else:
+        if step < len(sequence):
+            suffix = sequence[step]
+            if before_browser_action is not None:
+                before_browser_action(suffix)
+            name = next((n for n in names if n.endswith(suffix)), None)
+            if suffix == 'browser_navigate':
+                args = {'url': browser_page_url}
+            elif suffix == 'browser_tab':
+                args = {'action': 'open', 'url': 'about:blank'}
+            elif suffix in ('browser_fill', 'browser_click', 'browser_upload'):
+                elements = next((found for item in reversed(tools) if (found := find_elements(item['content']))), [])
+                tag = 'input' if suffix in ('browser_fill', 'browser_upload') else ('a' if file_match and step > sequence.index('browser_upload') else 'button')
+                chosen = next((e for e in elements if e['tag'] == tag and (suffix != 'browser_upload' or e.get('attributes', {}).get('type') == 'file')), None)
+                require(chosen, 'State did not expose fixture ' + tag)
+                args = {'element': chosen['element']}
+                if suffix == 'browser_fill':
+                    args['text'] = 'Computer'
+                elif suffix == 'browser_upload':
+                    args['fileId'] = 'not-attached-to-this-turn' if step == sequence.index('browser_upload') else file_match.group(1)
+    if step < len(sequence):
+        require(name, 'Requested browser tool absent; catalog=' + repr(names))
+        calls.append('ToolSearch' if name.lower() == 'toolsearch' else name)
+        print('MODEL_STEP', len(calls), name, flush=True)
+        return {'tool': {'id': 'call_' + uuid.uuid4().hex, 'name': name, 'arguments': args}}
+    require(any('Hello Computer' in str(m['content']) for m in tools), 'Fixture mutation was not observed by actual MCP state')
+    if 'BROWSER_VERIFY_COOKIE' in json.dumps(request['messages']):
+        require(any('acceptance=retained' in str(m['content']) for m in tools), 'Profile cookie was not retained after replacement')
+    if file_match:
+        require(any(has_download_receipt(m['content']) for m in tools), 'Completed browser download was not persisted')
+        (REPORT / 'file-tool-model-replies.json').write_text(json.dumps(tools[sequence.index('browser_upload') - 1:], indent=2))
+        require(any('permission_rejection' in str(m['content']) for m in tools), 'Unauthorized attachment was not rejected')
+        require(any('browser-upload.png' in str(m['content']) for m in tools), 'Authorized attachment did not reach the browser')
+    return {'text': 'BROWSER_COMPUTER_ACCEPTANCE_OK'}
+
+
+def start_model_fixture(*, browser_page_url=None, before_browser_action=None, bind=None):
+    for candidate in (Path(__file__).resolve().parent, ROOT / 'talos-rs/crates/common/llm/mock/python'):
+        if (candidate / 'mockllm.py').is_file() and str(candidate) not in sys.path:
+            sys.path.insert(0, str(candidate))
+            break
+    from mockllm import MockLlmServer
+
+    def handle(request):
+        if request['path'] != '/v1/chat/completions':
+            return {'status': 404, 'json': {'error': 'not_found'}}
+        return chat_completion_reply(
+            request['body'],
+            browser_page_url=server.browser_page_url,
+            before_browser_action=server.before_browser_action,
+        )
+
+    server = MockLlmServer(handle, bind=bind)
+    server.browser_page_url = browser_page_url or Fixture.browser_page_url
+    server.before_browser_action = before_browser_action
+    return server.start()
+
 
 class Fixture(JsonFixtureHandler):
     browser_page_url = 'http://127.0.0.1:18080/'
@@ -201,104 +281,14 @@ class Fixture(JsonFixtureHandler):
             user = ACCOUNTS.get(request.get('token'))
             return self.reply({'active': user is not None, 'user': user, 'capabilities': None,
                 'entitlement': {'can_use': True, 'plan': 'free', 'reason': None} if user else None, 'expires_at_ms': None})
-        if self.path != '/v1/chat/completions':
-            return self.reply({'error': 'not_found'}, 404)
-        return self.chat_completion(request)
+        return self.reply({'error': 'not_found'}, 404)
 
-    def reply_completion(self, completion_id, message, finish='stop', *, created=None):
-        for call in message.get('tool_calls', []):
-            call.pop('index', None)
-        self.reply({'id': completion_id, 'object': 'chat.completion', 'created': created or int(time.time()),
-            'model': MODEL['id'], 'choices': [{'index': 0, 'message': message, 'finish_reason': finish}],
-            'usage': {'prompt_tokens': 1, 'completion_tokens': 1, 'total_tokens': 2}})
-
-    def stream_completion(self, completion_id, deltas, finish='stop', *, created=None, flush=True):
-        self.send_response(200)
-        self.send_header('Content-Type', 'text/event-stream')
-        self.send_header('Connection', 'close')
-        self.end_headers()
-        for delta in chain(deltas, ({},)):
-            chunk = {'id': completion_id, 'object': 'chat.completion.chunk', 'created': created or int(time.time()),
-                     'model': MODEL['id'], 'choices': [{'index': 0, 'delta': delta, 'finish_reason': None if delta else finish}]}
-            self.wfile.write(('data: ' + json.dumps(chunk) + '\n\n').encode())
-        self.wfile.write(b'data: [DONE]\n\n')
-        if flush:
-            self.wfile.flush()
-        self.close_connection = True
-
-    def chat_completion(self, request):
-        names = [t['function']['name'] for t in request.get('tools', [])]
-        if not names:
-            try:
-                content = auxiliary_response(request)
-            except (ValueError, KeyError, TypeError):
-                return self.reply({'error': {'message': 'Unsupported auxiliary workload', 'type': 'invalid_request_error'}}, 400)
-            return self.reply_completion('chat_auxiliary', {'role': 'assistant', 'content': content})
-        tools = [m for m in request['messages'] if m['role'] == 'tool']
-        step = sum(call.get('function',{}).get('name','').lower() != 'toolsearch'
-                   for message in request['messages'] for call in message.get('tool_calls',[]))
-        name, args = None, {}
-        file_match=re.search(r'BROWSER_UPLOAD_FILE_ID=([a-zA-Z0-9_-]+)',json.dumps(request['messages']))
-        sequence = ['browser_navigate', 'browser_state', 'browser_fill', 'browser_state', 'browser_click', 'browser_state', 'browser_screenshot']
-        if 'BROWSER_KEEP_HOME' in json.dumps(request['messages']):
-            sequence.insert(0, 'browser_tab')
-        if file_match:
-            sequence += ['browser_state','browser_upload','browser_upload','browser_state','browser_click','browser_download']
-            # Browser downloads complete asynchronously. Keep using the real MCP
-            # collection tool until it returns a persisted file, with a hard bound.
-            if step >= len(sequence) and not any(has_download_receipt(tool['content']) for tool in tools):
-                require(step < len(sequence) + 50, 'Completed browser download was not persisted')
-                sequence += ['browser_download'] * (step - len(sequence) + 1)
-                time.sleep(.05)
-        if not any('browser_navigate' in n for n in names):
-            name = next((n for n in names if n.lower() == 'toolsearch'), None)
-            args = {'query': 'browser', 'limit': 10}
-        else:
-            if step < len(sequence):
-                suffix = sequence[step]
-                if before_action := getattr(self.server, 'before_browser_action', None):
-                    before_action(suffix)
-                name = next((n for n in names if n.endswith(suffix)), None)
-                if suffix == 'browser_navigate':
-                    args = {'url': self.browser_page_url}
-                elif suffix == 'browser_tab':
-                    args = {'action': 'open', 'url': 'about:blank'}
-                elif suffix in ('browser_fill', 'browser_click', 'browser_upload'):
-                    elements=next((found for item in reversed(tools) if (found:=find_elements(item['content']))),[])
-                    tag = 'input' if suffix in ('browser_fill','browser_upload') else ('a' if file_match and step>sequence.index('browser_upload') else 'button')
-                    chosen = next((e for e in elements if e['tag'] == tag and (suffix!='browser_upload' or e.get('attributes',{}).get('type')=='file')), None)
-                    require(chosen, 'State did not expose fixture ' + tag)
-                    args = {'element': chosen['element']}
-                    if suffix == 'browser_fill':
-                        args['text'] = 'Computer'
-                    elif suffix == 'browser_upload':
-                        args['fileId']='not-attached-to-this-turn' if step==sequence.index('browser_upload') else file_match.group(1)
-        if step < len(sequence):
-            require(name, 'Requested browser tool absent; catalog=' + repr(names))
-            calls.append('ToolSearch' if name.lower() == 'toolsearch' else name)
-            print('MODEL_STEP', len(calls), name, flush=True)
-            delta = tool_call('call_' + uuid.uuid4().hex, name, args)
-            finish = 'tool_calls'
-        else:
-            require(any('Hello Computer' in str(m['content']) for m in tools), 'Fixture mutation was not observed by actual MCP state')
-            if 'BROWSER_VERIFY_COOKIE' in json.dumps(request['messages']):
-                require(any('acceptance=retained' in str(m['content']) for m in tools),'Profile cookie was not retained after replacement')
-            if file_match:
-                require(any(has_download_receipt(m['content']) for m in tools),'Completed browser download was not persisted')
-                (REPORT/'file-tool-model-replies.json').write_text(json.dumps(tools[sequence.index('browser_upload')-1:],indent=2))
-                require(any('permission_rejection' in str(m['content']) for m in tools),'Unauthorized attachment was not rejected')
-                require(any('browser-upload.png' in str(m['content']) for m in tools),'Authorized attachment did not reach the browser')
-            delta, finish = {'role': 'assistant', 'content': 'BROWSER_COMPUTER_ACCEPTANCE_OK'}, 'stop'
-        if request.get('stream'):
-            return self.stream_completion('chat_fixture', [delta], finish)
-        self.reply_completion('chat_fixture', delta, finish)
-
-def config(home, http_port, mock_port):
+def config(home, http_port, mock_port, *, model_port=None):
     import yaml
     document = yaml.safe_load((ROOT / 'conf/talos-dev.yaml').read_text())
-    return configure(document, home, http_port, mock_port)
+    return configure(document, home, http_port, mock_port, model_port=model_port)
 
-def configure(document, home, http_port, mock_port):
+def configure(document, home, http_port, mock_port, *, model_port=None):
     """Bind an already decoded public profile to the local deterministic model."""
     document = copy.deepcopy(document)
     document['gateway'].update(port=http_port, host='127.0.0.1', auth=True)
@@ -309,7 +299,7 @@ def configure(document, home, http_port, mock_port):
             provider.update(models=[], api_key=None)
     document['llm']['custom_providers'] = {MODEL_PROVIDER: {
         'name': 'Browser fixture', 'models': [MODEL], 'api_key': 'fixture',
-        'base_url': f'http://127.0.0.1:{mock_port}/v1', 'protocol': 'chat',
+        'base_url': f'http://127.0.0.1:{model_port or mock_port}/v1', 'protocol': 'chat',
     }}
     document['agent']['inner_model'] = {'provider': MODEL_PROVIDER, 'id': MODEL['id']}
     document['agent']['kernel']['plugins'].update(sources=[], roots=[])
@@ -405,7 +395,8 @@ print(json.dumps({'commit':source['commit'],'lockSha256':metadata['lockSha256'],
 def run(plugin_packages_only=False, desktop_failure=False):
     import yaml
     mock = ThreadingHTTPServer(('0.0.0.0', 0), Fixture)
-    print('FIXTURE_PORT', mock.server_port, flush=True)
+    model = start_model_fixture(bind='0.0.0.0')
+    print('FIXTURE_PORT', mock.server_port, 'MODEL_PORT', model.port, flush=True)
     threading.Thread(target=mock.serve_forever, daemon=True).start()
     http_port = free_port()
     ingress = f'https://127.0.0.1:{free_port()}'
@@ -413,7 +404,7 @@ def run(plugin_packages_only=False, desktop_failure=False):
     cert, key = RUN / 'tls.crt', RUN / 'tls.key'
     create_test_server_certificate(cert, key, "host.docker.internal", "DNS:host.docker.internal,IP:127.0.0.1")
     tls_proxy = TlsTcpProxy(cert, key, http_port, host='0.0.0.0', port=0)
-    document = config(home, http_port, mock.server_port)
+    document = config(home, http_port, mock.server_port, model_port=model.port)
     document['cloud'].update(agent_base_url=ingress, agent_trusted_ca_file=str(cert))
     document['agent_node'] = {'runner': None}
     conf = home / 'talos.yaml'
@@ -438,10 +429,10 @@ def run(plugin_packages_only=False, desktop_failure=False):
             require(restored['user']['user_id'] == user['user_id'], 'Account restoration identity mismatch')
         created = data(http(url + '/v1/computers', {'displayName': 'Browser acceptance', 'credentialExpiresAt': int(time.time()) + 3600}))
         node = created['node']['nodeId']
-        node_cfg = config(RUN / 'computer-fixture', http_port, mock.server_port)
+        node_cfg = config(RUN / 'computer-fixture', http_port, mock.server_port, model_port=model.port)
         node_cfg['cloud'].update(api_base_url=f'http://host.docker.internal:{mock.server_port}',
             agent_base_url=f'https://host.docker.internal:{tls_proxy.port}', agent_trusted_ca_file='/home/talos/.talos/conf/tls.crt')
-        node_cfg['llm']['custom_providers'][MODEL_PROVIDER]['base_url'] = f'http://host.docker.internal:{mock.server_port}/v1'
+        node_cfg['llm']['custom_providers'][MODEL_PROVIDER]['base_url'] = f'http://host.docker.internal:{model.port}/v1'
         node_cfg['agent_node'] = {'runner': {'transport': 'outbound', 'node_id': node,
             'connections_endpoint': f'https://host.docker.internal:{tls_proxy.port}',
             'credential_file': '/home/talos/.talos/conf/node.credential', 'trusted_ca_file': '/home/talos/.talos/conf/tls.crt'}}
@@ -602,7 +593,7 @@ print(json.dumps({'lockSha256':metadata['lockSha256'],'browserUseVersion':versio
         subprocess.run(['docker', 'rm', '-f', name], capture_output=True)
         subprocess.run(['docker', 'volume', 'rm', volume], capture_output=True)
         stop_processes([server], grace=15, sig=signal.SIGINT, kill_timeout=5)
-        log.close(); mock.shutdown(); mock.server_close()
+        log.close(); mock.shutdown(); mock.server_close(); model.close()
 
 
 

@@ -12,6 +12,7 @@ BINARIES = {
     'connections': ('talos-connections-bin', 'talos-connections', 'TALOS_E2E_CONNECTIONS_BIN'),
     'app_server': ('app-server', 'app-server', 'TALOS_E2E_APP_SERVER_BIN'),
     'test_client': ('talos-app-server-test-client', 'talos-app-server-test-client', 'TALOS_E2E_APP_SERVER_TEST_CLIENT_BIN'),
+    'mockllm': ('talos-llm-mock', 'mockllm', 'TALOS_E2E_MOCKLLM_BIN'),
     'sandbox': ('talos-linux-sandbox', 'talos-linux-sandbox-launcher', 'TALOS_E2E_SANDBOX_BIN'),
 }
 
@@ -88,7 +89,7 @@ def plan(paths: list[str], root: Path = ROOT) -> dict:
         tests['e2e'] = e2e_tests
     binaries = sorted({b for c in categories.values() for task in c['scenarios']['include'] for b in task['binaries']}
                       | ({'sandbox'} if tests or selected.harness else set())
-                      | ({'cli'} if selected.harness else set()))
+                      | ({'cli', 'mockllm'} if selected.harness else set()))
     return dict(categories=categories, installer=selected.installer, mcp=selected.mcp,
                 harness=selected.harness,
                 build=dict(name='Build · shared debug binaries', kind='build', category='build',
@@ -125,6 +126,8 @@ def task_roots(task: dict, root: Path = ROOT) -> set[str]:
         roots.update({'talos-e2e/run_e2e.sh', 'talos-e2e/scripts', 'talos-e2e/fixtures', 'talos-e2e/docker'})
         roots.update('talos-e2e/scenarios/' + case for case in task['cases'])
         roots.update('talos-e2e/scenarios/' + str(Path(case).parent / 'requirements.json') for case in task['cases'])
+        if task.get('docker') and 'mockllm' in task.get('binaries', []):
+            roots.add('talos-bench/runtime/build.Dockerfile')
     if task['kind'] == 'mcp':
         roots.update({'talos-rs', '.cargo', 'rust-toolchain.toml', 'rust-toolchain',
                       'talos-e2e', 'deploy/install'})

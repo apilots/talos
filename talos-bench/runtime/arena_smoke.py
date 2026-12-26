@@ -20,6 +20,7 @@ from harbor.models.trial.paths import TrialPaths
 from harbor.utils.trajectory_validator import TrajectoryValidator
 
 import arena_agent
+import payload
 
 ROOT = Path(__file__).resolve().parents[2]
 SMOKE_DOCKERFILE = ROOT / "talos-e2e/docker/tui-install-debian-12.Dockerfile"
@@ -84,7 +85,7 @@ async def smoke(output, provider=None, product=None, baseten_model="zai-org/GLM-
         try:
             async with asyncio.timeout(360):
                 await environment.start(force_build=False)
-                await environment.upload_file(Path(__file__).with_name("fixture.py"), "/tmp/fixture.py")
+                await payload.upload_fixture(environment, "/tmp")
                 await environment.upload_file(server, "/tmp/model_server.py")
                 result = await environment.exec(
                     "python3 /tmp/model_server.py >/tmp/arena-model.log 2>&1 </dev/null & "

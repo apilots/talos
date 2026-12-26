@@ -1,12 +1,11 @@
 """Branch through the real HTTP Gateway, execution store, and model context."""
 
 from concurrent.futures import ThreadPoolExecutor
-from http.server import ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
-import threading
 import time
 import urllib.error
 import urllib.request
@@ -14,23 +13,26 @@ from uuid import uuid4
 
 import yaml
 
-from e2e_net import JsonFixtureHandler, allocate_ephemeral_port
+from e2e_net import allocate_ephemeral_port
 from lifecycle import running_server
-from model_protocol_fixture import MODEL, chat_chunks, encode_chat_sse, prepare
+from model_protocol_fixture import chat_chunks, prepare
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "talos-rs/crates/common/llm/mock/python"))
+from mockllm import MockLlmServer
+
 PROVIDER = "chat-protocol-default"
 PROMPTS = ("fork-probe-first", "fork-probe-second", "fork-probe-third", "fork-probe-child")
 
 
-class ModelFixture(JsonFixtureHandler):
-    def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+def make_model_handler(model_inputs):
+    def handle(req):
+        body = req["body"]
         if body.get("stream"):
             users = [message["content"] for message in body["messages"] if message["role"] == "user"]
             latest = next(prompt for prompt in PROMPTS if prompt in json.dumps(users[-1]))
             request_context = json.dumps(body["messages"])
-            self.server.model_inputs.append([prompt for prompt in PROMPTS if prompt in request_context])
+            model_inputs.append([prompt for prompt in PROMPTS if prompt in request_context])
             first, final = chat_chunks(latest, "off", True)
             text = first["choices"][0]["delta"]["content"]
             chunks = [
@@ -38,20 +40,15 @@ class ModelFixture(JsonFixtureHandler):
                 {**first, "choices": [{"index": 0, "delta": {"content": text[12:]}, "finish_reason": None}]},
                 final,
             ]
-            payload = encode_chat_sse(chunks)
-            content_type = "text/event-stream"
-        else:
-            content = "Fixture"
-            user_input = body["messages"][-1].get("content")
-            if isinstance(user_input, str) and user_input.startswith("{"):
-                if "userMessage" in json.loads(user_input):
-                    content = '{"operation":"noop"}'
-            payload = json.dumps({"model": MODEL, "choices": [{
-                "message": {"role": "assistant", "content": content},
-                "finish_reason": "stop",
-            }]}).encode()
-            content_type = "application/json"
-        self.send_bytes(200, payload, content_type)
+            return {"sse": chunks}
+        content = "Fixture"
+        user_input = body["messages"][-1].get("content")
+        if isinstance(user_input, str) and user_input.startswith("{"):
+            if "userMessage" in json.loads(user_input):
+                content = '{"operation":"noop"}'
+        return {"text": content}
+
+    return handle
 
 
 class ApiFailure(AssertionError):
@@ -147,14 +144,13 @@ def exercise(origin, fixture):
 def main():
     report = Path(os.environ["TALOS_SCENARIO_REPORT_DIR"])
     report.mkdir(parents=True, exist_ok=True)
+    model_inputs = []
     with tempfile.TemporaryDirectory(prefix="talos-session-fork-") as home_name, \
-            ThreadingHTTPServer(("127.0.0.1", 0), ModelFixture) as fixture:
-        fixture.model_inputs = []
-        worker = threading.Thread(target=fixture.serve_forever, daemon=True)
-        worker.start()
+            MockLlmServer(make_model_handler(model_inputs)) as fixture:
+        fixture.model_inputs = model_inputs
         home = Path(home_name)
         config = home / "talos.yaml"
-        prepare(ROOT / "conf/talos-dev.yaml", config, fixture.server_port, home / "models.tsv")
+        prepare(ROOT / "conf/talos-dev.yaml", config, fixture.port, home / "models.tsv")
         settings = yaml.safe_load(config.read_text())
         settings["agent"]["kernel"]["plugins"]["sources"] = []
         port = allocate_ephemeral_port()
@@ -163,12 +159,8 @@ def main():
         origin = f"http://127.0.0.1:{port}"
         env = {**os.environ, "TALOS_HOME": str(home), "TALOS_CONFIG": str(config),
                "TALOS_RESOURCE_DIR": str(ROOT)}
-        try:
-            with running_server(origin, report / "server.log", env, grace=10):
-                exercise(origin, fixture)
-        finally:
-            fixture.shutdown()
-            worker.join()
+        with running_server(origin, report / "server.log", env, grace=10):
+            exercise(origin, fixture)
 
 
 if __name__ == "__main__":
