@@ -463,3 +463,35 @@ async fn start_script_rejects_invalid_status_and_async_handler_does_not_retain_r
     assert!(server.raw_requests().is_empty());
     server.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn raw_server_shutdown_unblocks_held_wait_for_disconnect_reply() {
+    let server = MockHttpServer::start(vec![MockResponse::sse("x").wait_for_disconnect()]).await;
+
+    let mut response = reqwest::Client::new()
+        .post(server.url_with_path("/v1/chat/completions"))
+        .json(&json!({ "model": "gpt-test", "stream": true, "messages": [] }))
+        .send()
+        .await
+        .unwrap();
+
+    let first = response
+        .chunk()
+        .await
+        .unwrap()
+        .expect("held stream should yield initial byte");
+    assert_eq!(first.as_ref(), b"x");
+
+    // Keep `response` alive across shutdown; shutdown must not hang waiting for disconnect.
+    let result = tokio::time::timeout(Duration::from_millis(500), server.shutdown())
+        .await
+        .expect("raw server shutdown should not hang on held wait_for_disconnect reply");
+    assert!(result.is_ok(), "{result:?}");
+
+    // Server closed the connection when shutting down.
+    let next = tokio::time::timeout(Duration::from_millis(500), response.chunk())
+        .await
+        .expect("client should observe server close")
+        .unwrap();
+    assert!(next.is_none(), "expected EOF after shutdown, got {next:?}");
+}

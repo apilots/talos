@@ -428,7 +428,11 @@ impl AgentSession for AcpSession {
                     "ACP interaction continuation is no longer live",
                 ));
             }
-            *state = Some(self.ensure_native(&turn, binding).await?);
+            *state = Some(
+                self.ensure_native(&turn, binding)
+                    .await
+                    .map_err(crate::output::turn_setup_error)?,
+            );
         }
         let cwd = turn
             .context
@@ -442,6 +446,10 @@ impl AgentSession for AcpSession {
                 "ACP continuation targets another pending action",
             )?;
             if let Err(error) = live.resume_interaction(&turn, cwd, &self.control) {
+                let error = match live.foreground.as_ref() {
+                    Some(foreground) => foreground.output.turn_error(error),
+                    None => crate::output::turn_setup_error(error),
+                };
                 // Harness settles an admitted reply failure as terminal. Preserve
                 // that error even if the native connection also fails to cancel.
                 let _ = live.cancel_foreground(&turn.control).await;
@@ -457,7 +465,8 @@ impl AgentSession for AcpSession {
                         "ACP Session is waiting for its pending Turn input",
                     ));
                 }
-                live.require_idle_prompt()?;
+                live.require_idle_prompt()
+                    .map_err(crate::output::turn_setup_error)?;
                 live.binding.require_cwd(cwd)?;
                 if live.connection.supports_system_prompt()
                     && !self.work.lock().unwrap().has_active()
@@ -474,10 +483,12 @@ impl AgentSession for AcpSession {
                             .session
                             .close()
                             .await
-                            .map_err(crate::sdk_error)?;
+                            .map_err(|e| crate::output::turn_setup_error(crate::sdk_error(e)))?;
                         state.take();
-                        let mut refreshed =
-                            self.ensure_native(&turn, Some(binding_snapshot)).await?;
+                        let mut refreshed = self
+                            .ensure_native(&turn, Some(binding_snapshot))
+                            .await
+                            .map_err(crate::output::turn_setup_error)?;
                         if refreshed.context_window.is_empty() {
                             refreshed.context_window = prev_context_window;
                         }
@@ -495,7 +506,8 @@ impl AgentSession for AcpSession {
                     &mut live.binding,
                     &self.binding_file,
                 )
-                .await?;
+                .await
+                .map_err(crate::output::turn_setup_error)?;
             let (blocks, context) = prompt::build_turn(
                 &turn,
                 &self.provider.attachment_reader,
@@ -508,13 +520,15 @@ impl AgentSession for AcpSession {
             // Session setup and configuration responses use SDK ordered callbacks.
             // All preceding replay/state updates are already queued here; discard
             // that prefix before publishing this Turn's prompt, not after its echo.
-            live.drain_idle_incoming()?;
+            live.drain_idle_incoming()
+                .map_err(crate::output::turn_setup_error)?;
             if self.is_cancelled(&turn.control) {
                 return Err(crate::cancelled());
             }
             live.connection
                 .observe_title(&live.binding.session_id, &blocks);
-            live.submit(blocks)?;
+            live.submit(blocks)
+                .map_err(crate::output::turn_setup_error)?;
             Foreground {
                 context,
                 output: TurnOutput::with_context_window(
