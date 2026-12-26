@@ -65,13 +65,16 @@ async fn session_change<T: serde::de::DeserializeOwned>(
 fn canonical_memory(body: &str) -> String {
     let timezone = talos_config::parse_timezone("Asia/Shanghai").expect("timezone");
     let context = talos_memory::DreamMemoryDocumentContext::new(
-        talos_memory::MemoryAgentId::parse("default").expect("workspace id"),
         talos_memory::MemoryUserId::parse("static-token").expect("user id"),
         talos_memory::DreamMemoryDate::parse("2026-04-04").expect("date"),
         talos_memory::MemoryTimezone::new(timezone),
     );
-    let mut document = talos_memory::DreamMemoryDocument::new(context, 1_775_268_000)
-        .expect("Dream Memory document");
+    let mut document = talos_memory::DreamMemoryDocument::new(
+        context,
+        talos_memory::MemoryProducer::User("static-token".to_string()),
+        1_775_268_000,
+    )
+    .expect("Dream Memory document");
     document
         .create_entry(
             talos_memory::DreamMemoryEntry::builder()
@@ -262,7 +265,6 @@ async fn test_get_session_handler_returns_not_found_for_unknown_session() {
             talos_types::SessionGetRequest {
                 passive: false,
                 session_id: "unknown-session".to_string(),
-                include_agent_identity: false,
             },
         )
         .await
@@ -283,31 +285,29 @@ async fn test_get_session_handler_returns_not_found_for_unknown_session() {
 #[tokio::test]
 async fn test_get_session_handler_returns_session_usage() {
     let state = test_state(false).await;
-    for (path, expected_agent) in [
-        ("/v1/sessions/mock-session", None),
-        ("/v1/sessions/mock-session?includeAgentIdentity=false", None),
-        (
-            "/v1/sessions/mock-session?includeAgentIdentity=true",
-            Some("default"),
-        ),
-    ] {
-        let request = talos_types::SessionGetRequest {
-            passive: false,
-            session_id: "mock-session".into(),
-            include_agent_identity: expected_agent.is_some(),
-        };
-        let data: talos_types::SessionGetResponse =
-            shared_get(&state, path, rpc_test_params!(get_session, request)).await;
-        assert_eq!(data.session.agent_id.as_deref(), expected_agent);
-        assert_eq!(data.session.usage.tokens.total_tokens, 120);
-        assert_eq!(
-            data.session
-                .usage
-                .context
-                .map(|context| context.used_tokens),
-            Some(80)
-        );
-    }
+    let request = talos_types::SessionGetRequest {
+        passive: false,
+        session_id: "mock-session".into(),
+    };
+    let data: talos_types::SessionGetResponse = shared_get(
+        &state,
+        "/v1/sessions/mock-session",
+        rpc_test_params!(get_session, request),
+    )
+    .await;
+    assert_eq!(
+        data.session.provider_kind,
+        talos_types::AgentProviderKind::Kernel
+    );
+    assert_eq!(data.session.bound_agent_id, None);
+    assert_eq!(data.session.usage.tokens.total_tokens, 120);
+    assert_eq!(
+        data.session
+            .usage
+            .context
+            .map(|context| context.used_tokens),
+        Some(80)
+    );
 }
 
 #[tokio::test]
@@ -524,7 +524,7 @@ async fn test_http_and_app_server_adapters_share_service_contract() {
 async fn test_plugin_http_and_app_server_adapters_share_service_contract() {
     use talos_config::PluginsRuntimeConfig;
     use talos_plugin::{PluginManager, PluginStateStore};
-    use talos_service::manager::plugins::PluginManagerService;
+    use talos_service::plugins::PluginManagerService;
     use talos_types::{
         MarketplaceSourceInput, PluginKind, PluginSearchRefreshPolicy, PluginSearchRequest,
         PluginSearchStatusFilter, PluginSourceAddRequest,
@@ -562,7 +562,7 @@ Use this skill for protocol contract verification.
             let prepared = owner.prepare(servers.into_iter().map(Into::into).collect())?;
             Ok(Box::new(move || prepared.publish()))
         }),
-        talos_service::manager::plugins::McpCredentialStore::new(temp.path().join("credentials")),
+        talos_service::plugins::McpCredentialStore::new(temp.path().join("credentials")),
     );
     let state = build_test_state(TestStateConfig {
         base_config: config,
@@ -804,6 +804,7 @@ async fn test_search_memory_files_handler_returns_matching_data() {
 async fn test_http_server_listen_addr_uses_configured_host() {
     let state = test_state(false).await;
     let server = HttpServer::new(
+        state.gateway.clone(),
         state.app.clone(),
         state.event_service.clone(),
         state.auth_service.clone(),
@@ -845,7 +846,7 @@ async fn project_list_http_and_rpc_filter_retained_projects_by_actor_and_compute
     })
     .await;
     let app = HttpServer::computer_routes().with_state(state.clone());
-    let adapter = TalosApplicationAdapter::new(state.app.clone(), 32);
+    let adapter = TalosApplicationAdapter::new(state.gateway.clone(), 32);
 
     let public_id = "ad2353e8-d6b5-4347-a925-a962934228b5";
     for (authorized_local, expected) in [
@@ -1003,4 +1004,37 @@ async fn workspace_info_http_and_rpc_share_actor_scoped_storage_locations() {
     assert_eq!(actual, expected);
     assert!(!workspace_dir.join("static-token/profile.json").exists());
     std::fs::remove_dir_all(workspace_dir).unwrap();
+}
+
+#[tokio::test]
+async fn session_list_provider_filters_match_rpc_and_reject_legacy_fields() {
+    let state = test_state(false).await;
+    for (wire, provider, expected) in [
+        ("kernel", talos_types::AgentProviderKind::Kernel, 1),
+        ("codex", talos_types::AgentProviderKind::Codex, 0),
+    ] {
+        let request = SessionListRequest {
+            provider_kind: Some(provider),
+            ..Default::default()
+        };
+        let data: talos_types::SessionListResponse = shared_get(
+            &state,
+            &format!("/v1/sessions?providerKind={wire}"),
+            rpc_test_params!(list_sessions, request),
+        )
+        .await;
+        assert_eq!(data.sessions.len(), expected);
+    }
+    for field in ["agentId", "includeAgentIdentity"] {
+        let response = get_response(
+            test_router(state.clone()),
+            &format!("/v1/sessions?{field}=true"),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert!(
+            ClientRequest::decode("session/list", Some(serde_json::json!({(field): true})))
+                .is_err()
+        );
+    }
 }

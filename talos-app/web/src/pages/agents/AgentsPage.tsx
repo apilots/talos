@@ -104,10 +104,10 @@ function AgentConversation({ agent, sessionId, executionAvailable }: { agent: Ap
   const { t } = useTranslation("agents");
   const scope = useProductScope();
   const cache = useQueryClient();
-  const session = useSessionQuery(sessionId, true, { includeAgentIdentity: true });
+  const session = useSessionQuery(sessionId, true);
   const { nodeId, agentId } = agent.agentRef;
   const [firstTurnSent, setFirstTurnSent] = useState(false);
-  const matchesAgent = session.data?.agentId === agentId && session.data.nodeId === nodeId;
+  const matchesAgent = session.data?.boundAgentId === agentId && session.data.nodeId === nodeId;
   const lastActivity = matchesAgent ? session.data?.lastActivity : undefined;
   const previousActivity = useRef<number>(undefined);
   const refreshCatalog = useCallback(() => {

@@ -84,3 +84,23 @@ pub struct EventUnsubscribeResponse {
     pub subscription_id: String,
     pub unsubscribed: bool,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+pub struct SubscriptionTerminatedEvent {
+    pub reason: SubscriptionTerminatedReason,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error: Option<talos_error::ApiError>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SubscriptionTerminatedReason {
+    Completed,
+    Interrupted,
+    ServerShutdown,
+    SessionDeleted,
+    Lagged,
+    SlowConsumer,
+}

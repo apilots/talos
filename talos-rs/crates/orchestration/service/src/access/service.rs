@@ -1,24 +1,17 @@
-use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::coordinator::{AgentCoordinator, AgentSelectionParams};
 use talos_error::{TalosError, TalosResult};
-use talos_store::project::ProjectRecord;
-use talos_store::session::{SessionQuery, SessionRecord};
-use talos_types::{
-    ModelSelection, ProjectPatch, SessionConf, SessionInfo, SessionListRequest, SessionPatch,
-    UserPermissionMode,
-};
+use talos_store::project::{ProjectRecord, ProjectStore};
+use talos_store::session::{SessionBinding, SessionQuery, SessionRecord};
+use talos_types::SessionListRequest;
 
 use super::types::Actor;
-use crate::project::ProjectService;
-use crate::session::{CreateSessionParams, SessionService};
+use crate::sessions::SessionService;
 
 #[derive(Clone)]
 pub(crate) struct ResourceAccessService {
-    coordinator: Arc<dyn AgentCoordinator>,
     sessions: Arc<SessionService>,
-    projects: Arc<ProjectService>,
+    projects: Arc<dyn ProjectStore>,
     nodes: Option<crate::NodeAccess>,
     runtime_policy: talos_types::RuntimePolicy,
 }
@@ -50,31 +43,13 @@ impl DesktopMediaEnvironment {
     }
 }
 
-/// Request accepted by `TalosService` when a caller needs a session handle.
-pub(crate) struct CreateSessionRequest {
-    pub agent_id: Option<String>,
-    pub node_id: Option<String>,
-    pub session_id: String,
-    pub source: talos_types::talos::SessionSource,
-    pub model_selection: Option<ModelSelection>,
-    pub user_permission_mode: Option<UserPermissionMode>,
-    pub project_id: Option<String>,
-    pub current_directory: Option<PathBuf>,
-}
-
 impl ResourceAccessService {
-    pub(crate) fn coordinator(&self) -> &dyn AgentCoordinator {
-        self.coordinator.as_ref()
-    }
-
     pub(crate) fn with_services(
-        coordinator: Arc<dyn AgentCoordinator>,
         sessions: Arc<SessionService>,
-        projects: Arc<ProjectService>,
+        projects: Arc<dyn ProjectStore>,
         nodes: Option<crate::NodeAccess>,
     ) -> Self {
         Self {
-            coordinator,
             sessions,
             projects,
             nodes,
@@ -120,91 +95,6 @@ impl ResourceAccessService {
         ))
     }
 
-    pub(crate) async fn create_session(
-        &self,
-        actor: &Actor,
-        params: CreateSessionRequest,
-    ) -> TalosResult<SessionRecord> {
-        let _project = match params.project_id.as_deref() {
-            Some(id) => Some(self.ensure_project_access(actor, id).await?),
-            None => None,
-        };
-        let preferred = params.node_id.as_deref();
-        if params.agent_id.is_some() && preferred.is_none() {
-            return Err(TalosError::new(
-                talos_error::ErrorCode::InvalidRequest,
-                "An explicit Agent requires its Computer binding.",
-            ));
-        }
-        let explicit_agent = params.agent_id.is_some();
-        let target_agent = match params.agent_id {
-            Some(agent_id) => agent_id,
-            None => {
-                self.resolve_target_agent(&params.source, &actor.user_id)
-                    .await?
-            }
-        };
-        if self.nodes.is_some() {
-            let node = preferred.unwrap_or(talos_types::LOCAL_COMPUTER_ID);
-            self.ensure_local_access(actor, node).await?;
-        }
-        self.coordinator
-            .ensure_new_session_eligible(&target_agent, &actor.user_id, preferred)
-            .await?;
-        if explicit_agent {
-            let definition = self
-                .local_environment(actor, talos_types::LOCAL_COMPUTER_ID)
-                .await?
-                .read_agent_definition(
-                    crate::access::environment_context(actor),
-                    agent_protocol::AgentDefinitionReadParams {
-                        agent_id: target_agent.clone(),
-                    },
-                )
-                .await?;
-            if let Some(session_id) = &definition.conversation_session_id {
-                if session_id != &params.session_id
-                    || params.project_id.is_some()
-                    || params.current_directory.is_some()
-                {
-                    return Err(TalosError::new(
-                        talos_error::ErrorCode::InvalidRequest,
-                        "Agent requires its fixed conversation without a project binding.",
-                    ));
-                }
-            }
-            if !definition.enabled {
-                return Err(TalosError::new(
-                    talos_error::ErrorCode::Conflict,
-                    "This Agent is disabled for new conversations.",
-                ));
-            }
-        }
-        let workspace = self
-            .local_environment(actor, talos_types::LOCAL_COMPUTER_ID)
-            .await?
-            .workspace_info(crate::access::environment_context(actor))
-            .await?;
-        self.sessions
-            .create_session(CreateSessionParams {
-                session_id: Some(params.session_id),
-                source: params.source,
-                user_id: actor.user_id.clone(),
-                target_agent,
-                model_selection: params.model_selection,
-                conf: params
-                    .user_permission_mode
-                    .map(|user_permission_mode| SessionConf {
-                        user_permission_mode: Some(user_permission_mode),
-                        ..Default::default()
-                    }),
-                workspace_id: workspace.workspace_id,
-                project_id: params.project_id,
-                current_directory: params.current_directory,
-            })
-            .await
-    }
-
     pub(crate) async fn list_sessions(
         &self,
         actor: &Actor,
@@ -220,7 +110,7 @@ impl ResourceAccessService {
                 "Node ID cannot be empty",
             ));
         }
-        if request.agent_id.is_some() && request.node_id.is_none() {
+        if request.bound_agent_id.is_some() && request.node_id.is_none() {
             return Err(TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
                 "Agent Session filtering requires its Computer binding.",
@@ -244,16 +134,14 @@ impl ResourceAccessService {
             exclude_read_only: actor.request_origin.is_remote(),
             tree_scope: talos_store::session::SessionTreeScope::Primary,
             user_id: Some(actor.user_id.clone()),
-            provider: None,
-            agent_id: request.agent_id,
+            provider_kind: request.provider_kind,
+            bound_agent_id: request.bound_agent_id,
             project_id: request.project_id,
             limit: request.limit,
             offset: request.offset,
             ..SessionQuery::default()
         };
-        self.sessions
-            .list_sessions(query, request.include_agent_identity)
-            .await
+        self.sessions.list_sessions(query).await
     }
 
     pub(crate) async fn load_session(
@@ -261,19 +149,20 @@ impl ResourceAccessService {
         actor: &Actor,
         session_id: &str,
     ) -> TalosResult<SessionRecord> {
-        let record = self.load_session_binding(actor, session_id).await?;
+        let binding = self.load_session_binding(actor, session_id).await?;
+        let record = self.sessions.resolve_settings(binding).await?;
         if !self.sessions.supports_execution(session_id).await? {
             return self.sessions.resolve_read_only_settings(record).await;
         }
-        self.sessions.resolve_settings(record).await
+        Ok(record)
     }
 
     pub(crate) async fn load_session_binding(
         &self,
         actor: &Actor,
         session_id: &str,
-    ) -> TalosResult<SessionRecord> {
-        let record = self.visible_record(actor, session_id).await?;
+    ) -> TalosResult<SessionBinding> {
+        let record = self.visible_binding(actor, session_id).await?;
         if record.tree_root_session_id.is_some() {
             return Err(TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
@@ -289,10 +178,10 @@ impl ResourceAccessService {
         &self,
         actor: &Actor,
         session_id: &str,
-    ) -> TalosResult<SessionRecord> {
-        let record = self.visible_record(actor, session_id).await?;
+    ) -> TalosResult<SessionBinding> {
+        let record = self.visible_binding(actor, session_id).await?;
         if let Some(tree_root_session_id) = &record.tree_root_session_id {
-            let root = self.visible_record(actor, tree_root_session_id).await?;
+            let root = self.visible_binding(actor, tree_root_session_id).await?;
             if root.tree_root_session_id.is_some()
                 || root.user_id != record.user_id
                 || root.workspace_id != record.workspace_id
@@ -304,7 +193,11 @@ impl ResourceAccessService {
         Ok(record)
     }
 
-    async fn visible_record(&self, actor: &Actor, session_id: &str) -> TalosResult<SessionRecord> {
+    async fn visible_binding(
+        &self,
+        actor: &Actor,
+        session_id: &str,
+    ) -> TalosResult<SessionBinding> {
         let record = self
             .sessions
             .load_binding(session_id)
@@ -320,62 +213,6 @@ impl ResourceAccessService {
             .ensure_product_history_access(actor, session_id)
             .await?;
         Ok(record)
-    }
-
-    pub(crate) async fn patch_session(
-        &self,
-        session: SessionRecord,
-        patch: SessionPatch,
-    ) -> TalosResult<SessionRecord> {
-        self.sessions
-            .ensure_execution_supported(&session.id)
-            .await?;
-        let session_id = session.id.clone();
-        self.sessions
-            .patch_session(session, patch)
-            .await?
-            .ok_or_else(|| {
-                TalosError::new(
-                    talos_error::ErrorCode::ResourceNotFound,
-                    format!("Session {session_id} was not found."),
-                )
-            })
-    }
-
-    pub(crate) async fn clear_session(
-        &self,
-        session: SessionRecord,
-        expected_history_cursor: talos_types::SessionHistoryCursor,
-    ) -> TalosResult<SessionInfo> {
-        let context = self.sessions.build_agent_session_context(&session).await?;
-        self.coordinator
-            .clear_session(context, expected_history_cursor)
-            .await?;
-        let record = self.sessions.resolve_settings(session).await?;
-        self.sessions.session_info(&record).await
-    }
-
-    pub(crate) async fn close_session(&self, session: SessionRecord) -> TalosResult<()> {
-        self.sessions
-            .ensure_execution_supported(&session.id)
-            .await?;
-        let (context, expected_history_cursor) =
-            self.sessions.ensure_session_idle(&session).await?;
-        self.coordinator
-            .close_session(context, expected_history_cursor)
-            .await?;
-        Ok(())
-    }
-
-    pub(crate) async fn retire_session(
-        &self,
-        session: &SessionRecord,
-        expected_history_cursor: talos_types::SessionHistoryCursor,
-    ) -> TalosResult<()> {
-        let context = self.sessions.build_agent_session_context(session).await?;
-        self.coordinator
-            .retire_session(context, expected_history_cursor)
-            .await
     }
 
     pub(crate) async fn list_projects(
@@ -394,15 +231,6 @@ impl ResourceAccessService {
         }
         self.ensure_local_environment_access(actor).await?;
         self.projects.list_projects(&actor.user_id).await
-    }
-
-    pub(crate) async fn get_project(
-        &self,
-        actor: &Actor,
-        project_id: &str,
-    ) -> TalosResult<ProjectRecord> {
-        let project = self.get_project_record(project_id).await?;
-        self.resolve_project(actor, project, None).await
     }
 
     /// Authorizes the original NodeMedia path independently of product ownership.
@@ -439,7 +267,7 @@ impl ResourceAccessService {
                 .await?;
         }
         Ok(DesktopMediaEnvironment(
-            self.coordinator
+            self.sessions
                 .local_environment(node_id, &actor.user_id)
                 .await?,
         ))
@@ -451,7 +279,7 @@ impl ResourceAccessService {
         node_id: &str,
     ) -> TalosResult<Arc<dyn agent_protocol::NodeEnvironment>> {
         self.ensure_local_access(actor, node_id).await?;
-        self.coordinator
+        self.sessions
             .local_environment(node_id, &actor.user_id)
             .await
     }
@@ -459,65 +287,16 @@ impl ResourceAccessService {
     async fn ensure_local_environment_access(&self, actor: &Actor) -> TalosResult<()> {
         self.ensure_local_access(actor, talos_types::LOCAL_COMPUTER_ID)
             .await?;
-        self.coordinator
+        self.sessions
             .ensure_local_environment_available(talos_types::LOCAL_COMPUTER_ID, &actor.user_id)
             .await
     }
 
-    pub(crate) async fn create_project(
+    fn ensure_session_visibility(
         &self,
         actor: &Actor,
-        request: talos_types::ProjectCreateRequest,
-    ) -> TalosResult<ProjectRecord> {
-        let node_id = request
-            .node_id
-            .unwrap_or_else(|| talos_types::LOCAL_COMPUTER_ID.to_owned());
-        let environment = self.local_environment(actor, &node_id).await?;
-        let context = crate::access::environment_context(actor);
-        let directory = environment
-            .validate_project_directory(context.clone(), request.directory)
-            .await?;
-        self.projects
-            .create_project(context, request.name, directory)
-            .await
-    }
-
-    pub(crate) async fn resolve_project(
-        &self,
-        actor: &Actor,
-        p: ProjectRecord,
-        rename: Option<String>,
-    ) -> TalosResult<ProjectRecord> {
-        self.ensure_project_visibility(actor, &p)?;
-        self.ensure_local_environment_access(actor).await?;
-        self.projects
-            .details(crate::access::environment_context(actor), p, rename)
-            .await
-    }
-
-    pub(crate) async fn patch_project(
-        &self,
-        actor: &Actor,
-        project_id: &str,
-        patch: ProjectPatch,
-    ) -> TalosResult<ProjectRecord> {
-        self.resolve_project(
-            actor,
-            self.get_project_record(project_id).await?,
-            patch.name,
-        )
-        .await
-    }
-
-    pub(crate) async fn delete_project(&self, actor: &Actor, id: &str) -> TalosResult<()> {
-        let project = self.get_project_record(id).await?;
-        self.ensure_project_visibility(actor, &project)?;
-        self.ensure_local_environment_access(actor).await?;
-        let context = crate::access::environment_context(actor);
-        self.projects.delete_project(context, project).await
-    }
-
-    fn ensure_session_visibility(&self, actor: &Actor, session: &SessionRecord) -> TalosResult<()> {
+        session: &SessionBinding,
+    ) -> TalosResult<()> {
         if session.user_id == actor.user_id
             && actor.matches_selected_computer(talos_types::LOCAL_COMPUTER_ID)
         {
@@ -559,19 +338,6 @@ impl ResourceAccessService {
                 format!("Project {} was not found.", project_id),
             )
         })
-    }
-
-    async fn resolve_target_agent(
-        &self,
-        source: &talos_types::talos::SessionSource,
-        user_id: &str,
-    ) -> TalosResult<String> {
-        self.coordinator
-            .resolve_agent(AgentSelectionParams::for_session_source(
-                source.clone(),
-                user_id.to_string(),
-            ))
-            .await
     }
 }
 

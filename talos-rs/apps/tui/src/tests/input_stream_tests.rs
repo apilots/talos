@@ -372,6 +372,10 @@ async fn test_submit_input_sends_model_and_directory_after_first_turn() {
     let state = state.lock().unwrap();
     let request = state.sent_requests.last().expect("expected sent request");
     assert_eq!(
+        request.provider_kind,
+        Some(talos_sdk::AgentProviderKind::Kernel)
+    );
+    assert_eq!(
         request.model_selection.as_ref().map(|selection| {
             (
                 selection.model_ref.provider.as_str(),
@@ -391,7 +395,7 @@ async fn resumed_session_reads_permissions_from_its_execution_runtime() {
     let client = Arc::new(MockGatewayClient::new());
     let mut app = TuiApp::new_with_gateway_client(client.clone());
     let mut session = client.get_session("sess-test").await.unwrap();
-    session.agent_id = Some("reviewer".into());
+    session.bound_agent_id = Some("reviewer".into());
     session.node_id = "other".into();
     app.default_permission_mode = Some(talos_sdk::UserPermissionMode::ApproveForMe);
     app.load_session_history(session.clone());
@@ -399,9 +403,13 @@ async fn resumed_session_reads_permissions_from_its_execution_runtime() {
     app.pending_command_task.take().unwrap().await.unwrap();
     app.poll_command_updates();
     assert_eq!(app.permission_label(None), "Ask for approval");
-    session.agent_id = None;
+    session.bound_agent_id = None;
     app.apply_session_snapshot(&session);
-    assert_eq!(app.model_request.agent_id.as_deref(), Some("reviewer"));
+    assert_eq!(
+        app.model_request.provider_kind,
+        Some(talos_sdk::AgentProviderKind::Kernel)
+    );
+    assert_eq!(app.model_request.agent_id, None);
     assert_eq!(
         client.state.lock().unwrap().last_model_request,
         Some(talos_sdk::ModelListRequest {
@@ -419,7 +427,8 @@ async fn resumed_session_inherits_its_workspace_and_model() {
     let mut app = TuiApp::new_with_gateway_client(client.clone());
     app.initialize_session().await;
     let mut session = client.get_session("sess-test").await.unwrap();
-    session.agent_id = Some("reviewer".into());
+    session.provider_kind = talos_sdk::AgentProviderKind::Codex;
+    session.bound_agent_id = Some("reviewer".into());
     session.model_selection.agent_options = Some(Default::default());
     app.current_project_id = Some("unrelated".into());
     app.load_session_history(session);
@@ -444,6 +453,7 @@ async fn resumed_session_inherits_its_workspace_and_model() {
     let state = client.state.lock().unwrap();
     let request = state.sent_requests.last().unwrap();
     assert_eq!(request.session_id, state.session_id);
+    assert_eq!(request.provider_kind, None);
     assert_eq!(request.current_directory, None);
     assert_eq!(request.project_id, None);
     assert_eq!(request.model_selection, None);

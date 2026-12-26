@@ -145,6 +145,31 @@ it("keeps bot management on Server while a registered local bot's Session and Li
   expect(invoke).toHaveBeenCalledWith("file/list", expect.objectContaining({ sessionId: "bot-session" }), expect.anything());
 });
 
+it.each([
+  { bridge: false, route: "/sessions/chat?computerId=remote", local: false },
+  { bridge: true, route: "/#/agents/remote/reviewer", local: false },
+  { bridge: true, route: "/#/sessions/chat?computerId=local-uuid", local: true },
+])("uploads and reads on the conversation Computer at $route", async ({ bridge, route, local }) => {
+  const { http, invoke, scope } = desktopAccount();
+  if (!bridge) Reflect.deleteProperty(window, "talos");
+  useAppStore.getState().selectComputer(scope, "other");
+  window.history.replaceState(null, "", route);
+  invoke.mockImplementation((method: string) => Promise.resolve({
+    status: "success", data: method === "desktop/computerIdentity" ? { nodeId: "local-uuid" } : {},
+  }));
+  const { files } = await getTalosClient({ service: "files", sessionId: "chat" });
+  await files.upload({ filename: "doc.txt", scope: { type: "personal" }, tags: [], metadata: {} }, new Uint8Array([65]));
+  await files.read({ fileId: "doc" });
+  if (local) {
+    expect(invoke).toHaveBeenCalledWith("file/upload", expect.objectContaining({ dataBase64: "QQ==" }), expect.anything());
+    expect(invoke).toHaveBeenCalledWith("file/read", { fileId: "doc" }, expect.anything());
+    expect(http).not.toHaveBeenCalled();
+  } else {
+    expect(http.mock.calls.map(([url]) => new URL(url instanceof Request ? url.url : url, location.origin).pathname)).toEqual(["/v1/files", "/v1/files/doc"]);
+    for (const [, init] of http.mock.calls) expect(new Headers(init?.headers).get("x-talos-computer")).toBe("remote");
+  }
+});
+
 it.each([false, true])("keeps Agent management on Server and reads avatars on the Agent Computer with Desktop bridge %s", async bridge => {
   const { http, invoke, scope } = desktopAccount();
   if (!bridge) Reflect.deleteProperty(window, "talos");

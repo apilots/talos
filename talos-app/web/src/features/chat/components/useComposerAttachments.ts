@@ -296,12 +296,14 @@ export function useComposerAttachments({
     setItems((current) => current.filter((item) => item.id !== id));
   }
 
-  function clear() {
-    for (const controller of controllers.current.values()) {
-      controller.abort();
+  function clearSubmitted() {
+    // A later paste may already be uploading when the previous Turn is accepted.
+    const submitted = new Set(items.map(item => item.id));
+    for (const id of submitted) {
+      controllers.current.get(id)?.abort();
+      controllers.current.delete(id);
     }
-    controllers.current.clear();
-    setItems([]);
+    setItems(current => current.filter(item => !submitted.has(item.id)));
     setError(null);
   }
 
@@ -319,7 +321,7 @@ export function useComposerAttachments({
     select,
     retryRestore,
     remove,
-    clear,
+    clearSubmitted,
     error,
     clearError: () => setError(null),
     isLoading,

@@ -40,7 +40,7 @@ impl KernelAgentProvider {
         let result = talos_agent_kernel::form_dream_session_memory(
             talos_agent_kernel::MemoryFormationParams {
                 session_id: &context.session_id,
-                producer_agent_id: &self.agent_id,
+                producer: talos_memory::MemoryProducer::Provider(context.provider_kind),
                 dream_memory_store: self.dream_memory_store.as_ref(),
                 memory_scope: &memory_scope,
                 session_artifact_store: self.session_artifact_store.as_ref(),

@@ -7,6 +7,7 @@ use super::{
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use std::sync::Arc;
 use talos_app_protocol::jsonrpc::{JsonRpcRequest, RequestId};
 use talos_app_protocol::requests::ActorCredentials;
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -20,10 +21,16 @@ struct PendingRequest {
 
 impl Drop for PendingRequest {
     fn drop(&mut self) {
-        self.responses
-            .lock()
-            .expect("app-server pending responses")
-            .remove(&self.id);
+        let mut pending = self.responses.lock().expect("app-server pending responses");
+        if let Some(response) = pending.get_mut(&self.id) {
+            if response.cleanup.is_some() {
+                // A late acknowledgement still owns a server subscription. Retain only
+                // its release context until stdout supplies the ID or closes.
+                response.stream = None;
+            } else {
+                pending.remove(&self.id);
+            }
+        }
     }
 }
 
@@ -72,15 +79,35 @@ impl AppServerClient {
         request.actor_credentials = self.actor_credentials_for_request(method);
         request.computer_id = self.computer_id.clone();
         let (tx, rx) = oneshot::channel();
+        let cleanup = stream.as_ref().and(self.stdin.as_ref()).map(|stdin| {
+            super::events::SubscriptionCleanup {
+                stdin: Arc::downgrade(stdin),
+                actor_credentials: request.actor_credentials.clone(),
+                computer_id: request.computer_id.clone(),
+            }
+        });
         self.pending_responses
             .lock()
             .expect("app-server pending responses")
-            .insert(id, PendingResponse { sender: tx, stream });
+            .insert(
+                id,
+                PendingResponse {
+                    sender: tx,
+                    stream,
+                    cleanup,
+                },
+            );
         let _pending = PendingRequest {
             responses: self.pending_responses.clone(),
             id,
         };
-        self.write_json(&request).await?;
+        if let Err(error) = self.write_json(&request).await {
+            self.pending_responses
+                .lock()
+                .expect("app-server pending responses")
+                .remove(&id);
+            return Err(error);
+        }
         let timeout = match method {
             "plugin/install" | "plugin/update" => APP_SERVER_PLUGIN_REQUEST_TIMEOUT,
             _ => APP_SERVER_REQUEST_TIMEOUT,
@@ -125,35 +152,32 @@ impl AppServerClient {
     }
 
     pub(super) async fn write_json<T: serde::Serialize>(&mut self, value: &T) -> TalosResult<()> {
-        let line = serde_json::to_string(value).map_err(|error| {
-            TalosError::internal_with_source(
-                "App-server communication failed; technical details were withheld.",
-                error,
-            )
-        })?;
         let stdin = self
             .stdin
-            .as_mut()
+            .as_ref()
             .ok_or_else(|| TalosError::internal("app-server client is shut down"))?;
-        stdin.write_all(line.as_bytes()).await.map_err(|error| {
-            TalosError::internal_with_source(
-                "App-server communication failed; technical details were withheld.",
-                error,
-            )
-        })?;
-        stdin.write_all(b"\n").await.map_err(|error| {
-            TalosError::internal_with_source(
-                "App-server communication failed; technical details were withheld.",
-                error,
-            )
-        })?;
-        stdin.flush().await.map_err(|error| {
-            TalosError::internal_with_source(
-                "App-server communication failed; technical details were withheld.",
-                error,
-            )
-        })
+        write_frame(stdin, value).await
     }
+}
+
+/// Once a frame starts, finish the write even if its requesting future is cancelled.
+pub(super) async fn write_frame(
+    stdin: &Arc<tokio::sync::Mutex<tokio::process::ChildStdin>>,
+    value: &impl serde::Serialize,
+) -> TalosResult<()> {
+    let mut line = serde_json::to_vec(value).map_err(|error| {
+        TalosError::internal_with_source("Serialize app-server request.", error)
+    })?;
+    line.push(b'\n');
+    let stdin = stdin.clone();
+    tokio::spawn(async move {
+        let mut writer = stdin.lock().await;
+        writer.write_all(&line).await?;
+        writer.flush().await
+    })
+    .await
+    .map_err(|error| TalosError::internal_with_source("App-server request writer stopped.", error))?
+    .map_err(|error| TalosError::internal_with_source("App-server request write failed.", error))
 }
 
 impl AppServerClient {

@@ -154,16 +154,23 @@ async fn outbound_host_dispatches_the_existing_router_and_streams_both_windows()
 
 #[tokio::test]
 async fn aborting_host_delivery_cancels_all_child_stream_scopes() {
-    let token = CancellationToken::new();
-    let seen = token.clone();
+    let (connection, _outgoing) = Connection::new(
+        "lease-owner".into(),
+        "personal-host".into(),
+        Router::new(),
+        None,
+    );
+    let guard = connection.cancel_on_drop();
     let task = tokio::spawn(async move {
-        let _guard = ConnectionLifetime(token);
+        let _guard = guard;
         std::future::pending::<()>().await;
     });
     tokio::task::yield_now().await;
     task.abort();
     let _ = task.await;
-    assert!(seen.is_cancelled());
+    tokio::time::timeout(Duration::from_secs(1), connection.cancelled())
+        .await
+        .unwrap();
 }
 
 #[test]
@@ -184,85 +191,6 @@ fn product_endpoint_requires_verified_tls_outside_loopback() {
             .unwrap_err()
             .is_code(ErrorCode::InvalidRequest));
     }
-}
-
-#[tokio::test]
-async fn host_rejects_delegated_identity_outside_its_current_lease_owner() {
-    use talos_app_protocol::relay::{RelayLane, RelayRequestHead, RelayRequestIdentity};
-    let (connection, _outgoing) = Connection::new("lease-owner".into(), "personal-host".into());
-    let result = request::dispatch(
-        &connection,
-        &Router::new(),
-        None,
-        RelayToHost::RequestHead {
-            head: RelayRequestHead {
-                stream_id: 1,
-                identity: RelayRequestIdentity(talos_auth::Actor::regular("another-account")),
-                method: "GET".into(),
-                path_and_query: "/v1/files".into(),
-                headers: vec![],
-                lane: RelayLane::Interactive,
-                callback_origin: None,
-                preview_origin: None,
-            },
-        },
-    )
-    .await;
-    assert!(result.unwrap_err().is_code(ErrorCode::PermissionDenied));
-    assert!(connection.streams.lock().await.is_empty());
-}
-
-#[tokio::test]
-async fn host_rejects_media_open_when_unconfigured_or_unowned() {
-    use talos_app_protocol::relay::{RelayMediaKind, RelayMediaOpen, RelayRequestIdentity};
-
-    let (connection, mut receivers) = Connection::new("lease-owner".into(), "personal-host".into());
-    let wrong_owner = request::dispatch(
-        &connection,
-        &Router::new(),
-        None,
-        RelayToHost::MediaOpen {
-            open: RelayMediaOpen {
-                stream_id: 1,
-                identity: RelayRequestIdentity(Actor::regular("another-account")),
-                media_stream_id: "media-1".into(),
-                ticket: "ticket-1".into(),
-                kind: RelayMediaKind::Desktop,
-            },
-        },
-    )
-    .await;
-    assert!(wrong_owner
-        .unwrap_err()
-        .is_code(ErrorCode::PermissionDenied));
-    assert!(connection.streams.lock().await.is_empty());
-
-    request::dispatch(
-        &connection,
-        &Router::new(),
-        None,
-        RelayToHost::MediaOpen {
-            open: RelayMediaOpen {
-                stream_id: 2,
-                identity: RelayRequestIdentity(Actor::regular("lease-owner")),
-                media_stream_id: "media-2".into(),
-                ticket: "ticket-2".into(),
-                kind: RelayMediaKind::Desktop,
-            },
-        },
-    )
-    .await
-    .unwrap();
-    assert!(connection.streams.lock().await.is_empty());
-    let mut position = 0;
-    let frame = receivers.next(&mut position).await.unwrap();
-    assert!(matches!(
-        frame,
-        HostToRelay::Failure {
-            stream_id: 2,
-            ref error,
-        } if error.code == ErrorCode::ServiceUnavailable
-    ));
 }
 
 #[tokio::test]

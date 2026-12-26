@@ -144,8 +144,8 @@ async fn unified_single_row_preserves_presentation_across_observations_and_compu
     // Seed session activity for alice and verify single-query catalog join.
     storage
         .execute(
-            "INSERT INTO sessions(session_key,user_id,agent_id,initial_statistics)
-             VALUES('conv-1','alice','reviewer','{\"last_activity\":45000}')",
+            "INSERT INTO sessions(session_key,user_id,provider_kind,initial_statistics)
+             VALUES('conv-1','alice','kernel','{\"last_activity\":45000}')",
             &[],
         )
         .await

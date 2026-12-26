@@ -11,22 +11,21 @@ pub use talos_config::{
 pub type TalosConfig = talos_config::Config;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(rename_all = "camelCase")]
 pub struct ModelListRequest {
     /// Omitted or null preserves the existing target selection.
-    #[serde(default, rename = "nodeId")]
-    #[ts(rename = "nodeId", optional)]
+    #[serde(default)]
+    #[ts(optional)]
     pub node_id: Option<String>,
-    /// Query a bound Agent by ID or discover a Provider by kind before creation. Supply at most one.
-    #[serde(default, rename = "agentId", skip_serializing_if = "Option::is_none")]
-    #[ts(rename = "agentId", optional)]
-    pub agent_id: Option<String>,
-    #[serde(
-        default,
-        rename = "providerKind",
-        skip_serializing_if = "Option::is_none"
-    )]
-    #[ts(rename = "providerKind", optional)]
+    /// Provider to inspect; mutually exclusive with `agent_id`. Omitted defaults to the Kernel Provider.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
     pub provider_kind: Option<crate::AgentProviderKind>,
+    /// Bound Agent to inspect; mutually exclusive with `provider_kind`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub agent_id: Option<String>,
     /// Force a fresh Provider probe and rewrite the persisted observation snapshot.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
@@ -76,7 +75,7 @@ pub struct ModelListResponse {
 
 impl ModelListResponse {
     pub fn resolve_catalog_selection(
-        agent_id: &str,
+        provider_kind: crate::AgentProviderKind,
         catalog: Self,
         selection: &ModelSelection,
     ) -> crate::TalosResult<Option<ModelInfo>> {
@@ -91,7 +90,7 @@ impl ModelListResponse {
                     "Model selection does not belong to the bound Agent Provider",
                 ));
             }
-            if crate::AgentProviderKind::is_session_agent_id(agent_id) {
+            if provider_kind != crate::AgentProviderKind::Kernel {
                 let invalid = |message| {
                     talos_error::TalosError::new(talos_error::ErrorCode::InvalidRequest, message)
                 };

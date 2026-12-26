@@ -54,22 +54,22 @@ async fn live_subscription_recovers_a_notice_published_after_a_newer_agent_fact(
         })
         .await
         .unwrap();
-    let (notice, _) = events
-        .append_notice(
-            talos_agent_api::TimelineSystemNotice {
-                identity: identity.clone(),
-                occurred_at: 11,
-                notice: talos_agent_api::AgentSystemNotice {
-                    level: talos_types::TalosTimelineNoticeLevel::Warning,
-                    content: talos_agent_api::SystemNoticeContent::Text(
-                        "Usage is delayed.".to_string(),
-                    ),
-                },
+    let notice = crate::test_support::publish_test_notice(
+        &store,
+        &events,
+        talos_agent_api::TimelineSystemNotice {
+            identity: identity.clone(),
+            occurred_at: 11,
+            notice: talos_agent_api::AgentSystemNotice {
+                level: talos_types::TalosTimelineNoticeLevel::Warning,
+                content: talos_agent_api::SystemNoticeContent::Text(
+                    "Usage is delayed.".to_string(),
+                ),
             },
-            None,
-        )
-        .await
-        .unwrap();
+        },
+        None,
+    )
+    .await;
     let progress = store
         .project_test_events(TestExecutionEvents::new(vec![AgentEvent {
             identity,
@@ -417,11 +417,14 @@ async fn automation_invalidation_is_session_scoped_and_does_not_consume_an_event
 }
 
 async fn publish_cleanup_blocker(
+    store: &SqliteSessionStore,
     events: &TimelineEventService,
     identity: &AgentTurnRef,
 ) -> talos_agent_api::TimelineEvent {
-    events
-        .publish_notice(talos_agent_api::TimelineSystemNotice {
+    crate::test_support::publish_test_notice(
+        store,
+        events,
+        talos_agent_api::TimelineSystemNotice {
             identity: identity.clone(),
             occurred_at: 11,
             notice: talos_agent_api::AgentSystemNotice {
@@ -434,9 +437,10 @@ async fn publish_cleanup_blocker(
                     .to_api_error(),
                 ),
             },
-        })
-        .await
-        .unwrap()
+        },
+        None,
+    )
+    .await
 }
 
 #[tokio::test]
@@ -462,7 +466,7 @@ async fn cleanup_blocker_interrupts_only_the_target_turn_observation() {
         })
         .await
         .unwrap();
-    let notice = publish_cleanup_blocker(&events, &identity).await;
+    let notice = publish_cleanup_blocker(&store, &events, &identity).await;
     for stream in [&mut finite, &mut session] {
         assert!(matches!(
             tokio::time::timeout(Duration::from_secs(2), stream.events.recv()).await.unwrap(),
@@ -520,7 +524,7 @@ async fn cleanup_blocker_replay_preserves_a_later_terminal_fact() {
     let (store, events, subscriptions) = fixture().await;
     let identity = AgentTurnRef::new("session-1", "turn-1");
     let admission = admit_empty_user_turn(&store, &identity, "message-1").await;
-    let warning = publish_cleanup_blocker(&events, &identity).await;
+    let warning = publish_cleanup_blocker(&store, &events, &identity).await;
     let terminal = finish(&store, &identity, admission, 12).await;
     let terminal_id = TimelineEventId::from_seq(terminal.event_seq).to_string();
     let mut stream = subscriptions
@@ -580,4 +584,189 @@ async fn finite_replay_closes_after_an_already_consumed_terminal_even_with_anoth
         Some(TimelineSubscriptionMessage::Closed(closed))
             if closed.reason == TimelineSubscriptionCloseReason::Completed
     ));
+}
+
+#[tokio::test]
+async fn lagged_subscriber_closes_and_recovers_in_committed_cursor_order() {
+    let (store, events, subscriptions) = fixture().await;
+    let identity = AgentTurnRef::new("session-1", "turn-1");
+    let admission = admit_empty_user_turn(&store, &identity, "message-1").await;
+    let mut seq = admission.events.last().unwrap().event.sequence;
+    let start_cursor = TimelineEventId::from_seq(admission.events.last().unwrap().event_seq);
+
+    let mut subscription = subscriptions
+        .subscribe(TimelineSubscribeCommand {
+            session_id: "session-1".into(),
+            turn_id: None,
+            after_event_id: Some(start_cursor.clone()),
+            replay_limit: 16,
+            close_when_idle: false,
+            close_on_terminal: false,
+        })
+        .await
+        .unwrap();
+
+    // Overflow the 1,024-capacity broadcast channel without draining `subscription.events`.
+    let batch = (0..1_100)
+        .map(|index| {
+            seq += 1;
+            AgentEvent {
+                identity: identity.clone(),
+                sequence: seq,
+                occurred_at: 20 + index,
+                payload: AgentEventPayload::MetricsUpdated(Default::default()),
+            }
+        })
+        .collect();
+    let committed = store
+        .project_test_events(TestExecutionEvents::new(batch))
+        .await
+        .unwrap();
+    let mut expected_seqs = Vec::with_capacity(committed.events.len());
+    for event in committed.events {
+        expected_seqs.push(event.event_seq);
+        events.publish_committed(vec![event]);
+    }
+
+    let mut closed_lagged = false;
+    let mut last_seen = start_cursor.to_string();
+    let mut received = Vec::new();
+    while let Some(message) =
+        tokio::time::timeout(Duration::from_secs(2), subscription.events.recv())
+            .await
+            .unwrap()
+    {
+        match message {
+            TimelineSubscriptionMessage::Event(event) => {
+                last_seen = event.event_id.clone();
+                received.push(event.event_seq);
+            }
+            TimelineSubscriptionMessage::Closed(closed) => {
+                assert_eq!(closed.reason, TimelineSubscriptionCloseReason::Lagged);
+                closed_lagged = true;
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert!(closed_lagged, "slow subscriber must receive Lagged close");
+
+    let mut cursor = Some(TimelineEventId::from(last_seen));
+    loop {
+        let recovered = subscriptions
+            .recover_timeline("session-1", cursor.as_ref(), 128)
+            .await
+            .unwrap();
+        for event in &recovered.replay.events {
+            received.push(event.event_seq);
+        }
+        match recovered.replay.next_cursor {
+            Some(next) => cursor = Some(TimelineEventId::from(next)),
+            None => break,
+        }
+    }
+    assert_eq!(received, expected_seqs);
+}
+
+#[tokio::test]
+async fn shared_automation_changes_deduplicate_broadcasts_and_distinguish_recreated_bindings() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("execution.sqlite");
+    let store = Arc::new(
+        talos_store::SqliteExecutionStore::open(&path)
+            .await
+            .unwrap(),
+    );
+    let pool = sqlx::SqlitePool::connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(path)
+            .foreign_keys(true),
+    )
+    .await
+    .unwrap();
+    let stopped = tokio_util::sync::CancellationToken::new();
+    let mut observer = super::SharedAutomationChanges::new(store.clone(), "s", stopped.clone())
+        .await
+        .unwrap();
+    let seed = "INSERT INTO automation_sessions(session_id,owner,context_json,coordinator_id)
+                 VALUES ('s','user','{}','peer');
+             INSERT INTO automation_definitions(id,session_id,kind,body)
+                 VALUES ('g','s','goal',json_object('id','g','sessionId','s','status','active','createdAt',123));";
+    sqlx::raw_sql(seed).execute(&pool).await.unwrap();
+    assert!(observer.observe(true).await.unwrap());
+    assert!(!observer.observe(false).await.unwrap());
+    // A peer can delete and recreate an identical definition between ticks.
+    sqlx::query("DELETE FROM automation_sessions WHERE session_id='s'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::raw_sql(seed).execute(&pool).await.unwrap();
+    assert!(observer.observe(false).await.unwrap());
+    assert!(!observer.observe(true).await.unwrap());
+    sqlx::query("DELETE FROM automation_definitions WHERE session_id='s'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(observer.observe(false).await.unwrap());
+    assert!(!observer.observe(false).await.unwrap());
+    stopped.cancel();
+    assert!(observer
+        .observe(true)
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::ServiceUnavailable));
+    assert!(
+        matches!(super::SharedAutomationChanges::new(store,"s",stopped).await,Err(error) if error.is_code(talos_error::ErrorCode::ServiceUnavailable))
+    );
+}
+
+#[tokio::test]
+async fn idle_subscription_closes_when_the_execution_host_stops() {
+    let (_store, events, subscriptions) = fixture().await;
+    let mut stream = subscriptions
+        .subscribe(TimelineSubscribeCommand {
+            session_id: "session-1".into(),
+            turn_id: None,
+            after_event_id: None,
+            replay_limit: 1,
+            close_when_idle: false,
+            close_on_terminal: false,
+        })
+        .await
+        .unwrap();
+    events.stopped.cancel();
+    assert!(matches!(
+        tokio::time::timeout(Duration::from_secs(2),stream.events.recv()).await.unwrap(),
+        Some(TimelineSubscriptionMessage::Closed(closed)) if closed.reason==TimelineSubscriptionCloseReason::ServerShutdown
+    ));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn shutdown_before_initial_turn_observation_is_not_lag() {
+    let (store, events, subscriptions) = fixture().await;
+    let identity = AgentTurnRef::new("session-1", "turn-1");
+    let admission = admit_empty_user_turn(&store, &identity, "message-1").await;
+    let mut stream = subscriptions
+        .subscribe(TimelineSubscribeCommand {
+            session_id: identity.session_id,
+            turn_id: Some(identity.turn_id),
+            after_event_id: Some(TimelineEventId::from_seq(
+                admission.events.last().unwrap().event_seq,
+            )),
+            replay_limit: 1,
+            close_when_idle: false,
+            close_on_terminal: true,
+        })
+        .await
+        .unwrap();
+    // The producer cannot run until this task yields. Its first read checks the live Turn.
+    events.stopped.cancel();
+    let Some(TimelineSubscriptionMessage::Closed(closed)) = stream.events.recv().await else {
+        panic!("expected a closed subscription");
+    };
+    assert_eq!(
+        closed.reason,
+        TimelineSubscriptionCloseReason::ServerShutdown
+    );
+    assert!(stream.events.recv().await.is_none());
 }

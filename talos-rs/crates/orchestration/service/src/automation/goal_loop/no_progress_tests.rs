@@ -195,3 +195,86 @@ async fn ending_a_model_decided_occurrence_without_a_decision_records_why_it_sto
     assert_eq!(task.stop_reason, Some(LoopStopReason::MissingDecision));
     assert_eq!(task.next_due_at, None);
 }
+
+#[tokio::test]
+async fn resumed_goal_completes_despite_late_no_progress_receipt() {
+    let (service, store) = fixture().await;
+    let db = store.automation_store();
+    let harness = service.automation_harness();
+    let (first, commit) = active_goal_turn(&service, &store).await;
+    harness
+        .user(
+            "alice",
+            AutomationAction::Goal {
+                action: GoalAction::Pause {
+                    goal_id: "g".into(),
+                },
+            },
+        )
+        .await
+        .unwrap();
+    let old = normal_end(&store, first, commit).await;
+    let resume = AutomationAction::Goal {
+        action: GoalAction::Resume {
+            goal_id: "g".into(),
+        },
+    };
+    assert!(service
+        .execute_automation(
+            &Actor::regular("bob"),
+            AutomationRequest {
+                session_id: "alice".into(),
+                action: resume.clone(),
+            }
+        )
+        .await
+        .is_err());
+    assert_eq!(
+        db.pending_settlements(Some("alice")).await.unwrap(),
+        vec![old.clone()]
+    );
+
+    // Resume without immediate dispatch to exercise the interval before admission.
+    harness.user("alice", resume).await.unwrap();
+    assert!(db
+        .pending_settlements(Some("alice"))
+        .await
+        .unwrap()
+        .is_empty());
+    let (second, commit) = admitted(
+        &service,
+        &store,
+        Some(AutomationTurnOrigin::Goal {
+            goal_id: "g".into(),
+            objective_revision: 1,
+        }),
+        crate::test_support::test_user_input("Resume Goal work"),
+    )
+    .await;
+    let commit = append_tool_call(&store, &second, commit, "automation").await;
+    harness
+        .model(AutomationModelRequest {
+            caller: caller(&store, &second).await,
+            call_id: "call".into(),
+            action: AutomationAction::Goal {
+                action: GoalAction::Complete {
+                    goal_id: "g".into(),
+                    objective_revision: 1,
+                    evidence: "Work finished".into(),
+                },
+            },
+        })
+        .await
+        .unwrap();
+
+    // Replay an old callback after evidence is committed but before the new terminal.
+    harness
+        .settle(&old, Some(&AgentRunMetrics::default()))
+        .await
+        .unwrap();
+    assert_eq!(db.goal("g").await.unwrap().status, GoalStatus::Active);
+    settle_with_tools(&service, &store, second, commit, 1).await;
+    let result = db.goal("g").await.unwrap();
+    assert_eq!(result.status, GoalStatus::Complete);
+    assert_eq!(result.completion_evidence.as_deref(), Some("Work finished"));
+}

@@ -1,4 +1,4 @@
-import { AppProtocol, TalosApiError } from "@talos/sdk-core";
+import { AppProtocol, type AppServerRequestOptions, TalosApiError } from "@talos/sdk-core";
 import {
   createDesktopMainAppServerBridge,
   type AppServerClientOptions,
@@ -14,10 +14,10 @@ export interface AppServerBridge {
   invoke<T>(
     method: AppProtocol.ClientMethod,
     params: unknown,
-    options?: { actorCredentials?: AppProtocol.ActorCredentials | null },
+    options?: AppServerRequestOptions,
   ): Promise<T>;
   onNotification(handler: (notification: AppProtocol.JsonRpcNotification) => void): () => void;
-  onEvent(handler: (event: AppProtocol.TimelineEvent) => void): () => void;
+  onEvent(handler: (event: AppProtocol.TimelineEvent, subscriptionId: string) => void): () => void;
   onSubscriptionTerminated(handler: (notification: AppProtocol.SubscriptionTerminatedNotification) => void): () => void;
   onError(handler: (error: Error) => void): () => void;
   onExit(handler: (status: { code: number | null; signal: NodeJS.Signals | null }) => void): () => void;
@@ -29,10 +29,10 @@ export interface AppServerBridge {
 
 export interface DesktopAppServerControllerOptions extends AppServerClientOptions {
   bridgeFactory?: (options: AppServerClientOptions) => AppServerBridge;
-  onActiveTurnChanged?: (notification: AppProtocol.SessionActiveTurnChangedNotification) => void;
-  onAutomationChanged?: (notification: AppProtocol.AutomationChangedNotification) => void;
-  onMessageQueueChanged?: (notification: AppProtocol.MessageQueueChangedNotification) => void;
-  onEvent?: (event: AppProtocol.TimelineEvent) => void;
+  onActiveTurnChanged?: (notification: AppProtocol.SubscribedActiveTurnChanged) => void;
+  onAutomationChanged?: (notification: AppProtocol.SubscribedAutomationChanged) => void;
+  onMessageQueueChanged?: (notification: AppProtocol.SubscribedMessageQueueChanged) => void;
+  onEvent?: (event: AppProtocol.TimelineEvent, subscriptionId: string) => void;
   onSubscriptionTerminated?: (notification: AppProtocol.SubscriptionTerminatedNotification) => void;
   onRuntimeState?: (state: TalosRuntimeState) => void;
   onServerRequest?: (request: AppProtocol.JsonRpcRequest) => unknown;
@@ -43,6 +43,8 @@ export interface DesktopAppServerControllerOptions extends AppServerClientOption
 }
 
 interface SubscriptionReplayState {
+  computerId?: string;
+  early: Array<{ id: string; deliver: (id: string) => void }>;
   userId: string | null;
   sessionId: string;
   turnId: string | null;
@@ -65,8 +67,7 @@ export class DesktopAppServerController {
   private subscriptionEpoch = 0;
   private subscriptionAccount?: { token: string; userId: string };
   private subscriptionAccountRequest?: { token: string; response: Promise<string> };
-  private readonly subscriptions = new Map<string, SubscriptionReplayState>();
-  private readonly sessionsByRendererId = new Map<string, string>();
+  private readonly subscriptions = new Set<SubscriptionReplayState>();
 
   constructor(private readonly options: DesktopAppServerControllerOptions) {}
 
@@ -98,7 +99,7 @@ export class DesktopAppServerController {
   async invoke<T>(
     method: AppProtocol.ClientMethod,
     params: unknown,
-    options?: { actorCredentials?: AppProtocol.ActorCredentials | null },
+    options?: AppServerRequestOptions,
   ): Promise<T> {
     const clearingAuth = method === "auth/logout" || method === "auth/session/clear";
     if (clearingAuth) this.clearSubscriptions();
@@ -111,21 +112,23 @@ export class DesktopAppServerController {
       ? await this.readSubscriptionAccount(bridge, options)
       : null;
 
-    const effectiveParams = method === "event/unsubscribe"
-      ? this.resolveUnsubscribeParams(params as AppProtocol.EventUnsubscribeRequest)
-      : params;
-    const previous = method === "event/subscribe" ? this.subscriptions.get((params as AppProtocol.SubscribeTimelineRequest).sessionId) : undefined;
-    const subscription = method === "event/subscribe" && epoch === this.subscriptionEpoch && this.bridge === bridge && !this.closed
-      ? this.beginSubscription(params as AppProtocol.SubscribeTimelineRequest, userId)
+    const cancelling = method === "event/unsubscribe"
+      ? [...this.subscriptions].find(item => item.rendererId === (params as AppProtocol.EventUnsubscribeRequest).subscriptionId)
       : undefined;
+    if (cancelling?.computerId !== undefined && options?.computerId !== undefined && cancelling.computerId !== options.computerId) {
+      throw new Error("Subscription belongs to a different Computer.");
+    }
+    const effectiveParams = cancelling ? { subscriptionId: cancelling.backendId } : params;
+    if (cancelling?.computerId) options = { ...options, computerId: cancelling.computerId };
+    const subscription = method === "event/subscribe" && epoch === this.subscriptionEpoch && this.bridge === bridge && !this.closed
+      ? this.beginSubscription(params as AppProtocol.SubscribeTimelineRequest, userId, options?.computerId)
+      : undefined;
+    if (method === "event/subscribe" && !subscription) throw new Error("Desktop subscription was cancelled.");
     let result: T;
     try {
       result = await bridge.invoke<T>(method, effectiveParams, options);
     } catch (error) {
-      if (subscription && this.subscriptions.get(subscription.sessionId) === subscription) {
-        if (previous) this.subscriptions.set(subscription.sessionId, previous);
-        else this.subscriptions.delete(subscription.sessionId);
-      }
+      if (subscription) this.subscriptions.delete(subscription);
       throw error;
     }
     const current = !this.closed && this.bridge === bridge && epoch === this.subscriptionEpoch;
@@ -141,15 +144,15 @@ export class DesktopAppServerController {
     if (method === "auth/session/read" && current) {
       this.retainAccountSubscriptions((result as AppProtocol.AuthSessionReadResponse).session?.user.user_id ?? null);
     }
-    if (subscription && this.subscriptions.get(subscription.sessionId) === subscription) {
-      if (previous?.rendererId) this.sessionsByRendererId.delete(previous.rendererId);
-      subscription.rendererId = (result as AppProtocol.SubscribeTimelineResponse).subscriptionId;
-      subscription.backendId = subscription.rendererId;
-      this.sessionsByRendererId.set(subscription.rendererId, subscription.sessionId);
+    if (subscription) {
+      const id = (result as AppProtocol.SubscribeTimelineResponse).subscriptionId;
+      if (!current || !this.subscriptions.has(subscription)) {
+        if (!this.closed && this.bridge === bridge) void bridge.invoke("event/unsubscribe", { subscriptionId: id }, options).catch(() => undefined);
+        throw new Error("Desktop subscription was cancelled.");
+      }
+      this.bindSubscription(subscription, id);
     }
-    if (method === "event/unsubscribe") {
-      this.forgetSubscription((params as AppProtocol.EventUnsubscribeRequest).subscriptionId);
-    }
+    if (cancelling) this.subscriptions.delete(cancelling);
     return result;
   }
 
@@ -173,25 +176,31 @@ export class DesktopAppServerController {
     bridge.onNotification((notification) => {
       if (this.bridge !== bridge) return;
       if (notification.method === "session/activeTurnChanged") {
-        const change = notification.params as AppProtocol.SessionActiveTurnChangedNotification;
-        if (this.subscriptions.has(change.sessionId)) this.options.onActiveTurnChanged?.(change);
+        const change = notification.params as AppProtocol.SubscribedActiveTurnChanged;
+        this.dispatch(change.sessionId, change.subscriptionId, subscriptionId => this.options.onActiveTurnChanged?.({ ...change, subscriptionId }));
         return;
       }
       if (notification.method === "automation/changed") {
-        const change = notification.params as AppProtocol.AutomationChangedNotification;
-        if (this.subscriptions.has(change.sessionId)) this.options.onAutomationChanged?.(change);
+        const change = notification.params as AppProtocol.SubscribedAutomationChanged;
+        this.dispatch(change.sessionId, change.subscriptionId, subscriptionId => this.options.onAutomationChanged?.({ ...change, subscriptionId }));
         return;
       }
       if (notification.method === "messageQueue/changed") {
-        const change = notification.params as AppProtocol.MessageQueueChangedNotification;
-        if (this.subscriptions.has(change.sessionId)) this.options.onMessageQueueChanged?.(change);
+        const change = notification.params as AppProtocol.SubscribedMessageQueueChanged;
+        this.dispatch(change.sessionId, change.subscriptionId, subscriptionId => this.options.onMessageQueueChanged?.({ ...change, subscriptionId }));
         return;
       }
       // Computer registration describes cloud reachability, not this local
       // process or its stdio transport. Its failures are reported by the native
       // registration owner; neither failure nor recovery changes runtime health.
     });
-    bridge.onEvent((event) => { if (this.bridge === bridge) this.handleEvent(event); });
+    bridge.onEvent((event, id) => {
+      if (this.bridge !== bridge) return;
+      this.dispatch(event.event.data.identity.sessionId, id, (rendererId, subscription) => {
+        subscription.lastEventId = event.eventId;
+        this.options.onEvent?.(event, rendererId);
+      });
+    });
     bridge.onSubscriptionTerminated((notification) => { if (this.bridge === bridge) this.handleSubscriptionTerminated(notification); });
     bridge.onError((error) => { if (this.bridge === bridge) this.handleError(error); });
     const version = versionBlockReader(block => {
@@ -223,22 +232,32 @@ export class DesktopAppServerController {
       : this.options);
   }
 
-  private handleEvent(event: AppProtocol.TimelineEvent): void {
-    const subscription = this.subscriptions.get(event.event.data.identity.sessionId);
-    if (!subscription) return;
-    subscription.lastEventId = event.eventId;
-    this.options.onEvent?.(event);
+  private dispatch(sessionId: string, id: string, deliver: (rendererId: string, subscription: SubscriptionReplayState) => void): void {
+    if (!id) return;
+    for (const subscription of this.subscriptions) {
+      if (subscription.sessionId !== sessionId) continue;
+      if (subscription.backendId === null) {
+        // Replay may precede its RPC response. Only that response identifies the recipient.
+        subscription.early.push({ id, deliver: rendererId => deliver(rendererId, subscription) });
+      } else if (subscription.backendId === id && subscription.rendererId !== null) {
+        deliver(subscription.rendererId, subscription);
+      }
+    }
+  }
+
+  private bindSubscription(subscription: SubscriptionReplayState, id: string): void {
+    subscription.rendererId ??= id;
+    subscription.backendId = id;
+    for (const pending of subscription.early.splice(0)) {
+      if (!this.subscriptions.has(subscription)) break;
+      if (pending.id === id) pending.deliver(subscription.rendererId);
+    }
   }
 
   private handleSubscriptionTerminated(notification: AppProtocol.SubscriptionTerminatedNotification): void {
-    const subscription = this.subscriptions.get(notification.sessionId);
-    if (!subscription) return;
-    if (subscription.backendId !== null && subscription.backendId !== notification.subscriptionId) return;
-    this.subscriptions.delete(notification.sessionId);
-    if (subscription.rendererId) this.sessionsByRendererId.delete(subscription.rendererId);
-    this.options.onSubscriptionTerminated?.({
-      ...notification,
-      subscriptionId: subscription.rendererId ?? notification.subscriptionId,
+    this.dispatch(notification.sessionId, notification.subscriptionId, (subscriptionId, subscription) => {
+      this.subscriptions.delete(subscription);
+      this.options.onSubscriptionTerminated?.({ ...notification, subscriptionId });
     });
   }
 
@@ -246,16 +265,15 @@ export class DesktopAppServerController {
     console.error("App-server transport failed:", error);
     const message = "The app-server event stream failed. Please reconnect.";
     this.publishRuntimeState({ kind: "error", message, error: error instanceof TalosApiError ? error.apiError : null });
-    for (const subscription of [...this.subscriptions.values()]) {
-      if (subscription.rendererId === null) { this.subscriptions.delete(subscription.sessionId); continue; }
-      this.handleSubscriptionTerminated({
-        subscriptionId: subscription.backendId ?? subscription.rendererId,
+    for (const subscription of [...this.subscriptions]) {
+      this.subscriptions.delete(subscription);
+      if (subscription.rendererId !== null) this.options.onSubscriptionTerminated?.({
+        subscriptionId: subscription.rendererId,
         sessionId: subscription.sessionId,
         reason: "interrupted",
         message,
       });
     }
-    this.sessionsByRendererId.clear();
   }
 
   private handleServerRequest(request: AppProtocol.JsonRpcRequest): unknown {
@@ -323,8 +341,13 @@ export class DesktopAppServerController {
     }
     for (const subscription of subscriptions) {
       if (subscription.rendererId === null) continue;
-      if (this.closed || this.bridge !== bridge || this.subscriptions.get(subscription.sessionId) !== subscription) return;
+      if (this.closed || this.bridge !== bridge || !this.subscriptions.has(subscription)) return;
       subscription.backendId = null;
+      subscription.early.length = 0;
+      const options: AppServerRequestOptions = {
+        ...(subscription.computerId ? { computerId: subscription.computerId } : {}),
+        actorCredentials: session ? { credential: { type: "existing_session_token", token: session.access_token } } : null,
+      };
       const response = await bridge.invoke<AppProtocol.SubscribeTimelineResponse>(
         "event/subscribe",
         {
@@ -335,18 +358,20 @@ export class DesktopAppServerController {
           closeWhenIdle: subscription.closeWhenIdle,
           closeOnTerminal: subscription.closeOnTerminal,
         } satisfies AppProtocol.SubscribeTimelineRequest,
-        { actorCredentials: session ? { credential: { type: "existing_session_token", token: session.access_token } } : null },
+        options,
       );
-      if (this.closed || this.bridge !== bridge || this.subscriptionEpoch !== epoch) return;
-      if (this.subscriptions.get(subscription.sessionId) === subscription) {
-        subscription.backendId = response.subscriptionId;
+      if (this.closed || this.bridge !== bridge) return;
+      if (this.subscriptionEpoch !== epoch || !this.subscriptions.has(subscription)) {
+        void bridge.invoke("event/unsubscribe", { subscriptionId: response.subscriptionId }, options).catch(() => undefined);
+        return;
       }
+      this.bindSubscription(subscription, response.subscriptionId);
     }
   }
 
   private async readSubscriptionAccount(
     bridge: AppServerBridge,
-    options?: { actorCredentials?: AppProtocol.ActorCredentials | null },
+    options?: AppServerRequestOptions,
   ): Promise<string> {
     const token = options?.actorCredentials?.credential.token;
     if (token && this.subscriptionAccount?.token === token) return this.subscriptionAccount.userId;
@@ -368,9 +393,12 @@ export class DesktopAppServerController {
   private beginSubscription(
     params: AppProtocol.SubscribeTimelineRequest,
     userId: string | null,
+    computerId?: string,
   ): SubscriptionReplayState {
     const subscription: SubscriptionReplayState = {
       userId,
+      computerId,
+      early: [],
       sessionId: params.sessionId,
       turnId: params.turnId ?? null,
       rendererId: null,
@@ -380,18 +408,8 @@ export class DesktopAppServerController {
       closeWhenIdle: params.closeWhenIdle ?? null,
       closeOnTerminal: params.closeOnTerminal ?? null,
     };
-    this.subscriptions.set(params.sessionId, subscription);
+    this.subscriptions.add(subscription);
     return subscription;
-  }
-
-  private forgetSubscription(subscriptionId: string): void {
-    const sessionId = this.sessionsByRendererId.get(subscriptionId);
-    if (!sessionId) {
-      return;
-    }
-    this.sessionsByRendererId.delete(subscriptionId);
-    if (this.subscriptions.get(sessionId)?.rendererId !== subscriptionId) return;
-    this.subscriptions.delete(sessionId);
   }
 
   private clearSubscriptions(): void {
@@ -400,7 +418,6 @@ export class DesktopAppServerController {
     this.subscriptionEpoch += 1;
     const subscriptions = [...this.subscriptions.values()];
     this.subscriptions.clear();
-    this.sessionsByRendererId.clear();
     for (const subscription of subscriptions) {
       if (subscription.rendererId !== null) this.options.onSubscriptionTerminated?.({ subscriptionId: subscription.rendererId, sessionId: subscription.sessionId, reason: "interrupted", message: "The subscription was closed because the desktop account or lifecycle changed." });
     }
@@ -408,18 +425,6 @@ export class DesktopAppServerController {
 
   private retainAccountSubscriptions(userId: string | null): void {
     if ([...this.subscriptions.values()].some((subscription) => subscription.userId !== userId)) this.clearSubscriptions();
-  }
-
-  private resolveUnsubscribeParams(
-    params: AppProtocol.EventUnsubscribeRequest,
-  ): AppProtocol.EventUnsubscribeRequest {
-    const sessionId = this.sessionsByRendererId.get(params.subscriptionId);
-    const currentSubscriptionId = sessionId
-      ? this.subscriptions.get(sessionId)?.backendId
-      : undefined;
-    return {
-      subscriptionId: currentSubscriptionId ?? params.subscriptionId,
-    };
   }
 
   private emitRuntimeState(kind: TalosRuntimeState["kind"], message: string | null): void {

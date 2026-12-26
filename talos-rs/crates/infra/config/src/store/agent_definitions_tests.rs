@@ -106,7 +106,7 @@ fn content_revision_ignores_yaml_format_and_explicit_defaults() {
     )
     .unwrap();
     let handwritten: AgentDefinitionConfig = serde_yaml::from_str(
-        "id: 'reviewer' # Existing hand-written entry\nconversation_session_id: \"session\"\nenabled: true\nprovider: null\nrevision: 92\ndescription: 'Review'\n",
+        "id: 'reviewer' # Existing hand-written entry\nconversation_session_id: \"session\"\nenabled: true\nprovider: null\ndescription: 'Review'\n",
     ).unwrap();
     let revision = compact.content_revision().unwrap();
     assert!((1..=(1 << 53) - 1).contains(&revision));
@@ -114,4 +114,15 @@ fn content_revision_ignores_yaml_format_and_explicit_defaults() {
     let mut edited = handwritten;
     edited.description = Some("Inspect".into());
     assert_ne!(edited.content_revision().unwrap(), revision);
+}
+
+#[test]
+fn runtime_rejects_persisted_agent_revision_without_rewriting_yaml() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("talos.yaml");
+    let original = "agent:\n  agents:\n    - id: reviewer\n      revision: 92\n";
+    std::fs::write(&path, original).unwrap();
+    let store = YamlConfigStore::new(path.clone());
+    assert!(store.load_agent_definitions_raw().is_err());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), original);
 }

@@ -2,8 +2,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use talos_app_protocol::requests::{ActorCredential, ActorCredentials};
+use talos_auth::Actor;
 use talos_auth::{AuthService, CloudSessionCache, RequestIdentity};
-use talos_service::{AccountService, Actor};
+use talos_gateway::Gateway;
 
 use crate::application::ApplicationResult;
 
@@ -17,14 +18,14 @@ pub trait ActorCredentialValidator: Send + Sync {
 #[derive(Clone)]
 pub struct AuthServiceCredentialValidator {
     auth_service: Arc<dyn AuthService>,
-    account: AccountService,
+    gateway: Arc<Gateway>,
 }
 
 impl AuthServiceCredentialValidator {
-    pub fn new(auth_service: Arc<dyn AuthService>, account: AccountService) -> Self {
+    pub fn new(auth_service: Arc<dyn AuthService>, gateway: Arc<Gateway>) -> Self {
         Self {
             auth_service,
-            account,
+            gateway,
         }
     }
 
@@ -33,7 +34,7 @@ impl AuthServiceCredentialValidator {
         token: &str,
         identity: &RequestIdentity,
     ) -> ApplicationResult<Actor> {
-        self.account
+        self.gateway
             .record_verified_access_token_use(token, CloudSessionCache::now_ms())
             .map_err(|error| {
                 talos_logging::report_error(&error);
@@ -43,14 +44,14 @@ impl AuthServiceCredentialValidator {
     }
 
     pub fn with_cloud_session_cache(self, cache: CloudSessionCache) -> Self {
-        self.account
+        self.gateway
             .set_cloud_session_cache(cache)
             .expect("cloud session cache should configure");
         self
     }
 
     pub fn with_cloud_session_touch_interval_ms(self, interval_ms: i64) -> Self {
-        self.account
+        self.gateway
             .set_cloud_session_touch_interval_ms(interval_ms)
             .expect("cloud session touch interval should configure");
         self
@@ -80,7 +81,7 @@ impl ActorCredentialValidator for AuthServiceCredentialValidator {
                                 | talos_error::ErrorCode::PermissionDenied
                         ) {
                             if let Err(cleanup_error) = self
-                                .account
+                                .gateway
                                 .clear_rejected_access_token(token, CloudSessionCache::now_ms())
                             {
                                 talos_logging::report_error(&cleanup_error);

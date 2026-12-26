@@ -5,13 +5,16 @@ use crate::{
 use axum::extract::ws::{Message, WebSocket};
 use futures_util::{SinkExt, StreamExt};
 use std::{
+    future::Future,
+    pin::Pin,
     sync::atomic::{AtomicU64, Ordering},
     time::Duration,
 };
 use talos_app_protocol::relay::{
-    negotiate_relay_handshake, HostToRelay, RelayLane, RelayToHost, RELAY_MAX_FRAME_BYTES,
+    HostToRelay, RelayLane, RelayToHost, RELAY_MAX_FRAME_BYTES, RELAY_VERSION,
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
+use tokio::sync::mpsc::error::TrySendError;
 use tokio_util::sync::CancellationToken;
 
 impl RelayServer {
@@ -47,32 +50,16 @@ impl RelayServer {
                 return Err(err);
             }
         };
-        let HostToRelay::Hello {
-            version,
-            min_version,
-            auth,
-            supported_capabilities,
-            required_capabilities,
-            ..
-        } = hello_frame
-        else {
+        let HostToRelay::Hello { version, auth, .. } = hello_frame else {
             let err = invalid("Product relay authentication is required.");
             send_handshake_error(&mut socket, &err).await;
             return Err(err);
         };
-        let negotiated = match negotiate_relay_handshake(
-            &self.handshake_policy,
-            version,
-            min_version,
-            &supported_capabilities,
-            &required_capabilities,
-        ) {
-            Ok(negotiated) => negotiated,
-            Err(err) => {
-                send_handshake_error(&mut socket, &err).await;
-                return Err(err);
-            }
-        };
+        if version != RELAY_VERSION {
+            let err = invalid("Unsupported product relay version.");
+            send_handshake_error(&mut socket, &err).await;
+            return Err(err);
+        }
         let guard = self.inner.authority.lock_lifecycle(&auth.node_id).await;
         let principal = self.inner.authority.revalidate_connection(&auth).await?;
         let lifetime = principal.cancellation;
@@ -83,7 +70,7 @@ impl RelayServer {
                 "Product relay lease has expired.",
             ));
         }
-        let (connection, receivers) = Connection::new(auth, negotiated.clone());
+        let (connection, receivers) = Connection::new(auth);
         let previous = {
             let mut connections = self.inner.connections.write().await;
             let previous = connections.insert(connection.auth.node_id.clone(), connection.clone());
@@ -101,8 +88,7 @@ impl RelayServer {
             .send(
                 RelayLane::Control,
                 RelayToHost::Ready {
-                    version: negotiated.version,
-                    agreed_capabilities: negotiated.agreed_capabilities,
+                    version: RELAY_VERSION,
                 },
             )
             .await?;
@@ -183,15 +169,18 @@ impl RelayServer {
             let mut current_deadline = *deadline_rx.borrow_and_update();
             let sleep = tokio::time::sleep_until(current_deadline);
             tokio::pin!(sleep);
+            let mut revalidating: Option<
+                Pin<
+                    Box<
+                        dyn Future<Output = TalosResult<crate::authority::RelayLeasePrincipal>>
+                            + Send
+                            + '_,
+                    >,
+                >,
+            > = None;
             loop {
                 tokio::select! {
                     biased;
-                    () = &mut sleep => {
-                        return Err(TalosError::new(
-                            ErrorCode::ResourceExpired,
-                            "Product relay lease has expired.",
-                        ));
-                    }
                     changed = deadline_rx.changed() => {
                         match changed {
                             Ok(()) => {
@@ -204,12 +193,28 @@ impl RelayServer {
                             Err(_) => return Ok(()),
                         }
                     }
-                    _ = fallback.tick() => {
-                        let principal = self
-                            .inner
-                            .authority
-                            .revalidate_connection(&connection.auth)
-                            .await?;
+                    () = &mut sleep => {
+                        // Recheck the watch value before expiring so a renewal committed
+                        // just as the timer fired keeps the connection alive.
+                        let latest_deadline = *deadline_rx.borrow_and_update();
+                        if latest_deadline > tokio::time::Instant::now() {
+                            current_deadline = latest_deadline;
+                            sleep.as_mut().reset(current_deadline);
+                            continue;
+                        }
+                        return Err(TalosError::new(
+                            ErrorCode::ResourceExpired,
+                            "Product relay lease has expired.",
+                        ));
+                    }
+                    result = async {
+                        match revalidating.as_mut() {
+                            Some(fut) => fut.await,
+                            None => std::future::pending().await,
+                        }
+                    }, if revalidating.is_some() => {
+                        revalidating = None;
+                        let principal = result?;
                         let next_deadline = *principal.deadline.borrow();
                         if next_deadline <= tokio::time::Instant::now() {
                             return Err(TalosError::new(
@@ -217,10 +222,17 @@ impl RelayServer {
                                 "Product relay lease has expired.",
                             ));
                         }
-                        if next_deadline != current_deadline {
-                            current_deadline = next_deadline;
+                        let latest_deadline = *deadline_rx.borrow_and_update();
+                        let effective = next_deadline.max(latest_deadline);
+                        if effective != current_deadline {
+                            current_deadline = effective;
                             sleep.as_mut().reset(current_deadline);
                         }
+                    }
+                    _ = fallback.tick(), if revalidating.is_none() => {
+                        revalidating = Some(Box::pin(
+                            self.inner.authority.revalidate_connection(&connection.auth),
+                        ));
                     }
                 }
             }
@@ -340,14 +352,20 @@ async fn dispatch(connection: &Connection, frame: HostToRelay) -> TalosResult<()
                     .sender
                     .as_ref()
                     .ok_or_else(|| invalid("Product relay data arrived after end of stream."))?;
-                sender
-                    .try_send(Chunk::Data {
-                        sequence,
-                        bytes: data.into(),
-                    })
-                    .map_err(|_| {
-                        invalid("Product relay stream exceeded its bounded receive queue.")
-                    })?;
+                match sender.try_send(Chunk::Data {
+                    sequence,
+                    bytes: data.into(),
+                }) {
+                    Ok(()) => {}
+                    // A disconnected response reader only cancels its own upload.
+                    // The stream owner sends Cancel and removes the stream.
+                    Err(TrySendError::Closed(_)) => stream.cancel.cancel(),
+                    Err(TrySendError::Full(_)) => {
+                        return Err(invalid(
+                            "Product relay stream exceeded its bounded receive queue.",
+                        ))
+                    }
+                }
                 Ok(())
             }
             HostToRelay::Window { acknowledged, .. } => {
@@ -400,4 +418,56 @@ async fn send_handshake_error(socket: &mut WebSocket, error: &TalosError) {
             tokio::time::timeout(Duration::from_secs(2), socket.send(Message::Text(payload))).await;
     }
     let _ = tokio::time::timeout(Duration::from_millis(250), socket.close()).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn closed_response_reader_cancels_only_that_stream_without_protocol_failure() {
+        let (connection, mut receivers) = Connection::new(talos_types::ConnectionAuth {
+            node_id: "host".into(),
+            token: "lease".into(),
+        });
+        let (closed, _reply, body) = state::Stream::new();
+        let (live, _reply2, mut sibling) = state::Stream::new();
+        drop(body);
+        for (stream_id, stream) in [(1, closed.clone()), (2, live.clone())] {
+            stream.started.store(true, Ordering::Release);
+            connection.streams.lock().await.insert(stream_id, stream);
+            dispatch(
+                &connection,
+                HostToRelay::Data {
+                    stream_id,
+                    sequence: 1,
+                    data: vec![1],
+                },
+            )
+            .await
+            .unwrap();
+        }
+        assert!(closed.cancel.is_cancelled());
+        assert!(!live.cancel.is_cancelled());
+        assert!(matches!(
+            sibling.recv().await,
+            Some(Chunk::Data { sequence: 1, .. })
+        ));
+        assert!(receivers.lanes[0].try_recv().is_err());
+        dispatch(
+            &connection,
+            HostToRelay::Data {
+                stream_id: 2,
+                sequence: 1,
+                data: vec![1],
+            },
+        )
+        .await
+        .unwrap();
+        assert!(live.cancel.is_cancelled());
+        assert!(
+            matches!(receivers.lanes[0].recv().await, Some(RelayToHost::Failure { stream_id:2, error }) if error.code == ErrorCode::InvalidRequest)
+        );
+        assert!(!connection.cancel.is_cancelled());
+    }
 }

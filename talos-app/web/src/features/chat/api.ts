@@ -61,8 +61,9 @@ export async function listModels(
   refresh?: boolean,
 ) {
   const client = nodeId ? await getTalosClient({ nodeId, service: "models" }) : getTalosClient();
+  const target = agentId ? { agentId } : providerKind ? { providerKind } : {};
   return agentId || providerKind || refresh
-    ? client.models.list({ agentId, providerKind, ...(refresh ? { refresh: true } : {}) })
+    ? client.models.list({ ...target, ...(refresh ? { refresh: true } : {}) })
     : client.models.list();
 }
 
@@ -78,12 +79,11 @@ export async function listSessions(nodeId?: string) {
 export async function getSession(
   sessionId: string,
   computerId?: string,
-  options: Pick<AppProtocol.SessionGetRequest, "includeAgentIdentity" | "passive"> = {},
+  options: Pick<AppProtocol.SessionGetRequest, "passive"> = {},
 ) {
   return (await readOnlyClient(sessionId, computerId)).sessions.get({
     sessionId,
     ...(options.passive && { passive: true }),
-    ...(options.includeAgentIdentity ? { includeAgentIdentity: true } : {}),
   });
 }
 

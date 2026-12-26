@@ -61,6 +61,14 @@ pub trait SessionStore: Send + Sync {
         Ok(false)
     }
 
+    /// Looks up the owning `(agent_id, retired)` for a primary `conversation_session_id`.
+    async fn find_agent_conversation(
+        &self,
+        _session_id: &str,
+    ) -> TalosResult<Option<(String, bool)>> {
+        Ok(None)
+    }
+
     /// Original filesystem namespace, independently of the current business actor.
     /// A claimed Session may retain its original filesystem namespace.
     /// None means the namespace is the original SessionRecord.user_id.
@@ -110,7 +118,7 @@ impl SqliteSessionStore {
             .str("user_id", &record.user_id)
             .str("source_type", record.source_type.as_str())
             .str("source_provider", record.source_provider.as_str())
-            .str("agent_id", &record.agent_id)
+            .str("provider_kind", record.provider_kind.as_str())
             .opt_str("tree_root_session_id", record.tree_root_session_id.clone())
             .num("created_at", record.created_at)
             .str("workspace_id", &record.workspace_id)
@@ -152,12 +160,37 @@ impl SqliteSessionStore {
 #[async_trait]
 impl SessionStore for SqliteSessionStore {
     async fn is_agent_conversation(&self, record: &SessionRecord) -> TalosResult<bool> {
+        let root_id = record.tree_root_session_id.as_deref().unwrap_or(&record.id);
         self.storage
             .exists(
-                "SELECT 1 FROM agents WHERE pending=0 AND agent_id=? AND conversation_session_id=? LIMIT 1",
-                &[&record.agent_id, &record.id],
+                "SELECT 1 FROM agents WHERE pending=0 AND conversation_session_id=? LIMIT 1",
+                &[root_id],
             )
             .await
+    }
+
+    async fn find_agent_conversation(
+        &self,
+        session_id: &str,
+    ) -> TalosResult<Option<(String, bool)>> {
+        let Some(row) = self
+            .storage
+            .query_opt(
+                "SELECT agent_id, retired FROM agents WHERE pending=0 AND conversation_session_id=? LIMIT 1",
+                &[session_id],
+            )
+            .await?
+        else {
+            return Ok(None);
+        };
+        let agent_id = row.get_string("agent_id").ok_or_else(|| {
+            TalosError::new(
+                talos_error::ErrorCode::InternalError,
+                "Stored agent conversation binding is missing agent_id.",
+            )
+        })?;
+        let retired = row.get_i64("retired").unwrap_or_default() != 0;
+        Ok(Some((agent_id, retired)))
     }
 
     async fn get_workspace_user_id(&self, session_id: &str) -> TalosResult<Option<String>> {
@@ -209,6 +242,43 @@ impl SessionStore for SqliteSessionStore {
         let row = Self::session_row(record, workspace_owner)?;
         let (sql, params) = row.build_insert("sessions", SESSION_UPSERT_SUFFIX);
         let mut transaction = self.storage.begin_transaction().await?;
+        if record.tree_root_session_id.is_none() {
+            match record.bound_agent_id.as_deref() {
+                None => {
+                    if transaction
+                        .exists(
+                            "SELECT 1 FROM agents WHERE pending=0 AND conversation_session_id=?",
+                            &[&record.id],
+                        )
+                        .await?
+                    {
+                        transaction.rollback().await?;
+                        return Err(TalosError::new(
+                            talos_error::ErrorCode::InvalidRequest,
+                            "Session ID is reserved for a dedicated Agent conversation.",
+                        ));
+                    }
+                }
+                Some(agent_id) => {
+                    // A local definition alone cannot establish ownership. Reads derive
+                    // this identity from the same published row, including after restart.
+                    if !transaction
+                        .exists(
+                            "SELECT 1 FROM agents WHERE pending=0 AND retired=0
+                             AND agent_id=? AND conversation_session_id=?",
+                            &[agent_id, &record.id],
+                        )
+                        .await?
+                    {
+                        transaction.rollback().await?;
+                        return Err(TalosError::new(
+                            talos_error::ErrorCode::InvalidRequest,
+                            "Agent requires its fixed conversation session ID.",
+                        ));
+                    }
+                }
+            }
+        }
         if let Some(id) = record.project_id.as_deref() {
             if !transaction
                 .exists(
@@ -224,7 +294,16 @@ impl SessionStore for SqliteSessionStore {
                 ));
             }
         }
-        let inserted = transaction.execute(&sql, &params).await?;
+        let inserted = transaction.execute(&sql, &params).await.map_err(|error| {
+            if error.to_string().contains("UNIQUE constraint failed") {
+                TalosError::new(
+                    talos_error::ErrorCode::Conflict,
+                    "Agent already has a bound primary conversation.",
+                )
+            } else {
+                error
+            }
+        })?;
         if inserted == 0 {
             return Err(TalosError::new(
                 talos_error::ErrorCode::AlreadyExists,
@@ -262,8 +341,9 @@ impl SessionStore for SqliteSessionStore {
             .collect::<Vec<_>>();
         let placeholders = vec!["?"; keys.len()].join(",");
         let sql = format!(
-            "SELECT {} FROM sessions WHERE session_key IN ({placeholders}) AND settings IS NOT NULL",
-            record::SESSION_COLUMNS
+            "SELECT {} FROM sessions {} WHERE sessions.session_key IN ({placeholders}) AND sessions.settings IS NOT NULL",
+            record::SESSION_COLUMNS,
+            record::SESSION_AGENT_JOIN
         );
         let mut saved = std::collections::HashMap::new();
         for row in tx.query(&sql, &keys).await? {
@@ -281,7 +361,8 @@ impl SessionStore for SqliteSessionStore {
             }
             if let Some(existing) = saved.get(&child.id) {
                 if existing.tree_root_session_id != child.tree_root_session_id
-                    || existing.agent_id != child.agent_id
+                    || existing.provider_kind != child.provider_kind
+                    || existing.bound_agent_id != child.bound_agent_id
                     || existing.user_id != root.user_id
                     || existing.workspace_id != root.workspace_id
                     || existing.project_id != root.project_id
@@ -321,7 +402,11 @@ impl SessionStore for SqliteSessionStore {
         filter_query.limit = None;
         filter_query.offset = None;
         filter_query.after = None;
-        let mut sql = format!("SELECT {} FROM sessions", record::HYDRATED_SESSION_SELECT);
+        let mut sql = format!(
+            "SELECT {} FROM sessions {}",
+            record::HYDRATED_SESSION_SELECT,
+            record::SESSION_AGENT_JOIN
+        );
         let mut params = Vec::new();
         append_session_filters(&filter_query, &mut sql, &mut params);
         sql.push_str(" AND sessions.retired = 0");
@@ -447,13 +532,14 @@ impl SessionStore for SqliteSessionStore {
         query: &SessionQuery,
     ) -> TalosResult<Vec<(SessionBinding, String)>> {
         let mut sql = format!(
-            "SELECT {},COALESCE(workspace_user_id,user_id) AS namespace FROM sessions",
-            record::SESSION_COLUMNS
+            "SELECT {},COALESCE(sessions.workspace_user_id,sessions.user_id) AS namespace FROM sessions {}",
+            record::SESSION_COLUMNS,
+            record::SESSION_AGENT_JOIN
         );
         let mut params = Vec::new();
         append_session_filters(query, &mut sql, &mut params);
         if query.limit.is_some() || query.offset.is_some() || query.after.is_some() {
-            sql.push_str(" ORDER BY created_at DESC, session_key ASC");
+            sql.push_str(" ORDER BY sessions.created_at DESC, sessions.session_key ASC");
         }
         if let Some(limit) = query.limit {
             sql.push_str(" LIMIT ?");
@@ -491,7 +577,10 @@ impl SessionStore for SqliteSessionStore {
             return Ok(self.list_session_records(&count_query).await?.len());
         }
 
-        let mut sql = "SELECT COUNT(*) as total FROM sessions".to_string();
+        let mut sql = format!(
+            "SELECT COUNT(*) as total FROM sessions {}",
+            record::SESSION_AGENT_JOIN
+        );
         let mut params = Vec::new();
         append_session_filters(query, &mut sql, &mut params);
 
@@ -507,6 +596,12 @@ impl SessionStore for SqliteSessionStore {
 
     async fn delete_session_record(&self, session_id: &str) -> TalosResult<bool> {
         let mut transaction = self.storage.begin_transaction().await?;
+        transaction
+            .execute(
+                "DELETE FROM native_session_bindings WHERE session_id = ?",
+                &[session_id],
+            )
+            .await?;
         let retired = transaction
             .execute(
                 "UPDATE sessions
@@ -527,6 +622,15 @@ impl SessionStore for SqliteSessionStore {
 
     async fn discard_unstarted_session(&self, session_id: &str) -> TalosResult<bool> {
         let mut transaction = self.storage.begin_transaction().await?;
+        transaction
+            .execute(
+                "DELETE FROM native_session_bindings
+                 WHERE session_id = ?1
+                   AND NOT EXISTS (SELECT 1 FROM sessions AS child
+                                   WHERE child.tree_root_session_id = ?1 AND child.session_key <> ?1)",
+                &[session_id],
+            )
+            .await?;
         let retired = transaction
             .execute(
                 "UPDATE sessions
@@ -552,6 +656,14 @@ impl SessionStore for SqliteSessionStore {
 
     async fn delete_session_tree(&self, tree_root_session_id: &str) -> TalosResult<bool> {
         let mut transaction = self.storage.begin_transaction().await?;
+        transaction
+            .execute(
+                "DELETE FROM native_session_bindings
+                 WHERE session_id = ?1
+                    OR session_id IN (SELECT session_key FROM sessions WHERE tree_root_session_id = ?1)",
+                &[tree_root_session_id],
+            )
+            .await?;
         let retired = transaction
             .execute(
                 "UPDATE sessions
@@ -578,7 +690,7 @@ const SESSION_UPSERT_SUFFIX: &str = " ON CONFLICT(session_key) DO UPDATE SET
     user_id = excluded.user_id,
     source_type = excluded.source_type,
     source_provider = excluded.source_provider,
-    agent_id = excluded.agent_id,
+    provider_kind = excluded.provider_kind,
     tree_root_session_id = excluded.tree_root_session_id,
     created_at = excluded.created_at,
     workspace_id = excluded.workspace_id,
@@ -591,7 +703,7 @@ const SESSION_UPSERT_SUFFIX: &str = " ON CONFLICT(session_key) DO UPDATE SET
     WHERE sessions.settings IS NULL
       AND sessions.retired = 0
       AND COALESCE(sessions.workspace_user_id, sessions.user_id) = COALESCE(excluded.workspace_user_id, excluded.user_id)
-      AND sessions.agent_id = excluded.agent_id";
+      AND sessions.provider_kind = excluded.provider_kind";
 
 fn update_cleared_context_binding(
     raw: &str,
@@ -631,24 +743,31 @@ fn update_cleared_context_binding(
 }
 
 fn append_session_filters(query: &SessionQuery, sql: &mut String, params: &mut Vec<String>) {
-    let mut clauses = vec!["settings IS NOT NULL"];
+    let mut clauses = vec!["sessions.settings IS NOT NULL"];
     match &query.tree_scope {
-        SessionTreeScope::Primary => clauses.push("tree_root_session_id IS NULL"),
+        SessionTreeScope::Primary => clauses.push("sessions.tree_root_session_id IS NULL"),
         SessionTreeScope::SubagentTree {
             tree_root_session_id,
         } => {
-            clauses.push("tree_root_session_id = ?");
+            clauses.push("sessions.tree_root_session_id = ?");
             params.push(tree_root_session_id.clone());
         }
         SessionTreeScope::All => {}
     }
     if query.exclude_read_only {
-        clauses.push("read_only = 0");
+        clauses.push("sessions.read_only = 0");
+    }
+    if let Some(kind) = query.provider_kind {
+        clauses.push("sessions.provider_kind = ?");
+        params.push(kind.as_str().to_string());
+    }
+    if let Some(agent_id) = &query.bound_agent_id {
+        clauses.push("agents.agent_id = ?");
+        params.push(agent_id.clone());
     }
     for (clause, value) in [
-        ("agent_id = ?", &query.agent_id),
-        ("user_id = ?", &query.user_id),
-        ("project_id = ?", &query.project_id),
+        ("sessions.user_id = ?", &query.user_id),
+        ("sessions.project_id = ?", &query.project_id),
     ] {
         if let Some(value) = value.as_deref() {
             clauses.push(clause);
@@ -656,7 +775,9 @@ fn append_session_filters(query: &SessionQuery, sql: &mut String, params: &mut V
         }
     }
     if let Some(after) = &query.after {
-        clauses.push("created_at <= ? AND (created_at < ? OR session_key > ?)");
+        clauses.push(
+            "sessions.created_at <= ? AND (sessions.created_at < ? OR sessions.session_key > ?)",
+        );
         params.push(after.timestamp.to_string());
         params.push(after.timestamp.to_string());
         params.push(after.session_id.clone());

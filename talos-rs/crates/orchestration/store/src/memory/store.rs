@@ -205,13 +205,7 @@ impl MemoryStore {
         timezone: Tz,
     ) -> TalosResult<()> {
         let index_scope = MemoryIndexScope::from_scope(scope)?;
-        let source = source_from_markdown(
-            &scope.workspace_id,
-            &scope.user_id,
-            source_path,
-            content,
-            timezone,
-        )?;
+        let source = source_from_markdown(&scope.user_id, source_path, content, timezone)?;
         with_tx(&self.pool, "sync memory source", async |transaction| {
             replace_source(transaction, &index_scope, &source).await
         })
@@ -221,7 +215,6 @@ impl MemoryStore {
     /// Count canonical records in one source using the same parser as rebuild and search.
     pub fn source_section_count(
         &self,
-        workspace_id: &str,
         user_id: &str,
         source_date: DreamMemoryDate,
         content: &str,
@@ -229,7 +222,7 @@ impl MemoryStore {
     ) -> TalosResult<usize> {
         let source_path = format!("{source_date}.md");
         Ok(
-            source_from_markdown(workspace_id, user_id, &source_path, content, timezone)?
+            source_from_markdown(user_id, &source_path, content, timezone)?
                 .records
                 .len(),
         )
@@ -276,7 +269,6 @@ pub(super) async fn load_sources(
                 .context(format!("memory source missing: {source_path}"))
         })?;
         sources.push(source_from_markdown(
-            &scope.workspace_id,
             &scope.user_id,
             &source_path,
             &content,

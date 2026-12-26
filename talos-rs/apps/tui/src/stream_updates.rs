@@ -6,7 +6,7 @@ use tracing::error;
 
 use crate::status_picker::{render_status_card, TuiStatusSnapshot};
 use crate::types::CommandUpdate;
-use crate::{TuiApp, SESSION_CLOSE_SLOW_NOTICE};
+use crate::{TuiApp, SHUTDOWN_SLOW_NOTICE};
 
 impl TuiApp {
     pub(crate) fn schedule_session_usage_refresh(&mut self) {
@@ -370,11 +370,11 @@ impl TuiApp {
         }
     }
 
-    pub(crate) fn poll_close_updates(&mut self) {
+    pub(crate) fn poll_shutdown_updates(&mut self) {
         let mut update = None;
         let mut should_clear = false;
 
-        if let Some(rx) = self.pending_close_update.as_mut() {
+        if let Some(rx) = self.pending_shutdown_update.as_mut() {
             match rx.try_recv() {
                 Ok(result) => {
                     update = Some(result);
@@ -382,9 +382,9 @@ impl TuiApp {
                 }
                 Err(TryRecvError::Empty) => {}
                 Err(TryRecvError::Disconnected) => {
-                    update = Some(crate::types::SessionCloseUpdate {
-                        result: Err(TalosError::internal("session close channel dropped")),
-                        client_shutdown_completed: false,
+                    update = Some(crate::types::ShutdownUpdate {
+                        close: Ok(()),
+                        shutdown: Err(TalosError::internal("shutdown channel dropped")),
                     });
                     should_clear = true;
                 }
@@ -392,63 +392,63 @@ impl TuiApp {
         }
 
         if should_clear {
-            self.pending_close_update = None;
-            self.pending_close_task = None;
+            self.pending_shutdown_update = None;
+            self.pending_shutdown_task = None;
         }
 
-        let Some(update) = update else {
+        let Some(result) = update else {
             return;
         };
-        self.client_shutdown_completed = update.client_shutdown_completed;
 
-        self.close_in_progress = false;
-        self.close_started_at = None;
-        self.close_slow_notice_reported = false;
-        self.closing_session_id = None;
-        match update.result {
-            Ok(session_id) => {
-                self.push_right_event(format!("session close completed: {session_id}"));
-                self.push_system_notice(format!(
-                    "Shutting down TUI. Closed session `{session_id}`."
-                ));
-            }
-            Err(error)
-                if update.client_shutdown_completed
-                    && error.is_code(talos_error::ErrorCode::SessionHeld) =>
-            {
-                self.push_system_notice(
-                    "Shutting down TUI. The other process is still running this session."
-                        .to_owned(),
-                );
-            }
-            Err(error) => {
+        self.shutdown_in_progress = false;
+        self.shutdown_started_at = None;
+        self.shutdown_slow_notice_reported = false;
+        if let Err(error) = result.close {
+            if error.is_code(talos_error::ErrorCode::SessionHeld) {
+                self.push_system_notice("Another process owns this session.".to_string());
+            } else {
                 self.push_system_notice(format!(
                     "Failed to close session: {}",
                     error.to_api_error().message
                 ));
                 self.push_right_event("session close failed".to_string());
-                return;
+                talos_logging::report_error(&error);
             }
         }
-        self.connection_status = "closed".to_string();
-        self.should_exit = true;
+        match result.shutdown {
+            Ok(()) => {
+                self.client_shutdown_completed = true;
+                self.push_right_event("shutdown completed".to_string());
+                self.push_system_notice("Shutting down TUI.".to_string());
+                self.connection_status = "closed".to_string();
+                self.should_exit = true;
+            }
+            Err(error) => {
+                self.client_shutdown_completed = false;
+                self.push_system_notice(format!(
+                    "Failed to shut down TUI: {}",
+                    error.to_api_error().message
+                ));
+                self.push_right_event("shutdown failed".to_string());
+            }
+        }
     }
 
-    pub(crate) fn poll_close_progress(&mut self) {
-        if !self.close_in_progress || self.close_slow_notice_reported {
+    pub(crate) fn poll_shutdown_progress(&mut self) {
+        if !self.shutdown_in_progress || self.shutdown_slow_notice_reported {
             return;
         }
 
         if self
-            .close_started_at
-            .is_some_and(|started_at| started_at.elapsed() >= SESSION_CLOSE_SLOW_NOTICE)
+            .shutdown_started_at
+            .is_some_and(|started_at| started_at.elapsed() >= SHUTDOWN_SLOW_NOTICE)
         {
-            self.close_slow_notice_reported = true;
+            self.shutdown_slow_notice_reported = true;
             self.show_status_hint(
-                "Session close is still in progress. Talos will keep waiting.",
+                "Shutdown is still in progress. Talos will keep waiting.",
                 Duration::from_secs(4),
             );
-            self.push_right_event("session close still in progress".to_string());
+            self.push_right_event("shutdown still in progress".to_string());
         }
     }
 }

@@ -8,16 +8,16 @@ license.workspace = true
 # Native cross-project scenario; requires the separately built Sync binary.
 [features]
 default = ["relay-client"]
-server = ["dep:talos-channel"]
-relay-client = ["dep:tower", "dep:tungstenite"]
+server = []
+relay-client = ["dep:tungstenite", "talos-gateway-http/relay-client"]
 acp = ["acp-codex", "acp-antigravity", "acp-pi", "acp-claude"]
-acp-codex = ["talos-service/acp-codex"]
-acp-antigravity = ["talos-service/acp-antigravity"]
-acp-pi = ["talos-service/acp-pi"]
-acp-claude = ["talos-service/acp-claude"]
+acp-provisioning = ["dep:talos-agent-provider-acp"]
+acp-codex = ["acp-provisioning", "dep:talos-agent-provider-codex"]
+acp-antigravity = ["dep:talos-agent-provider-acp", "dep:talos-agent-provider-antigravity"]
+acp-pi = ["acp-provisioning", "dep:talos-agent-provider-pi"]
+acp-claude = ["acp-provisioning", "dep:talos-agent-provider-claude"]
 
 [dependencies]
-tower = { version = "0.4", features = ["util"], optional = true }
 tungstenite = { version = "0.27", optional = true }
 axum = "0.7"
 chrono = { workspace = true }
@@ -39,28 +39,48 @@ tokio-util = { workspace = true }
 tracing = { workspace = true }
 rustls = { workspace = true }
 agent-protocol = { workspace = true }
-talos-agent = { path = "../../agent/harness" }
+talos-agent = { workspace = true }
 talos-agent-api = { workspace = true }
+talos-agent-provider-kernel = { workspace = true }
+talos-agent-provider-acp = { workspace = true, optional = true }
+talos-agent-provider-codex = { workspace = true, optional = true }
+talos-agent-provider-antigravity = { workspace = true, optional = true }
+talos-agent-provider-pi = { workspace = true, optional = true }
+talos-agent-provider-claude = { workspace = true, optional = true }
 talos-service = { workspace = true }
 talos-auth = { path = "../../infra/auth" }
 talos-automation = { workspace = true }
-talos-channel = { workspace = true, optional = true }
 talos-config = { workspace = true }
 talos-error = { workspace = true }
 talos-fs = { workspace = true }
 talos-app-server = { workspace = true }
 talos-gateway = { path = "../../gateway/core" }
 talos-gateway-http = { path = "../../gateway/http" }
+talos-guard-task = { workspace = true }
 talos-logging = { workspace = true }
+talos-llm-anthropic = { workspace = true }
+talos-llm-bailian = { workspace = true }
+talos-llm-deepseek = { workspace = true }
+talos-llm-ollama = { workspace = true }
+talos-llm-openai = { workspace = true }
+talos-llm-openrouter = { workspace = true }
+talos-llm-provider = { workspace = true }
+talos-mcp = { workspace = true }
 talos-memory = { workspace = true }
-talos-router = { path = "../../orchestration/router" }
+talos-plugin = { workspace = true }
+talos-run-control = { workspace = true }
+talos-skills = { workspace = true }
 talos-store = { workspace = true }
 talos-storage = { workspace = true }
+talos-system-info = { workspace = true }
 talos-tools = { workspace = true }
+talos-tools-sandbox = { workspace = true }
 talos-types = { workspace = true }
 talos-upgrade = { workspace = true }
 
 [dev-dependencies]
+talos-agent-kernel.workspace = true
+talos-agent-provider-acp.workspace = true
 talos-connections.workspace = true
 talos-llm-mock.workspace = true
 talos-relay-server.workspace = true
@@ -70,9 +90,11 @@ talos-store = { workspace = true, features = ["test-support"] }
 talos-service = { workspace = true, features = ["test-support"] }
 tower = { version = "0.4", features = ["util"] }
 tokio = { workspace = true, features = ["test-util"] }
+tracing-subscriber = { workspace = true }
 talos-plugin = { workspace = true }
 bytes = { workspace = true }
 rcgen = "0.14"
+tokio-rustls = "0.26"
 talos-mcp = { workspace = true }
 tempfile = "3"
 

@@ -84,7 +84,7 @@ def home_retry(page, origin, database, fixture, project, computer_id):
     page.get_by_role('button', name='automation-controlled', exact=True).click()
     page.keyboard.press('Escape')
     document = fixture.parent / 'report.png'
-    document.write_bytes(base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aVS0AAAAASUVORK5CYII='))
+    document.write_bytes(base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII='))
     second_document = fixture.parent / 'chart.png'
     second_document.write_bytes(document.read_bytes())
     page.locator('input[type=file]').set_input_files([str(document), str(second_document)])
@@ -168,6 +168,65 @@ def home_retry(page, origin, database, fixture, project, computer_id):
         page.unroute('**/v1/turns/start', admit)
         if metadata_pattern:
             page.unroute(metadata_pattern, metadata)
+
+
+def session_attachments(page, fixture, session):
+    marker = 'pending_' + uuid.uuid4().hex
+    prompt = f'AUTO_CASE={marker} Read the attached files'
+    image = ROOT / 'talos-e2e/fixtures/file-attachment.png'
+    pdf = ROOT / 'talos-e2e/fixtures/resource-preview/matrix-word.pdf'
+    jpeg = base64.b64encode((pdf.parent / 'matrix-image.jpg').read_bytes()).decode()
+    note = 'Session attachment: café'
+    composer = page.get_by_role('textbox', name='Ask anything. Press / for commands and skills.')
+    page.get_by_role('button', name='Add', exact=True).click()
+    with page.expect_file_chooser() as picker:
+        page.get_by_role('button', name='Upload a file', exact=True).click()
+    picker.value.set_files([image, pdf])
+    for name in (image.name, pdf.name):
+        expect(page.get_by_role('button', name='Remove ' + name, exact=True)).to_be_visible()
+
+    # Exercise the browser paste handler without touching the host clipboard.
+    composer.fill(prompt)
+    composer.evaluate("""(editor, {jpeg, note}) => {
+        const clipboardData = new DataTransfer();
+        const bytes = Uint8Array.from(atob(jpeg), c => c.charCodeAt(0));
+        clipboardData.items.add(new File([bytes], "diagram.jpg", {type: "image/jpeg"}));
+        clipboardData.items.add(new File([note], "notes.txt", {type: "text/plain"}));
+        editor.dispatchEvent(new ClipboardEvent("paste", {clipboardData, bubbles: true, cancelable: true}));
+    }""", {'jpeg': jpeg, 'note': note})
+    for name in ('diagram.jpg', 'notes.txt'):
+        expect(page.get_by_role('button', name='Remove ' + name, exact=True)).to_be_visible()
+    expect(page.get_by_role('button', name='Send', exact=True)).to_be_enabled()
+    composer.locator('../..').screenshot(path=str(REPORT / 'session-attachments-ready.png'))
+    (fixture / f'{marker}.release-busy').touch()
+    with page.expect_response('**/v1/turns/start') as admitted:
+        page.get_by_role('button', name='Send', exact=True).click()
+    assert admitted.value.ok, admitted.value.text()
+    submission = admitted.value.request.post_data_json
+    assert submission['sessionId'] == session
+    assert [block['type'] for block in submission['input']['content']] == ['text'] + ['file'] * 4
+    expect(page.get_by_text('Ordinary User Turn finished', exact=True)).to_have_count(2, timeout=30000)
+
+    requests = [json.loads(line) for line in (fixture / 'requests.jsonl').read_text().splitlines()]
+    request, = [item['body'] for item in requests if item['marker'] == marker]
+    content = next(message['content'] for message in reversed(request['messages']) if message['role'] == 'user')
+    assert [block['type'] for block in content] == ['text', 'image_url', 'file', 'image_url', 'file']
+    assert prompt in content[0]['text']
+    assert content[1]['image_url']['url'] == 'data:image/png;base64,' + base64.b64encode(image.read_bytes()).decode()
+    assert content[2]['file']['filename'] == pdf.name
+    assert content[2]['file']['file_data'] == 'data:application/pdf;base64,' + base64.b64encode(pdf.read_bytes()).decode()
+    assert content[3]['image_url']['url'] == 'data:image/jpeg;base64,' + jpeg
+    assert content[4]['file']['filename'] == 'notes.txt'
+    assert content[4]['file']['file_data'] == 'data:text/plain;base64,' + base64.b64encode(note.encode()).decode()
+
+    page.reload()
+    message = page.get_by_test_id('user-input-message').filter(has_text=prompt)
+    for name in (image.name, 'diagram.jpg'):
+        expect(message.get_by_role('img', name=name, exact=True)).to_be_visible(timeout=30000)
+    for name in (pdf.name, 'notes.txt'):
+        expect(message.get_by_role('button', name=name, exact=True)).to_be_visible()
+    message.screenshot(path=str(REPORT / 'session-attachments.png'))
+    print('CASE session_attachments PASS picker=png,pdf paste=jpeg,txt model=bytes history=reloaded')
 
 
 def begin(page, mode, entry, prompt):
@@ -415,7 +474,7 @@ def run(home):
         prepare(ROOT / 'conf/talos-dev.yaml', config_path, int((fixture / 'port').read_text()))
         config = yaml.safe_load(config_path.read_text())
         provider = config['llm']['custom_providers']['automation-fixture']
-        provider['models'][0]['input'] = ['text', 'image']
+        provider['models'][0]['input'] = ['text', 'image', 'file']
         config['llm']['custom_providers']['automation-fixture-alt'] = {**provider, 'name': 'Alternate controlled'}
         port = free_port()
         config['gateway'].update(host='127.0.0.1', port=port)
@@ -473,6 +532,7 @@ def run(home):
             page.goto(origin)
             try:
                 retry = home_retry(page, f'http://talos-http.test:{port}', home / 'data/talos.db', fixture, project, computer_id)
+                session_attachments(page, fixture, retry['sessionId'])
                 page.goto(origin)
                 results = [complete(page, home / 'data/talos.db', fixture, 'goal', 'add'),
                            complete(page, home / 'data/talos.db', fixture, 'loop', 'slash'),

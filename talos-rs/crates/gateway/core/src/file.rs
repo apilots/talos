@@ -6,10 +6,22 @@ use talos_types::{
     FileReadResponse, FileUpdateRequest, FileUpdateResponse, FileUploadRequest, FileUploadResponse,
 };
 
-use crate::ServiceGateway;
+use crate::Gateway;
 
-impl ServiceGateway {
-    pub(crate) async fn upload_file(
+impl Gateway {
+    pub fn max_upload_bytes(&self) -> u64 {
+        self.service.files.limits().max_upload_bytes
+    }
+
+    pub async fn download_file(
+        &self,
+        actor: &Actor,
+        request: FileReadRequest,
+    ) -> TalosResult<talos_service::FileContent> {
+        self.service.files.read_content(actor, request).await
+    }
+
+    pub async fn upload_file(
         &self,
         actor: &Actor,
         request: FileUploadRequest,
@@ -18,7 +30,7 @@ impl ServiceGateway {
         self.service.files.upload(actor, request, body).await
     }
 
-    pub(crate) async fn list_files(
+    pub async fn list_files(
         &self,
         actor: &Actor,
         request: FileListRequest,
@@ -26,7 +38,7 @@ impl ServiceGateway {
         self.service.files.list(actor, request).await
     }
 
-    pub(crate) async fn read_file(
+    pub async fn read_file(
         &self,
         actor: &Actor,
         request: FileReadRequest,
@@ -34,19 +46,19 @@ impl ServiceGateway {
         self.service.files.read(actor, request).await
     }
 
-    pub(crate) async fn read_file_content(
+    pub async fn read_file_content(
         &self,
         actor: &Actor,
         request: FileReadRequest,
     ) -> TalosResult<talos_types::FileContentResponse> {
-        let content = self.service.files.read_content(actor, request).await?;
+        let content = self.download_file(actor, request).await?;
         Ok(talos_types::FileContentResponse {
             file: content.file,
             data_base64: base64::engine::general_purpose::STANDARD.encode(content.bytes),
         })
     }
 
-    pub(crate) async fn update_file(
+    pub async fn update_file(
         &self,
         actor: &Actor,
         request: FileUpdateRequest,
@@ -54,7 +66,7 @@ impl ServiceGateway {
         self.service.files.update(actor, request).await
     }
 
-    pub(crate) async fn delete_file(
+    pub async fn delete_file(
         &self,
         actor: &Actor,
         request: FileDeleteRequest,
@@ -63,8 +75,8 @@ impl ServiceGateway {
     }
 }
 
-impl ServiceGateway {
-    pub(crate) async fn read_file_preview(
+impl Gateway {
+    pub async fn read_file_preview(
         &self,
         actor: &Actor,
         request: talos_types::FilePreviewReadRequest,

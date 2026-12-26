@@ -3,8 +3,8 @@ use std::sync::Arc;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_tools::ToolContext;
 use talos_types::{
-    AgentCaller, AgentUserContent, AgentUserInput, AutomationAction, AutomationMode,
-    AutomationModelRequest, AutomationTurnOrigin, GoalAction, LoopAction, SkillSelector,
+    AgentUserContent, AgentUserInput, AutomationAction, AutomationMode, AutomationModelRequest,
+    AutomationTurnOrigin, GoalAction, LoopAction, SkillSelector,
 };
 use tokio::sync::OnceCell;
 
@@ -53,23 +53,10 @@ impl RegistrationGuard {
                         "Automation registration authorization is unavailable.",
                     )
                 })?;
-                let turn_id = context.turn_id().filter(|id| !id.trim().is_empty());
-                let agent_id = context.agent_id().filter(|id| !id.trim().is_empty());
-                let caller = match (turn_id, agent_id) {
-                    (Some(turn_id), Some(agent_id)) if !context.session_id().trim().is_empty() => {
-                        AgentCaller {
-                            session_id: context.session_id().into(),
-                            turn_id: turn_id.into(),
-                            agent_id: agent_id.into(),
-                        }
-                    }
-                    _ => {
-                        return Err(TalosError::new(
-                            ErrorCode::PermissionDenied,
-                            "Automation registration requires a trusted Turn.",
-                        ))
-                    }
-                };
+                let caller = context.trusted_caller(
+                    ErrorCode::PermissionDenied,
+                    "Automation registration requires a trusted Turn.",
+                )?;
                 if call_id.trim().is_empty() {
                     return Err(TalosError::new(
                         ErrorCode::PermissionDenied,

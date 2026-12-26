@@ -5,8 +5,6 @@
 mod wire;
 pub use wire::*;
 
-mod automation;
-pub use automation::*;
 mod queue;
 pub use queue::{QueueCommand, QueueReply};
 mod child_session;
@@ -39,19 +37,19 @@ pub type AgentResult<T> = talos_error::TalosResult<T>;
 pub use capability::{AgentCapabilities, AgentUserActionKind, AgentUserContentKind};
 pub use checkpoint::AgentRunCheckpoint;
 pub use context::{AgentContext, AgentSessionContext};
-pub use port::{AgentFuture, AgentHarness};
+pub use port::{AgentFuture, AgentHarness, MemoryUsageObserver};
 pub use reducer::AgentEventReducer;
 pub use run::{
     AgentAdmission, AgentAdmissionPermit, AgentAdmissionUnconfirmed, AgentCommandIdentity,
     AgentInputParams, AgentInterruptParams, AgentProgressEventReceiver, AgentRunExecution,
     AgentRunIntent, AgentRunParams, AgentRunSettlement, AgentRunSettlementReceiver,
-    AgentSessionForkParams, SessionInputOrigin,
+    SessionInputOrigin,
 };
 
 #[derive(Debug, Default, Clone)]
 pub struct ModelListParams {
-    pub agent_id: Option<String>,
     pub provider_kind: Option<talos_types::AgentProviderKind>,
+    pub agent_id: Option<String>,
     pub refresh: bool,
 }
 
@@ -87,9 +85,5 @@ pub use agent_publication::*;
 
 mod attachment;
 pub use attachment::{AttachmentReader, ResolvedAttachment, TurnFileScope};
-mod failure;
-pub use failure::AgentRunFailure;
 mod desktop_transport;
 pub use desktop_transport::{validate_binding, DesktopTransport};
-mod session_scan_scope;
-pub use session_scan_scope::SessionScanScope;

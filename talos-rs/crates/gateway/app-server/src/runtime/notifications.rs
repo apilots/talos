@@ -7,14 +7,18 @@ use talos_app_protocol::events::{
 use talos_app_protocol::jsonrpc::JsonRpcNotification;
 use talos_error::{ApiError, TalosError};
 use talos_logging::report_error;
-use talos_service::TimelineSubscriptionCloseReason;
 use tokio::sync::{mpsc, watch};
 
 pub(super) async fn send_active_turn_changed(
+    subscription_id: &str,
     change: talos_agent_api::SessionActiveTurnChangedNotification,
     outgoing_tx: &mpsc::Sender<OutgoingMessage>,
 ) -> Result<(), ()> {
-    let params = serde_json::to_value(change).map_err(|error| {
+    let params = serde_json::to_value(talos_app_protocol::events::SubscribedActiveTurnChanged {
+        subscription_id: subscription_id.to_owned(),
+        change,
+    })
+    .map_err(|error| {
         report_error(&TalosError::internal_with_source(
             "Serialize active Turn display; technical details were withheld.",
             error,
@@ -30,10 +34,15 @@ pub(super) async fn send_active_turn_changed(
 }
 
 pub(super) async fn send_message_queue_changed(
+    subscription_id: &str,
     change: talos_types::MessageQueueChangedNotification,
     outgoing_tx: &mpsc::Sender<OutgoingMessage>,
 ) -> Result<(), ()> {
-    let params = serde_json::to_value(change).map_err(|err| {
+    let params = serde_json::to_value(talos_app_protocol::events::SubscribedMessageQueueChanged {
+        subscription_id: subscription_id.to_owned(),
+        change,
+    })
+    .map_err(|err| {
         report_error(&TalosError::internal_with_source(
             "failed to serialize message queue change",
             err,
@@ -49,10 +58,15 @@ pub(super) async fn send_message_queue_changed(
 }
 
 pub(super) async fn send_automation_changed(
+    subscription_id: &str,
     change: talos_types::AutomationChangedNotification,
     outgoing_tx: &mpsc::Sender<OutgoingMessage>,
 ) -> Result<(), ()> {
-    let params = serde_json::to_value(change).map_err(|error| {
+    let params = serde_json::to_value(talos_app_protocol::events::SubscribedAutomationChanged {
+        subscription_id: subscription_id.to_owned(),
+        change,
+    })
+    .map_err(|error| {
         report_error(&TalosError::internal_with_source(
             "Serialize automation change",
             error,
@@ -65,19 +79,6 @@ pub(super) async fn send_automation_changed(
         )))
         .await
         .map_err(|_| ())
-}
-
-pub(super) fn map_subscription_close_reason(
-    reason: TimelineSubscriptionCloseReason,
-) -> SubscriptionTerminatedReason {
-    match reason {
-        TimelineSubscriptionCloseReason::Completed => SubscriptionTerminatedReason::Completed,
-        TimelineSubscriptionCloseReason::Interrupted => SubscriptionTerminatedReason::Interrupted,
-        TimelineSubscriptionCloseReason::ServerShutdown => {
-            SubscriptionTerminatedReason::ServerShutdown
-        }
-        TimelineSubscriptionCloseReason::Lagged => SubscriptionTerminatedReason::Lagged,
-    }
 }
 
 pub(super) async fn send_event(

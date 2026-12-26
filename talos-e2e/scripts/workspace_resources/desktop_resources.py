@@ -18,12 +18,15 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 
 # Reuse the existing Computer/Auth fixture; workspace acceptance lives in its own group.
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "computer_workspace"))
 from deletion_auth_fixture import ContractAuthCluster
 from fixture import ROOT, REPORT, data, free_port, require, wait_for
 from registration import configure_desktop
 from resources import PreviewPage, sidebar_focus, observe_workspace_exit, verify_workspace_exit, settle_workspace
 from workspace_resources.desktop_runtime import cdp_ready, prepare_entry, prepare_renderer
+from e2e_net import MACOS_BROWSER_FLAGS
 from playwright.sync_api import expect, sync_playwright
 
 
@@ -357,7 +360,7 @@ def run(cluster, exercise_resources=None, user='alice'):
                TALOS_RESOURCE_DIR=str(ROOT), TALOS_APP_SERVER_BIN=str(binary),
                TALOS_DESKTOP_RENDERER_URL=renderer.as_uri())
     process = cluster.start_process('desktop-resources-production-main',
-        [str(electron), str(entry), '--remote-debugging-port=' + str(debug_port)], env)
+        [str(electron), *MACOS_BROWSER_FLAGS, str(entry), '--remote-debugging-port=' + str(debug_port)], env)
     preview = ThreadingHTTPServer(('127.0.0.1', 0), PreviewPage)
     preview_thread = threading.Thread(target=preview.serve_forever, daemon=True)
     preview_thread.start()

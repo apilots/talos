@@ -12,7 +12,8 @@ use crate::TuiApp;
 
 fn session_info() -> SessionInfo {
     SessionInfo {
-        agent_id: None,
+        provider_kind: talos_types::AgentProviderKind::Kernel,
+        bound_agent_id: None,
         session_kind: talos_types::SessionKind::Standard,
         node_id: talos_types::LOCAL_COMPUTER_ID.into(),
         id: "sess-status".to_string(),

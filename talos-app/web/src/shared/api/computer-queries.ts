@@ -7,10 +7,8 @@ export const productQueries = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } },
 });
 
-export const sessionDetailKey = (scope: string, id: string, computerId = sessionRouteComputer(id), includeAgentIdentity = false) => {
-  const key = computerId ? ["talos", scope, "session", id, computerId] as const : ["talos", scope, "session", id] as const;
-  return includeAgentIdentity ? [...key, { includeAgentIdentity: true }] as const : key;
-};
+export const sessionDetailKey = (scope: string, id: string, computerId = sessionRouteComputer(id)) =>
+  computerId ? ["talos", scope, "session", id, computerId] as const : ["talos", scope, "session", id] as const;
 
 export const sessionCheckoutKey = (scope: string, sessionId?: string) =>
   ["talos", scope, "git-checkout", "session", sessionId] as const;

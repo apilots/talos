@@ -3,13 +3,12 @@ use sha2::{Digest, Sha256};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_memory::{
     DreamMemoryDate, DreamMemoryDocument, DreamMemoryDocumentContext, DreamMemoryError,
-    DreamMemoryErrorKind, MemoryAgentId, MemoryTimezone, MemoryUserId,
+    DreamMemoryErrorKind, MemoryTimezone, MemoryUserId,
 };
 
 use super::types::{MemoryRecord, ParsedMemoryRecord, ParsedMemorySource};
 
 pub(super) fn source_from_markdown(
-    workspace_id: &str,
     user_id: &str,
     source_path: &str,
     content: &str,
@@ -17,7 +16,6 @@ pub(super) fn source_from_markdown(
 ) -> TalosResult<ParsedMemorySource> {
     let source_date = source_date(source_path)?;
     let context = DreamMemoryDocumentContext::new(
-        MemoryAgentId::parse(workspace_id.to_string()).map_err(map_dream_memory_error)?,
         MemoryUserId::parse(user_id.to_string()).map_err(map_dream_memory_error)?,
         source_date,
         MemoryTimezone::new(timezone),

@@ -50,8 +50,6 @@ struct AgentEventPipelineState {
 struct ExecutionJournal {
     store: Arc<dyn ExecutionEventJournal>,
     session: crate::AgentSessionContext,
-    context: Option<crate::AgentContext>,
-    observer: Option<Arc<crate::LocalTerminalObserver>>,
 }
 
 struct AgentEventReservationState {
@@ -111,20 +109,13 @@ impl AgentEventPipeline {
         session: crate::AgentSessionContext,
         command: &agent_protocol::AgentExecutionCommand,
         events: Vec<AgentEvent>,
-        context: Option<crate::AgentContext>,
-        observer: Option<Arc<crate::LocalTerminalObserver>>,
     ) -> AgentResult<()> {
         let mut state = self.inner.state.lock().await;
         store
             .admit(&session, command, events, &state.reducer.checkpoint())
             .await?;
         if state.journal.is_none() {
-            state.journal = Some(ExecutionJournal {
-                store,
-                session,
-                context,
-                observer,
-            });
+            state.journal = Some(ExecutionJournal { store, session });
         }
         Ok(())
     }
@@ -134,43 +125,18 @@ impl AgentEventPipeline {
         store: Arc<dyn ExecutionEventJournal>,
         session: crate::AgentSessionContext,
     ) {
-        self.inner.state.lock().await.journal = Some(ExecutionJournal {
-            store,
-            session,
-            context: None,
-            observer: None,
-        });
+        self.inner.state.lock().await.journal = Some(ExecutionJournal { store, session });
     }
 
-    /// Persist terminal facts after Provider continuation state has been recorded.
-    pub async fn persist_settlement(&self, result: &crate::AgentRunSettlement) -> AgentResult<()> {
+    /// Persist a Service-prepared terminal or waiting settlement under the pipeline mutex.
+    pub async fn persist_settlement(
+        &self,
+        event: &AgentEvent,
+        settlement: agent_protocol::AgentExecutionSettlement,
+    ) -> AgentResult<()> {
         let state = self.inner.state.lock().await;
         let Some(journal) = &state.journal else {
             return Ok(());
-        };
-        let (event, settlement) = match result {
-            crate::AgentRunSettlement::WaitingForInput { event, metrics } => (
-                event,
-                agent_protocol::AgentExecutionSettlement::WaitingForInput {
-                    metrics: metrics.clone(),
-                },
-            ),
-            crate::AgentRunSettlement::Finished { event, metrics, .. } => {
-                let memory_usage = match (&journal.observer, &journal.context) {
-                    (Some(observer), Some(context)) => {
-                        observer(context.clone(), event.clone()).await
-                    }
-                    _ => Vec::new(),
-                };
-                (
-                    event,
-                    agent_protocol::AgentExecutionSettlement::Finished {
-                        missing_registration: None,
-                        metrics: metrics.clone(),
-                        memory_usage,
-                    },
-                )
-            }
         };
         journal
             .store

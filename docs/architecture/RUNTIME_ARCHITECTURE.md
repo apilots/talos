@@ -5,111 +5,116 @@
 ## Ownership chain
 
 ```text
-TalosService
-    |
-    +-- owns product lifecycle, management requests and fact projection
+HTTP / app-server / Embedded / Relay HTTP adapter
     |
     v
-Coordinator
+Gateway -> TalosService
     |
-    +-- resolves Routed or Exact Agent bindings
-    |
-    v
-Local execution target selected by the authorized Session binding
-    |
-    +-- forwards the Agent ID to the Harness
+    +-- Ordinary Provider Session (persists provider_kind; optional bound_agent_id = None)
+    +-- Agent-dedicated primary Session (bound via agents.conversation_session_id)
     |
     v
-AgentHarness
+turns/ (TurnService + ExecutionCore)
     |
-    +-- owns local execution, durable admission, cancellation and event consistency
+    +-- SessionGate (sole local busy decision) + DeliveryTracker + TurnQueue
     |
     v
-AgentProvider SPI
+Private turns/invocation/ (DefaultAgentHarness<P> + StoreEventJournal)
     |
-    +-- creates one in-memory AgentSession per Talos Session
+    v
+AgentProvider SPI (wired in talos-base/src/assembly/ via RuntimeAgentFactory + ProviderBinder)
     |
-    +-- KernelAgentProvider [current] -> KernelAgentSession -> Agent Kernel
-    +-- CodexAgentProvider [planned]
-    +-- ClaudeCodeAgentProvider [planned]
-    `-- PiAgentProvider [planned]
+    +-- Kernel -> LlmProviderRouter
+    `-- ACP (Codex / Claude / Pi / Antigravity)
     |
     v
 Agent progress + unique settlement
     |
     v
-Execution journal commit -> product Store projection -> Timeline -> SDK / client
+Execution journal commit (SqliteExecutionStore) -> read-only timeline/ (+ post-commit broadcast) -> SDK / client
 ```
 
-`TalosService` is the product-facing facade. Protocol adapters call it instead
-of constructing stores, Providers, or registries directly. The Agent Kernel
-subsystem (`talos-agent-kernel`) is the private execution engine used by
-`KernelAgentProvider`; it is not the universal implementation behind every
-future Agent Provider.
+`TalosService` is the product-facing facade. Protocol adapters enter through
+concrete `Gateway` instead of constructing stores, Providers, or
+harnesses directly. The Agent Kernel subsystem (`talos-agent-kernel`) is the
+private execution engine used by `Kernel`; it is not the universal
+implementation behind every Agent Provider.
+
+Host manages the outbound Relay connection and its lease. The adapter in
+`gateway/http/src/relay/` validates the request identity, projects product HTTP
+and media operations, and streams responses. Desktop enrollment calls Gateway
+for account operations. Only the local Desktop IPC adapter can request a private
+browser launch. Service verifies the actor, alias and execution environment.
+The general Browser operation rejects `OpenLocal` over HTTP and app-server.
+This restriction applies to showing the local window. Authorized local and
+remote sessions can use browser tools on the target Computer. For remote
+viewing and human input, the target must expose a managed Docker display
+with a working backend and media connector. Control handoff and release use
+the target's control state and revision. A native host screen is never shared.
 
 Each Computer (`talos-server`, `app-server`, or `talos` TUI) runs one
-in-process `ExecutionEngine` across direct HTTP/SSE, `talos-connections` outbound
-WSS Relay, JSON-RPC stdio, and embedded library calls. It owns the router,
-admission gates, Session ownership, and execution registry, while each published
-Agent retains its own `AgentHarness`. Local and relayed paths share the same
-`talos-store` catalog and execution journal (`SqliteExecutionStore`).
+in-process `ExecutionRuntime` / `ExecutionHost` assembled in
+`talos-base/src/assembly/` across direct HTTP/SSE, `talos-connections` outbound
+WSS Relay, JSON-RPC stdio, and embedded library calls. `ExecutionCapabilities`
+uses a typed `ExecutionMode` (`Bare`, `Management`, `ManagementJournal`, `Live`)
+so non-live hosts never start Providers or create execution journal files, and
+`ExecutionAttachment` enforces single attachment to `ExecutionHost`
+(`ErrorCode::Conflict` on duplicate attach). Local and relayed paths share the
+same `talos-store` catalog and execution journal (`SqliteExecutionStore`).
 
 ## Multiple Agents and Agent Provider SPI
 
-Multi-Agent registration and Provider implementation are separate dimensions:
+User Agents, Agent Providers, and LLM Providers are separate concepts:
 
 ```text
-Agent configuration
+User Agent (AgentDefinition / bound_agent_id, bound one-way via agents.conversation_session_id)
     |
-    +-- AgentDefinition: default  -> kind=kernel -> KernelAgentProvider
-    +-- AgentDefinition: reviewer -> kind=kernel -> KernelAgentProvider
-    +-- AgentDefinition: coder    -> kind=codex  -> CodexAgentProvider [planned]
-    +-- AgentDefinition: analyst  -> kind=claude -> ClaudeCodeAgentProvider [planned]
-    `-- AgentDefinition: pi       -> kind=pi     -> PiAgentProvider [planned]
+    +-- selects provider_kind + model_selection + workspace/permissions
     |
-    v
-AgentDefinitionLoader
+Agent Provider (AgentProviderKind + ProviderInstanceKey: Shared(kind) | Agent(agent_id))
     |
-    v
-Composition Root selects a ready AgentProvider from typed config
+    +-- Kernel      -> LlmProviderRouter (upstream model API adapter)
+    +-- Codex       -> ACP external Provider
+    +-- Claude      -> ACP external Provider
+    +-- Pi          -> ACP external Provider
+    `-- Antigravity -> ACP external Provider
     |
     v
-ExecutionEngine owns the local Agent definitions and Harnesses
+talos-base/src/assembly/ (RuntimeAgentFactory + &mut ProviderBinder)
     |
     v
-Router / Coordinator resolves the initial Session binding
+AgentDefinitions / InstanceHarnesses -> DefaultAgentHarness<P> (private in turns/invocation/)
     |
-    v
-Later Turns dispatch with that Session's exact Agent binding
+    +-- Ordinary Session         -> ProviderInstanceKey::Shared(provider_kind)
+    `-- Agent-dedicated Session  -> ProviderInstanceKey::Agent(bound_agent_id)
 ```
 
-The owning product service authorizes the saved Agent and Workspace IDs,
-model selection, permissions and directory intent. Execution admission resolves
-the effective Workspace and model before opening a Provider Session. The
-journal retains the resolved model for command comparison. Settings and
-creation still validate selections against the catalog. A historical product
-read can use saved identity even after the Agent is retired.
+`sessions` persists **only** `provider_kind`; optional `bound_agent_id` is
+derived read-only via `agents.conversation_session_id = COALESCE(sessions.tree_root_session_id, sessions.session_key)`.
+The owning product service authorizes saved Agent and Workspace IDs, model
+selection, permissions, and directory intent. Execution admission resolves the
+effective Workspace and model before opening a Provider Session. The journal
+retains the resolved model for command comparison. A historical product read can
+use saved identity even after the Agent is retired; disabled or retired Agents
+never fall back to a shared Provider instance.
 
-Multiple Agent definitions may use the same Provider implementation with
-different identities, models, or typed Provider configuration. Workspace scope
-is resolved independently from Workspace configuration and trusted User identity. A
-new implementation targets `AgentProvider` plus `AgentSession` and remains
-behind the common Harness lifecycle; Coordinator must not downcast or branch on
-a concrete Provider kind.
+Multiple `AgentDefinition` entries may target the same `AgentProviderKind` with
+different identities, models, or typed Provider config. Host assembly lives in
+`talos-base/src/assembly/`, where `DefinitionFactory` (`RuntimeAgentFactory`)
+constructs concrete `Kernel` and ACP (`Codex`, `Claude`, `Pi`, `Antigravity`)
+providers and binds them via `&mut ProviderBinder`. Assembly `hooks.rs` installs
+worktree and browser hooks. Only Kernel receives the LLM-backed memory observer.
+Service verifies the stored Provider and Agent identity before reflection.
 
-This extension boundary is implemented and Provider-neutral. The Harness stores
-only the SPI; Kernel-specific request, event, continuation, and transcript types
-stay behind `KernelAgentProvider`. Current composition registers only the typed
-Kernel Provider. Codex, Claude Code, and Pi are not exposed as selectable kinds
-until their Provider implementations, typed configs, capabilities, and
-composition-root branches exist; there is no fallback to Kernel.
-
-Host shutdown first stops product scheduling and new admission. The owning
-runtime stops its local Harness execution and joins its execution recorders while
-source registration and read authorization remain available for product delivery
-to drain. Coordinator then performs the single final Session/Provider teardown.
-Standalone Server shutdown uses the same recorder-before-Provider ordering. The
-local `stop_execution` lifecycle port has no RPC counterpart.
+`RetiredHarnesses` (`agents/retired.rs`) is the single shutdown owner for
+retired instances across reload, `AgentDefinitions::delete`, and host shutdown,
+deduplicating by `Arc::ptr_eq` and flipping a synchronous retired flag checked by
+`execution_permit()`. Unified host shutdown (`talos-base::application_automation::shutdown_runtime_sequence`)
+stops background reconciliation and Session automation scheduling, shuts down
+`Automation`, calls `begin_execution_drain()`, stops active and retired
+execution (`stop_execution`), drains `DeliveryTracker` (`drain_execution_delivery`),
+closes `ConnectionsSession`, shuts down all execution resources and harnesses
+without short-circuiting, and propagates errors.
 
 Closing a product host detaches observation of independently hosted Computers at
 observation wait boundaries; it does not interrupt their admitted Turns or invent
@@ -120,9 +125,10 @@ dispatch another queued, Goal or Loop Turn.
 
 ## Kernel-backed Turn execution
 
-The following flow is the built-in `KernelAgentProvider` path. Other Providers
-may use different private backends, but must return the same standardized Agent
-events, results, capabilities, cancellation behavior, and continuation behavior.
+The following flow is the built-in `Kernel` path. Other Providers
+(`Codex`, `Claude`, `Pi`, `Antigravity`) may use different private backends, but
+must return the same standardized Agent events, results, capabilities,
+cancellation behavior, and continuation behavior.
 
 ```text
 Client               Product Service              Execution / Harness / Provider
@@ -218,7 +224,7 @@ Provider artifacts remain private execution material.
 | Waiting with an unclaimed continuation | Keep the pending input available |
 | Claimed continuation with no subsequent durable progress | Resume the same Turn from the supported continuation and committed response |
 | Another live process holds the session lock | Return `SessionHeld`. Do not settle, interrupt, or retry recovery. History stays readable |
-| Lock acquired with an orphaned execution marker | Verify the exact Turn and coordinator and persist the cleanup confirmation under the execution lock. Resume a durable continuation or fail the running Turn once with reason `owner process exited`. Keep the lease through terminal settlement |
+| Lock acquired with an orphaned execution marker | Verify the exact Turn and owner peer and persist the cleanup confirmation under the execution lock. Resume a durable continuation or fail the running Turn once with reason `owner process exited`. Keep the lease through terminal settlement |
 | Claimed continuation already advanced without a safe resume point | Do not replay old side effects; fail once after confirmed cleanup |
 | Orphaned nonterminal execution without continuation | Recover from durable facts and fail after confirmed cleanup |
 | Cleanup is still in flight in this process | `RunCleanupUnconfirmed`. Retain active isolation; do not fabricate completion |
@@ -229,8 +235,15 @@ retains admission, the Session stream stays open, and the warning is not a
 terminal fact. A later execution fact supersedes the old warning during replay. A valid resumed
 cursor receives the same typed close as a live observer; invalid cursors are
 rejected independently.
-CLI and channel callers must not report a successful reply merely because the
-observation stream closed.
+CLI callers require a successful terminal fact before reporting success.
+
+JSON-RPC includes the subscription ID on Timeline events, active Turn changes,
+queue revisions, automation invalidations and termination. A Session ID alone
+cannot identify an observer. Desktop restores each Computer, cursor and Turn
+filter after restart, then maps the new subscription ID back to the renderer
+handle. Cancelling one reader leaves other observers and execution running.
+HTTP SSE keeps the invalidations scoped to the response stream. After a gap,
+read the latest snapshots and replay durable events from the retained cursor.
 
 The Kernel keeps live text and File IDs in the pending tool continuation until
 the original tool batch finishes. Another user action carries the same input
@@ -243,8 +256,21 @@ the corresponding typed error after the tool result.
 Natural completion and cancellation converge through the durable terminal
 commit boundary. Cancellation does not automatically dispatch queued work.
 Neither arbitrary-position resume nor exactly-once external tool effects are
-guaranteed. Provider `compact`, `clear` and `close` have distinct contracts; see
-[Domain model](DOMAIN_MODEL.md).
+guaranteed. Provider `compact_session`, `clear_session`, and `retire_session` have distinct
+contracts (`AgentSession::close` remains private to `retire_session` and
+shutdown); see [Domain model](DOMAIN_MODEL.md).
+
+Restart and ownership-handoff recovery combine three paths with zero read-path
+mutations: (1) owner startup reconciliation (`reconcile_interrupted_deliveries`
+in `talos-base/src/application_runtime.rs` -> `turns/recovery.rs`) settles
+interrupted delivery, pending titles/notices, and orphaned turns; (2)
+on-acquisition reconciliation (`reconcile_session_on_acquisition`) reconciles
+pending work whenever a mutating Turn or Session operation acquires
+`SessionOwner` + `SessionGate`; and (3) bounded periodic non-blocking `try_pin`
+reconciliation (`ApplicationHost::start_background_reconciliation` ->
+`reconcile_session_delivery_if_owned`) in `Server | Desktop` host maintenance
+reconciles sessions with undelivered events or pending settlements while
+skipping foreign-held sessions (`SessionHeld` / `try_pin == None`).
 
 ## Product notices share the durable Timeline
 
@@ -267,12 +293,22 @@ Agent progress / settlement             Service product-effect failure
 Only Agent facts --> Agent reducer / checkpoint / Provider continuation
 ```
 
-Eligible Memory reflection runs on the execution runtime before its terminal commit. Title
-generation is an execution semantic operation over its retained successful Turn; the
-product consumes the retained proposal and actual usage during completion. Both
-use the target Computer configuration. Auxiliary failures produce warnings without
-replacing the main execution result; product accounting retries read the same
-execution result without another model call.
+Eligible Memory reflection (`turns/reflection.rs`, `UserWorkspaceMemoryReflection`)
+runs before terminal commit on eligible primary Kernel Turns. Title generation
+(`sessions/title.rs` and `turns/title.rs`) keeps retention, Kernel LLM title
+generation, and Pi input-derived titles in `sessions/title.rs`, invoking
+`AgentHarness::native_session_title` only when `capabilities().native_sessions`
+is true. Host schedules Dream maintenance. Service `sessions/dream.rs` selects
+eligible Kernel Sessions and holds the idle lease across receipt lookup,
+formation and acknowledgement. `turns/dream.rs` coordinates formation with
+`SqliteExecutionStore`, which persists progress and usage. Bounded Provider
+execution (`AgentHarness::form_session_memory`) runs in `turns/invocation/dream.rs`
+only when `AgentCapabilities::dream_memory` is true. Auxiliary failures produce
+warnings without replacing the main execution result; product accounting retries
+read the same execution result without another model call.
+`timeline/` (`TimelineEventService`, `TimelineSubscriptionService`) is strictly
+read-only against `SqliteExecutionStore` plus post-commit broadcast and never
+mutates delivery cursors, settlements, or scan state.
 Other completion effects, including usage and queue handling, have their own
 failure boundaries. Notices can therefore precede or follow the terminal fact.
 Interactive clients retain Session subscriptions; Turn-limited subscriptions
@@ -286,19 +322,19 @@ replay cursor. See [Error handling](../development/DEVELOPMENT.md#error-handling
 Subagent collaboration is orthogonal to Agent Provider registration.
 
 ```text
-Parent Session / Turn / Agent binding
+Parent Session / Turn / provider_kind (+ tree_root_session_id)
                  |
                  v
-Collaboration tool validates the parent context
+Collaboration tool validates the parent context (turns/subagent/)
                  |
                  v
 Create Child Session and Child Turn
                  |
                  v
-Inherit the parent's exact Agent binding
+Inherit provider_kind and tree_root_session_id (deriving bound_agent_id from root)
                  |
                  v
-Re-enter Coordinator -> same AgentHarness -> same AgentProvider implementation
+Re-enter TurnService via ExecutionAttachment -> same AgentHarness -> same AgentProvider
                  |
                  v
 Child Timeline and result projection
@@ -332,6 +368,19 @@ child slot. Separate primary Session trees admit independently.
 
 See [Subagent Turn admission](../../spec/fix-013-subagent-admission/design.md)
 for the policy and verification contract.
+
+Session messaging (`sessions/send.rs` -> `TurnService::session_send`) authorizes
+the actor, source, and target Sessions, pins `SessionOwner`, acquires the local
+read gate, resolves settings, and dispatches under `SessionGate`. Session Fork
+(`sessions/fork.rs` -> `TurnService::fork_session_history` +
+`TurnService::project_fork_history`) derives a deterministic child ID
+(`SHA-256(user_id, session_id, request_id)`), restricts new Forks to primary
+ordinary Provider standard Sessions (`tree_root_session_id.is_none()` and no
+`bound_agent_id` / `agents.conversation_session_id`), locks `(source, target)`
+in deterministic order when `uses_native_sessions` is true (invoking
+`AgentHarness::fork_native_session` only when `capabilities().native_sessions`),
+reconciles the source if needed, and preserves idempotent replay of an already
+accepted Fork even after source deletion.
 
 ## Tool capability flow
 
@@ -398,9 +447,10 @@ These constraints govern context injected by Talos runtime code, not the develop
 
 ## Implementation and upgrade references
 
-- [Admission driver](../../talos-rs/crates/orchestration/service/src/turn/agent_execution.rs)
-- [Commit writer](../../talos-rs/crates/orchestration/service/src/turn/agent_execution/timeline_writer.rs)
-- [Execution Store](../../talos-rs/crates/orchestration/store/src/session/agent_execution.rs)
-- [Protocol and data upgrade boundaries](../../deploy/README.md#data-upgrades):
-  coordinated protocol 0.4 consumers, transactional migrations and backup restore.
-  Archived legacy Timeline data is not automatically exposed as current History.
+- [Turn admission](../../talos-rs/crates/orchestration/service/src/turns/admission.rs)
+- [Timeline writer](../../talos-rs/crates/orchestration/service/src/turns/timeline_writer.rs)
+- [Execution Store](../../talos-rs/crates/orchestration/store/src/execution/mod.rs)
+- [SQLite schema](../../conf/migrations/sqlite/0001_init.sql) and [Startup schema inspection](../../talos-rs/crates/orchestration/store/src/migration.rs):
+  single `0001_init.sql` initial schema with read-only startup inspection
+  (`inspect_embedded_schema_read_only`) that rejects incompatible legacy stores
+  before writes; see [Data upgrades](../../deploy/README.md#data-upgrades).

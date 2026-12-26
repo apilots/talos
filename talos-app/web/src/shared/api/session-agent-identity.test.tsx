@@ -21,34 +21,36 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
 });
 
-it.each([false, true])("separates Agent identity queries from ordinary Session metadata (Desktop=%s)", async desktop => {
-  const invoke = vi.fn().mockImplementation((method: string, params: { includeAgentIdentity?: boolean }) => Promise.resolve({
+it.each([false, true])("reads the stored Provider and optional Agent in one scoped Session query (Desktop=%s)", async desktop => {
+  function session(id: string) {
+    return { id, nodeId: desktop ? "local" : "computer", providerKind: "kernel",
+      ...(id === "dedicated" ? { boundAgentId: "reviewer" } : {}) };
+  }
+  const invoke = vi.fn().mockImplementation((method: string, params: { sessionId: string }) => Promise.resolve({
     status: "success", data: method === "desktop/computerIdentity" ? { nodeId: "computer" }
-      : { session: { id: "session", nodeId: "local", ...(params.includeAgentIdentity ? { agentId: "reviewer" } : {}) } },
+      : { session: session(params.sessionId) },
   }));
   if (desktop) Object.defineProperty(window, "talos", { configurable: true, value: { invoke } });
   const http = vi.fn<typeof fetch>().mockImplementation(url => Promise.resolve(Response.json({ status: "success", data: {
-    session: { id: "session", nodeId: "computer", ...(requestUrl(url).includes("includeAgentIdentity=true") ? { agentId: "reviewer" } : {}) },
+    session: session(requestUrl(url).includes("/dedicated") ? "dedicated" : "ordinary"),
   } })));
   vi.stubGlobal("fetch", http);
   useAppStore.getState().setConnection({ userId: "alice", authStatus: "authenticated", authToken: "token" });
   const scope = connectionScope(useAppStore.getState().connection);
   window.history.replaceState(null, "", "/agents/computer/reviewer");
   const wrapper = ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client: productQueries }, children);
-  const ordinary = renderHook(() => useSessionQuery("session"), { wrapper });
-  await waitFor(() => expect(ordinary.result.current.isSuccess).toBe(true));
-  expect(ordinary.result.current.data?.agentId).toBeUndefined();
-  const agent = renderHook(() => useSessionQuery("session", true, { includeAgentIdentity: true }), { wrapper });
-  await waitFor(() => expect(agent.result.current.data?.agentId).toBe("reviewer"));
-  expect(productQueries.getQueryData(sessionDetailKey(scope, "session", "computer"))).toMatchObject({ session: { id: "session" } });
-  expect(productQueries.getQueryData(sessionDetailKey(scope, "session", "computer", true))).toMatchObject({ session: { agentId: "reviewer" } });
-  expect(ordinary.result.current.data?.agentId).toBeUndefined();
-  if (desktop) {
-    expect(invoke).toHaveBeenCalledWith("session/get", { sessionId: "session", includeAgentIdentity: true }, expect.anything());
-    expect(http).not.toHaveBeenCalled();
-  } else {
-    expect(http.mock.calls.map(([url]) => requestUrl(url))).toEqual([
-      expect.stringContaining("/v1/sessions/session"), expect.stringContaining("/v1/sessions/session?includeAgentIdentity=true"),
-    ]);
+  for (const id of ["ordinary", "dedicated"]) {
+    const query = renderHook(() => useSessionQuery(id), { wrapper });
+    await waitFor(() => expect(query.result.current.data).toMatchObject({ id, providerKind: "kernel" }));
+    expect(query.result.current.data?.boundAgentId).toBe(session(id).boundAgentId);
+    expect(productQueries.getQueryData(sessionDetailKey(scope, id, "computer"))).toMatchObject({
+      session: { id, providerKind: "kernel", ...(id === "dedicated" ? { boundAgentId: "reviewer" } : {}) },
+    });
+    expect(productQueries.getQueryData(sessionDetailKey(scope, id, "other"))).toBeUndefined();
+    if (desktop) expect(invoke).toHaveBeenCalledWith("session/get", { sessionId: id }, expect.anything());
   }
+  if (desktop) expect(http).not.toHaveBeenCalled();
+  else expect(http.mock.calls.map(([url]) => requestUrl(url))).toEqual([
+    expect.stringMatching(/\/v1\/sessions\/ordinary$/), expect.stringMatching(/\/v1\/sessions\/dedicated$/),
+  ]);
 });

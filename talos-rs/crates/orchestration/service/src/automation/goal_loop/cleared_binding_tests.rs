@@ -101,9 +101,8 @@ async fn explicit_goal_waiting_for_clarification_does_not_report_missing_registr
             prompt: "Which repository should the Goal use?".into(),
         }),
     );
-    crate::test_runtime::seed_execution_events(
-        (service.access.coordinator(), &service.test_runtime),
-        service.sessions.as_ref(),
+    crate::test_support::runtime::seed_execution_events(
+        service.turns(),
         &store,
         &store.journal,
         vec![waiting.clone()],
@@ -139,7 +138,8 @@ async fn successful_loop_registration_is_not_missing_after_completion_or_clear()
                 caller: AgentCaller {
                     session_id: session.id.clone(),
                     turn_id: identity.turn_id.clone(),
-                    agent_id: session.agent_id.clone(),
+                    provider_kind: session.provider_kind,
+                    bound_agent_id: session.bound_agent_id.clone(),
                 },
                 call_id: "register-loop".into(),
                 action: AutomationAction::Loop {

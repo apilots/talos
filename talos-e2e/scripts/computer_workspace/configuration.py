@@ -128,7 +128,7 @@ def configuration(cluster):
     passed('reloaded_workspace_definition_reaches_real_harness')
     memory_id = 'mem_' + uuid.uuid4().hex
     memory_marker = 'RELOAD_MEMORY_' + uuid.uuid4().hex
-    content = memory_document(info['workspaceId'], memory_id, memory_marker + ' reload-needle')
+    content = memory_document(cluster.users['alice']['user']['user_id'], memory_id, memory_marker + ' reload-needle')
     data(http(f'{cluster.url}/v1/memory/files/2026-10-11', {'nodeId': aid, 'date': '2026-10-11', 'content': content, 'expected_version': None}, token, method='PUT', computer_id=aid))
     _, answer, events = cluster.turn('alice', 'Use MemorySearch to search reload-needle, then MemoryGet to read the returned memory ID. Reply with the marker from that memory body. Do not use Bash or Read.', fresh, node_id=aid)
     require(memory_marker in answer, 'Retained Memory tools did not use the reloaded Workspace/index')
@@ -141,10 +141,10 @@ def configuration(cluster):
     require(memory_marker in (Path(info['userWorkspaceDir']) / 'memory/2026-10-11.md').read_text(), 'Reloaded Memory file was not Computer-local')
     passed('retained_memory_tools_and_compaction_follow_reloaded_workspace')
 
-
     cluster.stop(a['process'])
-    cluster.start_node('alice-a')
-    wait_for(lambda: cluster.info('alice-a').get('available'), 'Configuration Computer restarted')
+    committed = config_path.read_bytes()
+    cluster.restart_node('alice-a')
+    require(config_path.read_bytes() == committed, 'Restart rewrote the committed Computer configuration')
     catalog = data(http(f'{cluster.url}/v1/models?{qa}', token=token, computer_id=aid))
     require(any(model['name'] == marker for model in catalog['models']), 'Committed configuration was lost on restart')
     passed('same_uuid_restart_preserves_computer_configuration')

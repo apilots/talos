@@ -142,10 +142,14 @@ async fn legacy_scope_survives_fork_clear_and_restart() {
         session_id: "fork".into(),
         ..source.clone()
     };
-    store
-        .fork_session_history(&source, &fork, "turn", async { Ok(()) })
+    let crate::SessionFork::Prepared(prepared) = store
+        .prepare_session_fork(&source, &fork, "turn")
         .await
-        .unwrap();
+        .unwrap()
+    else {
+        panic!("expected a fresh fork")
+    };
+    prepared.commit().await.unwrap();
     sqlx::query("UPDATE sessions SET binding_json=json_remove(binding_json, '$._execution_scope') WHERE session_key='fork'")
         .execute(&store.pool).await.unwrap();
     let mut query = project_query();

@@ -16,7 +16,7 @@ it("reads public health through the configured Desktop Server transport", async 
   try {
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("The local Server did not bind a TCP port.");
-    const invoke = vi.fn().mockResolvedValue({ controlPlaneEndpoint: `http://127.0.0.1:${address.port}` });
+    const invoke = vi.fn().mockResolvedValue({ connectionsEndpoint: `http://127.0.0.1:${address.port}` });
     const transport = serverFetch({ invoke } as unknown as DesktopAppServerController);
     const endpoint = `${DESKTOP_CLOUD_ORIGIN}/health`;
     const response = await transport(endpoint, { headers: { Authorization: "Bearer fixture" } });
@@ -68,7 +68,7 @@ it("reports the encoded bytes delivered through the fixed Desktop Server transpo
   try {
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("The local Server did not bind a TCP port.");
-    const invoke = vi.fn().mockResolvedValue({ controlPlaneEndpoint: `http://127.0.0.1:${address.port}`, controlPlaneTrustedCaPem: null });
+    const invoke = vi.fn().mockResolvedValue({ connectionsEndpoint: `http://127.0.0.1:${address.port}`, connectionsTrustedCaPem: null });
     const transport = serverFetch({ invoke } as unknown as DesktopAppServerController);
     const client = createBrowserTalosClient({ baseUrl: DESKTOP_CLOUD_ORIGIN,
       fetch: (input, init) => {

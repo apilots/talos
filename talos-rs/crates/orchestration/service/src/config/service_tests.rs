@@ -192,70 +192,32 @@ async fn update_config_rejects_active_execution_before_persistence_or_reload() {
 }
 
 #[tokio::test]
-async fn update_config_rejects_non_http_web_search_base_url() {
+async fn update_config_rejects_invalid_web_search_base_urls() {
     let service = test_service();
-    let web_search = talos_config::WebSearchToolConfig {
-        brave: talos_config::WebSearchProviderRuntimeConfig {
-            base_url: Some("ftp://brave.example/search".to_string()),
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-
-    let error = service
-        .update_config(ConfigUpdateRequest {
-            node_id: None,
-            value: ConfigValue::WebSearch(Box::new(web_search)),
-        })
-        .await
-        .expect_err("non-http base_url should be rejected");
-
-    assert!(error.is_code(talos_error::ErrorCode::InvalidRequest));
-}
-
-#[tokio::test]
-async fn update_config_rejects_invalid_web_search_base_url() {
-    let service = test_service();
-    let web_search = talos_config::WebSearchToolConfig {
-        firecrawl: talos_config::WebSearchProviderRuntimeConfig {
-            base_url: Some("not a url".to_string()),
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-
-    let error = service
-        .update_config(ConfigUpdateRequest {
-            node_id: None,
-            value: ConfigValue::WebSearch(Box::new(web_search)),
-        })
-        .await
-        .expect_err("invalid base_url should be rejected");
-
-    assert!(error.is_code(talos_error::ErrorCode::InvalidRequest));
-}
-
-#[tokio::test]
-async fn update_config_rejects_web_search_base_url_without_host() {
-    let service = test_service();
-    for base_url in ["http:/foo", "http:///foo"] {
-        let web_search = talos_config::WebSearchToolConfig {
-            firecrawl: talos_config::WebSearchProviderRuntimeConfig {
-                base_url: Some(base_url.to_string()),
-                ..Default::default()
-            },
-            ..Default::default()
+    for (provider, base_url) in [
+        ("brave", "ftp://brave.example/search"),
+        ("firecrawl", "not a url"),
+        ("firecrawl", "http:/foo"),
+        ("firecrawl", "http:///foo"),
+    ] {
+        let mut web_search = talos_config::WebSearchToolConfig::default();
+        let target = match provider {
+            "brave" => &mut web_search.brave,
+            "firecrawl" => &mut web_search.firecrawl,
+            _ => unreachable!(),
         };
-
+        target.base_url = Some(base_url.to_owned());
         let error = service
             .update_config(ConfigUpdateRequest {
                 node_id: None,
                 value: ConfigValue::WebSearch(Box::new(web_search)),
             })
             .await
-            .expect_err("base_url without host should be rejected");
-
-        assert!(error.is_code(talos_error::ErrorCode::InvalidRequest));
+            .expect_err(base_url);
+        assert!(
+            error.is_code(talos_error::ErrorCode::InvalidRequest),
+            "{provider}: {base_url}"
+        );
     }
 }
 

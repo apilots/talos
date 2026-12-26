@@ -108,17 +108,13 @@ async fn assert_observation_retry(error: talos_error::TalosError, expected_curso
 #[tokio::test]
 async fn quit_exits_observing_tui_while_another_process_owns_the_turn() {
     let client = Arc::new(MockGatewayClient::new());
-    client.state.lock().unwrap().close_session_error = Some(talos_error::TalosError::new(
-        talos_error::ErrorCode::SessionHeld,
-        "busy peer",
-    ));
     let mut app = TuiApp::new_with_gateway_client(client.clone());
     app.session_id = Some("session".into());
     app.in_flight = true;
-    app.close_session_command().unwrap();
+    app.quit_command().unwrap();
     tokio::time::timeout(Duration::from_secs(2), async {
-        while app.close_in_progress {
-            app.poll_close_updates();
+        while app.shutdown_in_progress {
+            app.poll_shutdown_updates();
             tokio::task::yield_now().await;
         }
     })
@@ -128,6 +124,7 @@ async fn quit_exits_observing_tui_while_another_process_owns_the_turn() {
     assert!(app.client_shutdown_completed);
     let state = client.state.lock().unwrap();
     assert_eq!(state.shutdown_calls, 1);
+    assert!(state.closed_sessions.is_empty());
     assert!(state.cancelled_sessions.is_empty());
 }
 

@@ -25,6 +25,7 @@ pub(crate) struct ApplicationHost {
     pub registration_retirement: tokio::sync::Mutex<()>,
     #[cfg(feature = "relay-client")]
     pub product_router: axum::Router,
+    pub gateway: Arc<talos_gateway::Gateway>,
     #[cfg(feature = "relay-client")]
     pub product_relay: tokio::sync::Mutex<Option<ProductRelayTask>>,
     pub config: talos_config::Config,
@@ -32,7 +33,7 @@ pub(crate) struct ApplicationHost {
     pub stores: Arc<ApplicationStores>,
     pub auth_service: Arc<dyn talos_auth::AuthService>,
     pub service: Arc<talos_service::TalosService>,
-    pub execution: Option<talos_service::runtime::ExecutionRuntime>,
+    pub execution: Option<crate::assembly::ExecutionRuntime>,
     pub connections_session:
         Arc<tokio::sync::Mutex<Option<crate::connections_session::ConnectionsSession>>>,
     pub registration_failures: tokio::sync::watch::Sender<Option<talos_error::ApiError>>,
@@ -42,12 +43,18 @@ pub(crate) struct ApplicationHost {
     >,
     pub lifecycle: tokio::sync::Mutex<()>,
     pub agent_inventory: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+    pub reconciliation_stop: tokio_util::sync::CancellationToken,
+    pub reconciliation_task: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
     pub background: std::sync::Mutex<super::application_account_refresh::RefreshTasks>,
 }
 
 impl Drop for ApplicationHost {
     fn drop(&mut self) {
         if let Some(task) = self.agent_inventory.get_mut().take() {
+            task.abort();
+        }
+        self.reconciliation_stop.cancel();
+        if let Some(task) = self.reconciliation_task.get_mut().take() {
             task.abort();
         }
         #[cfg(feature = "relay-client")]
@@ -117,15 +124,14 @@ impl ApplicationHost {
                 .or(config.cloud.agent_trusted_ca_file.as_deref()),
         )?;
         let stop = tokio_util::sync::CancellationToken::new();
-        let handle = crate::relay_host::spawn_with_policy(
+        let handle = crate::relay_host::spawn_with_failures(
             runner.connections_endpoint,
             tls,
             leases,
             self.product_router.clone(),
-            Some(crate::relay_host::desktop_media_handler(
-                self.service.clone(),
+            Some(talos_gateway_http::relay::desktop_media_handler(
+                self.gateway.clone(),
             )),
-            talos_app_protocol::relay::RelayHandshakePolicy::default(),
             Some(self.registration_failures.clone()),
             stop.clone(),
         );
@@ -133,7 +139,46 @@ impl ApplicationHost {
         Ok(())
     }
 
+    pub(crate) async fn start_background_reconciliation(&self) {
+        let mut slot = self.reconciliation_task.lock().await;
+        if self.reconciliation_stop.is_cancelled() || slot.is_some() {
+            return;
+        }
+        let service = self.service.clone();
+        let stop = self.reconciliation_stop.clone();
+        *slot = Some(tokio::spawn(async move {
+            let mut timer = tokio::time::interval(std::time::Duration::from_secs(1));
+            timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            timer.tick().await;
+            loop {
+                tokio::select! {
+                    _ = stop.cancelled() => return,
+                    _ = timer.tick() => {}
+                }
+                if let Err(error) = service.reconcile_interrupted_deliveries().await {
+                    talos_logging::report_error(&error);
+                }
+            }
+        }));
+    }
+
+    pub(crate) async fn stop_background_reconciliation(&self) -> TalosResult<()> {
+        self.reconciliation_stop.cancel();
+        if let Some(task) = self.reconciliation_task.lock().await.take() {
+            if let Err(error) = task.await {
+                if error.is_panic() {
+                    return Err(TalosError::internal_with_source(
+                        "Background delivery reconciliation task panicked.",
+                        error,
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) async fn shutdown(&self) -> TalosResult<()> {
+        let reconciliation_result = self.stop_background_reconciliation().await;
         if let Some(task) = self.agent_inventory.lock().await.take() {
             task.abort();
             if let Err(error) = task.await {
@@ -149,7 +194,7 @@ impl ApplicationHost {
         #[cfg(feature = "relay-client")]
         self.stop_product_relay().await;
         self.tokens.write().expect("management tokens lock").clear();
-        Ok(())
+        reconciliation_result
     }
 
     pub(crate) fn install_remote_management(&self) {

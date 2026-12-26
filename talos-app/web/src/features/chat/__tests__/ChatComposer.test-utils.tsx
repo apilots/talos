@@ -16,24 +16,15 @@ export function renderComposer(overrides: Partial<React.ComponentProps<typeof Ch
   );
 }
 
-export function renderControlledComposer({
-  initialDraft = "",
-  ...overrides
-}: Partial<React.ComponentProps<typeof ChatComposer>> & { initialDraft?: string } = {}) {
-  function ControlledComposer() {
-    const [draft, setDraft] = useState(initialDraft);
+type ControlledProps = Partial<React.ComponentProps<typeof ChatComposer>> & { initialDraft?: string };
 
-    return (
-      <ChatComposer
-        {...defaultComposerProps()}
-        draft={draft}
-        onDraftChange={setDraft}
-        {...overrides}
-      />
-    );
-  }
+export function ControlledComposer({ initialDraft = "", ...overrides }: ControlledProps) {
+  const [draft, setDraft] = useState(initialDraft);
+  return <ChatComposer {...defaultComposerProps()} draft={draft} onDraftChange={setDraft} {...overrides} />;
+}
 
-  return renderWithQueryClient(<ControlledComposer />);
+export function renderControlledComposer(props: ControlledProps = {}) {
+  return renderWithQueryClient(<ControlledComposer {...props} />);
 }
 
 export function renderControlledComposerWithRebuiltHistory(texts: string[]) {

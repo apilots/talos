@@ -29,6 +29,10 @@ AGENT_JSON="${agent_json}" python3 - <<'PY'
 import json
 import os
 
+def assert_ordinary_kernel(result):
+    assert result.get("providerKind") == "kernel", result
+    assert "boundAgentId" not in result and "agentId" not in result, result
+
 data = json.loads(os.environ["AGENT_JSON"])
 results = [item for item in data.get("output", []) if item.get("type") == "tool_result"]
 by_name = {item.get("tool_name"): item for item in results}
@@ -39,7 +43,7 @@ assert spawn_content and spawn_content.get("type") == "subagent_result", spawn_c
 spawn = spawn_content.get("result") or {}
 assert spawn.get("operation") == "spawnAgent", spawn
 spawn_result = spawn.get("result") or {}
-assert spawn_result.get("agentId") == "default", spawn_result
+assert_ordinary_kernel(spawn_result)
 assert (spawn_result.get("subagent") or {}).get("path") == "/root/child_echo", spawn_result
 assert (spawn_result.get("subagent") or {}).get("sessionId"), spawn_result
 assert (spawn_result.get("turn") or {}).get("turnId"), spawn_result
@@ -49,7 +53,7 @@ assert send_content and send_content.get("type") == "subagent_result", send_cont
 send = send_content.get("result") or {}
 assert send.get("operation") == "sendMessage", send
 send_result = send.get("result") or {}
-assert send_result.get("agentId") == "default", send_result
+assert_ordinary_kernel(send_result)
 assert (send_result.get("subagent") or {}).get("path") == "/root/child_echo", send_result
 assert (send_result.get("turn") or {}).get("turnId") == (spawn_result.get("turn") or {}).get("turnId"), send_result
 assert send_result.get("accepted") is True, send_result
@@ -59,7 +63,7 @@ assert wait_content and wait_content.get("type") == "subagent_result", wait_cont
 wait = wait_content.get("result") or {}
 assert wait.get("operation") == "waitAgent", wait
 snapshot = wait.get("result") or {}
-assert snapshot.get("agentId") == "default", snapshot
+assert_ordinary_kernel(snapshot)
 assert (snapshot.get("subagent") or {}).get("path") == "/root/child_echo", snapshot
 outcome = snapshot.get("outcome") or {}
 assert outcome.get("status") == "completed", outcome

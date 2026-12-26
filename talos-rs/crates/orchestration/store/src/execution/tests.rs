@@ -31,6 +31,9 @@ pub(super) async fn admitted_store() -> (tempfile::TempDir, SqliteExecutionStore
     (directory, store)
 }
 
+#[path = "history_identity_tests.rs"]
+mod history_identity_tests;
+
 async fn seal_and_read_capture(
     store: &SqliteExecutionStore,
 ) -> agent_protocol::AgentSessionEventsResult {
@@ -342,12 +345,14 @@ async fn sealed_capture_keeps_clock_metadata_and_pages_source_payload_without_pr
     assert_eq!(capture.clock_segments.len(), 1);
     assert_eq!(capture.clock_segments[0].observed_through_offset_ms, 5.0);
     assert!(capture.payloads.is_empty());
+    let mut ids = session();
+    ids.workspace.root = Default::default();
     let mut offset = 0;
     let mut body = String::new();
     loop {
         let chunk = store
-            .read_payload(agent_protocol::AgentExecutionPayloadParams {
-                session: session(),
+            .read_history_payload(agent_protocol::AgentExecutionPayloadParams {
+                session: ids.clone(),
                 identity: AgentTurnRef::new("session", "turn"),
                 payload_id: "payload".into(),
                 offset,
@@ -372,7 +377,7 @@ async fn sealed_capture_keeps_clock_metadata_and_pages_source_payload_without_pr
     let mut other = session();
     other.workspace.user_id = "bob".into();
     assert!(store
-        .read_payload(agent_protocol::AgentExecutionPayloadParams {
+        .read_history_payload(agent_protocol::AgentExecutionPayloadParams {
             session: other,
             identity: AgentTurnRef::new("session", "turn"),
             payload_id: "payload".into(),
@@ -384,7 +389,7 @@ async fn sealed_capture_keeps_clock_metadata_and_pages_source_payload_without_pr
         .is_code(ErrorCode::PermissionDenied));
     store.clear(&session(), 0).await.unwrap();
     assert!(store
-        .read_payload(agent_protocol::AgentExecutionPayloadParams {
+        .read_history_payload(agent_protocol::AgentExecutionPayloadParams {
             session: session(),
             identity: AgentTurnRef::new("session", "turn"),
             payload_id: "payload".into(),

@@ -27,11 +27,13 @@ vi.mock("@/shared/store/app-store", async () => {
 const mocks = getChatSessionPageMocks();
 const apiMocks = vi.hoisted(() => ({
   list: vi.fn(),
+  upload: vi.fn(),
 }));
 
 vi.mock("@/shared/api/client", () => ({ getTalosClient: () => ({
   automation: { commandCatalog: vi.fn().mockResolvedValue({ data: [] }) },
   skills: { list: apiMocks.list },
+  files: { upload: apiMocks.upload },
 }) }));
 
 function renderSessionPage() {
@@ -73,6 +75,38 @@ describe("ChatSessionPage composer", () => {
     for (const column of [timelineContent, composerSlot]) {
       expect(column).toHaveClass("mx-auto", "w-full", "max-w-[920px]", "px-4", "sm:px-7");
     }
+  });
+
+  it("revalidates staged files against the saved Session model without dropping or reuploading them", async () => {
+    mocks.realComposer = true;
+    const model = (id: string) => ({ modelRef: { provider: "mock", id }, reasoningEffort: null });
+    mocks.catalog.mockReturnValue({
+      defaultModelSelection: model("model-1"),
+      models: ["model-1", "text-only"].map(id => ({
+        id, name: id, provider: "mock", input: id === "model-1" ? ["text", "image", "file"] : ["text"],
+        request_parameters: {}, context_window: 8192, reasoning: false, reasoning_effort: "medium", speed: "standard",
+        cost: { input: 0, output: 0, cache_read: 0, cache_write: 0 },
+        selection_capabilities: { reasoning: "none", reasoning_efforts: [], fast: false, default_fast: false, default_reasoning_effort: null },
+      })),
+    });
+    apiMocks.upload.mockImplementation((_request, file: File) => Promise.resolve({ file: {
+      fileId: file.name, originalFilename: file.name, mimeType: file.type, scope: { type: "personal" },
+    } }));
+    const page = () => <MemoryRouter><ChatSessionContent sessionId="sess-1" /></MemoryRouter>;
+    const view = render(page());
+    fireEvent.change(view.container.querySelector('input[type="file"]')!, { target: { files: [
+      new File(["notes"], "notes.txt", { type: "text/plain" }), new File(["png"], "chart.png", { type: "image/png" }),
+    ] } });
+    const send = screen.getByRole("button", { name: "Send" });
+    await waitFor(() => expect(send).toBeEnabled());
+    mocks.session = { ...mocks.session as object, modelSelection: model("text-only") };
+    view.rerender(page());
+    expect(send).toBeDisabled();
+    mocks.session = { ...mocks.session as object, modelSelection: model("model-1") };
+    view.rerender(page());
+    fireEvent.click(send);
+    await waitFor(() => expect(mocks.sendTurn).toHaveBeenCalledWith({ fileIds: ["notes.txt", "chart.png"] }));
+    expect(apiMocks.upload).toHaveBeenCalledTimes(2);
   });
 
   it("rejects a retired Computer lookup instead of acknowledging an unsent message", async () => {

@@ -167,10 +167,11 @@ impl ProjectTestEvents for SqliteSessionStore {
             cursor,
         };
         let page = journal
-            .timeline(
-                &session_id,
+            .execution
+            .timeline_positions(
+                &scope,
                 generation,
-                agent_protocol::SessionTimelineRequest {
+                &crate::timeline::PositionQuery {
                     descending: true,
                     limit: Some(commit.events.len() as u32),
                     ..Default::default()
@@ -179,23 +180,14 @@ impl ProjectTestEvents for SqliteSessionStore {
             .await?;
         for (event, position) in commit.events.iter_mut().rev().zip(page.positions) {
             assert_eq!(position.sequence, Some(event.event.sequence));
-            assert_eq!(position.turn_id, event.event.identity.turn_id);
+            assert_eq!(position.identity.turn_id, event.event.identity.turn_id);
             event.event_seq = position.event_seq;
             event.persisted_at = position.persisted_at;
         }
-        let page = journal
-            .timeline(
-                &session_id,
-                generation,
-                agent_protocol::SessionTimelineRequest {
-                    active: true,
-                    ..Default::default()
-                },
-            )
+        commit.active_turn = journal
+            .execution
+            .timeline_active_turn(&scope, generation)
             .await?;
-        commit.active_turn = page
-            .active_json
-            .map(|body| serde_json::from_str(&body).unwrap());
         Ok(commit)
     }
 }
@@ -205,7 +197,8 @@ pub fn test_session_record(session_id: &str) -> crate::session::SessionRecord {
     crate::session::SessionRecord {
         session_kind: talos_types::SessionKind::Standard,
         id: session_id.into(),
-        agent_id: "default".into(),
+        provider_kind: talos_types::AgentProviderKind::Kernel,
+        bound_agent_id: None,
         tree_root_session_id: None,
         workspace_id: "default".into(),
         title: talos_types::DEFAULT_SESSION_TITLE.into(),
@@ -240,39 +233,6 @@ impl Journal {
         Self {
             execution: std::sync::Arc::new(execution),
             _dir: dir,
-        }
-    }
-
-    pub async fn timeline(
-        &self,
-        id: &str,
-        generation: u64,
-        mut request: agent_protocol::SessionTimelineRequest,
-    ) -> TalosResult<agent_protocol::SessionTimeline> {
-        let scope = crate::test_fixtures::session();
-        request.agent_id = scope.agent_id;
-        request.session_id = id.into();
-        request.generation = generation;
-        self.execution
-            .session_timeline(&scope.workspace.user_id, request)
-            .await
-    }
-}
-
-#[cfg(test)]
-impl crate::session::SessionRecord {
-    pub(crate) fn into_binding(self) -> crate::session::SessionBinding {
-        crate::session::SessionBinding {
-            id: self.id,
-            session_kind: self.session_kind,
-            agent_id: self.agent_id,
-            tree_root_session_id: self.tree_root_session_id,
-            workspace_id: self.workspace_id,
-            user_id: self.user_id,
-            source_type: self.source_type,
-            source_provider: self.source_provider,
-            created_at: self.created_at,
-            project_id: self.project_id,
         }
     }
 }

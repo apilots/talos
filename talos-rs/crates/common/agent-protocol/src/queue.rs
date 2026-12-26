@@ -28,6 +28,8 @@ pub enum QueueCommand {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueueReply {
     pub queue: MessageQueue,
+    /// Identity assigned by this Add, even if dispatch already consumed it.
+    pub added_message_id: Option<String>,
     pub started: Option<StartTurnResponse>,
     pub revision: u64,
     pub active: bool,

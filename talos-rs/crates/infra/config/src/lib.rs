@@ -63,12 +63,10 @@ pub use domains::memory::MemoryConfig;
 pub use domains::model_selection::{ModelSelectionCapabilities, ReasoningControl};
 pub use domains::network::{
     allowed_llm_protocols, default_llm_protocol, effective_llm_protocol,
-    llm_provider_supports_protocol, provider_protocol_capabilities, ChannelConfig, ChannelsConfig,
-    DmPolicy, DmScope, GatewayConfig, GroupPolicy, LlmConfig, LlmProtocol, ModelCostConfig,
-    ModelInputKind, ModelRef, ModelSpeed, ProviderConfig, ProviderHttpTimeouts,
-    ProviderModelConfig, ProviderProtocolCapabilities, ReasoningEffort, ReasoningReplay,
-    TelegramAccountConfig, TelegramChannelsConfig, TelegramGroupConfig, TelegramMode,
-    TelegramTopicConfig,
+    llm_provider_supports_protocol, provider_protocol_capabilities, GatewayConfig, LlmConfig,
+    LlmProtocol, ModelCostConfig, ModelInputKind, ModelRef, ModelSpeed, ProviderConfig,
+    ProviderHttpTimeouts, ProviderModelConfig, ProviderProtocolCapabilities, ReasoningEffort,
+    ReasoningReplay,
 };
 pub use domains::plugins::{
     official_mcp_source, PluginRootConfig, PluginRootKind, PluginSourceConfig, PluginSourceKind,
@@ -154,10 +152,6 @@ pub struct Config {
     #[serde(default)]
     pub fs: FsConfig,
 
-    /// 渠道配置
-    #[serde(default)]
-    pub channels: ChannelsConfig,
-
     /// 日志配置
     #[serde(default)]
     pub logging: LoggingConfig,
@@ -205,7 +199,6 @@ impl Default for Config {
             gateway: GatewayConfig::default(),
             cloud: CloudConfig::default(),
             fs: FsConfig::default(),
-            channels: ChannelsConfig::default(),
             logging: LoggingConfig::default(),
             storage: StorageBackendConfig::default(),
             llm: LlmConfig::default(),

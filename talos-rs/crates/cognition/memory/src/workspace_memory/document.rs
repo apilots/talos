@@ -1,10 +1,12 @@
 use chrono::{SecondsFormat, TimeZone, Utc};
 use talos_knowledge_format::{
     KnowledgeDocument, KnowledgeEntry, KnowledgeEntryQuery, KnowledgeEntryUpdate,
-    KnowledgeFormatError, KnowledgeFormatErrorKind, KnowledgeFormatResult, OkfActor, OkfDateTime,
+    KnowledgeFormatError, KnowledgeFormatErrorKind, KnowledgeFormatResult, OkfDateTime,
     OkfDocument, OkfGenerated,
 };
 use talos_types::MemoryKind;
+
+use crate::MemoryProducer;
 
 use super::{
     user_workspace_memory_profile, validate_memory_key, OptionalField, UserWorkspaceMemoryEntry,
@@ -42,18 +44,7 @@ impl UserWorkspaceMemoryDocument {
                 "User Workspace Memory generated metadata is required",
             )
         })?;
-        if generated.by.is_none()
-            || generated
-                .at
-                .as_ref()
-                .and_then(talos_knowledge_format::OkfDateTimeValue::parsed)
-                .is_none()
-        {
-            return Err(KnowledgeFormatError::new(
-                KnowledgeFormatErrorKind::InvalidDocument,
-                "User Workspace Memory generated metadata must be complete",
-            ));
-        }
+        validate_generated(&generated)?;
         let profile = user_workspace_memory_profile(generated.clone())?;
         let document = KnowledgeDocument::builder(&profile)
             .from_markdown(content)
@@ -191,10 +182,31 @@ fn generated(producer: UserWorkspaceMemoryProducer) -> KnowledgeFormatResult<Okf
             "User Workspace Memory generated_at cannot be represented as OKF",
         )
     })?;
-    Ok(OkfGenerated::new(
-        OkfActor::parse(format!("talos-agent/{}", producer.agent_id().as_str())),
-        at,
-    ))
+    let by = producer.producer().to_okf_actor().map_err(|reason| {
+        KnowledgeFormatError::new(KnowledgeFormatErrorKind::InvalidDocument, reason)
+    })?;
+    Ok(OkfGenerated::new(by, at))
+}
+
+fn validate_generated(generated: &OkfGenerated) -> KnowledgeFormatResult<()> {
+    let producer_is_valid = generated
+        .by
+        .as_ref()
+        .and_then(MemoryProducer::parse_okf_actor)
+        .is_some();
+    let complete = producer_is_valid
+        && generated
+            .at
+            .as_ref()
+            .and_then(talos_knowledge_format::OkfDateTimeValue::parsed)
+            .is_some();
+    if !complete {
+        return Err(KnowledgeFormatError::new(
+            KnowledgeFormatErrorKind::InvalidDocument,
+            "User Workspace Memory generated metadata must identify a producer and timestamp",
+        ));
+    }
+    Ok(())
 }
 
 fn to_knowledge_entry(entry: UserWorkspaceMemoryEntry) -> KnowledgeFormatResult<KnowledgeEntry> {

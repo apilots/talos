@@ -93,6 +93,7 @@ fn test_provider(provider_id: &str, command: &str, args: Vec<String>) -> crate::
             args,
             env: BTreeMap::new(),
             state_root: PathBuf::from("/tmp/talos-acp-config-test"),
+            binding_store: Arc::new(crate::InMemoryAcpBindingStore::new()),
             attachment_reader: Arc::new(|_| Err(invalid("unused"))),
             save_file: Arc::new(|_, _, _| Box::pin(async { Err(invalid("unused")) })),
             file_limits: Default::default(),

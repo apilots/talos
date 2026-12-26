@@ -17,7 +17,7 @@ boundaries; `[planned]` identifies an explicit evolution target.
 ```text
 +--------------------------------------------------------------------------------+
 | Products and integrations [current]                                            |
-| Web | Desktop | TUI | Command mode | External applications | Channels          |
+| Web | Desktop | TUI | Command mode | External applications                     |
 +-----------------------------------------+--------------------------------------+
                                           |
                                           v
@@ -31,33 +31,28 @@ boundaries; `[planned]` identifies an explicit evolution target.
                                           v
 +--------------------------------------------------------------------------------+
 | Gateway and application lifecycle [current]                                    |
-| Transport: Browser HTTP/SSE | Desktop JSON-RPC stdio | TUI Embedded Gateway    |
-| Channels -> adapters | auth | validation | protocol and event projection       |
-| TalosService: Session | Turn | Project | Timeline | Plugin | user interaction  |
+| HTTP / app-server / Embedded / Relay HTTP adapter -> Gateway -> TalosService    |
+| Transport authentication | validation | protocol and event projection         |
+| TalosService: Ordinary Provider Sessions vs Agent-dedicated primary Sessions   |
+| (bound via agents.conversation_session_id) | Project | Timeline | Plugin |     |
+| Host assembly in talos-base/src/assembly/ (RuntimeAgentFactory + ProviderBinder)|
 +-----------------------------------------+--------------------------------------+
                                           |
                                           v
 +--------------------------------------------------------------------------------+
-| Agent orchestration and provider integration                                   |
-| Router / Coordinator / AgentRegistry / multiple Harnesses [current]            |
-| Selection -> AgentHarness -> AgentProvider -> AgentSession [current]           |
-|   +-- KernelAgentProvider [current] -> Agent Kernel reasoning/tool loop        |
-|   +-- CodexAgentProvider [planned]                                             |
-|   +-- ClaudeCodeAgentProvider [planned]                                        |
-|   `-- PiAgentProvider [planned]                                                |
-| Agent progress / settlement | admission and commit via Service/Store [current] |
+| Turn orchestration and Agent Provider integration [current]                    |
+| turns/ (SessionGate + private turns/invocation/) -> AgentHarness               |
+|   -> AgentProvider (Kernel -> LLM Provider; ACP: Codex/Claude/Pi/Antigravity)  |
+|   -> AgentSession (in-memory Provider handle)                                  |
+| Admission & commit via Service/Store | read-only timeline/ (+ post-commit bcast)|
 +--------------------------+--------------------------+--------------------------+
-| Semantic capability domains; these columns are not an execution sequence       |
-+--------------------------+--------------------------+--------------------------+
-| Perception               | Cognition                | Action                   |
-| Channel I/O [current]    | Memory/Prompt [current]  | Tools/Skills [current]   |
-| Media [current]          | Context/LLM [current]    | MCP/Policy [current]     |
-| Environment [planned]    | Strategy [planned]       | Approval [current]       |
-|                          |                          | Sandbox [current]        |
-+--------------------------+--------------------------+--------------------------+
+| Capability domains [current]                                                   |
+| Cognition                | Memory, prompts, context and LLM                     |
+| Action                   | Tools, Skills, MCP, policy, approval and sandbox     |
++--------------------------+-----------------------------------------------------+
 | Infrastructure [current]                                                       |
 | Store | Storage | Filesystem | Config | Auth | Automation | Logging            |
-| Timeline: Agent facts + product notices | one durable cursor [current]         |
+| timeline/: read-only Store queries + post-commit broadcast | one durable cursor|
 +--------------------------------------------------------------------------------+
 
 +--------------------------------------------------------------------------------+
@@ -67,11 +62,11 @@ boundaries; `[planned]` identifies an explicit evolution target.
 +--------------------------------------------------------------------------------+
 ```
 
-The capability-domain rows describe semantic ownership, not a second request
-sequence or a one-to-one crate map. Channel integrations enter through their
-transport and Gateway adapters; Perception owns event/media normalization and
-outbound adaptation. The selected Agent Provider consumes Cognition and Action
-capabilities while retaining ownership of its private reasoning and tool loop.
+The selected Agent Provider uses Cognition and Action capabilities in its
+private reasoning and tool loop. Host owns the outbound Relay connection,
+lease renewal, reconnects and shutdown. The HTTP Gateway Relay adapter
+validates the delegated identity, dispatches product requests through the
+local router and carries responses and media back to the connection.
 
 ## Boundary ownership
 
@@ -80,12 +75,13 @@ capabilities while retaining ownership of its private reasoning and tool loop.
 | Products and integrations | First-party interaction plus higher-level application composition | Agent execution business rules |
 | Client SDKs | Language-neutral product semantics, complete capability API, shared domain objects, and transport selection | Server records or UI state |
 | Gateways | Transport, authentication, validation, protocol projection | Agent execution policy |
-| Application service | Product lifecycle and domain orchestration | Protocol envelopes or rendering |
-| Coordinator and harness | Agent binding, dispatch, and live execution lifecycle | Client-specific behavior |
-| Agent definition | Stable Agent identity, Provider kind, model, and typed Provider config | Provider-private handles |
-| Agent Provider SPI | Provider Session factory/lifecycle plus typed Session Turn and management contract | Routing or durable product lifecycle |
+| Application service | Product lifecycle, Session/Agent authorization, and domain orchestration | Protocol envelopes, rendering, or concrete Provider crates |
+| Host assembly | Runtime wiring in `talos-base/src/assembly/` (`RuntimeAgentFactory` + `&mut ProviderBinder`) | Business orchestration or Store domain rules |
+| Turn orchestration and harness | `turns/` (`SessionGate` + private `turns/invocation/`) and `AgentHarness` live execution lifecycle | Client-specific behavior |
+| User Agent | Configured `AgentDefinition` (`bound_agent_id`) and optional `agents.conversation_session_id` | Provider-private handles, Agent Provider kind, or LLM Provider |
+| Agent Provider SPI | `AgentProvider` (`AgentProviderKind` / `ProviderInstanceKey`): Kernel or ACP (`Codex`, `Claude`, `Pi`, `Antigravity`) | Session ownership or durable product lifecycle |
+| LLM Provider | `LlmProviderRouter` model API routing consumed inside Kernel and built-in model ops | Agent identity or Agent Provider lifecycle |
 | Agent kernel | Built-in Kernel Agent reasoning and tool-loop subsystem | Other Provider implementations or durable product lifecycle |
-| Perception | External event and media normalization plus inbound/outbound Channel adaptation | Session lifecycle or Agent decisions |
 | Cognition | Memory, bounded context, model and prompt capabilities | Product lifecycle or side-effect policy |
 | Action | Tool, Skill, MCP, permission, approval, and sandbox capabilities | Agent routing or protocol projection |
 | Infrastructure | Technical persistence, configuration, and observability | Product policy |
@@ -96,25 +92,27 @@ capabilities while retaining ownership of its private reasoning and tool loop.
 All clients enter the same product lifecycle:
 
 ```text
-Client request
+HTTP / app-server / Embedded / Relay HTTP adapter
      |
      v
 Gateway validation and projection
      |
      v
-Application service creates or resumes Session and Turn
+TalosService creates or resumes an ordinary Provider Session or an
+Agent-dedicated primary Session (bound via agents.conversation_session_id)
      |
      v
-Coordinator resolves the Session's Agent binding
+turns/ (SessionGate -> durable admission -> private turns/invocation/)
      |
      v
-Agent harness obtains an AgentSession from the selected AgentProvider
+AgentHarness obtains an AgentSession from the selected AgentProvider
+(Kernel -> LlmProviderRouter, or ACP Codex / Claude / Pi / Antigravity)
      |
      v
-AgentSession executes Turns and emits standardized events and results
+AgentSession executes Turns and commits standardized events and results
      |
      v
-SDK projects the same domain result through its selected transport
+Read-only timeline/ (+ post-commit broadcast) and SDK project the result
 ```
 
 The detailed execution flow adds a durable admission barrier before Provider
@@ -129,12 +127,13 @@ not define different Session, Turn, Timeline, Tool, or Agent semantics.
 
 | Term | Meaning |
 | --- | --- |
-| `Session` | Durable conversation and Agent-binding boundary containing multiple Turns |
+| `Session` | Durable conversation boundary containing multiple Turns; persists `provider_kind`, with optional `bound_agent_id` derived read-only from `agents.conversation_session_id` |
 | `Turn` | One logical interaction inside a Session, potentially spanning waiting and multiple invocations |
-| `Timeline` | Session-addressed ordered event stream; events identify their owning Turn |
-| `AgentDefinition` | Configured Agent identity selecting one Provider kind and its typed config |
-| `AgentHarness` | Common lifecycle facade registered under one Agent id |
-| `AgentProvider` | Process-level SPI that creates Provider-owned in-memory AgentSession handles |
+| `Timeline` | Session-addressed ordered event stream read by `timeline/` (read-only + post-commit broadcast); events identify their owning Turn |
+| `AgentDefinition` | User Agent identity (`bound_agent_id`), prompts, permissions, and typed Provider config (`agents.conversation_session_id` binds its fixed primary Session) |
+| `AgentHarness` | Private per-instance execution facade in `turns/invocation/` keyed by `ProviderInstanceKey` |
+| `AgentProvider` | Process-level SPI (`AgentProviderKind`: `Kernel`, `Codex`, `Claude`, `Pi`, `Antigravity`) that creates Provider-owned in-memory `AgentSession` handles |
+| `LlmProviderRouter` | Upstream LLM model transport router consumed inside Kernel and built-in model operations |
 | `AgentSession` | Provider-owned in-memory handle for Turn execution and Session management; it is not durable product state |
 | Agent Kernel | Built-in Kernel Agent subsystem (`talos-agent-kernel`) for one bounded Turn reasoning and tool loop |
 
@@ -182,12 +181,12 @@ requiring independent per-language copies of server orchestration or the domain 
   boundaries. The handling owner reports once; rendering never uses diagnostics.
 - Deployment mode gates instance configuration access in Gateway. UI visibility
   mirrors authorization; it does not enforce it. See [Deployment](../../deploy/README.md).
-- An Agent binding is resolved by the Coordinator, not selected inside a tool or client.
-- Multiple Agent definitions may be registered; each enabled, supported definition resolves to one Harness and configured AgentProvider.
-- AgentProvider implementations emit the same Agent events and results through their AgentSession contract.
-- Current composition registers KernelAgentProvider; additional Providers require typed config, capability tests, and an explicit composition-root branch.
+- Session ownership and `provider_kind` / `bound_agent_id` derivation are owned by `TalosService` (`sessions/` and `agents/`), never selected inside a tool or client.
+- Multiple Agent definitions and shared Providers may be registered; host assembly in `talos-base/src/assembly/` wires them into `AgentDefinitions` through `RuntimeAgentFactory` and `&mut ProviderBinder`, keeping concrete Provider/LLM crates out of `talos-service`.
+- `AgentProvider` implementations (`Kernel`, plus ACP `Codex`, `Claude`, `Pi`, and `Antigravity`) emit the same Agent events and results through their `AgentSession` contract.
+- User Agent (`AgentDefinition` / `bound_agent_id`), Agent Provider (`AgentProviderKind` / `ProviderInstanceKey`), and LLM Provider (`LlmProviderRouter`) remain distinct concepts across persistence, routing, and APIs.
 - Subagents create child Sessions and Turns and re-enter the normal dispatch path.
-- Perception, Cognition, and Action remain focused capability domains with explicit owners.
+- Cognition and Action each have an explicit owner.
 - Metacognition may observe and evaluate the system, but cannot bypass Service, Agent Provider, policy, or state boundaries.
 - Core domain objects are strongly typed and shared across protocol projections.
 - Context, tool results, file reads, and list APIs have explicit size bounds.
@@ -207,7 +206,6 @@ Future capabilities should extend an existing boundary:
 | New client or protocol | Extend the SDK first; place protocol differences in its transport or Gateway adapter |
 | New language SDK | Reuse the language-neutral product contract and prove capability parity |
 | New persistence backend | Store or storage implementation behind its interface |
-| New channel | Perception/channel adapter into the same application service |
 | New metacognition capability | Add an explicit observer/evaluator boundary; state changes re-enter existing typed Service APIs |
 
 Create a new crate only when no existing owner can preserve cohesion. Do not add

@@ -20,7 +20,8 @@ pub use event::{
     AgentStopReason, AgentToolCallArgumentsDelta, AgentTurnCompleted, AgentTurnFailed,
     AgentTurnStarted, RecoverTimelineResponse, SessionActiveTurnChangedNotification,
     SessionActiveTurnResponse, SessionActiveTurnStatus, TimelineActiveTurn, TimelineCursorStatus,
-    TimelineEvent, TimelineEventPayload, TimelineReplay, TimelineSystemNotice,
+    TimelineEvent, TimelineEventPayload, TimelineReplay, TimelineSubscriptionMessage,
+    TimelineSystemNotice,
 };
 pub use history::{SessionHistoryResponse, SessionHistoryTurn};
 pub use lifecycle::ActiveTurnState;

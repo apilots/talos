@@ -1,9 +1,6 @@
 use super::*;
-use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
-use talos_app_protocol::relay::{
-    RelayCapability, RelayHandshakePolicy, RelayRouteRegistration, RELAY_MIN_VERSION, RELAY_VERSION,
-};
+use talos_app_protocol::relay::{RelayCallbackOrigin, RelayRouteRegistration, RELAY_VERSION};
 
 struct RouteRecordingAuthority {
     inner: TestRelayAuthority,
@@ -38,7 +35,7 @@ impl RelayAuthority for RouteRecordingAuthority {
     async fn register_response_route(
         &self,
         actor: &Actor,
-        computer_id: &str,
+        auth: &ConnectionAuth,
         registration: &RelayRouteRegistration,
     ) -> TalosResult<()> {
         if self.reject_next.load(Ordering::Acquire) {
@@ -49,16 +46,14 @@ impl RelayAuthority for RouteRecordingAuthority {
         }
         self.registrations.lock().await.push((
             actor.user_id.clone(),
-            computer_id.to_owned(),
+            auth.node_id.clone(),
             registration.clone(),
         ));
         Ok(())
     }
 }
 
-async fn start_server_with_policy(
-    policy: RelayHandshakePolicy,
-) -> (
+async fn start_server() -> (
     RelayServer,
     Arc<RouteRecordingAuthority>,
     ConnectionAuth,
@@ -70,7 +65,7 @@ async fn start_server_with_policy(
         .inner
         .register("alice", RuntimePolicy::PersonalDesktop)
         .await;
-    let relay = RelayServer::new(authority.clone()).with_handshake_policy(policy);
+    let relay = RelayServer::new(authority.clone());
     let shutdown = CancellationToken::new();
     let router = relay.routes(shutdown.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -92,112 +87,88 @@ async fn start_server_with_policy(
 }
 
 #[tokio::test]
-async fn v1_host_and_v2_relay_negotiate_v1_without_route_registration_capability() {
-    let (_relay, _auth_state, auth, endpoint, shutdown) =
-        start_server_with_policy(RelayHandshakePolicy::default()).await;
-    let (mut socket, _) = tokio_tungstenite::connect_async(&endpoint).await.unwrap();
+async fn handshake_accepts_single_relay_version_and_rejects_mismatches_without_leaking_tokens() {
+    let (_relay, _auth_state, auth, endpoint, shutdown) = start_server().await;
 
-    // Exact legacy v1 wire JSON without min_version/supported_capabilities/required_capabilities.
+    // 1. Wrong version (e.g. 2 or 0) fails with diagnostic Error and never leaks auth.token.
+    for bad_version in [0_u16, 2_u16, 9_u16] {
+        let (mut bad_ver, _) = tokio_tungstenite::connect_async(&endpoint).await.unwrap();
+        let bad_hello = serde_json::json!({
+            "type": "hello",
+            "data": {
+                "version": bad_version,
+                "host_id": "bad-ver-host",
+                "auth": {
+                    "nodeId": auth.node_id,
+                    "token": auth.token,
+                }
+            }
+        });
+        bad_ver
+            .send(Message::Text(bad_hello.to_string().into()))
+            .await
+            .unwrap();
+        let RelayToHost::Error { error } = next(&mut bad_ver).await else {
+            panic!("expected RelayToHost::Error for unsupported version {bad_version}");
+        };
+        assert_eq!(error.code, ErrorCode::InvalidRequest);
+        assert!(error.message.contains("Unsupported product relay version"));
+        assert!(!error.message.contains(&auth.token));
+    }
+
+    // 2. Malformed / legacy negotiation fields fail with diagnostic Error and no token leak.
+    let (mut bad_legacy, _) = tokio_tungstenite::connect_async(&endpoint).await.unwrap();
     let legacy_hello = serde_json::json!({
         "type": "hello",
         "data": {
-            "version": RELAY_MIN_VERSION,
-            "host_id": "legacy-v1-host",
+            "version": RELAY_VERSION,
+            "minVersion": 1,
+            "host_id": "legacy-host",
             "auth": {
                 "nodeId": auth.node_id,
                 "token": auth.token,
             }
         }
     });
-    socket
+    bad_legacy
         .send(Message::Text(legacy_hello.to_string().into()))
         .await
         .unwrap();
-    let ready = next(&mut socket).await;
-    let RelayToHost::Ready {
-        version,
-        agreed_capabilities,
-    } = ready
-    else {
-        panic!("expected Ready");
-    };
-    assert_eq!(version, 1);
-    assert!(agreed_capabilities.is_empty());
-    shutdown.cancel();
-}
-
-#[tokio::test]
-async fn v2_host_and_v2_relay_negotiate_route_registration_and_reject_mismatches_without_leaking_tokens(
-) {
-    let mut required_policy = RelayHandshakePolicy::default();
-    required_policy
-        .required_capabilities
-        .insert(RelayCapability::ResponseRouteRegistration);
-
-    let (_relay, _auth_state, auth, endpoint, shutdown) =
-        start_server_with_policy(required_policy).await;
-
-    // 1. Disjoint version fails with diagnostic Error and never leaks auth.token.
-    let (mut bad_ver, _) = tokio_tungstenite::connect_async(&endpoint).await.unwrap();
-    let bad_policy = RelayHandshakePolicy {
-        min_version: 9,
-        max_version: 10,
-        supported_capabilities: BTreeSet::new(),
-        required_capabilities: BTreeSet::new(),
-    };
-    send(
-        &mut bad_ver,
-        HostToRelay::hello_with_policy("future-host", auth.clone(), &bad_policy),
-    )
-    .await;
-    let RelayToHost::Error { error } = next(&mut bad_ver).await else {
-        panic!("expected RelayToHost::Error for unsupported version");
+    let RelayToHost::Error { error } = next(&mut bad_legacy).await else {
+        panic!("expected RelayToHost::Error for malformed hello");
     };
     assert_eq!(error.code, ErrorCode::InvalidRequest);
-    assert!(error.message.contains("Unsupported relay protocol version"));
     assert!(!error.message.contains(&auth.token));
 
-    // 2. Missing server-required capability fails with diagnostic Error and no token leak.
-    let (mut bad_cap, _) = tokio_tungstenite::connect_async(&endpoint).await.unwrap();
-    send(&mut bad_cap, HostToRelay::hello_v1("v1-host", auth.clone())).await;
-    let RelayToHost::Error { error } = next(&mut bad_cap).await else {
-        panic!("expected RelayToHost::Error for missing required capability");
-    };
-    assert_eq!(error.code, ErrorCode::InvalidRequest);
-    assert!(error.message.contains("missing required capabilities"));
-    assert!(!error.message.contains(&auth.token));
-
-    // 3. Compatible v2 Host succeeds with negotiated capability.
+    // 3. Valid single-version Host succeeds with Ready { version: RELAY_VERSION }.
     let (mut ok_sock, _) = tokio_tungstenite::connect_async(&endpoint).await.unwrap();
-    send(&mut ok_sock, HostToRelay::hello("v2-host", auth)).await;
-    let RelayToHost::Ready {
-        version,
-        agreed_capabilities,
-    } = next(&mut ok_sock).await
-    else {
+    send(&mut ok_sock, HostToRelay::hello("host", auth)).await;
+    let RelayToHost::Ready { version } = next(&mut ok_sock).await else {
         panic!("expected Ready");
     };
     assert_eq!(version, RELAY_VERSION);
-    assert!(agreed_capabilities.contains(&RelayCapability::ResponseRouteRegistration));
     shutdown.cancel();
 }
 
 #[tokio::test]
-async fn route_registration_failure_aborts_response_before_2xx_is_released() {
-    let (relay, authority, auth, endpoint, shutdown) =
-        start_server_with_policy(RelayHandshakePolicy::default()).await;
+async fn route_registration_failure_and_missing_required_route_abort_before_2xx_is_released() {
+    let (relay, authority, auth, endpoint, shutdown) = start_server().await;
     let (mut host, _) = tokio_tungstenite::connect_async(&endpoint).await.unwrap();
-    send(&mut host, HostToRelay::hello("v2-host", auth.clone())).await;
+    send(&mut host, HostToRelay::hello("host", auth.clone())).await;
     assert!(matches!(next(&mut host).await, RelayToHost::Ready { .. }));
 
+    // 1. Rejection by authority aborts before 2xx.
     authority.reject_next.store(true, Ordering::Release);
     let owner = Actor::regular("alice");
     let computer = auth.node_id.clone();
+    let relay_clone = relay.clone();
+    let owner_clone = owner.clone();
+    let computer_clone = computer.clone();
     let req_task = tokio::spawn(async move {
-        relay
+        relay_clone
             .forward(
-                &owner,
-                &computer,
+                &owner_clone,
+                &computer_clone,
                 Request::builder()
                     .method("POST")
                     .uri("/v1/desktop/open")
@@ -229,12 +200,84 @@ async fn route_registration_failure_aborts_response_before_2xx_is_released() {
     let err = req_task.await.unwrap().unwrap_err();
     assert_eq!(err.error_code(), ErrorCode::Conflict);
     assert!(authority.registrations.lock().await.is_empty());
-
-    // Host receives Cancel because registration failed before releasing 2xx.
     loop {
         if matches!(next(&mut host).await, RelayToHost::Cancel { stream_id } if stream_id == id) {
             break;
         }
     }
+
+    // 2. Host returning 200 on /v1/desktop/open without route_registration fails closed before 2xx.
+    authority.reject_next.store(false, Ordering::Release);
+    let relay_clone = relay.clone();
+    let owner_clone = owner.clone();
+    let computer_clone = computer.clone();
+    let missing_desktop = tokio::spawn(async move {
+        relay_clone
+            .forward(
+                &owner_clone,
+                &computer_clone,
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/desktop/open")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+    });
+    let desktop_id = next_request(&mut host).await;
+    send(
+        &mut host,
+        HostToRelay::ResponseHead {
+            head: RelayResponseHead {
+                stream_id: desktop_id,
+                status: 200,
+                headers: vec![],
+                route_registration: None,
+            },
+        },
+    )
+    .await;
+    let err = missing_desktop.await.unwrap().unwrap_err();
+    assert_eq!(err.error_code(), ErrorCode::InvalidRequest);
+    loop {
+        if matches!(next(&mut host).await, RelayToHost::Cancel { stream_id } if stream_id == desktop_id)
+        {
+            break;
+        }
+    }
+
+    // 3. Host returning 200 on public /v1/mcp/servers/auth/start without route_registration fails closed.
+    let missing_oauth = tokio::spawn(async move {
+        let mut req = Request::builder()
+            .method("POST")
+            .uri("/v1/mcp/servers/auth/start")
+            .body(Body::empty())
+            .unwrap();
+        req.extensions_mut()
+            .insert(RelayCallbackOrigin("https://cloud.example.test".into()));
+        relay.forward(&owner, &computer, req).await
+    });
+    let oauth_id = next_request(&mut host).await;
+    send(
+        &mut host,
+        HostToRelay::ResponseHead {
+            head: RelayResponseHead {
+                stream_id: oauth_id,
+                status: 200,
+                headers: vec![],
+                route_registration: None,
+            },
+        },
+    )
+    .await;
+    let err = missing_oauth.await.unwrap().unwrap_err();
+    assert_eq!(err.error_code(), ErrorCode::InvalidRequest);
+    loop {
+        if matches!(next(&mut host).await, RelayToHost::Cancel { stream_id } if stream_id == oauth_id)
+        {
+            break;
+        }
+    }
+
     shutdown.cancel();
 }

@@ -35,7 +35,7 @@ try:
     def history():
         return data(http(cluster.url + '/v1/sessions/' + session + '/history'))['data']
     def run(prompt):
-        ack = data(http(cluster.url + '/v1/turns/start', {'nodeId': 'local', 'sessionId': session,
+        ack = data(http(cluster.url + '/v1/turns/start', {'providerKind': 'kernel', 'nodeId': 'local', 'sessionId': session,
             'input': {'content': [{'type': 'text', 'text': prompt}]},
             'modelSelection': {'modelRef': {'provider': model['provider'], 'id': model['id']}, 'reasoningEffort': None},
             'userPermissionMode': 'fullAccess'}))
@@ -57,7 +57,7 @@ try:
     require(len(complete) == 2 and marker in json.dumps(complete[-1]['result']), 'Local continuation lost runtime state')
     started = 'local-running-' + uuid.uuid4().hex
     forbidden = 'local-cancelled-' + uuid.uuid4().hex
-    running = data(http(cluster.url + '/v1/turns/start', {'nodeId': 'local', 'sessionId': session,
+    running = data(http(cluster.url + '/v1/turns/start', {'providerKind': 'kernel', 'nodeId': 'local', 'sessionId': session,
         'input': {'content': [{'type': 'text', 'text': f'Use Bash once: touch {started}; sleep 30; touch {forbidden}. Do not call another tool.'}]},
         'modelSelection': {'modelRef': {'provider': model['provider'], 'id': model['id']}, 'reasoningEffort': None},
         'userPermissionMode': 'fullAccess'}))

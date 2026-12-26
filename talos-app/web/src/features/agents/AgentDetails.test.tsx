@@ -9,7 +9,7 @@ const api = vi.hoisted(() => ({
   models: { list: () => ({ agentCapabilities: { backgroundWork: true, accountStatus: false, nativeHistory: true, dynamicInput: true } }) },
   files: { list: vi.fn() },
   sessions: {
-    get: vi.fn(({ sessionId }: { sessionId: string }) => ({ session: { id: sessionId, title: "Review", nodeId: "local", agentId: "reviewer" } })),
+    get: vi.fn(({ sessionId }: { sessionId: string }) => ({ session: { id: sessionId, title: "Review", nodeId: "local", boundAgentId: "reviewer", providerKind: "kernel" } })),
     activity: vi.fn(),
     activeTurn: vi.fn(),
     cancel: vi.fn(),

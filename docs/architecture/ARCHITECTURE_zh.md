@@ -3,12 +3,15 @@
 [完整系统架构](ARCHITECTURE.md)
 
 Talos 的产品层定义 Session、Turn、Computer 和 Workspace 的生命周期及权限。
-HTTP、Desktop 和 TUI 通过 SDK 使用相同的产品语义。Gateway 负责协议映射，Service
-负责业务边界，Store 负责持久状态。
+HTTP、Desktop 和 TUI 通过 SDK 使用相同的产品语义。`Gateway` 负责协议映射，
+`TalosService` 负责业务边界（区分普通 Provider Session 与通过 `agents.conversation_session_id`
+绑定的 Agent 主会话），`turns/`（`SessionGate` 与私有 `turns/invocation/`）统一推进 Turn 准入与执行，
+`talos-store` 负责持久状态，并明确区分用户 Agent（`AgentDefinition` / `bound_agent_id`）、
+Agent Provider（`AgentProviderKind` / `ProviderInstanceKey`：`Kernel` 与 ACP `Codex` / `Claude` / `Pi` / `Antigravity`）与 LLM Provider（`LlmProviderRouter`）。
 
-执行在目标 Computer 的本地运行时中进行。运行时使用 Agent Provider、模型和工具，
-通过控制面交付已提交的执行事实。交互客户端消费同一条 Timeline 并通过 History 恢复视图。
-内嵌和远程节点共用执行契约。
+宿主装配位于 `talos-base/src/assembly/`（`RuntimeAgentFactory` + `&mut ProviderBinder`），
+向 `TalosService` 注入运行时能力。`timeline/` 对 Store 严格只读并接收提交后广播；交互客户端消费同一条
+Timeline 并通过 History 恢复视图。本地与中继访问共用同一执行契约。
 
 - [领域模型](DOMAIN_MODEL.md)定义身份、绑定和会话状态。
 - [运行时架构](RUNTIME_ARCHITECTURE_zh.md)说明准入、执行和结算。

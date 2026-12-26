@@ -11,7 +11,7 @@ export function useComputerTopology(search: string) {
   const query = search.trim();
   const list = useComputerList(query);
   const connection = useAppStore((state) => state.connection);
-  const connectionsHub = connection.controlPlaneEndpoint?.trim()
+  const connectionsHub = connection.connectionsEndpoint?.trim()
     || (getDesktopBridge() ? undefined : resolveServerBaseUrl());
   const connectionsHubHealth = useConnectionsHubHealth(connectionsHub);
   const directoryNodes = list.data?.pages.flatMap((page) => page.data) ?? [];

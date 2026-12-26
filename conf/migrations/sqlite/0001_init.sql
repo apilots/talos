@@ -57,6 +57,9 @@ CREATE UNIQUE INDEX pending_agent_names
 CREATE UNIQUE INDEX agent_binding_identity
     ON agents(agent_id)
     WHERE pending = 0;
+CREATE UNIQUE INDEX agent_conversation_session
+    ON agents(conversation_session_id)
+    WHERE pending = 0 AND conversation_session_id IS NOT NULL;
 CREATE UNIQUE INDEX pending_agent_binding_names
     ON agents(agent_id, name_key)
     WHERE pending = 1;
@@ -78,12 +81,12 @@ CREATE UNIQUE INDEX projects_owner_directory
 CREATE TABLE sessions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     session_key TEXT UNIQUE NOT NULL,
-    agent_id TEXT NOT NULL DEFAULT 'default' CHECK (length(trim(agent_id)) > 0),
+    provider_kind TEXT NOT NULL CHECK (provider_kind IN ('kernel', 'codex', 'antigravity', 'pi', 'claude')),
     workspace_id TEXT NOT NULL DEFAULT 'default' CHECK (length(trim(workspace_id)) > 0),
     project_id TEXT,
     user_id TEXT NOT NULL DEFAULT 'anonymous' CHECK (length(trim(user_id)) > 0),
-    source_type TEXT NOT NULL DEFAULT 'system' CHECK (source_type IN ('http', 'desktop', 'im', 'cli', 'ws', 'system')),
-    source_provider TEXT NOT NULL DEFAULT 'system' CHECK (source_provider IN ('http', 'sdk', 'cli', 'telegram', 'websocket', 'system')),
+    source_type TEXT NOT NULL DEFAULT 'system' CHECK (source_type IN ('http', 'desktop', 'cli', 'ws', 'system')),
+    source_provider TEXT NOT NULL DEFAULT 'system' CHECK (source_provider IN ('http', 'sdk', 'cli', 'websocket', 'system')),
     created_at INTEGER NOT NULL DEFAULT 0,
     tree_root_session_id TEXT,
     workspace_user_id TEXT,
@@ -111,6 +114,8 @@ CREATE INDEX sessions_executable_scan
 CREATE INDEX sessions_owner_created
     ON sessions(user_id, created_at DESC, session_key);
 CREATE INDEX sessions_project ON sessions(project_id);
+CREATE INDEX sessions_provider
+    ON sessions(provider_kind, created_at DESC, session_key);
 CREATE INDEX sessions_tree_root_binding
     ON sessions(tree_root_session_id)
     WHERE tree_root_session_id IS NOT NULL;
@@ -214,6 +219,21 @@ CREATE TABLE worktree_bindings (
     binding_json TEXT NOT NULL
 );
 
+CREATE TABLE native_session_bindings (
+    provider_id TEXT NOT NULL,
+    provider_kind TEXT NOT NULL CHECK (provider_kind IN ('kernel', 'codex', 'antigravity', 'pi', 'claude')),
+    workspace_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    bound_agent_id TEXT NOT NULL DEFAULT '',
+    session_id TEXT NOT NULL,
+    binding_json TEXT NOT NULL,
+    updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
+    PRIMARY KEY (provider_id, provider_kind, workspace_id, user_id, bound_agent_id, session_id)
+);
+
+CREATE INDEX native_session_bindings_session
+    ON native_session_bindings(session_id);
+
 CREATE TABLE worktree_operations (
     session_id TEXT NOT NULL,
     turn_id TEXT NOT NULL,
@@ -240,7 +260,7 @@ CREATE TABLE child_sessions (
     session_id TEXT PRIMARY KEY,
     root_id TEXT NOT NULL,
     agent_path TEXT NOT NULL,
-    agent_id TEXT NOT NULL,
+    provider_kind TEXT NOT NULL CHECK (provider_kind IN ('kernel', 'codex', 'antigravity', 'pi', 'claude')),
     user_id TEXT NOT NULL,
     workspace_id TEXT NOT NULL,
     parent_json TEXT NOT NULL,
@@ -256,7 +276,7 @@ CREATE INDEX child_session_page
 CREATE TABLE child_tree_owners (
     root_id TEXT PRIMARY KEY,
     account TEXT,
-    agent_id TEXT NOT NULL,
+    provider_kind TEXT NOT NULL CHECK (provider_kind IN ('kernel', 'codex', 'antigravity', 'pi', 'claude')),
     user_id TEXT NOT NULL,
     workspace_id TEXT NOT NULL
 );
@@ -265,9 +285,8 @@ CREATE TABLE automation_sessions (
     session_id TEXT PRIMARY KEY,
     owner TEXT NOT NULL,
     context_json TEXT NOT NULL,
-    remote INTEGER NOT NULL,
     coordinator_id TEXT NOT NULL,
-    imported INTEGER NOT NULL DEFAULT 0
+    change_token BLOB
 );
 
 CREATE INDEX automation_owner
@@ -295,6 +314,22 @@ CREATE INDEX definitions_by_session
 CREATE INDEX definitions_by_state
     ON automation_definitions(status, session_id)
     WHERE cleared = 0;
+
+-- Process-local broadcasts cannot observe a peer's writes to a shared home.
+-- Fresh tokens also distinguish a deleted and recreated Session binding.
+CREATE TRIGGER automation_created AFTER INSERT ON automation_definitions
+BEGIN
+    UPDATE automation_sessions SET change_token=randomblob(16) WHERE session_id=NEW.session_id;
+END;
+CREATE TRIGGER automation_changed AFTER UPDATE OF body,cleared ON automation_definitions
+WHEN OLD.body<>NEW.body OR OLD.cleared<>NEW.cleared
+BEGIN
+    UPDATE automation_sessions SET change_token=randomblob(16) WHERE session_id=NEW.session_id;
+END;
+CREATE TRIGGER automation_removed AFTER DELETE ON automation_definitions
+BEGIN
+    UPDATE automation_sessions SET change_token=randomblob(16) WHERE session_id=OLD.session_id;
+END;
 
 CREATE TABLE timeline (
     event_seq INTEGER PRIMARY KEY AUTOINCREMENT,

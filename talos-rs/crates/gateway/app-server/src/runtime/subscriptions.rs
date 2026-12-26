@@ -11,7 +11,7 @@ use talos_app_protocol::{
     errors::AppServerErrorBody,
     jsonrpc::{JsonRpcResponse, RequestId},
 };
-use talos_service::Actor;
+use talos_auth::Actor;
 use talos_types::{EventUnsubscribeRequest, EventUnsubscribeResponse, SubscribeTimelineRequest};
 
 #[derive(Default)]

@@ -1,4 +1,3 @@
-use super::*;
 use async_trait::async_trait;
 use opendal::{services::Memory, Operator};
 use std::collections::BTreeMap;
@@ -10,13 +9,17 @@ use talos_agent_api::{
     AgentTurnStarted,
 };
 use talos_auth::{AuthService, OpenModeUserService, RequestIdentity};
+use talos_config::DreamMemoryMaintenanceConfig;
+use talos_error::TalosResult;
 use talos_memory::{
     DreamMemoryDate, DreamMemoryDocument, DreamMemoryDocumentContext, DreamMemoryProvenance,
-    MemoryAgentId, MemoryTimezone, MemoryUserId,
+    MemoryScope, MemoryTimezone, MemoryUserId, UserWorkspaceMemoryEntry,
+    UserWorkspaceMemorySection,
 };
-use talos_service::coordinator::Coordinator;
+use talos_service::{DreamMemoryMaintenance, DreamMemoryMaintenanceReport};
 use talos_storage::SqliteStorage;
 use talos_store::file::SqliteFileStore;
+use talos_store::session::SessionStore;
 
 use talos_store::project::SqliteProjectStore;
 use talos_store::session::{SessionRecord, SqliteSessionStore};
@@ -69,7 +72,6 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
     agent_kernel.timezone = "Pacific/Kiritimati".to_string();
     config.agent.agents = vec![talos_config::AgentDefinitionConfig {
         conversation_session_id: None,
-        revision: 1,
         workspace_scope: Default::default(),
         id: "dream-agent".to_string(),
         name: "Dream Agent".to_string(),
@@ -162,7 +164,7 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         .expect("memory file operator")
         .finish();
     let file_service = Arc::new(
-        talos_service::manager::files::FileService::new(
+        talos_service::file::FileService::new(
             file_store,
             BTreeMap::from([("local".to_string(), file_operator)]),
             config.storage.files.clone(),
@@ -194,44 +196,29 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
     // The control plane need not instantiate the Agent that owns this Session.
     config.agent.agents.clear();
     config.agent.kernel.timezone = "Pacific/Honolulu".into();
-    let execution = talos_service::runtime::ExecutionRuntime::build(
+    let execution = crate::assembly::ExecutionRuntime::build_with_browser_host(
         exec_config
             .clone()
             .with_runtime_paths(talos_config::TalosPaths::from_home(
                 runtime_home.path().to_path_buf(),
             )),
-        talos_service::runtime::SessionResources {
+        crate::assembly::SessionResources {
             attachment_reader: file_service.clone(),
-            tool_image_store: talos_service::manager::files::InvocationFiles::for_execution(
+            tool_image_store: talos_service::file::InvocationFiles::for_execution(
                 file_service.clone(),
             ),
             session_owner: None,
         },
+        talos_types::BrowserHostKind::Native,
+        None,
+        crate::llm_provider::llm_provider_factory(),
     )
     .await
     .unwrap();
-    execution.use_local_resources({
-        let sessions = sessions.clone();
-        let files = file_service.clone();
-        move |context| {
-            let sessions = sessions.clone();
-            let files = files.clone();
-            Box::pin(async move {
-                crate::agent_resource_authorization::authorize_local_session(
-                    sessions.as_ref(),
-                    &context,
-                )
-                .await?;
-                Ok(talos_service::runtime::SessionResources {
-                    attachment_reader: files.clone(),
-                    tool_image_store: talos_service::manager::files::InvocationFiles::for_execution(
-                        files,
-                    ),
-                    session_owner: None,
-                })
-            })
-        }
-    });
+    execution.use_local_resources(talos_service::local_session_resources(
+        sessions.clone(),
+        file_service.clone(),
+    ));
     for (session_id, user) in [("s1", "u1"), ("s2", "u2")] {
         seed_execution_turn(
             &execution,
@@ -248,42 +235,25 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         .start(talos_error::SessionOwnerKind::Server)
         .await
         .unwrap();
-    let environment = execution.local_environment(&execution_host).unwrap();
-    let engine = execution
-        .local_execution_engine(&execution_host, "11111111-1111-4111-8111-111111111111")
+    let capabilities = execution
+        .execution_capabilities(&execution_host, "11111111-1111-4111-8111-111111111111")
         .unwrap();
-    let coordinator = Arc::new(
-        Coordinator::with_local_execution(
-            Arc::new(talos_router::RouterImpl::new()),
+    let auth = Arc::new(TestAuthService);
+    let service = Arc::new(
+        talos_service::TalosService::with_execution_capabilities(
+            nodes,
             sessions.clone(),
-            node_store,
-            talos_service::coordinator::LocalExecution::with_engine(
-                engine,
-                Some(environment),
-                execution
-                    .agent_inventory()
-                    .iter()
-                    .map(talos_service::coordinator::LocalAgentAvailability::from)
-                    .collect(),
-            ),
+            project_store,
+            Arc::new(talos_service::TimelineEventService::new()),
+            config.clone(),
+            auth,
+            Arc::new(OpenModeUserService),
+            capabilities,
         )
         .unwrap(),
     );
-    let auth = Arc::new(TestAuthService);
-    let service = Arc::new(talos_service::TalosService::new(
-        coordinator.clone(),
-        nodes,
-        sessions.clone(),
-        project_store,
-        Arc::new(talos_service::TimelineEventService::new()),
-        config.clone(),
-        auth,
-        Arc::new(OpenModeUserService),
-    ));
     let maintenance = DreamMemoryMaintenance::new(
-        sessions.clone(),
-        service,
-        coordinator,
+        service.clone(),
         DreamMemoryMaintenanceConfig {
             batch_size: 1,
             max_batches: 1,
@@ -311,8 +281,10 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         );
         let content = std::fs::read_to_string(user_workspace.join("memory/2026-07-17.md"))
             .expect("read formed Dream Memory");
+        assert!(content.contains("by: provider/kernel"));
+        assert!(!content.contains("talos-agent/kernel"));
+        assert!(!content.contains("talos-agent/default"));
         let context = DreamMemoryDocumentContext::new(
-            MemoryAgentId::parse("dream-agent").expect("agent id"),
             MemoryUserId::parse(user_id).expect("user id"),
             DreamMemoryDate::parse("2026-07-17").expect("date"),
             MemoryTimezone::new(
@@ -326,6 +298,31 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
             document.entries()[0].provenance(),
             DreamMemoryProvenance::Generated { .. }
         ));
+
+        let workspace_memory = talos_service::workspace::UserWorkspaceMemoryService::new();
+        let entry = UserWorkspaceMemoryEntry::builder()
+            .key("user-note")
+            .section(UserWorkspaceMemorySection::KeyKnowledge)
+            .title("User note")
+            .kind(talos_types::MemoryKind::Fact)
+            .summary("User authored workspace memory")
+            .build()
+            .unwrap();
+        let snapshot = workspace_memory
+            .upsert_entry(
+                &MemoryScope {
+                    workspace_id: "execution-only".into(),
+                    user_id: user_id.into(),
+                    workspace_root: user_workspace.clone(),
+                },
+                entry,
+            )
+            .await
+            .expect("user workspace memory upsert");
+        let memory_md = snapshot.raw_content();
+        assert!(memory_md.contains(&format!("by: user:{user_id}")));
+        assert!(!memory_md.contains("talos-agent/"));
+        std::fs::remove_file(user_workspace.join("MEMORY.md")).unwrap();
     }
 
     assert_eq!(
@@ -396,7 +393,7 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         .execute(&execution_pool).await.unwrap();
 
     maintenance
-        .process_session(record_before_failure.clone())
+        .process_session(&record_before_failure.id)
         .await
         .expect_err("Dream Memory must fail when usage recording fails");
     assert_eq!(
@@ -410,7 +407,7 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         .await
         .unwrap();
     assert!(maintenance
-        .process_session(record_before_failure.clone())
+        .process_session(&record_before_failure.id)
         .await
         .unwrap());
     assert_eq!(
@@ -419,7 +416,7 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         "retry must replay execution usage without another model call"
     );
     assert!(!maintenance
-        .process_session(record_before_failure)
+        .process_session(&record_before_failure.id)
         .await
         .unwrap());
     assert_eq!(
@@ -447,7 +444,7 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
     )
     .await;
     let record = sessions.get_session_record("s1").await.unwrap().unwrap();
-    let error = maintenance.process_session(record).await.unwrap_err();
+    let error = maintenance.process_session(&record.id).await.unwrap_err();
     assert!(error.is_code(talos_error::ErrorCode::InternalError));
     assert_ne!(
         dream_state(&execution, &exec_config, "s1", "u1").await.0,
@@ -470,12 +467,21 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         .await
         .unwrap()
         .unwrap();
-    assert!(!maintenance.process_session(empty).await.unwrap());
+    assert!(!maintenance.process_session(&empty.id).await.unwrap());
     assert!(!dream_state(&execution, &exec_config, "s2", "u2").await.1);
+    // A native Session must be skipped before resolving its environment, memory or model.
+    let calls = model_server.requests().len();
+    let mut native = session_record("native-session", "u1", 0);
+    native.provider_kind = talos_types::AgentProviderKind::Codex;
+    native.workspace_id = "unavailable-native-workspace".into();
+    sessions.insert_session_record(&native).await.unwrap();
+    assert!(!maintenance.process_session(&native.id).await.unwrap());
+    assert_eq!(model_server.requests().len(), calls);
     // Reuse the same real execution/model fixture for the migrated title path.
     let context = agent_protocol::AgentSessionContext {
         definition: None,
-        agent_id: "dream-agent".into(),
+        provider_kind: talos_types::AgentProviderKind::Kernel,
+        bound_agent_id: None,
         session_id: "s1".into(),
         workspace: exec_config
             .resolve_workspace("execution-only", "u1")
@@ -489,8 +495,7 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
     let requests_before_title = model_server.requests().len();
     sqlx::query("CREATE TRIGGER fail_title_usage BEFORE INSERT ON turn_usage WHEN NEW.usage_kind='title' BEGIN SELECT RAISE(ABORT,'injected execution title usage failure'); END")
         .execute(&execution_pool).await.unwrap();
-    maintenance
-        .coordinator
+    service
         .generate_session_title(title.clone())
         .await
         .expect_err("paid title stays retained when local accounting fails");
@@ -500,12 +505,8 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         .await
         .unwrap();
     let (generated, replayed) = tokio::join!(
-        maintenance
-            .coordinator
-            .generate_session_title(title.clone()),
-        maintenance
-            .coordinator
-            .generate_session_title(title.clone())
+        service.generate_session_title(title.clone()),
+        service.generate_session_title(title.clone())
     );
     let generated = generated.unwrap().unwrap();
     assert_eq!(replayed.unwrap().as_ref(), Some(&generated));
@@ -522,11 +523,7 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
     let requests_after_title = model_server.requests().len();
     assert_eq!(requests_after_title, requests_before_title + 1);
     assert_eq!(
-        maintenance
-            .coordinator
-            .generate_session_title(title.clone())
-            .await
-            .unwrap(),
+        service.generate_session_title(title.clone()).await.unwrap(),
         Some(generated)
     );
     assert_eq!(model_server.requests().len(), requests_after_title);
@@ -534,7 +531,8 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
     // replay on the other completed Session, which still needs its first title.
     let failed_context = agent_protocol::AgentSessionContext {
         definition: None,
-        agent_id: "dream-agent".into(),
+        provider_kind: talos_types::AgentProviderKind::Kernel,
+        bound_agent_id: None,
         session_id: "s2".into(),
         workspace: exec_config
             .resolve_workspace("execution-only", "u2")
@@ -545,18 +543,13 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         identity: AgentTurnRef::new("s2", "turn-s2"),
         mode: agent_protocol::AgentSessionTitleMode::Generate,
     };
-    let failed = maintenance
-        .coordinator
+    let failed = service
         .generate_session_title(failed_params.clone())
         .await
         .unwrap()
         .unwrap();
     assert_eq!(
-        maintenance
-            .coordinator
-            .generate_session_title(failed_params)
-            .await
-            .unwrap(),
+        service.generate_session_title(failed_params).await.unwrap(),
         Some(failed.clone()),
         "Malformed paid title replay must retain the original execution result"
     );
@@ -689,7 +682,8 @@ fn session_record(session_id: &str, user_id: &str, last_activity: u64) -> Sessio
     SessionRecord {
         session_kind: talos_types::SessionKind::Standard,
         id: session_id.to_string(),
-        agent_id: "dream-agent".to_string(),
+        provider_kind: talos_types::AgentProviderKind::Kernel,
+        bound_agent_id: None,
         tree_root_session_id: None,
         workspace_id: "default".to_string(),
         title: "Memory test".to_string(),
@@ -722,7 +716,7 @@ fn candidate_response(title: &str) -> String {
 }
 
 async fn seed_execution_turn(
-    execution: &talos_service::runtime::ExecutionRuntime,
+    execution: &crate::assembly::ExecutionRuntime,
     _product: &SqliteSessionStore,
     config: &TalosConfig,
     session_id: &str,
@@ -740,7 +734,8 @@ async fn seed_execution_turn(
         .unwrap();
     let context = agent_protocol::AgentSessionContext {
         definition: None,
-        agent_id: "dream-agent".into(),
+        provider_kind: talos_types::AgentProviderKind::Kernel,
+        bound_agent_id: None,
         session_id: session_id.into(),
         workspace: config
             .resolve_workspace(&config.workspaces.default_workspace_id, user_id)
@@ -754,7 +749,8 @@ async fn seed_execution_turn(
                 params: Box::new(agent_protocol::AgentInputParams {
                     session_input: None,
                     command: None,
-                    agent_id: "dream-agent".into(),
+                    provider_kind: talos_types::AgentProviderKind::Kernel,
+                    bound_agent_id: None,
                     identity,
                     input: input.clone(),
                 }),
@@ -799,14 +795,15 @@ async fn seed_execution_turn(
 }
 
 async fn dream_state(
-    execution: &talos_service::runtime::ExecutionRuntime,
+    execution: &crate::assembly::ExecutionRuntime,
     config: &TalosConfig,
     session_id: &str,
     user_id: &str,
 ) -> (Option<agent_protocol::DreamMemoryCursor>, bool) {
     let context = agent_protocol::AgentSessionContext {
         definition: None,
-        agent_id: "dream-agent".into(),
+        provider_kind: talos_types::AgentProviderKind::Kernel,
+        bound_agent_id: None,
         session_id: session_id.into(),
         workspace: config.resolve_workspace("execution-only", user_id).unwrap(),
     };

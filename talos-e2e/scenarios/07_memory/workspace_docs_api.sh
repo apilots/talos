@@ -142,7 +142,7 @@ tags:
   - user-memory
 status: stable
 generated:
-  by: talos-agent/default
+  by: user:anonymous
   at: "{generated_at}"
 ---
 
@@ -184,7 +184,7 @@ for expected in \
   "type: UserWorkspaceMemory" \
   "status: stable" \
   "generated:" \
-  "by: talos-agent/default" \
+  "by: user:anonymous" \
   "<!-- talos:user-workspace-memory:start -->" \
   "## Interaction Guidance" \
   "## Key Knowledge" \
@@ -245,7 +245,7 @@ fi
 for expected in \
   "type: DreamMemory" \
   "generated:" \
-  "by: talos-agent/default" \
+  "by: user:anonymous" \
   "<!-- talos:dream-memory:start -->" \
   "<!-- talos:dream-memory:entry key=\"mem_0123456789abcdef0123456789abcdef\" -->" \
   "- **Occurred At:**" \

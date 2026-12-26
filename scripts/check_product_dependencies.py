@@ -7,9 +7,9 @@ from pathlib import Path
 
 WORKSPACE = Path(__file__).resolve().parents[1] / "talos-rs"
 RETIRED_LIBRARIES = {"talos-control-plane", "agent-client", "agent-pb", "talos-coordinator",
-                     "talos-worker"}
+                     "talos-worker", "talos-channel"}
 SERVER_LIBRARIES = {"talos-control-plane", "talos-relay-server"}
-PERSONAL_PRODUCTS = ("talos-service", "talos-base", "talos-sdk-embedded", "talos-tui",
+PERSONAL_PRODUCTS = ("talos-base", "talos-sdk-embedded", "talos-tui",
                      "app-server")
 CONNECTIONS_FORBIDDEN = RETIRED_LIBRARIES | {"talos-store", "talos-service",
                                              "talos-tools"}
@@ -17,6 +17,49 @@ ACP_VENDORS = ("codex", "antigravity", "pi", "claude")
 ACP_PROVIDERS = {"talos-agent-provider-acp"} | {
     f"talos-agent-provider-{vendor}" for vendor in ACP_VENDORS
 }
+CONCRETE_LLM_PROVIDERS = {
+    f"talos-llm-{vendor}"
+    for vendor in ("anthropic", "bailian", "deepseek", "ollama", "openai", "openrouter")
+}
+SERVICE_TRANSITIVE_FORBIDDEN = (
+    RETIRED_LIBRARIES
+    | ACP_PROVIDERS
+    | {"talos-agent-provider-kernel"}
+    | CONCRETE_LLM_PROVIDERS
+    | {"talos-system-info", "talos-upgrade"}
+)
+SERVICE_DIRECT_FORBIDDEN = SERVICE_TRANSITIVE_FORBIDDEN | {"talos-tools-sandbox"}
+
+
+TRANSPORT_IMPLEMENTATIONS = {"talos-gateway-http", "talos-app-server", "talos-sdk-embedded"}
+EXECUTION_IMPLEMENTATIONS = {"talos-agent", "talos-agent-kernel", "talos-agent-provider-kernel"} | ACP_PROVIDERS
+GATEWAY_FORBIDDEN = EXECUTION_IMPLEMENTATIONS | {"talos-store", "agent-protocol", "sqlx"}
+PRODUCT_LAYERS = TRANSPORT_IMPLEMENTATIONS | {
+    "talos-service", "talos-gateway", "talos-base", "talos-sdk", "talos-app-protocol",
+    "talos-connections", "talos-relay-server", "talos-tui",
+}
+MODEL_LAYERS = CONCRETE_LLM_PROVIDERS | {"talos-llm-provider"}
+EVENT_CONTRACTS = {"talos-agent-api", "agent-protocol", "talos-types"}
+DIRECT_FORBIDDEN = {
+    **{package: GATEWAY_FORBIDDEN | {"talos-service"} for package in TRANSPORT_IMPLEMENTATIONS},
+    "talos-gateway": GATEWAY_FORBIDDEN,
+    "talos-store": PRODUCT_LAYERS | EXECUTION_IMPLEMENTATIONS | MODEL_LAYERS,
+    **{package: PRODUCT_LAYERS | {"talos-store", "sqlx"} for package in EXECUTION_IMPLEMENTATIONS},
+    **{package: PRODUCT_LAYERS | EXECUTION_IMPLEMENTATIONS | {"talos-store", "sqlx"}
+       for package in MODEL_LAYERS},
+    **{package: PRODUCT_LAYERS | EXECUTION_IMPLEMENTATIONS | MODEL_LAYERS | {"talos-store", "sqlx"}
+       for package in EVENT_CONTRACTS},
+}
+
+
+def check_direct_boundaries() -> None:
+    # A transport reaches Service transitively through Gateway. Only direct
+    # production edges matter here, including optional host integrations.
+    for package, forbidden in sorted(DIRECT_FORBIDDEN.items()):
+        unexpected = dependencies(package, "--depth", "1", "--all-features") & forbidden
+        if unexpected:
+            raise SystemExit(f"{package} crosses a product boundary: {', '.join(sorted(unexpected))}")
+    print("PASS direct Gateway, transport, Store, Agent, event contract and model dependencies")
 
 
 def dependencies(package: str, *options: str) -> set[str]:
@@ -51,10 +94,11 @@ def check_no_retired(package: str, graph: set[str]) -> None:
 
 
 def main() -> None:
+    check_direct_boundaries()
     for package, forbidden in (
         ("talos-app-protocol", {"agent-protocol", "tonic", "talos-memory"}),
         ("talos-sdk", {"agent-protocol", "tonic", "talos-memory"}),
-        ("talos-service", RETIRED_LIBRARIES),
+        ("talos-service", SERVICE_TRANSITIVE_FORBIDDEN),
         ("talos-agent", {"sqlx", "talos-store"}),
         ("talos-agent-provider-kernel", {"sqlx", "talos-store"}),
     ):
@@ -63,7 +107,7 @@ def main() -> None:
             raise SystemExit(f"{package} pulls in implementation dependencies: {', '.join(sorted(unexpected))}")
         print(f"PASS {package}: standalone contract dependencies")
 
-    for package in (*PERSONAL_PRODUCTS, "talos-sdk", "talos-app-server-test-client"):
+    for package in ("talos-service", *PERSONAL_PRODUCTS, "talos-sdk", "talos-app-server-test-client"):
         for options in ((), ("--no-default-features",)):
             graph = dependencies(package, *options)
             check_no_retired(f"{package} {options}", graph)
@@ -71,6 +115,15 @@ def main() -> None:
             if unexpected:
                 raise SystemExit(f"{package} forces Server libraries: {', '.join(sorted(unexpected))}")
             check_acp(package, graph)
+            if package == "talos-service":
+                unexpected_service = graph & SERVICE_TRANSITIVE_FORBIDDEN
+                unexpected_direct = dependencies(package, *options, "--depth", "1") & SERVICE_DIRECT_FORBIDDEN
+                unexpected_all = unexpected_service | unexpected_direct
+                if unexpected_all:
+                    raise SystemExit(
+                        f"{package} {options} pulls in concrete/assembly dependencies: "
+                        f"{', '.join(sorted(unexpected_all))}"
+                    )
             print(f"PASS {package} {options}: excludes Server, retired, and ACP libraries")
 
     for package in PERSONAL_PRODUCTS:

@@ -1,11 +1,13 @@
 use std::path::PathBuf;
 
 use talos_sdk::{
-    AgentUserContent, AgentUserInput, ModelSelection, SkillSuggestion, StartTurnRequest,
+    AgentProviderKind, AgentUserContent, AgentUserInput, ModelSelection, SkillSuggestion,
+    StartTurnRequest,
 };
 
 pub struct TerminalTurnRequest {
     pub session_id: String,
+    pub provider_kind: Option<AgentProviderKind>,
     pub message: String,
     pub skills: Vec<SkillSuggestion>,
     pub file_ids: Vec<String>,
@@ -20,7 +22,7 @@ impl TerminalTurnRequest {
         let input = build_terminal_input(self.message, &self.skills, self.file_ids);
 
         StartTurnRequest {
-            agent_id: None,
+            provider_kind: self.provider_kind,
             git_placement: None,
             node_id: None,
             session_id: self.session_id,

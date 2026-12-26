@@ -5,6 +5,7 @@ use super::{
     SubagentSpawnResult,
 };
 use crate::talos::TalosContentItem;
+use crate::AgentProviderKind;
 
 #[test]
 fn agent_path_parses_root_and_recursive_paths() {
@@ -122,7 +123,7 @@ fn spawn_result_contains_exact_child_turn_identity() {
         session_id: "child-session".to_string(),
         turn_id: "child-turn".to_string(),
     };
-    let result = SubagentSpawnResult {
+    let ordinary = SubagentSpawnResult {
         subagent: SubagentRef {
             path: AgentPath::from_str("/root/research").expect("parse path"),
             session_id: child_turn.session_id.clone(),
@@ -131,12 +132,13 @@ fn spawn_result_contains_exact_child_turn_identity() {
                 turn_id: "root-turn".to_string(),
             },
         },
-        agent_id: "reviewer".to_string(),
-        turn: child_turn,
+        provider_kind: AgentProviderKind::Kernel,
+        bound_agent_id: None,
+        turn: child_turn.clone(),
     };
 
     assert_eq!(
-        serde_json::to_value(result).expect("serialize spawn result"),
+        serde_json::to_value(&ordinary).expect("serialize ordinary spawn result"),
         serde_json::json!({
             "subagent": {
                 "path": "/root/research",
@@ -146,7 +148,31 @@ fn spawn_result_contains_exact_child_turn_identity() {
                     "turnId": "root-turn"
                 }
             },
-            "agentId": "reviewer",
+            "providerKind": "kernel",
+            "turn": {
+                "sessionId": "child-session",
+                "turnId": "child-turn"
+            }
+        })
+    );
+
+    let dedicated = SubagentSpawnResult {
+        bound_agent_id: Some("reviewer".to_string()),
+        ..ordinary
+    };
+    assert_eq!(
+        serde_json::to_value(dedicated).expect("serialize dedicated spawn result"),
+        serde_json::json!({
+            "subagent": {
+                "path": "/root/research",
+                "sessionId": "child-session",
+                "parent": {
+                    "sessionId": "root-session",
+                    "turnId": "root-turn"
+                }
+            },
+            "providerKind": "kernel",
+            "boundAgentId": "reviewer",
             "turn": {
                 "sessionId": "child-session",
                 "turnId": "child-turn"
@@ -166,7 +192,8 @@ fn collaboration_tool_result_is_explicitly_tagged() {
                 turn_id: "root-turn".to_string(),
             },
         },
-        agent_id: "reviewer".to_string(),
+        provider_kind: AgentProviderKind::Kernel,
+        bound_agent_id: Some("reviewer".to_string()),
         turn: AgentTurnRef {
             session_id: "child-session".to_string(),
             turn_id: "child-turn".to_string(),

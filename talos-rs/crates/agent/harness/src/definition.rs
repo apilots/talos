@@ -10,7 +10,7 @@ use talos_types::AgentDefinitionInfo;
 /// carry store records, Gateway DTOs, or concrete Provider clients.
 #[derive(Debug, Clone)]
 pub struct AgentDefinition {
-    /// Stable Agent identity used by Coordinator routing.
+    /// Stable Agent identity used by instance harness routing.
     pub id: String,
     /// Human-readable display name.
     pub name: String,
@@ -34,10 +34,11 @@ pub struct AgentDefinition {
 pub struct AgentDefinitionLoader;
 
 impl AgentDefinitionLoader {
-    /// Load explicit definitions or synthesize the default Kernel Agent.
+    /// Load explicit user Agent definitions from product configuration.
+    /// Ordinary Provider Sessions work without any configured Agent definitions.
     pub fn load(config: &AgentConfig) -> TalosResult<Vec<AgentDefinition>> {
         let mut seen_ids = HashSet::new();
-        let mut definitions = config
+        config
             .agents
             .iter()
             .map(|definition| {
@@ -50,32 +51,7 @@ impl AgentDefinitionLoader {
                 }
                 Ok(definition)
             })
-            .collect::<TalosResult<Vec<_>>>()?;
-        // Managed bots coexist with the ordinary route. Static lists own their routes.
-        if !seen_ids.contains("default")
-            && definitions.iter().all(|definition| {
-                definition.workspace_scope == talos_config::AgentWorkspaceScope::Agent
-                    && definition.conversation_session_id.is_some()
-            })
-        {
-            definitions.insert(0, synthesized_default_definition(config));
-        }
-        Ok(definitions)
-    }
-}
-
-fn synthesized_default_definition(config: &AgentConfig) -> AgentDefinition {
-    AgentDefinition {
-        id: "default".to_string(),
-        name: config.name.clone(),
-        enabled: true,
-        description: "Default AI assistant".to_string(),
-        conversation_session_id: None,
-        revision: 1,
-        workspace_scope: talos_config::AgentWorkspaceScope::User,
-        provider: AgentProviderConfig::Kernel {
-            kernel: Box::new(config.kernel.clone()),
-        },
+            .collect()
     }
 }
 
@@ -88,12 +64,6 @@ fn definition_from_config(
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
             "agent definition id cannot be empty".to_string(),
-        ));
-    }
-    if talos_config::AgentProviderKind::is_session_agent_id(id) {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "Agent definition id is reserved for ordinary Session routing.",
         ));
     }
     if definition.workspace_scope == talos_config::AgentWorkspaceScope::Agent {
@@ -144,8 +114,7 @@ impl AgentDefinition {
 
     pub fn info(&self, provider_available: bool) -> AgentDefinitionInfo {
         AgentDefinitionInfo {
-            system: matches!(self.id.as_str(), "default" | "system")
-                || talos_config::AgentProviderKind::is_session_agent_id(&self.id),
+            system: matches!(self.id.as_str(), "default" | "system"),
             agent_id: self.id.clone(),
             conversation_session_id: self.conversation_session_id.clone(),
             name: self.name.clone(),

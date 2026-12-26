@@ -1021,16 +1021,19 @@ async fn test_failed_active_turn_does_not_drop_queued_message() {
 }
 
 #[tokio::test]
-async fn test_quit_enters_closing_state_before_session_close_finishes() {
-    let (mut app, _state) = mock_app_init_with(|s| s.close_session_delay_ms = 500).await;
+async fn test_quit_enters_shutting_down_state_before_shutdown_finishes() {
+    let (mut app, _state) = mock_app_init_with(|s| s.shutdown_delay_ms = 500).await;
 
     let should_quit = submit_quit(&mut app).await;
 
     assert!(!should_quit);
-    assert!(app.close_in_progress);
-    assert!(app.pending_close_update.is_some());
-    assert_eq!(app.connection_status, "closing");
-    assert!(app.input_status_line(120).to_string().contains("closing"));
+    assert!(app.shutdown_in_progress);
+    assert!(app.pending_shutdown_update.is_some());
+    assert_eq!(app.connection_status, "shutting down");
+    assert!(app
+        .input_status_line(120)
+        .to_string()
+        .contains("shutting down"));
     assert!(has_block_with_line(
         &app,
         TranscriptBlockKind::CommandInput,
@@ -1044,7 +1047,7 @@ async fn test_quit_enters_closing_state_before_session_close_finishes() {
 }
 
 #[tokio::test]
-async fn test_quit_exits_after_session_close_completes() {
+async fn test_quit_exits_after_shutdown_completes() {
     let (mut app, state) = mock_app_init_with(|_| {}).await;
 
     let should_quit = submit_quit(&mut app).await;
@@ -1052,28 +1055,72 @@ async fn test_quit_exits_after_session_close_completes() {
 
     tick_until(&mut app, 20, |app| app.should_exit).await;
 
-    assert!(app.should_exit && !app.close_in_progress && app.client_shutdown_completed);
+    assert!(app.should_exit && !app.shutdown_in_progress && app.client_shutdown_completed);
     assert_eq!(state.lock().unwrap().shutdown_calls, 1);
     assert!(app
         .right_panel_events
         .iter()
-        .any(|line| line.contains("session close completed")));
+        .any(|line| line.contains("shutdown completed")));
+}
+
+#[tokio::test]
+async fn quit_closes_the_idle_session_before_shutdown_even_when_close_fails() {
+    for fail in [false, true] {
+        let (mut app, state) = mock_app_init_with(|s| {
+            s.close_error = fail.then(|| talos_error::TalosError::internal("close failed"));
+        })
+        .await;
+        app.session_id = Some("idle".into());
+        assert!(!submit_quit(&mut app).await);
+        tick_until(&mut app, 20, |app| app.should_exit).await;
+        assert!(app.should_exit && app.client_shutdown_completed);
+        let state = state.lock().unwrap();
+        assert_eq!(state.closed_sessions, ["idle"]);
+        assert_eq!(state.shutdown_calls, 1);
+        assert_eq!(
+            app.right_panel_events
+                .iter()
+                .any(|line| line.contains("session close failed")),
+            fail
+        );
+    }
+}
+
+#[tokio::test]
+async fn test_quit_reports_shutdown_failure_without_exiting() {
+    let (mut app, state) =
+        mock_app_init_with(|s| s.shutdown_error = Some(talos_error::TalosError::internal("boom")))
+            .await;
+
+    let should_quit = submit_quit(&mut app).await;
+    assert!(!should_quit);
+
+    tick_until(&mut app, 20, |app| !app.shutdown_in_progress).await;
+
+    assert!(!app.should_exit && !app.client_shutdown_completed);
+    assert_eq!(state.lock().unwrap().shutdown_calls, 1);
+    assert!(app
+        .right_panel_events
+        .iter()
+        .any(|line| line.contains("shutdown failed")));
 }
 
 #[tokio::test]
 async fn test_slow_quit_reports_progress_before_force_exit_deadline() {
-    let (mut app, _state) = mock_app_init_with(|s| s.close_session_delay_ms = 70_000).await;
+    let (mut app, _state) = mock_app_init_with(|s| s.shutdown_delay_ms = 70_000).await;
     let _ = submit_quit(&mut app).await;
 
-    app.close_started_at =
-        Some(Instant::now() - SESSION_CLOSE_SLOW_NOTICE - Duration::from_millis(1));
+    app.shutdown_started_at =
+        Some(Instant::now() - SHUTDOWN_SLOW_NOTICE - Duration::from_millis(1));
     app.on_tick().await;
 
-    assert!(app.close_in_progress && app.close_slow_notice_reported && !app.can_force_close());
+    assert!(
+        app.shutdown_in_progress && app.shutdown_slow_notice_reported && !app.can_force_shutdown()
+    );
     assert!(app
         .status_hint
         .as_ref()
-        .is_some_and(|(msg, _)| msg.contains("Session close is still in progress")));
+        .is_some_and(|(msg, _)| msg.contains("Shutdown is still in progress")));
     assert!(!app
         .right_panel_events
         .iter()
@@ -1081,11 +1128,11 @@ async fn test_slow_quit_reports_progress_before_force_exit_deadline() {
 
     assert!(!submit_quit(&mut app).await && !app.should_exit);
 
-    app.close_started_at =
-        Some(Instant::now() - SESSION_CLOSE_FORCE_TIMEOUT - Duration::from_millis(1));
+    app.shutdown_started_at =
+        Some(Instant::now() - SHUTDOWN_FORCE_TIMEOUT - Duration::from_millis(1));
     assert!(!submit_quit(&mut app).await && app.should_exit && app.force_exit_without_shutdown);
     assert!(app
         .right_panel_events
         .iter()
-        .any(|line| line.contains("session force exit")));
+        .any(|line| line.contains("shutdown force exit")));
 }

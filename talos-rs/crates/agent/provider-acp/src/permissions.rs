@@ -1,12 +1,14 @@
 //! Product permissions are selected independently of model and reasoning options.
 
-use std::path::Path;
-
 use talos_agent::AgentResult;
 use talos_error::{ErrorCode, TalosError};
 use talos_types::{AgentConfigOption, AgentConfigValue, UserPermissionMode};
 
-use crate::{binding::Binding, configuration, connection::NativeSession};
+use crate::{
+    binding::{AcpBindingKey, AcpBindingStore, Binding},
+    configuration,
+    connection::NativeSession,
+};
 
 /// Session mode IDs are supplied by the launcher, never inferred from display names.
 #[derive(Clone, Copy)]
@@ -60,7 +62,8 @@ impl PermissionMapping {
         context: &agent_protocol::AgentContext,
         provider: &crate::ProviderInner,
         binding: &mut Binding,
-        path: &Path,
+        bindings: &dyn AcpBindingStore,
+        binding_key: &AcpBindingKey,
     ) -> AgentResult<()> {
         let selection = &context.model_selection;
         let permission = context.permission_mode;
@@ -78,7 +81,7 @@ impl PermissionMapping {
                     .ok_or_else(unsupported)?;
                 if binding.restore_mode.is_none() {
                     binding.restore_mode = Some(configuration::current_mode(native)?);
-                    binding.save(path)?;
+                    binding.save(bindings, binding_key).await?;
                 }
                 Some(*id)
             }
@@ -95,7 +98,7 @@ impl PermissionMapping {
         )
         .await?;
         if permission.is_none() && binding.restore_mode.take().is_some() {
-            binding.save(path)?;
+            binding.save(bindings, binding_key).await?;
         }
         Ok(())
     }

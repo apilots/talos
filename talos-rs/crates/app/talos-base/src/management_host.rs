@@ -224,7 +224,6 @@ impl ApplicationHost {
                 host: self,
                 config: &self.config,
                 store: &store,
-                account: &self.service.account,
                 auth: &self.auth_service,
                 connections_session: &self.connections_session,
                 execution: self

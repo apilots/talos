@@ -12,64 +12,52 @@
 
 #![recursion_limit = "512"]
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use bytes::Bytes;
+use talos_auth::Actor;
 use talos_auth::{
     CloudLoginPersistence, CloudLoginStartRequest, CloudLoginStartResponse,
     CloudLoginStatusRequest, CloudLoginStatusResponse,
 };
 use talos_base::TalosApplicationRuntime;
 use talos_error::TalosResult;
-use talos_sdk::{
-    AutomationChangeStream, GatewayClient, MessageQueueChangeStream, TimelineEventStream,
-    TimelineStreamSubscription,
-};
-use talos_service::{Actor, TimelineSubscriptionMessage};
+use talos_gateway::{Gateway, TimelineSubscriptionMessage};
+use talos_sdk::{GatewayClient, TimelineStreamSubscription};
 use talos_types::{
     AuthLogoutRequest, AuthLogoutResponse, AuthSessionClearRequest, AuthSessionClearResponse,
     EventUnsubscribeRequest, EventUnsubscribeResponse, FileReadRequest, FileUploadRequest,
     FileUploadResponse, StartTurnRequest, StartTurnResponse, SubscribeTimelineRequest,
     UserCurrentRequest, UserCurrentResponse,
 };
-use tokio::{sync::OnceCell, task::JoinHandle};
+use tokio::sync::OnceCell;
 
 mod request_context;
 use request_context::{
     authenticated_actor_from_access_token, prepare_embedded_start_turn, resolve_cached_actor,
 };
 
-type Subscriptions = HashMap<String, JoinHandle<()>>;
-
 struct EmbeddedRuntime {
-    product: talos_base::TalosProductRuntime,
+    config: talos_types::TalosConfig,
+    auth_service: Arc<dyn talos_auth::AuthService>,
+    gateway: Arc<Gateway>,
     execution: Option<Arc<TalosApplicationRuntime>>,
 }
-impl std::ops::Deref for EmbeddedRuntime {
-    type Target = talos_base::TalosProductRuntime;
-    fn deref(&self) -> &Self::Target {
-        &self.product
-    }
-}
+
 impl EmbeddedRuntime {
     fn from_full(runtime: TalosApplicationRuntime) -> Self {
-        let product = talos_base::TalosProductRuntime {
+        Self {
             config: runtime.config.clone(),
-            service: runtime.service.clone(),
-            event_service: runtime.event_service.clone(),
             auth_service: runtime.auth_service.clone(),
             gateway: runtime.gateway.clone(),
-        };
-        Self {
-            product,
             execution: Some(Arc::new(runtime)),
         }
     }
+
     fn resume_account_host(&self, actor: &Actor) {
         if self.execution.is_some() {
-            self.service.resume_account_host(actor);
+            self.gateway.resume_account_host(actor);
         }
     }
     async fn shutdown(&self) -> TalosResult<()> {
@@ -85,14 +73,46 @@ pub struct EmbeddedServerClient {
     selected_computer: Option<String>,
     runtime: Arc<EmbeddedRuntime>,
     actor: Actor,
-    subscriptions: Arc<Mutex<Option<Subscriptions>>>,
+    subscriptions: talos_sdk::TimelineReaders,
     shutdown_result: Arc<OnceCell<TalosResult<()>>>,
 }
 
 impl EmbeddedServerClient {
+    pub fn owns_foreground_automation(&self) -> bool {
+        self.remote.is_none() && self.runtime.execution.is_some()
+    }
+
+    pub async fn add_queued_message_with_receipt(
+        &self,
+        request: talos_types::MessageQueueAddRequest,
+    ) -> TalosResult<(talos_types::MessageQueue, String)> {
+        if !self.owns_foreground_automation() {
+            return Err(talos_error::TalosError::authorization_denied());
+        }
+        self.runtime
+            .gateway
+            .add_queued_message_with_receipt(&self.actor, request)
+            .await
+    }
+
+    /// A remote Computer has its own scheduler. A management client only observes.
+    pub async fn advance_foreground_automation(
+        &self,
+        session_id: &str,
+        object: &talos_types::AutomationObjectRef,
+    ) -> TalosResult<()> {
+        if !self.owns_foreground_automation() {
+            return Ok(());
+        }
+        self.runtime
+            .gateway
+            .advance_foreground_automation(&self.actor, session_id, object)
+            .await
+    }
+
     /// Local status must work while a separate Server owns the execution namespace.
     pub async fn local_session_count(&self) -> TalosResult<usize> {
-        self.runtime.service.local_session_count(&self.actor).await
+        self.runtime.gateway.local_session_count(&self.actor).await
     }
 
     pub async fn from_runtime(runtime: TalosApplicationRuntime) -> TalosResult<Self> {
@@ -117,7 +137,9 @@ impl EmbeddedServerClient {
         let auth_enabled = runtime.config.gateway.auth;
         Self::from_runtime_with_actor(
             EmbeddedRuntime {
-                product: runtime,
+                config: runtime.config,
+                auth_service: runtime.auth_service,
+                gateway: runtime.gateway,
                 execution: None,
             },
             if auth_enabled {
@@ -150,7 +172,7 @@ impl EmbeddedServerClient {
             selected_computer: None,
             runtime: Arc::new(runtime),
             actor,
-            subscriptions: Arc::new(Mutex::new(Some(HashMap::new()))),
+            subscriptions: Default::default(),
             shutdown_result: Arc::new(OnceCell::new()),
         })
     }
@@ -160,7 +182,7 @@ impl EmbeddedServerClient {
             return Ok(None);
         };
         let config = self.runtime.config.reload()?;
-        let ca = talos_service::read_trusted_ca(config.cloud.agent_trusted_ca_file.as_deref())?;
+        let ca = talos_gateway::read_trusted_ca(config.cloud.agent_trusted_ca_file.as_deref())?;
         talos_sdk::AppServerClient::connect_computer_http(
             &config.cloud.agent_base_url,
             token,
@@ -194,7 +216,7 @@ impl EmbeddedServerClient {
                 "Sign in before selecting a remote Computer.",
             )
         })?;
-        let ca = talos_service::read_trusted_ca(config.cloud.agent_trusted_ca_file.as_deref())?;
+        let ca = talos_gateway::read_trusted_ca(config.cloud.agent_trusted_ca_file.as_deref())?;
         let client = talos_sdk::AppServerClient::connect_computer_http(
             &config.cloud.agent_base_url,
             token,
