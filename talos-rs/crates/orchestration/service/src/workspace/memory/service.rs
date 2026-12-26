@@ -41,7 +41,8 @@ pub struct MemoryService {
     memory_dirname: String,
     live_config: Option<Arc<RwLock<TalosConfig>>>,
     session_search: Option<SessionSearch>,
-    reviewed_pairs: Arc<std::sync::Mutex<consolidation::ReviewedPairs>>,
+    workspace_memory: Arc<super::UserWorkspaceMemoryService>,
+    reviewed_pairs: Arc<super::ReviewedPairs>,
     query_rewrite_enabled: bool,
 }
 
@@ -70,6 +71,7 @@ impl MemoryService {
             memory_dirname,
             live_config: None,
             session_search: None,
+            workspace_memory: Arc::default(),
             reviewed_pairs: Arc::default(),
             query_rewrite_enabled: base_config.memory.query_rewrite_enabled,
         })
@@ -89,8 +91,20 @@ impl MemoryService {
         history: Arc<talos_store::SqliteExecutionStore>,
         router: Arc<dyn LlmProviderRouter>,
     ) -> Self {
+        if let Some(config) = &self.live_config {
+            self.workspace_memory = Arc::new(super::UserWorkspaceMemoryService::with_maintenance(
+                config.clone(),
+                history.clone(),
+                router.clone(),
+            ));
+        }
         self.session_search = Some(SessionSearch { history, router });
         self
+    }
+
+    #[must_use]
+    pub fn workspace_memory(&self) -> Arc<super::UserWorkspaceMemoryService> {
+        self.workspace_memory.clone()
     }
 
     fn snapshot(&self) -> TalosResult<Self> {

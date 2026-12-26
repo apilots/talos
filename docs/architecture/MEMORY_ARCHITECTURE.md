@@ -170,6 +170,38 @@ A Dream index failure can occur after the source changed. The stale marker and
 validated sources drive recovery; this is not a cross-filesystem/SQLite atomic
 transaction. Do not delete the source to make an index failure disappear.
 
+## Workspace memory capacity
+
+Structured tool writes and reflection mark new entries with a `Managed`
+source and content fingerprint. The prompt omits this field. A manual edit
+invalidates the fingerprint. Legacy and unsigned entries stay protected.
+For an explicitly permanent entry, set `"permanent": true` on the tool entry
+or add `- **Durability:** permanent` in the Markdown block. Reflection checks
+the version it read before inference and leaves protected entries alone.
+Use the versioned editor or explicit memory tool for intentional changes.
+
+Scheduled Dream maintenance also checks `MEMORY.md`. Tool and reflection
+writes at or above 80% of the character or entry limit, and writes rejected
+for exceeding either limit, request background cleanup. A scope has a
+60-second cooldown between attempts. A rejected write stays rejected. Retry
+the intended change after cleanup or review protected content manually.
+
+The service collapses exact duplicates in interaction guidance and key
+knowledge. Active context requires an explicit completed or stale status
+and no next step to retire. For up to four similar pairs in matching sections
+with matching kind and qualifiers, the Inner Model can propose a shorter
+summary in one call. The service records Memory usage and validates each
+rewrite before changing the file. As with dated entries, the runtime remembers
+up to 1,024 explicit skips by scope and entry fingerprints. A change to either
+entry makes the pair eligible again.
+
+Under the file lock, the service checks the source version, then saves only
+retired and superseded entries as a validated `.memory-archive-<revision>.md`
+file beside `MEMORY.md` before replacing the active document. This file is
+outside both memory prompt sources. Restore selected blocks with the versioned
+editor. The archive filename depends on its content, so an interrupted retry
+can reuse it without overwriting an edited archive.
+
 ## Reflection and context limits
 
 The prompt keeps durable mutation policy in its static prefix, memory data in a

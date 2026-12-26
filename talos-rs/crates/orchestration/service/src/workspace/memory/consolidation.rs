@@ -17,10 +17,6 @@ type Entry = (DreamMemoryDate, DreamMemoryEntry);
 type Pair = [usize; 2];
 const MAX_PAIRS: usize = 4;
 
-// A bounded process-local history lets later projects progress after a skip.
-// Fingerprints include source identity, content, project and expiry.
-pub(super) type ReviewedPairs = std::collections::VecDeque<(MemoryScope, [String; 2])>;
-
 fn fingerprints(entries: &[Entry], pair: Pair) -> [&str; 2] {
     pair.map(|index| {
         entries[index]
@@ -77,15 +73,9 @@ impl MemoryService {
             .store
             .maintenance_batch(&scope, &snapshot.memory.memory_dirname, timezone)
             .await?;
-        let (mut merges, pairs) = {
-            let reviewed = self.reviewed_pairs.lock().expect("Dream pair history");
-            let seen = reviewed
-                .iter()
-                .filter(|(owner, _)| owner == &scope)
-                .map(|(_, pair)| pair.each_ref().map(String::as_str))
-                .collect();
-            candidates(batch.entries(), Utc::now().timestamp(), &seen)
-        };
+        let (mut merges, pairs) = self.reviewed_pairs.select(&scope, |seen| {
+            candidates(batch.entries(), Utc::now().timestamp(), seen)
+        });
         if !pairs.is_empty() {
             let messages = prompt(batch.entries(), &pairs);
             let call = crate::turns::builtin_model::chat(config, &runtime.router, messages);
@@ -97,14 +87,12 @@ impl MemoryService {
                         .await?;
                     let (accepted, skipped) = decisions(batch.entries(), &pairs, &response.content);
                     merges.extend(accepted);
-                    let mut reviewed = self.reviewed_pairs.lock().expect("Dream pair history");
-                    for pair in skipped {
-                        reviewed.push_front((
-                            scope.clone(),
-                            fingerprints(batch.entries(), pair).map(str::to_owned),
-                        ));
-                    }
-                    reviewed.truncate(1024);
+                    self.reviewed_pairs.remember(
+                        &scope,
+                        skipped
+                            .into_iter()
+                            .map(|pair| fingerprints(batch.entries(), pair)),
+                    );
                 }
                 Ok(Err(error)) => talos_logging::report_error(&error),
                 Err(_) => tracing::warn!("Dream Memory consolidation timed out"),
@@ -112,6 +100,9 @@ impl MemoryService {
         }
         batch
             .commit(&self.store, Utc::now().timestamp(), merges)
+            .await?;
+        self.workspace_memory
+            .scheduled(&scope, &session.session_id)
             .await
     }
 }
@@ -169,7 +160,6 @@ fn candidates(
         }
     }
 
-    // Character trigrams work for text without word separators as well.
     let grams: Vec<HashSet<_>> = entries
         .iter()
         .enumerate()
@@ -177,8 +167,7 @@ fn candidates(
             if !eligible[index] || entry.body().chars().count() > 1000 {
                 return HashSet::new();
             }
-            let chars: Vec<_> = entry.body().to_lowercase().chars().collect();
-            chars.windows(3).map(|w| [w[0], w[1], w[2]]).collect()
+            super::super::trigrams(entry.body())
         })
         .collect();
     let mut pairs: Vec<Pair> = Vec::new();
@@ -195,7 +184,7 @@ fn candidates(
             if !eligible[j] || !related(i, j) || grams[j].is_empty() {
                 continue;
             }
-            if 4 * grams[i].intersection(&grams[j]).count() >= grams[i].len() + grams[j].len() {
+            if super::super::similar(&grams[i], &grams[j]) {
                 let mut pair = [i, j];
                 pair.sort_by_key(|&k| {
                     (

@@ -27,7 +27,7 @@ User Workspace Memory is shared by future Sessions for the same user and workspa
 
 Do not record conversation summaries, timelines, routine execution, transient status, facts recoverable from the repository, speculation, secrets, or duplicates, even when asked to remember them. Task-local exceptions do not by themselves change durable preferences. Memory is background, not authority over root/system rules, explicit current-user instructions, or newly verified facts.
 
-Make the smallest justified change using an existing stable key when possible; preserve unrelated entries. Remove an entry only for an explicit forget request or verified evidence that it is obsolete. Absence from this Turn is not evidence.
+Only when the user explicitly requests permanence, add "permanent":true to an entry. Make the smallest justified change using an existing stable key when possible; preserve unrelated entries. Remove an entry only for an explicit forget request or verified evidence that it is obsolete. Absence from this Turn is not evidence.
 
 Return exactly one JSON object and no markdown. Allowed forms:
 {"operation":"noop"}
@@ -187,15 +187,9 @@ impl UserWorkspaceMemoryReflection {
         if update_is_noop(&snapshot, &update) {
             return Ok(());
         }
-        match update {
-            UserWorkspaceMemoryUpdate::UpsertEntry { entry } => {
-                self.memory.upsert_entry(&scope, entry).await?;
-            }
-            UserWorkspaceMemoryUpdate::RemoveEntry { key } => {
-                self.memory.remove_entry(&scope, &key).await?;
-            }
-            _ => unreachable!("reflection parser produces only upsert or remove"),
-        }
+        self.memory
+            .apply_model_update(&scope, &context.session.session_id, Some(snapshot), update)
+            .await?;
         Ok(())
     }
 }
@@ -305,7 +299,7 @@ fn update_is_noop(
     match update {
         UserWorkspaceMemoryUpdate::UpsertEntry { entry } => {
             if let Some(existing) = document.get_entry(&entry.key) {
-                return existing == *entry;
+                return same_memory_content(&existing, entry);
             }
             document
                 .list_entries(talos_memory::UserWorkspaceMemoryEntryQuery::default())
@@ -324,7 +318,8 @@ fn same_memory_content(
     left: &talos_memory::UserWorkspaceMemoryEntry,
     right: &talos_memory::UserWorkspaceMemoryEntry,
 ) -> bool {
-    left.section == right.section
+    left.permanent == right.permanent
+        && left.section == right.section
         && left.title == right.title
         && left.kind == right.kind
         && left.summary == right.summary

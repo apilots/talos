@@ -137,6 +137,9 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         dream_completion_response(&candidate_response("failed-metrics")),
         dream_completion_response(r#"[{"group":0,"action":"skip"}]"#),
         dream_completion_response(r#"[{"group":0,"action":"covered"}]"#),
+        dream_completion_response(
+            r#"[{"group":0,"action":"rewrite","summary":"Keep examples concise."}]"#,
+        ),
         dream_completion_response("invalid formation"),
         dream_completion_response("Execution-owned title"),
         dream_completion_response("  "),
@@ -470,6 +473,77 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
     );
     assert!(!new.contains("temporary release channel is blue."));
 
+    // Scheduled cleanup runs below the high watermark, using the execution
+    // provider and usage store. A second sweep has no work left.
+    use talos_memory::{UserWorkspaceMemoryUpdate, UserWorkspaceMemoryWriter};
+    let writer = execution.memory_service.workspace_memory();
+    let scope = MemoryScope {
+        workspace_id: "execution-only".into(),
+        user_id: "u1".into(),
+        workspace_root: u1_workspace.clone(),
+    };
+    for (key, summary) in [
+        ("one", "Keep examples concise please."),
+        ("two", "Keep examples concise."),
+        ("protected", "Keep examples concise always."),
+    ] {
+        let mut entry = UserWorkspaceMemoryEntry::builder()
+            .key(key)
+            .section(UserWorkspaceMemorySection::InteractionGuidance)
+            .title("Style")
+            .kind(talos_types::MemoryKind::Preference)
+            .summary(summary)
+            .build()
+            .unwrap();
+        entry.permanent = key == "protected";
+        writer
+            .apply_in_session(
+                &scope,
+                "s1",
+                UserWorkspaceMemoryUpdate::CreateEntry { entry },
+            )
+            .await
+            .unwrap();
+    }
+    for _ in 0..4 {
+        assert_eq!(
+            maintenance.run().await.unwrap(),
+            DreamMemoryMaintenanceReport::default()
+        );
+    }
+    let requests = model_server.requests();
+    assert_eq!(requests.len(), 6);
+    assert_eq!(requests[5].1["model"], "execution-inner");
+    let prompt = requests[5].1["messages"].to_string();
+    assert!(prompt.contains("Keep examples concise please."));
+    assert!(!prompt.contains("always"));
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM turn_usage WHERE usage_kind='memory'")
+            .fetch_one(&execution_pool)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        writer
+            .get_entry(&scope, "one")
+            .await
+            .unwrap()
+            .unwrap()
+            .summary,
+        "Keep examples concise."
+    );
+    assert!(writer.get_entry(&scope, "two").await.unwrap().is_none());
+    assert!(
+        writer
+            .get_entry(&scope, "protected")
+            .await
+            .unwrap()
+            .unwrap()
+            .permanent
+    );
+    std::fs::remove_file(&memory_path).unwrap();
+
     let pending_cursor = dream_state(&execution, &exec_config, "s1", "u1").await.0;
     seed_execution_turn(
         &execution,
@@ -614,7 +688,7 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         "successful and malformed paid titles are each charged once"
     );
     let recorded_requests = model_server.requests();
-    assert_eq!(recorded_requests.len(), 8);
+    assert_eq!(recorded_requests.len(), 9);
     for (headers, _) in &recorded_requests {
         let request_line = headers.lines().next().unwrap_or_default();
         assert!(

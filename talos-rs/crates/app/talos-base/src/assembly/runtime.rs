@@ -343,7 +343,7 @@ impl ExecutionRuntime {
             .with_session_search(execution_store.clone(), llm_provider_router.clone());
         memory_service.rebuild_known_scopes().await?;
         tool_registry.set_memory_reader(Arc::new(memory_service.clone()));
-        let user_workspace_memory = Arc::new(UserWorkspaceMemoryService::new());
+        let user_workspace_memory = memory_service.workspace_memory();
         tool_registry.set_user_workspace_memory_writer(user_workspace_memory.clone());
 
         let resource_bindings = ResourceBindings::new(local_history.clone());
