@@ -1,8 +1,8 @@
 # Connections cutover and one-time local upgrade
 
-Status: draft · [Registry](../REGISTRY.md) · [Architecture](../refactor-056-server-worker-boundary/design.md)
+Status: active · [Registry](../REGISTRY.md) · [Architecture](../refactor-056-server-worker-boundary/design.md)
 
-Working base [2adfe0566](https://github.com/apilots/talos/commit/2adfe0566ca7e366ade4b7cb6cb353dffe104a26) on origin/main. The proposed release is 0.1.24 following 0.1.23. Recheck versions and installed homes before execution. This spec defines future changes only. Release, deployment and writes to installed homes require separate authorization.
+Working base [7a33b7d8e](https://github.com/apilots/talos/commit/7a33b7d8e29bc33580f99ca8d7a32a505b55d1f9) on origin/main. The proposed release is 0.1.24 following 0.1.23. Recheck versions and installed homes before execution. This change prepares the release without starting the cutover. Release, deployment and writes to installed homes require separate authorization.
 
 ## Decision
 
@@ -115,7 +115,7 @@ This shows possible coexistence. Each binary creates and opens only its own reso
 
 ### Independent Connections service
 
-Add **conf/talos-connections.yaml** as a separate source template and runtime filename. The following is the proposed production shape, not an existing executable configuration.
+Use [the dedicated template](../../conf/talos-connections.yaml) for production. Its runtime filename is also `conf/talos-connections.yaml`.
 
 ```yaml
 gateway:
@@ -139,14 +139,15 @@ cloud:
     introspection_cache_ttl_seconds: 300
 connections:
   base_url: https://connections.talos.love
-  preview_base_url: null
+  preview_base_url: https://preview.talos.love
   allowed_origins: []
   trust_forwarded_proto: false
 ```
 
-- A dedicated typed loader in the existing config crate reads an explicit Connections-only file override, proposed `TALOS_CONNECTIONS_CONFIG`, otherwise `$TALOS_HOME/conf/talos-connections.yaml`. Seed a missing default from the packaged template only on first use. An invalid explicit path fails startup. No product template refresh, product config upgrade or fallback to `talos.yaml` or `TALOS_CONFIG`. Product binaries ignore the Connections file. Do not introduce another crate.
+- A dedicated typed loader in the existing config crate reads an explicit Connections-only file override, `TALOS_CONNECTIONS_CONFIG`, otherwise `$TALOS_HOME/conf/talos-connections.yaml`. Seed a missing default from the packaged template only on first use. An invalid explicit path fails startup. No product template refresh, product config upgrade or fallback to `talos.yaml` or `TALOS_CONFIG`. Product binaries ignore the Connections file. Do not introduce another crate.
 - Require authentication. Bind the container through a loopback-only published port behind TLS. Use the canonical public origin for callbacks, origin comparison and externally advertised links. Only the canonical origin and explicit allowed origins authorize ordinary browser requests. Normalize scheme, host and effective port once, preserving explicit ports. Default to same-origin browser access. Allow extra origins explicitly. Trust forwarded protocol only behind a proxy that overwrites client-supplied headers and isolates the upstream.
-- Validate `connections.preview_base_url` with the existing dedicated HTTP(S) domain origin rules: no credentials, path, query or fragment; require wildcard DNS/TLS and isolate preview hosts from the canonical service host. Route preview requests by the existing strict preview host matcher. Keep preview origins outside the normal CORS allowlist. Configure the hosted wildcard origin and proxy explicitly; null disables previews.
+- Validate `connections.preview_base_url` with the existing dedicated HTTP(S) domain origin rules: no credentials, path, query or fragment; require wildcard DNS/TLS and isolate preview hosts from the canonical service host. Route preview requests by the existing strict preview host matcher. Keep preview origins outside the normal CORS allowlist. Provision wildcard DNS and TLS for `*.preview.talos.love` before accepting the hosted release. Forward the original Host and complete request path to Connections. A private deployment can omit the preview origin if it does not serve browser previews.
+- Open HTML in the right-hand preview panel, with the existing source toggle and inline errors. Keep the rendered document and source free of explanatory banners. Verify a linked stylesheet, script and image via the same preview host, including root-relative paths. Check Web independently of Desktop because the native protocol can mask a missing wildcard proxy.
 - Load root `timezone` and `logging` from the Connections file at startup. Validate timezone with the existing parser and derive the default file target as `logs/talos-connections.log`; preserve explicit logging options and isolate rotation. Wire the positive `cloud.auth.introspection_cache_ttl_seconds` into Cloud authentication caching, bounded by token validity; expire entries and do not cache failed introspection.
 - Remove duplicate public-origin inputs in the [entrypoint](../../talos-rs/bin/talos-connections/src/main.rs), including CLI and environment switches, in the same change as launch scripts and tests. Keep one persisted origin. The hosted service uses only connection-plane storage at `data/talos-connections.db`, Auth, directory, Relay, tickets and static Web UI. No provider configuration, product migrations, runner credentials or workspace initialization.
 - Update both image builds, Linux packages, install scripts, Compose, Kubernetes, reverse proxies, smoke fixtures, generated schemas, config validation and documentation together. [Connections Dockerfile](../../build/connections/Dockerfile) currently copies the entire production product template. The [Server image](../../build/server/Dockerfile) ships both binaries and must include both distinct templates. Test each binary with both templates present, each with only its own template and the installed override path. Keep the same home layout across deployment products. Include the Connections template in native archives and verify it in install and release artifact checks; update direct template copies in PR E2E. Health probes must check both service identity and auth_enabled, not just HTTP status. Use no product auth cache or upgrade state for Connections. Exercise full startup on a disposable legacy home and compare its file inventory and checksums before and after the guard.
