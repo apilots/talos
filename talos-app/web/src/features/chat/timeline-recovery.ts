@@ -99,13 +99,14 @@ export function applyTimelineRecoverySnapshot(params: {
 }
 
 /** Losing the subscription does not terminate the Turn. */
-export function timelineDisconnected(sessionId: string, failures: number, error: AppProtocol.ApiError) {
+export function timelineDisconnected(sessionId: string, error: AppProtocol.ApiError) {
   const state = useAppStore.getState();
   const current = state.streams[sessionId];
   if (!current?.isStreaming) {
     if (!current?.error) state.setStreamError(sessionId, error);
     return;
   }
+  const failures = (current.reconnectAttempt ?? 0) + 1;
   state.setStreamMeta(sessionId, {
     error,
     reconnectAttempt: failures,

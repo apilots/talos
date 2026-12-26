@@ -509,8 +509,8 @@ export function applyActiveTurnSnapshot(sessionId: string, activeTurn: TimelineA
     lastSequence: turnChanged ? undefined : stream?.lastSequence,
     isStreaming: true,
     connectionState: activeTurn.cancellationRequested || activeTurn.state === "cancelling" ? "cancelling" : "detached",
-    reconnectAttempt: 0,
-    showReconnectControls: false,
+    reconnectAttempt: turnChanged ? 0 : stream?.reconnectAttempt ?? 0,
+    showReconnectControls: !turnChanged && Boolean(stream?.showReconnectControls),
   });
 }
 

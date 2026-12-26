@@ -149,7 +149,7 @@ describe("useSessionStreaming", () => {
     const stream = () => useAppStore.getState().streams["session-1"];
     expect(stream()).toMatchObject({ isStreaming: false, connectionState: "idle", showReconnectControls: false });
     expect(stream()?.reconnectAttempt).toBeUndefined();
-    if (!success) act(() => timelineDisconnected("session-1", 5, { code: "internalError", message: "Offline", localization: null }));
+    if (!success) act(() => timelineDisconnected("session-1", { code: "internalError", message: "Offline", localization: null }));
     act(() => timelineRecovered("session-1"));
     expect(stream()?.error?.message).toBe(success ? undefined : "Stop failed");
     expect(mocks.retryTimelineTurn).not.toHaveBeenCalled();

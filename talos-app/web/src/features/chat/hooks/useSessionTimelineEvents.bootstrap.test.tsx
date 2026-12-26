@@ -5,7 +5,7 @@ import {
   getTimelineEventsMocks, historyOptions, resetTimelineEventsTest, cleanupTimelineEventsTest,
 } from "./useSessionTimelineEvents.test-support";
 import { useSessionTimelineEvents } from "./useSessionTimelineEvents";
-import type { SessionHistoryResponse } from "@talos/sdk-core";
+import { AppProtocol, TalosApiError, TalosStreamTerminatedError, type SessionHistoryResponse } from "@talos/sdk-browser";
 import { useAppStore } from "@/shared/store/app-store";
 import { sessionHistory, textDelta, turnCompleted } from "../__tests__/streaming-fixtures";
 import { runningTurn } from "../__tests__/running-turn-fixture";
@@ -132,6 +132,53 @@ describe("running Turn query to incremental subscription", () => {
     expect(stream()).toMatchObject({ isStreaming: true, reconnectAttempt: 1, showReconnectControls: false });
     await act(() => vi.advanceTimersByTimeAsync(1_999));
     expect(stream()?.reconnectAttempt).toBe(1);
+  });
+
+  it.each(["lagged", "expired", "manual"])("keeps failure state through an unchanged %s snapshot until stable", async (mode) => {
+    vi.useFakeTimers();
+    const current = { activeTurn: runningTurn(), lastCompletedEventSeq: 0, latestEventId: "ev_9" };
+    restoreActiveTurn("sess-1", current.activeTurn);
+    const stream = () => useAppStore.getState().streams["sess-1"];
+    apiMocks.getActiveTurn.mockResolvedValue(current);
+    for (let i = 0; i < 4; ++i) apiMocks.subscribeTimelineEvents.mockRejectedValueOnce(new Error("offline"));
+    if (mode === "lagged") apiMocks.subscribeTimelineEvents.mockRejectedValueOnce(
+      new TalosStreamTerminatedError({ reason: "lagged", message: "lagged" }));
+    if (mode === "expired") apiMocks.subscribeTimelineEvents.mockRejectedValueOnce(
+      new TalosApiError({ code: AppProtocol.ErrorCode.EventCursorExpired, message: "expired", localization: null }));
+    apiMocks.subscribeTimelineEvents.mockImplementationOnce((_id, _event, _signal, _cursor, options) => {
+      options!.onOpen!();
+      return new Promise(() => undefined);
+    });
+    const { result } = renderHook(() => useSessionTimelineEvents("sess-1", undefined, true, undefined, undefined, {
+      ...historyOptions, activeTurnState: current,
+    }));
+    await act(() => vi.advanceTimersByTimeAsync(6_000));
+    expect(stream()?.reconnectAttempt).toBe(4);
+    if (mode === "manual") act(() => result.current.retryTimeline());
+    else await act(() => vi.advanceTimersByTimeAsync(mode === "lagged" ? 4_000 : 2_000));
+    expect(stream()).toMatchObject({ observationConnected: true, reconnectAttempt: 4, showReconnectControls: true });
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(stream()).toMatchObject({ connectionState: "streaming", showReconnectControls: false });
+    expect(stream()?.error).toBeUndefined();
+  });
+
+  it("retries after two opens in one subscription followed by a disconnect", async () => {
+    vi.useFakeTimers();
+    restoreActiveTurn("sess-1", runningTurn());
+    let reject!: (error: Error) => void;
+    apiMocks.subscribeTimelineEvents.mockRejectedValueOnce(new Error("offline"))
+      .mockImplementationOnce((_id, _event, _signal, _cursor, options) => {
+        options!.onOpen!();
+        return new Promise((_done, fail) => { reject = fail; });
+      });
+    renderHook(() => useSessionTimelineEvents("sess-1", undefined, true, undefined, undefined, historyOptions));
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    act(() => apiMocks.subscribeTimelineEvents.mock.calls[1][4]!.onOpen!());
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    await act(async () => { reject(new Error("disconnected")); await Promise.resolve(); });
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(apiMocks.subscribeTimelineEvents).toHaveBeenCalledTimes(3);
+    expect(useAppStore.getState().streams["sess-1"]?.reconnectAttempt).toBe(2);
   });
 
   it("settles the Turn when its terminal is replayed while controls are visible", () => {
