@@ -8,7 +8,7 @@ description = "Talos - LLM Provider Trait"
 repository.workspace = true
 
 [features]
-test-support = ["dep:tracing-subscriber"]
+test-support = ["dep:tracing-subscriber", "dep:talos-llm-mock"]
 
 [dependencies]
 # Async
@@ -34,6 +34,7 @@ futures-util = "0.3"
 # Logging
 tracing.workspace = true
 tracing-subscriber = { workspace = true, optional = true }
+talos-llm-mock = { workspace = true, optional = true }
 
 # Utilities
 httpdate = "1"
@@ -44,6 +45,7 @@ rcgen = "0.14"
 rustls = { workspace = true }
 tokio-rustls = "0.26"
 http = "1"
+talos-llm-mock = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [lints]

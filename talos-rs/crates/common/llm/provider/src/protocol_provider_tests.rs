@@ -635,3 +635,225 @@ fn declared_efforts_preserve_independent_thinking_switch() {
         );
     }
 }
+
+#[tokio::test]
+async fn shared_mock_server_drives_all_three_protocols_json_and_streaming_tool_loops() {
+    use crate::test_support::{
+        collect_first_model_error, collect_model_events, collect_tool_arguments,
+    };
+    use std::time::Duration;
+    use talos_llm_mock::{MockScript, ScriptResponse};
+
+    for protocol in [
+        LlmProtocol::Chat,
+        LlmProtocol::Responses,
+        LlmProtocol::Messages,
+    ] {
+        let script: MockScript = serde_json::from_value(json!({
+            "steps": [
+                {
+                    "expect": { "model": "same-model", "user_contains": "run tool" },
+                    "response": {
+                        "tool": { "id": "call_1", "name": "Bash", "arguments": { "command": "echo ok" } }
+                    }
+                },
+                {
+                    "expect": {
+                        "model": "same-model",
+                        "tool_call_id": "call_1",
+                        "tool_result_contains": "ok"
+                    },
+                    "response": { "text": "final answer" }
+                },
+                {
+                    "expect": { "model": "same-model", "user_contains": "plain" },
+                    "response": { "text": "json reply" }
+                },
+                {
+                    "expect": { "model": "same-model", "user_contains": "json tool" },
+                    "response": {
+                        "tool": { "id": "call_2", "name": "Bash", "arguments": { "command": "pwd" } }
+                    }
+                },
+                {
+                    "expect": { "model": "same-model", "user_contains": "hold" },
+                    "response": { "text": "partial", "wait_for_disconnect": true }
+                },
+                {
+                    "expect": { "model": "same-model", "user_contains": "cut" },
+                    "response": { "text": "cut", "truncate": true }
+                }
+            ]
+        }))
+        .unwrap();
+
+        let server = MockHttpServer::start_script(script).await.unwrap();
+        let config: ProviderConfig = serde_json::from_value(json!({
+            "base_url": server.url_with_path("/v1"),
+            "api_key": "dummy-key",
+            "models": [{"id": "same-model"}]
+        }))
+        .unwrap();
+        let provider = ProtocolProvider::new("mock-conn", protocol, &config, "same-model").unwrap();
+
+        // Step 1 (streaming): tool call with arguments and positive usage.
+        let events_1 = collect_model_events(
+            provider
+                .stream_model_blocks(ChatRequest::new_user("run tool", "same-model"))
+                .await
+                .unwrap(),
+        )
+        .await;
+        let has_tool = events_1.iter().any(|ev| {
+            matches!(
+                ev,
+                ModelBlockStreamEvent::BlockStarted(started)
+                    if started.tool_call.as_ref().and_then(|c| c.call_id.as_deref()) == Some("call_1")
+                        && started.tool_call.as_ref().and_then(|c| c.tool_name.as_deref()) == Some("Bash")
+            )
+        });
+        assert!(has_tool, "{protocol:?} missing tool start: {events_1:?}");
+        assert_eq!(
+            collect_tool_arguments(&events_1, None),
+            r#"{"command":"echo ok"}"#,
+            "{protocol:?}"
+        );
+        let usage_1 = events_1.iter().find_map(|ev| match ev {
+            ModelBlockStreamEvent::Done { usage, .. } => usage.clone(),
+            _ => None,
+        });
+        assert!(
+            usage_1.as_ref().is_some_and(|u| u.total_tokens > 0),
+            "{protocol:?} missing positive stream tool usage: {events_1:?}"
+        );
+
+        // Step 2 (streaming): follow-up with tool result returns text and positive usage.
+        let followup = ChatRequest::builder()
+            .model("same-model")
+            .messages(vec![
+                ChatMessage::user("run tool"),
+                ChatMessage::assistant_with_tool_calls(
+                    "",
+                    vec![FunctionCall::new(
+                        "call_1",
+                        "Bash",
+                        json!({"command": "echo ok"}),
+                    )],
+                ),
+                ChatMessage::tool("call_1", "Bash", "ok"),
+            ])
+            .build();
+        let events_2 =
+            collect_model_events(provider.stream_model_blocks(followup).await.unwrap()).await;
+        let text_2: String = events_2
+            .iter()
+            .filter_map(|ev| match ev {
+                ModelBlockStreamEvent::BlockDelta {
+                    delta: ModelBlockDelta::AssistantText { delta },
+                    ..
+                } => Some(delta.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(text_2, "final answer", "{protocol:?}");
+        let usage_2 = events_2.iter().find_map(|ev| match ev {
+            ModelBlockStreamEvent::Done { usage, .. } => usage.clone(),
+            _ => None,
+        });
+        assert!(
+            usage_2.as_ref().is_some_and(|u| u.total_tokens > 0),
+            "{protocol:?} missing positive stream text usage: {events_2:?}"
+        );
+
+        // Step 3 (non-streaming JSON): plain text with positive usage.
+        let json_reply = provider
+            .chat(ChatRequest::new_user("plain", "same-model"))
+            .await
+            .unwrap();
+        assert_eq!(json_reply.content, "json reply", "{protocol:?}");
+        assert!(
+            json_reply.usage.total_tokens > 0,
+            "{protocol:?} missing positive JSON usage"
+        );
+
+        // Step 4 (non-streaming JSON): tool call with positive usage.
+        let json_tool = provider
+            .chat(ChatRequest::new_user("json tool", "same-model"))
+            .await
+            .unwrap();
+        let calls = json_tool.tool_calls.expect("non-streaming tool call");
+        assert_eq!(calls.len(), 1, "{protocol:?}");
+        assert_eq!(calls[0].id, "call_2", "{protocol:?}");
+        assert_eq!(calls[0].name, "Bash", "{protocol:?}");
+        assert_eq!(
+            calls[0].arguments,
+            json!({"command": "pwd"}),
+            "{protocol:?}"
+        );
+        assert!(json_tool.usage.total_tokens > 0, "{protocol:?}");
+
+        // Step 5 (held stream): delivers delta and never emits Done before cancellation.
+        let mut held = provider
+            .stream_model_blocks(ChatRequest::new_user("hold", "same-model"))
+            .await
+            .unwrap();
+        let mut saw_delta = false;
+        while let Ok(Some(item)) =
+            tokio::time::timeout(Duration::from_millis(80), held.next()).await
+        {
+            let ev = item.expect("held delta should succeed");
+            assert!(
+                !matches!(ev, ModelBlockStreamEvent::Done { .. }),
+                "{protocol:?} held stream must not emit Done"
+            );
+            if matches!(
+                ev,
+                ModelBlockStreamEvent::BlockDelta {
+                    delta: ModelBlockDelta::AssistantText { .. },
+                    ..
+                }
+            ) {
+                saw_delta = true;
+            }
+        }
+        assert!(saw_delta, "{protocol:?} held stream should emit delta");
+        drop(held);
+
+        // Step 6 (truncated stream): fails with error instead of clean Done.
+        let err = collect_first_model_error(
+            provider
+                .stream_model_blocks(ChatRequest::new_user("cut", "same-model"))
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert!(!err.to_string().is_empty(), "{protocol:?}");
+
+        server
+            .shutdown()
+            .await
+            .expect("scripted protocol steps should verify");
+
+        // Dynamic handler smoke check with real ProtocolProvider.
+        let dynamic = MockHttpServer::start_with_handler(|path, body| {
+            let reply: ScriptResponse =
+                serde_json::from_value(json!({ "text": "dynamic ok" })).unwrap();
+            reply.to_mock_response(path, body)
+        })
+        .await;
+        let dyn_config: ProviderConfig = serde_json::from_value(json!({
+            "base_url": dynamic.url_with_path("/v1"),
+            "api_key": "dummy-key",
+            "models": [{"id": "same-model"}]
+        }))
+        .unwrap();
+        let dyn_provider =
+            ProtocolProvider::new("mock-dyn", protocol, &dyn_config, "same-model").unwrap();
+        let dyn_resp = dyn_provider
+            .chat(ChatRequest::new_user("hi", "same-model"))
+            .await
+            .unwrap();
+        assert_eq!(dyn_resp.content, "dynamic ok", "{protocol:?}");
+        assert!(dyn_resp.usage.total_tokens > 0, "{protocol:?}");
+    }
+}
