@@ -1,0 +1,26 @@
+name: talos-connections
+services:
+  talos-connections:
+    image: ghcr.io/apilots/talos-connections@${TALOS_CONNECTIONS_DIGEST:?Set the accepted multi-architecture sha256 digest}
+    restart: unless-stopped
+    environment:
+      TALOS_HOME: /home/talos/.talos
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:18080:8080"
+    volumes:
+      - connections-home:/home/talos/.talos
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          response="$$(curl -fsS http://127.0.0.1:8080/health)"
+          && echo "$$response" | grep -q '"service":"talos-connections"'
+          && echo "$$response" | grep -q '"auth_enabled":true'
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+volumes:
+  connections-home:

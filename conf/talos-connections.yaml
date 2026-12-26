@@ -16,7 +16,7 @@ cloud:
   api_base_url: https://api.talos.love
   web_base_url: https://cloud.talos.love
   auth:
-    introspection_cache_ttl_seconds: 300
+    introspection_cache_ttl_seconds: 120
 connections:
   base_url: https://connections.talos.love
   preview_base_url: https://preview.talos.love

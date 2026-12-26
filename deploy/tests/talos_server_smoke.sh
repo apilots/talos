@@ -13,7 +13,6 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir -p "$fixture/home/conf" "$fixture/tls"
-cp "$root/deploy/docker/talos-server/talos.yaml.example" "$fixture/home/conf/talos.yaml"
 cp "$root/deploy/docker/talos-server/compose.production.yml" "$fixture/"
 cp "$root/deploy/docker/talos-server/.env.example" "$fixture/.env"
 image="$(cd "$fixture" && docker compose -f compose.production.yml config --images)"
@@ -30,7 +29,12 @@ openssl x509 -req -in "$fixture/server.csr" -CA "$fixture/tls/ca.crt" \
 chmod 644 "$fixture/tls/server.key"
 docker run --rm --network none --user 0 --entrypoint sh \
   --mount "type=bind,source=$fixture/home,target=/fixture" "$image" \
-  -c 'chown -R 10001:10001 /fixture'
+  -ec '
+    # Exercise the published binary with its own release-matched production profile.
+    cp /opt/talos/conf/talos.yaml /fixture/conf/talos.yaml
+    sed -i "/^gateway:/,/^[^ ]/s/^  auth: .*/  auth: true/" /fixture/conf/talos.yaml
+    chown -R 10001:10001 /fixture
+  '
 socket_mount="type=bind,source=${TALOS_DOCKER_SOCKET:-/var/run/docker.sock},target=/var/run/docker.sock"
 docker_gid="$(docker run --rm --network none --mount "$socket_mount" "$image" stat -Lc '%g' /var/run/docker.sock)"
 docker run -d --name "$server" --group-add "$docker_gid" --mount "$socket_mount" \
@@ -38,13 +42,16 @@ docker run -d --name "$server" --group-add "$docker_gid" --mount "$socket_mount"
   --mount "type=bind,source=$fixture/tls,target=/run/talos-tls,readonly" \
   -e TALOS_LLM_DEEPSEEK_API_KEY=unused-startup-probe \
   -p 127.0.0.1::443 "$image" >/dev/null
-# Exercise the maintained agent routes with a local test identity, no ACME.
+# Adapt the proxy transport to the independent Server fixture with local TLS.
 python3 - "$root" "$fixture" <<'PY'
 from pathlib import Path
 import sys
 root, fixture = map(Path, sys.argv[1:])
 config = (root / 'deploy/caddy/Caddyfile.example').read_text()
-config = config.replace('connections.talos.love {', 'https://talos-agent.internal {\n\ttls /opt/talos-server/tls/server.crt /opt/talos-server/tls/server.key')
+config = config.replace('connections.talos.love, *.preview.talos.love {', 'https://talos-agent.internal {')
+config = config.replace('/opt/talos-connections/tls/fullchain.pem', '/opt/talos-server/tls/server.crt')
+config = config.replace('/opt/talos-connections/tls/privkey.pem', '/opt/talos-server/tls/server.key')
+config = config.replace('127.0.0.1:18080', '127.0.0.1:8080')
 (fixture / 'Caddyfile').write_text('{\n admin off\n auto_https off\n}\n' + config)
 PY
 docker run -d --name "$proxy" --network "container:$server" \

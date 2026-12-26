@@ -13,10 +13,10 @@ isolated, writable home with `conf/talos.yaml`, `conf/node.credential` (mode
 0600), and provider keys in `.env`.
 
 Create the user-owned Computer through `talos-connections` (`POST /v1/computers`)
-and configure `agent_node.runner` with the issued UUID,
-`connections_endpoint` (default `https://connections.talos.love`), and
-`credential_file` (see `build/runtime/runner.yaml`). Local TLS tests can also
-set `trusted_ca_file`.
+and set `connections.base_url` to `https://connections.talos.love`.
+Bind `connections.registration` to that issuer, the assigned `node_id` and
+`credential_file` as shown in [runner.yaml](runner.yaml). Local TLS tests can
+set `connections.trusted_ca_file`. Re-enroll when changing issuer.
 
 All Computer connections use outbound WSS (`/talos/product/connect`) via
 `talos-connections`; no inbound listener or port mapping is required on the

@@ -1,11 +1,11 @@
 # Talos Cloud deployment
 
-Talos separates the stateless/directory-only cloud connection plane from
+Talos separates the directory-only cloud connection plane from
 single-node Computer execution:
 
 - **`talos-connections`** (`bin/talos-connections`) is the cloud connection plane
   and Relay server (`ConnectionsServer`, `ConnectionsDirectory`, `ConnectionsStore`)
-  with **zero business tables** (`connections.db`). It owns Computer directory
+  with **zero business tables** (`data/talos-connections.db`). It owns Computer directory
   registration, lease authority, HTTP/SSE forwarding, Preview subdomain routing,
   in-memory OAuth state-hash callback routing, and Remote Desktop WebSocket
   ticket routing over Relay Media Stream.
@@ -26,10 +26,9 @@ Managed Talo (`feat-054`), `compose.managed-worker.yml`, standalone
   `talos-server` in standalone mode) over HTTPS/SSE for product APIs and
   WebSocket (`RelayLane::Media`) for Remote Desktop media.
 - Registered `talos-server` and Desktop `app-server` Computers initiate outbound
-  TLS/WSS connections to `talos-connections` (`agent_node.runner.connections_endpoint`
-  in YAML configuration, or `cloud.agent_base_url`; separately, the Desktop
+  TLS/WSS connections to `talos-connections` (`connections.base_url` in YAML). The Desktop
   JSON-RPC `DesktopComputerIdentityResponse` schema reports
-  `connectionsEndpoint` / `connectionsTrustedCaPem`). They require no public
+  `connectionsEndpoint` / `connectionsTrustedCaPem`. Computers require no public
   inbound listener or port mapping.
 - Reverse proxies routing to `talos-connections` or `talos-server` HTTP port
   `8080` must preserve `Host` and `Origin` headers for WebSocket upgrades,
@@ -40,7 +39,33 @@ Managed Talo (`feat-054`), `compose.managed-worker.yml`, standalone
   container or host. Remote desktop pixels and input flow exclusively over the
   authenticated `talos-connections` WS ticket and Relay Media Stream.
 
+## Hosted Connections cutover
+
+Use the [dedicated deployment unit](docker/talos-connections/README.md).
+Keep Cloud login at `api.talos.love` and account UI at `cloud.talos.love`.
+The public Web UI, directory, Relay and callbacks share `https://connections.talos.love`.
+Serve isolated previews under `*.preview.talos.love`. Configure DNS and a
+public certificate for both names. Merge the [Nginx](nginx/talos.conf.example)
+or [Caddy](caddy/Caddyfile.example) virtual host with the existing proxy.
+Preserve Host including ports, overwrite forwarded protocol, and relay WebSockets
+and unbuffered event streams to `127.0.0.1:18080`. Restrict access to this
+upstream to the proxy host. Update Cloud return URLs, OAuth registrations,
+preview links and Desktop links.
+
+Validate the published packages and image digest locally. After a human
+approves deployment, stage that same digest privately. Freeze legacy writers and snapshot the old image, volume, configuration,
+proxy and DNS together. Start with a fresh Connections volume. Keep Cloud identity
+and all prior Server business data separate. Activate the new host, retire the
+old route without redirects or token forwarding, and run the acceptance gates
+below. Record the operator, SHA, digests, platform, configuration and volume
+hashes, backup locations and sanitized results in the deployment record.
+Before new writes, rollback requires stopping Connections and restoring the
+matching old snapshot, proxy and DNS together. After writes, isolate both
+generations and reconcile changes before restoring service.
+
 ## Docker production on talos-host
+
+The following Server instructions apply only to a standalone Computer.
 
 This runbook applies to the existing Talos service at `/opt/talos-server`.
 Apply production changes only in an authorized deployment window. Cloud and
@@ -86,8 +111,7 @@ a published release tag. Published versions provide `linux/amd64` and
   profile with its own persistent volume and loopback port `8080`.
 - [Deployment environment](docker/talos-server/.env.example): copy to `.env`
   beside the Compose file. Comments separate the image version, existing volume
-  name, and absolute TLS directory from provider secrets. This is the only
-  deployment env file.
+  name, and absolute TLS directory from provider secrets. Keep this file separate from the Connections deployment.
 - [Caddy](caddy/Caddyfile.example) or [Nginx](nginx/talos.conf.example): proxy
   examples. Merge only the relevant virtual host into the existing proxy; do not
   replace the whole proxy configuration or the existing Cloud API site.
@@ -103,7 +127,7 @@ authorized rollout. Do not run `down -v` or prune.
 Keep the whole home: `conf/`, `.env`, `data/` (SQLite, history JSONL, and
 files), workspace data, and account caches. Preserve any existing node UUID,
 credential, and enrollment state when adapting retained configuration. Never
-overlay an existing identity with `runner: null`.
+reuse credentials with a different issuer.
 
 Install the reviewed configuration as `conf/talos.yaml` **inside that home**.
 Keep its directory and file writable by UID/GID 10001: account enrollment updates
@@ -209,7 +233,7 @@ to bypass a failed login, registration, or history assertion.
 
 | Gate | Required observation |
 | --- | --- |
-| Version/startup | Configured published version, successful migrations; health reports auth enabled |
+| Version/startup | Recorded digest and architecture, successful migrations, Connections health reports service `talos-connections` and `auth_enabled: true` |
 | Public transport | Valid certificate, real outbound WSS registration and Relay streams through `talos-connections`; HTTP health alone is insufficient |
 | Desktop enrollment | Actual device login approval/polling, owned UUID/credential saved by the host; restart reuses identity without manual Computer creation |
 | Outbound Server | Owner-created UUID/credential; outbound WSS registration without a published port; lease reaches available |

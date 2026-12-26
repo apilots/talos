@@ -1,44 +1,13 @@
-# Talos Connections virtual host only; merge with the existing proxy configuration.
-# Do not replace other Cloud virtual hosts. See ../TALOS_CLOUD_DEPLOY.md.
-connections.talos.love {
-	@connect path /talos/product/connect
-	handle @connect {
-		reverse_proxy 127.0.0.1:8080 {
-			flush_interval -1
-			transport http {
-				versions 1.1
-			}
+# Use a DNS-validated certificate covering both names. Merge with existing sites.
+connections.talos.love, *.preview.talos.love {
+	tls /opt/talos-connections/tls/fullchain.pem /opt/talos-connections/tls/privkey.pem
+	reverse_proxy 127.0.0.1:18080 {
+		header_up Host {http.request.hostport}
+		header_up -Accept-Encoding
+		flush_interval -1
+		transport http {
+			versions 1.1
+			compression off
 		}
-	}
-
-	@connections path /v1/connections/*
-	handle @connections {
-		reverse_proxy 127.0.0.1:8080
-	}
-
-	@desktop path /v1/desktop/stream
-	handle @desktop {
-		reverse_proxy 127.0.0.1:8080 {
-			flush_interval -1
-			transport http {
-				versions 1.1
-			}
-		}
-	}
-
-	@sse path /v1/sessions/*/events
-	handle @sse {
-		header {
-			Cache-Control no-cache
-			X-Accel-Buffering no
-		}
-		reverse_proxy 127.0.0.1:8080 {
-			flush_interval -1
-		}
-	}
-
-	handle {
-		encode zstd gzip
-		reverse_proxy 127.0.0.1:8080
 	}
 }
