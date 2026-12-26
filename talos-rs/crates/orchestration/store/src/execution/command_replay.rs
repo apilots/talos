@@ -53,11 +53,7 @@ impl SqliteExecutionStore {
         request: &agent_protocol::AgentCommandIdentity,
     ) -> TalosResult<Option<CommandReplay>> {
         use agent_protocol::AgentExecutionCommand;
-        let user = &scope.workspace.user_id;
-        if user.trim().is_empty()
-            || scope.session_id.trim().is_empty()
-            || scope.workspace.workspace_id.trim().is_empty()
-        {
+        if !super::complete_identity(scope) {
             return Err(TalosError::authorization_denied());
         }
         if request.idempotency_key.is_empty() || request.request_hash.is_empty() {
@@ -77,16 +73,18 @@ impl SqliteExecutionStore {
                 s.retired=0 AND json_extract(s.binding_json,'$.workspace.user_id')=?2
                 AND json_extract(s.binding_json,'$.provider_kind')=?3
                 AND json_extract(s.binding_json,'$.workspace.workspace_id')=?6
-                AND COALESCE(json_extract(s.binding_json,'$.bound_agent_id'),'')=COALESCE(?4,'')
+                AND json_extract(s.binding_json,'$.bound_agent_id') IS ?4
              WHEN s.session_key IS NOT NULL THEN
                 s.retired=0 AND COALESCE(s.workspace_user_id,s.user_id)=?2 AND s.provider_kind=?3 AND s.workspace_id=?6
+                AND (SELECT agent_id FROM agents WHERE pending=0
+                     AND conversation_session_id=COALESCE(s.tree_root_session_id,s.session_key)) IS ?4
              ELSE 1 END, a.request_json
              FROM (SELECT ?1 AS session_key) b LEFT JOIN sessions s USING(session_key)
              LEFT JOIN turn_admissions a ON a.session_id=s.session_key
                 AND a.generation=s.generation AND a.input_id=?5",
         )
         .bind(&scope.session_id)
-        .bind(user)
+        .bind(&scope.workspace.user_id)
         .bind(scope.provider_kind.as_str())
         .bind(scope.bound_agent_id.as_deref())
         .bind(&key)
@@ -165,6 +163,29 @@ mod tests {
             store.command_replay(&unbound, &request).await.unwrap(),
             None
         );
+        unbound.bound_agent_id = Some("owner".into());
+        assert!(store
+            .command_replay(&unbound, &request)
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::PermissionDenied));
+        sqlx::query(
+            "INSERT INTO agents(agent_id,conversation_session_id) VALUES ('owner','unbound')",
+        )
+        .execute(&store.pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            store.command_replay(&unbound, &request).await.unwrap(),
+            None
+        );
+        unbound.bound_agent_id = Some("another".into());
+        assert!(store
+            .command_replay(&unbound, &request)
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::PermissionDenied));
+        unbound.bound_agent_id = Some("owner".into());
         unbound.workspace.workspace_id = "another".into();
         assert!(store
             .command_replay(&unbound, &request)
@@ -193,6 +214,23 @@ mod tests {
                 message_id: "message".into(),
             })
         );
+        for blank in ["", "   "] {
+            let mut user = session();
+            user.workspace.user_id = blank.into();
+            let mut id = session();
+            id.session_id = blank.into();
+            let mut agent = session();
+            agent.bound_agent_id = Some(blank.into());
+            let mut missing = agent.clone();
+            missing.session_id = "missing".into();
+            for invalid in [user, id, agent, missing] {
+                assert!(store
+                    .command_replay(&invalid, &request)
+                    .await
+                    .unwrap_err()
+                    .is_code(ErrorCode::PermissionDenied));
+            }
+        }
         for workspace in ["another", "", "   "] {
             let mut foreign = session();
             foreign.workspace.workspace_id = workspace.into();

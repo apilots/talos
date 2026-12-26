@@ -42,6 +42,16 @@ pub use session_title::ExecutionTitleText;
 pub use turn::{PreparedSessionFork, RecordRange, SessionFork, TurnLog};
 pub use worktree::{WorktreeOperationRecord, WorktreeRemoval};
 
+fn complete_identity(scope: &AgentSessionContext) -> bool {
+    !scope.session_id.trim().is_empty()
+        && !scope.workspace.user_id.trim().is_empty()
+        && !scope.workspace.workspace_id.trim().is_empty()
+        && scope
+            .bound_agent_id
+            .as_deref()
+            .is_none_or(|id| !id.trim().is_empty())
+}
+
 pub const EXECUTION_ACTIVATION: &str = "PRAGMA user_version = 1;";
 pub const EXECUTION_SCHEMA: &str =
     include_str!("../../../../../../conf/migrations/sqlite/0001_init.sql");

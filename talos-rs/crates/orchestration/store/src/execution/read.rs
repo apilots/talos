@@ -20,14 +20,7 @@ type StoredExecutionEvent = (
 );
 
 fn validate_history_identity(requested: &AgentSessionContext) -> TalosResult<()> {
-    if requested
-        .bound_agent_id
-        .as_deref()
-        .is_some_and(|id| id.trim().is_empty())
-        || requested.session_id.trim().is_empty()
-        || requested.workspace.user_id.trim().is_empty()
-        || requested.workspace.workspace_id.trim().is_empty()
-    {
+    if !super::complete_identity(requested) {
         return Err(TalosError::new(
             ErrorCode::InvalidRequest,
             "Execution history requires a complete Session identity.",
