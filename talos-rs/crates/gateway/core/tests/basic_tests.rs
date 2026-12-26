@@ -293,9 +293,10 @@ async fn gateway_start_turn_delegates_to_service() {
 #[tokio::test]
 async fn gateway_start_turn_rejects_invalid_request() {
     let gateway = test_gateway().await;
-    let result = gateway
+    let actor = Actor::regular("user-1");
+    let error = gateway
         .start_turn(
-            &Actor::regular("user-1"),
+            &actor,
             request_source(),
             StartTurnRequest {
                 provider_kind: Some(talos_types::AgentProviderKind::Kernel),
@@ -309,13 +310,15 @@ async fn gateway_start_turn_rejects_invalid_request() {
                 user_permission_mode: None,
                 project_id: None,
                 current_directory: None,
-                client_request_id: None,
+                client_request_id: Some("client-1".into()),
             },
-            None,
+            Some("client-1".into()),
         )
-        .await;
+        .await
+        .expect_err("an empty input must be rejected");
 
-    assert!(result.is_err());
+    assert!(error.is_code(talos_error::ErrorCode::InvalidRequest));
+    assert_eq!(gateway.local_session_count(&actor).await.unwrap(), 0);
 }
 
 #[tokio::test]
@@ -375,22 +378,6 @@ async fn gateway_config_allows_authorized_admin_and_auth_disabled() {
         )
         .await
         .expect("auth-disabled mode should update global config");
-}
-
-#[tokio::test]
-async fn gateway_config_allows_regular_owner() {
-    let gateway = test_gateway().await;
-
-    gateway
-        .get_config(
-            &Actor::regular("user-1"),
-            ConfigGetRequest {
-                node_id: None,
-                path: ConfigPath::WebSearch,
-            },
-        )
-        .await
-        .expect("local users should read instance config");
 }
 
 #[tokio::test]

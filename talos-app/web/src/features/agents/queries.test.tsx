@@ -149,26 +149,6 @@ it("aggregates All Computers Agents concurrently and reports unavailable Compute
   }
 });
 
-it("returns an empty page without querying /v1/agents when All Computers has 0 computers", async () => {
-  const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const wrapper = ({ children }: PropsWithChildren) => <QueryClientProvider client={cache}>{children}</QueryClientProvider>;
-  const { result, unmount } = renderHook(() => useAgents(undefined, "", true, []), { wrapper });
-  try {
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.data?.pages[0]).toEqual({
-      data: [],
-      hasMore: false,
-      nextCursor: null,
-      unavailableComputers: [],
-    });
-    expect(mocks.client).not.toHaveBeenCalled();
-    expect(mocks.list).not.toHaveBeenCalled();
-  } finally {
-    unmount();
-    cache.clear();
-  }
-});
-
 it("refreshes a pending ACP installation and stops when ready or disconnected", async () => {
   vi.useFakeTimers();
   const pending = { data: [{ providerKind: "pi", available: false, unavailableReason: "missingAdapter" }] };
@@ -194,26 +174,6 @@ it("refreshes a pending ACP installation and stops when ready or disconnected", 
   }
 });
 
-it("returns an empty page without querying /v1/agents when All Computers has 0 computers", async () => {
-  const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const wrapper = ({ children }: PropsWithChildren) => <QueryClientProvider client={cache}>{children}</QueryClientProvider>;
-  const { result, unmount } = renderHook(() => useAgents(undefined, "", true, []), { wrapper });
-  try {
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.data?.pages[0]).toEqual({
-      data: [],
-      hasMore: false,
-      nextCursor: null,
-      unavailableComputers: [],
-    });
-    expect(mocks.client).not.toHaveBeenCalled();
-    expect(mocks.list).not.toHaveBeenCalled();
-  } finally {
-    unmount();
-    cache.clear();
-  }
-});
-
 it("recovers provider choices during Computer registration and bounds retries", async () => {
   vi.useFakeTimers();
   const unavailable = new TalosApiError({ code: AppProtocol.ErrorCode.ServiceUnavailable, message: "Computer is reconnecting", localization: null });
@@ -230,26 +190,6 @@ it("recovers provider choices during Computer registration and bounds retries", 
     await act(() => vi.advanceTimersByTimeAsync(60_000));
     expect(result.current.isError).toBe(true);
     expect(mocks.providers).toHaveBeenCalledTimes(7);
-  } finally {
-    unmount();
-    cache.clear();
-  }
-});
-
-it("returns an empty page without querying /v1/agents when All Computers has 0 computers", async () => {
-  const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const wrapper = ({ children }: PropsWithChildren) => <QueryClientProvider client={cache}>{children}</QueryClientProvider>;
-  const { result, unmount } = renderHook(() => useAgents(undefined, "", true, []), { wrapper });
-  try {
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.data?.pages[0]).toEqual({
-      data: [],
-      hasMore: false,
-      nextCursor: null,
-      unavailableComputers: [],
-    });
-    expect(mocks.client).not.toHaveBeenCalled();
-    expect(mocks.list).not.toHaveBeenCalled();
   } finally {
     unmount();
     cache.clear();
