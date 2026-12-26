@@ -71,11 +71,9 @@ def installation_command(remote):
     download_installer = shlex.join([
         "curl", "--proto", f"={protocol}", "--tlsv1.2", "-fsSL", url, "-o", installer,
     ])
-    # The pinned 0.1.20 installer only supports TUI and has no component flag.
-    component = [] if VERSION == "0.1.20" else ["--tui"]
     install = shlex.join([
         "env", f"TALOS_RELEASE_BASE_URL={RELEASE_BASE}", f"TALOS_INSTALL_ROOT={remote}/release",
-        f"TALOS_BIN_DIR={remote}/bin", "sh", installer, *component, "--version", VERSION,
+        f"TALOS_BIN_DIR={remote}/bin", "sh", installer, "--version", VERSION,
     ])
     commands = [
         shlex.join(["mkdir", "-p", remote]), download_installer, install,

@@ -102,7 +102,7 @@ install_output="$(
     TALOS_INSTALL_ROOT="${TEST_ROOT}/install" \
     TALOS_BIN_DIR="${TEST_ROOT}/bin" \
     TALOS_RELEASE_BASE_URL="file://${TEST_ROOT}/releases" \
-    "${ASSETS_DIR}/install.sh" --tui --version "${VERSION}"
+    "${ASSETS_DIR}/install.sh" --version "${VERSION}"
 )"
 printf '%s\n' "${install_output}"
 
@@ -117,7 +117,7 @@ for attempt in 1 2; do
   HOME="${TEST_ROOT}/home" \
     TALOS_INSTALL_ROOT="${TEST_ROOT}/local-install" \
     TALOS_BIN_DIR="${TEST_ROOT}/local-bin" \
-    "${ASSETS_DIR}/install.sh" --tui --package "${ASSETS_DIR}/${asset_name}"
+    "${ASSETS_DIR}/install.sh" --package "${ASSETS_DIR}/${asset_name}"
 done
 local_version="$(HOME="${TEST_ROOT}/home" "${TEST_ROOT}/local-bin/talos" --version)"
 [[ "${local_version}" == "${version_output}" ]] || {

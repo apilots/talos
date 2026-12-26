@@ -105,7 +105,7 @@ run_installed_tui_acceptance() {
     TALOS_INSTALL_ROOT="${install_root}" \
     TALOS_BIN_DIR="${bin_dir}" \
     TALOS_RELEASE_BASE_URL="file://${release_root}" \
-    "${REPO_ROOT}/deploy/install/install.sh" --tui --version "${TUI_INSTALL_E2E_VERSION}"
+    "${REPO_ROOT}/deploy/install/install.sh" --version "${TUI_INSTALL_E2E_VERSION}"
 
   source "${REPO_ROOT}/deploy/install/tests/service_fixture.sh"
   TALOS_INSTALL_ROOT="${install_root}" \

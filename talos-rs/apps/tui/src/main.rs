@@ -89,7 +89,7 @@ fn version_help(version: &str) -> String {
     if version.contains("SNAPSHOT") {
         return format!("{message} Use a separate TALOS_HOME for development builds.");
     }
-    format!("{message}\nInstall the matching TUI with\n  curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/download/v{version}/install.sh | sh -s -- --tui --version {version}")
+    format!("{message}\nInstall the matching TUI with\n  curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/download/v{version}/install.sh | sh -s -- --version {version}")
 }
 
 async fn create_embedded_client(

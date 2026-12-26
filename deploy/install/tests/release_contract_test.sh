@@ -144,7 +144,7 @@ done
 cat >"${assets_dir}/install.sh" <<'EOF'
 #!/bin/sh
 set -eu
-case "${2:-}" in
+case "${1:-}" in
   --package)
     printf 'local attempt\n' >>"${RELEASE_TEST_LOCAL_CALLS}"
     if [ "${RELEASE_TEST_MODE}" != current ]; then
