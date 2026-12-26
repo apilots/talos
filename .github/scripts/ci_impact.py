@@ -12,13 +12,29 @@ CATEGORIES = ('webui', 'desktop', 'tui', 'server')
 AUTOMATION_TARGET = 'case:24_automation/01_session_automation'
 AUTOMATION_WEB_TARGET = 'case:24_automation/02_web_entry'
 AUTOMATION_TUI_TARGET = 'case:24_automation/03_tui_entry'
+HTTP_CHAT_TARGET = (
+    'case:02_session_lifecycle\n'
+    'case:03_messages_http_sse\n'
+    'case:05_cli/bilingual_chat\n'
+    'case:06_tools/http_bash'
+)
+CLI_MOCK_TARGET = 'case:05_cli/full_flow\ncase:06_tools/cli_bash'
+MULTI_COMPUTER_TARGET = (
+    'case:17_multi_computer/01_registration\n'
+    'case:17_multi_computer/07_lease_expiry\n'
+    'case:17_multi_computer/08_rpc_boundaries'
+)
 SERVER_TARGETS = {
     'models': 'group:01_models',
-    'app-server': 'case:09_app_server/smoke_e2e\ncase:09_app_server/desktop_recovery',
+    'http-chat': HTTP_CHAT_TARGET,
+    'memory': 'case:07_memory/workspace_docs_api',
+    'app-server': 'case:09_app_server/smoke_e2e\ncase:09_app_server/desktop_recovery\ncase:09_app_server/session_ownership',
     'automation': AUTOMATION_TARGET,
     'registration': 'case:09_app_server/computer_deletion',
     'files': 'group:12_files', 'sandbox': 'group:14_sandbox',
     'output-logs': 'case:06_tools/output_logs',
+    'multi-computer': MULTI_COMPUTER_TARGET,
+    'computer-output-logs': 'case:18_computer_workspace/12_output_logs',
 }
 
 
@@ -146,7 +162,7 @@ class Impact:
         self.targets['webui'].update(WORKSPACE_CASES['webui'] | {RUNNING_TURN_TARGET})
         for category, cases in PREVIEW_CASES.items():
             self.targets[category].update(cases)
-        self.targets['tui'].update({TUI_TARGET, AUTOMATION_TUI_TARGET, EXEC_TARGET, IMAGE_EVIDENCE_TARGET, PLUGIN_CLI_TARGET})
+        self.targets['tui'].update({TUI_TARGET, AUTOMATION_TUI_TARGET, EXEC_TARGET, IMAGE_EVIDENCE_TARGET, PLUGIN_CLI_TARGET, CLI_MOCK_TARGET})
         self.targets['webui'].add(AUTOMATION_WEB_TARGET)
         self.installer = self.mcp = self.harness = True
 
@@ -162,13 +178,16 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
             owner = rust.owner(path)
             if owner:
                 direct_rust.add(owner)
+                if owner == 'talos-llm-provider':
+                    result.targets['tui'].add(CLI_MOCK_TARGET)
+                    result.targets['server'].add(SERVER_TARGETS['http-chat'])
                 if owner == 'talos-llm-provider' or path.startswith((
                         'talos-rs/apps/tui/src/cli/',
                         'talos-rs/crates/action/tools/src/tools/read',
                         'talos-rs/crates/action/tools/src/runtimes/fs_read')):
                     result.targets['tui'].add(IMAGE_EVIDENCE_TARGET)
                 if path.startswith('talos-rs/apps/tui/src/cli/'):
-                    result.targets['tui'].add(PLUGIN_CLI_TARGET)
+                    result.targets['tui'].update({PLUGIN_CLI_TARGET, CLI_MOCK_TARGET})
                 if owner == 'talos-plugin':
                     result.targets['tui'].add(PLUGIN_CLI_TARGET)
                     result.targets['server'].add(PLUGIN_API_TARGET)
@@ -179,9 +198,11 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
                     result.targets['server'].add(PLUGIN_API_TARGET)
                 if path in ('talos-rs/apps/tui/src/cli/mod.rs', 'talos-rs/apps/tui/src/cli/types.rs',
                             'talos-rs/apps/tui/src/cli/trajectory.rs', 'talos-rs/apps/tui/src/main.rs', 'talos-rs/apps/tui/src/model_selection.rs'):
-                    result.targets['tui'].add(EXEC_TARGET)
+                    result.targets['tui'].update({EXEC_TARGET, CLI_MOCK_TARGET})
                 if path == 'talos-rs/apps/tui/src/input.rs':
                     result.targets['server'].update(SERVER_CONTAINER_CASES)
+                if path.startswith('talos-rs/crates/action/tools/src/runtimes/bash/output_log'):
+                    result.targets['server'].add(SERVER_TARGETS['computer-output-logs'])
 
             else:
                 result.full(rust, frontend, frontend_checks=False)
@@ -260,12 +281,40 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
             elif path in ('talos-e2e/scripts/exec_unattended.py',
                           'talos-e2e/scenarios/05_cli/exec_unattended.sh'):
                 result.targets['tui'].add(EXEC_TARGET)
+            elif path in ('talos-e2e/scenarios/05_cli/full_flow.sh',
+                          'talos-e2e/scenarios/06_tools/cli_bash.sh'):
+                result.targets['tui'].add(CLI_MOCK_TARGET)
+            elif path in ('talos-e2e/scenarios/02_session_lifecycle.sh',
+                          'talos-e2e/scenarios/03_messages_http_sse.sh',
+                          'talos-e2e/scenarios/requirements.json',
+                          'talos-e2e/scenarios/05_cli/bilingual_chat.sh',
+                          'talos-e2e/scenarios/06_tools/http_bash.sh'):
+                result.targets['server'].add(SERVER_TARGETS['http-chat'])
+            elif path == 'talos-e2e/scripts/mock_handlers.py':
+                result.targets['server'].add(SERVER_TARGETS['http-chat'])
+                result.targets['tui'].add(CLI_MOCK_TARGET)
+            elif path in ('talos-e2e/scenarios/07_memory/workspace_docs_api.sh',
+                          'talos-e2e/scenarios/07_memory/requirements.json'):
+                result.targets['server'].add(SERVER_TARGETS['memory'])
+            elif path == 'talos-e2e/scripts/session_ownership.py':
+                result.targets['server'].add(SERVER_TARGETS['app-server'])
+            elif path in ('talos-e2e/scenarios/18_computer_workspace/12_output_logs.sh',
+                          'talos-e2e/scripts/output_logs/docker_acceptance.py'):
+                result.targets['server'].add(SERVER_TARGETS['computer-output-logs'])
+            elif path in ('talos-e2e/scenarios/17_multi_computer/01_registration.sh',
+                          'talos-e2e/scenarios/17_multi_computer/07_lease_expiry.sh',
+                          'talos-e2e/scenarios/17_multi_computer/08_rpc_boundaries.sh',
+                          'talos-e2e/scenarios/17_multi_computer/requirements.json',
+                          'talos-e2e/scripts/multi_computer/run.sh',
+                          'talos-e2e/scripts/multi_computer/scenarios.py'):
+                result.targets['server'].add(SERVER_TARGETS['multi-computer'])
             elif path in ('talos-e2e/scripts/plugin_cli.py',
                         'talos-e2e/scenarios/05_cli/plugin_lifecycle.sh',
                         'talos-e2e/scenarios/05_cli/requirements.json'):
                 result.targets['tui'].add(PLUGIN_CLI_TARGET)
                 if path == 'talos-e2e/scenarios/05_cli/requirements.json':
-                    result.targets['tui'].update({EXEC_TARGET, IMAGE_EVIDENCE_TARGET})
+                    result.targets['tui'].update({EXEC_TARGET, IMAGE_EVIDENCE_TARGET, CLI_MOCK_TARGET})
+                    result.targets['server'].add(SERVER_TARGETS['http-chat'])
                 if path == 'talos-e2e/scripts/plugin_cli.py':
                     result.targets['desktop'].update(CONTAINER_CASES['desktop'])
             elif path in ('talos-e2e/scripts/plugin_fixture.py',
@@ -300,6 +349,8 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
             elif path.startswith('talos-e2e/scripts/browser-runtime/'):
                 result.targets['desktop'].update(NATIVE_BROWSER_CASES | CONTAINER_CASES['desktop'])
                 result.targets['server'].update(SERVER_CONTAINER_CASES)
+                if path == 'talos-e2e/scripts/browser-runtime/fixture.py':
+                    result.targets['server'].add(SERVER_TARGETS['computer-output-logs'])
             elif path.startswith('talos-e2e/scenarios/') and any(
                     path.startswith('talos-e2e/scenarios/' + prefix) for prefix in
                     ('01_models/', '09_app_server/', '12_files/', '14_sandbox/', '06_tools/')):
@@ -307,6 +358,9 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
                 key = {'01_models': 'models', '09_app_server': 'app-server',
                        '12_files': 'files', '14_sandbox': 'sandbox', '06_tools': 'output-logs'}[group]
                 result.targets['server'].add(SERVER_TARGETS[key])
+                if path == 'talos-e2e/scenarios/06_tools/requirements.json':
+                    result.targets['server'].add(SERVER_TARGETS['http-chat'])
+                    result.targets['tui'].add(CLI_MOCK_TARGET)
                 if path.endswith('computer_deletion.sh'):
                     result.targets['webui'].add('case:09_app_server/computer_deletion')
             else:
@@ -339,7 +393,12 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
             result.full(rust, frontend)
     if any(path.startswith('talos-rs/crates/common/llm/mock/') for path in paths):
         result.harness = True
-        result.targets['tui'].update({EXEC_TARGET, IMAGE_EVIDENCE_TARGET})
+        result.targets['tui'].update({EXEC_TARGET, IMAGE_EVIDENCE_TARGET, CLI_MOCK_TARGET})
+        result.targets['server'].update({
+            SERVER_TARGETS['http-chat'],
+            SERVER_TARGETS['app-server'],
+            SERVER_TARGETS['computer-output-logs'],
+        })
         for category, cases in PREVIEW_CASES.items():
             result.targets[category].update(cases)
     if any(path.startswith(('talos-app/web/src/features/chat/',
@@ -389,7 +448,9 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
             result.targets['server'].update({SERVER_TARGETS['app-server'], AUTOMATION_TARGET})
             if owner in {'talos-tools', 'talos-tools-policy', 'talos-tools-sandbox',
                          'talos-linux-sandbox', 'talos-macos-sandbox', 'talos-browser'}:
-                result.targets['server'].update(SERVER_TARGETS[k] for k in ('models', 'output-logs', 'sandbox', 'files'))
+                result.targets['server'].update(SERVER_TARGETS[k] for k in ('models', 'http-chat', 'output-logs', 'sandbox', 'files'))
+                if owner == 'talos-tools':
+                    result.targets['tui'].add(CLI_MOCK_TARGET)
             if owner in {'talos-skills', 'talos-plugin'}:
                 result.targets['server'].add(SERVER_TARGETS['models'])
             if owner in {'talos-plugin', 'talos-mcp', 'talos-browser'}:

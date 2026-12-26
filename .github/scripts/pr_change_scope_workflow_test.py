@@ -120,6 +120,51 @@ class WorkflowTests(unittest.TestCase):
         args, kwargs = self.calls[-1]
         self.assertEqual(args[-3:], ('just', 'e2e-case', '08_tui/controlled_chat'))
         self.assertEqual(kwargs['env']['TALOS_E2E_CLI_BIN'], str(self.root / 'output/ci-binaries/talos'))
+        self.assertEqual(kwargs['env']['TALOS_E2E_MODEL_MODE'], 'mock')
+
+    def test_mock_migrated_e2e_task_pins_mock_mode_and_stages_prebuilt_mockllm(self):
+        selected = plan(['talos-e2e/scenarios/05_cli/full_flow.sh'])['categories']['tui']['scenarios']['include']
+        self.assertEqual(len(selected), 1)
+        task = selected[0]
+        self.assertEqual(set(task['binaries']), {'cli', 'mockllm', 'sandbox'})
+        self.assertFalse(task['contract_auth'])
+        for binary in task['binaries']:
+            self.binary(binary)
+        with patch.dict(os.environ, TALOS_E2E_MODEL_MODE='live', TALOS_E2E_CONTRACT_AUTH='1'):
+            ci_run.execute(task, self.root / 'cache')
+        self.assertEqual([args[-3:] for args, _ in self.calls], [
+            ('just', 'e2e-case', '05_cli/full_flow'),
+            ('just', 'e2e-case', '06_tools/cli_bash'),
+        ])
+        for _, kwargs in self.calls:
+            self.assertEqual(kwargs['env']['TALOS_E2E_MODEL_MODE'], 'mock')
+            self.assertNotIn('TALOS_E2E_CONTRACT_AUTH', kwargs['env'])
+            self.assertEqual(kwargs['env']['TALOS_E2E_MOCKLLM_BIN'], str(self.root / 'output/ci-binaries/mockllm'))
+            self.assertEqual(kwargs['env']['TALOS_E2E_CLI_BIN'], str(self.root / 'output/ci-binaries/talos'))
+            self.assertEqual(kwargs['env']['TALOS_E2E_SANDBOX_BIN'], str(self.root / 'output/ci-binaries/talos-linux-sandbox-launcher'))
+
+    def test_multi_computer_e2e_task_enables_contract_auth_and_stages_binaries(self):
+        selected = plan(['talos-e2e/scenarios/17_multi_computer/01_registration.sh'])['categories']['server']['scenarios']['include']
+        self.assertEqual(len(selected), 1)
+        task = selected[0]
+        self.assertTrue(task['contract_auth'])
+        self.assertEqual(set(task['binaries']), {'server', 'connections', 'sandbox'})
+        for binary in task['binaries']:
+            self.binary(binary)
+        cleaned = {k: v for k, v in os.environ.items() if k != 'TALOS_E2E_CONTRACT_AUTH'}
+        with patch.dict(os.environ, cleaned, clear=True):
+            ci_run.execute(task, self.root / 'cache')
+        self.assertEqual([args[-3:] for args, _ in self.calls], [
+            ('just', 'e2e-case', '17_multi_computer/01_registration'),
+            ('just', 'e2e-case', '17_multi_computer/07_lease_expiry'),
+            ('just', 'e2e-case', '17_multi_computer/08_rpc_boundaries'),
+        ])
+        for _, kwargs in self.calls:
+            self.assertEqual(kwargs['env']['TALOS_E2E_CONTRACT_AUTH'], '1')
+            self.assertEqual(kwargs['env']['TALOS_E2E_MODEL_MODE'], 'mock')
+            self.assertEqual(kwargs['env']['TALOS_E2E_SERVER_BIN'], str(self.root / 'output/ci-binaries/talos-server'))
+            self.assertEqual(kwargs['env']['TALOS_E2E_CONNECTIONS_BIN'], str(self.root / 'output/ci-binaries/talos-connections'))
+            self.assertEqual(kwargs['env']['TALOS_E2E_SANDBOX_BIN'], str(self.root / 'output/ci-binaries/talos-linux-sandbox-launcher'))
 
     def test_rust_lint_failure_prevents_test_execution(self):
         task = plan(['talos-rs/apps/tui/src/render/chat_lines.rs'])['categories']['tui']['quality'][0]
