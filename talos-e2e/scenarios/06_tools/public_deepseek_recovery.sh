@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
 source "${SCRIPT_DIR}/../../scripts/common.sh"
 
-if [[ -z "${TALOS_LLM_DEEPSEEK_API_KEY:-}" ]]; then
+if ! is_e2e_mock_case && [[ -z "${TALOS_LLM_DEEPSEEK_API_KEY:-}" ]]; then
   echo "CASE public_deepseek_precheck FAIL missing TALOS_LLM_DEEPSEEK_API_KEY"
   exit 1
 fi
@@ -29,7 +29,13 @@ from pathlib import Path
 import yaml
 
 config = yaml.safe_load(Path(sys.argv[1]).read_text())
-assert config["llm"]["deepseek"]["base_url"].rstrip("/") == "https://api.deepseek.com"
+base_url = config["llm"]["deepseek"]["base_url"].rstrip("/")
+if os.environ.get("TALOS_E2E_CASE_MODEL_MODE") == "mock":
+    mock_url = (os.environ.get("TALOS_E2E_MOCK_LLM_URL") or "").rstrip("/")
+    assert mock_url.startswith(("http://127.0.0.1:", "http://localhost:", "http://[::1]:")), mock_url
+    assert base_url == f"{mock_url}/deepseek", base_url
+else:
+    assert base_url == "https://api.deepseek.com", base_url
 workspace = Path(os.environ["CASE_WORKSPACE"])
 (workspace / "source.txt").write_text(secrets.token_hex(16) + "\n")
 prompts = [
@@ -130,6 +136,13 @@ for step in (1, 2):
             for failed in failed_reads for recovered in successful_bash
         )
     checks.append({"step": step, "tool_names": [c["name"] for c in calls], "tool_errors": sum(results[c["call_id"]]["is_error"] for c in calls), "metrics": response["metrics"]})
-(report / "public-deepseek-summary.json").write_text(json.dumps({"endpoint": "https://api.deepseek.com", "model": "deepseek-flash", "sessionId": sys.argv[1], "checks": checks, "file_effect_verified": True}, indent=2))
-print("CASE public_deepseek_recovery PASS real_public_model=true tool_failure_recovered=true same_session_followup=true file_effect=true")
+is_mock = os.environ.get("TALOS_E2E_CASE_MODEL_MODE") == "mock"
+endpoint = (
+    f"{os.environ['TALOS_E2E_MOCK_LLM_URL'].rstrip('/')}/deepseek"
+    if is_mock
+    else "https://api.deepseek.com"
+)
+real_public = "false" if is_mock else "true"
+(report / "public-deepseek-summary.json").write_text(json.dumps({"endpoint": endpoint, "real_public_model": not is_mock, "model": "deepseek-flash", "sessionId": sys.argv[1], "checks": checks, "file_effect_verified": True}, indent=2))
+print(f"CASE public_deepseek_recovery PASS real_public_model={real_public} tool_failure_recovered=true same_session_followup=true file_effect=true")
 PY

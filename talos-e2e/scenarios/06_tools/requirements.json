@@ -13,12 +13,12 @@
     ],
     "checks": [
       "model"
-    ]
+    ],
+    "model_mode": "mock"
   },
   "cases": {
     "public_deepseek_recovery.sh": {
-      "model_mode": "live_only",
-      "env": ["TALOS_LLM_DEEPSEEK_API_KEY"]
+      "live_env": ["TALOS_LLM_DEEPSEEK_API_KEY"]
     },
     "output_logs.sh": {
       "commands": ["cargo", "just", "cargo-nextest", "python3", "rg"],
@@ -27,13 +27,9 @@
       "checks": []
     },
     "cli_bash.sh": {
-      "model_mode": "mock",
       "binaries": [
         "cli"
       ]
-    },
-    "http_bash.sh": {
-      "model_mode": "mock"
     },
     "cli_memory_search.sh": {
       "binaries": [
@@ -41,7 +37,7 @@
       ]
     },
     "web_search.sh": {
-      "env": [
+      "live_env": [
         "TALOS_WEB_SEARCH_FIRECRAWL_API_KEY",
         "TALOS_WEB_SEARCH_TAVILY_API_KEY"
       ]

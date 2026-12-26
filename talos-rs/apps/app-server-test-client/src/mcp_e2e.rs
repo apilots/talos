@@ -12,6 +12,7 @@ use talos_sdk::{
 
 const SERVER_NAME: &str = "playwright";
 const HACKER_NEWS_URL: &str = "https://news.ycombinator.com/news";
+const MOCK_PLAYWRIGHT_PACKAGE: &str = "@playwright/mcp@0.0.88";
 const NAVIGATE_TOOL_SUFFIX: &str = "browser_navigate";
 const SCREENSHOT_TOOL_SUFFIX: &str = "browser_take_screenshot";
 
@@ -156,8 +157,9 @@ async fn plugin_lifecycle_e2e(client: &mut AppServerClient) -> Result<PluginInst
 async fn playwright_mcp_tool_e2e(client: &mut AppServerClient) -> Result<()> {
     let session_id = format!("mcp-e2e-{}", uuid::Uuid::new_v4().simple());
     let screenshot_path = output_dir()?.join("hacker-news.png");
+    let target_url = resolve_target_url()?;
     let prompt = format!(
-        "Call ToolSearch for the exact query mcp__playwright__browser_navigate, then call ToolSearch for the exact query mcp__playwright__browser_take_screenshot. Use mcp__playwright__browser_navigate to open {HACKER_NEWS_URL}. Then you must call the exact tool mcp__playwright__browser_take_screenshot, not browser_snapshot, and save its PNG exactly at {}. Finally reply with at least five current story titles plus the marker playwright-mcp-called.",
+        "Call ToolSearch for the exact query mcp__playwright__browser_navigate, then call ToolSearch for the exact query mcp__playwright__browser_take_screenshot. Use mcp__playwright__browser_navigate to open {target_url}. Then you must call the exact tool mcp__playwright__browser_take_screenshot, not browser_snapshot, and save its PNG exactly at {}. Finally reply with at least five current story titles plus the marker playwright-mcp-called.",
         screenshot_path.display()
     );
 
@@ -193,8 +195,26 @@ async fn playwright_mcp_tool_e2e(client: &mut AppServerClient) -> Result<()> {
         ));
     }
 
-    write_report_artifact(&stories, &called_tools)?;
+    write_report_artifact(&target_url, &stories, &called_tools)?;
     Ok(())
+}
+
+fn is_mock_model_mode() -> bool {
+    std::env::var("TALOS_E2E_CASE_MODEL_MODE").ok().as_deref() == Some("mock")
+}
+
+fn resolve_target_url() -> Result<String> {
+    if !is_mock_model_mode() {
+        return Ok(HACKER_NEWS_URL.to_string());
+    }
+    let raw = std::env::var("TALOS_PLAYWRIGHT_MCP_MOCK_PORT").map_err(|_| {
+        anyhow!("TALOS_PLAYWRIGHT_MCP_MOCK_PORT must be set to a nonzero u16 port in mock mode")
+    })?;
+    let port = raw
+        .trim()
+        .parse::<std::num::NonZeroU16>()
+        .map_err(|_| anyhow!("TALOS_PLAYWRIGHT_MCP_MOCK_PORT must be a nonzero u16 port"))?;
+    Ok(format!("http://127.0.0.1:{port}/news"))
 }
 
 pub(super) fn prepare_mcp_fixture() -> Result<()> {
@@ -211,6 +231,24 @@ pub(super) fn prepare_mcp_fixture() -> Result<()> {
             "set TALOS_PLAYWRIGHT_MCP_BROWSER to a Chrome/Chromium executable; missing {}",
             browser_path.display()
         ));
+    }
+    if is_mock_model_mode() {
+        // Warm the shared isolated npm cache ahead of MCP plugin startup so cold downloads
+        // do not consume the 30s MCP server readiness window; playwright_args then runs --offline.
+        let status = std::process::Command::new("npx")
+            .args([
+                "-y",
+                "--prefer-offline",
+                MOCK_PLAYWRIGHT_PACKAGE,
+                "--version",
+            ])
+            .status()
+            .with_context(|| format!("prefetch {MOCK_PLAYWRIGHT_PACKAGE} via npx"))?;
+        if !status.success() {
+            return Err(anyhow!(
+                "prefetch {MOCK_PLAYWRIGHT_PACKAGE} via npx failed with status {status}"
+            ));
+        }
     }
     prepare_plugin_marketplace_fixture(&browser_path, &output_dir)?;
     Ok(())
@@ -252,6 +290,17 @@ async fn collect_until_mcp_artifact(client: &mut AppServerClient) -> Result<Vec<
 
 fn observed_required_mcp_artifact(events: &[TimelineEvent]) -> Result<bool> {
     let called_tools = called_mcp_tools_from_events(events);
+    let screenshot_succeeded = events
+        .iter()
+        .filter_map(|event| event.event.agent_event())
+        .any(|event| match &event.payload {
+            AgentEventPayload::MessageBlockCompleted(completed) => matches!(
+                &completed.block.content,
+                AgentMessageBlockContent::ToolResult(result)
+                    if result.tool_name.ends_with(SCREENSHOT_TOOL_SUFFIX) && !result.is_error
+            ),
+            _ => false,
+        });
     Ok(events.iter().any(super::is_terminal_event)
         && called_tools
             .iter()
@@ -259,6 +308,7 @@ fn observed_required_mcp_artifact(events: &[TimelineEvent]) -> Result<bool> {
         && called_tools
             .iter()
             .any(|tool| tool.ends_with(SCREENSHOT_TOOL_SUFFIX))
+        && screenshot_succeeded
         && latest_screenshot_artifact()?.is_some())
 }
 
@@ -353,7 +403,11 @@ fn assert_non_empty_file(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn write_report_artifact(stories: &[String], called_tools: &BTreeSet<String>) -> Result<()> {
+fn write_report_artifact(
+    target_url: &str,
+    stories: &[String],
+    called_tools: &BTreeSet<String>,
+) -> Result<()> {
     let report_path = output_dir()?.join("hacker-news-report.md");
     let generated_at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -379,7 +433,7 @@ fn write_report_artifact(stories: &[String], called_tools: &BTreeSet<String>) ->
     let report = format!(
         "# Playwright MCP Hacker News E2E Report\n\n\
          Generated at Unix timestamp: {generated_at}\n\n\
-         Source: {HACKER_NEWS_URL}\n\n\
+         Source: {target_url}\n\n\
          ## Verified Path\n\n\
          - app-server loaded configured Playwright MCP during runtime startup.\n\
          - `turn.start` triggered real MCP browser tool calls through Agent execution.\n\
@@ -611,9 +665,14 @@ fn prepare_plugin_marketplace_fixture(browser_path: &Path, output_dir: &Path) ->
 }
 
 fn playwright_args(browser_path: &Path, output_dir: &Path) -> Vec<String> {
-    vec![
-        "-y".to_string(),
-        "@playwright/mcp@latest".to_string(),
+    let mut args = vec!["-y".to_string()];
+    if is_mock_model_mode() {
+        args.push("--offline".to_string());
+        args.push(MOCK_PLAYWRIGHT_PACKAGE.to_string());
+    } else {
+        args.push("@playwright/mcp@latest".to_string());
+    }
+    args.extend([
         "--headless".to_string(),
         "--isolated".to_string(),
         "--viewport-size".to_string(),
@@ -622,7 +681,8 @@ fn playwright_args(browser_path: &Path, output_dir: &Path) -> Vec<String> {
         browser_path.to_string_lossy().to_string(),
         "--output-dir".to_string(),
         output_dir.to_string_lossy().to_string(),
-    ]
+    ]);
+    args
 }
 
 fn plugin_marketplace_fixture_path() -> Result<PathBuf> {

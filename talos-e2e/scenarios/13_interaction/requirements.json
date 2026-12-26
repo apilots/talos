@@ -12,7 +12,8 @@
     ],
     "checks": [
       "model"
-    ]
+    ],
+    "model_mode": "mock"
   },
   "cases": {
     "user_action_desktop.sh": {
@@ -25,7 +26,9 @@
         "model",
         "display"
       ],
-      "binaries": []
+      "binaries": [
+        "app_server"
+      ]
     },
     "user_action_tui.sh": {
       "commands": [

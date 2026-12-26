@@ -131,7 +131,10 @@ def _bash_tool_handler(
     return handler, verify
 
 
+from mock_functional import HANDLERS as FUNCTIONAL_HANDLERS
+
 HANDLERS: dict[str, HandlerFactory] = {
+    **FUNCTIONAL_HANDLERS,
     "02_session_lifecycle": lambda: _scripted_chat_handler(
         "02_session_lifecycle",
         [("SESSION_READY", "SESSION_READY")],

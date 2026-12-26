@@ -10,48 +10,61 @@ require_command python3
 
 require_e2e_llm_key "web_search_real_llm_precheck"
 
-for key_name in \
-  TALOS_WEB_SEARCH_FIRECRAWL_API_KEY \
-  TALOS_WEB_SEARCH_TAVILY_API_KEY; do
-  if [[ -z "${!key_name:-}" ]]; then
-    echo "CASE web_search_provider_precheck FAIL missing ${key_name} in .env"
-    exit 1
+if is_e2e_mock_case; then
+  if [[ "${1:-}" != "--with-local-fixture" ]]; then
+    exec python3 "${SCRIPT_DIR}/../../scripts/mock_web_fixtures.py" \
+      --mode web_search \
+      --url-env TALOS_E2E_WEB_SEARCH_FIXTURE_URL -- bash "$0" --with-local-fixture "$@"
   fi
-  echo "CASE web_search_provider_precheck PASS provider_key=${key_name}"
-done
+  shift
+fi
+
+if ! is_e2e_mock_case; then
+  for key_name in \
+    TALOS_WEB_SEARCH_FIRECRAWL_API_KEY \
+    TALOS_WEB_SEARCH_TAVILY_API_KEY; do
+    if [[ -z "${!key_name:-}" ]]; then
+      echo "CASE web_search_provider_precheck FAIL missing ${key_name} in .env"
+      exit 1
+    fi
+    echo "CASE web_search_provider_precheck PASS provider_key=${key_name}"
+  done
+fi
 
 build_binaries
 trap stop_server EXIT
 base_config="${TALOS_TEST_CONFIG_TEMPLATE:-${REPO_ROOT}/conf/talos-dev.yaml}"
+search_fixture_url=""
+if is_e2e_mock_case; then
+  search_fixture_url="${TALOS_E2E_WEB_SEARCH_FIXTURE_URL}"
+fi
 
 create_provider_config() {
   local provider="$1"
   local config_path
   config_path="$(scenario_report_path "talos-${provider}.yaml")"
-  PROVIDER="${provider}" CONFIG_SOURCE="${base_config}" CONFIG_PATH="${config_path}" python3 - <<'PY'
+  PROVIDER="${provider}" CONFIG_SOURCE="${base_config}" CONFIG_PATH="${config_path}" MOCK_FIXTURE_URL="${search_fixture_url}" python3 - <<'PY'
 import os
 from pathlib import Path
+import yaml
 
 source = Path(os.environ["CONFIG_SOURCE"])
 target = Path(os.environ["CONFIG_PATH"])
 provider = os.environ["PROVIDER"]
-lines = source.read_text().splitlines(keepends=True)
-in_web_search = False
-for index, line in enumerate(lines):
-    stripped = line.strip()
-    indent = len(line) - len(line.lstrip())
-    if stripped == "web_search:":
-        in_web_search = True
-        continue
-    if in_web_search and stripped and indent <= 6:
-        break
-    if in_web_search and stripped.startswith("provider:"):
-        newline = "\n" if line.endswith("\n") else ""
-        lines[index] = f'{line[:indent]}provider: "{provider}"{newline}'
-        target.write_text("".join(lines))
-        break
-else:
-    raise SystemExit("missing agent.kernel.tools.web_search.provider")
+fixture_url = os.environ.get("MOCK_FIXTURE_URL", "")
+cfg = yaml.safe_load(source.read_text(encoding="utf-8"))
+web_search = cfg["agent"]["kernel"]["tools"]["web_search"]
+web_search["provider"] = provider
+if fixture_url:
+    endpoints = {
+        "firecrawl": f"{fixture_url}/firecrawl",
+        "tavily": f"{fixture_url}/tavily",
+        "brave": f"{fixture_url}/brave/res/v1/web/search",
+    }
+    for name, url in endpoints.items():
+        web_search[name]["base_url"] = url
+        web_search[name]["api_key"] = "mock-web-search-key"
+target.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
 PY
   printf '%s\n' "${config_path}"
 }
@@ -136,7 +149,7 @@ PY
 run_provider "firecrawl" "site:firecrawl.dev Firecrawl Search API" "firecrawl.dev"
 run_provider "tavily" "site:tavily.com Tavily Search API" "tavily.com"
 
-if [[ -n "${TALOS_WEB_SEARCH_BRAVE_API_KEY:-}" ]]; then
+if is_e2e_mock_case || [[ -n "${TALOS_WEB_SEARCH_BRAVE_API_KEY:-}" ]]; then
   run_provider "brave" "site:brave.com Brave Search API" "brave.com"
 else
   echo "CASE tool_web_search SKIP provider=brave reason=missing_api_key"

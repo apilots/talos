@@ -12,7 +12,8 @@
     ],
     "checks": [
       "model"
-    ]
+    ],
+    "model_mode": "mock"
   },
   "cases": {
     "controlled_chat.sh": {

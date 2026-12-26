@@ -10,15 +10,29 @@ require_command python3
 
 require_e2e_llm_key "web_fetch_real_llm_precheck"
 
+if is_e2e_mock_case; then
+  if [[ "${1:-}" != "--with-local-fixture" ]]; then
+    exec python3 "${SCRIPT_DIR}/../../scripts/mock_web_fixtures.py" \
+      --mode web_fetch \
+      --url-env TALOS_E2E_WEB_FETCH_FIXTURE_URL -- bash "$0" --with-local-fixture "$@"
+  fi
+  shift
+fi
+
 build_binaries
 start_server
 trap stop_server EXIT
+
+fetch_url="https://example.com"
+if is_e2e_mock_case; then
+  fetch_url="${TALOS_E2E_WEB_FETCH_FIXTURE_URL}"
+fi
 
 select_e2e_primary_model "web_fetch"
 
 prepare_scenario_session session_id "web_fetch_session_id"
 
-fetch_input="You must call tool 'WebFetch' exactly once with url https://example.com and max_chars 1500. After the tool call, respond with exactly WEB_FETCH_OK:Example Domain"
+fetch_input="You must call tool 'WebFetch' exactly once with url ${fetch_url} and max_chars 1500. After the tool call, respond with exactly WEB_FETCH_OK:Example Domain"
 fetch_payload="$(build_payload "${fetch_input}")"
 fetch_json="$(send_message_response "${session_id}" "${fetch_payload}" "fetch")"
 log_case_json "tool_web_fetch" "${fetch_payload}" "${fetch_json}"

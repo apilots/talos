@@ -67,7 +67,7 @@ read_latest_session_snapshot() {
 }
 
 mkdir -p "${TARGET_DIR}"
-tmux new-session -d -s "${TUI_SESSION_NAME}" \
+tmux new-session -d -x 200 -y 40 -s "${TUI_SESSION_NAME}" \
   "cd '${TALOS_RS_DIR}' && TALOS_HOME='${TALOS_HOME}' TALOS_RESOURCE_DIR='${TALOS_RESOURCE_DIR}' '${TALOS_E2E_CLI_BIN}'"
 wait_for_tui_ready
 
@@ -75,11 +75,7 @@ warmup_prompt="Reply exactly TUI_EMBEDDED_WARMUP_OK:${WARMUP_MARKER}. Do not cal
 send_tui_input "${warmup_prompt}"
 
 warmup_completed="false"
-for _ in $(seq 1 120); do
-  capture_tui >"${PANE_SNAPSHOT}" || true
-  if grep -Fq "Stream error:" "${PANE_SNAPSHOT}"; then
-    break
-  fi
+if tui_wait_for_turn_idle "${TUI_SESSION_NAME}" "${WARMUP_MARKER}" 240 0.25 "${PANE_SNAPSHOT}"; then
   warmup_snapshot="$(read_latest_session_snapshot)"
   warmup_message_count="$(python3 - "${warmup_snapshot}" <<'PY'
 import json
@@ -91,10 +87,8 @@ PY
   if [[ "${warmup_message_count}" -ge 2 ]]; then
     warmup_completed="true"
     echo "CASE embedded_tui_write_warmup PASS marker=${WARMUP_MARKER}"
-    break
   fi
-  sleep 0.5
-done
+fi
 
 if [[ "${warmup_completed}" != "true" ]]; then
   dump_failure_context
@@ -105,14 +99,14 @@ fi
 prompt="Use the Write tool exactly once to create the absolute path ${TARGET_FILE}. The file content must be a minimal standalone HTML calculator page, include marker ${MARKER}, include buttons for 1, +, 2, =, and show result 3 for 1+2. After the tool call completes, reply exactly TUI_EMBEDDED_WRITE_OK:${MARKER}. Do not only describe the file; actually write it."
 send_tui_input "${prompt}"
 
-for _ in $(seq 1 180); do
-  capture_tui >"${PANE_SNAPSHOT}" || true
-  if [[ -f "${TARGET_FILE}" ]] && grep -Fq "${MARKER}" "${TARGET_FILE}"; then
-    echo "CASE embedded_tui_write_file PASS path=${TARGET_FILE}"
-    break
-  fi
-  sleep 0.5
-done
+if ! tui_wait_for_turn_idle "${TUI_SESSION_NAME}" "${MARKER}" 360 0.25 "${PANE_SNAPSHOT}"; then
+  dump_failure_context
+  echo "CASE embedded_tui_write_file FAIL turn_not_idle path=${TARGET_FILE}"
+  exit 1
+fi
+if [[ -f "${TARGET_FILE}" ]] && grep -Fq "${MARKER}" "${TARGET_FILE}"; then
+  echo "CASE embedded_tui_write_file PASS path=${TARGET_FILE}"
+fi
 
 if [[ ! -f "${TARGET_FILE}" ]]; then
   dump_failure_context
