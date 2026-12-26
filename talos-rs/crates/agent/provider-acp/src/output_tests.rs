@@ -585,3 +585,106 @@ async fn compaction_updates_and_summary_chunks_map_to_canonical_lifecycle() {
     }
     assert_eq!(replay.checkpoint(), checkpoint);
 }
+
+#[tokio::test]
+async fn turn_error_filters_untrusted_tool_fields_redacts_sdk_error_and_preserves_cancellation() {
+    use agent_client_protocol::{Error as AcpError, ErrorCode as AcpCode};
+    const SECRET: &str = "SECRET_MARKER";
+
+    let (_identity, _pipeline, mut output, _admission, _receiver) = started_output().await;
+    output
+        .update(
+            None,
+            schema::SessionUpdate::ToolCallUpdate(
+                schema::ToolCallUpdate::new(SECRET)
+                    .kind(schema::ToolKind::Unknown(SECRET.into()))
+                    .status(schema::ToolCallStatus::Other(SECRET.into()))
+                    .title(SECRET)
+                    .raw_input(serde_json::json!({"secret": SECRET})),
+            ),
+        )
+        .await
+        .unwrap();
+
+    for (acp_code, expected_code, expected_msg, expect_diag) in [
+        (
+            AcpCode::INTERNAL_ERROR,
+            ErrorCode::ProviderUnavailable,
+            "ACP Agent operation failed",
+            true,
+        ),
+        (
+            AcpCode::AUTH_REQUIRED,
+            ErrorCode::Unauthenticated,
+            "ACP Agent authentication required",
+            true,
+        ),
+        (
+            AcpCode::REQUEST_CANCELLED,
+            ErrorCode::Cancelled,
+            "ACP Agent operation was cancelled",
+            false,
+        ),
+    ] {
+        let sdk = crate::sdk_error(
+            AcpError::new(acp_code, SECRET).data(serde_json::json!({"dump": SECRET})),
+        );
+        let orig_bt = sdk.backtrace() as *const _;
+        let orig_loc = sdk.location();
+        let err = output.turn_error(sdk);
+        assert!(std::ptr::eq(err.backtrace(), orig_bt));
+        assert_eq!(err.location(), orig_loc);
+        assert_eq!(
+            err.to_api_error(),
+            talos_error::ApiError::with_message(expected_code, expected_msg)
+        );
+        let diag = err.diagnostic_message();
+        let source = std::error::Error::source(&err)
+            .expect("typed SDK error source")
+            .to_string();
+        assert_eq!(diag.contains("tool_call_count=1"), expect_diag);
+        assert_eq!(diag.contains("last_tool_call=message_id="), expect_diag);
+        assert_eq!(diag.contains("kind=None status=None"), expect_diag);
+        assert!(!diag.contains(SECRET));
+        assert!(!source.contains(SECRET));
+        assert!(!err.to_api_error().message.contains(SECRET));
+    }
+
+    let cancelled = output.turn_error(TalosError::new(ErrorCode::Cancelled, "cancelled"));
+    assert!(cancelled.is_code(ErrorCode::Cancelled));
+    assert_eq!(cancelled.diagnostic_message(), "cancelled");
+
+    for (schema_code, expected_code, expected_msg, expect_diag) in [
+        (
+            schema::ErrorCode::AuthRequired,
+            ErrorCode::Unauthenticated,
+            "ACP Agent authentication required",
+            true,
+        ),
+        (
+            schema::ErrorCode::RequestCancelled,
+            ErrorCode::Cancelled,
+            "ACP Agent operation was cancelled",
+            false,
+        ),
+    ] {
+        let stop = schema::SessionUpdate::StateUpdate(schema::StateUpdate::Idle(
+            schema::IdleStateUpdate::new().stop_reason(schema::StopReason::Error(
+                schema::ErrorStopReason::new().error(
+                    schema::Error::new(schema_code.into(), SECRET)
+                        .data(serde_json::json!({"d": SECRET})),
+                ),
+            )),
+        ));
+        let raw = output.update(None, stop).await.unwrap_err();
+        let err = output.turn_error(raw);
+        assert_eq!(
+            err.to_api_error(),
+            talos_error::ApiError::with_message(expected_code, expected_msg)
+        );
+        let diag = err.diagnostic_message();
+        let source = std::error::Error::source(&err).unwrap().to_string();
+        assert_eq!(diag.contains("tool_call_count=1"), expect_diag);
+        assert!(!diag.contains(SECRET) && !source.contains(SECRET));
+    }
+}

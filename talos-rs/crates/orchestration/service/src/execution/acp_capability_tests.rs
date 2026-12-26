@@ -812,3 +812,124 @@ async fn cold_refresh_preserves_missing_observations_and_replaces_verified_ones(
     assert_eq!(efforts(&cleared).unwrap(), &[]);
     fixture.shutdown().await;
 }
+
+#[tokio::test]
+async fn acp_failure_after_tools_records_private_diagnostics_and_redacts_public() {
+    let fixture = Fixture::new().await;
+    let params = fixture.params("session-1", "fail-tools", "fail-after-tools");
+    let identity = params.context.identity();
+    let (_, settlement) = invoke(fixture.harness.as_ref(), params).await;
+    let AgentRunSettlement::Finished { result, .. } = settlement else {
+        panic!("expected finished settlement");
+    };
+    let error = result.unwrap_err();
+    let diag = error.diagnostic_message();
+    let source = std::error::Error::source(&error)
+        .expect("typed error source")
+        .to_string();
+    assert!(diag.contains("tool_call_count=2"), "{diag}");
+    assert!(diag.contains("last_tool_call=message_id="), "{diag}");
+    assert!(
+        diag.contains("kind=Some(Execute) status=Some(Failed)"),
+        "{diag}"
+    );
+    assert!(source.contains("Internal error"), "{source}");
+    assert!(!diag.contains("SECRET_MARKER"), "{diag}");
+    assert!(!source.contains("SECRET_MARKER"), "{source}");
+    assert!(!diag.contains("a-second"), "{diag}");
+
+    let stored = fixture.journal.turn_events(&identity).await.unwrap();
+    let AgentEventPayload::TurnFailed(failure) = &stored.last().unwrap().payload else {
+        panic!("expected TurnFailed");
+    };
+    assert_eq!(failure.error, error.to_api_error());
+    assert_eq!(failure.error.code, ErrorCode::InternalError);
+    assert_eq!(
+        failure.error.message,
+        "ACP Agent reported execution failure"
+    );
+    fixture.shutdown().await;
+}
+
+#[tokio::test]
+async fn acp_v2_rejected_steering_redacts_public_error_and_retains_private_diagnostics() {
+    let fixture = capability_fixture("agent.py", &[], true, false).await;
+    let harness = fixture.harness.as_ref();
+    let params = fixture.params("session-1", "steer-reject", "steer-hold");
+    let identity = params.context.identity();
+    let mut execution = harness.start(params).await.unwrap();
+    execution.admission.permit.consume().await.unwrap();
+    wait_block_started(&mut execution.events, "steer-hold").await;
+
+    let mut steer = input_params(&identity, "steer-reject-input");
+    steer.input.blocks = vec![block(AgentUserContent::Text {
+        text: "reject".into(),
+    })];
+    harness
+        .submit_input(steer)
+        .await
+        .unwrap()
+        .permit
+        .consume()
+        .await
+        .unwrap();
+    let error = tokio::time::timeout(
+        Duration::from_secs(10),
+        drain_finished(execution.events, execution.settlement),
+    )
+    .await
+    .unwrap()
+    .unwrap_err();
+    let diag = error.diagnostic_message();
+    let source = std::error::Error::source(&error)
+        .expect("typed SDK error source")
+        .to_string();
+    assert!(
+        diag.contains("tool_call_count=0 last_tool_call=none"),
+        "{diag}"
+    );
+    assert!(source.contains("Invalid params"), "{source}");
+    assert!(!diag.contains("Prompt rejected"), "{diag}");
+    assert!(!source.contains("Prompt rejected"), "{source}");
+
+    let stored = fixture.journal.turn_events(&identity).await.unwrap();
+    let AgentEventPayload::TurnFailed(failure) = &stored.last().unwrap().payload else {
+        panic!("expected TurnFailed");
+    };
+    assert_eq!(failure.error, error.to_api_error());
+    assert_eq!(failure.error.code, ErrorCode::InvalidRequest);
+    assert_eq!(failure.error.message, "ACP Agent operation failed");
+    fixture.shutdown().await;
+}
+
+#[tokio::test]
+async fn acp_turn_setup_sdk_error_redacts_public_error_and_retains_private_diagnostics() {
+    let fixture = capability_fixture("agent.py", &["--fail-new"], false, false).await;
+    let params = fixture.params("session-1", "setup-fail", "fast");
+    let identity = params.context.identity();
+    let (_, settlement) = invoke(fixture.harness.as_ref(), params).await;
+    let AgentRunSettlement::Finished { result, .. } = settlement else {
+        panic!("expected finished settlement");
+    };
+    let error = result.unwrap_err();
+    let diag = error.diagnostic_message();
+    let source = std::error::Error::source(&error)
+        .expect("typed SDK error source")
+        .to_string();
+    assert!(
+        diag.contains("tool_call_count=0 last_tool_call=none"),
+        "{diag}"
+    );
+    assert!(source.contains("Internal error"), "{source}");
+    assert!(!diag.contains("SECRET_MARKER"), "{diag}");
+    assert!(!source.contains("SECRET_MARKER"), "{source}");
+
+    let stored = fixture.journal.turn_events(&identity).await.unwrap();
+    let AgentEventPayload::TurnFailed(failure) = &stored.last().unwrap().payload else {
+        panic!("expected TurnFailed");
+    };
+    assert_eq!(failure.error, error.to_api_error());
+    assert_eq!(failure.error.code, ErrorCode::ProviderUnavailable);
+    assert_eq!(failure.error.message, "ACP Agent operation failed");
+    fixture.shutdown().await;
+}
