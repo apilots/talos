@@ -374,9 +374,11 @@ async fn queued_skill_requires_the_local_add_receipt_even_after_immediate_dispat
     for mode in [AutomationMode::Goal, AutomationMode::Loop] {
         let (mut app, client) = connected(Some(snapshot(mode))).await;
         app.in_flight = true;
+        app.active_message = Some("ordinary running turn".into());
         let command = format!("/{} do work", mode.skill_name());
         let identity = AgentTurnRef::new("sess-test", "registration");
         app.handle_automation_command(&command).await.unwrap();
+        assert_eq!(app.message_queue.messages[0].id, "q1");
         app.selected_queue_message = Some(0);
         app.delete_selected_queued_message().await;
         assert!(!app.foreground_automation.accept_queued(&identity, "q1"));
