@@ -1,7 +1,5 @@
 //! Session automation policy. The original Turn owner performs all execution.
 pub(crate) use super::dispatch::automation_object;
-#[cfg(test)]
-pub(crate) use super::management::next_due_at;
 use crate::sessions::SessionService;
 use crate::turns::TurnService;
 use agent_protocol::AgentContext;

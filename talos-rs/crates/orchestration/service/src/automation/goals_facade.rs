@@ -1,6 +1,5 @@
 //! Authenticate the product request and route it to the local Session automation service.
 use crate::{Actor, ServiceResult, TalosService};
-use agent_protocol::{AutomationCommandAction as Action, AutomationReply};
 use talos_agent_api::AgentTurnRef;
 use talos_store::automation::goal_loop::SqliteAutomationStore;
 use talos_types::*;
@@ -32,30 +31,18 @@ impl TalosService {
         })
     }
 
-    async fn automation_request(
+    async fn automation_context(
         &self,
         actor: &Actor,
         id: &str,
-        action: Action,
-    ) -> ServiceResult<AutomationReply> {
+    ) -> ServiceResult<agent_protocol::AgentContext> {
         let _store = self.product_automation_store()?;
-        let automation = self.automation()?;
         let session = self.access.load_session(actor, id).await?;
         self.sessions
             .ensure_execution_supported(&session.id)
             .await?;
-        let context = self
-            .sessions
+        self.sessions
             .build_prepared_agent_context(&session, AgentTurnRef::new(&session.id, ""), None)
-            .await?;
-        automation
-            .automation_command(
-                context,
-                agent_protocol::AutomationCommand {
-                    owner: session.user_id,
-                    action,
-                },
-            )
             .await
     }
 
@@ -64,10 +51,12 @@ impl TalosService {
         actor: &Actor,
         session_id: &str,
     ) -> ServiceResult<SessionAutomationSnapshot> {
-        Ok(self
-            .automation_request(actor, session_id, Action::Snapshot)
-            .await?
-            .snapshot)
+        self.automation()?
+            .authorized_snapshot(
+                self.automation_context(actor, session_id).await?,
+                &actor.user_id,
+            )
+            .await
     }
 
     pub async fn execute_automation(
@@ -75,10 +64,13 @@ impl TalosService {
         actor: &Actor,
         request: AutomationRequest,
     ) -> ServiceResult<AutomationControlResult> {
-        self.automation_request(actor, &request.session_id, Action::Execute(request.action))
-            .await?
-            .result
-            .ok_or_else(|| TalosError::internal("Execution runtime omitted automation result."))
+        self.automation()?
+            .execute_action(
+                self.automation_context(actor, &request.session_id).await?,
+                &actor.user_id,
+                request.action,
+            )
+            .await
     }
 
     /// Advance only the object whose foreground command is still running.
@@ -130,7 +122,7 @@ impl TalosService {
         request: AutomationListRequest,
     ) -> ServiceResult<AutomationListResponse> {
         let store = self.product_automation_store()?;
-        let _automation = self.automation()?;
+        let automation = self.automation()?;
         let id = if let Some(id) = &request.session_id {
             id.clone()
         } else {
@@ -149,16 +141,12 @@ impl TalosService {
         };
         let scoped = request.session_id.is_some();
         let load = |key: String| {
-            let action = Action::List(request.clone());
+            let request = &request;
             async move {
-                let page = self
-                    .automation_request(actor, &key, action)
-                    .await?
-                    .list
-                    .ok_or_else(|| {
-                        TalosError::internal("Execution runtime omitted automation page.")
-                    })?;
-                Ok::<_, TalosError>(page)
+                let context = self.automation_context(actor, &key).await?;
+                automation
+                    .authorized_list(context, &actor.user_id, request)
+                    .await
             }
         };
         // A removed agent or retired transport Session is not the list owner.

@@ -10,8 +10,8 @@ use crate::test_support::turn::{
 };
 use crate::turns::LocalResourceBinder;
 use agent_protocol::{
-    AgentCapabilities, AgentDefinitionUpdateParams, AgentUserContentKind, AutomationCommand,
-    AutomationCommandAction as Action, EnvironmentContext, NodeEnvironment,
+    AgentCapabilities, AgentDefinitionUpdateParams, AgentUserContentKind, EnvironmentContext,
+    NodeEnvironment,
 };
 use std::sync::RwLock;
 use std::time::Duration;
@@ -390,21 +390,17 @@ async fn foreground_loop_runs_twice_without_claiming_other_work() {
     let mut tasks = Vec::new();
     for _ in 0..2 {
         let result = auto
-            .automation_command(
+            .execute_action(
                 ctx.clone(),
-                AutomationCommand {
-                    owner: actor.user_id.clone(),
-                    action: Action::Execute(AutomationAction::Loop {
-                        action: LoopAction::Create {
-                            prompt: "check".into(),
-                            schedule: LoopSchedule::FixedInterval { minutes: 1 },
-                        },
-                    }),
+                &actor.user_id,
+                AutomationAction::Loop {
+                    action: LoopAction::Create {
+                        prompt: "check".into(),
+                        schedule: LoopSchedule::FixedInterval { minutes: 1 },
+                    },
                 },
             )
             .await
-            .unwrap()
-            .result
             .unwrap();
         let Some(AutomationObjectRef::Loop { loop_id }) = result.created_object else {
             panic!("missing Loop identity");
@@ -524,16 +520,14 @@ async fn ordinary_and_dedicated_sessions_survive_restart_duplicate_scans_and_bus
         )
         .await
         .unwrap();
-    auto.automation_command(
+    auto.execute_action(
         dedicated_ctx,
-        AutomationCommand {
-            owner: "user-1".into(),
-            action: Action::Execute(AutomationAction::Loop {
-                action: LoopAction::Create {
-                    prompt: "check".into(),
-                    schedule: LoopSchedule::FixedInterval { minutes: 1 },
-                },
-            }),
+        "user-1",
+        AutomationAction::Loop {
+            action: LoopAction::Create {
+                prompt: "check".into(),
+                schedule: LoopSchedule::FixedInterval { minutes: 1 },
+            },
         },
     )
     .await
@@ -945,21 +939,17 @@ async fn timeline_captures_loop_changes_during_subscription_and_admission() {
     }
     expect_changes(&mut stream, sid, &[1, 2]).await;
     let created = auto
-        .automation_command(
+        .execute_action(
             ctx,
-            AutomationCommand {
-                owner: actor.user_id.clone(),
-                action: Action::Execute(AutomationAction::Loop {
-                    action: LoopAction::Create {
-                        prompt: "check".into(),
-                        schedule: LoopSchedule::FixedInterval { minutes: 1 },
-                    },
-                }),
+            &actor.user_id,
+            AutomationAction::Loop {
+                action: LoopAction::Create {
+                    prompt: "check".into(),
+                    schedule: LoopSchedule::FixedInterval { minutes: 1 },
+                },
             },
         )
         .await
-        .unwrap()
-        .result
         .unwrap()
         .created_object
         .unwrap();
@@ -993,32 +983,36 @@ async fn reading_automation_metadata_never_publishes_a_refresh() {
     let auto = f.service.automation().unwrap();
     let mut changes = auto.subscribe_changed();
     let mut queue = f.service.turns().subscribe_queue_changes();
-    let command = |action| {
-        auto.automation_command(
+    let initial = auto
+        .authorized_snapshot(ctx.clone(), "user-1")
+        .await
+        .unwrap();
+    let page = auto
+        .authorized_list(
             ctx.clone(),
-            AutomationCommand {
-                owner: "user-1".into(),
-                action,
+            "user-1",
+            &AutomationListRequest {
+                session_id: Some(sid.into()),
+                scope: AutomationListScope::Unfinished,
+                cursor: None,
+                limit: None,
             },
         )
-    };
-    let initial = command(Action::Snapshot).await.unwrap();
+        .await
+        .unwrap();
+    assert_eq!(page.data.len(), 1);
     for action in [
-        Action::Watch(initial.revision.wrapping_add(1)),
-        Action::List(AutomationListRequest {
-            session_id: Some(sid.into()),
-            scope: AutomationListScope::Unfinished,
-            cursor: None,
-            limit: None,
-        }),
-        Action::Execute(AutomationAction::Goal {
+        AutomationAction::Goal {
             action: GoalAction::Read {},
-        }),
-        Action::Execute(AutomationAction::Loop {
+        },
+        AutomationAction::Loop {
             action: LoopAction::List {},
-        }),
+        },
     ] {
-        assert_eq!(command(action).await.unwrap().snapshot, initial.snapshot);
+        auto.execute_action(ctx.clone(), "user-1", action)
+            .await
+            .unwrap();
+        assert_eq!(auto.snapshot(sid).await.unwrap(), initial);
     }
     assert!(matches!(
         changes.try_recv(),

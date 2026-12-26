@@ -21,8 +21,6 @@ pub use jobs::NativeJobService;
 pub use jobs_port::{
     NativeJobFuture, NativeJobHost, NativeJobPauseUpdate, NativeJobRuntime, ResolvedNativeJobs,
 };
-#[cfg(test)]
-pub(crate) use session::next_due_at;
 pub use session::SessionAutomationService;
 pub(crate) use session::{automation_object, AutomationCaller, AutomationSkillResolver};
 pub(in crate::automation) use session::{

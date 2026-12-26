@@ -5,8 +5,6 @@
 mod wire;
 pub use wire::*;
 
-mod automation;
-pub use automation::*;
 mod queue;
 pub use queue::{QueueCommand, QueueReply};
 mod child_session;

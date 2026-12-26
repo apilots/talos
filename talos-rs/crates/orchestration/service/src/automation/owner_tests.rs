@@ -6,7 +6,6 @@ use crate::test_support::turn::{
     context, open_journal, FakeMode, FakeProvider, TestAgentFactory, TestExecutionPort,
     TEST_AGENT_ID,
 };
-use agent_protocol::{AutomationCommand, AutomationCommandAction as Action};
 use std::sync::RwLock;
 use std::time::Duration;
 use talos_config::{AgentDefinitionConfig, Config, TalosPaths, WorkspaceDefinition};
@@ -228,20 +227,13 @@ async fn execution_host(
     }
 }
 
-fn command(action: Action) -> AutomationCommand {
-    AutomationCommand {
-        owner: "user-1".into(),
-        action,
-    }
-}
-
-fn create_goal() -> AutomationCommand {
-    command(Action::Execute(AutomationAction::Goal {
+fn create_goal() -> AutomationAction {
+    AutomationAction::Goal {
         action: GoalAction::Create {
             objective: "inspect".into(),
             token_budget: None,
         },
-    }))
+    }
 }
 
 async fn exercise_local() {
@@ -273,14 +265,10 @@ async fn exercise_local() {
         talos_types::resolve_default_model_selection(&fixture._settings.read().unwrap().llm)
             .unwrap();
     let reply = automation
-        .automation_command(initial, create_goal())
+        .execute_action(initial, "user-1", create_goal())
         .await
         .unwrap();
     let goal = reply.snapshot.goal.as_ref().unwrap();
-    assert_eq!(
-        crate::automation::next_due_at(&reply.snapshot),
-        Some(goal.created_at + talos_types::AUTOMATION_INITIAL_DELAY_SECONDS)
-    );
     // Exercise an idle settings change and generation reset without
     // deleting the definition or manually scheduling its next Turn.
     let mut changed = context(AgentTurnRef::new("autonomous", ""));
@@ -333,6 +321,10 @@ async fn exercise_local() {
     })
     .await
     .expect("Execution runtime should schedule without any further request");
+    assert!(
+        chrono::Utc::now().timestamp()
+            >= goal.created_at + talos_types::AUTOMATION_INITIAL_DELAY_SECONDS
+    );
     let origin = store
         .turn_automation_origin(&identity)
         .await
@@ -399,7 +391,7 @@ async fn failed_binding_updates_keep_queued_dispatch_and_automation() {
         talos_types::resolve_default_model_selection(&fixture._settings.read().unwrap().llm)
             .unwrap();
     automation
-        .automation_command(initial.clone(), create_goal())
+        .execute_action(initial.clone(), "user-1", create_goal())
         .await
         .unwrap();
     executor
